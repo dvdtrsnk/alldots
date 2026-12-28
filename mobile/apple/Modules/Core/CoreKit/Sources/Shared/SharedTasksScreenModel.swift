@@ -100,7 +100,8 @@ extension SharedTasksScreenModel {
             date: refused.task.date,
             timeFrom: refused.task.timeFrom,
             projectId: refused.task.projectId,
-            flagged: refused.task.flagged
+            flagged: refused.task.flagged,
+            assignees: refused.task.assignees
         ))
         }
     }

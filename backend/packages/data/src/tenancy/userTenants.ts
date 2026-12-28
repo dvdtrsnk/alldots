@@ -29,12 +29,15 @@ function runInUserTenant<T>(tenant: UserTenant, userId: string, work: () => Prom
  * hold an active membership, one tenant at a time, and returns the results in that order. It leaves the caller's
  * tenant scope, so a queue job or a request of any tenant can call it, and `work` must not depend on the caller's
  * transaction. A space whose membership ended after the list was read is left out, as `work` found it closed.
+ * Without `onFailure` any other error ends the whole call. With it, the tenant that failed is left out of the results,
+ * `onFailure` is told which one, and the rest are run; what `onFailure` throws ends the call.
  * `userId` is the session user or the verified recipient of the caller's job, never a value the caller claimed.
  */
 export function acrossUserTenants<T>(
   pool: Pool,
   userId: string,
   work: (tenant: UserTenant) => Promise<T>,
+  onFailure?: (tenant: UserTenant, error: unknown) => void,
 ): Promise<{ tenant: UserTenant; value: T }[]> {
   return runDetachedAsSystem("user-tenants", async () => {
     const tenants: UserTenant[] = [
@@ -50,7 +53,9 @@ export function acrossUserTenants<T>(
       try {
         results.push({ tenant, value: await runInUserTenant(tenant, userId, () => work(tenant)) });
       } catch (error) {
-        if (tenant.spaceId === null || !(error instanceof NotFoundError)) throw error;
+        if (tenant.spaceId !== null && error instanceof NotFoundError) continue;
+        if (!onFailure) throw error;
+        onFailure(tenant, error);
       }
     }
     return results;

@@ -19,7 +19,10 @@ let project = Project(
         AlldotsProject.tests(
             "TasksFeatureTests",
             for: "TasksFeature",
-            dependencies: [.project(target: "CoreKit", path: "../../Core/CoreKit")]
+            dependencies: [
+                .project(target: "CoreKit", path: "../../Core/CoreKit"),
+                .project(target: "DesignSystem", path: "../../Core/DesignSystem"),
+            ]
         ),
     ],
     resourceSynthesizers: []

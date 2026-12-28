@@ -64,7 +64,7 @@ final class SharedNewItemMappingTests: XCTestCase {
     func testNewItemMapsTheProjects() {
         let garden = SharedSDK.ProjectRef(
             id: "p1", title: "Garden", color: "#34C759", parentId: "p0", ancestors: ["House"], spaceId: "s1",
-            isShared: true, readOnly: false
+            isShared: true, readOnly: false, eventColor: nil
         )
         let state = SharedNewItemScreenModel.state(CalendarKotlin.newItemState(.editing, projects: [garden]))
         XCTAssertEqual(

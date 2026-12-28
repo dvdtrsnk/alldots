@@ -385,7 +385,7 @@ async function checkMailSync(pool: Pool, helpers: ObservabilityCheckSystemHelper
 
 /**
  * Every-minute cron task. Global families write content-free `observability_checks` rows; mailbox
- * checks run per active tenant. A failing check or tenant rejects only after every other check and tenant was
+ * checks run per active personal tenant, as a space has no mailbox. A failing check or tenant rejects only after every other check and tenant was
  * attempted.
  *
  * State lives in Postgres, so a sustained fault notifies once per ok -> alerting transition, even
@@ -403,11 +403,14 @@ export async function handleObservabilityCheckSystemTask(
       () => checkPermanentlyFailedJobs(pool, helpers),
       () => checkProjectTransfers(pool, helpers),
       () =>
-        forEachActiveTenant(pool, () =>
-          runAllStages(
-            [() => checkMailSync(pool, helpers), () => checkMailSyncLiveness(pool, helpers)],
-            "tenant mailbox checks",
-          ),
+        forEachActiveTenant(
+          pool,
+          () =>
+            runAllStages(
+              [() => checkMailSync(pool, helpers), () => checkMailSyncLiveness(pool, helpers)],
+              "tenant mailbox checks",
+            ),
+          { personalOnly: true },
         ),
     ],
     "observability check tick",

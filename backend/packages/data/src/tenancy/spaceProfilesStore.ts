@@ -150,21 +150,27 @@ export async function updateSpaceProfile(
   return { localeChanged: next.locale !== current.locale };
 }
 
-/** Reads the space in its own scope; the caller may be in a system scope or none. */
+/**
+ * Reads the space in its own scope with two statements; the caller may be in a system scope, none, or the space's own,
+ * whose member the transaction then re-reads.
+ */
 export async function readSpaceSummary(pool: Pool, spaceId: string, role: MembershipRole): Promise<SpaceSummary> {
-  return runInTenant(spaceId, async () => {
-    const profile = await withTransaction(pool, async (client) => {
-      const { rows } = await client.query<SpaceProfileDbRow>("SELECT name, locale, color, icon FROM space_profiles");
-      return toProfile(requireSingleRow(rows, "space_profiles row"));
-    });
-    return {
-      id: spaceId,
-      role,
-      timezone: await getSystemTimezone(pool),
-      project: await getSpaceProject(pool),
-      ...profile,
-    };
-  });
+  return runInTenant(spaceId, () =>
+    withTransaction(pool, async (client) => {
+      const { rows } = await client.query<SpaceProfileDbRow & { project_item_id: string | null }>(
+        "SELECT name, locale, color, icon, project_item_id FROM space_profiles",
+      );
+      const row = requireSingleRow(rows, "space_profiles row");
+      const profile = toProfile(row);
+      return {
+        id: spaceId,
+        role,
+        timezone: await getSystemTimezone(client),
+        project: row.project_item_id ? { id: row.project_item_id, name: profile.name } : null,
+        ...profile,
+      };
+    }),
+  );
 }
 
 /**

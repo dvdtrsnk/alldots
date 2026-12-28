@@ -18,4 +18,20 @@ export const SYNC_ROUTES: RouteMatrixEntry[] = [
     tenancy: "tenant",
     space: "read",
   },
+  {
+    name: "sync connect of every tenant",
+    method: "GET",
+    path: "/api/sync/connect",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
+  {
+    name: "batch of reads",
+    method: "POST",
+    path: "/api/batch-read",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
 ];

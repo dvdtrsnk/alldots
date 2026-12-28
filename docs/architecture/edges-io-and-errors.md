@@ -225,6 +225,36 @@ same generic catalog.
 - The mail and transcript reads parse it in their route handlers with the same function. Their list of an unknown or
   foreign `projectId` is empty, as it is for a random id.
 
+### Reading many tenants at once
+
+A shared project is one more tenant of each of its members, so two routes answer for many tenants in one request. Both
+are `crossTenant: true`, read one tenant at a time in a transaction of its own, and take the tenants a person has from
+their memberships as they are during the request.
+
+- `GET /api/sync/connect?since=personal:<cursor>,<space id>:<cursor>` (`syncConnectHandler.ts`) answers
+  `{ tenants: [...] }` for the personal tenant and every space the caller is an active member of
+  (`acrossUserTenants`). Each entry is `{ tenant, space, cursor, reset, changes, schema, error }`: `tenant` is
+  `personal` or the space id, `space` is the entry of `GET /api/spaces` (`null` for the personal tenant), `cursor`,
+  `reset` and `changes` are those of `GET /api/sync/changes` since the cursor `since` names for it, and `schema` is
+  `{ version, databases: [{ id, key, properties: [{ id, key }] }] }`. `version` is a hash of the body
+  `GET /api/schema` answers this person in this tenant, without `tenant.today`; both routes build the body with one
+  function (`schemaBody.ts`). A tenant in `since` that the caller does not have is not looked at; a malformed or
+  repeated one is a 400.
+  - A tenant whose changes or schema cannot be read has `error: { code }`, `null` in `cursor`, `changes` and `schema`,
+    and keeps its `space`. The personal tenant is always listed.
+  - A space whose profile cannot be read is logged and left out, as `GET /api/spaces` leaves it out. So is a space
+    whose membership ended while the request ran.
+- `POST /api/batch-read` (`batchReadHandler.ts`) takes `{ entries: [{ tenant, method, path, body? }] }`, at most 60,
+  and answers `{ entries: [{ status, etag, body }] }` in their order. An entry runs `POST /api/databases/:id/query` or
+  `/facets`, or `GET` of the habits, the calendar timeline, agenda and reminders, the search, `/api/transcripts`, the
+  open approvals or their count; `path` is the personal form, and `tenant` picks the space form. Each entry goes
+  through the dispatcher as a request with the session and origin of the batch, so authentication, the membership
+  check, the scope, the role and the error mapping are those of the single route. Any other method or path, a space
+  path included, is answered `404 not_found` in its place without running anything.
+  - Entries run one after the other. The bodies of an answer add up to at most 8 MiB; an entry whose body would pass
+    that, or one not started within 15 s of the batch or after its caller hung up, has `status: 0` and `null` in
+    `etag` and `body`, and the client asks for it again.
+
 ## Realtime
 
 ### Channels and tenant envelope

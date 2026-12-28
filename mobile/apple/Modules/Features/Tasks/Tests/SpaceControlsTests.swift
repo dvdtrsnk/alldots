@@ -12,20 +12,16 @@ final class SpaceControlsTests: XCTestCase {
         XCTAssertFalse(personal.tapOpensDetails)
         XCTAssertTrue(personal.offersRecurrence)
         XCTAssertTrue(personal.offersDayTime)
-        XCTAssertTrue(personal.offersHabits)
         XCTAssertTrue(personal.offersAttendance)
-        XCTAssertTrue(personal.offersSemp)
     }
 
-    func testAnEditorOfASpaceRepeatsATaskAndGivesItATimeButHasNoHabitsInvitationsOrSemp() {
+    func testAnEditorOfASpaceRepeatsATaskAndGivesItATimeButHasNoInvitations() {
         let editor = SpaceControls(inSpace: true, readOnly: false)
         XCTAssertTrue(editor.canEdit)
         XCTAssertFalse(editor.tapOpensDetails)
         XCTAssertTrue(editor.offersRecurrence)
         XCTAssertTrue(editor.offersDayTime)
-        XCTAssertFalse(editor.offersHabits)
         XCTAssertFalse(editor.offersAttendance)
-        XCTAssertFalse(editor.offersSemp)
     }
 
     func testAViewerOfASpaceIsOfferedNeitherRecurrenceNorATimeOfDay() {
@@ -34,9 +30,7 @@ final class SpaceControlsTests: XCTestCase {
         XCTAssertTrue(viewer.tapOpensDetails)
         XCTAssertFalse(viewer.offersRecurrence)
         XCTAssertFalse(viewer.offersDayTime)
-        XCTAssertFalse(viewer.offersHabits)
         XCTAssertFalse(viewer.offersAttendance)
-        XCTAssertFalse(viewer.offersSemp)
     }
 
     func testTheMembersOwnValuesOfAnEventAreOfferedInASpaceToEveryMemberAndNowhereElse() {
@@ -69,5 +63,26 @@ final class SpaceControlsTests: XCTestCase {
             SpaceControls(ItemDetailsState(inSpace: true, readOnly: false)),
             SpaceControls(inSpace: true, readOnly: false)
         )
+    }
+
+    /// The merged list holds rows of three projects; each offers what its own project lets the person do, and the list
+    /// itself stays editable and has no notice.
+    func testEachRowOfAMergedListHasTheControlsOfItsOwnProject() {
+        let list = TasksState(phase: .content)
+        let cases: [(name: String, row: TaskRow, controls: SpaceControls)] = [
+            ("personal", TaskRow(id: "a", title: "A"), SpaceControls()),
+            ("editor", TaskRow(id: "b", title: "B", spaceId: "s1"), SpaceControls(inSpace: true)),
+            (
+                "viewer", TaskRow(id: "c", title: "C", spaceId: "s2", readOnly: true),
+                SpaceControls(inSpace: true, readOnly: true)
+            )
+        ]
+        for item in cases {
+            XCTAssertEqual(SpaceControls(item.row, in: list), item.controls, item.name)
+        }
+        XCTAssertTrue(SpaceControls(cases[1].row, in: list).canEdit)
+        XCTAssertFalse(SpaceControls(cases[2].row, in: list).canEdit)
+        XCTAssertTrue(SpaceControls(cases[2].row, in: list).tapOpensDetails)
+        XCTAssertFalse(SpaceControls(list).readOnly)
     }
 }

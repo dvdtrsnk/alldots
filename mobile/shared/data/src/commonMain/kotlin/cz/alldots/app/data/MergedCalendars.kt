@@ -474,7 +474,7 @@ class MergedCalendarCatalogRepository(
         val projectId = space.project?.id ?: return theirs
         val project = tree?.node(projectId)
         return theirs.copy(
-            color = project?.areaColor ?: project?.color ?: SHARED_EVENT_COLOR,
+            color = project?.eventColor ?: SHARED_EVENT_COLOR,
             sharedProjectId = projectId,
         )
     }

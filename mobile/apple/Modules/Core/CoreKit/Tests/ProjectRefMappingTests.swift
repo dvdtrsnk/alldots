@@ -46,7 +46,7 @@ final class ProjectRefMappingTests: XCTestCase {
             ancestors: [],
             spaceId: "space",
             isShared: true,
-            readOnly: true
+            readOnly: true, eventColor: nil
         )
         XCTAssertEqual(
             CoreKit.ProjectRef(kotlin),
@@ -68,5 +68,15 @@ final class ProjectRefMappingTests: XCTestCase {
         )
         XCTAssertNotEqual(top, nested)
         XCTAssertNotEqual(top.path, nested.path)
+    }
+
+    func testTheEventColorArrivesAsTheSharedLayerWorkedItOut() {
+        for color in ["#111111", nil] {
+            let kotlin = SharedSDK.ProjectRef(
+                id: "p", title: "Chata", color: nil, parentId: nil, ancestors: [], spaceId: "s1", isShared: true,
+                readOnly: false, eventColor: color
+            )
+            XCTAssertEqual(CoreKit.ProjectRef(kotlin).eventColor, color)
+        }
     }
 }
