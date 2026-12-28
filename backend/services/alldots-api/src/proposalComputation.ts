@@ -246,7 +246,7 @@ function createsSharedProjectAgain(
 
 /**
  * Whether the answer, were it to name a shared project, is a card a confirmation into its space takes: it creates into
- * the databases of such cards only, and names no second project.
+ * the databases of such cards only, names no second project and creates no second company.
  */
 function mayGoIntoSpace(
   parsed: z.infer<typeof proposalResultSchema>,
@@ -263,7 +263,8 @@ function mayGoIntoSpace(
     parsed.relations,
     ...operations.filter((step) => step.op === "create").map((s) => s.relations),
   ].flatMap((relations) => [...(relations?.project ?? []), ...(relations?.projects ?? [])]);
-  return fits && new Set(projects).size <= 1;
+  const companies = operations.filter((step) => step.op === "create" && step.database === COMPANIES_MODULE_ID);
+  return fits && new Set(projects).size <= 1 && companies.length <= 1;
 }
 
 /**

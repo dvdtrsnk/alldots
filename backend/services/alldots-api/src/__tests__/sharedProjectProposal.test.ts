@@ -119,6 +119,22 @@ describe("a captured text beside a shared project", () => {
     expect(JSON.stringify(card?.proposal)).not.toContain(shared);
   });
 
+  it("drops the shared project from an answer that creates two companies", async () => {
+    const company = (name: string) => ({ op: "create", database: "companies", properties: { name } });
+
+    const { card } = await capture("tasks", {
+      properties: { name: "Order soil" },
+      operations: [
+        { op: "create", database: "tasks", properties: { name: "Order soil" }, relations: { project: [shared] } },
+        company("Soil Ltd"),
+        company("Seed Ltd"),
+      ],
+    });
+
+    expect(JSON.stringify(card?.proposal)).toContain("Seed Ltd");
+    expect(JSON.stringify(card?.proposal)).not.toContain(shared);
+  });
+
   it("lets a journal entry name a project of one's own and never a shared one", () => {
     const own = "0f8c1a52-7c0e-4d0b-9a43-1d6f2f1c9a10";
     const workspace = [
