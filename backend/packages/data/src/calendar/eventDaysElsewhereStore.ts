@@ -52,6 +52,20 @@ export interface DayElsewhere {
   itemDay: string;
 }
 
+/** Writes marks taken from another space as they were, what their items name included. */
+export async function restoreDaysElsewhere(client: PoolClient, marks: readonly DayElsewhere[]): Promise<void> {
+  await client.query(
+    `INSERT INTO event_days_elsewhere (series_id, day, item_series_id, item_day)
+     SELECT * FROM unnest($1::uuid[], $2::text[], $3::uuid[], $4::text[])`,
+    [
+      marks.map((mark) => mark.seriesId),
+      marks.map((mark) => mark.day),
+      marks.map((mark) => mark.itemSeriesId),
+      marks.map((mark) => mark.itemDay),
+    ],
+  );
+}
+
 const markSchema = z.object({ series_id: z.uuid(), day: z.string(), item_series_id: z.uuid(), item_day: z.string() });
 
 /** Deletes the marks of the series and returns them. */

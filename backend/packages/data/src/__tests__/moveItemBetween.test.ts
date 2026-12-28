@@ -1105,7 +1105,7 @@ const TAKEN: Readonly<Record<string, string | null>> = {
 
 /** What the step in the person's own tenant does with each of its tables that names a space. */
 const NAMING_A_SPACE: Readonly<Record<string, string>> = {
-  bound_event_kept_days: "stays: the days of a binding that ends with the source",
+  bound_event_kept_days: "re-keyed to the target",
   bound_event_remote_state: "re-keyed to the target",
   event_merge_proposals: "re-keyed to the target",
   moved_create_keys: "re-keyed to the target",
@@ -1523,7 +1523,21 @@ it("re-keys to the second space what the person keeps about what moved, and leav
     );
   }
 
+  // A day of a split series, whose item names the series and day from before the split.
+  const mark = { series_id: filled.event, day: "2027-04-08", item_series_id: randomUUID(), item_day: "2027-04-09" };
+  await adminPool.query(
+    `INSERT INTO event_days_elsewhere (tenant_id, series_id, day, item_series_id, item_day)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [shared.spaceId, mark.series_id, mark.day, mark.item_series_id, mark.item_day],
+  );
+
   await moveOut(owner, filled.subproject, to.project);
+
+  const { rows: marks } = await adminPool.query(
+    "SELECT series_id, day, item_series_id, item_day FROM event_days_elsewhere WHERE tenant_id = $1",
+    [to.shared.spaceId],
+  );
+  expect(marks).toEqual([mark]);
 
   const { rows: keptDays } = await adminPool.query<{ space_event_id: string; space_tenant_id: string }>(
     "SELECT space_event_id, space_tenant_id FROM bound_event_kept_days WHERE tenant_id = $1",
