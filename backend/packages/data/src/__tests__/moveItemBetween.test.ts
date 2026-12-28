@@ -791,7 +791,8 @@ it.each([false, true])(
     const theirs = await task(owner, other, { name: "Also read" });
     const file = await fileWith(owner, "shared.txt");
     const outside = await item(owner, "tasks", { name: "Elsewhere" });
-    for (const id of twice ? [main, theirs, outside] : [main, outside]) {
+    const stays = await task(owner, project, { name: "Keep" });
+    for (const id of twice ? [main, stays, theirs, outside] : [main, stays, outside]) {
       await owner.world.link("tasks", "files", id, file);
     }
     const from = await shareWithEditor(adminPool, pool, owner, project);
@@ -808,8 +809,14 @@ it.each([false, true])(
       [target.spaceId, main],
     );
     expect(shown.rowCount).toBe(1);
-    // The file of the first project stays its file.
+    // The file of the first project stays its file, at the task that stays.
     expect(await files(from.spaceId)).toBe(1);
+    const stayed = await adminPool.query(
+      `SELECT 1 FROM item_relations r JOIN items i ON i.tenant_id = r.tenant_id AND i.id IN (r.item_a, r.item_b)
+        WHERE r.tenant_id = $1 AND $2 IN (r.item_a, r.item_b) AND i.properties ->> 'name' = 'shared.txt'`,
+      [from.spaceId, stays],
+    );
+    expect(stayed.rowCount).toBe(1);
     expect(await files(target.spaceId)).toBe(1);
     await runTransferStrictly(pool, (await endShare(pool, owner, other)).id);
     expect(await files(owner.tenantId)).toBe(1);
@@ -818,6 +825,44 @@ it.each([false, true])(
     ).toBeGreaterThanOrEqual(2);
   },
 );
+
+it("leaves a file of the first space that has no original there, with the link as the owner's", async () => {
+  const { owner, shared, to, filled } = await twoShared(async (person, root) => ({
+    main: await task(person, root, { name: "Read" }),
+    outside: await task(person, root, { name: "Also read" }),
+  }));
+  const world = await spaceWorld(pool, shared);
+  const file = await asOwner(owner, shared.spaceId, async () => {
+    const blobId = await withTransaction(pool, async (client) => {
+      const storageKey = await tenantBlobStorageKey(client, `files/${randomUUID()}-note`);
+      const written = await files.writeStream(storageKey, Readable.from([Buffer.from("there")]));
+      return (await createBlob(client, { mimeType: "text/plain", storageKey, ...written })).id;
+    });
+    const databaseId = world.databaseId("files");
+    const created = await world.cp.createItem({ databaseId, properties: { name: "there.txt", file: { blobId } } });
+    const tasks = await world.cp.listProperties(world.databaseId("tasks"));
+    const property = tasks.find((row) => row.key === "files");
+    if (!property) throw new Error("The space has no files of a task");
+    for (const callerItemId of [filled.main, filled.outside]) {
+      await world.cp.createRelation({ relationPropertyId: property.id, callerItemId, targetItemId: created.id });
+    }
+    return created.id;
+  });
+
+  await moveOut(owner, filled.main, to.project);
+
+  expect(await tenantsOf(file)).toEqual([shared.spaceId]);
+  expect(await count("items WHERE tenant_id = $1 AND properties ->> 'name' = 'there.txt'", [to.shared.spaceId])).toBe(
+    0,
+  );
+  expect(
+    await count("personal_space_links WHERE tenant_id = $1 AND item_a IN ($2, $3) AND item_b IN ($2, $3)", [
+      owner.tenantId,
+      filled.main,
+      file,
+    ]),
+  ).toBe(1);
+});
 
 it("tells a socket that still opens the old page in the first space where it went, also after that space ended", async () => {
   const { owner, project, shared, to, filled } = await twoShared(async (person, root) => {
