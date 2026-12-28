@@ -308,9 +308,12 @@ export async function moveItemToProject(pool: Pool, input: MoveItemInput): Promi
   const { transfer, fresh, needsPreparation } = await startTransfer(pool, user, itemId, decision);
   if (fresh && !needsPreparation) {
     await handleProjectTransferTask(pool, { transferId: transfer.id });
-    if ((await getTransfer(pool, transfer.id))?.state === "done") {
+    const state = (await getTransfer(pool, transfer.id))?.state;
+    // A `settling` transfer has moved the item; its job finishes the rest.
+    if (state === "done" || state === "settling") {
       return { kind: "moved", place: { tenantId: spaceId, member: { userId: input.userId, role } } };
     }
+    if (state === "failed" || state === "cancelled") throw notShareable();
   }
   return { kind: "transfer", transferId: transfer.id };
 }

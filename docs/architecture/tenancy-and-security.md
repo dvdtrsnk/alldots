@@ -429,7 +429,8 @@ a project is (`projectTransfer/itemSet.ts`), loses its former projects and gets 
 assigned to the person who moves it. A copy the space already has of a person, a company or a file of the same original
 is used and keeps its `base`. A move without files and pages is done in the request; another one, or one the request could
 not finish, is the transfer's job, and the item stays where it is until the commit. While an item's transfer is
-`preparing`, the person cannot move that item elsewhere, within their own tenant neither, and a return of the target
+`preparing`, this route refuses to move that item elsewhere, within their own tenant neither; an ordinary relation write
+is not refused, and the commit replaces the project it set with the target one. And a return of the target
 project that has started fails the move. A move that ends without moving is told to the person
 once, as `item_move_failed`, unless their account is not active or the item is in the trash or gone. A transfer of the
 direction `item` is no state of a project's or a space's sharing.
@@ -440,7 +441,8 @@ Inside a project space the project is the root of the tree and is guarded (_The 
 **The end of a project space.** Its owner ends the sharing with `startProjectShareEnd`
 (`projectTransfer/startProjectShareEnd.ts`), which writes a transfer with the direction `return` in the space's scope
 and revokes the open invitations. While that transfer is `preparing`, invitations, acceptances, role changes, removals
-and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of the space.
+and a handover are refused with 409 `project_transfer_running`; a handover is refused during any
+share or return of the space. A transfer of the direction `item` refuses none of these.
 The move makes the space `deleting`, which answers them as a space that does not exist. Members keep working until the move.
 
 - **The move of a return** (`projectTransfer/returnMove.ts`) is one transaction (`moveBetweenOwnTenants`). Everything
@@ -834,7 +836,7 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   other Event answering 404; `GET
 /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`, and `POST
 .../attendance/invitees` is `write`: a meeting whose guests were invited by mail takes it from that user alone, any
-  other Event from who may change its guests (*Who changes the guests*, `domain-calendar-tasks-and-media.md`). A space project's runs are any
+  other Event from who may change its guests (_Who changes the guests_, `domain-calendar-tasks-and-media.md`). A space project's runs are any
   member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
   (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
   database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`, as are the space's MCP servers

@@ -152,7 +152,12 @@ async function linkKeptThreadContent({ pool, transfer }: TransferRun): Promise<v
       });
     }),
   );
-  await linkKeptContentEdges(pool, { spaceId: transfer.spaceTenantId, userId: transfer.ownerUserId, edges });
+  await linkKeptContentEdges(pool, {
+    spaceId: transfer.spaceTenantId,
+    userId: transfer.ownerUserId,
+    role: addingRole(transfer),
+    edges,
+  });
 }
 
 /**

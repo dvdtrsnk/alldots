@@ -26,6 +26,10 @@ import { createInvitationMail, ics } from "../calendar/__tests__/invitationMailF
 import { guestMails, inviteGuestByEmail } from "../testSupport/eventGuestFixture.js";
 import { setupMailAttachmentWorld } from "../testSupport/mailAttachmentFixtures.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
+import { createSession, markSessionReauthenticated } from "../auth/sessionsStore.js";
+import { deleteOwnAccount } from "../tenancy/deleteAccount.js";
+import { removeSpaceMember } from "../tenancy/spaceMembers.js";
+import { listSharedSourceDocIds } from "../projectTransfer/transferPagesStore.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import {
   FakeCalendarProvider,
@@ -671,6 +675,100 @@ describe("a move that was accepted and failed for good", () => {
     expect((await notices(shared.editor.tenantId)).map((notice) => notice.body)).toEqual([
       "An item without a name stayed where it was. You can try to move it again.",
     ]);
+  });
+});
+
+describe("a move beside what the shared project already holds", () => {
+  const copiesIn = async (spaceId: string) =>
+    (
+      await adminPool.query<{ kind: string; original_id: string; copy_id: string }>(
+        "SELECT kind, original_id, copy_id FROM project_transfer_copies WHERE space_tenant_id = $1 AND kind <> 'database'",
+        [spaceId],
+      )
+    ).rows;
+  const linksOf = async (tenantId: string, id: string) =>
+    (
+      await adminPool.query<{ other: string }>(
+        `SELECT CASE WHEN item_a = $2 THEN item_b ELSE item_a END AS other FROM item_relations
+          WHERE tenant_id = $1 AND $2 IN (item_a, item_b)`,
+        [tenantId, id],
+      )
+    ).rows.map((row) => row.other);
+
+  it("uses the copy of a person, makes a purged one anew and keeps the health records' rows", async () => {
+    const { owner, root: project, shared } = await sharedProject();
+    const person = await item(owner, "people", { name: "Petra" });
+    const recovery = await owner.world.newProject({ name: "Recovery" });
+    const record = await item(owner, "healthRecords", { name: "Knee" });
+    await owner.world.link("healthRecords", "projects", record, recovery);
+    await move(owner, recovery, project);
+    for (const transfer of (
+      await adminPool.query<{ id: string }>("SELECT id FROM project_transfers WHERE project_item_id = $1", [recovery])
+    ).rows) {
+      await runTransferStrictly(pool, transfer.id);
+    }
+    const tasks = [];
+    for (const name of ["Call", "Write", "Visit"]) {
+      const task = await item(owner, "tasks", { name });
+      await owner.world.link("tasks", "people", task, person);
+      tasks.push(task);
+    }
+
+    for (const task of tasks.slice(0, 2)) await move(owner, task, project);
+    const rows = await copiesIn(shared.spaceId);
+    const copies = rows.filter((row) => row.kind === "person" && row.original_id === person);
+    expect(copies).toHaveLength(1);
+    const copy = copies[0]!.copy_id;
+    for (const task of tasks.slice(0, 2)) expect(await linksOf(shared.spaceId, task)).toContain(copy);
+    expect(rows.filter((row) => row.kind === "healthRecord")).toHaveLength(1);
+
+    await adminPool.query("DELETE FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b)", [
+      shared.spaceId,
+      copy,
+    ]);
+    await adminPool.query("DELETE FROM items WHERE tenant_id = $1 AND id = $2", [shared.spaceId, copy]);
+    await move(owner, tasks[2]!, project);
+
+    const after = (await copiesIn(shared.spaceId)).filter((row) => row.original_id === person);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.copy_id).not.toBe(copy);
+    expect(await linksOf(shared.spaceId, tasks[2]!)).toContain(after[0]!.copy_id);
+  });
+
+  it("keeps the pages it brought as originals of the sharing", async () => {
+    const { owner, root: project, shared } = await sharedProject();
+    const task = await item(owner, "tasks", { name: "Draft" });
+    await owner.world.run(() => writePageTextBlocks(pool, task, ["First"]));
+
+    await runTransferStrictly(pool, await accepted(owner, task, project));
+
+    const originals = await runInTenant(owner.tenantId, () =>
+      withTransaction(pool, (client) => listSharedSourceDocIds(client, shared.spaceId)),
+    );
+    expect(originals.size).toBe(1);
+  });
+
+  it("ends a waiting move of anybody when the account deletion takes the space", async () => {
+    const { owner, editor, task, transferId, shared } = await movePrepared();
+    await removeSpaceMember(pool, { spaceId: shared.spaceId, actorUserId: owner.userId, memberUserId: editor.userId });
+    const session = await createSession(adminPool, {
+      userId: owner.userId,
+      tokenHash: randomUUID(),
+      platform: "web",
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
+    await runAsSystem("test", () =>
+      withTransaction(adminPool, (client) =>
+        markSessionReauthenticated(client, { userId: owner.userId, sessionId: session.id }),
+      ),
+    );
+    await runAsSystem("test", () =>
+      deleteOwnAccount(pool, { userId: owner.userId, tenantId: owner.tenantId, sessionId: session.id }),
+    );
+
+    expect(await transferStates(task)).toEqual(["cancelled"]);
+    await runToEnd(transferId);
+    expect(await notices(editor.tenantId)).toHaveLength(1);
   });
 });
 

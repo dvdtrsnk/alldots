@@ -25,6 +25,7 @@ import { readEventsInTheWay } from "./parts/eventKinds.js";
 import type { PartInsert } from "./parts/part.js";
 import {
   attachToProject,
+  COPY_KINDS,
   detachFromFormerProjects,
   readTransferFacts,
   readTransferSet,
@@ -146,12 +147,12 @@ async function moveOnce({ pool, transfer, hold }: TransferRun, target: SystemSch
  * locked, so no other move of these originals is under way.
  */
 async function refreshCopyMap({ client, transfer }: TransferHalf, facts: SpaceFacts): Promise<void> {
-  for (const kind of ["person", "company", "file", "page"] as const) {
+  for (const kind of COPY_KINDS) {
     for (const copy of (await listCopies(client, transfer.spaceTenantId, kind)).values()) {
       if (!facts.knownCopyIds.has(copy)) throw new ProjectSetChangedError();
     }
   }
-  await forgetGoneCopies(client, transfer.spaceTenantId, facts.presentCopyIds);
+  await forgetGoneCopies(client, transfer.spaceTenantId, facts.presentCopyIds, COPY_KINDS);
 }
 
 /** The copies the move links to are held in the space; one that went since the facts were read fails the move. */

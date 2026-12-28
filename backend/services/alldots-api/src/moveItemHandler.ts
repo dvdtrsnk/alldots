@@ -54,7 +54,11 @@ export function createMoveItemRoutes(service: GenericApplicationPort, pool: Pool
           return toShownItemEnvelope(pool, item);
         });
         const space = place.member === null ? "personal" : place.tenantId;
-        return { status: 200, body, ...(place.tenantId === asked ? {} : { headers: { [SPACE_HEADER]: space } }) };
+        return {
+          status: 200,
+          body: { item: body },
+          ...(place.tenantId === asked ? {} : { headers: { [SPACE_HEADER]: space } }),
+        };
       },
     },
   ];

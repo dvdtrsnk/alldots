@@ -209,9 +209,15 @@ const STAYING: PartClasses = {
 
 /** Item ids in tables of no tenant, which the move does not write. */
 export const GLOBAL_ITEM_COLUMNS: Readonly<Record<string, ColumnClass>> = {
+  // An item transfer's is written by `moveItemToProject.ts#startTransfer`; the move reads the item again under lock.
   "project_transfers.project_item_id": {
     holds: ["item"],
     writer: "projectTransfer/startProjectShare.ts#requireShareableProject",
+  },
+  // Written by the start of an item's move under the project tree lock; the move reads it again under a row lock.
+  "project_transfers.target_project_id": {
+    holds: ["item"],
+    writer: "projectTransfer/moveItemToProject.ts#startTransfer",
   },
   "space_event_bindings.event_id": { holds: ["item"], never: "names an event of a space" },
   "space_event_bindings.calendar_item_id": { holds: ["item"], never: "a calendar never moves" },

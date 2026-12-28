@@ -256,7 +256,6 @@ function toNotShareableDetails(details: unknown): { reason: string | null; event
 }
 
 /**
-/**
  * `version_conflict` projects its `{ current }` row onto the public item envelope, and
  * `heartbeat_running` projects its nested `activeRun` field by field (`publicErrorDetails` would
  * drop it), `space_ownership_pending` serves its `spaceIds` list and `item_not_shareable` its `events`. Every other code's `details` passes through

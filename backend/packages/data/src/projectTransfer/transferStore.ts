@@ -284,6 +284,21 @@ export async function lockUnfinishedTransferIds(client: PoolClient, ownerUserId:
   return rows.map((row) => row.id);
 }
 
+/** Ids of the unfinished item transfers of anybody into the spaces, locked to the end of the transaction. */
+export async function lockItemTransferIdsInto(
+  client: PoolClient,
+  spaceTenantIds: readonly string[],
+): Promise<string[]> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM project_transfers
+      WHERE direction = 'item' AND finished_at IS NULL
+        AND (source_tenant_id = ANY($1::uuid[]) OR target_tenant_id = ANY($1::uuid[]))
+      ORDER BY id FOR UPDATE`,
+    [spaceTenantIds],
+  );
+  return rows.map((row) => row.id);
+}
+
 /**
  * Ends transfers the caller holds locked, for an account or a space that is being deleted. Each `item` transfer among
  * them gets one more run of its job, which tells the person.
