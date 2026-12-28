@@ -22,12 +22,13 @@ struct ProjectOutline: Equatable {
         let isShared: Bool
         /// The person can only read it.
         let readOnly: Bool
+        /// The person may put it under another parent; where they can only read, their own place of a shared project,
+        /// its pin and leaving stay theirs.
+        let takesNewParent: Bool
         fileprivate(set) var children: [String] = []
 
         /// Whether the person may rename it, set its status and add a subproject.
         var canEdit: Bool { !readOnly }
-        /// Where the person can only read, their own place of a shared project, its pin and leaving stay theirs.
-        var canMove: Bool { !readOnly || isShared }
 
         /// What Semp is given when the row is dragged to it.
         func sempTarget(named name: String) -> SempTarget {
@@ -103,7 +104,7 @@ private extension ProjectOutline.Node {
         self.init(
             id: row.id, title: row.row.title, color: row.row.color, status: row.row.group?.key, isDimmed: row.dimmed,
             isClosed: row.closed, hasParent: row.hasParent, spaceId: row.row.spaceId, isShared: row.row.isShared,
-            readOnly: row.row.readOnly
+            readOnly: row.row.readOnly, takesNewParent: row.row.takesNewParent
         )
     }
 }

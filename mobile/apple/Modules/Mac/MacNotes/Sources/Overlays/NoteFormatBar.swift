@@ -38,7 +38,7 @@ final class NoteFormatBar: ObservableObject {
     // MARK: - Methods
     /// Shows the bar while some text is selected and the pointer is done selecting it.
     func update(isTracking: Bool = false) {
-        guard editor.isFocused, editor.blockSelection == nil, !isTracking,
+        guard editor.isFocused, !editor.state.readOnly, editor.blockSelection == nil, !isTracking,
               editor.textView.window?.isKeyWindow == true else { return hide() }
         let stretches = editor.selectedStretches
         guard !stretches.isEmpty, !editor.linkEditor.isOpen, !editor.textView.hasMarkedText() else { return hide() }

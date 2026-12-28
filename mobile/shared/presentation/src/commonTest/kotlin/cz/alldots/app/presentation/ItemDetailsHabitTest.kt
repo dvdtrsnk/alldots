@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.ItemChange
@@ -81,6 +82,28 @@ class ItemDetailsHabitTest : MainDispatcherTest() {
         assertTrue(vm.state.value.canTrackHabit)
         assertTrue(vm.state.value.habit)
         vm.close()
+    }
+
+    @Test fun `a viewer's switch tracks a repeating task and leaves one that does not repeat`() = runTest(dispatcher) {
+        listOf(series to listOf("series-1" to true), null to emptyList()).forEach { (of, tracked) ->
+            fake.habitChanges.clear()
+            fake.updates.clear()
+            val repeat = if (of == null) TaskRepeat.NONE else TaskRepeat.DAILY
+            task(invoice.copy(series = of, repeat = repeat).inSpace())
+            val vm = fake.factory(accessAs(SpaceRole.VIEWER), directoryOf()).itemDetailsViewModel(ItemKind.TASK, "t1")
+            runCurrent()
+
+            vm.onAction(ItemDetailsAction.SetHabit(true))
+            runCurrent()
+
+            assertEquals(tracked, fake.habitChanges.toList(), "$of")
+            assertEquals(of != null, vm.state.value.habit, "$of")
+            vm.onAction(ItemDetailsAction.SetHabit(false))
+            runCurrent()
+            assertEquals(tracked + tracked.map { it.first to false }, fake.habitChanges.toList(), "$of")
+            assertTrue(fake.updates.isEmpty(), "$of")
+            vm.close()
+        }
     }
 
     @Test fun `the switch tracks and untracks the series of a repeating task`() = runTest(dispatcher) {

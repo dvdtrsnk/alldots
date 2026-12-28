@@ -3,6 +3,45 @@ import DesignSystem
 import MacKit
 import SwiftUI
 
+/// The title of an item with the mark of a shared project behind it; text for one who can only read, who is told so.
+struct ItemTitle: View {
+
+    let header: ItemHeader
+    let isNarrow: Bool
+    let commit: (ItemAction.Edit) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if header.readOnly {
+                    Text(verbatim: header.title)
+                        .font(font)
+                        .textSelection(.enabled)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier(MacCollectionsIdentifiers.itemTitle)
+                } else if header.isShared {
+                    // As wide as the title, so that the mark stands behind it.
+                    Text(verbatim: header.title + " ")
+                        .font(font)
+                        .hidden()
+                        .accessibilityHidden(true)
+                        .overlay(alignment: .topLeading) {
+                            ItemTitleField(title: header.title, isNarrow: isNarrow, commit: commit)
+                        }
+                } else {
+                    ItemTitleField(title: header.title, isNarrow: isNarrow, commit: commit)
+                }
+                if header.isShared { SharedProjectMark() }
+            }
+            if header.readOnly {
+                Text("item.readOnly", bundle: .module).font(MacTypography.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var font: Font { isNarrow ? MacTypography.panelTitle : MacTypography.pageTitle }
+}
+
 /// The title of an item, written in place over as many lines as it takes. Return and leaving the field save it,
 /// Escape puts the old one back; a title is never empty.
 struct ItemTitleField: View {
@@ -51,6 +90,7 @@ struct NotesField: View {
 
     // MARK: - Dependencies
     let field: FieldView
+    var mayEdit = true
     let commit: (ItemAction.Edit) -> Void
     @Environment(\.macTextScale)
     private var scale
@@ -69,7 +109,7 @@ struct NotesField: View {
             .lineSpacing(4)
             .focused($isFocused)
             .holdsScreen(isFocused)
-            .disabled(!field.editable)
+            .disabled(!field.editable || !mayEdit)
             .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
             .contentShape(.rect)
             .onTapGesture { isFocused = true }

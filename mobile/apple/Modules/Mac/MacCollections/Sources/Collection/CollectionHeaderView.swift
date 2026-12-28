@@ -39,6 +39,12 @@ struct CollectionHeaderView: View {
                 uploadProgress
                 controls
             }
+            if !state.unavailableProjects.isEmpty {
+                Text("collection.unavailable \(state.unavailableProjects.formatted(.list(type: .and)))", bundle: .module)
+                    .font(MacTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier(MacCollectionsIdentifiers.unavailable)
+            }
         }
         .padding(.horizontal, CollectionMetrics.margin)
         .padding(.top, 14)

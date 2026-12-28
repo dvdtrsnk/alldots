@@ -91,6 +91,7 @@ extension CollectionTableView {
     /// Whether the cell holds stars the person may set, which the keys 1 to 5 do and 0 takes away.
     func isRating(_ cell: TableCursor.Cell, row: TableRow) -> Bool {
         cell.column == RatingStars.propertyKey && table.cells[row.ref.id]?[cell.column]?.isEditable == true
+            && row.row.mayEdit(cell.column)
             && table.columns.contains { $0.propertyKey == cell.column && $0.kind == .number }
     }
 
@@ -106,7 +107,8 @@ extension CollectionTableView {
     func clear(_ cell: TableCursor.Cell, row: TableRow) {
         guard
             let column = table.columns.first(where: { $0.propertyKey == cell.column }),
-            let held = table.cells[row.ref.id]?[cell.column], held.isEditable, held.content != .empty
+            let held = table.cells[row.ref.id]?[cell.column], held.isEditable, held.content != .empty,
+            row.row.mayEdit(cell.column)
         else { return }
         let key = column.propertyKey
         switch column.kind {

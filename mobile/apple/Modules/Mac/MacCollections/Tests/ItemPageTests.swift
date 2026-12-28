@@ -42,6 +42,45 @@ final class ItemPageTests: XCTestCase {
         XCTAssertNil(open(person, "threads", filter: nil))
     }
 
+    func testARelatedCollectionOfASharedProjectOpensInItsTenantAndTheTasksInTheMergedList() {
+        let project = RelatedTarget(itemId: "p1", isProject: true, includesSubprojects: false, spaceId: "s")
+        let matching = project.destination(databaseId: "db", databaseKey: "books", filterJson: "{}", relationKey: nil)
+        let related = project.destination(databaseId: "db", databaseKey: "books", filterJson: nil, relationKey: "r")
+        for destination in [matching, related] {
+            guard case .collection(_, spaceId: "s") = destination else {
+                return XCTFail(String(describing: destination))
+            }
+        }
+        XCTAssertEqual(
+            project.destination(databaseId: "db", databaseKey: "tasks", filterJson: nil, relationKey: nil),
+            .tasks(TasksStart(tab: .all, projectId: "p1", includeSubprojects: false))
+        )
+    }
+
+    // MARK: - Breadcrumb
+    func testTheBreadcrumbOfASharedProjectLeadsToTheMergedListsAndAPersonalParentOpensPersonally() {
+        func header(_ key: String) -> ItemHeader {
+            ItemHeader(
+                itemId: "i", databaseId: "db", databaseKey: key, databaseName: key, icon: nil, color: nil, title: "i"
+            )
+        }
+        let cases: [(String, String?, MacDestination)] = [
+            ("projects", "s", .collection(.whole(databaseKey: "projects", databaseId: nil))),
+            ("files", "s", .collection(.whole(databaseKey: "files", databaseId: nil))),
+            ("books", "s", .collection(.whole(databaseKey: "books", databaseId: "db"), spaceId: "s")),
+            ("projects", nil, .collection(.whole(databaseKey: "projects", databaseId: "db")))
+        ]
+        for (key, spaceId, expected) in cases {
+            let crumbs = MacItemPage.breadcrumb(header(key), parent: nil, spaceId: spaceId)
+            XCTAssertEqual(crumbs.map(\.destination), [expected], "\(key) \(spaceId ?? "-")")
+        }
+        for parentSpace in [nil, "s"] {
+            let parent = ProjectLine(id: "p", title: "Home", color: nil, closed: false, spaceId: parentSpace)
+            let crumbs = MacItemPage.breadcrumb(header("projects"), parent: parent, spaceId: "s")
+            XCTAssertEqual(crumbs.last?.destination, .project(id: "p", spaceId: parentSpace))
+        }
+    }
+
     func testACollectionNamesTheItemItIsConnectedTo() {
         let whole = CollectionTarget.whole(databaseKey: "files", databaseId: nil)
         let own = CollectionTarget.matching(databaseKey: "files", databaseId: nil, filterJson: "{}", relatedTo: "p1")

@@ -9,6 +9,8 @@ struct CollectionAppearance: Equatable {
     // MARK: - Properties
     let databaseKey: String?
     let color: String?
+    /// The tenant of the page.
+    var spaceId: String? = nil
 
     // MARK: - Drawing
     var baseTint: Color { Color(macHex: color) ?? Theme.Colors.appAccent }
@@ -31,7 +33,10 @@ struct CollectionAppearance: Equatable {
 
     func sempTarget(of row: CollectionRow) -> SempTarget {
         let meta = FieldFormat().subtitle(row.subtitle)
-        return .item(id: row.id, title: row.title, databaseKey: databaseKey, meta: meta.isEmpty ? nil : meta)
+        return .item(
+            id: row.id, title: row.title, databaseKey: databaseKey, meta: meta.isEmpty ? nil : meta,
+            spaceId: itemTenant(row.spaceId, databaseKey: databaseKey, in: spaceId)
+        )
     }
 }
 

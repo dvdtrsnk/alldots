@@ -300,7 +300,7 @@ private extension MacProjectRow {
         Button { shell.projectEdits.setPinned(row.id, in: row.node.spaceId, !isPinned) } label: {
             Text(isPinned ? "project.unpin" : "project.pin", bundle: .module)
         }
-        if row.node.canMove {
+        if row.node.takesNewParent {
             Divider()
             Button {
                 shell.projects.send(.tree(.openMovePicker(projectId: row.id)))
@@ -375,7 +375,7 @@ private extension ProjectOutline.Node {
         self.init(
             id: project.id, title: project.name, color: project.color, status: project.status, isDimmed: false,
             isClosed: project.closed, hasParent: false, spaceId: project.spaceId, isShared: project.isShared,
-            readOnly: false
+            readOnly: false, takesNewParent: true
         )
     }
 }

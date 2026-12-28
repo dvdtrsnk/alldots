@@ -21,3 +21,27 @@ extension CollectionTable {
         )
     }
 }
+
+// MARK: - Rights
+extension CollectionState {
+
+    /// The loaded row `id`.
+    func row(_ id: String) -> CollectionRow? {
+        for section in sections {
+            if let row = section.rows.first(where: { $0.id == id }) { return row }
+            if let node = section.tree.first(where: { $0.id == id }) { return node.row }
+        }
+        return nil
+    }
+
+    /// Whether deleting `ids` is offered: not for a single item the person can only read and cannot leave.
+    func offersDeletion(_ ids: [String]) -> Bool {
+        guard ids.count == 1, let row = row(ids[0]) else { return true }
+        return !row.readOnly || row.isShared
+    }
+
+    /// Those of `ids` whose property `propertyKey` the person may change; one that is not loaded counts as theirs.
+    func editable(_ ids: [String], _ propertyKey: String) -> [String] {
+        ids.filter { row($0)?.mayEdit(propertyKey) != false }
+    }
+}

@@ -106,7 +106,8 @@ internal fun ItemDetailsAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readO
 
 /**
  * What a member who can only read may still do: look, answer an invitation, set their own reminder, alarm, alert,
- * travel time, answer and private note, and end the question about a series that was asked before.
+ * travel time, answer and private note, track a repeating task as their habit, and end the question about a series
+ * that was asked before.
  */
 private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
@@ -121,6 +122,7 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     is ItemDetailsAction.SetResponse,
     is ItemDetailsAction.SetPrivateNote,
     is ItemDetailsAction.SetInMyDay,
+    is ItemDetailsAction.SetHabit,
     is ItemDetailsAction.ApplyScope,
     ItemDetailsAction.CancelScope,
     -> true
@@ -134,7 +136,6 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     is ItemDetailsAction.DismissMerge,
     ItemDetailsAction.DismissMergeRefusal, ItemDetailsAction.ConfirmMove, ItemDetailsAction.ConfirmBring,
     ItemDetailsAction.LinkOnlyForMe, ItemDetailsAction.DismissBring,
-    is ItemDetailsAction.SetHabit,
     is ItemDetailsAction.SetTitle,
     ItemDetailsAction.ToggleDone,
     ItemDetailsAction.Skip,

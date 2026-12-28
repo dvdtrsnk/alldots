@@ -34,6 +34,38 @@ final class CalendarEditorTests: XCTestCase {
         XCTAssertTrue(condition())
     }
 
+    func testTheEditorOfAnItemOfATenantAsksItsModelsAndNeverThePersonalOnes() {
+        for spaceId in [nil, "s"] {
+            let models = ScriptedScreenModelFactory()
+            var asked: [String?] = []
+            models.itemDetails = { _, _ in
+                asked.append(nil)
+                return ScriptedItemDetailsScreenModel(state: self.details())
+            }
+            models.space = { id in
+                let space = ScriptedSpaceScreenModelFactory(id)
+                space.itemDetails = { _, _ in
+                    asked.append(id)
+                    return ScriptedItemDetailsScreenModel(state: self.details())
+                }
+                return space
+            }
+            let board = CalendarBoard(
+                place: MacCalendarPlace(mode: .week),
+                model: ScriptedCalendarScreenModel(
+                    state: CalendarState(phase: .content, selectedDay: "2026-12-22", today: "2026-12-22")
+                ),
+                desk: CalendarDesk()
+            )
+            let item = CalendarItem(
+                id: "e", kind: .event, title: "Lunch", color: "", date: "2026-12-22", allDay: false,
+                startMinutes: 600, endMinutes: 660, hasEnd: true, spaceId: spaceId
+            )
+            XCTAssertEqual(board.editor(for: item, models: models).spaceId, spaceId)
+            XCTAssertEqual(asked, [spaceId])
+        }
+    }
+
     func testAnotherChangeWritesWhatWasTypedFirst() {
         let (editor, model) = editor()
         editor.binding(.title).wrappedValue = " Dinner "

@@ -14,11 +14,14 @@ final class ItemDetailsSession: ObservableObject {
     enum Field: CaseIterable, Hashable {
 
         case title, place
+        /// The person's own note on an event of a shared project.
+        case privateNote
 
         var value: KeyPath<ItemDetailsState, String> {
             switch self {
             case .title: \.title
             case .place: \.place
+            case .privateNote: \.privateNote
             }
         }
 
@@ -27,6 +30,7 @@ final class ItemDetailsSession: ObservableObject {
             switch self {
             case .title: .setTitle(text, shown: shown)
             case .place: .setPlace(text, shown: shown)
+            case .privateNote: .setPrivateNote(text)
             }
         }
     }

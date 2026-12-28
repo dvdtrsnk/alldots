@@ -14,6 +14,8 @@ struct NoteFace: Equatable {
     var wordCount = 0
     var lastEditedAt: String?
     var problem: NoteEditorProblem?
+    /// The person can only read the note: the views offer nothing that changes it.
+    var readOnly = false
 }
 
 /// Keeps one text view and the shared model of a note equal. Text typed inside a block changes the view first and is
@@ -43,7 +45,9 @@ final class NoteEditor: NSObject, ObservableObject {
     @Published private(set) var layoutChanges = 0
 
     // MARK: - State
-    var state: NoteEditorState { store.state }
+    var state: NoteEditorState { withRole(store.state) }
+    /// The page around the note lets nothing of it be changed.
+    private let isLocked: Bool
     private(set) var rows = NoteRows()
     private(set) var style = NoteStyle(bodySize: 15, scale: 1)
     /// The toggles closed in this editor.
@@ -106,14 +110,18 @@ final class NoteEditor: NSObject, ObservableObject {
     }
 
     // MARK: - Init
-    init(model: any NoteEditorScreenModel) {
+    init(model: any NoteEditorScreenModel, readOnly: Bool = false) {
+        isLocked = readOnly
         store = ScreenStore(model)
         super.init()
         textView.editor = self
         textView.textStorage?.delegate = self
         caretRequest = store.state.caretRequest
         // The store publishes a state before it holds it, so the state comes as the value.
-        observation = store.$state.sink { [weak self] state in self?.show(state) }
+        observation = store.$state.sink { [weak self] state in
+            guard let self else { return }
+            show(withRole(state))
+        }
         let center = NotificationCenter.default
         center.publisher(for: NSApplication.willTerminateNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.finishWriting() } }
@@ -169,9 +177,14 @@ extension NoteEditor {
             path: state.path,
             wordCount: state.wordCount,
             lastEditedAt: state.lastEditedAt,
-            problem: state.problem
+            problem: state.problem,
+            readOnly: state.readOnly
         )
-        if face != self.face { self.face = face }
+        if face != self.face {
+            let isRoleChanged = face.readOnly != self.face.readOnly
+            self.face = face
+            if isRoleChanged { roleChanged() }
+        }
         if state.saving { owesText = true }
         if state.path.last?.title != renamedTitle || state.problem != nil { renamedTitle = nil }
         guard state.phase == .content, !textView.hasMarkedText() else { return }
@@ -231,7 +244,14 @@ extension NoteEditor {
 
     /// Shows the state again after something kept it from being shown: a composition, or a change of the folds.
     func showAgain() {
-        show(store.state)
+        show(state)
+    }
+
+    private func withRole(_ state: NoteEditorState) -> NoteEditorState {
+        guard isLocked else { return state }
+        var state = state
+        state.readOnly = true
+        return state
     }
 
     func setFolded(_ folded: Set<String>) {
@@ -273,6 +293,18 @@ extension NoteEditor {
 
 // MARK: - Rendering
 extension NoteEditor {
+
+    /// What offers a change goes away, or comes back.
+    private func roleChanged() {
+        if face.readOnly {
+            slashMenu.close()
+            linkEditor.close()
+        }
+        markerElements = []
+        handle.update()
+        formatBar.update()
+        textView.needsDisplay = true
+    }
 
     /// Draws every row anew in the current style; the text, the selection and a composition stay.
     private func restyle() {
@@ -369,12 +401,12 @@ extension NoteEditor {
 // MARK: - Undo
 extension NoteEditor {
 
-    var canUndo: Bool { state.canUndo || !typedRows.isEmpty }
-    var canRedo: Bool { state.canRedo }
+    var canUndo: Bool { !state.readOnly && (state.canUndo || !typedRows.isEmpty) }
+    var canRedo: Bool { !state.readOnly && state.canRedo }
 
-    func undo() { send(.undo) }
+    func undo() { if canUndo { send(.undo) } }
 
-    func redo() { send(.redo) }
+    func redo() { if canRedo { send(.redo) } }
 }
 
 // MARK: - Focus from outside

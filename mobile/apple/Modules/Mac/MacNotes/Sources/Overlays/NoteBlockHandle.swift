@@ -44,7 +44,7 @@ final class NoteBlockHandle {
     func update() {
         guard !isHeld else { return }
         let view = editor.textView
-        guard editor.options.gutter > 0, let index = view.hoveredRow, index < editor.rows.count else {
+        guard editor.options.gutter > 0, !editor.state.readOnly, let index = view.hoveredRow, index < editor.rows.count else {
             add.isHidden = true
             grip.isHidden = true
             return

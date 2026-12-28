@@ -170,6 +170,9 @@ class ItemDetailsViewModel internal constructor(
             },
         ),
     )
+    private val sharedMark: ItemDetailsSharedMark? = dependencies.choices?.let { choices ->
+        ItemDetailsSharedMark(viewModelScope, choices.catalog) { publish() }
+    }
     private val writes = ItemDetailsWrites(viewModelScope)
     private var pendingWrites = 0
 
@@ -364,8 +367,7 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.DeleteFollowing ->
                 if (staying()) delete(undoable = false) { dependencies.items.deleteFollowing(it) }
             // The change was asked for while the person could still make it: a locked sheet only ends the question.
-            is ItemDetailsAction.ApplyScope ->
-                answerScope(action.scope.takeUnless { readOnly || calendarLocked || !staying() })
+            is ItemDetailsAction.ApplyScope -> answerScope(action.scope.takeUnless { !takesScoped() })
             ItemDetailsAction.CancelScope -> answerScope(null)
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
                 meeting?.handle(action)
@@ -384,11 +386,15 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.DismissMergeRefusal -> merge?.dismissRefusal()
             ItemDetailsAction.ConfirmMove -> moveFlow?.confirm()
             ItemDetailsAction.DismissMove -> moveFlow?.dismiss()
-            is ItemDetailsAction.SetHabit ->
-                if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
-            is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
-            is ItemDetailsAction.SetDescription,
-            is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetReminder,
+            // Whether a repeating task is tracked is each person's own; making a task repeat changes the task.
+            is ItemDetailsAction.SetHabit -> if (habitsEnabled && (!readOnly || item?.series != null)) {
+                habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
+            }
+            is ItemDetailsAction.SetTitle, is ItemDetailsAction.SetDescription, is ItemDetailsAction.SetPlace,
+            is ItemDetailsAction.SetPrivateNote,
+            -> if (keepsTexts()) edit(action)
+            ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
+            is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetReminder,
             is ItemDetailsAction.SetDate,
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
             is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
@@ -397,7 +403,7 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
             is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
             is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
-            is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay,
+            is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetInMyDay,
             -> if (staying()) edit(action)
             is ItemDetailsAction.SelectProject -> if (staying()) selectProject(action)
         }
@@ -411,10 +417,22 @@ class ItemDetailsViewModel internal constructor(
      * once one did, a change could only wait for it and then find the event gone, so the person is told that it was not
      * made.
      */
-    private fun staying(): Boolean {
-        val leaving = share?.leaving == true || merge?.merging == true || moveFlow?.sent == true || left
+    /** Whether the change that waits for the answer about its series may still be written. */
+    private fun takesScoped(): Boolean =
+        !(readOnly || calendarLocked) && if (scoped?.change?.isText == true) keepsTexts() else staying()
+
+    private fun staying(): Boolean = keepsTexts() && !refused(moveFlow?.sent == true || left)
+
+    /**
+     * Whether a typed text can still be written. A move to another tenant does not refuse it, since the server finds
+     * the item where it then is.
+     */
+    private fun keepsTexts(): Boolean = !refused(share?.leaving == true || merge?.merging == true)
+
+    /** Tells the person that a change was not made where [leaving] says so. */
+    private fun refused(leaving: Boolean): Boolean {
         if (leaving) update { it.copy(notice = Failed(FailureKind.REJECTED)) }
-        return !leaving
+        return leaving
     }
 
     /** A project of the item's own tenant is an edit; one of another tenant, or leaving a shared one, is a move. */
@@ -823,8 +841,14 @@ class ItemDetailsViewModel internal constructor(
     private fun publish(choicesFailed: Boolean = false, asking: Boolean = state.value.askingScope) {
         val current = item ?: return
         val picked = choices
+        // Only an item of a shared project can carry the mark, so no other sheet reads the list for it.
+        val own = dependencies.choices?.own
+        if (current.project != null && own != null && dependencies.tenants.of(current.id, own) is Tenant.Space) {
+            sharedMark?.read()
+        }
         update { previous ->
             current.toState(previous).copy(
+                project = sharedMark?.on(current.project) ?: current.project,
                 askingScope = asking,
                 choices = when {
                     picked != null -> ChoicesPhase.READY
@@ -873,6 +897,11 @@ class ItemDetailsViewModel internal constructor(
  * A [change] made in the sheet and the one that sets what the sheet [shown] where it writes, `null` when unknown. For a
  * repetition composed over another one than the sheet shows, [repeatVersion] is a version that still had it.
  */
+/** A change of a text a person types, which follows its item while that moves to another tenant. */
+private val ItemChange.isText: Boolean
+    get() = this is ItemChange.Title || this is ItemChange.Description || this is ItemChange.Place ||
+        this is ItemChange.PrivateNote
+
 private class SheetChange(val change: ItemChange, val shown: ItemChange?, val repeatVersion: String?) {
 
     /** [shown] when [item] holds something else there, because it was read again since. */

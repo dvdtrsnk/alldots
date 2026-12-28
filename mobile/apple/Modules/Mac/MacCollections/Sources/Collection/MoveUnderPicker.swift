@@ -80,7 +80,10 @@ private extension MoveUnderPicker {
         EditorRow(isCurrent: isCurrent, action: { move(candidate) }, content: {
             ItemBadge(title: candidate.title, tint: Theme.Colors.appAccent, isRound: true, size: 19)
             VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: candidate.title).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(verbatim: candidate.title).lineLimit(1)
+                    if candidate.isShared { SharedProjectMark().fixedSize() }
+                }
                 if candidate.path.count > 1 {
                     Text(verbatim: ProjectPath.text(candidate.path.dropLast()))
                         .font(MacTypography.caption)

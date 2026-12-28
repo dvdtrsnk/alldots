@@ -1,5 +1,6 @@
 import Combine
 import CoreKit
+import ItemMoves
 import MacKit
 import SwiftUI
 
@@ -41,6 +42,18 @@ struct CalendarQuestions: ViewModifier {
                 message: { Text(verbatim: board.state.problemFailure.macMessage) }
             )
             .background { calendarQuestions }
+            // The page asks, not the popover of the item: an alert on a popover would close with it.
+            .background {
+                Color.clear.background {
+                    Color.clear.itemMoveQuestion(
+                        board.asking?.store.currentState.move ?? ItemMoveView(),
+                        isReady: board.asking?.store.currentState.askingScope == false,
+                        // What was typed is written first; the details take no change once the item moves.
+                        confirm: { board.asking?.send(.confirmMove) },
+                        dismiss: { board.asking?.store.send(.dismissMove) }
+                    )
+                }
+            }
     }
 
     private var calendarQuestions: some View {

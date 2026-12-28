@@ -76,6 +76,9 @@ struct CalendarEventOptions: View {
 
     // MARK: - Dependencies
     let state: ItemDetailsState
+    var canEdit = true
+    /// The alert and the travel time can be set even where the event cannot be changed.
+    var hasOwnValues = false
     let send: (ItemDetailsAction) -> Void
 
     // MARK: - Body
@@ -86,7 +89,7 @@ struct CalendarEventOptions: View {
                     Text(verbatim: CalendarRepeatWords.title(rule)).lineLimit(2)
                 }
                 .accessibilityIdentifier(MacCalendarIdentifiers.editorRepeat)
-                CalendarFormRow(label: "newItem.repeatEnd") { seriesEnd }
+                CalendarFormRow(label: "newItem.repeatEnd") { seriesEnd.disabled(!canEdit) }
             }
             CalendarFormRow(label: "newItem.alert") {
                 CalendarDurationMenu(
@@ -97,6 +100,7 @@ struct CalendarEventOptions: View {
                     choose: { send(.setAlert($0)) }
                 )
                 .accessibilityIdentifier(MacCalendarIdentifiers.editorAlert)
+                .disabled(!canEdit && !hasOwnValues)
             }
             if !state.allDay {
                 CalendarFormRow(label: "newItem.travel") {
@@ -105,6 +109,7 @@ struct CalendarEventOptions: View {
                         name: CalendarDurations.travel, choose: { send(.setTravel($0)) }
                     )
                     .accessibilityIdentifier(MacCalendarIdentifiers.editorTravel)
+                    .disabled(!canEdit && !hasOwnValues)
                 }
             }
         }
@@ -220,7 +225,7 @@ struct CalendarProjectRow: View {
                 HStack(spacing: 5) {
                     if let project = state.project {
                         CalendarDot(color: project.color ?? "", size: 8)
-                        Text(verbatim: project.title).lineLimit(1)
+                        CalendarProjectName(name: project.title, isShared: project.isShared)
                     } else {
                         Text("details.noProject", bundle: .module).foregroundStyle(.secondary)
                     }
@@ -232,14 +237,20 @@ struct CalendarProjectRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text("details.project", bundle: .module))
             .accessibilityValue(
-                state.project.map { Text(verbatim: $0.title) } ?? Text("details.noProject", bundle: .module)
+                state.project.map {
+                    Text(verbatim: CalendarProjectName.spoken($0.title, isShared: $0.isShared))
+                } ?? Text("details.noProject", bundle: .module)
             )
+            .disabled(isMoving)
             .accessibilityIdentifier(MacCalendarIdentifiers.editorProject)
             .macPopover(isPresented: $isPicking, width: 300) {
                 CalendarProjectPicker(state: state, send: send) { isPicking = false }
             }
+            if isMoving { ProgressView().controlSize(.mini) }
             if let project = state.project {
-                Button { open(.project(id: project.id)) } label: { Image(systemName: "arrow.up.right") }
+                Button { open(.project(id: project.id, spaceId: project.spaceId)) } label: {
+                    Image(systemName: "arrow.up.right")
+                }
                     .buttonStyle(.plain)
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.secondary)
@@ -248,6 +259,8 @@ struct CalendarProjectRow: View {
             if let link = state.projectLink, link.state != .derived { linkMark(link) }
         }
     }
+
+    private var isMoving: Bool { state.move.preparing || state.move.working }
 
     /// The project was taken over from another item, or was and no longer is.
     private func linkMark(_ link: ValueLink) -> some View {
@@ -314,7 +327,10 @@ struct CalendarProjectPicker: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 row(id: nil, title: String(localized: "details.noProject", bundle: .module), color: nil)
                 ForEach(state.projectChoices) { project in
-                    row(id: project.id, title: project.path.joined(separator: " › "), color: project.color)
+                    row(
+                        id: project.id, title: project.path.joined(separator: " › "), color: project.color,
+                        isShared: project.isShared
+                    )
                 }
                 if state.projectChoices.isEmpty {
                     Text("details.project.noMatch", bundle: .module).foregroundStyle(.secondary).padding(8)
@@ -325,14 +341,14 @@ struct CalendarProjectPicker: View {
         .frame(height: 260)
     }
 
-    private func row(id: String?, title: String, color: String?) -> some View {
+    private func row(id: String?, title: String, color: String?, isShared: Bool = false) -> some View {
         Button {
             send(.selectProject(id))
             done()
         } label: {
             HStack(spacing: 7) {
                 CalendarDot(color: color ?? "#8E8E93", size: 8).opacity(id == nil ? 0.3 : 1)
-                Text(verbatim: title).lineLimit(1).truncationMode(.head)
+                CalendarProjectName(name: title, isShared: isShared).truncationMode(.head)
                 Spacer(minLength: 0)
                 if state.project?.id == id { Image(systemName: "checkmark").foregroundStyle(.secondary) }
             }
