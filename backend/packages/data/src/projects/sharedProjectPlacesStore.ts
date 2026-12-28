@@ -83,6 +83,16 @@ export async function deleteSharedProjectPlace(client: PoolClient, projectId: st
   return result.rowCount ?? 0;
 }
 
+/** Takes the parent out of the row of one project, for a pointer that says where it stands; no row is made. */
+export async function clearSharedProjectParent(client: PoolClient, projectId: string): Promise<number> {
+  const result = await client.query(
+    `UPDATE shared_project_places SET parent_project_id = NULL, updated_at = now()
+      WHERE tenant_id = app_tenant_default() AND project_item_id = $1 AND parent_project_id IS NOT NULL`,
+    [projectId],
+  );
+  return result.rowCount ?? 0;
+}
+
 /** Takes the option key out of the areas of every row. */
 export async function removeSharedProjectArea(client: PoolClient, optionKey: string): Promise<number> {
   const result = await client.query(

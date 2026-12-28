@@ -51,11 +51,14 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     copy. What the return of another project wrote into an original (`project_returned_values`) goes into no copy of
     this one. The original stays, and the owner keeps, per field, the value the copy last took from it
     (`project_transfer_copies.base`).
-    Any other edge becomes a pointer of the owner (`personal_space_links`). The shared project's parent is a pointer of
-    the owner: the relation routes and a place the owner sets change it, and the return makes it an edge. The share
-    records it in the owner's `shared_project_places` too, and a member's place holds that member's own parent there; a parent
-    the owner sets through a place leaves that column empty, and a write of areas alone keeps it. The return reads it only for an owner who did not share the project
-    and has no pointer or edge above it.
+    Any other edge becomes a pointer of the owner (`personal_space_links`), the one from the shared project's parent
+    too, and the return makes it an edge. Each person has at most one parent of their own for the root of a shared
+    project, kept in their personal tenant in one of two places, never both: a pointer, or `parent_project_id` of their
+    `shared_project_places` row. The relation routes write and remove the pointer, and writing it empties the column in
+    the same transaction. A parent the owner sets through a place is a pointer; a member's is the column and takes the
+    pointer away. Both writes hold the pointer's lock. A write of areas alone keeps either, and the share writes no
+    parent into the owner's row. A read of places answers the pointer, else the column. The return reads the column
+    only for an owner who did not share the project and has no pointer or edge above it.
   - The Files items linked to a moved item move with their ids when every use of them is in the set, and are copied when
     something outside uses them too. The pages of the moved items and of their subpages at any depth go along, and so do
     those of the copied people and companies (_Pages and blocks_). A trashed subpage stays in the owner's trash, where it
