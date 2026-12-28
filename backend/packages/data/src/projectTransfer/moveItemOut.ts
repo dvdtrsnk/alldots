@@ -4,11 +4,12 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
+import { EVENT_SERIES_ID_PROPERTY_KEY } from "../calendar/eventOccurrenceId.js";
 import { enqueueRemindersResync } from "../calendar/remindersResync.js";
 import { lockTrashPurge } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
-import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import {
   deleteSharedProjectPlace,
   listSharedProjectPlaces,
@@ -36,7 +37,7 @@ import {
 } from "./sharedHealthRecords/lifecycle.js";
 import { lockSharing } from "./sharedHealthRecords/follow.js";
 import { requireTargetProject } from "./shareMove.js";
-import { DATABASE_KEY_SQL, requireDatabaseId } from "./systemSchema.js";
+import { DATABASE_KEY_SQL, requireDatabaseId, requireDefinition } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import { NotPreparedError } from "./transferStorage.js";
@@ -79,11 +80,30 @@ export async function readLeavingSet(
       WHERE tenant_id = app_tenant_default() AND database_id = ANY($1::uuid[]) AND deleted_at IS NOT NULL`,
     [set.databaseIds],
   );
+  // A series leaves with the days cancelled in it, or they would come back.
+  const cancelled = await client.query<{ id: string }>(
+    `SELECT day.id FROM items day
+      WHERE day.tenant_id = app_tenant_default() AND day.database_id = $2 AND day.deleted_at IS NOT NULL
+        AND day.properties ->> $3 = ANY($1::text[])
+        AND NOT EXISTS (SELECT 1 FROM item_relations own WHERE own.tenant_id = day.tenant_id
+                          AND own.relation_definition_id = $4 AND own.item_b = day.id
+                          AND NOT EXISTS (SELECT 1 FROM item_relations master WHERE master.tenant_id = own.tenant_id
+                                AND master.relation_definition_id = $4 AND master.item_a = own.item_a
+                                AND master.item_b::text = day.properties ->> $3))`,
+    [
+      set.itemIds,
+      requireDatabaseId(set.schema, EVENTS_MODULE_ID),
+      EVENT_SERIES_ID_PROPERTY_KEY,
+      requireDefinition(set.schema, "projects.events").id,
+    ],
+  );
   return {
     item,
     projectIds,
     set: {
-      itemIds: [...new Set([...set.itemIds, ...mail, ...trashed.rows.map((row) => row.id)])].sort(),
+      itemIds: [
+        ...new Set([...set.itemIds, ...mail, ...[...trashed.rows, ...cancelled.rows].map((row) => row.id)]),
+      ].sort(),
       databaseIds: set.databaseIds,
     },
   };
