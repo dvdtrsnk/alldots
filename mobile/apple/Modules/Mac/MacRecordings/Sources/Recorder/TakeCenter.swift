@@ -121,7 +121,8 @@ private extension TakeCenter {
     func begin(_ purpose: TakePurpose, models: any ScreenModelFactory) -> Take? {
         if let take, take.store.currentState.phase != .idle { return nil }
         end()
-        let take = Take(purpose: purpose, store: ScreenStore(models.recorder(eventId: purpose.eventId, in: purpose.spaceId)))
+        let recorder = models.recorder(eventId: purpose.eventId, in: purpose.spaceId)
+        let take = Take(purpose: purpose, store: ScreenStore(recorder))
         self.take = take
         openWork.register(self)
         follow(take)

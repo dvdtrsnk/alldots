@@ -197,7 +197,7 @@ extension ScreenStore where State == TranscriptState, Action == TranscriptAction
 
     /// Sends a change that a page closed meanwhile must not cancel.
     func write(_ action: TranscriptAction) {
-        send(action) { $0.working }
+        send(action) { $0.working || $0.move.working }
     }
 
     /// The length of the recording: the player's once it loaded the audio, the server's until then.

@@ -97,7 +97,9 @@ final class InboxTextTests: XCTestCase {
     func testEveryRefusalAndTheOmittedValuesHaveWords() {
         assertWords(InboxSpaceRefusal.allCases.map(\.message))
         let destination = InboxDestination(
-            target: InboxSpaceTarget(spaceId: "s", spaceName: "Cottage", project: ProjectRef(id: "p", title: "Cottage")),
+            target: InboxSpaceTarget(
+                spaceId: "s", spaceName: "Cottage", project: ProjectRef(id: "p", title: "Cottage")
+            ),
             omitted: ["People"],
             omitsUnnamed: true
         )
@@ -108,8 +110,12 @@ final class InboxTextTests: XCTestCase {
 
     /// The catalog holds both languages, which the bundle of one test run does not show.
     func testTheWordsOfASharedProjectExistInEnglishAndCzech() throws {
-        let cs = try XCTUnwrap(Bundle(path: XCTUnwrap(Bundle(for: InboxDesk.self).path(forResource: "cs", ofType: "lproj"))))
-        let en = try XCTUnwrap(Bundle(path: XCTUnwrap(Bundle(for: InboxDesk.self).path(forResource: "en", ofType: "lproj"))))
+        let cs = try XCTUnwrap(Bundle(path: XCTUnwrap(
+            Bundle(for: InboxDesk.self).path(forResource: "cs", ofType: "lproj")
+        )))
+        let en = try XCTUnwrap(Bundle(path: XCTUnwrap(
+            Bundle(for: InboxDesk.self).path(forResource: "en", ofType: "lproj")
+        )))
         let keys = [
             "notFound", "notOwner", "projectUnavailable", "moduleOff", "notForSpace", "projectHasCompany", "cardChanged"
         ].map { "inbox.destination.refusal." + $0 } + ["inbox.destination.omitted", "inbox.destination.shared"]

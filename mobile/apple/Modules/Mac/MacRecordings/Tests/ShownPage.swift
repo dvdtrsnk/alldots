@@ -82,7 +82,9 @@ final class ShownPage {
 
     /// The buttons of the alert or sheet on the page.
     var sheetButtons: [NSButton] {
-        func below(_ view: NSView) -> [NSButton] { ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(below) }
+        func below(_ view: NSView) -> [NSButton] {
+            ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(below)
+        }
         return sheet?.contentView.map(below) ?? []
     }
 
