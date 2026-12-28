@@ -58,6 +58,32 @@ enum MacMailIdentifiers {
     static let ownDraftPrefix = "mail.thread.ownDraft."
     static let selection = "mail.selection"
 
+    // MARK: - Shared projects
+    /// The ones of a link, a new task and a copy are followed by `.` and the id of the project.
+    static let spaceLink = "mail.thread.space.link"
+    static let spaceLinkAdd = "mail.thread.space.link.add"
+    static let spaceLinkOpen = "mail.thread.space.link.open"
+    static let spaceLinkSuggestion = "mail.thread.space.link.suggestion"
+    static let spaceLinkRemove = "mail.thread.space.link.remove"
+    static let spacePicker = "mail.thread.space.picker"
+    static let spacePickerSearch = "mail.thread.space.picker.search"
+    static let spacePickerRetry = "mail.thread.space.picker.retry"
+    static let spacePickerProjectPrefix = "mail.thread.space.picker.project."
+    static let spaceFailure = "mail.thread.space.failure"
+    static let spaceTaskAdd = "mail.thread.space.task.add"
+    static let spaceTaskMade = "mail.thread.space.task.made"
+    static let spaceTaskForm = "mail.thread.space.task.sheet"
+    static let spaceTaskName = "mail.thread.space.task.name"
+    static let spaceTaskNotice = "mail.thread.space.task.notice"
+    static let spaceTaskHasDay = "mail.thread.space.task.hasDay"
+    static let spaceTaskDay = "mail.thread.space.task.day"
+    static let spaceTaskCreate = "mail.thread.space.task.create"
+    static let attachmentCopyMenuPrefix = "mail.thread.attachment.copyMenu."
+    static let attachmentCopyPrefix = "mail.thread.attachment.copy."
+    static let attachmentCopyingPrefix = "mail.thread.attachment.copying."
+    static let attachmentCopyOpenPrefix = "mail.thread.attachment.copyOpen."
+    static let attachmentCopyFailurePrefix = "mail.thread.attachment.copyFailure."
+
     // MARK: - Compose
     static let composeScreen = "mail.compose.screen"
     static let composeSend = "mail.compose.send"

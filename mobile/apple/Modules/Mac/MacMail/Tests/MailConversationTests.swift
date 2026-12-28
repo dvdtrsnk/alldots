@@ -1,5 +1,7 @@
 import CoreKit
+import MacKit
 @testable import MacMail
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -42,9 +44,17 @@ final class MailConversationTests: XCTestCase {
             project: MailLinkedValue(text: nil, link: nil), savePhase: .saving
         )
         let message = MailMessageItem(emailId: "e", fromName: "", fromAddress: "", attachments: [file])
+        let copied = MailAttachmentItem(
+            attachmentId: "f", filename: "a.pdf", contentType: "application/pdf", byteSize: 1,
+            project: MailLinkedValue(text: nil, link: nil),
+            spaceCopies: [MailSpaceProjectRef(spaceId: "s", projectId: "p"): MailAttachmentCopy(phase: .saving)]
+        )
+        let copying = MailMessageItem(emailId: "e", fromName: "", fromAddress: "", attachments: [copied])
         for busy in [
             MailThreadState(acting: true), MailThreadState(creatingTask: true), MailThreadState(sendPhase: .sending),
-            MailThreadState(messages: [message])
+            MailThreadState(messages: [message]), MailThreadState(messages: [copying]),
+            MailThreadState(space: MailThreadSpaceState(writingLink: true)),
+            MailThreadState(space: MailThreadSpaceState(creatingTask: true))
         ] {
             let model = ScriptedMailThreadScreenModel(state: busy)
             weak var left: MailThreadStore?
@@ -76,6 +86,120 @@ final class MailConversationTests: XCTestCase {
             for _ in 0..<200 where left != nil { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertNil(left)
         }
+    }
+
+    // MARK: - Shared projects
+    func testNothingSharedIsDrawnWithoutALinkAndWithoutARightToLink() async throws {
+        let page = try await shown(MailThreadSpaceState())
+        defer { page.close() }
+        XCTAssertFalse(page.identifiers().contains { $0.hasPrefix("mail.thread.space.") })
+    }
+
+    func testEveryLinkTheSuggestionAndTheButtonAreDrawn() async throws {
+        let page = try await shown(MailThreadSpaceState(
+            canLink: true,
+            links: [link("p1"), link("p2", usable: false)],
+            suggested: link("p3")
+        ))
+        defer { page.close() }
+        let identifiers = page.identifiers()
+        for expected in [
+            MacMailIdentifiers.spaceLink + ".p1", MacMailIdentifiers.spaceLink + ".p2",
+            MacMailIdentifiers.spaceLinkSuggestion + ".p3", MacMailIdentifiers.spaceLinkAdd,
+            MacMailIdentifiers.spaceTaskAdd + ".p1"
+        ] {
+            XCTAssertTrue(identifiers.contains(expected), expected)
+        }
+        XCTAssertFalse(identifiers.contains(MacMailIdentifiers.spaceTaskAdd + ".p2"), "a gone project takes no task")
+    }
+
+    func testASuggestionOnlyAsks() async throws {
+        let model = ScriptedMailThreadScreenModel(state: state(MailThreadSpaceState(suggested: link("p3"))))
+        let page = try await shown(model)
+        defer { page.close() }
+        page.press(MacMailIdentifiers.spaceLinkSuggestion + ".p3")
+        await page.until { !model.actions.isEmpty }
+        XCTAssertEqual(model.actions.last, .space(.link(spaceId: "s", projectId: "p3")))
+    }
+
+    func testEveryLinkedProjectTakesACopyAndShowsHowItWent() async throws {
+        let refused = MailSpaceFailure(kind: .rejected, refusal: .notOwner)
+        let file = MailAttachmentItem(
+            attachmentId: "f", filename: "a.pdf", contentType: "application/pdf", byteSize: 1,
+            project: MailLinkedValue(text: nil, link: nil),
+            spaceCopies: [
+                MailSpaceProjectRef(spaceId: "s", projectId: "p1"): MailAttachmentCopy(phase: .saving),
+                MailSpaceProjectRef(spaceId: "s", projectId: "p2"): MailAttachmentCopy(phase: .failed, failure: refused),
+                MailSpaceProjectRef(spaceId: "s", projectId: "p3"): MailAttachmentCopy(
+                    item: MailSpaceItem(kind: .file, spaceId: "s", itemId: "i")
+                )
+            ]
+        )
+        let message = MailMessageItem(
+            emailId: "e", fromName: "", fromAddress: "", attachments: [file], expanded: true
+        )
+        let model = ScriptedMailThreadScreenModel(state: state(
+            MailThreadSpaceState(links: [link("p1"), link("p2"), link("p3")]), messages: [message]
+        ))
+        let page = try await shown(model)
+        defer { page.close() }
+        let identifiers = page.identifiers()
+        XCTAssertTrue(identifiers.contains(MacMailIdentifiers.attachmentCopyingPrefix + "f.p1"))
+        XCTAssertTrue(identifiers.contains(MacMailIdentifiers.attachmentCopyFailurePrefix + "f.p2"))
+        page.press(MacMailIdentifiers.attachmentCopyOpenPrefix + "f.p3")
+        await page.until { !model.actions.isEmpty }
+        XCTAssertEqual(
+            model.actions.last, .open(.inSpace(MailSpaceItem(kind: .file, spaceId: "s", itemId: "i")))
+        )
+    }
+
+    func testAFailedTaskKeepsItsFormAndAMadeTaskOpens() async throws {
+        let made = MailSpaceMadeTask(
+            item: MailSpaceItem(kind: .task, spaceId: "s", itemId: "k"), name: "Call", spaceName: "Cottage"
+        )
+        let model = ScriptedMailThreadScreenModel(state: state(MailThreadSpaceState(madeTask: made)))
+        let page = try await shown(model)
+        defer { page.close() }
+        page.press(MacMailIdentifiers.spaceTaskMade)
+        await page.until { !model.actions.isEmpty }
+        XCTAssertEqual(model.actions.last, .open(.inSpace(made.item)))
+    }
+
+    func testWhatIsOpenedInASharedProjectNamesItsTenant() async throws {
+        let model = ScriptedMailThreadScreenModel(state: state(MailThreadSpaceState()))
+        let page = try await shown(model)
+        defer { page.close() }
+        let opened: [(MailSpaceItemKind, String, MacDestination)] = [
+            (.project, "p", .project(id: "p", spaceId: "s")),
+            (.task, "k", .item(kind: .task, id: "k", spaceId: "s")),
+            (.file, "f", .collectionItem(id: "f", databaseKey: "files", spaceId: "s"))
+        ]
+        await page.check(model, opened.map { kind, id, destination in
+            (MailThreadEffect.openInSpace(MailSpaceItem(kind: kind, spaceId: "s", itemId: id)),
+             RecordingMacNavigator.Call.open(destination, destination.naturalDisposition))
+        })
+    }
+
+    private func link(_ projectId: String, usable: Bool = true) -> MailSpaceProjectView {
+        MailSpaceProjectView(
+            project: MailSpaceProjectRef(spaceId: "s", projectId: projectId),
+            phase: usable ? .ready : .unavailable, usable: usable, projectName: projectId, spaceName: "Cottage"
+        )
+    }
+
+    private func state(_ space: MailThreadSpaceState, messages: [MailMessageItem] = []) -> MailThreadState {
+        MailThreadState(phase: .content, messages: messages, space: space)
+    }
+
+    private func shown(_ space: MailThreadSpaceState) async throws -> ShownPage {
+        try await shown(ScriptedMailThreadScreenModel(state: state(space)))
+    }
+
+    private func shown(_ model: ScriptedMailThreadScreenModel) async throws -> ShownPage {
+        let view = MailConversationView(store: MailThreadStore(model), drafts: []) {}
+        let page = try ShownPage(AnyView(view))
+        await page.until { page.identifiers().contains(MacMailIdentifiers.thread) }
+        return page
     }
 
     // MARK: - Signals

@@ -11,6 +11,8 @@ struct MailMessageView: View {
 
     // MARK: - Dependencies
     let message: MailMessageItem
+    /// The shared projects a file can be copied into.
+    var projects: [MailSpaceProjectView] = []
     let send: (MailThreadAction) -> Void
     @Environment(\.mailComposer)
     private var composer
@@ -159,7 +161,10 @@ private extension MailMessageView {
                 MailAttachmentTile(
                     file: file,
                     save: { send(.saveAttachment(emailId: message.id, attachmentId: file.id)) },
-                    open: { send(.open(.file(fileItemId: $0))) }
+                    open: { send(.open(.file(fileItemId: $0))) },
+                    projects: projects,
+                    copy: { send(.copyAttachment(emailId: message.id, attachmentId: file.id, project: $0)) },
+                    openCopy: { send(.open(.inSpace($0))) }
                 )
             }
         }
