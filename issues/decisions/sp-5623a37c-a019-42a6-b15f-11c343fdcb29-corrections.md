@@ -101,6 +101,19 @@ Exact changes in `issues/items/sp-01b69e94-1796-4eed-8b73-12f6a153c2ce.md`:
 - ````` from the page of the project and from the page of the record.⏎ ````` became ````` from the page of the project and from the page of the record.⏎- "New" in the list of health records of a shared project asks it too: the shared layer makes the record as the person's own and sets `CollectionState.bring`, which no screen draws yet. The alert is on `CollectionScreen`, with `.confirmBring`, `.linkOnlyForMe` and `.dismissBring`. After "Cancel" the record stays the person's own, without a link to the project.⏎ `````
 - ````` taking out and bringing in send nothing before the answer.⏎ ````` became ````` taking out and bringing in send nothing before the answer. A new health record in the list of a shared project asks, with each of the three answers.⏎ `````
 
+## The mark in the search (2026-12-28)
+
+Question: the trial of the pull request showed the mark at subprojects, tasks and events of a shared project in the search panel. Section 1 of the approved screens gives it to the project alone. Where is it corrected? Decided by the controller.
+
+- **In the shared search, by this issue** (chosen). `SearchEverywhere` set `shared` for every match of the space of a shared project. The comment in CoreKit already says that the value means the root. The iPhone draws the mark at every match of the kind project that has the value, so it marked subprojects too and is right with the same change.
+- *A test for the root on the Mac.* Rejected: the panel does not know which project the space holds, and the iPhone would stay wrong.
+
+Exact changes in `issues/items/sp-5623a37c-a019-42a6-b15f-11c343fdcb29.md`:
+
+- ````` from `SearchResult.isShared`; the mark stands ````` became ````` from `SearchResult.isShared`; `SearchResult.isShared` is true only for the project a shared project is shared as, and the shared search says so: `SearchEverywhere.kt` (`mobile/shared/domain`) sets `shared` for the match whose `itemId` is that of `space.project`, not for every match of its space. A subproject, a task or an event has no mark and names the project. The iPhone, which draws the mark at any project with the value, follows by it; the comments at `shared` and `isShared` say the same. The mark stands `````
+- ````` - mobile/docs/architecture.md (one bullet of *The Mac app*) ````` became ````` - mobile/shared: `domain/…/{SearchEverywhere,Search}.kt`, `presentation/…/SearchState.kt` (the comment), `presentation/src/commonTest/…/SearchSpacesTest.kt` (step 8)⏎- mobile/docs/architecture.md (one bullet of *The Mac app*) `````
+- ````` ⌘Return and ⌥Return open it in its tenant. ````` became ````` ⌘Return and ⌥Return open it in its tenant. `SearchSpacesTest` (Kotlin, run): of one shared project the root is `shared`; its subproject, a task, an event and a mail without an item are not and have its name; nothing of a space made by hand is. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26; *The tenant of a row that is given to Semp* and *Rights by the shared state, own health records and the title of nothing to delete* 2026-12-28.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26; *The tenant of a row that is given to Semp* and *Rights by the shared state, own health records and the title of nothing to delete* 2026-12-28; *The mark in the search* 2026-12-28.
