@@ -1253,8 +1253,9 @@ How a switched-off module that owns databases closes them to every reader is dec
   change that happens while the job runs queues another. A rolled-back change queues nothing. The write hooks of a
   transcript queue the recompute of its speakers whether or not the app module is on; while it is off, that recompute
   ignores the transcript.
-  A person with a copy in a shared project keeps the stored date when the recompute derives an older one or none, since
-  the events and transcripts that moved there are no longer read.
+  A person with a copy in a shared project keeps the stored date when a recompute derives an older one or none, since
+  the events and transcripts that moved there are no longer read. The recompute of the app module switch above does not
+  keep it, so that the date of a hidden recording is taken away.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
   refused with 403 `app_module_disabled`. While Transcripts is off that includes the recording cards and the Event and

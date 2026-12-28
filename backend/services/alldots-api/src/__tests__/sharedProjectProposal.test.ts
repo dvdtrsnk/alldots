@@ -5,6 +5,7 @@ import { createRuntimeRolePool, getTestPool, resetDatabase } from "@alldots/data
 import { shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
 import { newShareOwner, type ShareOwner } from "@alldots/data/testSupport/projectTransferFixtures";
 import { runInTenant, type AiGatewayClientPort, type AiGatewayCompletionInput } from "@alldots/shared";
+import { parseJournalEntryAnswer } from "../journalEntryProposal.js";
 import { createProposalComputation } from "../proposalComputation.js";
 
 let admin: Pool;
@@ -116,6 +117,24 @@ describe("a captured text beside a shared project", () => {
 
     expect(JSON.stringify(card?.proposal)).toContain(staying);
     expect(JSON.stringify(card?.proposal)).not.toContain(shared);
+  });
+
+  it("lets a journal entry name a project of one's own and never a shared one", () => {
+    const own = "0f8c1a52-7c0e-4d0b-9a43-1d6f2f1c9a10";
+    const workspace = [
+      {
+        moduleId: "projects" as const,
+        databaseId: "projects",
+        items: [
+          { id: own, name: "Kitchen", status: "inProgress" },
+          { id: shared, name: "Garden", status: "inProgress", shared: true as const },
+        ],
+      },
+    ];
+    const named = (projectId: string) => parseJournalEntryAnswer({ markdown: "Dug.", projectId }, workspace).properties;
+
+    expect(named(own)).toMatchObject({ projectId: own });
+    expect(named(shared)).not.toHaveProperty("projectId");
   });
 
   it.each([

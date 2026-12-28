@@ -107,15 +107,15 @@ export interface JournalInboxOpenTarget {
   spaceId?: string;
 }
 
-/**
- * Null when the card recorded no readable primary result, that item is in a space the person is no member of, or it is
- * one of their own and no longer live. An item in a space is not read there.
- */
 export async function isMemberOfSpace(client: PoolClient, spaceId: string): Promise<boolean> {
   const userId = await getTenantUserId(client);
   return userId !== null && (await getActiveSpaceMembership(client, spaceId, userId)) !== null;
 }
 
+/**
+ * Null when the card recorded no readable primary result, that item is in a space the person is no member of, or it is
+ * one of their own and no longer live. An item in a space is not read there.
+ */
 async function openTargetOf(client: PoolClient, card: ItemRow): Promise<JournalInboxOpenTarget | null> {
   const results = z.array(confirmationResultSchema).safeParse(card.properties.results ?? []);
   if (!results.success) return null;

@@ -1173,14 +1173,16 @@ to a shared project.
   mail-thread guard and the Threads item lock: exactly one matching `inProgress`/`longTerm` project, or the deepest of
   several that lie on one ancestor chain, is written by the resolver link rule `threadProjectFromSignals` (no inputs, so
   nothing else queues it; source: the project, key `mailSignals`) without a model call; other matches restrict the
-  model's candidates to them; none leaves every active project as before. A thread that inherited from its company
+  model's personal candidates to them; none leaves every active project as before. The own active shared projects are
+  candidates too (_Beside a shared project_). A thread that inherited from its company
   before the task runs is left alone, and the company rules leave a signal link alone.
-- The candidates the model sees are `{ id, name, status }` (`mailThreadProject`, one gateway call), where the
+- The candidates the model sees are `{ id, name, status }`, and `shared: true` for a shared one (`mailThreadProject`,
+  one gateway call), where the
   `name` of a project without a live parent is its stored name, uncut and with its whitespace as stored, and the
   `name` of a subproject is its bounded path, `Parent > Child`: the names of its live ancestors from the top, of any
   status, then its own, each cut to 60 characters with its whitespace collapsed and an empty name left out, so a path
   of the ten levels a tree has stays under 700 characters. A trashed parent is not shown, since the child reads as a
-  root and keeps its stored name. The ancestors of all candidates, at most 50, are one statement. The answer is
+  root and keeps its stored name. The ancestors of the personal candidates, at most 50, are one statement. The answer is
   checked against the candidate ids.
 
 ### Thread refs

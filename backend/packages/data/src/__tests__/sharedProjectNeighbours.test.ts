@@ -25,7 +25,7 @@ import {
   PROCESSING_PROPOSALS_MODULE_ID,
 } from "../seed/inboxPipelineKeys.js";
 import { createMailProjectTreeWorld, type MailProjectTreeWorld } from "../testSupport/mailProjectTreeFixtures.js";
-import { endShare, shareWithEditor } from "../testSupport/projectReturnFixtures.js";
+import { asEditor, endShare, shareWithEditor, spaceWorld } from "../testSupport/projectReturnFixtures.js";
 import { newShareOwner, runTransferStrictly, type ShareOwner } from "../testSupport/projectTransferFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -279,6 +279,32 @@ describe("a card for a shared project", () => {
 
     await asOwner(() => createReopenProposalRouteHandler(pool)(context(cardId)));
     expect(await liveTasks(spaceId)).toEqual([]);
+  });
+
+  it.each([
+    { when: "is not the card's project", current: false, offered: [] },
+    { when: "is the card's project", current: true, offered: [{ disabled: true }] },
+  ])("offers an archived shared project disabled or not at all when it $when", async ({ current, offered }) => {
+    const shared = await mail.project("Garden");
+    const staying = await mail.project("Kitchen");
+    const share = await shareWithEditor(admin, pool, owner, shared);
+    const cardId = await taskCard(current ? shared : staying);
+    const space = await spaceWorld(pool, share);
+    await asEditor(share, () =>
+      space.cp.updateItem({
+        databaseId: space.databaseId("projects"),
+        itemId: shared,
+        propertiesPatch: { status: "archived" },
+      }),
+    );
+
+    const answer = await asOwner(() =>
+      createProposalOptionsRouteHandler(pool)(context(cardId, `/api/proposals/${cardId}/options?field=project`)),
+    );
+    const option = z.object({ id: z.string().nullable(), disabled: z.boolean() });
+    const { options } = z.object({ body: z.object({ options: z.array(option) }) }).parse(answer).body;
+
+    expect(options.filter((entry) => entry.id === shared)).toEqual(offered.map((entry) => ({ id: shared, ...entry })));
   });
 });
 
