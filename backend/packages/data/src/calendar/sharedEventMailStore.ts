@@ -185,3 +185,17 @@ export async function takeSharedEventMail(
   );
   return rows.map(rowOf);
 }
+
+/** The Events among `eventIds` of one space are in another one now. */
+export async function rekeySharedEventMail(
+  client: PoolClient,
+  eventIds: readonly string[],
+  fromSpaceId: string,
+  toSpaceId: string,
+): Promise<void> {
+  await client.query(
+    `UPDATE shared_event_mail SET space_tenant_id = $3
+      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $2 AND event_id = ANY($1::uuid[])`,
+    [eventIds, fromSpaceId, toSpaceId],
+  );
+}

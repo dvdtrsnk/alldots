@@ -299,3 +299,26 @@ export async function listFollowedOfSpace(client: PoolClient, spaceTenantId: str
   );
   return rows.map((row) => row.original_id);
 }
+
+/**
+ * Ties the rows of the files, pages and databases among what moves to the space it moves to. A file or page that space
+ * has a copy of already loses its row: it arrives as an item of its own.
+ */
+export async function rekeyCopies(
+  client: PoolClient,
+  fromSpaceId: string,
+  toSpaceId: string,
+  moved: { itemIds: readonly string[]; databaseIds: readonly string[] },
+): Promise<void> {
+  const ofMoved = `c.tenant_id = app_tenant_default() AND c.space_tenant_id = $1
+    AND ((c.kind IN ('file', 'page') AND c.copy_id = ANY($3::uuid[]))
+      OR (c.kind = 'database' AND c.original_id = ANY($4::uuid[])))`;
+  const params = [fromSpaceId, toSpaceId, moved.itemIds, moved.databaseIds];
+  await client.query(
+    `DELETE FROM project_transfer_copies c WHERE ${ofMoved}
+        AND EXISTS (SELECT 1 FROM project_transfer_copies o WHERE o.tenant_id = c.tenant_id
+                      AND o.space_tenant_id = $2 AND o.original_id = c.original_id)`,
+    params,
+  );
+  await client.query(`UPDATE project_transfer_copies c SET space_tenant_id = $2 WHERE ${ofMoved}`, params);
+}

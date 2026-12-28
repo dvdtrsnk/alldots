@@ -1087,3 +1087,9 @@ export async function getEventAccountCalendar(
   const row = rows[0];
   return row === undefined ? null : { calendarItemId: row.id, readOnly: row.read_only, tracked: row.tracked };
 }
+
+/** The person's remote state of the Events follows them from the space `from` into the space `to`. */
+export async function rekeyBoundStates(db: Queryable, ids: readonly string[], from: string, to: string): Promise<void> {
+  const sql = "UPDATE bound_event_remote_state SET space_tenant_id = $3 WHERE space_tenant_id = $2";
+  await db.query(`${sql} AND space_event_id = ANY($1::uuid[])`, [ids, from, to]);
+}

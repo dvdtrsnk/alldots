@@ -156,3 +156,17 @@ export async function closeSpaceHandoff(
   );
   return rowCount === 1;
 }
+
+/** The hand-offs to the projects among `projectIds`, which moved from one space into another. */
+export async function rekeySpaceHandoffs(
+  client: PoolClient,
+  projectIds: readonly string[],
+  fromSpaceId: string,
+  toSpaceId: string,
+): Promise<void> {
+  await client.query(
+    `UPDATE semp_space_handoffs SET space_tenant_id = $3
+      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $2 AND project_item_id = ANY($1::uuid[])`,
+    [projectIds, fromSpaceId, toSpaceId],
+  );
+}

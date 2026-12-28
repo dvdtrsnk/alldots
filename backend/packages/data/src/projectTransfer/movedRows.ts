@@ -24,6 +24,8 @@ export type MovedTable =
   | "project_mail_signals"
   | "idempotent_responses"
   | "project_heartbeats"
+  | "shared_mail_sources"
+  | "shared_mail_messages"
   | "docs"
   | "doc_snapshots"
   | "doc_updates"

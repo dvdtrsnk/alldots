@@ -16,6 +16,7 @@ import { deletePreparedPages, readPreparedPages } from "./transferPagesStore.js"
 import { TransferLeaseLostError, transferStorages, type TransferStorages } from "./transferStorage.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import {
+  isBetweenSpaces,
   isWayOut,
   finishTransfer,
   getTransfer,
@@ -113,7 +114,7 @@ async function discardPrepared(pool: Pool, transferId: string, storage: () => Tr
   if (transfer.direction === "item") {
     await tellItemMoveFailed(pool, transfer);
     // On the way out what was prepared was appended to the person's own originals, which stay.
-    if (!isWayOut(transfer)) await discardPreparedPagesOfItem(pool, transfer);
+    if (!isWayOut(transfer) && !isBetweenSpaces(transfer)) await discardPreparedPagesOfItem(pool, transfer);
   }
   await discardBlobs(pool, transfer, storage());
   await runInTenant(transfer.personalTenantId, () =>
@@ -200,6 +201,11 @@ async function whileHeld<T>(
   });
 }
 
+function planOf(transfer: ProjectTransfer): keyof TransferSteps {
+  if (isWayOut(transfer)) return "itemOut";
+  return isBetweenSpaces(transfer) ? "itemBetween" : transfer.direction;
+}
+
 /** Works through the steps the transfer's state asks for, then finishes or pauses it. */
 async function advance(
   pool: Pool,
@@ -235,7 +241,7 @@ async function advance(
     await step.run(run);
   };
 
-  const plan = steps[isWayOut(claimed) ? "itemOut" : claimed.direction];
+  const plan = steps[planOf(claimed)];
   let transfer = claimed;
   if (transfer.state === "preparing") {
     for (const step of plan.prepare) await runStep(step, transfer);

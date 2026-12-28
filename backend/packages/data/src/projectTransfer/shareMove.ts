@@ -45,12 +45,12 @@ import { blockedCode, settleTransfer, TransferFailedError } from "./transferStor
 import { listUnclassified, listUnclassifiedTasks } from "./transferTables.js";
 
 /** How often in one run the move starts anew because the project changed while its rows were being locked. */
-const SET_ATTEMPTS = 3;
+export const SET_ATTEMPTS = 3;
 /** So many documents of the owner's tenant are queued in one transaction. */
 const SEARCH_BATCH = 500;
 
 /** The project's content changed between the first read and the locks. */
-class ProjectSetChangedError extends Error {
+export class ProjectSetChangedError extends Error {
   constructor() {
     super("The project changed while its rows were being locked");
     this.name = "ProjectSetChangedError";
@@ -152,7 +152,7 @@ async function moveOnce({ pool, transfer, hold }: TransferRun, target: SystemSch
  * Fails the move when a copy was made since the facts were read, and forgets those the space no longer has. The set is
  * locked, so no other move of these originals is under way.
  */
-async function refreshCopyMap({ client, transfer }: TransferHalf, facts: SpaceFacts): Promise<void> {
+export async function refreshCopyMap({ client, transfer }: TransferHalf, facts: SpaceFacts): Promise<void> {
   for (const kind of COPY_KINDS) {
     for (const copy of (await listCopies(client, transfer.spaceTenantId, kind)).values()) {
       if (!facts.knownCopyIds.has(copy)) throw new ProjectSetChangedError();
@@ -162,7 +162,7 @@ async function refreshCopyMap({ client, transfer }: TransferHalf, facts: SpaceFa
 }
 
 /** The copies the move links to are held in the space; one that went since the facts were read fails the move. */
-async function requireCopies(client: PoolClient, copyIds: readonly string[]): Promise<void> {
+export async function requireCopies(client: PoolClient, copyIds: readonly string[]): Promise<void> {
   const { rowCount } = await client.query(
     "SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) FOR KEY SHARE",
     [copyIds],

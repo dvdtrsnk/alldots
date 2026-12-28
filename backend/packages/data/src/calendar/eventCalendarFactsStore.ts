@@ -268,3 +268,42 @@ export async function clearMailInviter(client: PoolClient, userId: string): Prom
   ]);
   return result.rowCount ?? 0;
 }
+
+/** Everything an Event's facts row holds, as a move from one space into another carries it. */
+export interface TakenCalendarFacts {
+  eventId: string;
+  /** A guest invited by mail names the person of the space they are. */
+  facts: Omit<EventCalendarFacts, "attendees"> & { attendees: (CalendarParticipant & { personId?: string })[] };
+  invitedBy: string | null;
+  meetingUid: string | null;
+  revision: number | null;
+}
+
+/** Deletes the facts of the Events among `eventIds` in the space in scope and returns them. */
+export async function takeEventCalendarFacts(
+  client: PoolClient,
+  eventIds: readonly string[],
+): Promise<TakenCalendarFacts[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `DELETE FROM event_calendar_facts WHERE event_id = ANY($1::uuid[])
+     RETURNING event_id, lock, organizer, attendees, invited_by, meeting_uid, mail_revision`,
+    [eventIds],
+  );
+  return rows.map((raw) => {
+    const row = factsRow
+      .extend({
+        attendees: z.array(participantSchema.extend({ personId: z.uuid().optional() })),
+        invited_by: z.uuid().nullable(),
+        meeting_uid: z.string().nullable(),
+        mail_revision: z.coerce.number().int().nullable(),
+      })
+      .parse(raw);
+    return {
+      eventId: row.event_id,
+      facts: { lock: row.lock, organizer: row.organizer, attendees: row.attendees },
+      invitedBy: row.invited_by,
+      meetingUid: row.meeting_uid,
+      revision: row.mail_revision,
+    };
+  });
+}

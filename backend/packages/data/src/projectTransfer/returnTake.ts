@@ -18,7 +18,7 @@ import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { takeSpaceAgent, type SpaceAgent } from "./parts/agentReturn.js";
 import type { TransferHalf } from "./moveBetweenOwnTenants.js";
-import { contentNotMovable, SPACE_SEEDED_AT_SQL, type PartReturn } from "./parts/part.js";
+import { contentNotMovable, SPACE_SEEDED_AT_SQL, type PartName, type PartReturn } from "./parts/part.js";
 import { copyKeptMail, takeMail, type TakenMail } from "./returnMail.js";
 import { readSpacePages, takeDocs, type SpacePage, type TakenDocs, type WaitingOriginal } from "./returnPages.js";
 import { DATABASE_KEY_SQL, readSystemSchema, type SystemSchema } from "./systemSchema.js";
@@ -36,6 +36,7 @@ export interface ReturnedEdge {
 export interface MemberValue {
   userId: string;
   itemId: string;
+  propertyId: string;
   databaseKey: string;
   propertyKey: string;
   value: unknown;
@@ -140,6 +141,14 @@ export interface LeavingSet {
   copiedMailIds: readonly string[];
 }
 
+/** By part, what takes it in place of its `takeBack`, for content that does not go to the person's own tenant. */
+export type TakeOverrides = Partial<
+  Record<
+    PartName,
+    (half: TransferHalf, itemIds: readonly string[], space: SystemSchema, ofSet: boolean) => Promise<PartReturn>
+  >
+>;
+
 /**
  * Takes the space's content, or with `set` the rows of that set alone, whose pages leave a detached document behind.
  * The caller holds the space's tenant row and all its memberships, so nobody writes.
@@ -148,6 +157,7 @@ export async function takeSpaceContent(
   half: TransferHalf,
   waiting: ReadonlyMap<string, WaitingOriginal>,
   set?: LeavingSet,
+  overrides: TakeOverrides = {},
 ): Promise<SpaceContent> {
   const { client } = half;
   const { ownerUserId } = half.transfer;
@@ -204,6 +214,7 @@ export async function takeSpaceContent(
   const memberValues = await client.query<{
     user_id: string;
     item_id: string;
+    property_id: string;
     database_key: string;
     property_key: string;
     value: unknown;
@@ -211,7 +222,7 @@ export async function takeSpaceContent(
     `DELETE FROM member_property_values v USING properties p, databases d
       WHERE v.tenant_id = app_tenant_default() AND v.item_id = ANY($1::uuid[])
         AND p.tenant_id = v.tenant_id AND p.id = v.property_id AND d.tenant_id = p.tenant_id AND d.id = p.database_id
-      RETURNING v.user_id, v.item_id, coalesce(${DATABASE_KEY_SQL}, d.id::text) AS database_key, p.key AS property_key,
+      RETURNING v.user_id, v.item_id, v.property_id, coalesce(${DATABASE_KEY_SQL}, d.id::text) AS database_key, p.key AS property_key,
                 v.value`,
     [itemIds],
   );
@@ -256,7 +267,10 @@ export async function takeSpaceContent(
 
   const partReturns: PartReturn[] = [];
   for (const part of TRANSFER_PARTS) {
-    const bring = await part.takeBack?.(half, itemIds, schema, set !== undefined);
+    const override = overrides[part.name];
+    const bring = override
+      ? await override(half, itemIds, schema, set !== undefined)
+      : await part.takeBack?.(half, itemIds, schema, set !== undefined);
     if (bring) partReturns.push(bring);
   }
 
@@ -352,6 +366,7 @@ export async function takeSpaceContent(
     memberValues: memberValues.rows.map((row) => ({
       userId: row.user_id,
       itemId: row.item_id,
+      propertyId: row.property_id,
       databaseKey: row.database_key,
       propertyKey: row.property_key,
       value: row.value,

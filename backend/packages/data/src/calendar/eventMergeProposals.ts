@@ -559,3 +559,17 @@ export async function listMergeProposals(
 export async function dismissMergeProposal(pool: Pool, userId: string, proposalId: string): Promise<void> {
   await inPersonalTenantOf(pool, userId, (client) => decideProposal(client, proposalId, "dismiss"));
 }
+
+/** The Events among `eventIds` of one space are in another one now. */
+export async function rekeyMergeProposals(
+  client: PoolClient,
+  eventIds: readonly string[],
+  fromSpaceId: string,
+  toSpaceId: string,
+): Promise<void> {
+  await client.query(
+    `UPDATE event_merge_proposals SET space_tenant_id = $3
+      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $2 AND space_event_id = ANY($1::uuid[])`,
+    [eventIds, fromSpaceId, toSpaceId],
+  );
+}

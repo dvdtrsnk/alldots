@@ -50,3 +50,17 @@ export async function assertCreateKeyNotMoved(client: Pick<PoolClient, "query">,
   const moved = rows[0];
   if (moved) throw new MovedCreateError(moved.item_id, moved.space_tenant_id);
 }
+
+/** The items that left for one space are asked for in the other they moved to. */
+export async function rekeyMovedCreateKeys(
+  client: PoolClient,
+  itemIds: readonly string[],
+  fromSpaceId: string,
+  toSpaceId: string,
+): Promise<void> {
+  await client.query(
+    `UPDATE moved_create_keys SET space_tenant_id = $3
+      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $2 AND item_id = ANY($1::uuid[])`,
+    [itemIds, fromSpaceId, toSpaceId],
+  );
+}

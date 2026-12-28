@@ -35,6 +35,9 @@ export interface TakenMail {
   attachments: readonly { messageItemId: string; blobId: string | null; row: string }[];
   aliases: readonly { toThreadId: string; row: string }[];
   sources: readonly SharedMailSource[];
+  /** The rows of those sources and of the members' contributions to the messages, as JSON text. */
+  sourceRows: readonly string[];
+  contributionRows: readonly string[];
   /** The search documents of the messages: mail is not indexed again from its item, as other items are. */
   searchRows: readonly { itemId: string; row: string }[];
 }
@@ -189,8 +192,11 @@ export async function copyKeptMail(
 export async function takeMail(client: PoolClient, itemIds?: readonly string[], copies?: MailRows): Promise<TakenMail> {
   await lockMailThreadMutation(client);
   const only = itemIds ? [...itemIds] : null;
-  const { sources, contributions } = await takeSharedMailRecords(client, only);
-  logger.debug({ sources: sources.length, contributions }, "Taking the kept mail out of the space");
+  const shared = await takeSharedMailRecords(client, only);
+  logger.debug(
+    { sources: shared.sources.length, contributions: shared.contributionRows.length },
+    "Taking the kept mail out of the space",
+  );
   const ofThread = `$1::uuid[] IS NULL OR x.to_thread_id IN (SELECT t.id FROM mail_threads t
     WHERE t.tenant_id = x.tenant_id AND t.item_id = ANY($1::uuid[]))`;
   const aliases = await takeRows(client, "mail_thread_aliases", ofThread, [only]);
@@ -222,7 +228,7 @@ export async function takeMail(client: PoolClient, itemIds?: readonly string[], 
 
 function readTakenMail({ sources, aliases, attachments, searchRows, messages, threads }: MailRows): TakenMail {
   return {
-    sources,
+    ...shared,
     searchRows: searchRows.map((row) => ({ itemId: searchRow.parse(JSON.parse(row)).item_id, row })),
     aliases: aliases.map((row) => ({ toThreadId: aliasRow.parse(JSON.parse(row)).to_thread_id, row })),
     attachments: attachments.map((row) => {

@@ -233,6 +233,13 @@ export async function deleteSharedMailContributions(
   return result.rowCount !== 0;
 }
 
+/** What the kept mail of a space was added from, as taken out of it; the rows are JSON text. */
+export interface TakenSharedMail {
+  sources: SharedMailSource[];
+  sourceRows: string[];
+  contributionRows: string[];
+}
+
 /**
  * Deletes every record of the space in scope about who added what, and returns the sources with how many kept messages
  * stood for one of a member. With `itemIds` only those of the threads and messages among them.
@@ -240,20 +247,23 @@ export async function deleteSharedMailContributions(
 export async function takeSharedMailRecords(
   client: PoolClient,
   itemIds: readonly string[] | null,
-): Promise<{ sources: SharedMailSource[]; contributions: number }> {
-  const contributions = await client.query(
-    "DELETE FROM shared_mail_messages WHERE tenant_id = app_tenant_default() AND ($1::uuid[] IS NULL OR email_id = ANY($1))",
+): Promise<TakenSharedMail> {
+  const contributions = await client.query<{ row: string }>(
+    `DELETE FROM shared_mail_messages x WHERE x.tenant_id = app_tenant_default()
+        AND ($1::uuid[] IS NULL OR x.email_id = ANY($1))
+     RETURNING to_jsonb(x)::text AS row`,
     [itemIds],
   );
-  const sources = await client.query(
-    `DELETE FROM shared_mail_sources WHERE tenant_id = app_tenant_default() AND ($1::uuid[] IS NULL OR thread_id IN
+  const sources = await client.query<{ row: string }>(
+    `DELETE FROM shared_mail_sources x WHERE x.tenant_id = app_tenant_default() AND ($1::uuid[] IS NULL OR x.thread_id IN
        (SELECT t.id FROM mail_threads t WHERE t.tenant_id = app_tenant_default() AND t.item_id = ANY($1)))
-     RETURNING ${SOURCE_COLUMNS}`,
+     RETURNING ${SOURCE_COLUMNS}, to_jsonb(x)::text AS row`,
     [itemIds],
   );
   return {
     sources: sources.rowCount === 0 ? [] : sources.rows.map(toSource),
-    contributions: contributions.rowCount ?? 0,
+    sourceRows: sources.rows.map((row) => row.row),
+    contributionRows: contributions.rows.map((row) => row.row),
   };
 }
 

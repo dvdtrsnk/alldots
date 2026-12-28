@@ -7,7 +7,11 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
-import { insertActiveSpaceEventBinding, putCalendarAddresses } from "../../calendar/calendarBindingStore.js";
+import {
+  insertActiveSpaceEventBinding,
+  putCalendarAddresses,
+  type BindingRole,
+} from "../../calendar/calendarBindingStore.js";
 import {
   listedDaysOfSeries,
   namesStart,
@@ -112,16 +116,26 @@ async function guardAccounts(client: PoolClient, set: ProjectSet): Promise<void>
   }
 }
 
-interface TakenSeries {
-  series: MovedSeries;
+export interface TakenSeries {
+  series: BoundSeries;
   /** The days whose items are in another project, which the series in the space leaves out. */
   daysElsewhere: string[];
-  pushes: readonly TakenEventPush[];
+  pushes: readonly Pick<TakenEventPush, "eventItemId" | "status" | "lastErrorCode">[];
   /** Whether the series in the space leaves out a day the provider still has. */
   cancels: boolean;
 }
 
-const isGivenUp = (push: TakenEventPush): boolean => push.status === "conflict" || push.status === "failed";
+type BoundKind = Extract<MovedSeries["kind"], { kind: "bound" }>;
+
+/** What binding a series reads of it; the binding of a member may have any role, and its account is not asked for. */
+type BoundSeries = {
+  kind: MovedSeries["kind"] | (Omit<BoundKind, "accountItemId" | "role"> & { role: BindingRole });
+  master: Pick<MovedSeries["master"], "id">;
+  days: readonly Pick<MovedSeries["days"][number], "id">[];
+};
+
+const isGivenUp = (push: Pick<TakenEventPush, "status">): boolean =>
+  push.status === "conflict" || push.status === "failed";
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
@@ -299,7 +313,11 @@ async function listTrashedDays(client: PoolClient, master: ItemRow): Promise<str
 }
 
 /** Every Event of the space is in its default calendar. */
-async function placeInCalendar(client: PoolClient, target: SystemSchema, eventIds: readonly string[]): Promise<void> {
+export async function placeInCalendar(
+  client: PoolClient,
+  target: SystemSchema,
+  eventIds: readonly string[],
+): Promise<void> {
   const calendar = await client.query<{ id: string }>(
     `SELECT id FROM items WHERE tenant_id = app_tenant_default() AND database_id = $1 AND deleted_at IS NULL
         AND properties->'isDefault' = 'true'::jsonb
@@ -346,7 +364,7 @@ async function applyPatches(
 }
 
 /** Binds each bound series to the owner's calendar, with the changes its provider still needs. */
-async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly TakenSeries[]): Promise<void> {
+export async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly TakenSeries[]): Promise<void> {
   const spaceId = transfer.spaceTenantId;
   for (const { series, pushes, cancels } of taken) {
     const { kind } = series;

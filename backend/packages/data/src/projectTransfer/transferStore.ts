@@ -207,14 +207,14 @@ export async function insertItemTransfer(
     userId: string;
     personalTenantId: string;
     spaceTenantId: string;
-    leaving: boolean;
+    /** The space the item leaves; `null` for an item of the personal tenant. It is `spaceTenantId` on the way out. */
+    sourceSpaceId: string | null;
     itemId: string;
     targetProjectId: string | null;
   },
 ): Promise<ProjectTransfer> {
-  const [source, target] = input.leaving
-    ? [input.spaceTenantId, input.personalTenantId]
-    : [input.personalTenantId, input.spaceTenantId];
+  const source = input.sourceSpaceId ?? input.personalTenantId;
+  const target = input.sourceSpaceId === input.spaceTenantId ? input.personalTenantId : input.spaceTenantId;
   const { rows } = await client.query<TransferDbRow>(
     `INSERT INTO project_transfers
        (owner_user_id, personal_tenant_id, space_tenant_id, project_item_id, direction, source_tenant_id,
@@ -585,3 +585,14 @@ export const isWayOut = (transfer: {
   sourceTenantId: string | null;
   spaceTenantId: string;
 }): boolean => transfer.direction === "item" && transfer.sourceTenantId === transfer.spaceTenantId;
+
+/** A single item on its way from one space into another; `spaceTenantId` is the one it goes to. */
+export const isBetweenSpaces = (transfer: {
+  direction: TransferDirection;
+  sourceTenantId: string | null;
+  targetTenantId: string | null;
+  personalTenantId: string;
+}): boolean =>
+  transfer.direction === "item" &&
+  transfer.sourceTenantId !== transfer.personalTenantId &&
+  transfer.targetTenantId !== transfer.personalTenantId;

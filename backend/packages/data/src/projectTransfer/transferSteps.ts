@@ -32,6 +32,7 @@ import {
   prepareLeavingContent,
   removeLeftMemberMailLinks,
 } from "./moveItemOut.js";
+import { moveBetweenTwoSpaces, prepareContentBetween } from "./moveItemBetween.js";
 import { moveIntoSpace, queueSearchAfterShare } from "./shareMove.js";
 import { deletePreparedPages } from "./transferPagesStore.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
@@ -83,8 +84,11 @@ export interface TransferPlan {
   settle: readonly TransferStep[];
 }
 
-/** `itemOut` is the plan of an `item` transfer that leaves a space; `item` of one that goes into one. */
-export type TransferSteps = Readonly<Record<TransferDirection | "itemOut", TransferPlan>>;
+/**
+ * `itemOut` is the plan of an `item` transfer that leaves a space for its person's tenant, `itemBetween` of one that
+ * goes from a space into another, `item` of one that goes into a space from the person's tenant.
+ */
+export type TransferSteps = Readonly<Record<TransferDirection | "itemOut" | "itemBetween", TransferPlan>>;
 
 /** The project's name as the name of its space: trimmed, cut to the limit, and the neutral word when it has none. */
 async function spaceNameOf(projectName: unknown, locale: SupportedLocale): Promise<string> {
@@ -215,6 +219,11 @@ export const TRANSFER_STEPS: TransferSteps = {
     prepare: [fetchLeavingKeptBodies, prepareLeavingContent],
     move: moveOutOfSpace,
     settle: [queueSearchAfterReturn, removeLeftMemberMailLinks, settleTransferFiles],
+  },
+  itemBetween: {
+    prepare: [prepareContentBetween],
+    move: moveBetweenTwoSpaces,
+    settle: [queueSearchAfterShare, settleTransferFiles, shareProjectHealthRecords],
   },
   return: {
     prepare: [fetchKeptBodies, prepareReturnContent],

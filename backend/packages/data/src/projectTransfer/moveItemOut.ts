@@ -30,7 +30,7 @@ import { propagateFromRemainingSources, readFollowersOfMoved } from "./parts/val
 import { askForKeptBodies, endMemberMailLinks, listMailItemsOfProjects } from "./returnMail.js";
 import { bringContent } from "./returnMove.js";
 import { readWaitingOriginals, type WaitingOriginal } from "./returnPages.js";
-import { takeSpaceContent, type LeavingSet, type SpaceContent } from "./returnTake.js";
+import { takeSpaceContent, type LeavingSet, type SpaceContent, type TakeOverrides } from "./returnTake.js";
 import {
   handBackLeftHealthRecords,
   takeHealthRecordsOfProjects,
@@ -178,7 +178,7 @@ interface Relation {
   relationKey: string;
 }
 
-async function readRelations(client: PoolClient): Promise<Map<string, Relation>> {
+export async function readRelations(client: PoolClient): Promise<Map<string, Relation>> {
   const { rows } = await client.query<{ id: string; database_key: string; relation_key: string }>(
     `SELECT rd.id, coalesce(${DATABASE_KEY_SQL}, d.id::text) AS database_key, p.key AS relation_key
        FROM relation_definitions rd
@@ -189,7 +189,7 @@ async function readRelations(client: PoolClient): Promise<Map<string, Relation>>
   return new Map(rows.map((row) => [row.id, { databaseKey: row.database_key, relationKey: row.relation_key }]));
 }
 
-interface Taken {
+export interface Taken {
   content: SpaceContent;
   relations: ReadonlyMap<string, Relation>;
   health: LeftHealthRecords;
@@ -199,7 +199,12 @@ interface Taken {
   attached: ItemSet["members"];
 }
 
-async function takeItem(half: TransferHalf, waiting: ReadonlyMap<string, WaitingOriginal>): Promise<Taken> {
+/** Takes what leaves the space of the transfer with the item, in the scope of that space. */
+export async function takeItem(
+  half: TransferHalf,
+  waiting: ReadonlyMap<string, WaitingOriginal>,
+  overrides?: TakeOverrides,
+): Promise<Taken> {
   const { client, transfer } = half;
   await lockTrashPurge(client);
   const leaving = await readLeavingSet(client, transfer.projectItemId, transfer.spaceTenantId);
@@ -217,7 +222,7 @@ async function takeItem(half: TransferHalf, waiting: ReadonlyMap<string, Waiting
     projectIds,
   });
   const followers = await readFollowersOfMoved(client, set.itemIds);
-  const content = await takeSpaceContent(half, waiting, set);
+  const content = await takeSpaceContent(half, waiting, set, overrides);
   await settleFollowers(client, followers);
   const releasedKeys = await releaseBlobs(client, content);
   await publishSyncReset(client);
@@ -236,7 +241,7 @@ async function releaseBlobs(client: PoolClient, content: SpaceContent): Promise<
 }
 
 /** The copies of the space by what they stand for in the person's tenant, where that is still there. */
-async function readOriginals({ client, transfer }: TransferHalf): Promise<Map<string, string>> {
+export async function readOriginals({ client, transfer }: TransferHalf): Promise<Map<string, string>> {
   const originals = new Map<string, string>();
   for (const kind of ["person", "company", "file", "page"] as const) {
     for (const [original, copy] of await listCopies(client, transfer.spaceTenantId, kind))
@@ -297,7 +302,7 @@ async function splitEdges(
  * The rows that come with the items and name nothing that stayed: a source of a followed value, a grant or a picked
  * item of a view that does has no place in the person's tenant. A copy that stayed stands for its original.
  */
-async function prune(
+export async function prune(
   client: PoolClient,
   content: SpaceContent,
   ids: ReadonlyMap<string, string>,
@@ -344,7 +349,7 @@ const namedSchema = z.object({
 });
 
 /** A link with no source left goes, and the item keeps the value as its own; the others are computed again. */
-async function settleFollowers(client: PoolClient, linkIds: string[]): Promise<void> {
+export async function settleFollowers(client: PoolClient, linkIds: string[]): Promise<void> {
   await deleteValueLinksWithoutSources(client, linkIds);
   await propagateFromRemainingSources(client, linkIds);
 }

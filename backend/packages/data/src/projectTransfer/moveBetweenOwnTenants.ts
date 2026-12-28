@@ -12,6 +12,8 @@ import { lockSharing } from "./sharedHealthRecords/follow.js";
 import { getTenantStatus, lockUserTenantBinding, type TenantStatus } from "../tenancy/tenantsStore.js";
 import {
   hasUnfinishedTransfer,
+  isBetweenSpaces,
+  isWayOut,
   lockTransfer,
   TransferFailedError,
   type ProjectTransfer,
@@ -37,7 +39,12 @@ export interface TransferHalf {
 export interface TransferHalves<Moved, Result> {
   /** In the scope of the tenant the project leaves. */
   readHalf(half: TransferHalf): Promise<Moved>;
-  /** In the scope of the tenant the project comes to, with what `readHalf` returned. */
+  /**
+   * In the scope of the personal tenant, between the two, for an item that goes from one space into another. It writes
+   * what that tenant keeps about the item and returns what `writeHalf` gets.
+   */
+  bookHalf?(half: TransferHalf, moved: Moved): Promise<Moved>;
+  /** In the scope of the tenant the project comes to, with what the half before it returned. */
   writeHalf(half: TransferHalf, moved: Moved): Promise<Result>;
 }
 
@@ -66,9 +73,16 @@ export async function moveBetweenOwnTenants<Moved, Result>(
     const transfer = await lockMovableTransfer(client, transferId);
     if (!transfer) return null;
     const [source, target] = tenantsOf(transfer);
+    const between = isBetweenSpaces(transfer);
+    if (between !== "bookHalf" in halves) throw new Error("A move books in between two spaces, and there alone");
     const half: TransferHalf = { client, transfer };
     await enterTenant(client, source);
-    const moved = await runTenantHalf(client, source, () => halves.readHalf(half));
+    let moved = await runTenantHalf(client, source, () => halves.readHalf(half));
+    if (between) {
+      await enterTenant(client, transfer.personalTenantId);
+      const read = moved;
+      moved = await runTenantHalf(client, transfer.personalTenantId, async () => halves.bookHalf?.(half, read) ?? read);
+    }
     await enterTenant(client, target);
     const result = await runTenantHalf(client, target, () => halves.writeHalf(half, moved));
     // Brings an error of a deferred key forward: one at `COMMIT` would read as a commit of unknown outcome.
@@ -84,8 +98,12 @@ export function tenantsOf(transfer: ProjectTransfer): readonly [string, string] 
   const { sourceTenantId, targetTenantId, personalTenantId, spaceTenantId } = transfer;
   const into = sourceTenantId === personalTenantId && targetTenantId === spaceTenantId;
   const out = sourceTenantId === spaceTenantId && targetTenantId === personalTenantId;
-  if (!into && !out) throw new Error("An item moves between its person's personal tenant and the space alone");
-  return into ? [personalTenantId, spaceTenantId] : [spaceTenantId, personalTenantId];
+  if (into) return [personalTenantId, spaceTenantId];
+  if (out) return [spaceTenantId, personalTenantId];
+  if (isBetweenSpaces(transfer) && sourceTenantId !== null && targetTenantId === spaceTenantId) {
+    return [sourceTenantId, targetTenantId];
+  }
+  throw new Error("An item moves between its person's personal tenant and spaces of theirs alone");
 }
 
 async function enterTenant(client: PoolClient, tenantId: string): Promise<void> {
@@ -110,14 +128,18 @@ async function lockMovableTransfer(client: PoolClient, transferId: string): Prom
   if (owner.status !== "active") return null;
   if (transfer.direction === "item") {
     // Held to the end, so the sharing neither ends nor takes the role back while the item crosses.
-    if (transfer.sourceTenantId === transfer.spaceTenantId) await lockLeftSpace(client, transfer);
+    if (isBetweenSpaces(transfer)) await lockBothSpaces(client, transfer);
+    else if (isWayOut(transfer)) await lockLeftSpaces(client, transfer.ownerUserId, [transfer.spaceTenantId]);
     else {
       const role = await lockSharing(client, transfer.spaceTenantId, transfer.ownerUserId);
       if (role !== "owner" && role !== "editor") throw new TransferFailedError("space_closed");
     }
     // A return starts under the space's row, so one that began first is seen here; it would take the item back.
-    if (await hasUnfinishedTransfer(client, transfer.spaceTenantId, { returnInPreparationOnly: true })) {
-      throw new TransferFailedError("space_closed");
+    const spaceIds = isBetweenSpaces(transfer) ? tenantsOf(transfer) : [transfer.spaceTenantId];
+    for (const spaceId of [...spaceIds].sort()) {
+      if (await hasUnfinishedTransfer(client, spaceId, { returnInPreparationOnly: true })) {
+        throw new TransferFailedError("space_closed");
+      }
     }
     return transfer;
   }
@@ -144,16 +166,27 @@ async function lockMovableTransfer(client: PoolClient, transferId: string): Prom
   return transfer;
 }
 
+/** Between two spaces their owner alone moves an item; both are locked, so neither end of a sharing runs meanwhile. */
+async function lockBothSpaces(client: PoolClient, transfer: ProjectTransfer): Promise<void> {
+  await lockLeftSpaces(client, transfer.ownerUserId, tenantsOf(transfer));
+}
+
 /**
  * Out of a space its owner alone moves an item, and the space is locked as a return locks it: its tenant row and every
- * membership, so nobody writes while the set is read and taken.
+ * membership, so nobody writes while the set is read and taken. Of two spaces the tenant rows are locked in the order
+ * of their ids, then the memberships, so moves in both directions do not wait for each other for good.
  */
-async function lockLeftSpace(client: PoolClient, transfer: ProjectTransfer): Promise<void> {
-  const { rowCount } = await client.query(
-    "SELECT 1 FROM tenants WHERE id = $1 AND kind = 'space' AND status = 'active' FOR NO KEY UPDATE",
-    [transfer.spaceTenantId],
-  );
-  if (rowCount === 0) throw new TransferFailedError("space_closed");
-  const membership = (await lockAllSpaceMemberships(client, transfer.spaceTenantId)).get(transfer.ownerUserId);
-  if (membership?.state !== "active" || membership.role !== "owner") throw new TransferFailedError("space_closed");
+async function lockLeftSpaces(client: PoolClient, ownerUserId: string, spaceIds: readonly string[]): Promise<void> {
+  const ordered = [...spaceIds].sort();
+  for (const spaceId of ordered) {
+    const { rowCount } = await client.query(
+      "SELECT 1 FROM tenants WHERE id = $1 AND kind = 'space' AND status = 'active' FOR NO KEY UPDATE",
+      [spaceId],
+    );
+    if (rowCount === 0) throw new TransferFailedError("space_closed");
+  }
+  for (const spaceId of ordered) {
+    const membership = (await lockAllSpaceMemberships(client, spaceId)).get(ownerUserId);
+    if (membership?.state !== "active" || membership.role !== "owner") throw new TransferFailedError("space_closed");
+  }
 }

@@ -919,3 +919,17 @@ export async function countMemberSourceOfTruthEvents(
   );
   return Number(rows[0]?.events ?? 0);
 }
+
+/** The addresses the space holds of the calendar of a member's copy; none when it holds none. */
+export async function getCalendarAddresses(
+  client: PoolClient,
+  userId: string,
+  calendarItemId: string,
+): Promise<string[]> {
+  const { rows } = await client.query<{ addresses: string[] }>(
+    `SELECT addresses FROM member_calendar_addresses
+      WHERE tenant_id = app_tenant_default() AND user_id = $1 AND calendar_item_id = $2`,
+    [userId, calendarItemId],
+  );
+  return rows[0]?.addresses ?? [];
+}

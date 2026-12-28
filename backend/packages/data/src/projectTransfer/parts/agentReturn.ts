@@ -372,9 +372,9 @@ async function bringGrants(
 }
 
 /** A chat that handed work to the space is not left waiting for a report from it. */
-async function finishHandoffs(
+export async function finishHandoffs(
   client: PoolClient,
-  { spaceTenantId, spaceLives }: ReturnedAgent,
+  { spaceTenantId, spaceLives }: Pick<ReturnedAgent, "spaceTenantId" | "spaceLives">,
   runs: SpaceAgent["handoffRuns"],
 ): Promise<void> {
   const { rows } = await client.query<{ id: string; agent_run_id: string | null }>(
