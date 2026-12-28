@@ -9,8 +9,8 @@ import { requireAffectedRows } from "../db/pool.js";
 import { resolveDocHistoryRetentionDays, retentionHours } from "../docs/docHistoryConfig.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import type { CreatedBy, DocKind } from "../types.js";
-import { insertRows, takeRows } from "./movedRows.js";
-import { listSharedSourceDocIds, type PreparedPage } from "./transferPagesStore.js";
+import { insertRows, requireRowCount, takeRows } from "./movedRows.js";
+import { listSharedSourceDocIds, readPreparedPages, type PreparedPage } from "./transferPagesStore.js";
 import { NotPreparedError } from "./transferStorage.js";
 import {
   encodeDoc,
@@ -26,29 +26,54 @@ import {
 
 const CREATED_BY: readonly CreatedBy[] = ["user", "ai_agent", "system"];
 
-/** What was written in a document of the space since it was prepared. */
+/** A page whose original waits detached with the owner. */
+export interface WaitingOriginal {
+  /** What `mergedThrough` gives for it. */
+  since: string | undefined;
+  earlierShare: boolean;
+}
+
+/**
+ * A document of the space, as far as the owner needs it: in full, unless its original waits there. A page nobody waits
+ * for comes with every update.
+ */
 export interface SpacePage {
   docId: string;
   itemId: string;
   kind: DocKind;
   /** The greatest id of an update the document has had; `0` for one nobody wrote to. */
   lastUpdateId: string;
+  /** `updates` holds those after this id. */
+  updatesAfter: string;
   updates: readonly { id: string; update: Buffer; createdBy: CreatedBy; createdAt: string }[];
   /** Whether somebody, not the system, wrote to it in the space. */
   written: boolean;
-  /** The whole document, set when its history was cut, so `updates` does not say everything. */
-  foldedState: Buffer | null;
+  /**
+   * The whole document, set when the original needs it and `updates` does not say everything: the history was cut, or an
+   * original of an earlier share is merged with the whole.
+   */
+  wholeState: Buffer | null;
+  /** Whether the rows of the document cross to the owner with the move; not so when an original waits there. */
+  documentCarried: boolean;
 }
 
-export async function readSpacePages(client: PoolClient, itemIds: readonly string[]): Promise<SpacePage[]> {
+export async function readSpacePages(
+  client: PoolClient,
+  itemIds: readonly string[],
+  waiting: ReadonlyMap<string, WaitingOriginal> = new Map(),
+): Promise<SpacePage[]> {
   // The lock of the documents' writers first, so what is read here is all there is.
   await lockPageDocs(client, itemIds);
   const pages: SpacePage[] = [];
   for (const source of await readPageSources(client, itemIds)) {
+    const original = waiting.get(source.itemId);
+    const unchanged = original?.since === source.lastUpdateId;
+    // An original of an earlier share takes the whole state in place of the updates.
+    const updatesAfter = unchanged || original?.earlierShare ? source.lastUpdateId : (original?.since ?? "0");
     const updates = await client.query<{ id: string; update: Buffer; created_by: string; created_at: string }>(
       `SELECT update_id::text AS id, update, created_by, created_at::text FROM doc_history_updates
-        WHERE tenant_id = app_tenant_default() AND doc_id = $1 ORDER BY update_id`,
-      [source.docId],
+        WHERE tenant_id = app_tenant_default() AND doc_id = $1 AND update_id > $2::bigint ORDER BY update_id`,
+      [source.docId, updatesAfter],
     );
     // A re-baselined history keeps the updates it folded in no row but a baseline without an expiry.
     const folded = await client.query(
@@ -56,7 +81,8 @@ export async function readSpacePages(client: PoolClient, itemIds: readonly strin
         WHERE tenant_id = app_tenant_default() AND doc_id = $1 AND expires_at IS NULL AND through_update_id > 0 LIMIT 1`,
       [source.docId],
     );
-    const foldedState = folded.rows.length > 0 ? await readWholeState(client, source.docId) : null;
+    const needsWhole = !unchanged && (folded.rows.length > 0 || original?.earlierShare === true);
+    const wholeState = needsWhole ? await readWholeState(client, source.docId) : null;
     const written = await client.query(
       "SELECT 1 FROM docs WHERE tenant_id = app_tenant_default() AND id = $1 AND written_at IS NOT NULL",
       [source.docId],
@@ -67,13 +93,15 @@ export async function readSpacePages(client: PoolClient, itemIds: readonly strin
       itemId: source.itemId,
       kind: source.kind,
       lastUpdateId: source.lastUpdateId,
+      updatesAfter,
+      documentCarried: original === undefined,
       updates: updates.rows.map((row) => ({
         id: row.id,
         update: row.update,
         createdBy: assertKnownValue(CREATED_BY, row.created_by, "doc update created by"),
         createdAt: row.created_at,
       })),
-      foldedState,
+      wholeState,
     });
   }
   return pages;
@@ -129,6 +157,33 @@ export function mergedThrough(recorded: string | undefined, earlierShare: boolea
   return recorded ?? (earlierShare ? undefined : "0");
 }
 
+/** `mergedThrough` of what a preparation recorded for `original`, or nothing when it recorded another document. */
+function originalHolds(made: PreparedPage | undefined, original: string, earlierShare: boolean): string | undefined {
+  return mergedThrough(made?.preparedDocId === original ? made.sourceLastUpdateId : undefined, earlierShare);
+}
+
+/**
+ * The originals that wait detached in the tenant in scope for the return of the space, by item, and what each holds of
+ * the space's page. The move reads this before its halves begin, to take no more of the space than these lack.
+ */
+export async function readWaitingOriginals(
+  client: PoolClient,
+  transfer: { id: string; spaceTenantId: string },
+): Promise<Map<string, WaitingOriginal>> {
+  const shared = await listSharedSourceDocIds(client, transfer.spaceTenantId);
+  const prepared = await readPreparedPages(client, transfer.id);
+  const { rows } = await client.query<{ id: string; detached_item_id: string }>(
+    "SELECT id, detached_item_id FROM docs WHERE tenant_id = app_tenant_default() AND detached_item_id IS NOT NULL",
+  );
+  return new Map(
+    rows.map((row) => {
+      const earlierShare = !shared.has(row.id);
+      const since = originalHolds(prepared.get(row.detached_item_id), row.id, earlierShare);
+      return [row.detached_item_id, { since, earlierShare }];
+    }),
+  );
+}
+
 export interface AppendOptions {
   /** Updates up to this id of the space's document are in the original already. */
   since: string;
@@ -182,7 +237,7 @@ export async function appendToOriginal(
     }
     const captured: Uint8Array[] = [];
     doc.on("update", (update: Uint8Array) => captured.push(update));
-    const state = wholeState ?? page.foldedState;
+    const state = wholeState ?? page.wholeState;
     if (state !== null) Y.applyUpdate(doc, Y.diffUpdate(state, Y.encodeStateVector(doc)));
     doc.transact(() => {
       repointPageBlocks(doc, options.originalsOfCopies);
@@ -238,7 +293,9 @@ export interface TakenDocs {
   versions: readonly string[];
 }
 
-export async function takeDocs(client: PoolClient, docIds: readonly string[]): Promise<TakenDocs> {
+/** Deletes the documents of the pages from the space and returns the rows of those that cross. */
+export async function takeDocs(client: PoolClient, pages: readonly SpacePage[]): Promise<TakenDocs> {
+  const docIds = pages.filter((page) => page.documentCarried).map((page) => page.docId);
   const of = (table: "doc_snapshots" | "doc_updates" | "doc_history_updates" | "doc_snapshot_history") =>
     takeRows(client, table, "x.doc_id = ANY($1::uuid[])", [docIds]);
   const snapshots = await of("doc_snapshots");
@@ -246,6 +303,13 @@ export async function takeDocs(client: PoolClient, docIds: readonly string[]): P
   const history = await of("doc_history_updates");
   const versions = await of("doc_snapshot_history");
   const docs = await takeRows(client, "docs", "x.id = ANY($1::uuid[])", [docIds]);
+  // Their other rows go with them, by the foreign keys, and none is sent back.
+  const left = pages.filter((page) => !page.documentCarried).map((page) => page.docId);
+  requireRowCount(
+    await client.query("DELETE FROM docs WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])", [left]),
+    left.length,
+    "the delete of documents that stay behind",
+  );
   return { docs, snapshots, updates, history, versions };
 }
 
@@ -306,41 +370,6 @@ export interface ReturnedPages {
   spaceTenantId: string;
 }
 
-const bytea = z
-  .string()
-  .startsWith("\\x")
-  .transform((hex) => Buffer.from(hex.slice(2), "hex"));
-const takenSnapshot = z.object({ doc_id: z.uuid(), state: bytea }).transform((row) => [row.doc_id, row.state] as const);
-const takenUpdate = z.object({ doc_id: z.uuid(), update: bytea }).transform((row) => [row.doc_id, row.update] as const);
-
-/**
- * What `readWholeState` gives, for a document whose rows were taken out of the space; by the id of the document. The
- * rows are read on the first call.
- */
-function takenStates(taken: TakenDocs): (docId: string) => Buffer {
-  let contents: Map<string, Buffer[]> | undefined;
-  const read = () => {
-    const found = new Map<string, Buffer[]>();
-    for (const [docId, bytes] of [
-      ...taken.snapshots.map((row) => takenSnapshot.parse(JSON.parse(row))),
-      ...taken.updates.map((row) => takenUpdate.parse(JSON.parse(row))),
-    ]) {
-      const content = found.get(docId);
-      if (content) content.push(bytes);
-      else found.set(docId, [bytes]);
-    }
-    return found;
-  };
-  return (docId) => {
-    contents ??= read();
-    const doc = new Y.Doc({ gc: false });
-    for (const bytes of contents.get(docId) ?? []) Y.applyUpdate(doc, bytes);
-    const { state } = encodeDoc(doc);
-    doc.destroy();
-    return state;
-  };
-}
-
 /**
  * Gives every returned item its page in the tenant in scope: the original with the content of the space's page, or the
  * document of the space when there is no original, or as the document of a returned page. Throws `NotPreparedError`
@@ -358,30 +387,37 @@ export async function bringPages(client: PoolClient, returned: ReturnedPages): P
   const originals = new Map([...detached, ...attached.rows.map((row) => [row.item_id, row.id] as const)]);
   const shared = await listSharedSourceDocIds(client, returned.spaceTenantId);
   const earlier = new Set([...detached.values()].filter((docId) => !shared.has(docId)));
-  const takenState = takenStates(taken);
 
   const moved = new Map<string, string>();
+  const move = (page: SpacePage, itemId: string) => {
+    // What was read in the space was decided by the originals that waited then.
+    if (!page.documentCarried) throw new NotPreparedError("a page without an original was not read");
+    moved.set(page.docId, itemId);
+  };
   let changed = 0;
   for (const page of pages) {
     const returnedPage = returnedPages.get(page.itemId);
     if (returnedPage !== undefined) {
-      moved.set(page.docId, returnedPage);
+      move(page, returnedPage);
       continue;
     }
     const itemId = folded.get(page.itemId) ?? page.itemId;
     const original = originals.get(itemId);
     if (original === undefined) {
-      moved.set(page.docId, itemId);
+      move(page, itemId);
       continue;
     }
-    const made = prepared.get(page.itemId);
-    const recorded = made?.preparedDocId === original ? made.sourceLastUpdateId : undefined;
-    const since = mergedThrough(recorded, earlier.has(original));
+    const earlierShare = earlier.has(original);
+    const since = originalHolds(prepared.get(page.itemId), original, earlierShare);
     if (since === page.lastUpdateId) continue;
     if (detached.has(itemId) && ++changed > MAX_PAGES_WRITTEN_IN_MOVE) throw new NotPreparedError("too many pages");
+    const wholeState = earlierShare ? page.wholeState : undefined;
+    if (wholeState === null || (!earlierShare && BigInt(since ?? "0") < BigInt(page.updatesAfter))) {
+      throw new NotPreparedError("an original lacks more than was read");
+    }
     await appendToOriginal(client, original, page, {
       since: since ?? "0",
-      wholeState: earlier.has(original) ? takenState(page.docId) : undefined,
+      wholeState,
       originalsOfCopies: originalsOfPages,
       keepVersion: !detached.has(itemId),
     });
@@ -393,7 +429,7 @@ export async function bringPages(client: PoolClient, returned: ReturnedPages): P
       await appendToOriginal(
         client,
         page.docId,
-        { ...page, updates: [], foldedState: null },
+        { ...page, updates: [], wholeState: null },
         { since: "0", originalsOfCopies: originalsOfPages, keepVersion: false },
       );
     }
