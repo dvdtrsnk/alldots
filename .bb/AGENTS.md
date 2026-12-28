@@ -54,7 +54,7 @@ decision and needs no document. Load `adr-conventions` for the details.
 | `implement-issue` | starting any issue — the execution contract |
 | `adr-conventions` | changing an architectural rule (`docs/architecture/`), or adding or superseding a mobile/web ADR |
 | `state-writes` | creating, updating or deleting persisted state — items, relations, blocks, rows in any table, or a `NOTIFY` that follows one |
-| `db-migrations` | a schema change, constraint, index, or the seed |
+| `db-migrations` | any wish to change the schema, a constraint, an index, the seed or stored data: they are frozen |
 | `canonical-keys` | a stored key, option value, view type, or any string a user will see |
 | `brand` | the logo, app icon, name or brand colors, any public or marketing material, or the launch animation (manual: `assets/brand/README.md`) |
 | `ai-gateway` | any model call, provider SDK, or provider credential |
@@ -109,12 +109,14 @@ errors (`error-handling`) follow.
 
 1. Every write to item/database state goes through the generic choke-point API.
 2. One owner, one writer — per the module contract's ownership model.
-3. The backend handles no versions and no migrations: it always assumes it is
-   the first version. A schema change edits `0001_baseline.sql` and the seed
-   in place. No backfill, data cutover, reconcile of already seeded tenants
-   or compatibility branch for data an older version wrote; every database is
-   recreated from the baseline. Production rules arrive with the owner's first
-   production deployment (`docs/architecture/migrations-and-seeding.md`).
+3. Production has held the owner's real data since 2026-12-28 (release
+   v0.2.0). `0001_baseline.sql` and what the seed stores are frozen: no change
+   edits them, comments included. When an issue cannot do without a change of
+   the schema or of stored data, stop and ask the owner first
+   (`docs/architecture/migrations-and-seeding.md`). Never run
+   `alldots-deploy prod reset-database`: it destroys the data. Production is
+   released (a `vX.Y.Z` tag, a production TestFlight upload) only on the
+   owner's explicit instruction; trials belong on dev or a preview.
 4. Every AI/provider call goes through `alldots-ai-gateway`.
 5. Canonical stored keys are English camelCase (view types kebab-case); labels
    resolve through i18n and are never hardcoded.

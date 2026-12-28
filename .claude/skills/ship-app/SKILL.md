@@ -32,6 +32,9 @@ code (`0000` as the e-mail, then five sign-ins in a row; `DebugMenuGesture` coun
 Commit first: the script builds `--ref` (default `HEAD`) in a temporary detached worktree, so uncommitted changes
 are not in the build and nothing in your worktree changes.
 
+An upload to TestFlight is a production release: run it only on the owner's explicit instruction. Trials belong in the
+`dev` build or a preview.
+
 ```
 .claude/skills/ship-app/scripts/ship-app.sh prod   # archive, verify, upload to TestFlight
 .claude/skills/ship-app/scripts/ship-app.sh dev    # archive, verify, roamrun ota

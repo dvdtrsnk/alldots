@@ -74,7 +74,8 @@ whose directory is the longest prefix of its path. `mobile/` is three platforms:
   SHA, the tag does not exist, no other release tag points at that SHA, and every push-triggered
   `ci.yml` job's newest run on that SHA succeeded. It re-reads `main` right before tagging and
   pushes without force.
-- A release is a deliberate maintainer act; a green `main` commit may stay untagged, and a commit
+- Production is released (a tag, a production TestFlight upload) only on the owner's explicit
+  instruction; trials belong on dev or a preview. A green `main` commit may stay untagged, and a commit
   is tagged at most once. Pushing a tag publishes its GitHub Release and deploys it to production
   ([Deploy](#deploy)).
 - Mobile apps carry their own store build identifiers (`mobile/gradle/project.properties`); they
@@ -111,8 +112,8 @@ production only ever runs `main` through `main` → guarded tag → deploy.
   check passes and `/healthz` answers 200; the workflow then requires the host to report the label
   and `https://<domain>/healthz` to answer 200.
 - **No migrations.** The baseline's hash is recorded per environment. When it changes, dev drops
-  its database and data and starts empty; prod refuses until an operator resets its database
-  ([migrations-and-seeding.md](migrations-and-seeding.md#one-baseline-no-versions)).
+  its database and data and starts empty; prod refuses the deploy, and its database is never
+  reset, because it holds the owner's data ([migrations-and-seeding.md](migrations-and-seeding.md#one-baseline-no-versions)).
 - Mail live-sync runs inside `alldots-api` and restarts, reports and shuts down with it; it is
   not a separately deployed service. A separate process would be a new decision.
 
@@ -124,7 +125,7 @@ Procedure: [`deploy/docker/README.md`](../../deploy/docker/README.md).
   previous tag). It rebuilds that label's image and does not touch the database.
 - Nothing keeps the schema compatible with older code: a rollback is safe only between labels with
   the same baseline, and the baseline check refuses one across a baseline change on prod.
-  Otherwise the way forward is a fixed release onto a reset database.
+  Otherwise the way forward is a fixed release with the baseline production has.
 
 ## Host
 
