@@ -601,7 +601,8 @@ export async function recordingOverlapsSharedEvent(pool: Pool, input: MatchTrans
  * transcript first, so concurrent runs serialize and every check still holds when the write lands.
  *
  * A recording that overlaps a shared project's Event is never linked directly: alone it is `unlinked`, with Events of
- * one's own it is `ambiguous`.
+ * one's own it is `ambiguous`. The overlap is what the caller read before this transaction: the spaces' rows are not
+ * locked by it.
  *
  * A re-run never writes a second edge or card. An edge to a trashed Event is no link; that Event is held
  * `FOR SHARE`, so its restore waits for this transaction. One stored candidate and no virtual one is

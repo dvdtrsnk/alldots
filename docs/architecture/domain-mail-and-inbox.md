@@ -1432,8 +1432,9 @@ on-demand content and attachment reads and the provider search.
 - The projects of the context include the user's own active shared projects, by name, marked `shared`
   (`projects/ownSharedProjects.ts`). Only the `project` or `projects` relation of a `create` into Tasks, Events, People
   or Companies may name one; a journal entry may not, and a shared project is dropped from an answer that creates into
-  another database, updates an item or names a second project. A card that would create a project with the name of a listed
-  shared one, ignoring case and outer whitespace, waits for a clarification (`duplicateProjectName`).
+  another database, updates an item or names a second project. A card that would create a project with the name of any
+  shared project the person owns, whatever its status, ignoring case and differences in whitespace, waits for a
+  clarification (`duplicateProjectName`).
 - The `project` options of a card that may go into a space (_Confirming a card into a space_) include the own shared
   projects, with their `spaceId`.
 - Returned ids must be members of the request for the relation's exact target database; others are removed,
