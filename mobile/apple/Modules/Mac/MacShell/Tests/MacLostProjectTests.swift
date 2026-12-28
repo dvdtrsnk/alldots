@@ -44,6 +44,27 @@ final class MacLostProjectTests: MacFollowTestCase {
         XCTAssertEqual(shell.recents.pages.map(\.destination), [.habits])
     }
 
+    func testTheMailOfTheProjectGoesWithItWhereverItLies() async throws {
+        let mail = MacDestination.projectMail(projectId: "p", spaceId: "s", thread: "t")
+        let front = makeWindow(.inbox)
+        front.open(mail)
+        let behind = makeWindow(mail)
+        behind.open(.habits)
+        let peeked = makeWindow(.habits)
+        peeked.open(mail, .peek)
+        peeked.newTab(mail)
+        peeked.closeActiveTab()
+        let restored = makeWindow(mail)
+
+        lost.send("s")
+        try await wait { front.current.destination == .inbox && behind.tabs[0].pages.entries.count == 1 }
+
+        XCTAssertEqual(history(behind), [.habits])
+        XCTAssertNil(peeked.activeTab.peek)
+        XCTAssertFalse(peeked.canReopen)
+        XCTAssertEqual(restored.current.destination, .start)
+    }
+
     func testTheWindowThatShowedItSaysItOnceAndTheOtherSaysNothing() async throws {
         let showing = makeWindow(page)
         showing.open(.item(kind: .task, id: "t", spaceId: "s"), .peek)

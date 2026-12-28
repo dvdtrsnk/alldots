@@ -18,6 +18,8 @@ extension View {
             ))
             .modifier(WriteFailureAlert(store: store))
             .modifier(MoveQuestion(store: store))
+            .modifier(BringAlert(store: store))
+            .recordTakeOutAlert(store)
     }
 }
 
@@ -33,6 +35,23 @@ private struct MoveQuestion: ViewModifier {
             isReady: state.deletion == nil && state.writeFailure == nil && state.project?.closeOffer == nil,
             confirm: { store.write(.confirmMove) },
             dismiss: { store.send(.dismissMove) }
+        )
+    }
+}
+
+/// Asks before something of the person's own is shown in a shared project, once nothing else of the item is said.
+private struct BringAlert: ViewModifier {
+
+    @ObservedObject var store: ItemStore
+
+    func body(content: Content) -> some View {
+        let state = store.state
+        content.bringQuestion(
+            state.bring,
+            isReady: state.deletion == nil && state.writeFailure == nil,
+            confirm: { store.write(.confirmBring) },
+            onlyMe: { store.write(.linkOnlyForMe) },
+            cancel: { store.send(.dismissBring) }
         )
     }
 }

@@ -74,7 +74,7 @@ private extension MacItemPage {
         case .content:
             if let details = Self.details(itemId: itemId, databaseKey: state.header?.databaseKey, spaceId: spaceId) {
                 MacEmbeddedPage(details)
-            } else if let header = state.header {
+            } else if let header = state.header?.locked(state.sharedRecord != nil) {
                 ItemReadingPage(isNarrow: isNarrow) {
                     ItemPageContent(
                         state: state,
@@ -84,7 +84,8 @@ private extension MacItemPage {
                         isNarrow: isNarrow,
                         commit: commit,
                         openRelated: openRelated,
-                        openAgent: { navigator.open(.projectAgent(projectId: itemId, spaceId: spaceId)) }
+                        openAgent: { navigator.open(.projectAgent(projectId: itemId, spaceId: spaceId)) },
+                        openReturned: openReturned
                     )
                 }
             }
@@ -98,7 +99,7 @@ private extension MacItemPage {
 
     var isFile: Bool { (store.state.header?.databaseKey ?? databaseKey) == DatabaseKey.files }
 
-    var isReadOnly: Bool { store.state.header?.readOnly == true }
+    var isReadOnly: Bool { store.state.header?.readOnly == true || store.state.sharedRecord != nil }
 
     /// One who can only read a shared project can leave it from its root, and delete nothing else.
     var canDelete: Bool { !isReadOnly || store.state.header?.isShared == true }
@@ -119,12 +120,32 @@ private extension MacItemPage {
         if isProject {
             ProjectMenu(projectId: itemId, spaceId: spaceId, isReadOnly: isReadOnly, navigator: navigator)
         }
+        if store.state.sharedRecord?.canRemove == true {
+            ForEach(recordProjects, id: \.id) { project in
+                Button(role: .destructive) {
+                    store.write(.edit(.removeTarget(propertyKey: DatabaseKey.projects, targetId: project.id)))
+                } label: {
+                    Label { Text("record.takeOut", bundle: .module) } icon: { Image(systemName: "folder.badge.minus") }
+                }
+                .accessibilityIdentifier(MacCollectionsIdentifiers.recordTakeOutPrefix + project.id)
+            }
+        }
         if canDelete {
             Button(role: .destructive) { delete() } label: {
                 Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }
             }
             .disabled(store.state.phase != .content)
         }
+    }
+}
+
+// MARK: - Shared record
+private extension MacItemPage {
+
+    /// The projects the shared record of the page is shown in.
+    var recordProjects: [FieldTarget] {
+        guard case .targets(let targets) = field(DatabaseKey.projects)?.content else { return [] }
+        return targets
     }
 }
 
@@ -224,6 +245,7 @@ private extension MacItemPage {
         )
         page.deleteProject(
             itemId, title: title ?? "", with: sharedDeletion,
+            share: { [navigator, itemId] in navigator.showSharing(projectId: itemId) },
             ordinary: { [store] in store.send(.deletion(.request)) },
             gone: { [navigator] in navigator.leave() }
         )
@@ -237,6 +259,11 @@ private extension MacItemPage {
         }
         colors.updateValue(project.color, forKey: itemId)
         MacProjectColors.shared.remember(colors)
+    }
+
+    func openReturned(_ page: ReturnedPage) {
+        requested = MacDisposition.requested
+        store.send(.navigate(.openReturnedPage(id: page.id)))
     }
 
     func openRelated(_ collection: RelatedView) {
@@ -265,9 +292,12 @@ private extension MacItemPage {
             )
             if let destination { navigator.open(destination, requested ?? .current) }
             requested = nil
-        // The mail of a shared project has no page on this platform.
-        // Nor do the returned pages of a person or company.
-        case .openProjectMail, .openPage: requested = nil
+        case .openProjectMail(let projectId, let spaceId):
+            navigator.open(.projectMail(projectId: projectId, spaceId: spaceId), requested ?? .current)
+            requested = nil
+        case .openPage(let pageId, _):
+            navigator.open(.note(itemId: pageId, spaceId: nil), requested ?? .current)
+            requested = nil
         case .close: navigator.leave()
         }
     }

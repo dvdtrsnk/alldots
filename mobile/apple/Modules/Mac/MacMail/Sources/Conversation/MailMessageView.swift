@@ -13,6 +13,8 @@ struct MailMessageView: View {
     let message: MailMessageItem
     /// The shared projects a file can be copied into.
     var projects: [MailSpaceProjectView] = []
+    /// Set for a message of a project's mail, whose files open in Quick Look without a Files item.
+    var preview: ((String) -> Void)?
     let send: (MailThreadAction) -> Void
     @Environment(\.mailComposer)
     private var composer
@@ -111,11 +113,24 @@ private extension MailMessageView {
     }
 
     @ViewBuilder var content: some View {
+        if let missing = message.missing {
+            snippet
+            Text(verbatim: missing.text)
+                .font(MacTypography.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(MacMailIdentifiers.messageMissingPrefix + message.id)
+        } else {
+            fetched
+        }
+    }
+
+    @ViewBuilder var fetched: some View {
         switch message.bodyPhase {
         case .ready:
             MailBodyView(document: document, openLink: open)
         case .remote, .loading:
-            preview
+            snippet
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
                 Text("mail.message.loading", bundle: .module).font(MacTypography.caption).foregroundStyle(.secondary)
@@ -123,7 +138,7 @@ private extension MailMessageView {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(MacMailIdentifiers.messageLoadingPrefix + message.id)
         case .failed:
-            preview
+            snippet
             MailNotice(
                 symbol: "exclamationmark.triangle.fill",
                 text: MailContentUnavailable.message(for: message.bodyFailure, unavailable: message.bodyUnavailable),
@@ -146,9 +161,9 @@ private extension MailMessageView {
         if let letter = MailLink.letter(url) { composer(.new, letter) } else { openURL(url) }
     }
 
-    @ViewBuilder var preview: some View {
-        if let preview = message.preview, !preview.isEmpty {
-            Text(verbatim: preview)
+    @ViewBuilder var snippet: some View {
+        if let text = message.preview, !text.isEmpty {
+            Text(verbatim: text)
                 .font(.system(size: 14 * scale))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -164,7 +179,8 @@ private extension MailMessageView {
                     open: { send(.open(.file(fileItemId: $0))) },
                     projects: projects,
                     copy: { send(.copyAttachment(emailId: message.id, attachmentId: file.id, project: $0)) },
-                    openCopy: { send(.open(.inSpace($0))) }
+                    openCopy: { send(.open(.inSpace($0))) },
+                    preview: preview.map { preview in { preview(file.id) } }
                 )
             }
         }

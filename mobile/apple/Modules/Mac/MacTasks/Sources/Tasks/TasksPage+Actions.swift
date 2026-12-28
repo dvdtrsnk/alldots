@@ -7,6 +7,8 @@ extension TasksPage {
 
     /// Opens the card of a new task on the day the list presets, or on `day`, `.some(nil)` for none.
     func beginNew(on day: String?? = nil) {
+        // A member who only reads the shared project creates nothing in it.
+        guard !state.readOnly else { return }
         commit()
         // The card is not part of what a search found.
         if isSearching { closeSearch() }
@@ -218,13 +220,13 @@ extension TasksPage {
                 performOnSelection(command)
             }
         }
-        return [
-            // The keys of the app's own "New task", which here writes the task into the list.
-            MacCommand(
-                "tasks.new", title: String(localized: "tasks.add", bundle: .module), shortcut: MacShortcut("n")
-            ) {
-                beginNew()
-            },
+        // The keys of the app's own "New task", which here writes the task into the list.
+        let new = MacCommand(
+            "tasks.new", title: String(localized: "tasks.add", bundle: .module), shortcut: MacShortcut("n")
+        ) {
+            beginNew()
+        }
+        return (state.readOnly ? [] : [new]) + [
             own("tasks.open", "tasks.menu.open", nil, .open),
             own("tasks.edit", "tasks.menu.edit", MacShortcut("e"), .edit),
             own(

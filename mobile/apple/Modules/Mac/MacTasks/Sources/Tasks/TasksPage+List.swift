@@ -107,7 +107,7 @@ extension TasksPage {
     /// The day a task added from the header of a group starts on, `.some(nil)` for none; nil for a group of several
     /// days, which has no such button.
     private func addDay(of kind: TaskSectionKind) -> String?? {
-        guard !searching else { return nil }
+        guard !searching, !state.readOnly else { return nil }
         switch kind {
         case .today: return TaskDateChoice.today.day(on: .now)
         case .tomorrow: return TaskDateChoice.tomorrow.day(on: .now)
@@ -188,7 +188,7 @@ extension TasksPage {
             if session?.target == .new {
                 // Its edge stands as far from the tabs as the words of the closed row.
                 card.padding(.top, 4)
-            } else {
+            } else if !state.readOnly {
                 NewTaskRow { beginNew() }
             }
         }

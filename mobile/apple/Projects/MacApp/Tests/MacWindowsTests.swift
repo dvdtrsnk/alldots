@@ -137,6 +137,33 @@ final class MacWindowsTests: XCTestCase {
         window.close()
     }
 
+    func testANotificationAboutAMoveThatFailedOpensThePageOfTheItemInItsTenant() async throws {
+        let (windows, window) = try await open()
+        let model = try XCTUnwrap(windows.active)
+        let notifications = try XCTUnwrap(composition).notifications
+        for (target, destination) in [
+            (NotificationTarget.item(id: "p", databaseKey: "projects", spaceId: "s1"),
+             MacDestination.project(id: "p", spaceId: "s1")),
+            (.item(id: "n", databaseKey: "pages"), .collectionItem(id: "n", databaseKey: "pages")),
+            (.item(id: "e", databaseKey: "events", spaceId: "s1"), .item(kind: .event, id: "e", spaceId: "s1"))
+        ] {
+            notifications.openTarget(target)
+            XCTAssertEqual(model.current.destination, destination)
+        }
+        window.close()
+    }
+
+    func testANotificationAboutAnItemThatStartsTheAppOpensItsPageOnceThePersonIsThere() async throws {
+        let composition = composition(session)
+        let windows = MacWindows(composition: composition, defaults: defaults)
+        windows.open()
+        composition.notifications.openTarget(.item(id: "n", databaseKey: "pages", spaceId: "s1"))
+        composition.start()
+        let page = MacDestination.collectionItem(id: "n", databaseKey: "pages", spaceId: "s1")
+        try await eventually { windows.active?.current.destination == page }
+        NSApp.windows.filter { $0.delegate === windows }.forEach { $0.close() }
+    }
+
     func testANotificationAboutInvitationsOpensTheirPageOfTheSettings() async throws {
         let (windows, window) = try await open()
         try XCTUnwrap(composition).notifications.openTarget(.projectInvitations)

@@ -30,6 +30,8 @@ public final class MacShellModel: ObservableObject {
     /// The projects of each shared space, as far as the app has seen them: the tasks and mail pages of a project
     /// name no tenant.
     private(set) var sharedProjects: [String: Set<String>] = [:]
+    /// The project each shared space holds, for what names only the space.
+    private(set) var sharedRoots: [String: String] = [:]
     /// The window that moved a project last, which alone asks about the move.
     private(set) weak var movingWindow: MacWindowModel?
     private var windows: [WeakWindow] = []
@@ -211,7 +213,10 @@ public final class MacShellModel: ObservableObject {
     }
 
     /// The projects of the space, which is forgotten: it is lost.
-    func forget(space spaceId: String) -> Set<String> { sharedProjects.removeValue(forKey: spaceId) ?? [] }
+    func forget(space spaceId: String) -> Set<String> {
+        sharedRoots[spaceId] = nil
+        return sharedProjects.removeValue(forKey: spaceId) ?? []
+    }
 
     /// To be called before a project is moved from `window`, which then asks about a move to another tenant. The
     /// question of another window, which may be closed, is taken back first.
@@ -246,8 +251,8 @@ public final class MacShellModel: ObservableObject {
             guard let found = content?.collections.first(where: { $0.databaseId == databaseId }) else { return nil }
             return MacPageHint(title: found.name, icon: .collection(found))
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .collection, .note, .mail,
-             .mailThread, .mailCompose, .projectMailSignals, .semp, .projectAgent, .habits, .habit, .sleep, .recordings,
-             .transcript, .trash, .settings, .pending: return nil
+             .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits, .habit,
+             .sleep, .recordings, .transcript, .trash, .settings, .pending: return nil
         }
     }
 }
@@ -260,12 +265,16 @@ private extension MacShellModel {
     func rememberShared(_ overview: OverviewState, _ projects: CollectionState) {
         if case .content(let content) = overview {
             for project in content.projects {
-                if let spaceId = project.spaceId { remember(sharedProject: project.id, in: spaceId) }
+                guard let spaceId = project.spaceId else { continue }
+                remember(sharedProject: project.id, in: spaceId)
+                if project.isShared { sharedRoots[spaceId] = project.id }
             }
         }
         let rows = projects.sections.flatMap { $0.tree.isEmpty ? $0.rows : $0.tree.map(\.row) }
         for row in rows {
-            if let spaceId = row.spaceId { remember(sharedProject: row.id, in: spaceId) }
+            guard let spaceId = row.spaceId else { continue }
+            remember(sharedProject: row.id, in: spaceId)
+            if row.isShared { sharedRoots[spaceId] = row.id }
         }
     }
 

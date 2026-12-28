@@ -1,5 +1,5 @@
 import CoreKit
-@testable import MacCollections
+@testable import MacKit
 import XCTest
 
 final class TemporaryFileTests: XCTestCase {

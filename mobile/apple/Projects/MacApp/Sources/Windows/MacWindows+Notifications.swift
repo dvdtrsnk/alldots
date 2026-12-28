@@ -5,8 +5,8 @@ import MacKit
 // MARK: - Notifications
 extension MacWindows {
 
-    /// An event or a task opens aside in its tenant, a request for approval on the page of the requests; one about the
-    /// shared spaces or a single item opens nothing.
+    /// An event or a task opens aside in its tenant, a request for approval on the page of the requests, and an item a
+    /// move left where it was on its page; one about the shared spaces opens nothing.
     func show(_ target: NotificationTarget) {
         switch target {
         case .event(let id, let spaceId): show(.item(kind: .event, id: id, spaceId: spaceId), .peek)
@@ -17,7 +17,9 @@ extension MacWindows {
         case .project(let id, let spaceId):
             inFront { $0.openSharedProject(id: id, spaceId: spaceId, name: nil) }
         case .projects: show(.allProjects, .current)
-        case .spaces, .item: break
+        case .item(let id, let databaseKey, let spaceId):
+            show(.item(id: id, databaseKey: databaseKey, spaceId: spaceId), .current)
+        case .spaces: break
         }
     }
 

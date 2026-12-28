@@ -46,6 +46,17 @@ enum MacMailIdentifiers {
     static let messageLoadingPrefix = "mail.thread.body.loading."
     static let messageRetryPrefix = "mail.thread.body.retry."
     static let messageImagesPrefix = "mail.thread.body.images."
+    static let messageMissingPrefix = "mail.thread.body.missing."
+
+    // MARK: - Mail of a project
+    static let projectPage = "projectMail.screen"
+    static let projectRowPrefix = "projectMail.row."
+    static let projectThread = "projectMail.thread.screen"
+    static let projectChipPrefix = "projectMail.thread.project."
+    static let openOwn = "projectMail.thread.openOwn"
+    static let takeOut = "projectMail.thread.takeOut"
+    static let takeOutConfirm = "projectMail.thread.takeOut.confirm"
+    static let seenIn = "compose.seenIn"
     static let attachmentSavePrefix = "mail.thread.attachment.save."
     static let attachmentSavingPrefix = "mail.thread.attachment.saving."
     static let attachmentOpenPrefix = "mail.thread.attachment.open."

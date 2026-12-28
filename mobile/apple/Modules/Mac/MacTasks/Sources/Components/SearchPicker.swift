@@ -11,6 +11,9 @@ struct SearchPicker<Item: Identifiable, Label: View>: View {
     var answered: String?
     let prompt: String
     let items: [Item]
+    /// Listed after `items` under `ownHeading`, such as the person's own entries in a shared project.
+    var own: [Item] = []
+    var ownHeading = ""
     /// What the list says when the search leaves nothing.
     let emptyText: Text
     let fieldIdentifier: String
@@ -30,8 +33,8 @@ struct SearchPicker<Item: Identifiable, Label: View>: View {
             Divider()
             list
         }
-        .onChange(of: answered ?? search) { cursor = search.isEmpty ? nil : items.first?.id }
-        .onChange(of: items.map(\.id)) { _, ids in
+        .onChange(of: answered ?? search) { cursor = search.isEmpty ? nil : rows.first?.id }
+        .onChange(of: rows.map(\.id)) { _, ids in
             guard !search.isEmpty, cursor.map(ids.contains) != true else { return }
             cursor = ids.first
         }
@@ -51,8 +54,20 @@ private extension SearchPicker {
         .padding(MacMetrics.Spacing.small)
     }
 
+    var rows: [Item] { items + own }
+
+    var heading: some View {
+        Text(verbatim: ownHeading)
+            .font(MacTypography.groupHeader)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .frame(height: 23)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     @ViewBuilder var list: some View {
-        if items.isEmpty {
+        if rows.isEmpty {
             emptyText
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
@@ -61,7 +76,8 @@ private extension SearchPicker {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 1) {
-                        ForEach(items) { item in
+                        ForEach(rows) { item in
+                            if item.id == own.first?.id { heading }
                             PopoverRow(
                                 isPicked: isPicked(item),
                                 isHighlighted: item.id == cursor,
@@ -74,10 +90,10 @@ private extension SearchPicker {
                     }
                     .padding(6)
                 }
-                .frame(height: min(CGFloat(items.count) * 27 + 11, 298))
+                .frame(height: min(CGFloat(rows.count) * 27 + (own.isEmpty ? 11 : 35), 298))
                 .onChange(of: cursor) { _, id in if let id { proxy.scrollTo(id) } }
                 .onAppear {
-                    if let picked = items.first(where: isPicked) { proxy.scrollTo(picked.id, anchor: .center) }
+                    if let picked = rows.first(where: isPicked) { proxy.scrollTo(picked.id, anchor: .center) }
                 }
             }
         }
@@ -88,16 +104,16 @@ private extension SearchPicker {
 private extension SearchPicker {
 
     func move(_ step: Int) {
-        guard !items.isEmpty else { return }
-        let index = items.firstIndex { $0.id == cursor }
-        let next = index.map { min(max($0 + step, 0), items.count - 1) } ?? (step > 0 ? 0 : items.count - 1)
-        cursor = items[next].id
+        guard !rows.isEmpty else { return }
+        let index = rows.firstIndex { $0.id == cursor }
+        let next = index.map { min(max($0 + step, 0), rows.count - 1) } ?? (step > 0 ? 0 : rows.count - 1)
+        cursor = rows[next].id
     }
 
     /// Nothing while the rows are still those of an earlier text.
     func pickCurrent() {
         guard answered ?? search == search else { return }
-        if let item = items.first(where: { $0.id == cursor }) { pick(item) }
+        if let item = rows.first(where: { $0.id == cursor }) { pick(item) }
     }
 }
 

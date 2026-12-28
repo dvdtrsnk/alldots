@@ -40,7 +40,9 @@ struct MacPalette: View {
         }
         .background { MacPanelKeys { key, modifiers in model.press(key, modifiers) } }
         .onChange(of: rows.count) { _, count in if model.cursor >= count { model.cursor = 0 } }
-        .observing(model.store) { effect in model.open(MacDestination(effect)) }
+        .observing(model.store) { effect in
+            model.open(MacDestination(effect, projectOfSpace: model.project(ofSpace:)))
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacShellIdentifiers.palette)
     }

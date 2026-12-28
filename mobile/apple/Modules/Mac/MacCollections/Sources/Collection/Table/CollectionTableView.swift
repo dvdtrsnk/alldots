@@ -63,7 +63,10 @@ extension CollectionTableView {
     var databaseKey: String? { state.header?.key }
 
     var appearance: CollectionAppearance {
-        CollectionAppearance(databaseKey: databaseKey, color: state.header?.color, spaceId: page.spaceId)
+        CollectionAppearance(
+            databaseKey: databaseKey, color: state.header?.color, spaceId: page.spaceId,
+            sharedRecords: state.table?.sharedRecords ?? [:]
+        )
     }
 
     func header(_ columns: [TableColumn]) -> some View {
@@ -121,7 +124,7 @@ extension CollectionTableView {
     }
 
     func heading(_ section: CollectionSection) -> some View {
-        let canAdd = state.offersCreation(in: page.spaceId) && section.isValue && state.sectionPropertyKey != nil
+        let canAdd = state.offersNew && section.isValue && state.sectionPropertyKey != nil
         return CollectionSectionHeading(
             section: section,
             isExpanded: !collapsed.contains(section.id),
@@ -168,6 +171,7 @@ extension CollectionTableView {
             cursor: cursor.cell?.row == row.ref ? cursor.cell?.column : nil,
             editing: editing.cell?.row == row.ref ? editing.cell?.column : nil,
             isTargeted: targeted == TableLine.row(row).id,
+            lock: table.locks[row.ref.id],
             actions: actions,
             editor: { column in editor(of: row, column) }
         )
@@ -193,7 +197,7 @@ extension CollectionTableView {
             LoadMoreRow(count: state.loadedCount, isLoading: state.loadingMore) { page.send(.loadMore) }
                 .frame(height: TableMetrics.rowHeight)
                 .padding(.leading, TableMetrics.gutter)
-        } else if state.offersCreation(in: page.spaceId) {
+        } else if state.offersNew {
             NewRowField(isCreating: state.creating, refused: page.refusedTitle(.row)) { page.create($0, .row) }
                 .padding(.leading, TableMetrics.gutter)
         }
@@ -238,7 +242,8 @@ extension CollectionTableView {
             ids: cursor.targets(of: row.ref, in: rows.map(\.ref)),
             state: state,
             page: page,
-            rename: { startEditing(TableCursor.Cell(row: row.ref, column: TableCursor.title)) }
+            rename: row.row.mayRename(lock: table.locks[row.ref.id])
+                ? { startEditing(TableCursor.Cell(row: row.ref, column: TableCursor.title)) } : nil
         )
     }
 }

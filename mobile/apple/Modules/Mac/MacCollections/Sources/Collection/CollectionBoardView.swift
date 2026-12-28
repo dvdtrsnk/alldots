@@ -32,7 +32,10 @@ struct CollectionBoardView: View {
 private extension CollectionBoardView {
 
     var appearance: CollectionAppearance {
-        CollectionAppearance(databaseKey: state.header?.key, color: state.header?.color, spaceId: page.spaceId)
+        CollectionAppearance(
+            databaseKey: state.header?.key, color: state.header?.color, spaceId: page.spaceId,
+            sharedRecords: state.table?.sharedRecords ?? [:]
+        )
     }
 
     var groupKey: String? { state.sectionPropertyKey }
@@ -113,7 +116,7 @@ private struct BoardCard: View {
                         .multilineTextAlignment(.leading)
                     if row.isShared { SharedProjectMark().fixedSize() }
                 }
-                let subtitle = FieldFormat().subtitle(row.subtitle)
+                let subtitle = appearance.subtitle(of: row)
                 if !subtitle.isEmpty {
                     Text(verbatim: subtitle).font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(2)
                 }

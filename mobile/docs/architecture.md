@@ -199,8 +199,8 @@ iPhone and iPad app; the Mac app differs in this:
   navigation with `RecordingMacNavigator`.
 - `MacNotifications` schedules the reminders and sets the Dock badge; the Mac has no
   silent pushes, system alarms, background tasks or App Intents.
-- Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project), the
-  waiting invitations, on top of the sidebar and in the Settings window, the mark and the rights of a shared project, and the pages of its items, collections,
+- Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project), the waiting invitations, on top of the sidebar and in the Settings
+  window, the mark and the rights of a shared project, and the pages of its items, collections,
   notes, tasks, events, habits, recordings, transcripts, agents and runs in its tenant.
   The sheet takes a project id alone, and the shared layer finds the tenant; the invitations
   take none and are answered by their own id. A `MacDestination` names its tenant (`spaceId`,
@@ -215,6 +215,10 @@ iPhone and iPad app; the Mac app differs in this:
   what a question is about, but a run of the person's own only. The number on the Dock icon
   is the server's count over all of the person's tenants, as on every device, so it includes
   requests of a shared project.
+- The mail of a shared project is a page of its own (`ProjectMailPage` in `MacMail`,
+  `MacDestination.projectMail`), reached from the project's mail collection: the conversations given to the
+  project on one side, the open one on the other, and no drafts, accounts or unread count of the person's
+  Mail. A link to a conversation of a shared project opens this page, one of the person's own opens Mail.
 - A link the page builds itself takes the tenant of its target by the rule of `itemTenant`
   (`MacCollections`): a project says its own, anything else without one is in the tenant of
   what holds the link. A destination the shared layer names in an effect is taken as it is,
@@ -1240,8 +1244,8 @@ the action items of its transcripts), and `SpaceContentSDK.meetingViewModel` bui
 Transcripts on. A change reported while a write of the page is under way does not cancel the write; the page is read
 once more when it ended. The page lists the event's tasks, its transcripts' action items and its recordings, with the
 recorder sending to the event's page in the space. `MeetingState.attendance` carries who the event invites and how each
-answered, and `MeetingState.showsPeople` says whether a page has people to list; the Apple screens use neither yet (the
-iPhone, iPad and Mac hide the people of a space's event). Invitations and notes are not
+answered, and `MeetingState.showsPeople` says whether a page has people to list, those invited without a person of
+their own among them as `MeetingState.invitedNames`. Invitations and notes are not
 written from the page and the invitee picker is empty. For a
 viewer (`MeetingState.readOnly`) the page adds and finishes nothing and shows no recorder or import. When the server
 refuses a viewer the page of an occurrence

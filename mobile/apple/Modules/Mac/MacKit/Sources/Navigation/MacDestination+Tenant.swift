@@ -19,6 +19,8 @@ extension MacDestination {
              .collectionItem(_, _, let spaceId), .note(_, _, _, let spaceId), .projectAgent(_, let spaceId),
              .transcript(_, let spaceId), .semp(.run(_, _, let spaceId)):
             spaceId
+        case .projectMail(_, let spaceId, _):
+            spaceId
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .mail, .mailThread, .mailCompose,
              .projectMailSignals, .semp, .habits, .habit, .sleep, .recordings, .trash, .settings, .pending:
             nil
@@ -50,13 +52,19 @@ extension MacDestination {
         // The runs of a shared project end with the sharing; the person's own runs stay theirs.
         case .semp(.run(_, _, let spaceId?)) where spaceId == item.from && everything:
             return .goes
+        // The mail of a moved project is the mail of the project where it is now; a project that is the person's own
+        // again has the person's mail of it.
+        case .projectMail(let projectId, let spaceId, let thread)
+            where spaceId == item.from && (projectId == item.itemId || everything):
+            guard let to = item.to else { return .becomes(.mail(MailListStart(projectId: projectId))) }
+            return .becomes(.projectMail(projectId: projectId, spaceId: to, thread: thread))
         // Mail signals are of the person's own projects; a shared one has its page instead.
         case .projectMailSignals(let projectId)
             where item.from == nil && item.to != nil && projectId == item.itemId:
             return .becomes(.project(id: projectId, spaceId: item.to))
         case .item, .meeting, .collectionItem, .note, .transcript, .projectAgent, .collection, .semp,
-             .projectMailSignals, .start, .inbox, .journal, .calendar, .invitations, .tasks, .mail, .mailThread,
-             .mailCompose, .habits, .habit, .sleep, .recordings, .trash, .settings, .pending:
+             .projectMail, .projectMailSignals, .start, .inbox, .journal, .calendar, .invitations, .tasks, .mail,
+             .mailThread, .mailCompose, .habits, .habit, .sleep, .recordings, .trash, .settings, .pending:
             return .stays
         }
     }
@@ -67,7 +75,7 @@ extension MacDestination {
         let projectId: String? = switch self {
         case .tasks(let start): start.projectId
         case .mail(let start, _): start.projectId
-        case .projectMailSignals(let projectId): projectId
+        case .projectMailSignals(let projectId), .projectMail(let projectId, _, _): projectId
         case .item, .meeting, .collectionItem, .note, .transcript, .projectAgent, .collection, .semp, .start, .inbox,
              .journal, .calendar, .invitations, .mailThread, .mailCompose, .habits, .habit, .sleep, .recordings, .trash,
              .settings, .pending:

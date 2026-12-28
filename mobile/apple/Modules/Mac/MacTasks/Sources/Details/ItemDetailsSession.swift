@@ -159,6 +159,7 @@ private extension ItemDetailsSession {
             while: {
                 let state = self.store.currentState
                 return self.isAsking || state.askingScope || state.saving || state.move.isBeingMade
+                    || state.bring?.phase == .bringing
             },
             isRefused: {
                 let state = self.store.currentState

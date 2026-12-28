@@ -14,9 +14,11 @@ struct ShownSheet {
         defer: false
     )
 
-    init(_ session: SharingSession) {
+    init(_ session: SharingSession, navigator: MacNavigator = MacNavigator()) {
         window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: MacSharingSheet(session: session))
+        let host = NSHostingView(
+            rootView: MacSharingSheet(session: session).environment(\.macNavigator, navigator)
+        )
         host.sizingOptions = []
         window.contentView = host
         window.orderFrontRegardless()

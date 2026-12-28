@@ -80,7 +80,7 @@ extension CollectionTableView {
 
     func startEditing(_ cell: TableCursor.Cell) {
         let row = shown.rows.first { $0.ref == cell.row }
-        if cell.column == TableCursor.title, row?.row.mayEdit("title") == false { return }
+        if cell.column == TableCursor.title, row?.row.mayRename(lock: table.locks[cell.row.id]) == false { return }
         if editing.cell?.row != cell.row {
             // The relation, the tags and the origin of a value are changed through the item itself.
             _ = row.flatMap(session)
@@ -126,7 +126,6 @@ extension CollectionTableView {
                 store: session.store,
                 save: session.save,
                 commit: { commit($0, row: row) },
-                openRecord: { open(row, nil) },
                 tenant: itemTenant(row.row.spaceId, databaseKey: databaseKey, in: page.spaceId),
                 close: { endEditing(of: TableCursor.Cell(row: row.ref, column: column.id), goingOn: false) }
             )

@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import MacKit
 import SwiftUI
 
@@ -287,6 +288,8 @@ private struct PeoplePicker: View {
                 search: $search,
                 prompt: String(localized: "details.people.search", bundle: .module),
                 items: state.personChoices.filter { ProjectPath.matches([$0.title], search: search) },
+                own: state.ownPersonChoices.filter { ProjectPath.matches([$0.title], search: search) },
+                ownHeading: BringText.ownHeading,
                 emptyText: Text("invitees.empty", bundle: .module),
                 fieldIdentifier: MacTasksIdentifiers.peopleSearch,
                 rowIdentifier: { MacTasksIdentifiers.personRowPrefix + $0.id },

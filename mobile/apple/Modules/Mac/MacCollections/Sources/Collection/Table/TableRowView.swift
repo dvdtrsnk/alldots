@@ -39,6 +39,8 @@ struct TableRowView<Editor: View>: View, Equatable {
     /// The column being edited, when it is in this row.
     let editing: String?
     let isTargeted: Bool
+    /// Why the event's calendar keeps the cells it holds, which they then say.
+    var lock: EventLock?
     let actions: TableRowActions
     /// The popover that edits the cell of a column.
     let editor: (TableColumn) -> Editor
@@ -52,7 +54,7 @@ struct TableRowView<Editor: View>: View, Equatable {
             && lhs.titleWidth == rhs.titleWidth
             && lhs.appearance == rhs.appearance && lhs.isSelected == rhs.isSelected
             && lhs.isSelecting == rhs.isSelecting && lhs.cursor == rhs.cursor && lhs.editing == rhs.editing
-            && lhs.isTargeted == rhs.isTargeted
+            && lhs.isTargeted == rhs.isTargeted && lhs.lock == rhs.lock
     }
 
     // MARK: - Body
@@ -158,7 +160,12 @@ private extension TableRowView {
         Button { actions.open(row, nil) } label: {
             HStack(spacing: 8) {
                 appearance.badge(of: row.row)
-                Text(verbatim: title).font(MacTypography.bodyStrong).lineLimit(1).truncationMode(.tail)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: title).font(MacTypography.bodyStrong).lineLimit(1).truncationMode(.tail)
+                    if let owner = appearance.owner(of: row.row) {
+                        Text(verbatim: owner).font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
                 if row.row.isShared { SharedProjectMark().fixedSize() }
                 if let subproject = row.row.subproject {
                     SubprojectChip(
@@ -173,7 +180,8 @@ private extension TableRowView {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(row.isDimmed ? Text("collection.tree.context", bundle: .module) : Text(verbatim: title))
+        .help(row.isDimmed
+            ? Text("collection.tree.context", bundle: .module) : Text(verbatim: lock?.macText ?? title))
         .accessibilityValue(Text(verbatim: level ?? ""))
         .accessibilityHint(row.isDimmed ? Text("collection.tree.context", bundle: .module) : Text(verbatim: ""))
         .accessibilityIdentifier(MacCollectionsIdentifiers.titlePrefix + row.ref.id)
@@ -234,7 +242,8 @@ private extension TableRowView {
                 ) { editor(column) }
             }
         }
-        .help(tooltip(of: cell.content))
+        .help(lock.flatMap { column.column.isEditable && !cell.isEditable ? $0.macText : nil }
+            ?? tooltip(of: cell.content))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: column.column.name))
         .accessibilityValue(spoken(cell.content))

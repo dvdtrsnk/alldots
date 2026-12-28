@@ -91,7 +91,7 @@ private extension MeetingPage {
             VStack(alignment: .leading, spacing: 2) {
                 property("clock", "meeting.when", when)
                 if !state.place.isEmpty { property("mappin.and.ellipse", "meeting.place", state.place) }
-                if !state.inSpace { peopleRow }
+                if state.showsPeople { peopleRow }
                 PropertyRow(symbol: "folder", title: Text("meeting.context.project", bundle: .module)) {
                     if let name = state.projectName { project(name) } else { placeholder("meeting.context.noProject") }
                 }
@@ -104,12 +104,13 @@ private extension MeetingPage {
 
     var peopleRow: some View {
         PropertyRow(symbol: "person.2", title: Text("meeting.people", bundle: .module)) {
-            if state.people.isEmpty { placeholder("meeting.people.none") }
+            if state.people.isEmpty, state.invitedNames.isEmpty { placeholder("meeting.people.none") }
             ForEach(state.people) { person in
                 PropertyLink(text: person.name) {
                     navigator.follow(.item(id: person.id, databaseKey: "people", spaceId: spaceId))
                 }
             }
+            ForEach(Array(state.invitedNames.enumerated()), id: \.offset) { _, name in value(name) }
         }
     }
 

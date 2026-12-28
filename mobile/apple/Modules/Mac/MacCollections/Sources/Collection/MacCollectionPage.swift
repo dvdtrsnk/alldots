@@ -112,7 +112,7 @@ private extension MacCollectionPage {
                 )
             }
             .overlay(alignment: .bottom) { selectionBar(state) }
-            .modifier(FileDrop(isEnabled: state.canUpload, isTargeted: $isDropping) { urls in
+            .modifier(FileDrop(isEnabled: state.offersUpload, isTargeted: $isDropping) { urls in
                 uploads.add(urls, to: store)
             })
             .holdsScreen(isImporting)
@@ -160,7 +160,7 @@ private extension MacCollectionPage {
                 symbol: "line.3.horizontal.decrease",
                 action: .init(Text("filter.clear", bundle: .module)) { store.send(.filter(.clearAll)) }
             ))
-        } else if state.canUpload {
+        } else if state.offersUpload {
             MacStatusView(.empty(
                 title: Text("collection.empty", bundle: .module),
                 message: Text("collection.empty.upload", bundle: .module),
@@ -171,7 +171,7 @@ private extension MacCollectionPage {
             MacStatusView(.empty(
                 title: Text("collection.empty", bundle: .module),
                 symbol: icon?.symbol ?? "tray",
-                action: state.offersCreation(in: spaceId)
+                action: state.offersNew
                     ? .init(Text("collection.new", bundle: .module)) { isNaming = true }
                     : nil
             ))
@@ -236,14 +236,14 @@ private extension MacCollectionPage {
                 shortcut: MacShortcut("f")
             ) { isSearching = true }
         ]
-        if state.offersCreation(in: spaceId) || state.canUpload {
+        if state.offersNew || state.offersUpload {
             commands.append(MacCommand(
                 "collections.new",
-                title: String(localized: state.canUpload ? "collection.upload" : "collection.new", bundle: .module),
+                title: String(localized: state.offersUpload ? "collection.upload" : "collection.new", bundle: .module),
                 symbol: "plus",
                 menu: .file,
                 shortcut: MacShortcut("n", [.command, .option])
-            ) { if state.canUpload { isImporting = true } else { isNaming = true } })
+            ) { if state.offersUpload { isImporting = true } else { isNaming = true } })
         }
         for layout in state.layouts where state.layouts.count > 1 {
             commands.append(MacCommand(
@@ -359,6 +359,7 @@ extension MacCollectionPage {
 
     /// One item says what its deletion reaches; several are only counted.
     func delete(_ ids: [String], _ title: String) {
+        guard !store.state.keptFromDeletion(ids) else { return }
         // One who can only read a shared project can leave it from its root, and delete nothing else.
         guard store.state.offersDeletion(ids) else { return }
         if ids.count == 1, databaseKey == DatabaseKey.projects {
@@ -368,6 +369,7 @@ extension MacCollectionPage {
             let tenant = tenant(of: store.state.row(ids[0])?.spaceId)
             page.deleteProject(
                 ids[0], title: title.isEmpty ? rowTitle(ids[0]) : title, with: sharedDeletion,
+                share: { [navigator] in navigator.showSharing(projectId: ids[0]) },
                 ordinary: { [sessions, databaseKey, models] in
                     sessions.session(ids[0], databaseKey: databaseKey, spaceId: tenant, models: models)?
                         .whenRead { $0.send(.deletion(.request)) }

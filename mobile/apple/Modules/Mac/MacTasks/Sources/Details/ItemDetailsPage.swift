@@ -100,6 +100,17 @@ struct ItemDetailsPage: View {
                     dismiss: { send(.dismissMove) }
                 )
             }
+            .background {
+                Color.clear.bringQuestion(
+                    state.bring,
+                    isReady: openEditor == nil && !isConfirmingDelete && pendingInvitees == nil,
+                    confirm: { send(.confirmBring) },
+                    onlyMe: { send(.linkOnlyForMe) },
+                    cancel: { send(.dismissBring) }
+                )
+            }
+            // The page asks, so the picker the choice was made in closes.
+            .onChange(of: state.bring != nil) { _, asks in if asks { openEditor = nil } }
             .observing(session.store) { handle($0) }
             // A field is left by Return, by a click beside it and by the keyboard moving on; each ends its focus.
             .onChange(of: titleHasFocus) { _, focused in if !focused { session.leave(.title) } }
@@ -258,7 +269,7 @@ private extension ItemDetailsPage {
     var titleRow: some View {
         HStack(alignment: .top, spacing: 8) {
             if !isEvent { mark }
-            if mayEdit { titleField } else { readTitle }
+            if mayEditFields { titleField } else { readTitle }
         }
     }
 
@@ -336,8 +347,11 @@ extension ItemDetailsPage {
 
     var isEvent: Bool { kind == .event }
 
-    /// Neither a role in the project nor the event's calendar keeps the person from changing the item.
-    var mayEdit: Bool { !state.readOnly && !state.bindingReadOnly }
+    /// The person's role in the project lets them change the item.
+    var mayEdit: Bool { !state.readOnly }
+
+    /// Neither their role nor the event's calendar keeps the fields that calendar holds from the person.
+    var mayEditFields: Bool { mayEdit && !state.bindingReadOnly }
 
     /// Done, or a task the person decided not to do.
     var isClosed: Bool { state.done || state.skipped }

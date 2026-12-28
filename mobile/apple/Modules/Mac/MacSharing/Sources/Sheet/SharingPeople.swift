@@ -8,6 +8,7 @@ struct SharingPeople: View {
 
     // MARK: - Dependencies
     @ObservedObject var session: SharingSession
+    let open: (BlockingEvent) -> Void
 
     // MARK: - State
     @FocusState private var isAddressFocused: Bool
@@ -21,12 +22,10 @@ struct SharingPeople: View {
             }
             if state.failedTransfer == .return {
                 Section {
-                    SharingNotice(Text("sharing.failed.return", bundle: .module))
-                    SharingBlockedEvents(events: state.obstacleEvents)
+                    SharingFailedRows(direction: .return, state: state, open: open)
                     // Only the owner can end the sharing, so only the owner can try it again.
-                    if isOwner {
+                    if isOwner, !state.hasEventsInTheWay {
                         Button { session.ask(.end) } label: { Text("sharing.retry", bundle: .module) }
-                            .disabled(state.hasEventsInTheWay)
                             .accessibilityIdentifier(MacSharingIdentifiers.retry)
                     }
                 }

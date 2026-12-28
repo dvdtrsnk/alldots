@@ -68,6 +68,7 @@ enum MacCalendarIdentifiers {
     static let editorProject = "calendar.editor.project"
     static let editorDetails = "calendar.editor.details"
     static let editorMeeting = "calendar.editor.meeting"
+    static let editorLock = "calendar.editor.lock"
     static let editorDelete = "calendar.editor.delete"
     static let projectSearch = "calendar.editor.project.search"
     static let attendance = "calendar.editor.invited"

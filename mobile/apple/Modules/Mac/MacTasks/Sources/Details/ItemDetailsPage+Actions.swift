@@ -36,7 +36,7 @@ extension ItemDetailsPage {
                 Divider()
             }
             Button { navigator.showSemp(about: [sempTarget]) } label: { Text("tasks.menu.askSemp", bundle: .module) }
-            if mayEdit {
+            if mayEditFields {
                 Divider()
                 Button(role: .destructive) { isConfirmingDelete = true } label: {
                     Text(isEvent ? "details.delete.event" : "details.delete.task", bundle: .module)
@@ -88,8 +88,9 @@ extension ItemDetailsPage {
                 MacShortcut("l", [.command, .shift])
             ) { send(.setFlagged(!session.store.currentState.flagged)) }
         }
-        add("details.date", "tasks.menu.date", MacShortcut("d")) { openEditor = .date }
+        if mayEditFields { add("details.date", "tasks.menu.date", MacShortcut("d")) { openEditor = .date } }
         add("details.project", "tasks.menu.project", MacShortcut("p", [.command, .option])) { openEditor = .project }
+        guard mayEditFields else { return commands }
         add(
             "details.delete", isEvent ? "details.delete.event" : "details.delete.task", MacShortcut(MacShortcut.delete)
         ) {

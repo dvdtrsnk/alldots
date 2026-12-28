@@ -69,12 +69,12 @@ final class MacProjectEdits {
     }
 
     /// Moves the project to the trash after the person confirmed what goes with it.
-    func trash(_ id: String, in spaceId: String?, title: String) {
+    func trash(_ id: String, in spaceId: String?, title: String, share: @escaping @MainActor () -> Void) {
         let window = NSApp.keyWindow
         track { [self] in
             // A shared project ends for the others; until that is read, no item model is made.
             let shared = MacSharedProjectDeletion(models: models, present: present)
-            guard await shared(id, title: title, over: window) == .ordinary else { return }
+            guard await shared(id, title: title, over: window, share: share) == .ordinary else { return }
             guard let (model, state) = await opened(id, in: spaceId, over: window) else { return }
             guard state.phase == .content else { return await tell(state.failure, over: window) }
             model.send(.deletion(.request))
