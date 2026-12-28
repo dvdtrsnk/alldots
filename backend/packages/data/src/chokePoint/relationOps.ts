@@ -24,9 +24,8 @@ import type { ChokePointDeps } from "./chokePointDeps.js";
 import * as itemsStore from "./itemsStore.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
-import { assertNoPointerHoldsValue, isSingleValuedSide, releasePointerValues } from "./relationPointerValues.js";
+import { assertNoPointerHoldsValue, isSingleValuedSide, assertExpectedCurrentValue } from "./relationPointerValues.js";
 import { relationTargetBlock } from "./relationTargetState.js";
-import { assertExpectedRelationTarget } from "./expectedRelationTarget.js";
 import {
   assertRelationDatabasesAppModuleOpen,
   assertRelationDatabasesNotArchived,
@@ -767,10 +766,7 @@ export async function setRelationWithClient(
     });
     return existing;
   }
-  const end = { definitionId: edgeContext.reldef.id, sideA, itemId: input.callerItemId };
-  if (!(await releasePointerValues(client, end, input, caller, writer))) {
-    await assertExpectedRelationTarget(client, edgeContext, caller, oldTarget, input, writer);
-  }
+  await assertExpectedCurrentValue(client, edgeContext, caller, oldTarget, input, writer);
   if (existing && oldTarget !== null && input.targetItemId !== null) {
     await loadCreatableRelationEdgeContext(
       client,

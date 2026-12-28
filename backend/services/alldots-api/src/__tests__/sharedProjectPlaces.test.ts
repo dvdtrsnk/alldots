@@ -360,6 +360,9 @@ describe("a shared project in a person's own list", () => {
     const set = async (target: string) => (await setProject(owner, task, { targetItemId: target })).status;
 
     expect(await set(own)).toBe(200);
+    const unmet = { targetItemId: project.id, expectedTargetItemId: task };
+    expect((await setProject(owner, task, unmet)).status).toBe(409);
+    expect(await targetsOf(owner, task)).toMatchObject(holds(own));
     await whileInsertsFail("personal_space_links", async () => {
       expect(await set(project.id)).toBe(500);
     });

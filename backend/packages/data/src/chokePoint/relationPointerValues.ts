@@ -5,6 +5,7 @@ import { CardinalityViolationError } from "../errors.js";
 import { deletePointersOfEnd, listPointerTargets } from "../projectTransfer/personalSpaceLinksStore.js";
 import type { ItemRow } from "../types.js";
 import type { RelationEdgeContext, SetRelationInput } from "./relationEdgeContext.js";
+import { assertExpectedRelationTarget } from "./expectedRelationTarget.js";
 import { versionConflictOf } from "./writeAnswer.js";
 import type { WriterIdentity } from "./writerKind.js";
 
@@ -49,11 +50,28 @@ export async function assertNoPointerHoldsValue(
 }
 
 /**
+ * The precondition of a set against the value the caller's item has, in a shared project or as an edge to `oldTarget`.
+ */
+export async function assertExpectedCurrentValue(
+  client: PoolClient,
+  context: RelationEdgeContext,
+  caller: ItemRow,
+  oldTarget: string | null,
+  input: SetRelationInput,
+  writer: WriterIdentity,
+): Promise<void> {
+  const sideA = context.reldef.propertyIdA === input.relationPropertyId;
+  const end = { definitionId: context.reldef.id, sideA, itemId: input.callerItemId };
+  if (await releasePointerValues(client, end, input, caller, writer)) return;
+  await assertExpectedRelationTarget(client, context, caller, oldTarget, input, writer);
+}
+
+/**
  * Drops the values a single-valued side has in shared projects, which go with the value that replaces or clears them.
  * Answers whether there was one a read shows: it is the current value then, and `expectedTargetItemId` is compared with
  * it. An agent does not read such a value, so it cannot replace one.
  */
-export async function releasePointerValues(
+async function releasePointerValues(
   client: PoolClient,
   end: { definitionId: string; sideA: boolean; itemId: string },
   input: SetRelationInput,

@@ -1138,6 +1138,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "setInvitationReplyDelivery",
   "setNotificationCreatedHook",
   "setNotificationReadStateHook",
+  "setOwnPointerEdge",
   "setPassword",
   "setProjectMcpGrantForAgentPage",
   "setRelationWithClient",

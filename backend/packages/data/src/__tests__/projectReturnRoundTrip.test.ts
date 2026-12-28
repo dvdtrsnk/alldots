@@ -92,6 +92,10 @@ function withoutTimes(table: string, row: Record<string, unknown>): string {
     const days = rest.skipped_dates.filter((day) => day !== "2027-01-07" && day !== "2027-01-08");
     return JSON.stringify({ ...rest, skipped_dates: days });
   }
+  // The owner's place keeps the root's parent, so the return makes that edge anew.
+  if (table === "item_relations" && rest.item_a === project.projects.parent && rest.item_b === project.projects.root) {
+    delete rest.id;
+  }
   return JSON.stringify(rest);
 }
 

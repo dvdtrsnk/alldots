@@ -12,10 +12,17 @@ import {
   ConflictError,
   ChokePointError,
   personalPlace,
+  getDatabaseByModuleId,
+  getItemById,
+  inPlace,
+  THREADS_MODULE_ID,
+  withTransaction,
+  type MovedItemUser,
   readOwnPointers,
   removePointerEdge,
   resolveSpaceIdentity,
   writePointerEdge,
+  setOwnPointerEdge,
   type PointerEdgeRequest,
   type TenantPlace,
 } from "@alldots/data";
@@ -55,6 +62,12 @@ export async function setPointer(
   const user = userOf(request.session);
   const before = await readOwnPointers(pool, user, subject, subjectId, propertyKey);
   if (typeof expected === "string" && !isWhereExpected(before, expected, targetId)) throw unexpectedTarget();
+  if (!subject.member) {
+    // A repeat of a set that already leads there has nothing left to expect.
+    const own = before.targetIds.includes(targetId.toLowerCase()) ? undefined : expected;
+    const written = await setOwnPointerEdge(pool, user, pointer, own);
+    return written ? { status: 200, body: toRelationEnvelope(written) } : null;
+  }
   let replaced: string[] = [];
   const edge = await writePointerEdge(pool, user, pointer, {}, (held) => {
     const others = held.filter((other) => other.itemId !== targetId);
@@ -132,6 +145,8 @@ export function settlingPointers(pool: Pool, request: FollowedRequest, execute: 
     const subject: TenantPlace = space
       ? { tenantId: space.identity.tenantId, member: space.member }
       : personalPlace(user);
+    // The own write of a person's item releases its pointers and checks the precondition against them itself.
+    if (!subject.member) return execute(space, params, body);
     const pointers = await readOwnPointers(pool, user, subject, subjectId, propertyKey);
     const targetId = typeof targetItemId === "string" ? targetItemId : null;
     const expected = typeof expectedTargetItemId === "string" ? expectedTargetItemId : undefined;
@@ -189,4 +204,13 @@ function removingHostEventPointers(pool: Pool, request: FollowedRequest, execute
 export async function spaceAccessOf(pool: Pool, request: FollowedRequest, place: TenantPlace) {
   if (!place.member || request.access === undefined) return undefined;
   return resolveSpaceIdentity(pool, request.session, place.tenantId, request.access);
+}
+
+export function isThread(pool: Pool, user: MovedItemUser, place: TenantPlace, itemId: string): Promise<boolean> {
+  return inPlace(user, place, () =>
+    withTransaction(pool, async (client) => {
+      const threads = await getDatabaseByModuleId(client, THREADS_MODULE_ID);
+      return threads !== null && (await getItemById(client, threads.id, itemId)) !== null;
+    }),
+  );
 }
