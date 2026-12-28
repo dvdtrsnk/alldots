@@ -69,6 +69,7 @@ extension SharedItemDetailsScreenModel {
         mapped.saving = state.saving
         mapped.repeatLock = state.repeatLock.map(repeatLock)
         mapped.repeatRevision = Int(state.repeatRevision)
+        mapped.takesHabitSwitch = state.takesHabitSwitch
         mapped.offersReminder = state.offersReminder
         mapped.move = CoreKit.ItemMoveView(state.move)
         return mapped

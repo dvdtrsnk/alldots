@@ -7,6 +7,7 @@ import SwiftUI
 struct TaskQuickCreate: View {
 
     // MARK: - Dependencies
+    private let models: any ScreenModelFactory
     @StateObject private var store: TasksStore
     @Environment(\.macNavigator)
     private var navigator
@@ -18,6 +19,7 @@ struct TaskQuickCreate: View {
 
     // MARK: - Init
     init(projectId: String?, models: any ScreenModelFactory) {
+        self.models = models
         _store = StateObject(wrappedValue: ScreenStore(models.makeTasks(start: TasksStart(projectId: projectId))))
         _draft = State(initialValue: TaskDraft(date: IsoDay.today(), projectId: projectId))
     }
@@ -30,6 +32,9 @@ struct TaskQuickCreate: View {
                 isNew: true,
                 hasSurface: false,
                 projects: store.state.projectOptions,
+                row: nil,
+                me: store.state.me,
+                models: models,
                 focus: $focus,
                 submit: { create(openDetails: false) },
                 finish: { navigator.endCreate() },
@@ -45,11 +50,10 @@ struct TaskQuickCreate: View {
         .padding(6)
         .observing(store) { effect in
             switch effect {
-            case .openDetails(let id, nil):
-                navigator.open(.item(kind: .task, id: id), .peek)
+            case .openDetails(let id, let spaceId):
+                navigator.open(.item(kind: .task, id: id, spaceId: spaceId), .peek)
                 navigator.endCreate()
-            // The Mac has no page of a task of a space.
-            case .openDetails, .added: navigator.endCreate()
+            case .added: navigator.endCreate()
             // The draft is still in the panel, with the reason under it.
             case .addRefused: isSending = false
             }

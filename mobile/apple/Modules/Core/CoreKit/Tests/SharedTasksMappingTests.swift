@@ -213,6 +213,7 @@ final class SharedTasksMappingTests: XCTestCase {
         let mapped = state.groups[0].rows[0]
         XCTAssertEqual(mapped.spaceId, "s1")
         XCTAssertTrue(mapped.readOnly)
+        XCTAssertNil(mapped.treeKey)
         XCTAssertFalse(mapped.canDelete)
         XCTAssertTrue(mapped.projectShared)
         XCTAssertEqual(mapped.assignees, [CoreKit.MemberView(userId: "u1", name: "Anna", former: true)])

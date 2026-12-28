@@ -59,6 +59,14 @@ final class NoteReadOnlyTests: XCTestCase {
         XCTAssertTrue(fixture.view.isEditable)
     }
 
+    func testAPageThatLocksTheNoteKeepsItFromChangingWhateverTheRole() {
+        let model = ScriptedNoteEditorScreenModel(state: state(readOnly: false))
+        let editor = NoteEditor(model: model, readOnly: true)
+        XCTAssertFalse(editor.textView.isEditable)
+        XCTAssertTrue(editor.state.readOnly)
+        XCTAssertTrue(editor.face.readOnly)
+    }
+
     // MARK: - Gone
     func testOnlyANoteOfASharedProjectThatIsNotFoundIsGone() {
         let shared = MacDestination.note(itemId: "n", spaceId: "s")

@@ -53,25 +53,25 @@ private extension CalendarEditorView {
 
     var state: ItemDetailsState { store.state }
     var isEvent: Bool { editor.kind == .event }
-    var canEdit: Bool { item.editable }
+    var canEdit: Bool { item.isEditable(in: state) }
 
     var content: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        heading
-                        Divider()
-                        if isEvent {
-                            CalendarEventSchedule(state: state, send: editor.send)
-                            CalendarEventOptions(state: state, send: editor.send)
-                        } else {
-                            CalendarTaskSchedule(state: state, send: editor.send)
-                        }
-                        CalendarProjectRow(state: state, send: editor.send) { open($0) }
-                        if !state.people.isEmpty || state.company != nil { relations }
+                    heading.disabled(!canEdit)
+                    Divider()
+                    if isEvent {
+                        CalendarEventSchedule(state: state, send: editor.send).disabled(!canEdit)
+                        // The alert and the travel time of an item of a shared project are each person's own.
+                        CalendarEventOptions(
+                            state: state, canEdit: canEdit, hasOwnValues: item.spaceId != nil, send: editor.send
+                        )
+                    } else {
+                        CalendarTaskSchedule(state: state, send: editor.send).disabled(!canEdit)
                     }
-                    .disabled(!canEdit)
+                    CalendarProjectRow(state: state, send: editor.send) { open($0) }.disabled(!canEdit)
+                    if !state.people.isEmpty || state.company != nil { relations.disabled(!canEdit) }
                     if let attendance = state.attendance {
                         Divider()
                         CalendarAttendanceView(attendance: attendance, editor: editor)
@@ -110,7 +110,8 @@ private extension CalendarEditorView {
                 .focused($focus, equals: .title)
                 .onSubmit { editor.commit(.title) }
                 .accessibilityIdentifier(MacCalendarIdentifiers.editorTitle)
-                if isEvent { calendarMenu }
+                // The calendar of an event of a shared project is the project's.
+                if isEvent, item.spaceId == nil { calendarMenu }
             }
             if isEvent {
                 TextField(text: editor.binding(.place)) { Text("newItem.place.prompt", bundle: .module) }
@@ -171,7 +172,9 @@ private extension CalendarEditorView {
             CalendarFormRow(label: "details.people") {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(state.people) { person in
-                        Button(person.title) { open(.collectionItem(id: person.id, databaseKey: "people")) }
+                        Button(person.title) {
+                            open(.collectionItem(id: person.id, databaseKey: "people", spaceId: item.spaceId))
+                        }
                             .buttonStyle(.link)
                     }
                 }
@@ -179,7 +182,9 @@ private extension CalendarEditorView {
         }
         if let company = state.company {
             CalendarFormRow(label: "details.company") {
-                Button(company.title) { open(.collectionItem(id: company.id, databaseKey: "companies")) }
+                Button(company.title) {
+                    open(.collectionItem(id: company.id, databaseKey: "companies", spaceId: item.spaceId))
+                }
                     .buttonStyle(.link)
             }
         }
@@ -212,12 +217,12 @@ private extension CalendarEditorView {
     // MARK: - Footer
     var footer: some View {
         HStack(spacing: 2) {
-            Button { open(.item(kind: editor.kind, id: item.id)) } label: {
+            Button { open(.item(kind: editor.kind, id: item.id, spaceId: item.spaceId)) } label: {
                 Text("calendar.menu.showDetails", bundle: .module)
             }
             .accessibilityIdentifier(MacCalendarIdentifiers.editorDetails)
             if isEvent {
-                Button { open(.meeting(eventId: item.id), .current) } label: {
+                Button { open(.meeting(eventId: item.id, spaceId: item.spaceId), .current) } label: {
                     Text("calendar.menu.openMeeting", bundle: .module)
                 }
                 .accessibilityIdentifier(MacCalendarIdentifiers.editorMeeting)

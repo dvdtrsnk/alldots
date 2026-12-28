@@ -147,6 +147,7 @@ extension SharedTasksScreenModel {
             canOutdent: row.canOutdent,
             spaceId: row.spaceId,
             readOnly: row.readOnly,
+            treeKey: row.treeKey,
             canDelete: row.canDelete,
             projectShared: row.projectShared,
             assignees: row.assignees.map(CoreKit.MemberView.init)

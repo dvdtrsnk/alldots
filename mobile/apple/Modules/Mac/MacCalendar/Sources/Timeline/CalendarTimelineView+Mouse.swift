@@ -131,7 +131,7 @@ extension CalendarTimelineView {
             actions?.toggle(taskId: item.id, inEventId: nil)
         case .taskRow(let task, let item, let isCheck):
             if isCheck {
-                if !task.isLocked { actions?.toggle(taskId: task.id, inEventId: item.id) }
+                if !task.isLocked && !item.onlyReads { actions?.toggle(taskId: task.id, inEventId: item.id) }
             } else {
                 press = pressed(.taskRow(task, host: item), at: point)
             }

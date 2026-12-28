@@ -46,6 +46,14 @@ final class ItemDetailsSessionTests: XCTestCase {
         XCTAssertEqual(model.actions, [.setTitle("New", shown: "Old"), .setPlace("Home")])
     }
 
+    func testAPrivateNoteIsSentWhenItIsLeft() {
+        let session = session()
+        session.type("Bring paint", into: .privateNote)
+        XCTAssertEqual(model.actions, [])
+        session.leave(.privateNote)
+        XCTAssertEqual(model.actions, [.setPrivateNote("Bring paint")])
+    }
+
     func testAnUnchangedAndACancelledTextAreNotSent() {
         let session = session()
         session.type("Old", into: .title)
@@ -205,6 +213,22 @@ final class ItemDetailsSessionTests: XCTestCase {
         await settle()
         XCTAssertEqual(model.actions, [.setTitle("New"), .cancelScope])
         XCTAssertEqual(session.text(.title), "New")
+    }
+
+    func testClosedDetailsKeepTheStoreWhileAMoveIsMade() async throws {
+        var state = ItemDetailsState(phase: .content, kind: .event, title: "Old")
+        state.move = ItemMoveView(working: true)
+        let model = ScriptedItemDetailsScreenModel(state: state)
+        let session = ItemDetailsSession(model) { _ in nil }
+        session.finish()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(MacPageWork.shared.hasWork)
+        state.move = ItemMoveView()
+        for _ in 0..<100 where MacPageWork.shared.hasWork {
+            model.publish(state)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(MacPageWork.shared.hasWork)
     }
 }
 

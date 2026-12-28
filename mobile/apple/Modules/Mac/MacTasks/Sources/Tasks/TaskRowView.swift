@@ -40,6 +40,7 @@ struct TaskRowView: View {
             .frame(minWidth: isNarrow ? nil : Self.titleWidth, maxWidth: .infinity, alignment: .leading)
             // Its short words are read whole before the title spreads out, which may take more lines.
             if !isNarrow { metadata.frame(height: Self.height).layoutPriority(1) }
+            assignees
             flag.frame(height: Self.height)
         }
         .padding(.leading, 6 + Self.indentWidth * CGFloat(row.depth))
@@ -68,17 +69,37 @@ struct TaskRowView: View {
 // MARK: - Subviews
 private extension TaskRowView {
 
-    var mark: some View {
-        TaskMark(
+    @ViewBuilder var mark: some View {
+        let ring = TaskMark(
             status: TaskMark.Status(done: row.done, skipped: row.skipped, missed: row.missed),
             tint: Color(macHex: row.projectColor) ?? Theme.Colors.appAccent,
-            label: Text(verbatim: markLabel),
+            label: Text(verbatim: row.mayChange ? markLabel : row.title),
             identifier: MacTasksIdentifiers.checkPrefix + row.id,
             toggle: { act(.toggle) },
-            skip: { act(.skip) }
+            skip: { act(.skip) },
+            isReadOnly: !row.mayChange
         )
         .frame(height: Self.height)
-        .accessibilityAction(named: Text("tasks.row.skip", bundle: .module)) { act(.skip) }
+        if row.mayChange {
+            ring.accessibilityAction(named: Text("tasks.row.skip", bundle: .module)) { act(.skip) }
+        } else {
+            ring
+        }
+    }
+
+    @ViewBuilder var assignees: some View {
+        if !row.assignees.isEmpty {
+            let names = row.assignees.map(MemberWords.label)
+            PersonInitials(names: names)
+                .fixedSize()
+                .frame(height: Self.height)
+                .accessibilityLabel(Text(verbatim: String(
+                    format: String(localized: "tasks.row.assignedTo", bundle: .module),
+                    locale: .current,
+                    names.formatted(.list(type: .and))
+                )))
+                .accessibilityIdentifier(MacTasksIdentifiers.assigneesPrefix + row.id)
+        }
     }
 
     var title: some View {
@@ -130,14 +151,18 @@ private extension TaskRowView {
 
     @ViewBuilder var project: some View {
         if let name = row.projectTitle {
-            property(.pickProject, help: projectHelp(name), identifier: MacTasksIdentifiers.rowProjectPrefix) {
+            property(
+                .pickProject,
+                help: ProjectName.spoken(projectHelp(name), isShared: row.projectShared),
+                identifier: MacTasksIdentifiers.rowProjectPrefix
+            ) {
                 HStack(spacing: 5) {
                     ProjectDot(color: row.projectColor)
-                    Text(verbatim: name).lineLimit(1).widthCapped(150)
+                    ProjectName(name: name, isShared: row.projectShared, cap: 150)
                 }
                 .foregroundStyle(.secondary)
             }
-        } else if !isNarrow {
+        } else if !isNarrow, row.mayChange {
             ghost("folder", .pickProject, "tasks.editor.project", MacTasksIdentifiers.rowProjectPrefix)
         }
     }
@@ -148,7 +173,7 @@ private extension TaskRowView {
                 property(.pickDate, help: whenText, identifier: MacTasksIdentifiers.rowDatePrefix) {
                     Text(verbatim: whenText).lineLimit(1).monospacedDigit().foregroundStyle(whenStyle)
                 }
-            } else if !isNarrow {
+            } else if !isNarrow, row.mayChange {
                 ghost("calendar", .pickDate, "tasks.editor.date", MacTasksIdentifiers.rowDatePrefix)
             }
         }
@@ -156,7 +181,22 @@ private extension TaskRowView {
         .frame(minWidth: isNarrow ? 0 : 88, alignment: .trailing)
     }
 
-    var flag: some View {
+    @ViewBuilder var flag: some View {
+        if row.mayChange {
+            flagButton
+        } else {
+            Image(systemName: "flag.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(.orange)
+                .opacity(row.flagged ? 1 : 0)
+                .frame(width: 22, height: 22)
+                .accessibilityLabel(Text("tasks.editor.flag", bundle: .module))
+                .accessibilityHidden(!row.flagged)
+                .accessibilityIdentifier(MacTasksIdentifiers.rowFlagPrefix + row.id)
+        }
+    }
+
+    var flagButton: some View {
         Button { act(.toggleFlag) } label: {
             Image(systemName: row.flagged ? "flag.fill" : "flag")
                 .font(.system(size: 11))
@@ -174,19 +214,24 @@ private extension TaskRowView {
 // MARK: - Properties
 private extension TaskRowView {
 
+    /// A value of the row that a click changes; of a task the person only reads it is only shown.
+    @ViewBuilder
     func property(
         _ action: Action,
         help: String,
         identifier: String,
         @ViewBuilder label: () -> some View
     ) -> some View {
-        Button { act(action) } label: {
-            label()
-                .padding(.horizontal, isNarrow ? 0 : 6)
-                .frame(minHeight: isNarrow ? 16 : 22)
-                .macRow()
+        let value = label()
+            .padding(.horizontal, isNarrow ? 0 : 6)
+            .frame(minHeight: isNarrow ? 16 : 22)
+        Group {
+            if row.mayChange {
+                Button { act(action) } label: { value.macRow() }.buttonStyle(.plain)
+            } else {
+                value.accessibilityElement(children: .ignore)
+            }
         }
-        .buttonStyle(.plain)
         .help(help)
         .accessibilityLabel(Text(verbatim: help))
         .accessibilityIdentifier(identifier + row.id)

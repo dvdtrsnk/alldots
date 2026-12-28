@@ -43,8 +43,8 @@ extension CalendarItem {
     /// The object Semp takes, for an item that is one.
     @MainActor var sempTarget: SempTarget? {
         switch kind {
-        case .task: SempTarget(kind: .task, title: shownTitle, meta: timeText, itemId: id)
-        case .event: SempTarget(kind: .event, title: shownTitle, meta: timeText, itemId: id)
+        case .task: SempTarget(kind: .task, title: shownTitle, meta: timeText, itemId: id, spaceId: spaceId)
+        case .event: SempTarget(kind: .event, title: shownTitle, meta: timeText, itemId: id, spaceId: spaceId)
         case .birthday, .holiday, .sleep, .trace: nil
         }
     }
@@ -96,6 +96,13 @@ extension CalendarItem {
     static func words(_ key: String.LocalizationValue, _ argument: String) -> String {
         String(format: String(localized: key, bundle: .module), locale: .current, argument)
     }
+}
+
+// MARK: - Rights
+extension CalendarItem {
+
+    /// Whether the editor changes the item: its calendar lets it, and so do the role and the binding its details say.
+    func isEditable(in details: ItemDetailsState) -> Bool { editable && !details.readOnly && !details.bindingReadOnly }
 }
 
 // MARK: - Task in an event

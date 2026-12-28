@@ -201,6 +201,12 @@ data class ItemDetailsState(
     val move: ItemMoveView = ItemMoveView(),
 ) {
     /**
+     * The habit switch is offered: a task that does not repeat starts repeating with the habit, which a person who only
+     * reads the project cannot do, while the habit of a repeating task is each person's own.
+     */
+    val takesHabitSwitch: Boolean get() = !habitSaving && (repeat != TaskRepeat.NONE || !readOnly)
+
+    /**
      * A done, skipped or missed occurrence of a repeating task is history: its series is changed from the open one, so
      * its repeat is shown and cannot be changed here. `null` when it can.
      */

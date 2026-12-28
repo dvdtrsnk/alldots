@@ -109,6 +109,15 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertEqual(state.days.first?.items.map(\.calendarLock), [nil, .guestsInvited])
     }
 
+    func testAnItemSaysThatAViewerClicksNothingOfIt() {
+        let day = SharedSDK.CalendarDayState(
+            date: "2026-10-16", items: [CalendarKotlin.item(), CalendarKotlin.item(spaceId: "s")],
+            sleepEvening: nil, sleepMorning: nil
+        )
+        let state = SharedCalendarScreenModel.state(CalendarKotlin.state(.content, days: [day]))
+        XCTAssertEqual(state.days.first?.items.map(\.onlyReads), [false, true])
+    }
+
     func testItemKindsMapOneToOne() {
         let kinds: [SharedSDK.CalendarItemKind] = [.event, .task, .birthday, .holiday, .sleep, .trace]
         let mapped = kinds.map { CoreKit.CalendarItemKind($0) }

@@ -121,7 +121,13 @@ data class CalendarItem(
     val spaceId: String? = null,
     /** Why the event's calendar keeps this person from moving or removing it, which its menu says. */
     val calendarLock: EventLock? = null,
-)
+) {
+    /**
+     * A role in the item's shared project lets this person only read it, so it takes no click. An event locked by its
+     * calendar is not one: its tasks can still be done.
+     */
+    val onlyReads: Boolean get() = spaceId != null && !editable && calendarLock == null
+}
 
 /** A day of the window: its items, and the sleep that ends on it (the morning band) and starts on it (evening). */
 data class CalendarDayState(
