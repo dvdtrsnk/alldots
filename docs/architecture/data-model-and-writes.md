@@ -711,12 +711,16 @@ decision and its rejected alternatives are in
 - What goes into a space is a new document of the present content alone: the state after Yjs garbage collection, which
   keeps the blocks and their ids and drops every deleted text, without `trashedPages`. Its version differs from the
   original's: a write to its `transfer` map, deleted again, advances the state vector. Its history starts at the move.
-- On the way back the original of a page of the project returns to its item, and every update written in the space is
-  appended to it with its time and kind of author; what the space's history had already folded into a baseline comes as
-  one `system` update of the return's time. A page without an original moves as it is, with its history. The original of
-  an item purged in the space is deleted. The original of a person's or company's page, and of a subpage under it, is
-  not written: the copies of those pages move, with their history, under a returned page when somebody wrote there, and
-  leave with the space otherwise.
+- On the way back the original of a page of the project returns to its item. The original of the share that made the
+  space, which the owner's `project_transfer_pages` name, gets every update written in the space appended with its time
+  and kind of author; what the space's history had already folded into a baseline comes as one `system` update of the
+  return's time. An original of an earlier share, which an owner keeps when the project left them and came back through
+  another space, gets the whole present state of the space's page merged as one `system` update of the return's time,
+  also when nobody wrote there; its older versions stay, and of its `trashedPages` entries only those of a page still in
+  the trash. A page without an original moves as it is, with its history. The original of the share that made the space
+  is deleted when its item was purged there; an earlier share's original of such an item stays detached. The original of
+  a person's or company's page, and of a subpage under it, is not written: the copies of those pages move, with their
+  history, under a returned page when somebody wrote there, and leave with the space otherwise.
 
 ### Block model (`shared/block-model/`, package `@alldots/block-model`)
 

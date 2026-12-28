@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-28T00:40:36.118Z"
-updatedAt: "2026-12-28T00:44:23.659Z"
+updatedAt: "2026-12-28T02:09:52.970Z"
 closedAt: null
 source: null
-approval: {"specSha256":"db8cac48f8f2bb41b3a12600a5f46bf1be7cdbb501c4198a3bf41f4458e3a87d","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T00:44:23.659Z"}
+approval: {"specSha256":"ee42ff7dfb77666b621e3d7b484ffbf9bd576327f88ba0bde9501dca2715311f","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T02:09:52.970Z"}
 resolution: null
 ---
 **Blocked by:** sp-c3dd6585-716f-478e-a47c-313d4b248808
@@ -46,7 +46,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
   - B is not empty. An option key that B has with another meaning gets a new key, as at the return (`addReturnedOptions`).
   - Every task, open or finished, is assigned to the person who moves it (`assignMovedTasks`).
   - The private note is written as the member's value in B, not parked.
-  - An event keeps the binding of the person who moves it. One of another member, and one whose guests or organizer are reached by mail, goes as at the return. Mail of the item is taken along.
+  - An event keeps the calendar binding of the person who moves it; one of another member ends as at the return. An event that the person who moves it reaches by mail stays reached by mail: their row of `shared_event_mail` is re-keyed to B with its guests, `adopted` and revision, and B gets its facts with the lock, that revision and B's copies of the guests, so a later end of B gives the invitations back. The move waits for messages and jobs of such an event as the return does. One reached by the mail of another member is a local event in B, without facts or lock; that member's rows are not touched, and what they answer later goes as sp-c3dd6585-716f-478e-a47c-313d4b248808 says. Mail of the item is taken along.
   - The agent of a moved subproject goes as the agent part of the share does it. A's own agent, views and grants stay.
 - **Nothing taken stays unwritten.** A test compares the tables the take of a set reads or deletes with those B's step writes, on the classes of the parts (`transferTables.ts`). A table that is taken and not written fails it, unless it is listed there with a reason. A second one lists every table of the personal tenant that names a space (`space_tenant_id`, read from the catalog) with what P's step does with it; a table that is not in the list fails it.
 - **People and companies.** The item takes B's copy of the same original, or a new one made from the original with what sp-77fa143c-90d1-4e73-83ee-31b64361ebe4 withholds, never from the copy of A. A copy that B has keeps its `base`. A person or company of A that has no original does not go along; the link stays with the person who moves the item as a pointer.
@@ -83,6 +83,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 - B has an option with the key of one the task uses and another label: the task has its own option in B, and B's items keep theirs.
 - A subproject at which a record of the owner and one of an editor are shown is moved into the other shared project: no item, document, blob or search row of either copy is left in the first, the owner's record is read in the second and the editor's is not. Stopped at each commit and repeated, the same.
 - A task's project, an event and a subproject with an event whose push ended in `failed`, and with one that waits for a sign-in, are refused by the dry run and by the move with the reason and the event's name, unchanged; after the event was changed or trashed they move, and a change of the event in B reaches the owner's calendar once.
+- The owner's meeting with guests invited by mail, and one that came to them by mail, are moved from A to B: no message is sent, a guest's answer and an update of the organizer reach the event in B, and after the end of B the owner has the guests with their answers. A meeting of an editor of A that came by mail is a local event in B.
 - A subproject with an instruction and a heartbeat of its agent has both in B; the agent of A is unchanged.
 - A task with a file whose move uses up its attempts, and one whose target stopped being shared meanwhile: the item is unchanged in A, and the owner has exactly one notification with its name and the link into A.
 - The tests that stop the move stop after each of the three steps: nothing has changed in any of the three tenants. Those for the foreign tenant run for this way too, with a person who has stopped to own A or B before the locks. A log of statements shows each tenant entered once, and in P no statement that writes an item, a page or a blob.

@@ -189,7 +189,7 @@ Server: sp-929bcb78-87d6-4d43-9da6-a271f6aca09d (into a shared project, the refu
 
 | Case | Answer |
 |---|---|
-| dry run | `200 { "preview": { "changesAudience": boolean, "contents": <as in section 1> } }`; nothing is changed. `changesAudience` is `false` when both projects are in one tenant |
+| dry run | `200 { "preview": { "changesAudience": boolean, "contents": <as in section 1> } }`; nothing is changed. `changesAudience` is `false` when both projects are in one tenant. For a move out of a shared project into the personal tenant `lockedEvents` and `connectedCalendarEvents` are 0 |
 | done at once | `200 { "item": { ... } }`, with the header of section 5 when the tenant changed |
 | has files or pages | `202 { "transfer": { "id", "state": "preparing" } }`; the item stays where it is, and then a read of the old address is `410 item_moved`. A move that ends without moving it leaves the item where it is and is told by the notification `item_move_failed` (section 3) |
 | refused | `403 space_read_only`, `403 space_owner_required` (out of a shared project by somebody else than its owner), `404`, `409 project_shared` (the root), `409 project_transfer_running`, `409 item_not_shareable`: with `details: { "reason": "eventsNotSaved | calendarSignIn", "events": [...] }` as in section 1, for the dry run too; with `"reason": null` and `[]` for a kind of item that belongs to no shared project (no event any more) |
@@ -236,7 +236,7 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
 - `GET` of a project agent's instructions has `"proposed": { "text", "version", "savedByName" }` or `null`; `PUT` with `{ "proposed": "accept" | "discard" }` ends it and answers what `GET` answers then
   (sp-cf3964fa-aba2-405c-9e58-85e55a9a4423).
 - A mail thread has `"suggestedProject": { "projectId", "spaceId" }` or `null`; an Inbox card's project options carry `"spaceId"`, `null` for a personal
-  one, and a card proposed for a shared project holds that project's id as its `project` (sp-41f3c6c4-a290-4515-abc1-f8bf775523ed). The entry of the diary for a confirmed card that lies in a shared project has its
+  one, and a card proposed for a shared project holds that project's id as its `project` (sp-41f3c6c4-a290-4515-abc1-f8bf775523ed). Confirmed without `space` such a card goes into that project, with the refusals of a confirmation with `space`; `409 proposal_not_for_space` when it names a second project too. The entry of the diary for a confirmed card that lies in a shared project has its
   `openTarget` with `"spaceId"`.
 - **Mail** (sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200). A thread of the person's own mail has `"spaceProjects": [{ "spaceId", "projectId" }]`; `spaceProject`, the first of them, stays beside it until the
   last implementation issue of epic 12. `PUT /api/mail/threads/:threadId/space-project` `{ "spaceId", "projectId", "dryRun"?: true }` adds the conversation, for every owner and editor (`403
