@@ -67,6 +67,11 @@ private extension CalendarsPage {
                     CalendarAccountHeader(account: account)
                 }
             }
+            ForEach(store.state.spaces) { space in
+                group(store.state.calendars.filter { $0.group == .space && $0.spaceId == space.id }) {
+                    CalendarProjectHeader(name: space.name)
+                }
+            }
             group(rows(.system)) { Text("calendars.group.system", bundle: .module) }
             group(rows(.subscription)) { Text("calendars.group.subscription", bundle: .module) }
             Section {} footer: {
@@ -140,6 +145,21 @@ private struct CalendarAccountHeader: View {
     }
 }
 
+/// The name of a shared project over its calendar, with the mark of a shared one.
+private struct CalendarProjectHeader: View {
+
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(verbatim: name).lineLimit(1)
+            SharedProjectMark()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: name + ", " + String(localized: "project.shared", bundle: .module)))
+    }
+}
+
 /// One calendar: its checkbox shows or hides it, and the button opens its settings (the sleep plan for the sleep
 /// calendar). A read-only calendar has a lock.
 private struct CalendarSettingsRow: View {
@@ -200,9 +220,14 @@ private struct CalendarSettingsRow: View {
                 CalendarRow(
                     id: "shared", name: "Rodina", color: "#16A765", hidden: true, group: .account, accountId: "m1",
                     readOnly: true
+                ),
+                CalendarRow(
+                    id: "cottage", name: "Chata", color: "#FF9500", group: .space, canRename: false, canDelete: false,
+                    spaceId: "s1", canRecolor: false
                 )
             ],
-            accounts: [CalendarAccountSection(id: "m1", name: "Gmail", provider: "gmail", status: .ok)]
+            accounts: [CalendarAccountSection(id: "m1", name: "Gmail", provider: "gmail", status: .ok)],
+            spaces: [CalendarSpaceSection(id: "s1", name: "Chata")]
         ))
     }
     return CalendarsPage(models: models, sync: ScreenStore(models.makeSyncStatus()), told: ToldRefusals())

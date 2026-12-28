@@ -212,7 +212,7 @@ Server: sp-877f5873-947a-42ef-bf40-56433ca21a70.
 }] }
 ```
 
-for the personal tenant and every active membership. A tenant that failed has `"error": { "code" }` and `null` in `cursor`, `changes` and `schema`.
+for the personal tenant and every active membership. A tenant that failed has `"error": { "code" }` and `null` in `cursor`, `changes` and `schema`, and keeps its `space`. A space whose summary itself cannot be read is left out, as in `GET /api/spaces`, so a client asks about a missing space separately before it drops anything; the personal tenant is never left out.
 
 `POST /api/batch-read` with `{ "entries": [{ "tenant": "personal | <space id>", "method": "GET | POST", "path": "/api/...?query", "body"?: { } }] }`, at most 60, answers
 

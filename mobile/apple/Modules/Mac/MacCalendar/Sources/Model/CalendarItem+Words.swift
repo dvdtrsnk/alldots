@@ -43,8 +43,8 @@ extension CalendarItem {
     /// The object Semp takes, for an item that is one.
     @MainActor var sempTarget: SempTarget? {
         switch kind {
-        case .task: SempTarget(kind: .task, title: shownTitle, meta: timeText, itemId: id)
-        case .event: SempTarget(kind: .event, title: shownTitle, meta: timeText, itemId: id)
+        case .task: SempTarget(kind: .task, title: shownTitle, meta: timeText, itemId: id, spaceId: spaceId)
+        case .event: SempTarget(kind: .event, title: shownTitle, meta: timeText, itemId: id, spaceId: spaceId)
         case .birthday, .holiday, .sleep, .trace: nil
         }
     }
@@ -96,6 +96,14 @@ extension CalendarItem {
     static func words(_ key: String.LocalizationValue, _ argument: String) -> String {
         String(format: String(localized: key, bundle: .module), locale: .current, argument)
     }
+}
+
+// MARK: - Rights
+extension CalendarItem {
+
+    /// The person can only read the project of this event, so the ring of a task in it takes no click. A calendar lock
+    /// makes an event read only for an editor too, who still closes the task there.
+    var onlyReads: Bool { spaceId != nil && !editable && calendarLock == nil }
 }
 
 // MARK: - Task in an event

@@ -38,6 +38,12 @@ final class TaskChoicesTests: XCTestCase {
         XCTAssertEqual(TaskDateChoice.weekend.day(on: try day("2026-10-16")), "2026-10-17")
     }
 
+    // MARK: - Tabs
+    /// The list of the tasks assigned to the person is a filter on the Mac, not a fourth tab.
+    func testTheTabsAreThreeWhereTheListOfOnesOwnTasksIsOffered() {
+        XCTAssertEqual(TasksTab.offered, [.today, .planned, .all])
+    }
+
     // MARK: - Times
     func testTheTimesOfTheDayAreFiveWholeHours() {
         XCTAssertEqual(TaskTimeChoice.allCases.map(\.time), ["09:00", "12:00", "15:00", "18:00", "21:00"])

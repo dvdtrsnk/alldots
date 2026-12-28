@@ -60,6 +60,32 @@ final class MacCollectionsPagesTests: XCTestCase {
         window.close()
     }
 
+    func testAProjectMadeUnderASharedOneIsMadeByItsTenantAndOpensThere() async throws {
+        let projects = ScriptedCollectionScreenModel(
+            state: CollectionState(phase: .content),
+            effects: [.openItem(itemId: "n", databaseKey: "projects", spaceId: nil)]
+        )
+        let models = ScriptedScreenModelFactory()
+        var asked: [String] = []
+        models.space = { spaceId in
+            let space = ScriptedSpaceScreenModelFactory(spaceId)
+            space.collection = { _ in
+                asked.append(spaceId)
+                return projects
+            }
+            return space
+        }
+        let recording = RecordingMacNavigator()
+        let panel = try XCTUnwrap(MacCollectionsPages.quickCreate(
+            .project(parentId: "p", spaceId: "s"), models: models
+        ))
+        let window = shown(panel.environment(\.macNavigator, recording.navigator), hold: ScreenHold())
+        try await eventually { recording.calls.count == 2 }
+        XCTAssertEqual(asked, ["s"])
+        XCTAssertEqual(recording.calls, [.endCreate, .open(.project(id: "n", spaceId: "s"), .current)])
+        window.close()
+    }
+
     func testAProjectMadeUnderAnotherHangsOnItsParent() {
         XCTAssertEqual(
             NewProjectPanel.target(under: "p1"),

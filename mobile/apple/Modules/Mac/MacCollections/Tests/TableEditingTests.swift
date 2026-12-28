@@ -1,3 +1,4 @@
+import CoreKit
 @testable import MacCollections
 import XCTest
 
@@ -18,6 +19,21 @@ final class TableEditingTests: XCTestCase {
         XCTAssertTrue(editing.end(of: note))
         XCTAssertNil(editing.cell)
         XCTAssertFalse(editing.end(of: note))
+    }
+
+    // MARK: - Rights
+    func testACellOpensAnEditorOnlyWithTheRight() {
+        let row = { (readOnly: Bool) in
+            CollectionRow(
+                id: "a", title: "a", group: nil, date: nil, subtitle: [], fileType: nil, spaceId: "s",
+                readOnly: readOnly
+            )
+        }
+        XCTAssertTrue(row(false).mayEdit(TableCursor.title))
+        XCTAssertTrue(row(false).mayEdit("status"))
+        XCTAssertFalse(row(true).mayEdit(TableCursor.title))
+        XCTAssertFalse(row(true).mayEdit("status"))
+        XCTAssertTrue(row(true).mayEdit("tags"))
     }
 
     // MARK: - Following

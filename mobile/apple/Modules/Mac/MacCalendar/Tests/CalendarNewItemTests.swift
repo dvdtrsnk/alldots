@@ -54,6 +54,63 @@ final class CalendarNewItemTests: XCTestCase {
         XCTAssertEqual(sent.actions, [])
     }
 
+    // MARK: - A shared project
+    func testTheProjectOfANewItemIsSentAndTheAssigneesOnlyOfATaskOfASharedOne() throws {
+        for (projectId, kind, picked, sent) in [
+            ("shared", NewItemKind.task, ["1", "2"] as [String]?, ["1", "2"] as [String]?),
+            ("shared", .task, nil, nil),
+            ("shared", .task, [], []),
+            ("shared", .event, ["1"], nil),
+            ("own", .task, ["1"], nil),
+            ("", .task, ["1"], nil)
+        ] {
+            let (form, model) = projectForm()
+            form.title = "Fence"
+            form.kind = kind
+            form.choose(projectId: projectId)
+            form.assignees = picked
+            form.submit(CalendarDraft(day: day, endDay: day))
+            let draft = try created(by: model)
+            XCTAssertEqual(draft.projectId, projectId)
+            XCTAssertEqual(draft.assignees, sent, "\(projectId) \(kind) \(String(describing: picked))")
+        }
+    }
+
+    func testAProjectOfAnotherTenantDropsThePickedPeople() {
+        let (form, _) = projectForm()
+        form.choose(projectId: "shared")
+        form.assignees = ["1"]
+        form.choose(projectId: "shared")
+        XCTAssertEqual(form.assignees, ["1"])
+        form.choose(projectId: "own")
+        XCTAssertNil(form.assignees)
+    }
+
+    func testAProjectThatIsGoneIsLeftOutAndWhatWasTypedStays() async throws {
+        let (form, model) = projectForm()
+        form.title = "Fence"
+        form.choose(projectId: "shared")
+        for _ in 0..<300 where model.observations == 0 {
+            form.followAlone(asker: ScriptedCalendarAsking())
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        model.publish(NewItemState(phase: .editing, defaultDay: day.key))
+        for _ in 0..<300 where !form.projectId.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(form.projectId, "")
+        XCTAssertEqual(form.title, "Fence")
+    }
+
+    private func projectForm() -> (CalendarNewItem, ScriptedNewItemScreenModel) {
+        let model = ScriptedNewItemScreenModel(state: NewItemState(
+            phase: .editing, defaultDay: day.key,
+            projects: [
+                ProjectRef(id: "own", title: "Home"),
+                ProjectRef(id: "shared", title: "Cottage", spaceId: "s", isShared: true)
+            ]
+        ))
+        return (CalendarNewItem(model: model), model)
+    }
+
     // MARK: - Editing
     func testARepeatEndsNoEarlierThanItBeginsAndAnEventNeverRepeatsYearly() {
         let (form, model) = form()

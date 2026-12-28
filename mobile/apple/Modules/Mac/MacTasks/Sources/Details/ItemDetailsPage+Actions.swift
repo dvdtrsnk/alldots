@@ -6,7 +6,7 @@ import SwiftUI
 extension ItemDetailsPage {
 
     @ViewBuilder var headerActions: some View {
-        if state.phase == .content, !isEvent {
+        if state.phase == .content, !isEvent, mayEdit {
             Button { send(.setFlagged(!state.flagged)) } label: {
                 Image(systemName: state.flagged ? "flag.fill" : "flag")
                     .foregroundStyle(state.flagged ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
@@ -18,7 +18,7 @@ extension ItemDetailsPage {
 
     @ViewBuilder var headerMenu: some View {
         if state.phase == .content {
-            if !isEvent {
+            if !isEvent, mayEdit {
                 Button { send(.toggleDone) } label: {
                     Text(isClosed ? "tasks.menu.reopen" : "tasks.menu.complete", bundle: .module)
                 }
@@ -31,9 +31,11 @@ extension ItemDetailsPage {
                 Divider()
             }
             Button { navigator.showSemp(about: [sempTarget]) } label: { Text("tasks.menu.askSemp", bundle: .module) }
-            Divider()
-            Button(role: .destructive) { isConfirmingDelete = true } label: {
-                Text(isEvent ? "details.delete.event" : "details.delete.task", bundle: .module)
+            if mayEdit {
+                Divider()
+                Button(role: .destructive) { isConfirmingDelete = true } label: {
+                    Text(isEvent ? "details.delete.event" : "details.delete.task", bundle: .module)
+                }
             }
         }
     }
@@ -57,7 +59,8 @@ extension ItemDetailsPage {
     /// Only the page in a tab has the keys: at the side of a list they are the list's, whose selection may be another
     /// item than the one shown.
     var commands: [MacCommand] {
-        guard state.phase == .content, placement == .tab else { return [] }
+        // Every command of the menu bar writes.
+        guard state.phase == .content, placement == .tab, mayEdit else { return [] }
         var commands: [MacCommand] = []
         func add(
             _ id: String,

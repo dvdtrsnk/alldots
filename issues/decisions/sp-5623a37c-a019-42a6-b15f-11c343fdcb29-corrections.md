@@ -34,6 +34,17 @@ Exact changes:
 - ````` a card and a row go to another section or column only with `mayEdit(sectionPropertyKey)`, and a project only when `CollectionRow.takesNewParent` (sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b) is true as well: the drop also takes a subproject out of its parent, so the shared ViewModel refuses it for one the person only reads. ````` became ````` a row goes to another section only with `CollectionRow.takesNewSection` (sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b), which says whether the shared move would write something, so nothing is worked out here; a card goes to another column of the board, whose drop writes the status, only with `mayEdit` of that property. `````
 - ````` the root of a shared project goes to another area, not to another status; a subproject goes to neither, nor under another project; a drag of both moves only the root and gives Semp what it gives today. ````` became ````` the root of a shared project goes to another area, not to another status; in the list of all projects a subproject goes to neither, nor under another project, and a drag of both moves only the root and gives Semp what it gives today; in a list without the tree a subproject goes to another area; a drop on a section follows `takesNewSection` of the row, also where it differs from `takesNewParent`. `````
 
+## The tenant of a row that is given to Semp (2026-12-28)
+
+Question: step 1 gave the `SempTarget` of a row the tenant of the row, "else that of the page", for every database. A row of a personal project on a page of a shared one names no tenant. Which tenant does its target get? Asked by its implementer through the controller.
+
+- **The one `itemTenant` answers, as for the link of the same row** (chosen): a project always says its own, so none is the person's; anything else falls back to the page. *The tenant of the page* is rejected: Semp would look for the personal project in the shared tenant and not find it, although a click on the same row opens it.
+- The subject of a page has the tenant of the page, as before. sp-8e3d9f01-bebd-4378-b350-c6974980f5b7, sp-390f5223-6fda-4579-8d45-54a7fdacbdbe and sp-84bd84f8-1812-40cb-a373-a219e9327689 do not have the old words: they give a target the tenant of its item.
+
+Exact changes in `issues/items/sp-5623a37c-a019-42a6-b15f-11c343fdcb29.md`:
+
+- ````` the `SempTarget` gets `spaceId`: `row.spaceId`, else that of the page. ````` became ````` the `SempTarget` gets `spaceId`: for a row of a list `itemTenant(row.spaceId, databaseKey:, in: spaceId)`, for the subject of a page that of the page. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26; *The tenant of a row that is given to Semp* 2026-12-28.
