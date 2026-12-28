@@ -18,6 +18,7 @@
     "./testSupport/mcpContractServers": "./src/testSupport/mcpContractServers.ts",
     "./testSupport/projectTransferFixtures": "./src/testSupport/projectTransferFixtures.ts",
     "./testSupport/projectTreeFixtures": "./src/testSupport/projectTreeFixtures.ts",
+    "./testSupport/returnedContentFixtures": "./src/testSupport/returnedContentFixtures.ts",
     "./testSupport/projectMoveFixtures": "./src/testSupport/projectMoveFixtures.ts",
     "./testSupport/projectReturnFixtures": "./src/testSupport/projectReturnFixtures.ts",
     "./testSupport/testOidcProvider": "./src/testSupport/testOidcProvider.ts",
