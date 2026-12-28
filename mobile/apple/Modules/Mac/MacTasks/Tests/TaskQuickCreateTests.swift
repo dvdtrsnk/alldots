@@ -52,6 +52,13 @@ final class TaskQuickCreateTests: XCTestCase {
         XCTAssertEqual(shell.calls, [.open(.item(kind: .task, id: "t1"), .peek), .endCreate])
     }
 
+    func testATaskOfASharedProjectOpensItsDetailsInItsTenant() async throws {
+        _ = try await show()
+        model.emit(.openDetails(taskId: "t1", spaceId: "s"))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(shell.calls, [.open(.item(kind: .task, id: "t1", spaceId: "s"), .peek), .endCreate])
+    }
+
     // MARK: - Helpers
     private var adds: Int { model.actions.filter { if case .add = $0 { true } else { false } }.count }
 

@@ -143,4 +143,47 @@ final class TaskDraftTests: XCTestCase {
         draft.notes = " Dvě věty.\n"
         XCTAssertEqual(draft.actions(changing: row), [])
     }
+
+    // MARK: - Assignees
+    private var sharedRow: TaskRow {
+        TaskRow(
+            id: "t2", title: "Natřít plot", projectId: "p2", spaceId: "s",
+            assignees: [MemberView(userId: "1", name: "Anna", former: false)]
+        )
+    }
+
+    func testPeopleLeftAsTheyWereSendNothing() {
+        var draft = TaskDraft(row: sharedRow)
+        XCTAssertEqual(draft.actions(changing: sharedRow), [])
+        draft.assignees = ["1"]
+        XCTAssertEqual(draft.actions(changing: sharedRow), [])
+    }
+
+    func testChangedPeopleAreSentBeforeTheMoveOfTheTask() {
+        var draft = TaskDraft(row: sharedRow)
+        draft.assignees = ["2"]
+        draft.setProject("p3", from: "s", to: "s")
+        XCTAssertEqual(
+            draft.actions(changing: sharedRow),
+            [.setAssignees(taskId: "t2", userIds: ["2"]), .moveToProject(taskId: "t2", projectId: "p3")]
+        )
+    }
+
+    func testAProjectOfAnotherTenantDropsThePickedPeople() {
+        for tenant in ["other", nil] {
+            var draft = TaskDraft(row: sharedRow)
+            draft.assignees = ["2"]
+            draft.setProject("p4", from: "s", to: tenant)
+            XCTAssertNil(draft.assignees, tenant ?? "personal")
+        }
+    }
+
+    func testTheCardOfANewTaskNamesThePersonUntilPeopleArePicked() {
+        var draft = TaskDraft(date: nil, projectId: "p2")
+        XCTAssertEqual(draft.chosenAssignees(of: nil, me: "me"), ["me"])
+        XCTAssertNotNil(draft.assigneesTitle(of: nil))
+        draft.assignees = []
+        XCTAssertNil(draft.assigneesTitle(of: nil))
+        XCTAssertEqual(draft.chosenAssignees(of: nil, me: "me"), [])
+    }
 }
