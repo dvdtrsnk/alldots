@@ -88,7 +88,7 @@ private extension CalendarEditorView {
                         CalendarAttendanceView(attendance: attendance, editor: editor)
                     }
                     Divider()
-                    notes.disabled(!canEdit)
+                    notes.disabled(!canEdit && !isLocked)
                     if isEvent { link }
                 }
                 .padding(14)
@@ -225,12 +225,19 @@ private extension CalendarEditorView {
     }
 
     // MARK: - Notes
-    var notes: some View {
-        TextField(text: editor.binding(.notes), axis: .vertical) { Text("newItem.notes", bundle: .module) }
-            .textFieldStyle(.plain)
-            .lineLimit(1...10)
-            .focused($focus, equals: .notes)
-            .accessibilityIdentifier(MacCalendarIdentifiers.editorNotes)
+    @ViewBuilder var notes: some View {
+        if isLocked {
+            Text(verbatim: editor.text(.notes))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier(MacCalendarIdentifiers.editorNotes)
+        } else {
+            TextField(text: editor.binding(.notes), axis: .vertical) { Text("newItem.notes", bundle: .module) }
+                .textFieldStyle(.plain)
+                .lineLimit(1...10)
+                .focused($focus, equals: .notes)
+                .accessibilityIdentifier(MacCalendarIdentifiers.editorNotes)
+        }
     }
 
     var link: some View {

@@ -112,7 +112,9 @@ struct CalendarEventOptions: View {
                     Text(verbatim: CalendarRepeatWords.title(rule)).lineLimit(2)
                 }
                 .accessibilityIdentifier(MacCalendarIdentifiers.editorRepeat)
-                CalendarFormRow(label: "newItem.repeatEnd") { seriesEnd.disabled(!canEdit) }
+                CalendarFormRow(label: "newItem.repeatEnd") {
+                    if state.calendarLock == nil { seriesEnd.disabled(!canEdit) } else { seriesEndText }
+                }
             }
             CalendarFormRow(label: "newItem.alert") {
                 CalendarDurationMenu(
@@ -135,6 +137,14 @@ struct CalendarEventOptions: View {
                     .disabled(!canEdit && !hasOwnValues)
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var seriesEndText: some View {
+        if let end = state.seriesEnd {
+            Text(verbatim: CalendarItem.dayName(end))
+        } else {
+            Text("newItem.repeatEnd.never", bundle: .module)
         }
     }
 
