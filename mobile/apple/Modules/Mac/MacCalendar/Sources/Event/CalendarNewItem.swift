@@ -28,9 +28,14 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     /// The last day of the repeat, nil without an end.
     @Published var repeatEnd: String?
     @Published var isFlagged = false
+    /// The project of the new item; empty for none.
+    @Published private(set) var projectId = ""
+    /// The picked people of a new task of a shared project; nil leaves it to the server, which takes the person.
+    @Published var assignees: [String]?
     /// When the item is, as the form was handed over.
     private(set) var draft: CalendarDraft?
     private var following: AnyCancellable?
+    private var losingProject: AnyCancellable?
     private var observing: Task<Void, Never>?
     private var asker: (any CalendarAsking)?
     /// The session ended: whether the item was made is no longer waited for.
@@ -43,6 +48,11 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     // MARK: - Init
     init(model: any NewItemScreenModel) {
         store = Store(model)
+        losingProject = store.$state.map(\.projects).removeDuplicates().sink { [weak self] projects in
+            guard let self, !projectId.isEmpty, !projects.contains(where: { $0.id == self.projectId }) else { return }
+            projectId = ""
+            assignees = nil
+        }
     }
 
     deinit { observing?.cancel() }
@@ -59,6 +69,19 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     var calendar: NewItemCalendar? {
         let calendars = store.state.calendars
         return calendars.first { $0.id == calendarId } ?? calendars.first(where: \.isDefault) ?? calendars.first
+    }
+
+    /// The chosen project.
+    var project: ProjectRef? { store.state.projects.first { $0.id == projectId } }
+
+    /// The project's tenant, when it is a shared one.
+    var spaceId: String? { project?.spaceId }
+
+    /// Puts the item into the project `id`, or none. The picked people are of one tenant.
+    func choose(projectId id: String) {
+        let from = spaceId
+        projectId = id
+        if spaceId != from { assignees = nil }
     }
 
     /// Something was changed: an earlier refusal no longer holds, and a repeat ends no earlier than it begins.
@@ -93,7 +116,9 @@ final class CalendarNewItem: ObservableObject, Identifiable {
             travelMinutes: hasEnd ? travelMinutes : nil,
             repeatRule: repeatRule,
             flagged: !isEvent && isFlagged,
-            repeatEnd: repeats ? repeatEnd ?? "" : ""
+            repeatEnd: repeats ? repeatEnd ?? "" : "",
+            projectId: project?.id ?? "",
+            assignees: !isEvent && spaceId != nil ? assignees : nil
         )))
     }
 

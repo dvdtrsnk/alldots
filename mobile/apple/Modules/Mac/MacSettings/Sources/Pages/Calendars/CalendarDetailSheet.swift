@@ -19,7 +19,10 @@ struct CalendarDetailSheet: View {
         SettingsSheet(title: Text(verbatim: title)) {
             Section {
                 name
-                LabeledContent { colors } label: { Text("calendars.detail.color", bundle: .module) }
+                // The colour of the calendar of a shared project is the project's.
+                if calendar.canRecolor {
+                    LabeledContent { colors } label: { Text("calendars.detail.color", bundle: .module) }
+                }
             } footer: {
                 if let providerName = calendar.providerName {
                     Text(verbatim: providerName).font(MacTypography.caption).foregroundStyle(.secondary)

@@ -56,6 +56,11 @@ struct CalendarsPanel: View {
                         CalendarAccountTitle(account: account)
                     }
                 }
+                ForEach(store.state.spaces) { space in
+                    section(store.state.calendars.filter { $0.group == .space && $0.spaceId == space.id }) {
+                        CalendarProjectName(name: space.name, isShared: true)
+                    }
+                }
                 section(rows(.system)) { Text("calendars.group.system", bundle: .module) }
                 section(rows(.subscription)) { Text("calendars.group.subscription", bundle: .module) }
                 Button { add() } label: {
@@ -252,7 +257,7 @@ struct CalendarSettingsView: View {
             if let words = calendar.providerWords {
                 Text(verbatim: words).font(MacTypography.caption).foregroundStyle(.secondary)
             }
-            colors
+            if calendar.canRecolor { colors }
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(isOn: Binding(
                     get: { calendar.notify },

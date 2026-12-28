@@ -1,4 +1,5 @@
 import CoreKit
+import ItemMoves
 import MacKit
 import SwiftUI
 
@@ -8,6 +9,7 @@ import SwiftUI
 struct TasksPage: View {
 
     // MARK: - Dependencies
+    let models: any ScreenModelFactory
     @StateObject var store: TasksStore
     @StateObject var drag = TaskDragSession()
     @Environment(\.macNavigator)
@@ -48,6 +50,7 @@ struct TasksPage: View {
 
     // MARK: - Init
     init(start: TasksStart, models: any ScreenModelFactory) {
+        self.models = models
         _store = StateObject(wrappedValue: ScreenStore(models.makeTasks(start: start)))
     }
 
@@ -75,11 +78,19 @@ struct TasksPage: View {
             } message: { rows in
                 Text(verbatim: TaskDeletion.message(of: rows))
             }
+            // On a view of its own: of two dialogs on one view only one would show.
+            .background {
+                Color.clear.itemMoveQuestion(
+                    state.move,
+                    isReady: popover == nil && !isFiltering && deleting.isEmpty,
+                    confirm: { store.send(.confirmMove) },
+                    dismiss: { store.send(.dismissMove) }
+                )
+            }
             .observing(store) { effect in
                 switch effect {
-                case .openDetails(let id, nil): navigator.open(.item(kind: .task, id: id), .peek)
-                // The Mac has no page of a task of a space.
-                case .openDetails: break
+                case .openDetails(let id, let spaceId):
+                    navigator.open(.item(kind: .task, id: id, spaceId: spaceId), .peek)
                 case .addRefused(let task):
                     unsaved.keep(TaskDraft(refused: task))
                     if isActive { reopenUnsaved() }
@@ -183,7 +194,7 @@ extension TasksPage {
         return [MacCrumb(
             project.title,
             icon: MacPageIcon(symbol: "folder", hex: project.color),
-            destination: .project(id: id)
+            destination: .project(id: id, spaceId: project.spaceId)
         )]
     }
 }
