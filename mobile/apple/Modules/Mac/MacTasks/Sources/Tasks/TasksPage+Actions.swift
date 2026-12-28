@@ -19,6 +19,8 @@ extension TasksPage {
     }
 
     func beginEditing(_ row: TaskRow) {
+        // A card writes; a task the person only reads opens in its details.
+        guard row.mayChange else { return open(row.id) }
         commit()
         session = TaskEditSession(target: .existing(row), draft: TaskDraft(row: row))
         cardFocus = .title
@@ -33,7 +35,10 @@ extension TasksPage {
         case .new:
             if let add = open.draft.addAction() { create(add, from: open.draft) }
         case .existing(let row):
-            if let change = open.draft.change(of: row) { write(change) }
+            var draft = open.draft
+            // The people picked belong to the tenant the task was in; a task moved since is given by the move.
+            if let now = rows.first(where: { $0.id == row.id }), now.spaceId != row.spaceId { draft.assignees = nil }
+            if let change = draft.change(of: row) { write(change) }
         }
     }
 
@@ -121,8 +126,10 @@ extension TasksPage {
     /// While the details of a task are open at the side, they follow the selection, once it rests on a task.
     func showInPeek(_ cursor: MacListCursor<String>) {
         following?.cancel()
-        guard cursor.selected.count == 1, let id = cursor.current, rowIds.contains(id) else { return }
-        let destination = MacDestination.item(kind: .task, id: id)
+        guard cursor.selected.count == 1, let id = cursor.current, let row = rows.first(where: { $0.id == id }) else {
+            return
+        }
+        let destination = MacDestination.item(kind: .task, id: id, spaceId: row.spaceId)
         guard case .item(.task, _, _)? = navigator.peeked, navigator.peeked != destination else { return }
         following = Task {
             guard (try? await Task.sleep(for: .milliseconds(120))) != nil else { return }
@@ -138,18 +145,24 @@ extension TasksPage {
         case .toggle: write(.toggleDone(taskId: row.id))
         case .skip: write(.skip(taskId: row.id))
         case .toggleFlag: write(.flag(taskId: row.id, flagged: !row.flagged))
-        case .pickDate: popover = TaskPopover(kind: .date, anchor: row.id, ids: targets(of: row))
-        case .pickProject: popover = TaskPopover(kind: .project, anchor: row.id, ids: targets(of: row))
+        case .pickDate: popover = TaskPopover(kind: .date, anchor: row.id, ids: writableTargets(of: row))
+        case .pickProject: popover = TaskPopover(kind: .project, anchor: row.id, ids: writableTargets(of: row))
         }
     }
 
+    private func writableTargets(of row: TaskRow) -> [String] {
+        rows(targets(of: row)).filter(\.mayChange).map(\.id)
+    }
+
     func perform(_ command: TaskCommand, on ids: [String]) {
-        let rows = rows(ids)
+        // The keys come here past the menu, which offers a command only for the tasks it can change.
+        let rows = command.targets(in: rows(ids))
         guard let first = rows.first else { return }
+        let ids = rows.map(\.id)
         let anchor = cursor.current.flatMap { ids.contains($0) ? $0 : nil } ?? first.id
         switch command {
         case .open: open(first.id)
-        case .openInTab: navigator.open(.item(kind: .task, id: first.id), .backgroundTab)
+        case .openInTab: navigator.open(.item(kind: .task, id: first.id, spaceId: first.spaceId), .backgroundTab)
         case .edit: beginEditing(first)
         case .toggleDone: send(TaskBulk.toggleDone(rows))
         case .skip: send(TaskBulk.skip(rows))
@@ -189,13 +202,19 @@ extension TasksPage {
 
     var commands: [MacCommand] {
         let isIdle = session == nil && !selection.isEmpty
+        let selected = rows(selection)
         func own(
             _ id: String,
             _ title: String.LocalizationValue,
             _ shortcut: MacShortcut?,
             _ command: TaskCommand
         ) -> MacCommand {
-            MacCommand(id, title: String(localized: title, bundle: .module), shortcut: shortcut, isEnabled: isIdle) {
+            MacCommand(
+                id,
+                title: String(localized: title, bundle: .module),
+                shortcut: shortcut,
+                isEnabled: isIdle && !command.targets(in: selected).isEmpty
+            ) {
                 performOnSelection(command)
             }
         }

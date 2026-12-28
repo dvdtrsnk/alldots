@@ -59,10 +59,19 @@ extension TasksPage {
                 let project = state.projectOptions.first { $0.id == id }
                 FilterChipButton(
                     title: project?.title ?? String(localized: "tasks.filter.project", bundle: .module),
+                    isShared: project?.isShared ?? false,
                     detail: onlyThisProject,
                     identifier: MacTasksIdentifiers.chipProject,
                     remove: { narrow(.setProject(nil)) },
                     icon: { ProjectDot(color: project?.color) }
+                )
+            }
+            if state.assignedToMeOnly {
+                FilterChipButton(
+                    title: String(localized: "tasks.chip.assignedToMe", bundle: .module),
+                    identifier: MacTasksIdentifiers.chipAssignedToMe,
+                    remove: { narrow(.setAssignedToMeOnly(false)) },
+                    icon: { Image(systemName: "person.crop.circle").font(.system(size: 10)) }
                 )
             }
             if state.flaggedOnly {
@@ -111,7 +120,9 @@ extension TasksPage {
         }
         .macHelp(Text("tasks.filter.add", bundle: .module))
         .accessibilityIdentifier(MacTasksIdentifiers.filter)
-        .macPopover(isPresented: $isFiltering, width: 340) { TasksFilterView(store: store) }
+        .macPopover(isPresented: $isFiltering, width: 340) {
+            TasksFilterView(store: store) { narrow(.setAssignedToMeOnly(!state.assignedToMeOnly)) }
+        }
         Button { beginNew() } label: { Image(systemName: "plus") }
             .macHelp(Text("tasks.add", bundle: .module))
             .accessibilityIdentifier(MacTasksIdentifiers.add)
@@ -191,6 +202,7 @@ struct TasksColumn: ViewModifier {
 private struct FilterChipButton<Icon: View>: View {
 
     let title: String
+    var isShared = false
     var detail: String?
     let identifier: String
     let remove: () -> Void
@@ -200,7 +212,7 @@ private struct FilterChipButton<Icon: View>: View {
         Button(action: remove) {
             HStack(spacing: 5) {
                 icon
-                Text(verbatim: title).lineLimit(1).widthCapped(220)
+                ProjectName(name: title, isShared: isShared, cap: 220)
                 if let detail { Text(verbatim: "· " + detail).foregroundStyle(.secondary) }
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
             }
@@ -219,6 +231,7 @@ struct TasksFilterView: View {
 
     // MARK: - Dependencies
     @ObservedObject var store: TasksStore
+    let toggleAssignedToMe: () -> Void
 
     // MARK: - Body
     var body: some View {
@@ -241,6 +254,12 @@ struct TasksFilterView: View {
                 choice("flag", "tasks.filter.flagged", MacTasksIdentifiers.filterFlagged, isOn: Binding(
                     get: { store.state.flaggedOnly }, set: { store.send(.setFlaggedOnly($0)) }
                 ))
+                if store.state.offersAssignedToMe {
+                    choice(
+                        "person.crop.circle", "tasks.filter.assignedToMe", MacTasksIdentifiers.filterAssignedToMe,
+                        isOn: Binding(get: { store.state.assignedToMeOnly }, set: { _ in toggleAssignedToMe() })
+                    )
+                }
                 if store.state.habitsEnabled {
                     choice("flame", "tasks.filter.habits", MacTasksIdentifiers.filterHabits, isOn: Binding(
                         get: { store.state.habitsOnly }, set: { store.send(.setHabitsOnly($0)) }

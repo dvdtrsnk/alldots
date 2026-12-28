@@ -181,12 +181,17 @@ private extension MacCalendarScreen {
     }
 
     func grid(showsDetails: Bool) -> some View {
-        Group {
-            switch board.mode {
-            case .day: CalendarTimelineGrid(board: board, span: 1, input: board.timelineInput).id("day")
-            case .week: CalendarTimelineGrid(board: board, span: 7, input: board.timelineInput).id("week")
-            case .month: CalendarMonthGridView(board: board, input: board.monthInput)
-            case .year: CalendarYearView(board: board)
+        VStack(spacing: 0) {
+            Group {
+                switch board.mode {
+                case .day: CalendarTimelineGrid(board: board, span: 1, input: board.timelineInput).id("day")
+                case .week: CalendarTimelineGrid(board: board, span: 7, input: board.timelineInput).id("week")
+                case .month: CalendarMonthGridView(board: board, input: board.monthInput)
+                case .year: CalendarYearView(board: board)
+                }
+            }
+            if !board.state.unavailableSpaces.isEmpty {
+                CalendarUnavailableLine(names: board.state.unavailableSpaces)
             }
         }
         .background(Color(nsColor: CalendarPalette.page))

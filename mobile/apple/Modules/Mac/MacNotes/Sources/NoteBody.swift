@@ -14,9 +14,10 @@ struct NoteHost<Content: View>: View {
     // MARK: - Init
     init(
         model: @escaping @MainActor () -> any NoteEditorScreenModel,
+        readOnly: Bool = false,
         @ViewBuilder content: @escaping (NoteEditor) -> Content
     ) {
-        _editor = StateObject(wrappedValue: NoteEditor(model: model()))
+        _editor = StateObject(wrappedValue: NoteEditor(model: model(), readOnly: readOnly))
         self.content = content
     }
 

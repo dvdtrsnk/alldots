@@ -16,6 +16,7 @@ extension TasksPage {
                     if !searching { newTask }
                     groupList
                     if state.matchesNothing { nothingMatches }
+                    if !state.unavailableProjects.isEmpty { unavailable }
                     // The empty rest of the page ends what is open; a double click there starts a new task.
                     Color.clear
                         .frame(height: 160)
@@ -52,6 +53,25 @@ extension TasksPage {
             .onChange(of: state.notice) { _, notice in if notice != nil { arrivals = TaskArrivals() } }
             .modifier(TasksKeys(page: self))
         }
+    }
+
+    /// The shared projects whose tasks are missing from the list, as its last line.
+    private var unavailable: some View {
+        Label {
+            Text(verbatim: String(
+                format: String(localized: "tasks.unavailableProjects", bundle: .module),
+                locale: .current,
+                state.unavailableProjects.formatted(.list(type: .and))
+            ))
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+        }
+        .font(MacTypography.caption)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.top, 14)
+        .accessibilityIdentifier(MacTasksIdentifiers.unavailableProjects)
     }
 
     private var groupList: some View {
@@ -184,6 +204,9 @@ extension TasksPage {
             isNew: session?.target == .new,
             allowsNoDate: session?.editedRow.map { $0.repeats == .never } ?? true,
             projects: state.projectOptions,
+            row: session?.editedRow,
+            me: state.me,
+            models: models,
             focus: $cardFocus,
             submit: submit,
             finish: commit,

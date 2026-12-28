@@ -34,6 +34,38 @@ final class CalendarEditorTests: XCTestCase {
         XCTAssertTrue(condition())
     }
 
+    func testTheEditorOfAnItemOfATenantAsksItsModelsAndNeverThePersonalOnes() {
+        for spaceId in [nil, "s"] {
+            let models = ScriptedScreenModelFactory()
+            var asked: [String?] = []
+            models.itemDetails = { _, _ in
+                asked.append(nil)
+                return ScriptedItemDetailsScreenModel(state: self.details())
+            }
+            models.space = { id in
+                let space = ScriptedSpaceScreenModelFactory(id)
+                space.itemDetails = { _, _ in
+                    asked.append(id)
+                    return ScriptedItemDetailsScreenModel(state: self.details())
+                }
+                return space
+            }
+            let board = CalendarBoard(
+                place: MacCalendarPlace(mode: .week),
+                model: ScriptedCalendarScreenModel(
+                    state: CalendarState(phase: .content, selectedDay: "2026-12-22", today: "2026-12-22")
+                ),
+                desk: CalendarDesk()
+            )
+            let item = CalendarItem(
+                id: "e", kind: .event, title: "Lunch", color: "", date: "2026-12-22", allDay: false,
+                startMinutes: 600, endMinutes: 660, hasEnd: true, spaceId: spaceId
+            )
+            XCTAssertEqual(board.editor(for: item, models: models).spaceId, spaceId)
+            XCTAssertEqual(asked, [spaceId])
+        }
+    }
+
     func testAnotherChangeWritesWhatWasTypedFirst() {
         let (editor, model) = editor()
         editor.binding(.title).wrappedValue = " Dinner "
@@ -210,5 +242,94 @@ final class CalendarEditorTests: XCTestCase {
         guard case .create(let draft)? = form.actions.last else { return XCTFail("The form was not handed over") }
         XCTAssertEqual(draft.title, "Trip")
         XCTAssertEqual(desk.forms.count, 1)
+    }
+
+    // MARK: - Refusals and moves
+    func testARefusalOfTheBindingIsToldOnceAndTheTypedTextGivesWay() async {
+        let (editor, model) = editor()
+        editor.binding(.title).wrappedValue = "Dinner"
+        editor.commit(.title)
+        var refused = details()
+        refused.bindingRefused = true
+        await publish(refused, by: model, to: editor)
+        XCTAssertEqual(editor.text(.title), "Lunch")
+        XCTAssertEqual(asker.toldBinding, 1)
+        XCTAssertEqual(asker.told, [])
+        XCTAssertTrue(editor.isWaitingForPerson)
+        asker.done.first?()
+        XCTAssertEqual(model.actions.last, .dismissNotice)
+    }
+
+    func testATaskWithANewIdClosesTheEditorAndAnEventOrTheSameIdStays() async {
+        let cases: [(kind: ItemKind, id: String, stays: Bool)] = [
+            (.task, "new", false), (.task, "k", true), (.event, "new", true),
+        ]
+        for entry in cases {
+            let board = CalendarBoard(
+                place: MacCalendarPlace(mode: .week), model: ScriptedCalendarScreenModel(
+                    state: CalendarState(phase: .content, selectedDay: "2026-12-22", today: "2026-12-22")
+                ),
+                desk: CalendarDesk()
+            )
+            board.isOpen = true
+            let model = ScriptedItemDetailsScreenModel(state: details())
+            let editor = CalendarEditor(kind: entry.kind, key: "k", model: model, board: board, asker: asker)
+            await wait { model.observations > 0 }
+            model.emit(.moved(itemId: entry.id, spaceId: "s"))
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(board.isOpen, entry.stays, "\(entry)")
+            withExtendedLifetime(editor) {}
+        }
+    }
+
+    func testTheEditorChangesOnlyWhatTheCalendarTheRoleAndTheBindingAllow() {
+        let cases: [(editable: Bool, readOnly: Bool, bound: Bool, expected: Bool)] = [
+            (true, false, false, true), (false, false, false, false), (true, true, false, false),
+            (true, false, true, false),
+        ]
+        for entry in cases {
+            var state = details()
+            state.readOnly = entry.readOnly
+            state.bindingReadOnly = entry.bound
+            let item = CalendarItem(
+                id: "e", kind: .event, title: "Lunch", color: "", date: "2026-12-22", allDay: false,
+                editable: entry.editable, spaceId: "s"
+            )
+            XCTAssertEqual(item.isEditable(in: state), entry.expected, "\(entry)")
+        }
+    }
+
+    func testATextTypedBeforeThePersonLostTheRightIsToldAndNotSent() async {
+        let cases: [(readOnly: Bool, bound: Bool)] = [(true, false), (false, true)]
+        for entry in cases {
+            let asker = ScriptedCalendarAsking()
+            let model = ScriptedItemDetailsScreenModel(state: details())
+            let editor = CalendarEditor(kind: .event, key: "k", model: model, asker: asker)
+            editor.binding(.title).wrappedValue = "Dinner"
+            var locked = details()
+            locked.readOnly = entry.readOnly
+            locked.bindingReadOnly = entry.bound
+            await publish(locked, by: model, to: editor)
+            editor.close()
+            XCTAssertEqual(model.actions, [], "\(entry)")
+            XCTAssertEqual(asker.toldBinding, entry.bound ? 1 : 0, "\(entry)")
+            XCTAssertEqual(asker.told, entry.bound ? [] : [.rejected], "\(entry)")
+            XCTAssertTrue(editor.isWaitingForPerson, "\(entry)")
+        }
+    }
+
+    func testAFailureThatComesWhileTheBindingIsToldIsToldToo() async {
+        let (editor, model) = editor()
+        var refused = details()
+        refused.bindingRefused = true
+        await publish(refused, by: model, to: editor)
+        refused.notice = Failed(kind: .unavailable)
+        await publish(refused, by: model, to: editor)
+        asker.done.first?()
+        XCTAssertEqual(asker.told, [.unavailable])
+        XCTAssertEqual(model.actions, [])
+        asker.done.last?()
+        XCTAssertEqual(model.actions, [.dismissNotice])
+        XCTAssertEqual(asker.toldBinding, 1)
     }
 }

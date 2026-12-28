@@ -171,6 +171,8 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var repeatLock: RepeatLock?
     /// Grows whenever another repeat is read, so an editor that is open can name the one it opened with.
     public var repeatRevision = 0
+    /// Whether the habit switch is offered.
+    public var takesHabitSwitch = true
     /// Whether the person is reminded of the item: not of a task that is not in their day.
     public var offersReminder = true
     /// The move of the item to a project of another tenant.

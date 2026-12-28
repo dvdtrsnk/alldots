@@ -47,6 +47,15 @@ final class TaskDropRuleTests: XCTestCase {
         )
     }
 
+    func testTasksThatMayNotBeOnTheLevelOfASubtaskGoToTheTopLevel() {
+        XCTAssertEqual(
+            TaskDropRule.place(
+                at: 48, in: lines, moving: ["c"], areLate: false, canNest: { _ in false }, canIndent: { _ in false }
+            ),
+            TaskDropPlace(section: .today, after: "a", before: "a1", lineY: 50, depth: 0)
+        )
+    }
+
     // MARK: - Onto
     func testTheMiddleOfARowNestsWhereTheTaskMayAndIsAGapWhereItMayNot() {
         XCTAssertEqual(place(95, moving: ["c"]), TaskDropPlace(section: .today, onto: "b"))

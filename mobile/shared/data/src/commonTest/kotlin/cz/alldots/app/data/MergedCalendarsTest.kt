@@ -438,7 +438,9 @@ class MergedCalendarsTest {
         shared("house")
         val home = Tenant.Space(SPACE_A)
         listOf(
-            treeOf(ProjectNode("house", "House", null, color = "#333333", tenant = home, areaColor = "#111111")) to "#111111",
+            treeOf(
+                ProjectNode("house", "House", null, color = "#333333", tenant = home, areaColor = "#111111"),
+            ) to "#111111",
             treeOf(ProjectNode("house", "House", null, color = "#333333", tenant = home)) to "#333333",
             treeOf(ProjectNode("house", "House", null, tenant = home)) to "#FF9500",
             noTree() to "#FF9500",

@@ -31,9 +31,14 @@ final class CalendarDesk {
     init(patience: Duration = .seconds(20)) { self.patience = patience }
 
     // MARK: - Editors
-    /// The editing of the item with `key` in the page of `board`, while its details are open.
-    func editor(for key: String, in board: CalendarBoard) -> CalendarEditor? {
-        editors.first { $0.key == key && $0.board === board && !$0.isClosed }
+    /// The editing of the item with `key` of the tenant `spaceId` in the page of `board`, while its details are open.
+    func editor(for key: String, in board: CalendarBoard, spaceId: String? = nil) -> CalendarEditor? {
+        editors.first { $0.key == key && $0.spaceId == spaceId && $0.board === board && !$0.isClosed }
+    }
+
+    /// The first editor of the page of `board` that has a move to show.
+    func asking(in board: CalendarBoard) -> CalendarEditor? {
+        editors.first { $0.board === board && $0.store.currentState.move != ItemMoveView() }
     }
 
     func keep(_ editor: CalendarEditor) {
@@ -55,8 +60,10 @@ final class CalendarDesk {
         Task { [weak self] in
             repeat {
                 guard (try? await Task.sleep(for: Self.interval)) != nil else { return }
+                if editor.isLeft || editor.board == nil { editor.dismissMoveQuestion() }
             } while editor.isBusy
             self?.editors.removeAll { $0 === editor }
+            editor.board?.findAsking()
         }
     }
 
@@ -81,7 +88,11 @@ final class CalendarDesk {
 
     /// The page of `board` goes away: what is typed in its popover is written as if the popover was closed.
     func leave(_ board: CalendarBoard) {
-        for editor in editors where editor.board === board { retire(editor) }
+        for editor in editors where editor.board === board {
+            editor.isLeft = true
+            editor.dismissMoveQuestion()
+            retire(editor)
+        }
         board.handOver()
         board.sentItems.forEach(finish)
         board.sentItems = []
@@ -104,6 +115,8 @@ extension CalendarDesk: MacWorkKeeping {
         var waited = Duration.zero
         repeat {
             guard (try? await Task.sleep(for: Self.interval)) != nil else { return false }
+            // Nothing was confirmed, so a move that asks here does not happen.
+            editors.forEach { $0.dismissMoveQuestion() }
             // The person takes the time they need for an answer; only the server is given a limit.
             if !isWaitingForPerson { waited += Self.interval }
         } while isWaitingForPerson || (isWriting && waited < patience)

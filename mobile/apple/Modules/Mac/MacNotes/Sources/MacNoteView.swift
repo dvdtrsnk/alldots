@@ -23,6 +23,7 @@ public struct MacNoteView: View {
     private let models: any ContentScreenModelFactory
     private let text: String?
     private let focus: MacNoteFocus?
+    private let readOnly: Bool
     private let configuration: NoteConfiguration
     private let onTextChanged: @MainActor (String, String?) -> Void
 
@@ -36,6 +37,7 @@ public struct MacNoteView: View {
     ///   - showsHandles: Whether a block shows its plus and grip in the margin while the pointer is over it.
     ///   - focus: Tells whether the note is edited, and moves the caret into it.
     ///   - text: What the owner of a note kept as text holds now.
+    ///   - readOnly: Lets the note be read and nothing of it changed, whatever the person may do with it elsewhere.
     ///   - onTextChanged: Gets the Markdown of a note kept as text, and the owner's text it was typed over when the
     ///     owner has another one by now.
     public init(
@@ -49,8 +51,10 @@ public struct MacNoteView: View {
         showsHandles: Bool = true,
         focus: MacNoteFocus? = nil,
         text: String? = nil,
+        readOnly: Bool = false,
         onTextChanged: @escaping @MainActor (String, String?) -> Void = { _, _ in }
     ) {
+        self.readOnly = readOnly
         self.source = source
         self.models = models
         self.text = text
@@ -68,7 +72,7 @@ public struct MacNoteView: View {
 
     // MARK: - Body
     public var body: some View {
-        NoteHost(model: { models.makeNoteEditor(source: source) }, content: { editor in
+        NoteHost(model: { models.makeNoteEditor(source: source) }, readOnly: readOnly, content: { editor in
             NoteBody(
                 editor: editor,
                 source: source,
@@ -78,7 +82,7 @@ public struct MacNoteView: View {
                 onTextChanged: onTextChanged
             )
         })
-        .id(NoteIdentity(source))
+        .id([AnyHashable(NoteIdentity(source)), AnyHashable(readOnly)])
     }
 }
 

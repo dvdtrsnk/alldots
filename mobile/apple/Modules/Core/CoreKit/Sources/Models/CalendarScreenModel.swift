@@ -129,6 +129,8 @@ public struct CalendarItem: Equatable, Sendable {
     public let spaceId: String?
     /// Why the event's calendar keeps the person from moving or removing it, which its menu says.
     public let calendarLock: EventLock?
+    /// A role in the item's shared project lets the person only read it, so it takes no click.
+    public let onlyReads: Bool
 
     public init(
         id: String,
@@ -160,7 +162,8 @@ public struct CalendarItem: Equatable, Sendable {
         timeTo: Int? = nil,
         repeating: Bool = false,
         spaceId: String? = nil,
-        calendarLock: EventLock? = nil
+        calendarLock: EventLock? = nil,
+        onlyReads: Bool = false
     ) {
         self.id = id
         self.key = key ?? id
@@ -192,6 +195,7 @@ public struct CalendarItem: Equatable, Sendable {
         self.repeating = repeating
         self.spaceId = spaceId
         self.calendarLock = calendarLock
+        self.onlyReads = onlyReads
     }
 }
 

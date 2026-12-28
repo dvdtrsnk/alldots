@@ -77,7 +77,11 @@ extension CalendarBoard: CalendarGridActions {
         }
     }
 
-    func openTask(id: String, on day: CalDay) { open(.item(kind: .task, id: id), nil) }
+    /// Opens a task in the tenant of the item that shows it: itself, or the event it is under.
+    func openTask(id: String, on day: CalDay) {
+        let shown = days[day]?.items.first { $0.id == id || $0.tasks.contains { $0.id == id } }
+        open(.item(kind: .task, id: id, spaceId: shown?.spaceId), nil)
+    }
 
     func openSleep(night: String) { open(.sleep(night: night), .peek) }
 
