@@ -33,6 +33,41 @@ private fun CollectionItem.choices(key: String): List<String> = (values[key] as?
 private fun CollectionItem.targetIds(key: String): List<String> =
     (values[key] as? FieldValue.Targets)?.targets?.map { it.id }.orEmpty()
 
+private suspend fun MergedCollectionReads.page(
+    server: ScriptedTenants,
+    key: String,
+    query: CollectionQuery = CollectionQuery(sort = BY_NAME),
+): CollectionPage = query(server.database(this, key), query).value()
+
+private fun related(id: String, database: String, vararg targets: Ref) = Scripted(
+    id,
+    database,
+    mapOf("name" to id),
+    mapOf((if (database == "files") "projects" else "project") to targets.toList()),
+)
+
+private fun CollectionItem.targets(): List<RelationTarget> =
+    values.values.filterIsInstance<FieldValue.Targets>().flatMap { it.targets }
+
+private fun CollectionItem.marks(): List<Triple<String, Tenant, Boolean>> =
+    targets().map { Triple(it.id, it.tenant, it.shared) }
+
+/** Every page of one item, the second and the later ones included. */
+private suspend fun MergedCollectionReads.paged(
+    server: ScriptedTenants,
+    key: String,
+    scope: CollectionScope,
+): List<CollectionItem> {
+    val items = mutableListOf<CollectionItem>()
+    var cursor: String? = null
+    do {
+        val page = page(server, key, CollectionQuery(scope, sort = BY_NAME, limit = 1, cursor = cursor))
+        items += page.items
+        cursor = page.nextCursor
+    } while (cursor != null)
+    return items
+}
+
 class MergedCollectionReadsTest {
     private fun project(id: String, parent: String? = null, vararg values: Pair<String, Any?>) = Scripted(
         id,
@@ -43,12 +78,6 @@ class MergedCollectionReadsTest {
 
     private fun item(id: String, database: String, vararg values: Pair<String, Any?>) =
         Scripted(id, database, mapOf("name" to id) + values)
-
-    private suspend fun MergedCollectionReads.page(
-        server: ScriptedTenants,
-        key: String,
-        query: CollectionQuery = CollectionQuery(sort = BY_NAME),
-    ): CollectionPage = query(server.database(this, key), query).value()
 
     private suspend fun MergedCollectionReads.all(
         server: ScriptedTenants,
@@ -340,35 +369,6 @@ class MergedCollectionReadsTest {
         assertEquals(1, server.batches.size)
         assertEquals(emptyList(), server.requests.filter { "/api/items/" in it })
         assertTrue(page.items.all { item -> item.targets().single().shared })
-    }
-
-    private fun related(id: String, database: String, vararg targets: Ref) = Scripted(
-        id,
-        database,
-        mapOf("name" to id),
-        mapOf((if (database == "files") "projects" else "project") to targets.toList()),
-    )
-
-    private fun CollectionItem.targets(): List<RelationTarget> =
-        values.values.filterIsInstance<FieldValue.Targets>().flatMap { it.targets }
-
-    private fun CollectionItem.marks(): List<Triple<String, Tenant, Boolean>> =
-        targets().map { Triple(it.id, it.tenant, it.shared) }
-
-    /** Every page of one item, the second and the later ones included. */
-    private suspend fun MergedCollectionReads.paged(
-        server: ScriptedTenants,
-        key: String,
-        scope: CollectionScope,
-    ): List<CollectionItem> {
-        val items = mutableListOf<CollectionItem>()
-        var cursor: String? = null
-        do {
-            val page = page(server, key, CollectionQuery(scope, sort = BY_NAME, limit = 1, cursor = cursor))
-            items += page.items
-            cursor = page.nextCursor
-        } while (cursor != null)
-        return items
     }
 
     private fun markedWorld(key: String) = ScriptedTenants().apply {
