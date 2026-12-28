@@ -42,7 +42,7 @@ struct MeetingTasks: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
         }
-        .onChange(of: !draft.text.isEmpty && !store.state.readOnly, initial: true) { _, holds in hasDraft = holds }
+        .onChange(of: !draft.text.isEmpty, initial: true) { _, holds in hasDraft = holds }
     }
 }
 

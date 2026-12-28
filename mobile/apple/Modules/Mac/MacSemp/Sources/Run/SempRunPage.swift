@@ -160,8 +160,11 @@ private extension SempRunPage {
                 SempRowDivider()
                 SempFactRow(label: "semp.run.fact.duration", value: SempTime.duration(milliseconds: duration))
             }
-            SempRowDivider()
-            approvals(run)
+            // The requests of a shared project's run are not opened from its page.
+            if spaceId == nil {
+                SempRowDivider()
+                approvals(run)
+            }
         }
         .sempCard()
     }

@@ -37,6 +37,17 @@ final class SempProposalTests: XCTestCase {
         }
     }
 
+    func testTheProposalIsBlockedWhileTypedWordsAreNotSaved() async throws {
+        let (model, page) = try await agent(state())
+        defer { page.close() }
+        let field = try XCTUnwrap(page.views(NSTextView.self).first { $0.isEditable })
+        field.insertText("Mine", replacementRange: NSRange(location: 0, length: 0))
+        try await Task.sleep(for: .milliseconds(100))
+        page.press(MacSempIdentifiers.proposalAccept)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(model.actions.contains(.acceptProposal), "\(model.actions)")
+    }
+
     func testAFailureLeavesTheProposalOnThePage() async throws {
         var failed = state()
         failed.changeFailed = true

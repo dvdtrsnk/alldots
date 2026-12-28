@@ -9,6 +9,11 @@ final class SempWordsTests: XCTestCase {
         Bundle(for: SempInstructionsWork.self).localizedString(forKey: key, value: nil, table: nil)
     }
 
+    func testAChatMessageInASharedProjectIsNotSaidToBeThePersonsOwn() {
+        XCTAssertEqual(SempRunTriggerKind.user.title(inSpace: true), words("semp.run.trigger.member"))
+        XCTAssertEqual(SempRunTriggerKind.user.title(inSpace: false), words("semp.run.trigger.user"))
+    }
+
     func testEveryFailureHasItsOwnWords() {
         let expected: [(FailureKind?, String)] = [
             (.unavailable, "semp.failure.unavailable"), (.invalidData, "semp.failure.invalidData"),

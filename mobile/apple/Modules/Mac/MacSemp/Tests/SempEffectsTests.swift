@@ -160,7 +160,7 @@ final class SempEffectsTests: XCTestCase {
     func testOnlyTheRunOfASharedProjectShowsWhatItAnswered() async throws {
         let state = SempRunState(phase: .ready, run: SempRunView(
             id: "r1", title: "Overview", display: .done, trigger: .user, threadId: nil, projectName: nil,
-            startedAt: "2026-12-21T13:24:02.000Z", durationMs: nil, approvalCount: 0, pendingApprovalCount: 0,
+            startedAt: "2026-12-21T13:24:02.000Z", durationMs: nil, approvalCount: 1, pendingApprovalCount: 0,
             errorSummary: nil, result: "Done", canRetry: false, totalCostUsd: 0, costIsEstimate: false, usage: []
         ))
         models.sempRun = { _, _ in ScriptedSempRunScreenModel(state: state) }
@@ -175,6 +175,7 @@ final class SempEffectsTests: XCTestCase {
             await page.until { page.identifiers().contains(MacSempIdentifiers.run) }
             try await Task.sleep(for: .milliseconds(100))
             XCTAssertEqual(page.identifiers().contains(MacSempIdentifiers.runResult), spaceId != nil)
+            XCTAssertEqual(page.identifiers().contains(MacSempIdentifiers.runApprovals), spaceId == nil)
         }
     }
 
