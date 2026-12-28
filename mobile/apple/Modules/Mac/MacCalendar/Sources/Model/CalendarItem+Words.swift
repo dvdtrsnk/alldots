@@ -98,6 +98,14 @@ extension CalendarItem {
     }
 }
 
+// MARK: - Rights
+extension CalendarItem {
+
+    /// The person can only read the project of this event, so the ring of a task in it takes no click. A calendar lock
+    /// makes an event read only for an editor too, who still closes the task there.
+    var onlyReads: Bool { spaceId != nil && !editable && calendarLock == nil }
+}
+
 // MARK: - Task in an event
 extension CalendarEventTask {
 

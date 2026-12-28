@@ -30,10 +30,19 @@ final class MacPaletteTests: XCTestCase {
             (result(.contact, item: "i", database: "companies"), .collectionItem(id: "i", databaseKey: "companies")),
             (result(.mail, thread: "t"), .mailThread(id: "t")),
             (result(.mail, item: "i"), nil),
-            (result(.task, item: "i", space: "s1"), nil),
+            (result(.task, item: "i", space: "s1"), .item(id: "i", databaseKey: "tasks", spaceId: "s1")),
+            (result(.event, item: "i", space: "s1"), .item(id: "i", databaseKey: "events", spaceId: "s1")),
+            (result(.project, item: "i", space: "s1"), .project(id: "i", spaceId: "s1")),
+            (result(.file, item: "i", space: "s1"), .item(id: "i", databaseKey: "files", spaceId: "s1")),
+            (
+                result(.contact, item: "i", database: "people", space: "s1"),
+                .item(id: "i", databaseKey: "people", spaceId: "s1")
+            ),
             // The project of a shared space that the sidebar has not read is not known.
             (result(.mail, thread: "t", space: "s1"), nil),
             (result(.journal, space: "s1"), nil),
+            (result(.mail, thread: "t", space: "s1"), nil),
+            (result(.chat, thread: "t", space: "s1"), nil),
             (result(.chat, thread: "t"), .semp(.thread(id: "t"))),
             (result(.journal, page: JournalPageRef(kind: .week, period: "2026-W42")), journal),
             (result(.journal), .journal())

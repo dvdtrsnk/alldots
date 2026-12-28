@@ -146,20 +146,13 @@ extension ItemDetailsPage {
                 label: Text("details.habit", bundle: .module),
                 identifier: MacTasksIdentifiers.detailsHabit
             )
-            .disabled(state.habitSaving || (state.repeatLock != nil && state.repeats == .never))
+            .disabled(!state.takesHabitSwitch)
             .help(Text("details.habit.hint", bundle: .module))
         }
     }
 
-    @ViewBuilder private var reminderValue: some View {
-        if mayEdit {
-            reminderMenu
-        } else {
-            readValue(state.reminder.title, MacTasksIdentifiers.detailsReminder)
-        }
-    }
-
-    private var reminderMenu: some View {
+    /// The reminder is the person's own value: neither their role nor the calendar keeps it.
+    private var reminderValue: some View {
         Menu {
             Picker(selection: Binding(get: { state.reminder }, set: { send(.setReminder($0)) })) {
                 ForEach(TaskReminder.allCases, id: \.self) { reminder in
@@ -187,6 +180,16 @@ extension ItemDetailsPage {
     /// A sentence under a row, in the column of the values.
     func hint(_ text: Text) -> some View {
         HintText(text: text).padding(.leading, 139).padding(.bottom, 6)
+    }
+}
+
+// MARK: - Habit
+extension ItemDetailsState {
+
+    /// A task that does not repeat starts repeating with the habit, which a locked repeat and a person who only reads
+    /// the project refuse; the habit of a repeating task is the person's own.
+    var takesHabitSwitch: Bool {
+        !habitSaving && (repeats != .never || (repeatLock == nil && !readOnly))
     }
 }
 

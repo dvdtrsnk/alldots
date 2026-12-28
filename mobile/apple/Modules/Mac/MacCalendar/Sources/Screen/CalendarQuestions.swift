@@ -48,7 +48,8 @@ struct CalendarQuestions: ViewModifier {
                     Color.clear.itemMoveQuestion(
                         board.asking?.store.currentState.move ?? ItemMoveView(),
                         isReady: board.asking?.store.currentState.askingScope == false,
-                        confirm: { board.asking?.store.send(.confirmMove) },
+                        // What was typed is written first; the details take no change once the item moves.
+                        confirm: { board.asking?.send(.confirmMove) },
                         dismiss: { board.asking?.store.send(.dismissMove) }
                     )
                 }

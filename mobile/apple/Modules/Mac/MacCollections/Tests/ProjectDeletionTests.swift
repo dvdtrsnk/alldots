@@ -33,6 +33,48 @@ final class ProjectDeletionTests: XCTestCase {
         }
     }
 
+    func testSeveralProjectsAreSortedIntoWhatGoesAndWhatStaysByName() {
+        let rows = [("a", false, false), ("b", false, false), ("c", true, false), ("d", false, true), ("e", true, true)]
+            .map { id, isShared, readOnly in
+                CollectionRow(
+                    id: id, title: id == "e" ? "" : id.uppercased(), group: nil, date: nil, subtitle: [],
+                    fileType: nil, isShared: isShared, readOnly: readOnly
+                )
+            }
+        let mixed = PendingDeletion(ids: ["a", "b", "c", "gone"], rows: rows)
+        XCTAssertEqual(mixed.ids, ["a", "b", "gone"])
+        XCTAssertEqual(mixed.shared, ["C"])
+        XCTAssertEqual(mixed.readOnly, [])
+        XCTAssertTrue(mixed.message.contains("C"))
+        let none = PendingDeletion(ids: ["c", "d", "e"], rows: rows)
+        XCTAssertEqual(none.ids, [])
+        XCTAssertEqual(none.shared.count, 2)
+        XCTAssertEqual(none.readOnly, ["D"])
+        XCTAssertEqual(PendingDeletion(ids: ["a", "d"], rows: rows).ids, ["a"])
+    }
+
+    func testTheQuestionSendsOnlyWhatGoesAndNothingWhenRefused() async throws {
+        for (isConfirmed, expected) in [(true, [CollectionAction.table(.delete(itemIds: ["a", "b"]))]), (false, [])] {
+            var sent: [CollectionAction] = []
+            let window = shown(AskedDeletion(deletion: PendingDeletion(ids: ["a", "b"], shared: ["C"])) {
+                sent.append($0)
+            }, in: MacPageContext(destination: .allProjects, placement: .tab))
+            try await wait { window.attachedSheet != nil }
+            let buttons = views(in: window.attachedSheet?.contentView).compactMap { $0 as? NSButton }
+            try XCTUnwrap(buttons.first { $0.hasDestructiveAction == isConfirmed && $0.action != nil })
+                .performClick(nil)
+            try await wait { window.attachedSheet == nil }
+            XCTAssertEqual(sent, expected)
+            window.contentView = nil
+            window.close()
+        }
+    }
+
+    private func views(in view: NSView?) -> [NSView] {
+        guard let view else { return [] }
+        return [view] + view.subviews.flatMap { views(in: $0) }
+    }
+
     func testTheCommandOfTheItemPageAsksHowAProjectIsShared() async throws {
         var asked: [String] = []
         let item = ScriptedItemScreenModel(state: ItemState(phase: .content))
@@ -89,5 +131,20 @@ final class ProjectDeletionTests: XCTestCase {
     private func wait(_ holds: () -> Bool) async throws {
         for _ in 0..<300 where !holds() { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(holds())
+    }
+}
+
+private struct AskedDeletion: View {
+
+    @State var deletion: PendingDeletion?
+    let send: (CollectionAction) -> Void
+    @StateObject private var uploads = UploadQueue()
+
+    var body: some View {
+        Color.clear
+            .frame(width: 400, height: 300)
+            .modifier(CollectionAlerts(
+                state: CollectionState(phase: .content), deletion: $deletion, uploads: uploads, send: send
+            ))
     }
 }

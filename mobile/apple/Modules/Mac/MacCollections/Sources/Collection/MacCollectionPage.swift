@@ -336,7 +336,7 @@ extension MacCollectionPage {
     func delete(_ ids: [String], _ title: String) {
         guard !store.state.keptFromDeletion(ids) else { return }
         // One who can only read a shared project can leave it from its root, and delete nothing else.
-        if ids.count == 1, let row = store.state.row(ids[0]), row.readOnly, !row.isShared { return }
+        guard store.state.offersDeletion(ids) else { return }
         if ids.count == 1, databaseKey == DatabaseKey.projects {
             // The list stays when a shared project goes; only the page of an item leaves.
             // A page outside a shell is never told that it left.

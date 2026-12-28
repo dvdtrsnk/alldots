@@ -12,6 +12,7 @@ import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SeriesPlace
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CompletableDeferred
@@ -35,9 +36,9 @@ class ItemDetailsMoveTest : MainDispatcherTest() {
         SharedProjectsFixture(fake)
     }
 
-    private fun TestScope.open(item: WorkItem, own: Tenant): ItemDetailsViewModel {
+    private fun TestScope.open(item: WorkItem, own: Tenant, access: SpaceAccess? = null): ItemDetailsViewModel {
         fake.onLoad = { _, _ -> RepositoryResult.Content(item) }
-        val vm = fake.factory(choices = ProjectChoices(own, fake.catalog, moves))
+        val vm = fake.factory(access, choices = ProjectChoices(own, fake.catalog, moves))
             .itemDetailsViewModel(item.kind, item.id)
         backgroundScope.launch { vm.effects.collect { effects += it } }
         runCurrent()
@@ -204,14 +205,106 @@ class ItemDetailsMoveTest : MainDispatcherTest() {
             if (asks) vm.onAction(ItemDetailsAction.ConfirmMove)
             runCurrent()
 
-            vm.onAction(ItemDetailsAction.SetTitle("New"))
-            runCurrent()
+            listOf(
+                ItemDetailsAction.SetFlagged(true),
+                ItemDetailsAction.SetDate("2026-12-24"),
+                ItemDetailsAction.SetAssignees(listOf("u2")),
+            ).forEach { edit ->
+                vm.onAction(edit)
+                runCurrent()
 
-            assertTrue(fake.updates.isEmpty(), "asks $asks")
-            assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice, "asks $asks")
+                assertTrue(fake.updates.isEmpty(), "$edit, asks $asks")
+                assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice, "$edit, asks $asks")
+            }
             gate.complete(Unit)
             runCurrent()
             vm.close()
+        }
+    }
+
+    @Test fun `texts are written while a sent move is out and after it, with or without a question`() =
+        runTest(dispatcher) {
+            val texts = listOf(
+                ItemDetailsAction.SetTitle("New") to ItemChange.Title("New"),
+                ItemDetailsAction.SetDescription("Agenda") to ItemChange.Description("Agenda"),
+                ItemDetailsAction.SetPlace("Prague") to ItemChange.Place("Prague"),
+                // Only an event of a space has a private note.
+                ItemDetailsAction.SetPrivateNote("Mine") to ItemChange.PrivateNote("Mine"),
+            )
+            val moment = listOf(true to false, true to true, false to false, false to true)
+            moment.forEach { (asks, answered) ->
+                texts.forEach { (action, change) ->
+                    fake.updates.clear()
+                    fake.onUpdate = { item, _ -> RepositoryResult.Content(item) }
+                    val vm = sentMove(anEventInSpace(), asks)
+                    val gate = moves.moveGate!!
+                    if (answered) {
+                        gate.complete(Unit)
+                        runCurrent()
+                    }
+
+                    vm.onAction(action)
+                    runCurrent()
+
+                    val case = "$change, asks $asks, answered $answered"
+                    assertEquals(listOf<ItemChange>(change), fake.updates.map { it.second }, case)
+                    assertEquals(null, vm.state.value.notice, case)
+                    gate.complete(Unit)
+                    runCurrent()
+                    vm.close()
+                }
+            }
+        }
+
+    @Test fun `a text of a repeating event is written after the answer about its series`() = runTest(dispatcher) {
+        val occurrence = anEventInSpace().copy(series = SeriesPlace("series", WORK_TODAY))
+        val vm = sentMove(occurrence, asks = true)
+
+        vm.onAction(ItemDetailsAction.SetTitle("New"))
+        assertTrue(vm.state.value.askingScope)
+        vm.onAction(ItemDetailsAction.ApplyScope(CalendarChangeScope.THIS_EVENT))
+        runCurrent()
+
+        assertEquals(listOf<ItemChange>(ItemChange.Title("New")), fake.updates.map { it.second })
+        moves.moveGate!!.complete(Unit)
+    }
+
+    @Test fun `every edit is taken again after a refused move`() = runTest(dispatcher) {
+        moves.moveAnswer = RepositoryResult.Content(ItemMoveOutcome.Refused(ItemMoveRefusal.READ_ONLY))
+        val vm = sentMove(anEventInSpace(), asks = true)
+        moves.moveGate!!.complete(Unit)
+        runCurrent()
+
+        vm.onAction(ItemDetailsAction.SetDate("2026-12-24"))
+        runCurrent()
+
+        assertEquals(1, fake.updates.size)
+    }
+
+    private fun anEventInSpace() = aTask("t", project = SHARED_PROJECT).copy(kind = ItemKind.EVENT).inSpace()
+
+    /** A sheet of the space whose move to the person's own project was sent and is not answered. */
+    private fun TestScope.sentMove(item: WorkItem, asks: Boolean): ItemDetailsViewModel {
+        moves.previewAnswer = RepositoryResult.Content(ItemMoveOutcome.Done(ItemMovePreview(asks, null)))
+        moves.moveGate = CompletableDeferred()
+        val vm = open(item, Tenant.Space("s1"), accessAs(cz.alldots.app.core.SpaceRole.EDITOR))
+        vm.onAction(ItemDetailsAction.SelectProject(OWN_PROJECT.id))
+        runCurrent()
+        if (asks) vm.onAction(ItemDetailsAction.ConfirmMove)
+        runCurrent()
+        return vm
+    }
+
+    @Test fun `the root of a shared project carries its mark and no other project does`() = runTest(dispatcher) {
+        // The item's own answer names a project without saying whether it is shared.
+        listOf(ItemKind.TASK, ItemKind.EVENT).forEach { kind ->
+            listOf(SHARED_PROJECT to true, SHARED_SUBPROJECT to false).forEach { (project, marked) ->
+                val named = ProjectRef(project.id, project.title, project.color)
+                val vm = open(aTask("t", project = named).copy(kind = kind).inSpace(), Tenant.Space("s1"))
+
+                assertEquals(marked, vm.state.value.project?.isShared, "$kind ${project.id}")
+                vm.close()
+            }
         }
     }
 
