@@ -44,7 +44,7 @@ struct TaskRowView: View {
         .padding(.leading, Self.indentWidth * CGFloat(row.depth))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(TasksIdentifiers.rowPrefix + row.id)
-        .sempDropTarget(
+        .dropTarget(
             SempTarget(kind: .task, title: row.title, meta: dropMeta, itemId: row.id, spaceId: row.spaceId)
         )
     }

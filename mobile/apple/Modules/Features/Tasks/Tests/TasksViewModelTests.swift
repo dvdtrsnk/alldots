@@ -80,7 +80,7 @@ final class TasksViewModelTests: XCTestCase {
             itemId: "t1", title: "t1", projectId: "p", projectTitle: "Chata", audience: .othersSee, contents: nil
         )
         let cases: [(name: String, moves: [ItemMoveView])] = [
-            ("confirmed", [ItemMoveView(preparing: true), ItemMoveView(offer: offer), ItemMoveView(working: true)]),
+            ("confirmed", [ItemMoveView(working: true), ItemMoveView(offer: offer), ItemMoveView(working: true)]),
             ("cancelled", [ItemMoveView(offer: offer)]),
             ("refused", [ItemMoveView(refusal: .readOnly)]),
             ("nothing asked", [ItemMoveView(working: true)])
@@ -109,6 +109,22 @@ final class TasksViewModelTests: XCTestCase {
             try await eventually { !viewModel.state.move.working }
             XCTAssertEqual(model.actions, [.openDetails(taskId: "t1")], item.name)
         }
+    }
+
+    @MainActor
+    func testDetailsThatWaitForAMoveAreDroppedWhenTheMoveFails() async throws {
+        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
+        let viewModel = TasksViewModel(model: model, router: RouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        viewModel.openDetails(taskId: "t1", afterMove: true)
+
+        for move in [ItemMoveView(working: true), ItemMoveView(failure: .unavailable), ItemMoveView()] {
+            model.publish(TasksState(phase: .content, move: move))
+            try await eventually { viewModel.state.move == move }
+        }
+
+        XCTAssertEqual(model.actions, [])
     }
 
     @MainActor

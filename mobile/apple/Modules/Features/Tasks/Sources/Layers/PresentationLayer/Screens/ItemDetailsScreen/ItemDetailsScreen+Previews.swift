@@ -1,6 +1,4 @@
 import CoreKit
-import DesignSystem
-import ItemMoves
 import NoteEditor
 import SwiftUI
 

@@ -98,6 +98,20 @@ class ItemDetailsSharedMarkTest : MainDispatcherTest() {
         assertNull(vm.state.value.notice)
     }
 
+    @Test fun `a failed read is not repeated until the page is opened again`() = runTest(dispatcher) {
+        onRead = { error("broken") }
+        val vm = open(shared(ItemKind.TASK, named(SHARED_PROJECT)), Tenant.Space("s1"))
+        onRead = {}
+
+        vm.onAction(ItemDetailsAction.SetTitle("New"))
+        runCurrent()
+
+        assertEquals(1, reads)
+        val again = open(shared(ItemKind.TASK, named(SHARED_PROJECT)), Tenant.Space("s1"))
+        assertEquals(2, reads)
+        assertEquals(true, again.state.value.project?.isShared)
+    }
+
     @Test fun `a catalog that throws leaves the project unmarked`() = runTest(dispatcher) {
         onRead = { error("broken") }
 

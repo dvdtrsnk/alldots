@@ -26,6 +26,7 @@ struct TaskProjectButton: View {
                         Image(systemName: option.isShared ? "person.2.fill" : "circle.fill")
                     }
                     .tint(Color(hex: option.color))
+                    .accessibilityLabel(accessibilityLabel(of: option))
                     .tag(String?.some(option.id))
                 }
             } label: {
@@ -50,6 +51,11 @@ private extension TaskProjectButton {
     var chosen: TaskFilterOption? { projects.first { $0.id == draft.projectId } }
 
     var tint: Color? { chosen.map { Color(hex: $0.color) ?? Theme.Colors.accent } }
+
+    func accessibilityLabel(of option: TaskFilterOption) -> String {
+        let path = ProjectPath.text(option.path)
+        return option.isShared ? "\(path), \(String(localized: "project.shared", bundle: .module))" : path
+    }
 
     var project: Binding<String?> {
         Binding(

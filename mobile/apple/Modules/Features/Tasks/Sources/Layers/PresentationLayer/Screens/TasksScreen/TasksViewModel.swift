@@ -42,7 +42,7 @@ final class TasksViewModel: ObservableObject {
     }
 
     /// Opens the Podrobnosti of the task. With `afterMove` they wait until the move that was just sent is over,
-    /// confirmed, cancelled or refused: its question cannot be shown under them.
+    /// confirmed, cancelled or refused: its question cannot be shown under them. A move that failed drops them.
     func openDetails(taskId: String, afterMove: Bool) {
         if afterMove {
             awaitedDetails = (taskId, state.move, false)
@@ -83,8 +83,9 @@ final class TasksViewModel: ObservableObject {
         awaitedDetails?.moving = moving
         // A change of the card that was refused starts no move, so nothing is left to wait for.
         if !moving, newState.notice != nil { return dropAwaitedDetails() }
+        if moving, move.failure != nil { return dropAwaitedDetails() }
         // Files still being copied do not hold the details: the sheet follows the task once it has moved.
-        if moving, move.offer == nil, !move.working, move.refusal == nil, move.failure == nil {
+        if moving, move.offer == nil, !move.working, move.refusal == nil {
             send(.openDetails(taskId: awaited.taskId))
         }
     }

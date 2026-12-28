@@ -11,8 +11,8 @@ import kotlinx.coroutines.launch
 
 /**
  * The mark of a shared project on the project of the sheet's item, which the item's own answer does not carry: the
- * projects of [catalog] tell which are the roots of shared ones. A list that cannot be read leaves the project without
- * the mark until the sheet shows the item again.
+ * projects of [catalog] tell which are the roots of shared ones. They are read once; a list that cannot be read leaves
+ * the project without the mark until the page is opened again.
  */
 internal class ItemDetailsSharedMark(
     private val scope: CoroutineScope,
@@ -20,15 +20,14 @@ internal class ItemDetailsSharedMark(
     private val changed: () -> Unit,
 ) {
     private var roots: Set<String>? = null
-    private var reading = false
+    private var asked = false
 
     fun read() {
-        if (reading || roots != null) return
-        reading = true
+        if (asked) return
+        asked = true
         scope.launch {
             val found = guarded { catalog.projects() }
             ensureActive()
-            reading = false
             if (found is RepositoryResult.Content) {
                 roots = found.value.filter { it.isShared }.map { it.id }.toSet()
                 changed()

@@ -100,9 +100,4 @@ extension View {
             if controls.readOnly { ReadOnlyNotice() }
         }
     }
-
-    /// Makes this view an object the Semp bubble can be dropped on.
-    func sempDropTarget(_ payload: SempTarget) -> some View {
-        dropTarget(payload)
-    }
 }

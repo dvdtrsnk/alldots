@@ -73,7 +73,7 @@ struct NewItemSheet: View {
 
     /// The people of a shared task are picked in the tenant of its project.
     func makeMembers(spaceId: String, chosen: [String]) -> any MemberPickerScreenModel {
-        composition.models.makeSpace(spaceId: spaceId).makeMemberPicker(chosen: chosen)
+        composition.makeMemberPicker(in: spaceId, chosen: chosen)
     }
 }
 
@@ -97,7 +97,7 @@ struct TasksDestination: View {
 
     /// The people of a row are picked in the tenant of the row; the merged list has none of its own.
     func makeMembers(spaceId: String, chosen: [String]) -> any MemberPickerScreenModel {
-        composition.models.makeSpace(spaceId: spaceId).makeMemberPicker(chosen: chosen)
+        composition.makeMemberPicker(in: spaceId, chosen: chosen)
     }
 }
 
