@@ -420,10 +420,17 @@ export async function relinkMovedHeartbeats(
     );
     await replaceParkedHeartbeat(client, spaceTenantId, row.id, { ...row, id, made });
     // None for a heartbeat whose original the person has deleted.
-    await client.query(
-      "UPDATE project_heartbeats SET transferred_to = $2 WHERE tenant_id = app_tenant_default() AND transferred_to = $1",
-      [row.id, id],
+    const originals = await client.query<{ id: string }>(
+      `SELECT id FROM project_heartbeats WHERE tenant_id = app_tenant_default() AND transferred_to = $1 FOR UPDATE`,
+      [row.id],
     );
+    for (const original of originals.rows) {
+      const tied = await client.query(
+        "UPDATE project_heartbeats SET transferred_to = $2 WHERE tenant_id = app_tenant_default() AND id = $1",
+        [original.id, id],
+      );
+      requireAffectedRows(tied, "Heartbeat original tie");
+    }
   }
 }
 
