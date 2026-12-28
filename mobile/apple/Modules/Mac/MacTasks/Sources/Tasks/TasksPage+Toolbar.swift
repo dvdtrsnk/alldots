@@ -123,9 +123,11 @@ extension TasksPage {
         .macPopover(isPresented: $isFiltering, width: 340) {
             TasksFilterView(store: store) { narrow(.setAssignedToMeOnly(!state.assignedToMeOnly)) }
         }
-        Button { beginNew() } label: { Image(systemName: "plus") }
-            .macHelp(Text("tasks.add", bundle: .module))
-            .accessibilityIdentifier(MacTasksIdentifiers.add)
+        if !state.readOnly {
+            Button { beginNew() } label: { Image(systemName: "plus") }
+                .macHelp(Text("tasks.add", bundle: .module))
+                .accessibilityIdentifier(MacTasksIdentifiers.add)
+        }
     }
 
     @ViewBuilder var headerMenu: some View {
