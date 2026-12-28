@@ -5,7 +5,7 @@ import { z } from "zod";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { appModuleSatelliteHiddenSql, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { inSharedSpace } from "../calendar/sharedEventMailSpace.js";
-import { readPointerParent, setPointerParent } from "../projectTransfer/personalSpaceLinksStore.js";
+import { lockPointerParent, readPointerParent, setPointerParent } from "../projectTransfer/personalSpaceLinksStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -94,16 +94,14 @@ async function withLiveParents(
   }));
 }
 
-/** A shared project of the person, its root and their role in it. */
+/** A shared project of the person and its root. */
 interface SharedRoot {
   spaceId: string;
   itemId: string;
-  role: string;
 }
 
 /**
- * The parent of a root is the pointer to it, which the relation routes change too. A row's column stands in only for
- * a member who has no pointer and is not the owner.
+ * The parent of a root is the pointer to it, which the relation routes change too, else what the row's column holds.
  */
 async function withRootParents(
   client: PoolClient,
@@ -115,7 +113,7 @@ async function withRootParents(
     const row = places.find((place) => place.spaceId === root.spaceId && place.projectId === root.itemId);
     if (!row) continue;
     const pointed = await readPointerParent(client, root);
-    parents.set(row.projectId, pointed ?? (root.role === "owner" ? null : row.parentProjectId));
+    parents.set(row.projectId, pointed ?? row.parentProjectId);
   }
   return places.map((place) => {
     const parent = parents.get(place.projectId);
@@ -131,9 +129,9 @@ export async function listOwnSharedProjectPlaces(
     listActiveSpaceMemberships(pool, person.userId),
   );
   const roots: SharedRoot[] = [];
-  for (const { tenantId, role } of memberships) {
+  for (const { tenantId } of memberships) {
     const itemId = await inSharedSpace(pool, tenantId, person.userId, getSpaceProjectItemId);
-    if (itemId !== null) roots.push({ spaceId: tenantId, itemId, role });
+    if (itemId !== null) roots.push({ spaceId: tenantId, itemId });
   }
   const spaces = new Set(memberships.map((membership) => membership.tenantId));
   return inPersonalTenant(pool, person, async (client) => {
@@ -237,6 +235,8 @@ export async function setSharedProjectPlace(
     const own = new Map(rows.map((row) => [row.projectId, row]));
     // A new row starts with what the project shows until now, so a field left out stays.
     const inherited = found.chain.map((id) => own.get(id)).find((row) => row !== undefined)?.areas ?? [];
+    // Held by a relation write of the pointer too, which empties the column: of the two, one is left.
+    if (parent !== undefined && found.isRoot) await lockPointerParent(client, projectId);
     const written = await upsertSharedProjectPlace(client, {
       spaceId: found.spaceId,
       projectId,
@@ -245,11 +245,11 @@ export async function setSharedProjectPlace(
       // The owner's parent is kept as the pointer alone, so unlinking it by a relation route leaves nothing behind.
       parentProjectId: membership.role === "owner" && parent !== undefined ? null : parent,
     });
-    const root = { spaceId: found.spaceId, itemId: projectId, role: membership.role };
+    const root = { spaceId: found.spaceId, itemId: projectId };
     // The owner's project keeps the link to the shared one below it, which the sharing of that project names and the
     // return makes an edge. A member's place replaces any link of theirs.
     if (parent !== undefined && found.isRoot) {
-      await setPointerParent(client, root, root.role === "owner" ? parent : null);
+      await setPointerParent(client, root, membership.role === "owner" ? parent : null);
     }
     const current = await withRootParents(client, [written], found.isRoot ? [root] : []);
     const [place] = await withLiveParents(client, current);

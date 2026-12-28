@@ -652,6 +652,11 @@ export async function insertPointerOfEnd(
   );
 }
 
+/** `lockPointerEnd` of the parent of a shared project's root, which the pointers of `Projects.subprojects` name. */
+export async function lockPointerParent(client: PoolClient, rootItemId: string): Promise<void> {
+  await lockPointerEnd(client, { databaseKey: "projects", relationKey: "subprojects", side: "b", itemId: rootItemId });
+}
+
 /** Makes the pointer from a project of the tenant in scope to the root of a shared project lead from `parentId`; returns how many went. */
 export async function setPointerParent(
   client: PoolClient,
