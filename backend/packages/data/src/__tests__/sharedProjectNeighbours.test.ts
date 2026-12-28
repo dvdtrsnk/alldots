@@ -134,6 +134,77 @@ describe("mail of a company with a shared project", () => {
     expect(await suggestionOf(thread.threadId)).toBeNull();
   });
 
+  it("keeps the project it has when the company rule would now give another one", async () => {
+    const held = await mail.project("Kitchen");
+    const parent = await mail.project("House");
+    await mail.tree.setParent(held, parent);
+    const shared = await mail.project("Garden");
+    await mail.saveSignals(shared, { domains: ["acme.test"] });
+    const company = await mail.newCompany("Acme", "acme.test");
+    await mail.addProjectToCompany(held, company);
+    const thread = await mail.receive({ from: "jana@acme.test" });
+    await mail.setThreadCompany(thread.threadItemId, company);
+    await mail.runPropagation();
+    expect(await mail.threadProjects(thread.threadItemId)).toEqual([held]);
+    await shareWithEditor(admin, pool, owner, shared);
+
+    await mail.addProjectToCompany(parent, company);
+    await mail.runPropagation();
+
+    expect(await mail.threadProjects(thread.threadItemId)).toEqual([held]);
+  });
+
+  it.each([
+    {
+      evidence: "the parked mail signals of",
+      prepare: async (shared: string) => mail.saveSignals(shared, { domains: ["acme.test"] }),
+    },
+    { evidence: "a person of", prepare: async (shared: string) => mail.addPerson(shared, "jana@acme.test") },
+  ])("that matches $evidence a shared project gets no personal one", async ({ prepare }) => {
+    const personal = await mail.project("Website");
+    await mail.saveSignals(personal, { domains: ["acme.test"] });
+    const shared = await mail.project("Garden");
+    await prepare(shared);
+    const { spaceId } = await shareWithEditor(admin, pool, owner, shared);
+    const thread = await mail.receive({ from: "jana@acme.test" });
+
+    expect(await triage(thread.threadItemId, gatewayAnswering(shared).client)).toBe("suggestedShared");
+
+    expect(await mail.threadProjects(thread.threadItemId)).toEqual([]);
+    expect(await suggestionOf(thread.threadId)).toEqual({ projectId: shared, spaceId });
+  });
+
+  it.each(["a project of one's own", "the shared project"])("offers no suggestion once it is at %s", async (where) => {
+    const personal = await mail.project("Kitchen");
+    const shared = await mail.project("Garden");
+    const { spaceId } = await shareWithEditor(admin, pool, owner, shared);
+    const thread = await mail.receive();
+    await triage(thread.threadItemId, gatewayAnswering(shared).client);
+    expect(await suggestionOf(thread.threadId)).not.toBeNull();
+
+    if (where === "the shared project") {
+      await asOwner(() =>
+        createMailThreadSpaceProjectSetRouteHandler(pool)({
+          params: { threadId: thread.threadId },
+          body: { spaceId, projectId: shared },
+          identity: { user: { id: owner.userId } },
+        }),
+      );
+    } else {
+      await asOwner(async () => {
+        const { cp } = owner.world;
+        const property = await cp.getPropertyByKey(owner.world.databaseId("threads"), "project");
+        await cp.createRelation({
+          relationPropertyId: property!.id,
+          callerItemId: thread.threadItemId,
+          targetItemId: personal,
+        });
+      });
+    }
+
+    expect(await suggestionOf(thread.threadId)).toBeNull();
+  });
+
   it("that was added to the shared one gets no personal project, and is at it once the sharing ended", async () => {
     const shared = await mail.project("Garden");
     const personal = await mail.project("Website");

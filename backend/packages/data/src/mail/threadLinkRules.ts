@@ -207,8 +207,8 @@ async function onlyOrTopmostProject(client: PoolClient, projectIds: string[]): P
 
 /**
  * The one active project of the thread's single company (inherited or user-entered), or, when the company has several
- * and one of them is an ancestor of all the others, that topmost one; otherwise none. None either when a shared project
- * is pointed to as well (`sharedProjectEvidence.ts`).
+ * and one of them is an ancestor of all the others, that topmost one; otherwise none. When a shared project is pointed
+ * to as well (`sharedProjectEvidence.ts`), a thread is given no other project than the one it holds.
  */
 async function resolveThreadProject(client: PoolClient, threadItemId: string): Promise<LinkRuleResolution> {
   const company = onlyOne(await relatedLiveItems(client, THREADS_MODULE_ID, "company", threadItemId));
@@ -221,8 +221,12 @@ async function resolveThreadProject(client: PoolClient, threadItemId: string): P
     client,
     active.map((project) => project.id),
   );
-  return projectId && !(await blockedBySharedProject(client, threadItemId, projectId))
-    ? { values: [projectId], sources: [{ kind: "item", sourceItemId: company.id, sourcePropertyKey: "projects" }] }
+  if (!projectId) return NO_RESOLUTION;
+  const given = (await blockedBySharedProject(client, threadItemId, projectId))
+    ? (await relatedLiveItems(client, THREADS_MODULE_ID, "project", threadItemId))[0]?.id
+    : projectId;
+  return given
+    ? { values: [given], sources: [{ kind: "item", sourceItemId: company.id, sourcePropertyKey: "projects" }] }
     : NO_RESOLUTION;
 }
 
