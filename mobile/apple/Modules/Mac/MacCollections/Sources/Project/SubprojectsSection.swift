@@ -9,6 +9,10 @@ struct SubprojectsSection: View {
 
     // MARK: - Dependencies
     let projectId: String
+    /// The tenant of the project's page.
+    var spaceId: String? = nil
+    /// The person can only read the project.
+    var readOnly = false
     let project: ProjectView
     let send: (ItemAction.Project) -> Void
     @Environment(\.macNavigator)
@@ -19,16 +23,22 @@ struct SubprojectsSection: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 ItemSectionTitle(title: Text("project.subprojects", bundle: .module))
-                Button { navigator.create(.project(parentId: projectId)) } label: { Image(systemName: "plus") }
+                if !readOnly {
+                    Button { navigator.create(.project(parentId: projectId, spaceId: spaceId)) } label: {
+                        Image(systemName: "plus")
+                    }
                     .macButton(.rowIcon)
                     .macHelp(Text("project.newSubproject", bundle: .module))
                     .accessibilityIdentifier(MacCollectionsIdentifiers.subprojectAdd)
+                }
                 if project.closing { ProgressView().controlSize(.mini) }
                 Spacer()
                 if !project.subprojects.isEmpty { ownItemsSwitch }
             }
             if !project.subprojects.isEmpty {
-                VStack(spacing: 0) { ForEach(project.subprojects) { SubprojectRow(line: $0) } }
+                VStack(spacing: 0) {
+                    ForEach(project.subprojects) { SubprojectRow(line: $0, readOnly: readOnly) }
+                }
                     .padding(.leading, -8)
             }
         }
@@ -53,12 +63,13 @@ private struct SubprojectRow: View {
 
     // MARK: - Dependencies
     let line: SubprojectLine
+    let readOnly: Bool
     @Environment(\.macNavigator)
     private var navigator
 
     // MARK: - Body
     var body: some View {
-        Button { navigator.follow(.project(id: line.id)) } label: {
+        Button { navigator.follow(destination) } label: {
             HStack(spacing: 8) {
                 Image(systemName: line.project.closed ? "checkmark.circle" : "folder")
                     .font(.system(size: 12, weight: .medium))
@@ -69,6 +80,7 @@ private struct SubprojectRow: View {
                     .foregroundStyle(line.project.closed ? .secondary : .primary)
                     .strikethrough(line.project.closed, color: .secondary)
                     .lineLimit(1)
+                if line.project.isShared { SharedProjectMark().fixedSize() }
                 Spacer(minLength: 0)
             }
             .padding(.leading, 8 + CGFloat(line.depth - 1) * 20)
@@ -81,25 +93,31 @@ private struct SubprojectRow: View {
         .accessibilityLabel(Text(verbatim: label))
         .accessibilityIdentifier(MacCollectionsIdentifiers.subprojectPrefix + line.id)
         .contextMenu {
-            Button { navigator.open(.project(id: line.id), .newTab) } label: {
+            Button { navigator.open(destination, .newTab) } label: {
                 Text("collection.openInTab", bundle: .module)
             }
-            Button { navigator.open(.project(id: line.id), .peek) } label: {
+            Button { navigator.open(destination, .peek) } label: {
                 Text("table.openAside", bundle: .module)
             }
-            Divider()
-            Button { navigator.create(.project(parentId: line.id)) } label: {
-                Text("project.newSubproject", bundle: .module)
+            if !readOnly {
+                Divider()
+                Button { navigator.create(.project(parentId: line.id, spaceId: line.project.spaceId)) } label: {
+                    Text("project.newSubproject", bundle: .module)
+                }
             }
         }
     }
 
+    private var destination: MacDestination { .project(id: line.id, spaceId: line.project.spaceId) }
+
     private var label: String {
-        guard line.project.closed else { return line.project.title }
-        return String(
-            format: String(localized: "project.subproject.closed", bundle: .module),
-            locale: .current,
-            line.project.title
-        )
+        var label = line.project.title
+        if line.project.closed {
+            label = String(
+                format: String(localized: "project.subproject.closed", bundle: .module), locale: .current, label
+            )
+        }
+        guard line.project.isShared else { return label }
+        return label + ", " + String(localized: "project.shared", bundle: .module)
     }
 }

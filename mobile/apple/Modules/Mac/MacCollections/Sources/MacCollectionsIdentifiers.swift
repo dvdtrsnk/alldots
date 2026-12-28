@@ -22,6 +22,10 @@ enum MacCollectionsIdentifiers {
     static let selectionDelete = "collections.selection.delete"
     static let topLevelZone = "collections.topLevel"
     static let deleteConfirm = "collections.delete.confirm"
+    static let unavailable = "collections.unavailable"
+    static let personal = "collections.personal"
+    /// Followed by the database key, or the database id of one without a key.
+    static let personalPrefix = "collections.personal."
     static let closeOfferConfirm = "collections.closeOffer.confirm"
     static let areaPanel = "collections.area"
     static let areaName = "collections.area.name"

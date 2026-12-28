@@ -5,6 +5,9 @@ import MacKit
 @MainActor
 struct CollectionPageActions {
 
+    /// The tenant of the page.
+    var spaceId: String? = nil
+
     let send: (CollectionAction) -> Void
     /// Opens an item where the modifier keys say, or in the given place.
     let open: (CollectionRow, MacDisposition?) -> Void

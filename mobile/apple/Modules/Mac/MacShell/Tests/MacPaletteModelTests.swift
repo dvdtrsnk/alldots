@@ -2,6 +2,7 @@ import AppKit
 import CoreKit
 import MacKit
 @testable import MacShell
+import SwiftUI
 import XCTest
 
 /// What the search panel lists and where what is chosen in it opens.
@@ -99,7 +100,77 @@ final class MacPaletteModelTests: XCTestCase {
         XCTAssertNotNil(window.creating)
     }
 
+    // MARK: - Shared projects
+    func testAResultOfASharedProjectIsMarkedOrNamesItsProject() throws {
+        let (palette, _) = palette()
+        palette.query = "co"
+        search.publish(SearchState(phase: .results, groups: [
+            SearchGroup(type: .project, total: 2, results: [
+                shared("c", "Cottage", isShared: true), shared("r", "Roof", isShared: false)
+            ])
+        ]))
+        palette.store.sendNow(.retry)
+        let root = try row("result.project.c", in: palette)
+        XCTAssertTrue(root.isShared)
+        XCTAssertNil(root.subtitle)
+        let below = try row("result.project.r", in: palette)
+        XCTAssertFalse(below.isShared)
+        XCTAssertEqual(below.subtitle, "Cottage")
+    }
+
+    func testANewTabOfAResultIsInItsTenant() {
+        let (palette, window) = palette()
+        window.showSearch()
+        palette.query = "co"
+        search.publish(SearchState(phase: .results, groups: [
+            SearchGroup(type: .project, total: 1, results: [shared("c", "Cottage", isShared: true)])
+        ]))
+        palette.store.sendNow(.retry)
+        palette.press(.submit, .command)
+        palette.open(.project(id: "c", spaceId: "s"))
+        XCTAssertEqual(window.tabs.count, 2)
+    }
+
+    func testTheProjectsThatCouldNotBeSearchedAreNamedInALastLine() async throws {
+        for unavailable in [["Garden"], []] {
+            let models = ScriptedScreenModelFactory()
+            models.search = {
+                ScriptedSearchScreenModel(state: SearchState(phase: .results, unavailableSpaces: unavailable))
+            }
+            let shell = MacShellModel(
+                pages: MacPageFactory(models: models, areas: []),
+                preferences: MacShellPreferences(defaults: defaults), defaults: defaults, signOut: {}
+            )
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 640, height: 500), styleMask: .titled, backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: MacPalette(
+                window: MacWindowModel(shell: shell, destination: .inbox), shell: shell, query: "co"
+            ))
+            window.orderFrontRegardless()
+            try await Task.sleep(for: .milliseconds(200))
+            func nodes(of element: AnyObject) -> [AnyObject] {
+                [element] + (element.accessibilityChildren?() ?? []).flatMap { nodes(of: $0 as AnyObject) }
+            }
+            let line = window.contentView.map { nodes(of: $0) }?.first {
+                $0.accessibilityIdentifier?() == MacShellIdentifiers.paletteUnavailable
+            }
+            XCTAssertEqual(line != nil, !unavailable.isEmpty)
+            window.contentView = nil
+            window.close()
+        }
+    }
+
     // MARK: - Helpers
+    private func shared(_ id: String, _ title: String, isShared: Bool) -> SearchResult {
+        SearchResult(
+            key: id, itemId: id, threadId: nil, databaseKey: "projects", title: title, subtitle: [], snippet: nil,
+            journalType: nil, journalPeriod: nil, spaceId: "s", spaceName: "Cottage", isShared: isShared
+        )
+    }
+
     private func palette() -> (MacPaletteModel, MacWindowModel) {
         let models = ScriptedScreenModelFactory()
         models.search = { [search] in search }

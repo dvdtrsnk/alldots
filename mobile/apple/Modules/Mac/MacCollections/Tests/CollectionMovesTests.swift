@@ -73,6 +73,40 @@ final class CollectionMovesTests: XCTestCase {
         XCTAssertEqual(CollectionDragState.subtree(of: "elsewhere", in: rows), ["elsewhere"])
     }
 
+    func testADragMovesOnlyWhatEachRowMayDo() {
+        let target = SempTarget.item(id: "root", title: "Cottage", databaseKey: "projects")
+        let drag = CollectionItemDrag(
+            items: [
+                // The root of a shared project the person can only read, and a subproject of it.
+                .init(id: "root", section: "home", hasParent: false, takesNewSection: true, takesNewParent: true),
+                .init(id: "sub", section: "home", hasParent: true, takesNewSection: false, takesNewParent: false)
+            ],
+            target: target
+        )
+        XCTAssertEqual(drag.moves(toSection: "work"), [
+            .moveToSection(itemId: "root", fromSection: "home", toSection: "work")
+        ])
+        XCTAssertEqual(drag.moves(under: "p"), [.tree(.move(projectId: "root", parentId: "p"))])
+        XCTAssertEqual(drag.movesToTopLevel, [])
+        XCTAssertEqual(drag.target, target)
+        // Without the tree a subproject keeps its areas though it cannot be nested.
+        let flat = CollectionItemDrag(
+            items: [.init(id: "sub", section: "home", hasParent: false, takesNewSection: true, takesNewParent: false)],
+            target: target
+        )
+        XCTAssertEqual(flat.moves(toSection: "work"), [
+            .moveToSection(itemId: "sub", fromSection: "home", toSection: "work")
+        ])
+        XCTAssertEqual(flat.moves(under: "p"), [])
+        // Under another project, but its section is not the person's to write: its own section takes nothing.
+        let nested = CollectionItemDrag(
+            items: [.init(id: "root", section: "home", hasParent: true, takesNewSection: false, takesNewParent: true)],
+            target: target
+        )
+        XCTAssertEqual(nested.moves(toSection: "home"), [])
+        XCTAssertEqual(nested.movesToTopLevel, [.tree(.clearParent(projectId: "root"))])
+    }
+
     // MARK: - Areas
     func testAnAreaSavesOnlyWhatChanged() {
         let area = CollectionSection(kind: .option, key: "home", label: "Home", color: "#EB4D3D", rows: [])

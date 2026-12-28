@@ -10,19 +10,22 @@ struct MediaHead: View {
     // MARK: - Dependencies
     let state: ItemState
     let header: ItemHeader
+    var spaceId: String? = nil
     let isNarrow: Bool
     let commit: (ItemAction.Edit) -> Void
 
     // MARK: - Body
     var body: some View {
         HStack(alignment: .top, spacing: isNarrow ? 16 : 24) {
-            ItemPictureView(picture: HeldPicture(itemId: header.itemId, picture: state.picture)) {
+            ItemPictureView(
+                picture: HeldPicture(itemId: header.itemId, spaceId: spaceId, picture: state.picture)
+            ) {
                 MediaCover(title: header.title, subtitle: meta.first, width: isNarrow ? 104 : 148)
             }
             .clipShape(.rect(cornerRadius: MacMetrics.Radius.row))
             .macCard(radius: MacMetrics.Radius.row)
             VStack(alignment: .leading, spacing: 10) {
-                ItemTitleField(title: header.title, isNarrow: isNarrow, commit: commit)
+                ItemTitle(header: header, isNarrow: isNarrow, commit: commit)
                 if !meta.isEmpty {
                     Text(verbatim: meta.joined(separator: " · ")).font(MacTypography.body).foregroundStyle(.secondary)
                 }

@@ -22,6 +22,7 @@ import {
   listStoredResponses,
   locateMovedItems,
   MovedCreateError,
+  NotFoundError,
   personalPlace,
   projectPersonalValues,
   completeTaskInMovedEvent,
@@ -31,6 +32,7 @@ import {
   removePointerEdge,
   resolveSpaceIdentity,
   runWithAdoptedResponses,
+  saveFollowedAreas,
   translateText,
   translateValue,
   withTransaction,
@@ -43,7 +45,7 @@ import {
   type TenantPlace,
   type TranslationSource,
 } from "@alldots/data";
-import { toShownItemEnvelope } from "./shownItems.js";
+import { conflictAsShown, toShownItemEnvelope } from "./shownItems.js";
 import { toRelationEnvelope } from "./relationEnvelope.js";
 import { logger } from "../logger.js";
 import { isThread, setPointer, spaceAccessOf, settlingPointers } from "./movedPointers.js";
@@ -563,10 +565,13 @@ async function follow(
   const user = userOf(request.session);
   let space: SpaceAccess | undefined;
   request.res.setHeader(SPACE_HEADER, target.member ? target.tenantId : "personal");
+  // A write of nothing but a project's areas is the member's own, as a place is, and needs no role that may write.
+  const mayBeAreasOnly = isAreasShaped(request);
   if (target.member) {
     if (request.access === undefined) throw new ChokePointError(404, "not_found", "Not found");
     // A role that may not write is refused as for any request in the space.
-    space = await resolveSpaceIdentity(pool, request.session, target.tenantId, request.access);
+    const access = mayBeAreasOnly ? "read" : request.access;
+    space = await resolveSpaceIdentity(pool, request.session, target.tenantId, access);
   }
   const translation = await readRequestTranslation(pool, user, source, target);
   const { params, body: translated } = await renameColumns(pool, user, target, translation, {
@@ -581,6 +586,11 @@ async function follow(
   let body = translated;
   const adapted = await adaptBody(pool, request, source, target, translation, params, body);
   body = adapted.body;
+  const areasOnly = mayBeAreasOnly && adapted.areas !== undefined;
+  // The item was no project of a space after all: its write needs the route's role.
+  if (mayBeAreasOnly && !areasOnly && target.member && request.access !== undefined) {
+    await resolveSpaceIdentity(pool, request.session, target.tenantId, request.access);
+  }
 
   // The shared half of a write is committed before the personal one: a refused personal value leaves it done, and the
   // answer is the item as it was stored.
@@ -601,18 +611,22 @@ async function follow(
     }
   };
   const run = async (): Promise<RouteAnswer> => {
+    if (areasOnly) return answerUnchanged(pool, user, target, params.id!, body);
     const settled = settlingPointers(pool, request, execute);
     if (adapted.personalOnly === undefined) return withPersonal(await settled(space, params, body));
     // No shared write checks the precondition, so the personal one does.
-    const version = z
-      .string()
-      .optional()
-      .safeParse(isRecord(body) ? body.ifVersion : undefined);
-    if (!version.success) throw new ValidationError("'ifVersion' must be a string", { field: "ifVersion" });
     return {
       status: 200,
-      body: await writePersonal(pool, user, target, adapted.personalOnly, adapted.personal, version.data),
+      body: await writePersonal(pool, user, target, adapted.personalOnly, adapted.personal, ifVersionOf(body)),
     };
+  };
+  // The areas are written after the write in the space has succeeded.
+  const withAreas = async (answer: RouteAnswer): Promise<RouteAnswer> => {
+    if (adapted.areas === undefined || answer.status >= 300) return answer;
+    const project = z.object({ id: z.uuid() }).parse(answer.body);
+    const created = request.route === CREATE_ROUTE;
+    await saveFollowedAreas(pool, user, target.tenantId, project.id, adapted.areas, { created });
+    return answer;
   };
   const made = await actionItemTaskMadeThere(pool, request, user, source);
   if (made !== null) {
@@ -621,20 +635,63 @@ async function follow(
     else request.res.setHeader(SPACE_HEADER, "personal");
     return { status: 200, body: { taskId: made } };
   }
-  if (isKeyedCreate(request)) {
-    const finished = await createWithPointers(pool, { ...request, params, body }, target, execute);
-    if (finished) return withPersonal(finished);
-  }
-  try {
-    return await withStoredResponses(pool, request, user, source, run);
-  } catch (error) {
-    if (!isRefusal(error)) throw error;
-    // The subject is here now; what it names may still be in the tenant the request knows.
-    const rewritten = { ...request, params, body };
-    const linked = await linkElsewhere(pool, rewritten, target, execute);
-    if (!linked) throw error;
-    return withPersonal(linked);
-  }
+  const write = async (): Promise<RouteAnswer> => {
+    if (isKeyedCreate(request)) {
+      const finished = await createWithPointers(pool, { ...request, params, body }, target, execute);
+      if (finished) return withPersonal(finished);
+    }
+    try {
+      return await withStoredResponses(pool, request, user, source, run);
+    } catch (error) {
+      if (!isRefusal(error)) throw error;
+      // The subject is here now; what it names may still be in the tenant the request knows.
+      const rewritten = { ...request, params, body };
+      const linked = await linkElsewhere(pool, rewritten, target, execute);
+      if (!linked) throw error;
+      return withPersonal(linked);
+    }
+  };
+  return withAreas(await write());
+}
+
+/** Whether the request writes the values of one item and names no value but a project's areas. */
+function isAreasShaped({ route, body }: FollowedRequest): boolean {
+  if (route !== PATCH_ROUTE || !isRecord(body) || !isRecord(body.properties)) return false;
+  return Object.keys(body.properties).join() === "tags";
+}
+
+function ifVersionOf(body: unknown): string | undefined {
+  const version = z
+    .string()
+    .optional()
+    .safeParse(isRecord(body) ? body.ifVersion : undefined);
+  if (!version.success) throw new ValidationError("'ifVersion' must be a string", { field: "ifVersion" });
+  return version.data;
+}
+
+/** A write that leaves the item as it is, answered with the item; refused when it names another version of it. */
+async function answerUnchanged(
+  pool: Pool,
+  user: MovedItemUser,
+  place: TenantPlace,
+  itemId: string,
+  body: unknown,
+): Promise<RouteAnswer> {
+  const ifVersion = ifVersionOf(body);
+  return inPlace(user, place, async () => {
+    const item = await withTransaction(pool, async (client) => {
+      const items = await getItemsByIdsIncludingDeleted(client, [itemId]);
+      return (await projectPersonalValues(client, items))[0];
+    });
+    if (!item || item.deletedAt !== null) throw new NotFoundError(`Item ${itemId} not found`);
+    if (ifVersion !== undefined && ifVersion !== item.version) {
+      throw await conflictAsShown(
+        pool,
+        new ConflictError("Item was modified since ifVersion was read", { current: item }),
+      );
+    }
+    return { status: 200, body: await toShownItemEnvelope(pool, item) };
+  });
 }
 
 /**
@@ -680,7 +737,7 @@ async function adaptBody(
   translation: RequestTranslation,
   params: Record<string, string>,
   body: unknown,
-): Promise<{ body: unknown; personal: Record<string, unknown>; personalOnly?: string }> {
+): Promise<{ body: unknown; personal: Record<string, unknown>; personalOnly?: string; areas?: readonly string[] }> {
   const unchanged = { body, personal: {} };
   const user = userOf(request.session);
   if (!isRecord(body)) return unchanged;
@@ -697,9 +754,13 @@ async function adaptBody(
   if (!writesValues || !isRecord(values)) return unchanged;
   // A path id that is none is left to the route to refuse.
   if (!uuid.safeParse(params.id).success) return unchanged;
-  const databaseId = request.route === CREATE_ROUTE ? params.id! : await databaseOfItem(pool, user, target, params.id!);
+  const item = request.route === CREATE_ROUTE ? undefined : await itemOf(pool, user, target, params.id!);
+  const databaseId = request.route === CREATE_ROUTE ? params.id! : item?.databaseId;
   if (databaseId === undefined) return unchanged;
-  const { properties, personal } = await adaptItemValues(
+  // A write that names an outdated version is refused by the write, so it brings no option before.
+  const outdated =
+    request.route === PATCH_ROUTE && typeof body.ifVersion === "string" && body.ifVersion !== item?.version;
+  const { properties, personal, areas } = await adaptItemValues(
     pool,
     user,
     source,
@@ -708,28 +769,23 @@ async function adaptBody(
     databaseId,
     // The keys and option keys are the request's; only the ids inside them are translated already.
     values,
+    { bringsOptions: !outdated },
   );
-  if (request.route === PERSONAL_ROUTE)
-    return { body: { ...body, values: { ...properties, ...personal } }, personal: {} };
+  if (request.route === PERSONAL_ROUTE) {
+    // Areas are no personal values of the space: the route refuses them as it does any shared value.
+    const kept = areas === undefined ? {} : { tags: areas };
+    return { body: { ...body, values: { ...properties, ...personal, ...kept } }, personal: {} };
+  }
   const adapted = { ...body, properties };
   if (request.route === PATCH_ROUTE && Object.keys(properties).length === 0 && Object.keys(personal).length > 0) {
-    return { body: adapted, personal, personalOnly: params.id! };
+    return { body: adapted, personal, personalOnly: params.id!, areas };
   }
-  return { body: adapted, personal };
+  return { body: adapted, personal, areas };
 }
 
-function databaseOfItem(
-  pool: Pool,
-  user: MovedItemUser,
-  place: TenantPlace,
-  itemId: string,
-  which: "live" | "any" = "any",
-) {
+function itemOf(pool: Pool, user: MovedItemUser, place: TenantPlace, itemId: string) {
   return inPlace(user, place, () =>
-    withTransaction(pool, async (client) => {
-      const item = (await getItemsByIdsIncludingDeleted(client, [itemId]))[0];
-      return which === "live" && item?.deletedAt !== null ? undefined : item?.databaseId;
-    }),
+    withTransaction(pool, async (client) => (await getItemsByIdsIncludingDeleted(client, [itemId]))[0]),
   );
 }
 
@@ -853,8 +909,9 @@ async function linkElsewhere(
     return tasks === null ? null : { status: 200, body: tasks };
   }
   // A trashed subject takes no link, as its route refuses it.
-  const databaseId = await databaseOfItem(pool, user, subjectPlace, subjectId, "live");
-  if (databaseId === undefined) return null;
+  const subject = await itemOf(pool, user, subjectPlace, subjectId);
+  if (subject?.deletedAt !== null) return null;
+  const { databaseId } = subject;
   const pointable = await canPoint(pool, user, subjectPlace, databaseId, propertyKey, targetPlace, targetId);
   // A property of a system process is written by its own routes alone.
   if (!pointable || (pointable.system && request.route !== HOST_PUT_ROUTE)) return null;

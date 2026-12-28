@@ -65,6 +65,12 @@ extension NoteEditor {
             return true
         }
         switch target {
+        case .box, .hint, .below:
+            // Each of these changes the note.
+            if state.readOnly { return true }
+        case .text, .arrow, .page, .margin: break
+        }
+        switch target {
         case .text:
             blockSelection = nil
             return false
@@ -169,6 +175,7 @@ extension NoteEditor {
         guard let index = textView.rowIndex(atY: point.y) else { return system }
         let block = rows.rows[index].block
         let menu = NSMenu()
+        if state.readOnly { return readingMenu(system, at: textView.selectedRange().location) }
         if blockSelection != nil || block.type == .page {
             let isChosen = blockSelection.flatMap { $0.indices(in: rows) }?.contains(index) == true
             if !isChosen { blockSelection = NoteBlockSelection(block.id) }
@@ -205,6 +212,26 @@ extension NoteEditor {
             menu.addItem(NoteMenuItem("notes.format.clear", symbol: "eraser") { [weak self] in self?.clearFormat() })
         }
         menu.addItem(submenu("notes.menu.block", symbol: "paragraphsign", blockMenu(touchedBlockIds)))
+        return menu
+    }
+
+    /// The menu of a note that is only read: opening and copying a link, and the system's copy and look up.
+    private func readingMenu(_ system: NSMenu?, at location: Int) -> NSMenu? {
+        let menu = NSMenu()
+        if let link = textView.selectedRange().length > 0 ? selectedFormat.link : format(at: location).run.link {
+            menu.addItem(NoteMenuItem("notes.link.open", symbol: "arrow.up.right") { [weak self] in
+                self?.openLink(link)
+            })
+            menu.addItem(NoteMenuItem("notes.link.copy", symbol: "link") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(link, forType: .string)
+            })
+            menu.addItem(.separator())
+        }
+        for item in (system?.items ?? []) where Self.isUseful(item) {
+            system?.removeItem(item)
+            menu.addItem(item)
+        }
         return menu
     }
 

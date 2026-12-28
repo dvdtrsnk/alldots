@@ -1,4 +1,6 @@
 import AppKit
+import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -18,8 +20,13 @@ struct MacPalette: View {
     private var contrast
 
     // MARK: - Init
-    init(window: MacWindowModel, shell: MacShellModel) {
-        _model = StateObject(wrappedValue: MacPaletteModel(window: window, shell: shell))
+    /// - Parameter query: The text the field starts with.
+    init(window: MacWindowModel, shell: MacShellModel, query: String = "") {
+        _model = StateObject(wrappedValue: {
+            let model = MacPaletteModel(window: window, shell: shell)
+            model.query = query
+            return model
+        }())
     }
 
     // MARK: - Body
@@ -151,6 +158,7 @@ private extension MacPalette {
                     HStack(alignment: .firstTextBaseline, spacing: MacMetrics.Spacing.small) {
                         Text(typed.emphasised(row.title))
                             .font(MacTypography.paletteRow).lineLimit(1).layoutPriority(1)
+                        if row.isShared { SharedProjectMark().fixedSize().layoutPriority(1) }
                         if let subtitle = row.subtitle {
                             Text(verbatim: subtitle)
                                 .font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -190,6 +198,15 @@ private extension MacPalette {
             case .failure(let failure):
                 MacStatusView(.failure(failure) { model.store.send(.retry) }).frame(height: 220)
             case .recents, .searching, .results: EmptyView()
+            }
+            let unavailable = model.store.state.unavailableSpaces
+            if !unavailable.isEmpty {
+                Text("search.unavailable \(unavailable.formatted(.list(type: .and)))", bundle: .module)
+                    .font(MacTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, MacPanelMetrics.rowPadding)
+                    .padding(.vertical, 6)
+                    .accessibilityIdentifier(MacShellIdentifiers.paletteUnavailable)
             }
         }
     }
@@ -272,4 +289,33 @@ private extension MacPalette {
         pointer = point
         if !isFirst, let index = rows.firstIndex(where: { $0.id == row.id }) { model.cursor = index }
     }
+}
+
+// MARK: - Preview
+#Preview("Search with a shared project and one that could not be searched") {
+    let models = ScriptedScreenModelFactory()
+    models.search = {
+        ScriptedSearchScreenModel(state: SearchState(
+            phase: .results,
+            groups: [SearchGroup(type: .project, total: 2, results: [
+                SearchResult(
+                    key: "c", itemId: "c", threadId: nil, databaseKey: "projects", title: "Cottage", subtitle: [],
+                    snippet: nil, journalType: nil, journalPeriod: nil, spaceId: "s", spaceName: "Cottage",
+                    isShared: true
+                ),
+                SearchResult(
+                    key: "r", itemId: "r", threadId: nil, databaseKey: "projects", title: "Roof", subtitle: [],
+                    snippet: nil, journalType: nil, journalPeriod: nil, spaceId: "s", spaceName: "Cottage"
+                )
+            ])],
+            unavailableSpaces: ["Garden"]
+        ))
+    }
+    let defaults = UserDefaults(suiteName: "MacPalettePreview") ?? .standard
+    let shell = MacShellModel(
+        pages: MacPageFactory(models: models, areas: []),
+        preferences: MacShellPreferences(defaults: defaults), defaults: defaults, signOut: {}
+    )
+    return MacPalette(window: MacWindowModel(shell: shell, destination: .inbox), shell: shell, query: "co")
+        .frame(width: 640, height: 420)
 }

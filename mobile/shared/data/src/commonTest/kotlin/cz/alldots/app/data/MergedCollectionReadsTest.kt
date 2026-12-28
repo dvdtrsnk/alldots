@@ -11,6 +11,7 @@ import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.QueryAllItems
 import cz.alldots.app.domain.RelatedCollection
+import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SortSpec
 import cz.alldots.app.domain.Tenant
@@ -32,6 +33,41 @@ private fun CollectionItem.choices(key: String): List<String> = (values[key] as?
 private fun CollectionItem.targetIds(key: String): List<String> =
     (values[key] as? FieldValue.Targets)?.targets?.map { it.id }.orEmpty()
 
+private suspend fun MergedCollectionReads.page(
+    server: ScriptedTenants,
+    key: String,
+    query: CollectionQuery = CollectionQuery(sort = BY_NAME),
+): CollectionPage = query(server.database(this, key), query).value()
+
+private fun related(id: String, database: String, vararg targets: Ref) = Scripted(
+    id,
+    database,
+    mapOf("name" to id),
+    mapOf((if (database == "files") "projects" else "project") to targets.toList()),
+)
+
+private fun CollectionItem.targets(): List<RelationTarget> =
+    values.values.filterIsInstance<FieldValue.Targets>().flatMap { it.targets }
+
+private fun CollectionItem.marks(): List<Triple<String, Tenant, Boolean>> =
+    targets().map { Triple(it.id, it.tenant, it.shared) }
+
+/** Every page of one item, the second and the later ones included. */
+private suspend fun MergedCollectionReads.paged(
+    server: ScriptedTenants,
+    key: String,
+    scope: CollectionScope,
+): List<CollectionItem> {
+    val items = mutableListOf<CollectionItem>()
+    var cursor: String? = null
+    do {
+        val page = page(server, key, CollectionQuery(scope, sort = BY_NAME, limit = 1, cursor = cursor))
+        items += page.items
+        cursor = page.nextCursor
+    } while (cursor != null)
+    return items
+}
+
 class MergedCollectionReadsTest {
     private fun project(id: String, parent: String? = null, vararg values: Pair<String, Any?>) = Scripted(
         id,
@@ -42,12 +78,6 @@ class MergedCollectionReadsTest {
 
     private fun item(id: String, database: String, vararg values: Pair<String, Any?>) =
         Scripted(id, database, mapOf("name" to id) + values)
-
-    private suspend fun MergedCollectionReads.page(
-        server: ScriptedTenants,
-        key: String,
-        query: CollectionQuery = CollectionQuery(sort = BY_NAME),
-    ): CollectionPage = query(server.database(this, key), query).value()
 
     private suspend fun MergedCollectionReads.all(
         server: ScriptedTenants,
@@ -321,7 +351,8 @@ class MergedCollectionReadsTest {
     @Test fun `fifty shared projects take at most two batches for projects and one for a page of events`() = runTest {
         val server = ScriptedTenants().apply {
             projects = List(50) { Shared("s$it", "p$it") }
-            projects.forEach { add(it.space, project(it.id), item("e${it.id}", "events")) }
+            projects.forEach { add(it.space, project(it.id), related("e${it.id}", "events", Ref(it.id, "projects"))) }
+            add(MINE, related("mine", "events", Ref("p1", "projects", title = "", space = "s1")))
         }
         val reads = server.reads()
         val projects = server.database(reads, "projects")
@@ -334,8 +365,104 @@ class MergedCollectionReadsTest {
         assertEquals(1, server.batches.size)
         server.batches.clear()
 
-        reads.query(events, CollectionQuery(sort = BY_NAME, limit = 100)).value()
+        val page = reads.query(events, CollectionQuery(sort = BY_NAME, limit = 100)).value()
         assertEquals(1, server.batches.size)
+        assertEquals(emptyList(), server.requests.filter { "/api/items/" in it })
+        assertTrue(page.items.all { item -> item.targets().single().shared })
+    }
+
+    private fun markedWorld(key: String) = ScriptedTenants().apply {
+        projects = listOf(Shared("s1", "root", parent = "mine"))
+        add(MINE, project("mine"))
+        add("s1", project("root"), project("sub", "root"))
+        add(
+            "s1",
+            related("theirs", key, Ref("root", "projects")),
+            related("below", key, Ref("sub", "projects")),
+            related("both", key, Ref("root", "projects"), Ref("sub", "projects")),
+        )
+        add(
+            MINE,
+            related("own", key, Ref("mine", "projects")),
+            related("linked", key, Ref("root", "projects", title = "", space = "s1")),
+        )
+    }
+
+    @Test fun `the project a cell names has its mark and tenant in every list and page of it`() = runTest {
+        val space = Tenant.Space("s1")
+        val root = Triple("root", space as Tenant, true)
+        val sub = Triple("sub", space as Tenant, false)
+        val shared = mapOf("theirs" to listOf(root), "below" to listOf(sub), "both" to listOf(root, sub))
+        val all = shared + mapOf("own" to listOf(Triple("mine", Tenant.Personal, false)), "linked" to listOf(root))
+        listOf("events", "tasks", "files").forEach { key ->
+            listOf(Tenant.Personal to all, space to shared).forEach { (own, expected) ->
+                val server = markedWorld(key)
+                // The person's tasks are one list with a shared project's only where they are related to a project.
+                val scope = if (key == "tasks" && own == Tenant.Personal) {
+                    CollectionScope.Related("project", "mine", includeSubprojects = true)
+                } else {
+                    CollectionScope.Everything
+                }
+                val listed = server.reads(own).all(server, key, CollectionQuery(scope, sort = BY_NAME))
+                val paged = server.reads(own).paged(server, key, scope)
+
+                assertEquals(expected, listed.associate { it.id to it.marks() }, "$key of $own")
+                assertEquals(expected, paged.associate { it.id to it.marks() }, "$key of $own, paged")
+                val linked = listed.firstOrNull { it.id == "linked" }
+                if (linked != null) assertEquals("", linked.targets().single().title, key)
+                assertEquals(emptyList(), server.requests.filter { "/api/items/" in it }, "$key of $own")
+            }
+        }
+    }
+
+    @Test fun `the parent of a shared project is the person's and the parent of its subproject is shared`() = runTest {
+        val space = Tenant.Space("s1")
+        listOf(Tenant.Personal, space).forEach { own ->
+            val server = ScriptedTenants().apply {
+                projects = listOf(Shared("s1", "root", parent = "above"))
+                add(MINE, project("above"))
+                add("s1", project("root"), project("sub", "root"))
+            }
+
+            val listed = server.reads(own).all(server, "projects").associate { it.id to it.marks() }
+
+            assertEquals(listOf(Triple("above", Tenant.Personal as Tenant, false)), listed["root"], "$own")
+            assertEquals(listOf(Triple("root", space as Tenant, true)), listed["sub"], "$own")
+        }
+    }
+
+    @Test fun `a shared project that does not answer leaves the marks of the other rows`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "b", name = "Garden"), Shared("s2", "c", name = "Roof"))
+            add(MINE, related("mine", "events", Ref("b", "projects", space = "s1")))
+            add("s1", related("garden", "events", Ref("b", "projects")))
+            add("s2", related("roof", "events", Ref("c", "projects")))
+        }
+        val reads = server.reads()
+        reads.page(server, "events")
+        server.failing += "s2"
+
+        val page = reads.page(server, "events")
+
+        assertEquals(listOf("Roof"), page.unavailableProjects)
+        val marked = listOf(Triple("b", Tenant.Space("s1") as Tenant, true))
+        assertEquals(mapOf("garden" to marked, "mine" to marked), page.items.associate { it.id to it.marks() })
+    }
+
+    @Test fun `without a shared project and in a space made by hand the cells are what they were`() = runTest {
+        val hand = Tenant.Space("hand")
+        listOf(Tenant.Personal to MINE, hand to "hand").forEach { (own, tenant) ->
+            val server = ScriptedTenants().apply {
+                if (own == hand) projects = listOf(Shared("s1", "root"))
+                byHand = listOf("hand")
+                add(tenant, related("event", "events", Ref("project", "projects")))
+            }
+
+            val listed = server.reads(own).page(server, "events").items
+
+            val unmarked = listOf(listOf(Triple("project", Tenant.Personal as Tenant, false)))
+            assertEquals(unmarked, listed.map { it.marks() }, "$own")
+        }
     }
 
     @Test fun `the parents of fifty shared projects are read from the page or in one batch`() = runTest {
