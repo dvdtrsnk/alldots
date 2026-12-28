@@ -13,7 +13,18 @@ struct AboutPage: View {
     let profile: ProfileState
 
     // MARK: - State
-    @StateObject private var debugAccess = DebugMenuAccess()
+    @StateObject private var debugAccess: DebugMenuAccess
+
+    // MARK: - Init
+    init(
+        models: any ScreenModelFactory,
+        profile: ProfileState,
+        debugAccess: @autoclosure @escaping () -> DebugMenuAccess = DebugMenuAccess()
+    ) {
+        self.models = models
+        self.profile = profile
+        _debugAccess = StateObject(wrappedValue: debugAccess())
+    }
 
     // MARK: - Body
     var body: some View {

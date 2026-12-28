@@ -32,6 +32,9 @@ code (`0000` as the e-mail, then five sign-ins in a row; `DebugMenuGesture` coun
 
 ## Run it
 
+A request that names no platform means the iPhone app (`prod` or `dev`). Run `mac` or `mac-dev` only when the user names
+the Mac, so that no build is uploaded that nobody asked for.
+
 Commit first: the script builds `--ref` (default `HEAD`) in a temporary detached worktree, so uncommitted changes
 are not in the build and nothing in your worktree changes.
 
@@ -89,13 +92,13 @@ A mismatch stops the run. The iOS archive's `aps-environment` is development; th
 ## Known limits of the dev build
 
 - `mac-dev` is signed with the team's development certificate, without a provisioning profile and not notarized, so it
-  runs on any Mac but without Sign in with Apple and universal links, and a Mac that downloaded it asks for "Open Anyway"
-  in System Settings, Privacy & Security, the first time.
+  runs on any Apple silicon Mac with the app's minimum macOS, but without Sign in with Apple and universal links. A Mac
+  that downloaded it asks for "Open Anyway" in System Settings, Privacy & Security, the first time.
 
 - The bundled App blocking and sleep shortcuts name `app.alldots`, so in the dev build they act on the production app.
 
-- Universal links (`applinks:alldots.app`) and Sign in with Apple only fully work for `app.alldots`; the dev
-  bundle id has the entitlements, but alldots.app's association file names the production app.
+- On the iPhone, universal links (`applinks:alldots.app`) and Sign in with Apple only fully work for `app.alldots`; the
+  dev build has the entitlements, but alldots.app's association file names the production app.
 - Push notifications for the dev build need the dev backend to send to the topic `app.alldots.dev`.
 
 ## Afterwards

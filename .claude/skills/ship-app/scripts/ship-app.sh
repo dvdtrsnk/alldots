@@ -107,7 +107,7 @@ sub("apple/Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift",
     r'public static let versionCode = "\d+"', f'public static let versionCode = "{build}"')
 if target == "mac-dev":
     # Associated Domains and Sign in with Apple need a provisioning profile that names each Mac; without them the app
-    # starts on any Mac.
+    # starts on any Apple silicon Mac.
     entitlements = root / "apple/Projects/MacApp/Entitlements/AlldotsMac-Release.entitlements"
     claims = plistlib.loads(entitlements.read_bytes())
     for key in ("com.apple.developer.applesignin", "com.apple.developer.associated-domains"):

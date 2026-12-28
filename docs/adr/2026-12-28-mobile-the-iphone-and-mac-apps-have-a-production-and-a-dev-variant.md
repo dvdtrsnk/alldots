@@ -41,7 +41,8 @@ anything else makes production, which is the default.
 - The dev icon is one picture in two files: a set of the iPhone app's asset catalog, and an Icon Composer file for the
   Mac app, because macOS does not give a flat picture the shape of an app icon.
 - The production Mac app is shipped to TestFlight. The dev one is a zip signed for development without a provisioning
-  profile, so that it starts on any Mac; it therefore claims neither alldots.app nor Sign in with Apple.
+  profile, so that it starts on any Apple silicon Mac without being registered; it therefore claims neither
+  alldots.app nor Sign in with Apple.
 
 ## Consequences
 
