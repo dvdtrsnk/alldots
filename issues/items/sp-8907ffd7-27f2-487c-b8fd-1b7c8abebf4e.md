@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-8907ffd7-27f2-487c-b8fd-1b7c8abebf4e"
 title: "[shared-spaces-13 01/09] Keep the place of a shared project and a person's own links to it"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T09:07:21.653Z"
-updatedAt: "2026-12-26T03:08:56.299Z"
-closedAt: null
+updatedAt: "2026-12-28T01:29:24.168Z"
+closedAt: "2026-12-28T01:29:24.168Z"
 source: null
 approval: {"specSha256":"eca1a2b19fcbe7b1a9a57e4df23b0c683d36507a30b74762d2077727a0e2dd67","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T03:08:56.299Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"113a7cac67234fd7d74065a40261176cad52de03","at":"2026-12-28T01:29:24.168Z"}
 ---
 **Blocked by:** sp-5ba81059-535d-4c56-b30e-f5b11f5880d3, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200
 
