@@ -20,7 +20,7 @@ struct CollectionRowMenu: View {
         rating
         if ids.count == 1, state.tree != nil, state.layout == .list, row.row.takesNewParent { nesting }
         // One who can only read a shared project can still leave it.
-        if ids.count > 1 || !row.row.readOnly || row.row.isShared {
+        if !state.keptFromDeletion(ids), ids.count > 1 || !row.row.readOnly || row.row.isShared {
             Divider()
             Button(role: .destructive) { page.delete(ids, row.row.title) } label: {
                 Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }

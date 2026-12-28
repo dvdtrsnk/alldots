@@ -48,7 +48,8 @@ enum CalendarKotlin {
             timeTo: end.map { KotlinInt(int: $0) },
             repeating: repeating,
             spaceId: spaceId,
-            calendarLock: calendarLock
+            calendarLock: calendarLock,
+            copyable: false
         )
     }
 

@@ -78,6 +78,7 @@ enum MacTasksIdentifiers {
     static let detailsOwnTravel = "details.own.travel"
     static let detailsReadOnly = "details.readOnly"
     static let detailsCompany = "details.company"
+    static let detailsLock = "details.lock"
     static let detailsDate = "details.date"
     static let detailsDone = "details.done"
     static let detailsFlagButton = "details.flagButton"

@@ -168,6 +168,7 @@ extension CollectionTableView {
             cursor: cursor.cell?.row == row.ref ? cursor.cell?.column : nil,
             editing: editing.cell?.row == row.ref ? editing.cell?.column : nil,
             isTargeted: targeted == TableLine.row(row).id,
+            lock: table.locks[row.ref.id],
             actions: actions,
             editor: { column in editor(of: row, column) }
         )

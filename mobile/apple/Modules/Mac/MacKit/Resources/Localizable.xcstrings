@@ -1251,6 +1251,54 @@
           }
         }
       }
+    },
+    "details.lock.organizedByOthers" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somebody else organizes this event. Time and guests change only in their calendar."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost pořádá někdo jiný. Čas a hosty jde změnit jen v jeho kalendáři."
+          }
+        }
+      }
+    },
+    "details.lock.readOnlyCalendar" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This event comes from a calendar that can only be read."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost je z kalendáře, který jde jen číst."
+          }
+        }
+      }
+    },
+    "details.lock.guestsInvited" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This event has guests. Only the person who invited them can change it."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost má pozvané hosty. Změnit ji může jen ten, kdo je pozval."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

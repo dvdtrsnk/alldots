@@ -33,7 +33,8 @@ enum ItemBindingLine: Equatable {
             }
         }
         if state.bindingEnded { lines.append(.ended) }
-        if state.bindingReadOnly && !state.readOnly {
+        // An event whose calendar decides says why below its time.
+        if state.bindingReadOnly && !state.readOnly && state.calendarLock == nil {
             lines.append(.readOnly(name: state.bindings.first { $0.role == .sourceOfTruth }?.member?.name))
         }
         return lines

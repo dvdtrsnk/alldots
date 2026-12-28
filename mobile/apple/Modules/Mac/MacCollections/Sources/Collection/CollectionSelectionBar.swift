@@ -22,6 +22,7 @@ struct CollectionSelectionBar: View {
             Button { page.delete(ids, "") } label: {
                 Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }
             }
+            .disabled(state.keptFromDeletion(ids))
             .accessibilityIdentifier(MacCollectionsIdentifiers.selectionDelete)
             Button(action: clear) { Image(systemName: "xmark") }
                 .macButton(.rowIcon)

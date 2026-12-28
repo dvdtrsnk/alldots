@@ -121,6 +121,8 @@ data class CalendarItem(
     val spaceId: String? = null,
     /** Why the event's calendar keeps this person from moving or removing it, which its menu says. */
     val calendarLock: EventLock? = null,
+    /** The person can copy it: they can change it, or only its calendar keeps them from moving it. */
+    val copyable: Boolean = editable,
 )
 
 /** A day of the window: its items, and the sleep that ends on it (the morning band) and starts on it (evening). */

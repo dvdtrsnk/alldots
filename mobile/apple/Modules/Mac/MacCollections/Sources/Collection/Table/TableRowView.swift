@@ -39,6 +39,8 @@ struct TableRowView<Editor: View>: View, Equatable {
     /// The column being edited, when it is in this row.
     let editing: String?
     let isTargeted: Bool
+    /// Why the event's calendar keeps the cells it holds, which they then say.
+    var lock: EventLock?
     let actions: TableRowActions
     /// The popover that edits the cell of a column.
     let editor: (TableColumn) -> Editor
@@ -52,7 +54,7 @@ struct TableRowView<Editor: View>: View, Equatable {
             && lhs.titleWidth == rhs.titleWidth
             && lhs.appearance == rhs.appearance && lhs.isSelected == rhs.isSelected
             && lhs.isSelecting == rhs.isSelecting && lhs.cursor == rhs.cursor && lhs.editing == rhs.editing
-            && lhs.isTargeted == rhs.isTargeted
+            && lhs.isTargeted == rhs.isTargeted && lhs.lock == rhs.lock
     }
 
     // MARK: - Body
@@ -234,7 +236,7 @@ private extension TableRowView {
                 ) { editor(column) }
             }
         }
-        .help(tooltip(of: cell.content))
+        .help(lock.flatMap { column.column.isEditable && !cell.isEditable ? $0.macText : nil } ?? tooltip(of: cell.content))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: column.column.name))
         .accessibilityValue(Text(verbatim: FieldFormat().text(for: cell.content) ?? ""))
