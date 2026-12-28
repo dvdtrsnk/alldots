@@ -156,8 +156,8 @@ private extension MailThreadScreen {
     }
 
     @ViewBuilder var shareButtons: some View {
-        Button { viewModel.send(.space(.confirmLink)) } label: { Text("mail.space.confirm.add", bundle: .module) }
-        Button(role: .cancel) { viewModel.send(.space(.dismissLink)) } label: {
+        Button { viewModel.send(.space(MailShareChoice.add.action)) } label: { Text("mail.space.confirm.add", bundle: .module) }
+        Button(role: .cancel) { viewModel.send(.space(MailShareChoice.cancel.action)) } label: {
             Text("common.cancel", bundle: .module)
         }
     }

@@ -91,6 +91,8 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
 
     @MainActor
     func testTheProjectRowIsAButtonOnlyForAPersonWhoMayChangeTheProject() {
+        XCTAssertEqual(TranscriptState(canSetProject: true).projectRowAction, .project(.openPicker))
+        XCTAssertNil(TranscriptState(canSetProject: false).projectRowAction)
         XCTAssertNotEqual(renderingOfProjectRow(canSetProject: true), renderingOfProjectRow(canSetProject: false))
     }
 

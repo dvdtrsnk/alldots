@@ -64,6 +64,19 @@ extension MailSpaceProjectView {
 }
 
 // MARK: - Question
+/// The buttons of the question; `add` alone shares the conversation.
+enum MailShareChoice: CaseIterable {
+    case add
+    case cancel
+
+    var action: MailThreadSpaceAction {
+        switch self {
+        case .add: .confirmLink
+        case .cancel: .dismissLink
+        }
+    }
+}
+
 extension MailShareQuestion {
 
     var title: String {

@@ -117,6 +117,11 @@ final class MailViewModelTests: XCTestCase {
         XCTAssertEqual(router.calls, ["compose reply e1 m1", "task k1", "file f1", "space s1 project p1"])
     }
 
+    func testOfTheButtonsOfTheQuestionOnlyAddSharesTheConversation() {
+        XCTAssertEqual(MailShareChoice.allCases.filter { $0.action == .confirmLink }, [.add])
+        XCTAssertEqual(MailShareChoice.cancel.action, .dismissLink)
+    }
+
     @MainActor
     func testTheQuestionIsRepublishedAndTheLinkTheRetryAndARemovalAreForwardedAsTheyAre() async throws {
         let root = MailSpaceProjectView(project: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"))

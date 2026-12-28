@@ -36,8 +36,8 @@ extension TranscriptScreen {
 
     /// The project of the recording; it opens the choice of another one for a person who may change it.
     @ViewBuilder var projectRow: some View {
-        if state.canSetProject {
-            Button { viewModel.send(.project(.openPicker)) } label: {
+        if let action = state.projectRowAction {
+            Button { viewModel.send(action) } label: {
                 HStack(spacing: Theme.Spacing.small) {
                     projectLabel
                     Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(.tertiary)
