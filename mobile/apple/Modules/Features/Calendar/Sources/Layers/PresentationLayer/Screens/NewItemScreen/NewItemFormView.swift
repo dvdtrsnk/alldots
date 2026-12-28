@@ -59,7 +59,7 @@ struct NewItemFormView: View {
         .sheet(isPresented: $isChoosingProject) {
             NewItemProjectChooser(
                 projects: projects, chosenId: form.projectId,
-                onChoose: { form.setProject($0, in: projects, groups: groups) }
+                onChoose: { form.setProject($0, in: projects) }
             )
             .presentationDetents([.medium, .large])
         }
@@ -187,7 +187,8 @@ private extension NewItemFormView {
     var calendar: Binding<String> {
         Binding(
             get: {
-                guard form.calendarId.isEmpty else { return form.calendarId }
+                let shown = form.shownCalendarId(in: projects, groups: groups)
+                guard shown.isEmpty else { return shown }
                 return (calendars.first(where: \.isDefault) ?? calendars.first)?.id ?? ""
             },
             set: { form.setCalendar($0, in: projects, groups: groups) }
@@ -204,7 +205,7 @@ private extension NewItemFormView {
     }
 
     var space: Binding<String> {
-        Binding(get: { form.spaceId }, set: { form.setSpace($0, in: projects) })
+        Binding(get: { form.shownSpaceId(in: projects) }, set: { form.setSpace($0, in: projects) })
     }
 
     @ViewBuilder var taskFields: some View {

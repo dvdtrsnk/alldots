@@ -145,6 +145,22 @@ final class TasksViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testDetailsDoNotWaitBehindAnEarlierMoveThatIsStillOut() async throws {
+        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content, move: ItemMoveView(working: true)))
+        let viewModel = TasksViewModel(model: model, router: RouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        viewModel.openDetails(taskId: "t1", afterMove: true)
+
+        for move in [ItemMoveView(preparing: true), ItemMoveView()] {
+            model.publish(TasksState(phase: .content, move: move))
+            try await eventually { viewModel.state.move == move }
+        }
+
+        XCTAssertEqual(model.actions, [])
+    }
+
+    @MainActor
     func testDetailsThatWaitForAMoveAreDroppedByAnotherCardAndByOtherDetails() async throws {
         let cases: [(name: String, other: (TasksViewModel) -> Void, sent: [TasksAction])] = [
             ("another card", { $0.dropAwaitedDetails() }, []),

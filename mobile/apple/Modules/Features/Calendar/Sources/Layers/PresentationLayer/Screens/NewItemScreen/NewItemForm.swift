@@ -101,13 +101,21 @@ struct NewItemForm: Equatable {
     }
 
     /// Puts the item in another project. A project of another tenant, and none, forgets the people picked, who are
-    /// members of the tenant left. A project of the person's own takes the place of a chosen space or space calendar.
-    mutating func setProject(_ id: String, in projects: [ProjectRef], groups: [NewItemCalendarGroup]) {
+    /// members of the tenant left. The chosen space and calendar are kept for when the project is taken away again.
+    mutating func setProject(_ id: String, in projects: [ProjectRef]) {
         if Self.space(of: id, in: projects) != Self.space(of: projectId, in: projects) { assignees = nil }
         projectId = id
-        guard isOwn(id, in: projects) else { return }
-        spaceId = ""
-        if Self.isSpaceCalendar(calendarId, in: groups) { calendarId = "" }
+    }
+
+    /// The space the form shows as chosen: none under a project of the person's own, whose task is their own.
+    func shownSpaceId(in projects: [ProjectRef]) -> String {
+        isOwn(projectId, in: projects) ? "" : spaceId
+    }
+
+    /// The calendar the form shows as chosen, empty for the default one, which also stands in for a space's calendar
+    /// under a project of the person's own.
+    func shownCalendarId(in projects: [ProjectRef], groups: [NewItemCalendarGroup]) -> String {
+        isOwn(projectId, in: projects) && Self.isSpaceCalendar(calendarId, in: groups) ? "" : calendarId
     }
 
     /// Puts a task in a space, which takes the place of a project of the person's own.

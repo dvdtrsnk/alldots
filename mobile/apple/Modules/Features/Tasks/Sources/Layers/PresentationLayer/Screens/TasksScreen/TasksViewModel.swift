@@ -40,15 +40,21 @@ final class TasksViewModel: ObservableObject {
         // Other details, or a later change that can move a task, end the wait for the move asked about.
         switch action {
         case .openDetails, .moveToProject, .batch: dropAwaitedDetails()
-        default: break
+        case .selectTab, .toggleHideDone, .setProject, .setFlaggedOnly, .setHabitsOnly, .setIncludeSubprojects,
+            .setAssignedToMeOnly, .clearFilters, .search, .retry, .refresh, .toggleDone, .skip, .rename, .setNotes,
+            .flag, .delete, .deleteAll, .indent, .outdent, .reschedule, .moveTask, .moveTasks, .add, .setAssignees,
+            .confirmMove, .dismissMove, .dismissNotice:
+            break
         }
         model.send(action)
     }
 
     /// Opens the Podrobnosti of the task. With `afterMove` they wait until the move that was just sent is over,
-    /// confirmed, cancelled or refused: its question cannot be shown under them. A move that failed drops them.
+    /// confirmed, cancelled or refused: its question cannot be shown under them. A move that failed drops them, and
+    /// while an earlier move is still out none open, as its answer cannot be told from the answer to this one.
     func openDetails(taskId: String, afterMove: Bool) {
         if afterMove {
+            guard !state.move.working else { return dropAwaitedDetails() }
             awaitedDetails = (taskId, state.move, false)
         } else {
             send(.openDetails(taskId: taskId))
