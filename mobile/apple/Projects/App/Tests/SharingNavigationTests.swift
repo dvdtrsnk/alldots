@@ -1,4 +1,5 @@
 import CoreKit
+import SharingFeature
 import XCTest
 
 @testable import Alldots
@@ -110,6 +111,23 @@ final class SharingNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testATypedInvitationIsKeptForItsOwnProjectAndEndsWithTheSession() {
+        let context = NavigationContext()
+        let draft = SharingDraft(email: "petr@example.test", role: .editor)
+        let own = AppSharingRouter(context: context, projectId: "p1")
+
+        own.keepDraft(draft)
+
+        XCTAssertNil(AppSharingRouter(context: context, projectId: "p2").takeDraft())
+        XCTAssertEqual(AppSharingRouter(context: context, projectId: "p1").takeDraft(), draft)
+        XCTAssertNil(own.takeDraft())
+
+        own.keepDraft(draft)
+        context.reset()
+        XCTAssertNil(own.takeDraft())
+    }
+
+    @MainActor
     func testTheWaitForAnAbandonedDeletionEndsWithTheSessionAndWithTheWindow() async throws {
         for endsSession in [true, false] {
             var context: NavigationContext? = NavigationContext()
@@ -143,6 +161,62 @@ final class SharingNavigationTests: XCTestCase {
             XCTAssertNil(stacks[.calendar]?.presented, "\(target)")
             XCTAssertEqual(stacks[.overview]?.pushed, pushed, "\(target)")
             XCTAssertEqual(stacks[.overview]?.sheets, sheets, "\(target)")
+        }
+    }
+
+    @MainActor
+    func testTheItemOfAFailedMoveOpensWhereItStayedOverWhateverIsShownAlsoBeforeTheTabsAre() {
+        for space in [nil, "s1"] {
+            for databaseKey in ["tasks", "events", "files", "projects"] {
+                let context = NavigationContext()
+                let stacks = registerAll(context)
+                context.presentSheet(.profile(), from: .overview)
+
+                context.open(.item(id: "i1", databaseKey: databaseKey, spaceId: space), chat: SempChatPresenter())
+
+                let context2 = "\(databaseKey) \(space ?? "-")"
+                XCTAssertNil(stacks[.overview]?.presented, context2)
+                switch databaseKey {
+                case "tasks", "events":
+                    let kind: ItemKind = databaseKey == "tasks" ? .task : .event
+                    XCTAssertEqual(
+                        stacks[.calendar]?.sheets,
+                        [.details(ItemDetailsTarget(kind: kind, id: "i1", tab: .calendar, space: space))],
+                        context2
+                    )
+                default:
+                    XCTAssertEqual(
+                        stacks[.overview]?.pushed,
+                        [.collectionItem(itemId: "i1", databaseKey: databaseKey, tab: .overview, space: space)],
+                        context2
+                    )
+                }
+
+                // With the app closed before, the route waits for its tab.
+                let closed = NavigationContext()
+                closed.open(.item(id: "i1", databaseKey: databaseKey, spaceId: space), chat: SempChatPresenter())
+                let tab: AppTab = databaseKey == "tasks" || databaseKey == "events" ? .calendar : .overview
+                let later = SharingStackSpy()
+                closed.register(later, for: tab)
+                XCTAssertEqual(later.pushed.count + later.sheets.count, 1, context2)
+            }
+        }
+    }
+
+    @MainActor
+    func testATappedEventInTheWayClosesTheSheetAndOpensTheEventInItsTenant() {
+        for space in [nil, "s1"] {
+            let context = NavigationContext()
+            let stacks = registerAll(context)
+            context.presentSheet(.projectSharing(projectId: "p1", tab: .overview), from: .overview)
+
+            AppSharingRouter(context: context, tab: .overview, projectId: "p1").openEvent(itemId: "e1", spaceId: space)
+
+            XCTAssertEqual(
+                stacks[.overview]?.sheets.last,
+                .details(ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, opening: .details, space: space)),
+                space ?? "-"
+            )
         }
     }
 

@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The layout of a project over the generic item, as the diary lays out a day: sections straight on the page. Its
 /// title is in the navigation bar and everything else the project has is in its settings. The page holds the entry to
-/// its tasks, on a project of a space its owner's mail linked to it, the projects below it, the collections that can
+/// its tasks, on a project of a space the mail of the project, the projects below it, the collections that can
 /// point at it, and its notes edited in place. The tasks, the mail and the agent are screens of other features, reached
 /// through the router.
 struct ProjectContent: View {
@@ -53,7 +53,7 @@ struct ProjectContent: View {
                     identifier: CollectionsIdentifiers.projectTasks,
                     open: { show(.tasks) }
                 )
-                if state.ownsSpace {
+                if state.inSpace {
                     ProjectLinkHeading(
                         title: "project.linkedMail",
                         identifier: CollectionsIdentifiers.projectLinkedMail,
@@ -97,13 +97,22 @@ struct ProjectContent: View {
     }
 }
 
+// MARK: - Names
+extension ProjectContent {
+
+    /// The mail of a shared project below a personal one is named after that project, beside the person's own.
+    static func title(of collection: RelatedView) -> String {
+        collection.projectMail.map { "\(collection.name) \u{00B7} \($0.projectName)" } ?? collection.name
+    }
+}
+
 // MARK: - Sections
 private extension ProjectContent {
 
     /// The collections that can point at the project, each with the number of its items there; the tasks and the
-    /// subprojects are in a group of their own. A space has no mail threads among them.
+    /// subprojects are in a group of their own.
     var collections: [RelatedView] {
-        controls.related(state.related).filter {
+        state.related.filter {
             $0.databaseKey != DatabaseKey.tasks && $0.databaseKey != DatabaseKey.projects
         }
     }
@@ -140,7 +149,7 @@ private extension ProjectContent {
     func relatedRow(_ collection: RelatedView) -> some View {
         ProjectLinkHeading(
             heading: ProjectHeading(
-                verbatim: collection.name,
+                verbatim: Self.title(of: collection),
                 count: Self.badge(of: collection.count),
                 level: .two
             ),

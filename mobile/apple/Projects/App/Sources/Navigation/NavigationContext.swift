@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import SharingFeature
 
 /// The navigation of one scene: the stack of each tab, registered when the tab's stack appears. There is no
 /// process-wide navigator, so scenes never navigate each other.
@@ -32,6 +33,8 @@ final class NavigationContext {
     /// The shared spaces the person lost while a stack still holds a screen or a sheet of them, with the name of the
     /// project of each.
     private var lostSpaces: [String: String?] = [:]
+    /// What was typed in the sharing sheet of a project that closed over an event, per project.
+    var sharingDrafts: [String: SharingDraft] = [:]
     /// The deleted project each tab is still to leave.
     var abandonedProjects: [AppTab: Set<String>] = [:]
     /// The waits for deletions whose sheets were closed, which end with the session and with the window.
@@ -60,6 +63,7 @@ extension NavigationContext {
         waitingRoutes = [:]
         lostSpaces = [:]
         abandonedProjects = [:]
+        sharingDrafts = [:]
         endAbandonedDeletions()
         moved.reset()
     }

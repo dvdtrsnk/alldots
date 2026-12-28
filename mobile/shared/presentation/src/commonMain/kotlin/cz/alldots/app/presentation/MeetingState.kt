@@ -69,7 +69,30 @@ data class MeetingState(
 ) {
     /** Whether the page lists people: of a space only when the event has an attendance or linked people. */
     val showsPeople: Boolean get() = !inSpace || attendance != null || people.isNotEmpty()
+
+    /**
+     * The organizer and the attendees of a shared event who are not among [people], by name or else address, each
+     * once; an event of one's own lists its people alone.
+     */
+    val invitedNames: List<String>
+        get() {
+            val invited = attendance?.takeIf { inSpace } ?: return emptyList()
+            val linked = people.map { it.id }.toSet()
+            val listed = people.map { it.name }.toSet()
+            val organizer = invited.organizer?.let { Guest(it.name, it.address, null) }
+            val guests = listOfNotNull(organizer) + invited.attendees.map { Guest(it.name, it.address, it.personId) }
+            // One entry per address; a guest without one is the same person as an addressed guest of that name.
+            val (addressed, unaddressed) = guests.partition { it.address != null }
+            val addressedNames = addressed.mapNotNull { it.name }.toSet()
+            val byAddress = addressed.groupBy { it.address?.lowercase() }.values
+            val byName = unaddressed.filter { it.name !in addressedNames }.groupBy { it.name }.values
+            return (byAddress + byName)
+                .filter { same -> same.none { it.personId in linked && it.personId != null || it.name in listed } }
+                .mapNotNull { same -> same.firstNotNullOfOrNull { it.name } ?: same.first().address }
+        }
 }
+
+private data class Guest(val name: String?, val address: String?, val personId: String?)
 
 sealed interface MeetingAction {
     data object Retry : MeetingAction

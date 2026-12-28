@@ -554,7 +554,7 @@ class MergedCollectionReadsTest {
         fun world(copied: Boolean) = ScriptedTenants().apply {
             projects = listOf(Shared("s1", "child", name = "Garden", parent = "a"))
             add(MINE, project("a"))
-            related[MINE] = mapOf("threads" to 2)
+            related[MINE] = linkedMapOf("threads" to 2, "events" to 1)
             related["s1"] = mapOf("threads" to 3)
             if (copied) copies = listOf(Triple("s1", "a", "child"))
         }
@@ -567,8 +567,8 @@ class MergedCollectionReadsTest {
         val split = rows(world(copied = false)).map { it.count to it.projectMail }
         val merged = rows(world(copied = true)).map { it.count to it.projectMail }
 
-        assertEquals(listOf(2 to null, 3 to ProjectMailRef("s1", "child", "Garden")), split)
-        assertEquals(listOf(5 to null), merged)
+        assertEquals(listOf(2 to null, 3 to ProjectMailRef("s1", "child", "Garden"), 1 to null), split)
+        assertEquals(listOf(5 to null, 1 to null), merged)
     }
 
     @Test fun `people, companies and files list the same before and after a project with some of them is shared`() =

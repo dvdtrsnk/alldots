@@ -710,8 +710,7 @@ class MergedCollectionReads(
                 is RepositoryResult.Content -> unavailable += read.value
             }
         }
-        val mail = projectMail.sortedBy { it.projectMail?.projectName }
-        return RepositoryResult.Content(RelatedAnswer(merged.values.toList() + mail, unavailable.toList()))
+        return RepositoryResult.Content(RelatedAnswer(underOwnMail(merged.values, projectMail), unavailable.toList()))
     }
 
     /**
@@ -776,4 +775,15 @@ internal fun replacing(node: JsonElement, ids: Map<String, String>): JsonElement
     )
     is JsonArray -> JsonArray(node.map { replacing(it, ids) })
     is JsonPrimitive -> node
+}
+
+/** The rows of the shared projects' mail stand right under the person's own mail, by the project's name. */
+private fun underOwnMail(
+    rows: Collection<RelatedCollection>,
+    projectMail: List<RelatedCollection>,
+): List<RelatedCollection> {
+    val shown = rows.toMutableList()
+    val own = shown.indexOfFirst { it.databaseKey == THREADS_KEY }
+    shown.addAll(if (own < 0) shown.size else own + 1, projectMail.sortedBy { it.projectMail?.projectName })
+    return shown
 }

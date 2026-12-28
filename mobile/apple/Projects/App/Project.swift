@@ -148,6 +148,7 @@ let project = Project(
                 .project(target: "AccountFeature", path: "../../Modules/Features/Account"),
                 .project(target: "OverviewFeature", path: "../../Modules/Features/Overview"),
                 .project(target: "SempFeature", path: "../../Modules/Features/Semp"),
+                .project(target: "SharingFeature", path: "../../Modules/Features/Sharing"),
                 .external(name: "NavigatorUI"),
             ],
             resources: [.folderReference(path: "Entitlements")]

@@ -117,6 +117,19 @@ final class MovedScreensTests: XCTestCase {
 
     @MainActor
     func testTheSpaceOverviewRunsAndTheMailOfAProject() {
+        let conversations = AppDestination.projectMail(projectId: "p1", tab: .overview, space: "s1")
+        let conversation = AppDestination.projectMailThread(threadId: "t1", tab: .overview, space: "s1")
+        let ended = move("p1", "s1", nil, everything: true)
+        let own = AppDestination.mailList(MailListStart(projectId: "p1"), title: nil, tab: .overview)
+        XCTAssertEqual(conversations.moved(by: ended), own)
+        XCTAssertEqual(conversation.moved(by: ended), own)
+        XCTAssertEqual(conversation.moved(by: move("p1", "s1", nil)), conversation)
+        XCTAssertEqual(
+            conversations.moved(by: move("p1", "s1", "s2", everything: true)),
+            .projectMail(projectId: "p1", tab: .overview, space: "s2")
+        )
+        XCTAssertEqual(conversations.moved(by: move("other", "s1", nil)), conversations)
+
         let toShared = move("p1", nil, "s1")
         let back = move("p1", "s1", nil, everything: true)
         let inSpace = MailListStart(spaceProject: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"))
@@ -135,7 +148,7 @@ final class MovedScreensTests: XCTestCase {
             AppDestination.mailList(MailListStart(projectId: "p1"), title: nil, tab: .overview),
             .projectMailSignals(projectId: "p1", tab: .overview)
         ] {
-            XCTAssertEqual(personal.moved(by: toShared), .mailList(inSpace, title: nil, tab: .overview))
+            XCTAssertEqual(personal.moved(by: toShared), conversations)
         }
         let returned = AppDestination.mailList(inSpace, title: nil, tab: .overview).moved(by: back)
         guard case .mailList(let start, _, _) = returned else { return XCTFail("\(returned)") }

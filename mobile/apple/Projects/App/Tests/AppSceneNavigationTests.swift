@@ -41,6 +41,27 @@ final class AppSceneNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testASharedProjectsMailShowsItsScreensOverTheModelsOfItsSpace() async throws {
+        let space = RecordingSpaceModels()
+        let models = SignedInModels()
+        models.spaceModels["s1"] = space
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        let overview = try await registeredStack(.overview, of: scene)
+
+        scene.navigation.push(.projectMail(projectId: "p1", tab: .overview, space: "s1"), in: .overview)
+        try await eventually { space.projectMail == ["p1"] }
+        scene.navigation.push(.projectMailThread(threadId: "t1", tab: .overview, space: "s1"), in: .overview)
+        try await eventually { space.projectMailThreads == ["t1"] }
+
+        XCTAssertEqual(overview.navigator.count, 2)
+        XCTAssertEqual(space.projectMail, ["p1"])
+        XCTAssertEqual(space.projectMailThreads, ["t1"])
+        window.close()
+    }
+
+    @MainActor
     func testTheAppBlockingSettingsShowTheirScreenOnTheOverviewStack() async throws {
         let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())

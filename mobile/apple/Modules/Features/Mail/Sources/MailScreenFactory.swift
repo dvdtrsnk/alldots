@@ -25,6 +25,26 @@ public enum MailScreenFactory {
         MailThreadScreen(viewModel: MailThreadViewModel(model: makeModel(), router: router))
     }
 
+    /// The conversations of a shared project.
+    public static func projectMail(
+        makeModel: @escaping @MainActor () -> any ProjectMailScreenModel,
+        router: any MailRouting
+    ) -> some View {
+        ProjectMailScreen(viewModel: ProjectMailViewModel(model: makeModel(), router: router))
+    }
+
+    /// One conversation of a shared project of the space `spaceId`.
+    public static func projectMailThread(
+        spaceId: String,
+        makeModel: @escaping @MainActor () -> any ProjectMailThreadScreenModel,
+        router: any MailRouting
+    ) -> some View {
+        ProjectMailThreadScreen(
+            viewModel: ProjectMailThreadViewModel(model: makeModel(), router: router),
+            spaceId: spaceId
+        )
+    }
+
     /// The editor of a message; the app presents it as a sheet.
     public static func compose(makeModel: @escaping @MainActor () -> any MailComposeScreenModel) -> some View {
         MailComposeScreen(viewModel: MailComposeViewModel(model: makeModel()))

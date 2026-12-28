@@ -1,5 +1,6 @@
 import CoreKit
 import NavigatorUI
+import OverviewFeature
 import SwiftUI
 import XCTest
 
@@ -85,6 +86,33 @@ final class MailNavigationTests: XCTestCase {
                 .itemSheet(itemId: "f1", databaseKey: "files", tab: .overview, space: "s1")
             ]
         )
+    }
+
+    @MainActor
+    func testAConversationOfASharedProjectOpensInItsTenantFromTheListASearchAndARelatedList() {
+        let context = NavigationContext()
+        let overview = MailStackSpy()
+        context.register(overview, for: .overview)
+        AppMailRouter(context: context, tab: .overview).showProjectThread(threadId: "t1", spaceId: "s1")
+        context.showItem(itemId: "i2", databaseKey: "threads", from: .overview, space: "s1")
+        let search = AppOverviewRouter(context: context, tab: .overview)
+        for (thread, space) in [("t3", "s1"), ("t4", nil)] as [(String, String?)] {
+            search.showSearchResult(SearchResultLink(
+                type: .mail, itemId: nil, threadId: thread, databaseKey: nil, journalPage: nil, spaceId: space
+            ))
+        }
+        context.showItem(itemId: "i5", databaseKey: "threads", from: .overview)
+
+        XCTAssertEqual(
+            overview.pushed,
+            [
+                .projectMailThread(threadId: "t1", tab: .overview, space: "s1"),
+                .projectMailThread(threadId: "i2", tab: .overview, space: "s1"),
+                .projectMailThread(threadId: "t3", tab: .overview, space: "s1"),
+                .mailThread(threadId: "t4", tab: .overview)
+            ]
+        )
+        XCTAssertEqual(overview.sheets, [.itemSheet(itemId: "i5", databaseKey: "threads", tab: .overview)])
     }
 
     @MainActor

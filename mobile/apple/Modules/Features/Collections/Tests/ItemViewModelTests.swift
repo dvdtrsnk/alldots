@@ -179,6 +179,23 @@ final class ItemViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheSharedMailAndAReturnedPageOfAnItemReachTheRouter() async throws {
+        let router = RouterSpy()
+        let model = ScriptedItemScreenModel(state: state(databaseKey: "projects"))
+        let viewModel = ItemViewModel(itemId: "p1", model: model, router: router)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+
+        model.emit(.openProjectMail(projectId: "p1", spaceId: "s1"))
+        model.emit(.openPage(pageId: "g1", title: "Notes"))
+
+        try await eventually { !router.pages.isEmpty }
+        XCTAssertEqual(router.linkedMail, ["p1"])
+        XCTAssertEqual(router.linkedMailSpaces, ["s1"])
+        XCTAssertEqual(router.pages.map(\.itemId), ["g1"])
+    }
+
+    @MainActor
     func testTheRowsOfAProjectReachTheScreensOfOtherFeaturesAndItsFiles() {
         let router = RouterSpy()
         let viewModel = ItemViewModel(

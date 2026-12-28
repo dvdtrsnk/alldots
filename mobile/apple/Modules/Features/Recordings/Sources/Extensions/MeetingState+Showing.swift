@@ -19,10 +19,6 @@ extension MeetingState {
     /// Whether the page offers to record, import, add a task or finish one. A member of a space who can only read
     /// has none of it.
     var offersChanges: Bool { !readOnly }
-
-    /// Whether the page lists the people of the event. An event of a space keeps its people, invitations and
-    /// attendance personal.
-    var listsPeople: Bool { !inSpace }
 }
 
 // MARK: - Take in hand

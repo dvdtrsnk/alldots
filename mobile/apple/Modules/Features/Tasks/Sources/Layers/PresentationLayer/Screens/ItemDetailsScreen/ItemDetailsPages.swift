@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import SwiftUI
 
 /// The lists the Podrobnosti sheet pushes inside itself.
@@ -124,36 +125,52 @@ struct PeoplePickerPage: View {
         ChoicesContent(phase: state.choices, retry: { send(.loadChoices) }, content: {
             List {
                 Section {
-                    ForEach(state.personChoices) { person in
-                        let selected = state.people.contains { $0.id == person.id }
-                        Button { send(.togglePerson(person.id)) } label: {
-                            HStack(spacing: Theme.Spacing.small) {
-                                Text(initials(person.title))
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 30, height: 30)
-                                    .background(Color(hex: person.color) ?? Theme.Colors.accent, in: Circle())
-                                Text(person.title).foregroundStyle(Color.primary)
-                                Spacer()
-                                if selected { Image(systemName: "checkmark").foregroundStyle(Theme.Colors.accent) }
-                            }
-                        }
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .listRowButton()
-                    }
+                    ForEach(state.personChoices) { person in row(person) }
                 } footer: {
                     Text(state.kind == .event ? "details.people.hintEvent" : "details.people.hint", bundle: .module)
+                }
+                if !state.ownPersonChoices.isEmpty {
+                    Section {
+                        ForEach(state.ownPersonChoices) { person in row(person) }
+                    } header: {
+                        Text(verbatim: BringText.ownHeading)
+                    }
                 }
             }
         })
         .navigationTitle(Text("details.people", bundle: .module))
         .inlineNavigationTitle()
         .task { send(.loadChoices) }
+        .bringQuestion(
+            state.bring,
+            isReady: !state.showsNotice,
+            confirm: { send(.confirmBring) },
+            onlyMe: { send(.linkOnlyForMe) },
+            cancel: { send(.dismissBring) }
+        )
     }
 }
 
 // MARK: - Private
 private extension PeoplePickerPage {
+
+    func row(_ person: EntityRef) -> some View {
+        let selected = state.people.contains { $0.id == person.id }
+        return Button { send(.togglePerson(person.id)) } label: {
+            HStack(spacing: Theme.Spacing.small) {
+                Text(initials(person.title))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Color(hex: person.color) ?? Theme.Colors.accent, in: Circle())
+                Text(person.title).foregroundStyle(Color.primary)
+                Spacer()
+                if selected { Image(systemName: "checkmark").foregroundStyle(Theme.Colors.accent) }
+            }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .listRowButton()
+    }
 
     func initials(_ name: String) -> String {
         name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased()

@@ -16,13 +16,7 @@ struct SharingPeopleForm: View {
                 PartOfSharedRow(projectName: viewModel.state.projectName)
             }
             if viewModel.state.failedTransfer == .return {
-                Section {
-                    WarningRow(
-                        text: Text("sharing.failed.return", bundle: .module),
-                        identifier: SharingIdentifiers.failedReturn
-                    )
-                    SharingBlockedEvents(events: viewModel.state.obstacleEvents)
-                }
+                SharingFailedSection(viewModel: viewModel, direction: .return)
             }
             people
             if viewModel.state.calendarWriteThrough != nil {
@@ -152,9 +146,9 @@ private extension SharingPeopleForm {
         Section {
             if viewModel.isOwner {
                 destructive("sharing.end", button: .end, identifier: SharingIdentifiers.end) { .end }
-                    .disabled(viewModel.state.hasEventsInTheWay)
+                    .disabled(!viewModel.offersNewTry)
                 destructive("sharing.trash", button: .trash, identifier: SharingIdentifiers.trash) { .trash }
-                    .disabled(viewModel.state.hasEventsInTheWay)
+                    .disabled(!viewModel.offersNewTry)
             } else {
                 destructive("sharing.leave", button: .leave, identifier: SharingIdentifiers.leave) { .leave }
             }

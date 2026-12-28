@@ -56,6 +56,10 @@ final class SharingViewModel: ObservableObject {
         self.router = router
         self.copyToPasteboard = copyToPasteboard
         state = model.state
+        if let draft = router.takeDraft() {
+            email = draft.email
+            role = draft.role
+        }
     }
 
     // MARK: - Methods
@@ -74,6 +78,11 @@ final class SharingViewModel: ObservableObject {
 
     var isOwner: Bool {
         state.role == .owner
+    }
+
+    /// Whether a new share or a new end can be asked for: while events stand in the way it would end the same way.
+    var offersNewTry: Bool {
+        !state.hasEventsInTheWay
     }
 
     var trimmedEmail: String {
@@ -102,6 +111,13 @@ final class SharingViewModel: ObservableObject {
         guard let address = state.feedLinkUrl, var components = URLComponents(string: address) else { return nil }
         components.scheme = "webcal"
         return components.url
+    }
+
+    /// Opens an event that stands in the way. Before the project is shared it is the person's own. Opening it closes
+    /// the sheet, so what was typed is kept for the next one.
+    func open(_ event: BlockingEvent) {
+        if !trimmedEmail.isEmpty { router.keepDraft(SharingDraft(email: email, role: role)) }
+        router.openEvent(itemId: event.id, spaceId: state.phase == .shared ? state.spaceId : nil)
     }
 
     func retry() {

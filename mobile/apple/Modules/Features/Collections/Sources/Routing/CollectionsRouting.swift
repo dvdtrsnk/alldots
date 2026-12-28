@@ -26,8 +26,9 @@ public protocol CollectionsRouting: AnyObject {
     func showProjectTasks(projectId: String, includeSubprojects: Bool)
     /// The mail of a project; with `includeSubprojects` that of the projects below it too.
     func showProjectMail(projectId: String, includeSubprojects: Bool)
-    /// The person's own mail linked to a project of the space whose screens this router serves.
-    func showLinkedMail(projectId: String)
+    /// The mail of the shared project `projectId` of the space `spaceId`, or of the space whose screens this router
+    /// serves when it is nil.
+    func showLinkedMail(projectId: String, spaceId: String?)
     /// Which people, domains and keywords mark the project's mail, with the threads they match.
     func showProjectMailSignals(projectId: String)
     func showProjectAgent(projectId: String)
@@ -46,7 +47,7 @@ final class PreviewCollectionsRouter: CollectionsRouting {
     func showEvent(itemId: String, spaceId: String?) {}
     func showProjectTasks(projectId: String, includeSubprojects: Bool) {}
     func showProjectMail(projectId: String, includeSubprojects: Bool) {}
-    func showLinkedMail(projectId: String) {}
+    func showLinkedMail(projectId: String, spaceId: String?) {}
     func showProjectMailSignals(projectId: String) {}
     func showProjectAgent(projectId: String) {}
     func showProjectSharing(projectId: String) {}

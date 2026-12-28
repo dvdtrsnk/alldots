@@ -7,12 +7,18 @@ extension ItemDetailsScreen {
 
     var scheduleSection: some View {
         Section {
-            if isEvent {
+            if isCalendarLocked {
+                lockedRows
+            } else if isEvent {
                 eventRows.disabled(!controls.canEdit)
             } else {
                 taskRows
             }
         } footer: {
+            if let lock = state.calendarLock, isEvent {
+                Text(verbatim: lock.text)
+                    .accessibilityIdentifier(TasksIdentifiers.detailsLock)
+            }
             let showsTaskHints = !isEvent && (hasNoEnd || repeatLock != nil || ringsAsAlarm)
             if showsTaskHints || zoneText != nil {
                 VStack(alignment: .leading, spacing: Theme.Spacing.small) {
@@ -98,8 +104,8 @@ extension ItemDetailsScreen {
         }
     }
 
-    /// The repeat, the habit and the skip of an occurrence. A member who can only read sees the habit switch off and
-    /// has no repeat or skip to use.
+    /// The repeat, the habit and the skip of an occurrence. A member who can only read has no repeat or skip to use,
+    /// and uses the habit switch only while the task repeats.
     @ViewBuilder private var recurrenceRows: some View {
         if controls.offersRecurrence {
             Group {
@@ -113,7 +119,7 @@ extension ItemDetailsScreen {
             }
             .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
         }
-        if state.canTrackHabit { habitRow.disabled(!controls.canEdit) }
+        if state.canTrackHabit { habitRow }
         if state.canSkipOccurrence && controls.canEdit {
             Button {
                 skipping = true
@@ -157,7 +163,7 @@ extension ItemDetailsScreen {
                 detail: String(localized: "details.habit.hint", bundle: .module)
             )
         }
-        .disabled(state.habitSaving || (state.repeatLock != nil && state.repeats == .never))
+        .disabled(!state.takesHabitSwitch || (state.repeatLock != nil && state.repeats == .never))
         .accessibilityIdentifier(TasksIdentifiers.detailsHabit)
     }
 
@@ -258,7 +264,7 @@ extension ItemDetailsScreen {
                         rowLabel("details.people", symbol: "person.2", tint: .teal)
                     }
                 }
-                .disabled(!controls.canEdit)
+                .disabled(!controls.canEditRelations)
                 .accessibilityIdentifier(TasksIdentifiers.detailsPeople)
             }
             if isEvent { companyRow }
@@ -276,7 +282,7 @@ extension ItemDetailsScreen {
             .accessibilityIdentifier(TasksIdentifiers.detailsProject)
         } else {
             NavigationLink(value: ItemDetailsPage.project) { projectContent }
-                .disabled(!controls.canEdit)
+                .disabled(!controls.canEditRelations)
                 .accessibilityIdentifier(TasksIdentifiers.detailsProject)
         }
     }
@@ -299,7 +305,7 @@ extension ItemDetailsScreen {
     ) -> some View {
         HStack(spacing: Theme.Spacing.small) {
             row()
-            if let link, let value = subject.linkedValue, link.state != .derived, controls.canEdit {
+            if let link, let value = subject.linkedValue, link.state != .derived, controls.canEditRelations {
                 LinkPill(
                     subject: subject,
                     link: link,
@@ -325,7 +331,7 @@ extension ItemDetailsScreen {
         Toggle(isOn: Binding(get: { state.flagged }, set: { viewModel.send(.setFlagged($0)) })) {
             rowLabel("details.flag", symbol: "flag.fill", tint: .orange)
         }
-        .disabled(!controls.canEdit)
+        .disabled(!controls.canEditRelations)
     }
 
     /// The label of a row: the icon tile, the title and, under it, a line of detail.

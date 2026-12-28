@@ -1,11 +1,37 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "sharing.blocked.eventsNotSaved.end" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tyto události se zatím nepodařilo uložit do připojeného kalendáře. Každou otevři, uprav nebo smaž a pak sdílení ukonči znovu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These events could not be saved to your connected calendar yet. Open each one, change or delete it, then end the sharing again."
+          }
+        }
+      }
+    },
     "sharing.event.untitled" : {
       "extractionState" : "manual",
       "localizations" : {
-        "cs" : { "stringUnit" : { "state" : "translated", "value" : "Událost bez názvu" } },
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Untitled event" } }
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost bez názvu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untitled event"
+          }
+        }
       }
     },
     "common.back" : {
@@ -1564,6 +1590,22 @@
         }
       }
     },
+    "sharing.failed.return.events" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílení se nepodařilo ukončit. Projekt se sdílí dál."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sharing could not be ended. The project is still shared."
+          }
+        }
+      }
+    },
     "sharing.failed.share" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1577,6 +1619,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The project could not be shared. It is as it was. Try again."
+          }
+        }
+      }
+    },
+    "sharing.failed.share.events" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt se nepodařilo nasdílet. Zůstal, jak byl."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project could not be shared. It is as it was."
+          }
+        }
+      }
+    },
+    "sharing.failed.storageFull" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na serveru teď není místo pro kopii souborů projektu. Nic se nezměnilo. Zkus to později."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no room for a copy of the project's files on the server right now. Nothing has changed. Try again later."
           }
         }
       }

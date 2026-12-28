@@ -1117,6 +1117,12 @@ each with its own `ProjectInvitationsViewModel`, and an accepted project opens a
 deletion takes the project away, the sheet asks the app to close the project page, which shows the root of its tab; a
 project lost any other way is told by the app as the loss of a space.
 
+The "Mail" row of a shared project opens the conversations of the project (`ProjectMailScreen` and
+`ProjectMailThreadScreen` of `Mail`), from the space's own models, for every member; a conversation is read there and
+answered from the person's own account, never flagged, moved or marked read. An event whose calendar decides where it
+is shows its title, day, time, place, repetition and guests as text, with one line that says which lock it is, and its
+project, people, files, tasks, recordings, notes and own fields stay as for any event.
+
 ## Kept data
 
 The shared layer keeps the answers of the offline set, the pages and the write queue, and the mail thread lists.

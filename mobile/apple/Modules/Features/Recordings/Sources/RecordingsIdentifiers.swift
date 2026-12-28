@@ -18,6 +18,7 @@ enum RecordingsIdentifiers {
     static let search = "transcript.search"
     static let segmentPrefix = "transcript.segment."
     static let speakerPrefix = "transcript.speaker."
+    static let speakerSheet = "transcript.speakerSheet"
     static let actionPrefix = "transcript.action."
     static let play = "transcript.play"
     static let rate = "transcript.rate"
