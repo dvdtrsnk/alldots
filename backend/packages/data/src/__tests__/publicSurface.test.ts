@@ -890,6 +890,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "mergeModuleTaskListForAffinity",
   "messageSpeechStagedBlobExists",
   "mintMcpRunCredential",
+  "moveItemToProject",
   "mutateYDoc",
   "mutateYDocWithClient",
   "noopAgentQueueTask",
