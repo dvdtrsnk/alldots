@@ -265,9 +265,11 @@ private extension MacItemPage {
             )
             if let destination { navigator.open(destination, requested ?? .current) }
             requested = nil
-        // The mail of a shared project has no page on this platform.
-        // Nor do the returned pages of a person or company.
-        case .openProjectMail, .openPage: requested = nil
+        case .openProjectMail(let projectId, let spaceId):
+            navigator.open(.projectMail(projectId: projectId, spaceId: spaceId), requested ?? .current)
+            requested = nil
+        // The returned pages of a person or company are not drawn.
+        case .openPage: requested = nil
         case .close: navigator.leave()
         }
     }

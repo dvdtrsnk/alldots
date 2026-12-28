@@ -107,10 +107,7 @@ private extension ItemPageContent {
     /// here.
     var related: [RelatedView] {
         guard state.project != nil else { return state.related }
-        // The mail of a shared project has no page on the Mac.
-        let others = state.related.filter {
-            $0.databaseKey != DatabaseKey.projects && (spaceId == nil || $0.databaseKey != DatabaseKey.threads)
-        }
+        let others = state.related.filter { $0.databaseKey != DatabaseKey.projects }
         return others.filter { $0.databaseKey == DatabaseKey.tasks }
             + others.filter { $0.databaseKey != DatabaseKey.tasks }
     }

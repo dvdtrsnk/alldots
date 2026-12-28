@@ -129,8 +129,10 @@ private extension MacMoves {
         let destinations = windows.flatMap(\.allEntries).map(\.destination) + shell.recents.pages.map(\.destination)
         var projects = shell.forget(space: spaceId)
         for destination in destinations.map(resolved) {
-            if case .collectionItem(let id, "projects", let space) = destination, space == spaceId {
-                projects.insert(id)
+            switch destination {
+            case .collectionItem(let id, "projects", let space) where space == spaceId: projects.insert(id)
+            case .projectMail(let id, let space, _) where space == spaceId: projects.insert(id)
+            default: break
             }
         }
         func lost(_ destination: MacDestination) -> MacPageChange {

@@ -12,6 +12,10 @@ public enum MacMailPages: MacAreaPages {
         case .mailThread(let id): page(MailThreadPage(threadId: id, models: models), models)
         case .mailCompose(let start): page(MailComposeTab(start: start, models: models), models)
         case .projectMailSignals(let id): page(MailSignalsPage(projectId: id, models: models), models)
+        case .projectMail(let projectId, let spaceId, let thread):
+            page(ProjectMailPage(
+                projectId: projectId, spaceId: spaceId, thread: thread, models: models.content(in: spaceId)
+            ), models)
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .collection,
              .collectionItem, .note, .semp, .projectAgent, .habits, .habit, .sleep, .recordings, .transcript,
              .trash, .settings, .pending: nil
