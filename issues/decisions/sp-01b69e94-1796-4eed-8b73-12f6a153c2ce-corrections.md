@@ -36,7 +36,7 @@ The question, the options and the reasons are in `issues/decisions/sp-390f5223-6
 
 Exact changes:
 
-- ````` the pull request names the folder in the thread's storage on the Mac mini, outside the worktree, that holds a picture of each, and the pictures are not attached to the pull request: ````` became ````` the pull request names the folder in the thread's storage on the Mac mini, outside the worktree, that holds a picture of each scenario tried, and the pictures are not attached to the pull request. The pull request body has the trial table: every scenario is PASS, or NOT TRIED with its reason. A scenario that is NOT TRIED here is tried by sp-3e23e46f-de27-4f4e-936f-069c4a51487a or sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d and does not block this pull request; a FAIL does. These are the scenarios: `````
+- ````` the pull request names the folder in the thread's storage on the Mac mini, outside the worktree, that holds a picture of each, and the pictures are not attached to the pull request: ````` became ````` the pull request names the folder in the thread's storage on the Mac mini, outside the worktree, that holds a picture of each scenario tried, and the pictures are not attached to the pull request. The pull request body has the trial table: every scenario is PASS, or NOT TRIED with its reason. A scenario that is NOT TRIED here is tried by sp-3e23e46f-de27-4f4e-936f-069c4a51487a or sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d and does not block this pull request; a FAIL does. The same table, with the evidence of each row, is the file `trials/sp-01b69e94-1796-4eed-8b73-12f6a153c2ce/table.md` in a thread's storage on the Mac mini, and the pull request names its folder. These are the scenarios: `````
 
 ## Actor and model
 
