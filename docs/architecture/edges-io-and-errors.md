@@ -96,7 +96,9 @@ answer an empty list. An item of a disabled app module is not looked for.
   The areas of a project (`Projects.tags`) a write brings into a space from the person's own tenant, an ended space
   included, stay the person's own: no option of theirs is added to the space, the project there gets no value, and
   after the write has succeeded they go into the person's own `shared_project_places` row of the project, an empty
-  list too. An area that is no option of theirs refuses the write before anything is written in the space. A `PATCH` of
+  list too. A late create gives its areas only to a row it makes and leaves an existing one as it is, so a repeated
+  create undoes no areas chosen since. The space and the row are in two tenants: a failure between the two writes
+  leaves the one in the space, and the request is answered with the error. An area that is no option of theirs refuses the write before anything is written in the space. A `PATCH` of
   nothing but the areas needs only the membership, writes nothing in the space and answers the project as it is there,
   with `409 version_conflict` for an outdated `ifVersion`.
   A `PATCH` whose `ifVersion` is not the item's adds no option to the space's schema; the write checks the version
