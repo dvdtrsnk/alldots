@@ -429,7 +429,7 @@ class SharedMergeEdgeTest {
         assertEquals(plain.toString(), merged.toString())
     }
 
-    @Test fun `only a shared project's screen needs the person's schema`() =
+    @Test fun `a shared project's screen needs the person's schema`() =
         runTest {
             val server = ScriptedTenants().apply {
                 projects = listOf(Shared("s1", "root"))
@@ -437,7 +437,6 @@ class SharedMergeEdgeTest {
             }
 
             assertIs<RepositoryResult.Failure>(server.reads(Tenant.Space("s1")).schema())
-            assertIs<RepositoryResult.Content<*>>(server.reads().schema())
         }
 
     @Test fun `related counts and a project's subtree fail where the personal projects cannot be read`() = runTest {

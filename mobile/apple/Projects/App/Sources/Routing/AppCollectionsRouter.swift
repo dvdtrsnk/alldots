@@ -70,8 +70,7 @@ extension AppCollectionsRouter: CollectionsRouting {
         leaveSheet()
         context.showTasks(
             TasksStart(tab: .all, projectId: projectId, includeSubprojects: includeSubprojects),
-            in: tab,
-            space: space
+            in: tab
         )
     }
 

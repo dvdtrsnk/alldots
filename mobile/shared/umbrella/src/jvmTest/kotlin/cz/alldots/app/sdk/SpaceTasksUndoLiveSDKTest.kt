@@ -22,7 +22,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -67,7 +66,6 @@ private class TaskListServer {
 
     private suspend fun ApplicationCall.answer() {
         val body = if (request.httpMethod == HttpMethod.Get) "" else receiveText()
-        val inSpace = request.path().startsWith("/api/spaces/$LIST_SPACE/")
         val path = request.path().removePrefix("/api/spaces/$LIST_SPACE")
         val id = path.removePrefix("/api/items/").takeIf(tasks::containsKey)
         when {
@@ -77,8 +75,7 @@ private class TaskListServer {
             )
             path == "/api/shared-projects/places" -> json("""{"places":[]}""")
             path == "/api/databases" -> json(LIST_DATABASES)
-            !inSpace && path.endsWith("/query") -> json("""{"items":[],"nextCursor":null}""")
-            path == "/api/databases/db-task/query" ->
+            request.path() == "/api/spaces/$LIST_SPACE/api/databases/db-task/query" ->
                 json("""{"items":[${tasks.keys.sorted().joinToString(",", transform = ::item)}],"nextCursor":null}""")
             path.endsWith("/query") -> json("""{"items":[],"nextCursor":null}""")
             id != null && request.httpMethod == HttpMethod.Get -> json(item(id))
@@ -106,7 +103,7 @@ class SpaceTasksUndoLiveSDKTest {
     private val directory = Files.createTempDirectory("space-tasks-undo").toFile()
     private val closers = mutableListOf<() -> Unit>()
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
         closers.forEach { it() }

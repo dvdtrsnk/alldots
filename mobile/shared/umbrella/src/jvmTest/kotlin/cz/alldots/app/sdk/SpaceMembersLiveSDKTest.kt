@@ -31,7 +31,6 @@ import kotlin.test.assertEquals
 
 private const val MEMBERS_WAIT_MILLIS = 10_000L
 private const val MEMBERS_SPACE = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
-private const val ME = "me-1"
 private const val MEMBERS = """{"members":[
     {"userId":"me-1","displayName":"Jana","email":"jana@example.com","role":"editor","state":"active"},
     {"userId":"u2","displayName":null,"email":"eva@example.com","role":"viewer","state":"active"},

@@ -28,7 +28,6 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.map
-import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.tenantOf
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod

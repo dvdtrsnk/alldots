@@ -30,10 +30,12 @@ import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.TaskList
 import cz.alldots.app.domain.TaskLists
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.map
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow

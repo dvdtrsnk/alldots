@@ -12,13 +12,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 
-private const val SPACE_WITHOUT_PROJECT = "cccccccc-3333-4333-8333-cccccccccccc"
-
-private fun space(id: String, project: String?) =
+private fun space(id: String, project: String) =
     """{"id":"$id","role":"editor","timezone":"UTC","name":"S","locale":"en","project":$project}"""
 
 private val SPACES = """{"spaces":[${space(SPACE_B, """{"id":"beta","name":"Beta"}""")},
-    ${space(SPACE_WITHOUT_PROJECT, "null")},${space(SPACE_A, """{"id":"alfa","name":"Alfa"}""")}]}"""
+    ${space(SPACE_A, """{"id":"alfa","name":"Alfa"}""")}]}"""
 
 private fun place(project: String, space: String, areas: String, parent: String = "null") =
     """{"projectId":"$project","spaceId":"$space","areas":$areas,"parentProjectId":$parent}"""

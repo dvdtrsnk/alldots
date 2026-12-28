@@ -21,7 +21,14 @@ class NamedEventMergesTest {
     }
 
     private var projects: RepositoryResult<List<SharedProject>> = RepositoryResult.Content(
-        listOf(SharedProject(Space("a", SpaceRole.EDITOR, "UTC", "en", SpaceProject("p-a", "S")), "p", "Project", emptyMap())),
+        listOf(
+            SharedProject(
+                Space("a", SpaceRole.EDITOR, "UTC", "en", SpaceProject("p-a", "S")),
+                "p",
+                "Project",
+                emptyMap(),
+            ),
+        ),
     )
     private var reads = 0
 

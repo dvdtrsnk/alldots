@@ -1,12 +1,9 @@
 package cz.alldots.app.sdk
 
 import cz.alldots.app.core.InMemorySessionStorage
-import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.core.TasksTab
 import cz.alldots.app.data.OfflineLayer
-import cz.alldots.app.presentation.HabitsPhase
-import cz.alldots.app.presentation.ItemDetailsPhase
 import cz.alldots.app.presentation.ItemPhase
 import cz.alldots.app.presentation.SessionPhase
 import cz.alldots.app.presentation.TasksAction

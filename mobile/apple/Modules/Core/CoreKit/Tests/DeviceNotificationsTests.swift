@@ -37,7 +37,6 @@ final class DeviceNotificationsTests: XCTestCase {
         XCTAssertEqual(SharedDeviceNotifications.target(task), .task(id: "t1"))
         XCTAssertEqual(SharedDeviceNotifications.target(spaceTask), .task(id: "t2", spaceId: "s1"))
         XCTAssertEqual(SharedDeviceNotifications.target(SharedSDK.NotificationTargetInvitations.shared), .invitations)
-        XCTAssertEqual(SharedDeviceNotifications.target(SharedSDK.NotificationTargetSpaces.shared), .spaces)
         XCTAssertEqual(
             SharedDeviceNotifications.target(SharedSDK.NotificationTargetProjectInvitations.shared),
             .projectInvitations

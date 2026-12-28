@@ -2,8 +2,8 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
-import cz.alldots.app.presentation.CollectionTarget
 import cz.alldots.app.presentation.CollectionPhase
+import cz.alldots.app.presentation.CollectionTarget
 import cz.alldots.app.presentation.CollectionViewModel
 import cz.alldots.app.presentation.SempAgentPhase
 import cz.alldots.app.presentation.SempRunPhase
@@ -24,7 +24,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -45,7 +44,11 @@ private const val SPACE_BOOKS = "books-db"
 private const val SPACE_DATABASES = """{"databases":[
     {"id":"$SPACE_PROJECTS","key":"projects","name":"Projects"},
     {"id":"$SPACE_BOOKS","key":"books","name":"Books","overviewOrder":1}]}"""
-private const val SPACE_SCHEMA = """{"tenant":{"timezone":"UTC","today":"2026-12-10"},"databases":[]}"""
+private const val SPACE_SCHEMA = """{"tenant":{"timezone":"UTC","today":"2026-12-10"},"databases":[
+    {"databaseId":"$SPACE_PROJECTS","key":"projects","name":"Projects",
+    "properties":[{"id":"p-name","key":"name","type":"text","name":"Name"}]},
+    {"databaseId":"$SPACE_BOOKS","key":"books","name":"Books",
+    "properties":[{"id":"b-name","key":"name","type":"text","name":"Name"}]}]}"""
 private const val SPACE_PINNED = """{"items":[{"id":"p1","databaseId":"$SPACE_PROJECTS",
     "properties":{"name":"Roof","pinned":true,"pinnedOrder":1,"status":"inProgress","color":"#007AFF"}}],
     "nextCursor":null}"""
@@ -70,7 +73,7 @@ private class SpaceServer {
                 asked += "/api/spaces"
                 val listed = spaces.joinToString(",") {
                     """{"id":"$it","role":"editor","timezone":"UTC","locale":"en",""" +
-                    """"project":{"id":"root","name":"Root"}}"""
+                        """"project":{"id":"root","name":"Root"}}"""
                 }
                 call.respondText("""{"spaces":[$listed]}""", ContentType.Application.Json)
             }
@@ -92,7 +95,11 @@ private class SpaceServer {
             }
             post("/api/spaces/{space}/api/databases/{id}/query") {
                 asked += call.request.path()
-                call.respondText(SPACE_PINNED, ContentType.Application.Json)
+                if (call.parameters["space"] in spaces) {
+                    call.respondText(SPACE_PINNED, ContentType.Application.Json)
+                } else {
+                    call.respond(HttpStatusCode.NotFound)
+                }
             }
             get("/api/spaces/{space}/api/{rest...}") {
                 asked += call.request.path()
@@ -103,6 +110,10 @@ private class SpaceServer {
                         call.respondText(SPACE_RUN, ContentType.Application.Json)
                     else -> call.respond(HttpStatusCode.InternalServerError)
                 }
+            }
+            get("/api/schema") {
+                asked += "/api/schema"
+                call.respondText(SPACE_SCHEMA, ContentType.Application.Json)
             }
             get("/api/overview") {
                 asked += "/api/overview"
@@ -121,7 +132,7 @@ class SpaceContentLiveSDKTest {
     private val storage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) }
     private val closers = mutableListOf<() -> Unit>()
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
         closers.forEach { it() }
@@ -130,7 +141,7 @@ class SpaceContentLiveSDKTest {
     }
 
     private fun open(sdk: HomeSDK): CollectionViewModel {
-        val viewModel = sdk.space(OWN_SPACE).collections.collectionViewModel(CollectionTarget.Whole("projects", null))
+        val viewModel = sdk.space(OWN_SPACE).collections.collectionViewModel(CollectionTarget.Whole("books", null))
         closers += viewModel::close
         return viewModel
     }
@@ -156,21 +167,23 @@ class SpaceContentLiveSDKTest {
     @Test fun `a space that answers not found and is gone from the list is lost and its screens are told`() =
         runBlocking<Unit> {
             val sdk = HomeSDK(sessionStorage = storage)
-            val projects = open(sdk)
-            withTimeout(SPACE_WAIT_MILLIS) { projects.state.first { it.phase == CollectionPhase.CONTENT } }
+            val books = open(sdk)
+            withTimeout(SPACE_WAIT_MILLIS) { books.state.first { it.phase == CollectionPhase.CONTENT } }
             val before = sdk.space(OWN_SPACE)
             assertSame(before, sdk.space(OWN_SPACE))
             val lost = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { before.lost.first() }
 
+            val askedBefore = server.asked.size
             server.spaces = emptyList()
-            val collection = sdk.space(OWN_SPACE).collections.collectionViewModel(CollectionTarget.Whole("books", null))
+            val collections = sdk.space(OWN_SPACE).collections
+            val collection = collections.collectionViewModel(CollectionTarget.Whole("projects", null))
             closers += collection::close
 
             withTimeout(SPACE_WAIT_MILLIS) { lost.await() }
             assertNotSame(before, sdk.space(OWN_SPACE))
-            // The membership check of the missing space reads the list once. The collection screen's role reads it too,
-            // which may not have reached the server yet.
-            assertTrue(server.asked.count { it == "/api/spaces" } in 1..2, "${server.asked}")
+            // The membership check of the missing space reads the list once. The collection screen reads it for the role
+            // and for the shared projects as well, which may not have reached the server yet.
+            assertTrue(server.asked.drop(askedBefore).count { it == "/api/spaces" } in 1..3, "${server.asked}")
             assertTrue("/api/overview" !in server.asked)
         }
 }

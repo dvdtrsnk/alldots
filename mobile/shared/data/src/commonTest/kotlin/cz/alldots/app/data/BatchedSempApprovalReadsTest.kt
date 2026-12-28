@@ -31,7 +31,11 @@ class BatchedSempApprovalReadsTest {
     private suspend fun list(owned: Int) {
         val tenants = SempApprovalTenants(
             HttpSempApprovalRepository(recorder.api),
-            { RepositoryResult.Content((1..owned).map { Space("s$it", SpaceRole.OWNER, "UTC", "en", SpaceProject("p-s$it", "S$it")) }) },
+            {
+                RepositoryResult.Content(
+                    (1..owned).map { Space("s$it", SpaceRole.OWNER, "UTC", "en", SpaceProject("p-s$it", "S$it")) },
+                )
+            },
             {},
             { HttpSempApprovalRepository(recorder.api.inSpace(it)) },
             BatchedSempApprovalReads(recorder.api),

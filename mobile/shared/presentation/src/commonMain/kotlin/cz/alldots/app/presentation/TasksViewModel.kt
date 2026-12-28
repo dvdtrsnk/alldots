@@ -50,6 +50,7 @@ data class TasksStart(
 )
 
 /** What the Tasks screen is made of: the task repository, its writes and the catalog of projects. */
+@Suppress("LongParameterList") // What the screen reads, writes and follows.
 internal class TasksDependencies(
     val tasks: TaskRepository,
     val items: ItemRepository,

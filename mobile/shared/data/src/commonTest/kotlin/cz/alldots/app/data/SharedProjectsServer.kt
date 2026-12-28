@@ -9,7 +9,8 @@ internal fun sharedSpaceId(number: Int): String = "cccccccc-3333-4333-8333-${num
 
 /** A space of the person, holding the shared project [project] or made by hand with `null`. */
 internal fun spaceJson(id: String, project: String, name: String = "S"): String {
-    return """{"id":"$id","role":"editor","timezone":"UTC","name":"$name","locale":"en","project":{"id":"$project","name":"$project"}}"""
+    return """{"id":"$id","role":"editor","timezone":"UTC","name":"$name","locale":"en",""" +
+        """"project":{"id":"$project","name":"$project"}}"""
 }
 
 /** A fake server of the personal tenant and of the [spaces], each answering under its own path. */

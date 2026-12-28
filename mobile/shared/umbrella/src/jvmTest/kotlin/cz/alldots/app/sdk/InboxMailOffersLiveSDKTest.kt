@@ -32,8 +32,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 private const val SHOWN_WAIT_MILLIS = 10_000L
 private const val OWNED_SPACE = "aaaaaaaa-2222-4222-8222-aaaaaaaaaaaa"
@@ -58,7 +56,9 @@ private const val CARDS = """{"total":1,"cards":[{"cardId":"card-1","source":"pr
 private const val OPTIONS = """{"options":[{"id":"garden","label":"Garden","spaceId":"$OWNED_SPACE"},
     {"id":"hall","label":"Hall","spaceId":"$EDITED_SPACE"},{"id":"own","label":"Home"}]}"""
 
-private const val THREAD_DETAIL = """{"threadId":"t1","subject":"Offer","lastSender":{"name":"P","address":"p@x.cz"}}"""
+private const val THREAD_DETAIL =
+    """{"threadId":"t1","subject":"Offer","lastSender":{"name":"P","address":"p@x.cz"},""" +
+        """"spaceProjects":[],"suggestedProject":null}"""
 
 private fun projectOf(id: String, name: String) = """{"items":[{"id":"$id","databaseId":"projects-db",
     "properties":{"name":"$name"},"relations":{"parent":[]}}],"nextCursor":null}"""

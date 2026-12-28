@@ -3,7 +3,6 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.OverviewProject
 import cz.alldots.app.domain.RepositoryResult
@@ -385,5 +384,4 @@ class OverviewSharedProjectsTest : MainDispatcherTest() {
         collecting.cancel()
         vm.close()
     }
-
 }

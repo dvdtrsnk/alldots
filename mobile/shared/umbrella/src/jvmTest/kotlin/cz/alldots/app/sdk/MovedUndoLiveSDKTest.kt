@@ -31,7 +31,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -147,6 +146,7 @@ private class MovingServer(@Volatile var sharedIn: String?) {
             }
             item != null -> item(method, asked, item.groupValues[1], item.groupValues[2], body)
             else -> {
+                println("MISS $method $path $asked")
                 if (method != HttpMethod.Get) unknown += "${method.value} $path $body"
                 missing()
             }
@@ -212,7 +212,7 @@ class MovedUndoLiveSDKTest {
     private val closers = mutableListOf<() -> Unit>()
     private var server: MovingServer? = null
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
         closers.forEach { it() }
@@ -250,7 +250,9 @@ class MovedUndoLiveSDKTest {
         closers += { list.closeAndJoin() }
         val editor = (content?.noteEditor ?: sdk.noteEditor)
             .noteEditorViewModel(NoteEditorSource.Page(PAGE, false)).also { closers += { it.closeAndJoin() } }
-        withTimeout(WAIT_MILLIS) { list.state.first { it.phase == TasksPhase.CONTENT } }
+        until({
+            "list ${list.state.value.phase} ${list.state.value.failure} ${server.unknown}"
+        }) { list.state.value.phase == TasksPhase.CONTENT }
         until({ "editor ${server.unknown}" }) { editor.state.value.phase == NoteEditorPhase.CONTENT }
         val stored = CopyOnWriteArrayList<Any>()
         val failed = CopyOnWriteArrayList<FailureKind>()

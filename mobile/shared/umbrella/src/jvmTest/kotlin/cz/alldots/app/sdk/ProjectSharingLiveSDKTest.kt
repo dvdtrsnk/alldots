@@ -104,7 +104,9 @@ private class SharingServer {
             get("/api/spaces/{space}/members") { call.json(PEOPLE) }
             get("/api/spaces/{space}/invitations") { call.json("""{"invitations":[]}""") }
             get("/api/spaces/{space}/api/calendar/feed-link") { call.json("""{"active":false,"createdAt":null}""") }
-            get("/api/spaces/{space}/api/calendar/write-through") { call.json("""{"writeThrough":false}""") }
+            get("/api/spaces/{space}/api/calendar/write-through") {
+                call.json("""{"writeThrough":false,"connectedEvents":0}""")
+            }
         }
     }.start(wait = false)
 

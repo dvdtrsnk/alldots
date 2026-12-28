@@ -2,13 +2,10 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.SpaceRole
-import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
-import cz.alldots.app.domain.SpaceDirectory
-import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -52,12 +49,6 @@ class MemberAssignmentTest : MainDispatcherTest() {
         runCurrent()
         return vm
     }
-
-    private fun TestScope.tasks(
-        access: SpaceAccess?,
-        directory: SpaceDirectory?,
-        start: TasksStart = TasksStart(),
-    ) = work.factory(access, directory).tasksViewModel({ WORK_TODAY }, start).also { runCurrent() }
 
     private fun ItemViewModel.assigneeField() = state.value.fields.first { it.propertyKey == "assignees" }
 
@@ -195,5 +186,4 @@ class MemberAssignmentTest : MainDispatcherTest() {
 
             assertTrue(work.updates.isEmpty(), "${work.updates}")
         }
-
 }

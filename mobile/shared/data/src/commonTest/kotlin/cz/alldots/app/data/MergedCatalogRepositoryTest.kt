@@ -81,7 +81,8 @@ class MergedCatalogRepositoryTest {
         when {
             path == "/api/spaces" -> json(
                 """{"spaces":[${listed.joinToString(",") {
-                    """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en"}"""
+                    """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en",""" +
+                        """"project":{"id":"p-$it","name":"S"}}"""
                 }}]}""",
             )
             space in failing || (space == null && "personal" in failing) ->

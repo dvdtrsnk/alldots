@@ -199,7 +199,10 @@ class SpaceApiTest {
     }
 
     private fun spacesBody() = """{"spaces":[${
-        listed.joinToString(",") { """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en"}""" }
+        listed.joinToString(",") {
+            """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en",""" +
+                """"project":{"id":"p-$it","name":"S"}}"""
+        }
     }]}"""
 
     private suspend fun AuthenticatedApi.sendRoute(route: Triple<HttpMethod, String, String?>) =
@@ -409,10 +412,12 @@ class SpaceApiTest {
         val lost = lostSpaces(api)
         val told = (0 until 40).map { step ->
             listed = listOf(SPACE_A, SPACE_B)
+            gone = emptySet()
             api.spaces.refresh()
             api.inSpace(SPACE_A).send(HttpMethod.Get, "/api/items/i1")
             lost.clear()
             listed = listOf(SPACE_B)
+            gone = setOf(SPACE_A)
 
             val asking = launch { api.spaces.refresh(unlisted = SPACE_A) }
             repeat(step) { yield() }

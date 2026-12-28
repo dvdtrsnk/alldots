@@ -17,6 +17,7 @@ import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -294,10 +295,10 @@ class ChangedBehindTest : MainDispatcherTest() {
         }
 
     @Test fun `a project a space refused leaves the list with the next read`() = runTest(dispatcher) {
-        work.onTasks = { RepositoryResult.Content(listOf(aTask("a"))) }
+        work.onTasks = { RepositoryResult.Content(listOf(aTask("a").copy(tenant = Tenant.Space("s1")))) }
         // The queue answers at once; the server refuses the project later, and its task stays in the version it had.
         work.onUpdate = { item, _ -> RepositoryResult.Content(item.copy(project = WORK_PROJECT)) }
-        val vm = work.factory(accessAs(SpaceRole.EDITOR)).tasksViewModel({ WORK_TODAY }, TasksStart())
+        val vm = work.factory().tasksViewModel({ WORK_TODAY }, TasksStart())
         runCurrent()
         fun project() = vm.state.value.groups.flatMap { it.rows }.single().projectId
         vm.onAction(TasksAction.MoveToProject("a", WORK_PROJECT.id))

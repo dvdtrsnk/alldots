@@ -218,8 +218,7 @@ enum CalendarKotlin {
                     account: nil,
                     calendars: [
                         SharedSDK.NewItemCalendar(
-                            id: "c1", name: "Osobní", color: "#007AFF", isDefault: true, account: nil, qualifier: .own,
-                            space: nil
+                            id: "c1", name: "Osobní", color: "#007AFF", isDefault: true, account: nil, qualifier: .own
                         )
                     ]
                 ),
@@ -228,15 +227,15 @@ enum CalendarKotlin {
                     calendars: [
                         SharedSDK.NewItemCalendar(
                             id: "g1", name: "Osobní", color: "#0B8043", isDefault: false, account: icloud,
-                            qualifier: .accountName, space: nil
+                            qualifier: .accountName
                         ),
                         SharedSDK.NewItemCalendar(
                             id: "g2", name: "Rodina", color: "#16A765", isDefault: false, account: icloud,
-                            qualifier: .accountAddress, space: nil
+                            qualifier: .accountAddress
                         ),
                         SharedSDK.NewItemCalendar(
                             id: "g3", name: "Work", color: "#16A765", isDefault: false, account: icloud,
-                            qualifier: .none, space: nil
+                            qualifier: .none
                         )
                     ]
                 ),

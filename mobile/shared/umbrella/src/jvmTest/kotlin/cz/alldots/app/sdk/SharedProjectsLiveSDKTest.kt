@@ -26,6 +26,7 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
@@ -94,7 +95,6 @@ private const val DATABASES = """{"tenant":{"timezone":"UTC","today":"2026-12-10
 private const val SLEEP_OFF = """{"items":[{"id":"sleep","version":"1","properties":{"enabled":false,
     "showInCalendar":false,"muteSemp":false,"alarmSound":"piano","alarmSnooze":false,"goalMinutes":480,
     "prepReminder":false,"prepReminderMinutes":30}}],"nextCursor":null}"""
-
 
 private const val NOTHING_STORED = """{"items":[],"nextCursor":null}"""
 
@@ -481,5 +481,4 @@ class SharedProjectsLiveSDKTest {
             assertEquals(listOf("own-calendar" to null, "family-calendar" to FAMILY_SPACE), calendars())
             assertEquals(setOf("own-task" to null, "family-task" to FAMILY_SPACE), reminders()?.toSet())
         }
-
 }

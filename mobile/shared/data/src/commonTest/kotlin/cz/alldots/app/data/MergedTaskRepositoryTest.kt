@@ -13,7 +13,6 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 private fun taskJson(id: String, name: String) =
     """{"id":"$id","databaseId":"d","version":"1","properties":{"name":"$name"}}"""

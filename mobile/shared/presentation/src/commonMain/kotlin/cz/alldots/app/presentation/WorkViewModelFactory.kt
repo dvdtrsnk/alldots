@@ -17,8 +17,8 @@ import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.TaskList
 import cz.alldots.app.domain.TaskLists
 import cz.alldots.app.domain.TaskRepository
-import cz.alldots.app.domain.map
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.map
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.merge

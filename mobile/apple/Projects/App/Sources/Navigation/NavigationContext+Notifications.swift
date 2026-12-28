@@ -7,8 +7,8 @@ extension NavigationContext {
     /// request, over the page an open chat shows, so that a message being written there stays; the rest opens on the
     /// Calendar tab (the Podrobnosti sheet of the event or the task, the invitations sheet) or, for what is about a
     /// shared project, on the Overview (the profile sheet with the waiting invitations, the project, the list of
-    /// projects). The tab's stack may not exist yet when the app was launched by the tap; the route then waits until the
-    /// tab appears.
+    /// projects). The tab's stack may not exist yet when the app was launched by the tap; the route then waits until
+    /// the tab appears.
     func open(_ target: NotificationTarget, chat: SempChatPresenter) {
         switch target {
         case .event(let id, let spaceId):

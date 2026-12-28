@@ -1,6 +1,5 @@
 package cz.alldots.app.domain
 
-
 /**
  * The person's own place of the project [projectId] of the shared space [spaceId]: the areas it is filed under, which
  * are option keys of their own projects' `tags`, and the project of theirs it stands below. [areas] `null` says

@@ -29,7 +29,8 @@ private const val SERVERS = """[
     {"id":"s2","name":"Local","active":false,"transport":null,"url":null,"syncStatus":"never"},
     {"id":"s3","name":"Broken","active":true,"transport":"sse","url":"https://b.example","syncStatus":"error"}]"""
 private const val OWNED_SPACE =
-    """{"spaces":[{"id":"$SPACE_A","role":"owner","timezone":"UTC","name":"S","locale":"en"}]}"""
+    """{"spaces":[{"id":"$SPACE_A","role":"owner","timezone":"UTC","name":"S","locale":"en",""" +
+        """"project":{"id":"p-$SPACE_A","name":"S"}}]}"""
 
 private fun repositoryOf(recorder: Recorder) = HttpSempSpaceAgentRepository(recorder.api.inSpace(SPACE_A), SPACE_A)
 

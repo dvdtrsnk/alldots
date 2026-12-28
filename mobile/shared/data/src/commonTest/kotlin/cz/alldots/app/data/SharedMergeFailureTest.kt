@@ -76,7 +76,6 @@ class SharedMergeFailureTest {
 
     @Test fun `the next account is asked for its spaces and keeps nothing of the one before`() = runTest {
         val server = ScriptedTenants().apply {
-            projects = listOf(Shared("hand", "kept"))
             add(MINE, row("a"))
         }
         val reads = server.reads()
