@@ -53,8 +53,21 @@ In `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-client-contract.md`
 
 - ````` For a move out of a shared project into the personal tenant `lockedEvents` ````` became ````` For a move out of a shared project, into the personal tenant or into another shared project, `lockedEvents` `````
 
+## A new copy has no offer (2026-12-28)
+
+Question: does the way between write `offer` for a new copy in B? Agreed by the controller.
+
+- **It stays empty, as for a share** (chosen): `offer` holds a write that is not finished yet, and this copy is written whole in one transaction.
+- *Writing it* is rejected: it would announce a write that nobody finishes.
+
+Exact change:
+
+- ````` Here the new copies for B get their ids, are read from the originals, and their `base` and `offer` are written. ````` became ````` Here the new copies for B get their ids, are read from the originals, and their `base` is written; `offer` stays empty, as for a share. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
 
 Actor of *The numbers of the dry run, the helpers and the pages*: the same, 2026-12-28.
+
+Actor of *A new copy has no offer*: the same, 2026-12-28.

@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-28T00:40:36.118Z"
-updatedAt: "2026-12-28T12:32:18.558Z"
+updatedAt: "2026-12-28T13:21:16.129Z"
 closedAt: "2026-12-28T12:22:12.273Z"
 source: null
-approval: {"specSha256":"58afe4c0caa9e63b8141e58853deb5ddf5abdefe9216537218bc51e90be381fa","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T12:32:18.558Z"}
+approval: {"specSha256":"52cf65b2a7c5395a18555d565a3665e17b76b94066b6f4e24b6ae10084bb874d","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T13:21:16.129Z"}
 resolution: {"pullRequests":[],"commit":"7598232efa032c8c52a487e318a38c2a7d5cbe53","at":"2026-12-28T12:22:12.273Z"}
 ---
 **Blocked by:** sp-c3dd6585-716f-478e-a47c-313d4b248808
@@ -41,7 +41,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 - **P: keeps the books.** Only what the person's tenant keeps about the item is written: the map of copies, parked rows, pointers, the document rows of `moved_ids` (below), the create keys of items that left (`moved_create_keys`), proposals to merge events, hand-offs of Semp to a moved project, the state and companions of events, and the mail kept for a shared event. No row of the item, no page and no bytes, not for a moment.
   - What names an item of the set is re-keyed from A to B. Parked rows that name no item stay with A.
   - The map of copies gets the rows of B; those of A's people and companies, and of its files that stay, stay as they are. The row of a health record goes as sp-c3dd6585-716f-478e-a47c-313d4b248808 takes it. A file or page of the set that is itself a copy takes its row along to B; when B has a copy of the same original, it arrives as an item of its own, without a row, so nothing written on it is lost.
-  - Here the new copies for B get their ids, are read from the originals, and their `base` and `offer` are written. Which copies B has is read before the transaction and compared in B's step. When it differs, the whole transaction rolls back and is tried again.
+  - Here the new copies for B get their ids, are read from the originals, and their `base` is written; `offer` stays empty, as for a share. Which copies B has is read before the transaction and compared in B's step. When it differs, the whole transaction rolls back and is tried again.
 - **B: inserts**, with one set of insert code. The new composer turns what was taken into the input of the helpers with which the return and the parts of the share write a tenant, and exports them where needed. Where the input of a helper does not fit, the helper changes; no statement is written a second time.
   - B is not empty. An option key that B has with another meaning gets a new key, as at the return (`addReturnedOptions`).
   - Every task, open or finished, is assigned to the person who moves it (`assignMovedTasks`).
