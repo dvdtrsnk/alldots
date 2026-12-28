@@ -3,8 +3,10 @@
 // codes only.
 import type { Pool, PoolClient } from "pg";
 import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
+import { enqueueProjectTransfer } from "./transferQueue.js";
 
-export type TransferDirection = "share" | "return";
+/** `item` moves a single item of the person into the space; the other two move a whole project. */
+export type TransferDirection = "share" | "return" | "item";
 export type TransferState = "preparing" | "settling" | "done" | "failed" | "cancelled";
 /** The states a transfer ends in; it is never changed after one of them. */
 export type FinishedTransferState = "done" | "failed" | "cancelled";
@@ -49,7 +51,7 @@ export class TransferFailedError extends Error {
 /** So many failed runs end a transfer that has not moved, and raise an operator alert for one that has. */
 export const MAX_TRANSFER_ATTEMPTS = 10;
 
-const DIRECTIONS: readonly TransferDirection[] = ["share", "return"];
+const DIRECTIONS: readonly TransferDirection[] = ["share", "return", "item"];
 const STATES: readonly TransferState[] = ["preparing", "settling", "done", "failed", "cancelled"];
 
 export interface ProjectTransfer {
@@ -57,8 +59,14 @@ export interface ProjectTransfer {
   ownerUserId: string;
   personalTenantId: string;
   spaceTenantId: string;
+  /** The project that moves; of an `item` transfer the item that was named. */
   projectItemId: string;
   direction: TransferDirection;
+  /** Set for an `item` transfer alone: the tenant the item leaves and the one it comes to. */
+  sourceTenantId: string | null;
+  targetTenantId: string | null;
+  /** The project an `item` transfer puts the item into. */
+  targetProjectId: string | null;
   /** A `return` that ends with the project in the owner's trash. */
   trashAfter: boolean;
   state: TransferState;
@@ -101,11 +109,14 @@ interface TransferDbRow {
   finished_at: Date | null;
   calendar_write_through: boolean | null;
   removed_member_ids: string[];
+  source_tenant_id: string | null;
+  target_tenant_id: string | null;
+  target_project_id: string | null;
 }
 
 const COLUMNS = `id, owner_user_id, personal_tenant_id, space_tenant_id, project_item_id, direction, trash_after, state,
   lease_id, lease_until, attempts, progress_at, error_code, bytes_total, bytes_done, created_at, finished_at,
-  calendar_write_through, removed_member_ids`;
+  calendar_write_through, removed_member_ids, source_tenant_id, target_tenant_id, target_project_id`;
 
 function isDirection(value: unknown): value is TransferDirection {
   return typeof value === "string" && (DIRECTIONS as readonly string[]).includes(value);
@@ -138,6 +149,9 @@ function toTransfer(row: TransferDbRow): ProjectTransfer {
     finishedAt: row.finished_at,
     calendarWriteThrough: row.calendar_write_through,
     removedMemberIds: row.removed_member_ids,
+    sourceTenantId: row.source_tenant_id,
+    targetTenantId: row.target_tenant_id,
+    targetProjectId: row.target_project_id,
   };
 }
 
@@ -183,6 +197,28 @@ export async function insertReturnTransfer(
   return toTransfer(requireSingleRow(rows, "project_transfers insert"));
 }
 
+/** Writes a `preparing` transfer of one item from the person's personal tenant; an item has at most one at a time. */
+export async function insertItemTransfer(
+  client: PoolClient,
+  input: {
+    userId: string;
+    personalTenantId: string;
+    spaceTenantId: string;
+    itemId: string;
+    targetProjectId: string;
+  },
+): Promise<ProjectTransfer> {
+  const { rows } = await client.query<TransferDbRow>(
+    `INSERT INTO project_transfers
+       (owner_user_id, personal_tenant_id, space_tenant_id, project_item_id, direction, source_tenant_id,
+        target_tenant_id, target_project_id)
+     VALUES ($1, $2, $3, $4, 'item', $2, $3, $5)
+     RETURNING ${COLUMNS}`,
+    [input.userId, input.personalTenantId, input.spaceTenantId, input.itemId, input.targetProjectId],
+  );
+  return toTransfer(requireSingleRow(rows, "project_transfers insert"));
+}
+
 /** The return of the owner's project that has not finished yet, if there is one. */
 export async function findUnfinishedReturn(
   client: Pool | PoolClient,
@@ -208,7 +244,7 @@ export async function hasSharedSpace(client: PoolClient, userId: string, spaceTe
   return requireSingleRow(rows, "share of a space check").found;
 }
 
-/** Whether a transfer of the space, in the given states, is under way. */
+/** Whether a share or return of the space, in the given states, is under way. */
 export async function hasUnfinishedTransfer(
   client: Pool | PoolClient,
   spaceTenantId: string,
@@ -216,7 +252,7 @@ export async function hasUnfinishedTransfer(
 ): Promise<boolean> {
   const { rows } = await client.query<{ found: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM project_transfers
-       WHERE space_tenant_id = $1 AND finished_at IS NULL
+       WHERE space_tenant_id = $1 AND finished_at IS NULL AND direction <> 'item'
          AND (NOT $2::boolean OR (direction = 'return' AND state = 'preparing'))) AS found`,
     [spaceTenantId, options.returnInPreparationOnly],
   );
@@ -248,14 +284,22 @@ export async function lockUnfinishedTransferIds(client: PoolClient, ownerUserId:
   return rows.map((row) => row.id);
 }
 
-/** Ends transfers the caller holds locked, for an account or a space that is being deleted. */
+/**
+ * Ends transfers the caller holds locked, for an account or a space that is being deleted. Each `item` transfer among
+ * them gets one more run of its job, which tells the person.
+ */
 export async function cancelTransfers(client: PoolClient, transferIds: readonly string[]): Promise<void> {
-  await client.query(
+  const { rows, rowCount } = await client.query<{ id: string; direction: string }>(
     `UPDATE project_transfers
         SET state = 'cancelled', error_code = 'space_closed', lease_id = NULL, lease_until = NULL, finished_at = now()
-      WHERE id = ANY($1::uuid[]) AND finished_at IS NULL`,
+      WHERE id = ANY($1::uuid[]) AND finished_at IS NULL
+      RETURNING id, direction`,
     [transferIds],
   );
+  if (rowCount === 0) return;
+  for (const { id, direction } of rows) {
+    if (direction === "item") await enqueueProjectTransfer(client, id);
+  }
 }
 
 /** Records, by kind, how much of a returned project could not be restored; counts add up. */
@@ -457,7 +501,7 @@ export async function listDueTransferIds(client: Pool | PoolClient): Promise<str
  */
 export async function isProjectSpace(client: Pool | PoolClient, tenantId: string): Promise<boolean> {
   const { rows } = await client.query<{ project_space: boolean }>(
-    `SELECT EXISTS (SELECT 1 FROM project_transfers WHERE space_tenant_id = $1)
+    `SELECT EXISTS (SELECT 1 FROM project_transfers WHERE space_tenant_id = $1 AND direction <> 'item')
          OR EXISTS (SELECT 1 FROM space_profiles WHERE tenant_id = $1 AND project_item_id IS NOT NULL) AS project_space`,
     [tenantId],
   );
@@ -507,7 +551,7 @@ export async function findLastTransfer(
       ? ["space_tenant_id = $1", [by.spaceTenantId]]
       : ["owner_user_id = $1 AND project_item_id = $2", [by.ownerUserId, by.projectId]];
   const { rows } = await client.query<TransferDbRow>(
-    `SELECT ${COLUMNS} FROM project_transfers WHERE ${where} ORDER BY created_at DESC, id LIMIT 1`,
+    `SELECT ${COLUMNS} FROM project_transfers WHERE ${where} AND direction <> 'item' ORDER BY created_at DESC, id LIMIT 1`,
     params,
   );
   return rows[0] ? toTransfer(rows[0]) : null;

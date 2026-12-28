@@ -20,6 +20,7 @@ import {
   listUnaddedMailThreadPointers,
   type MailThreadLink,
 } from "./personalSpaceLinksStore.js";
+import type { ProjectTransfer } from "./transferStore.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
 
 const THREADS_PER_BATCH = 50;
@@ -60,6 +61,10 @@ async function readLinkedThreadId(client: PoolClient, link: MailThreadLink): Pro
   return rows[0]?.id ?? null;
 }
 
+/** A share is the owner's; whoever moves an item adds its mail with no more than an editor's rights. */
+const addingRole = (transfer: ProjectTransfer): "owner" | "editor" =>
+  transfer.direction === "item" ? "editor" : "owner";
+
 /**
  * Adds one linked thread as the owner; a thread with nothing to keep, or a target that is gone, is left out. An add
  * that stopped is finished as the thread's job finishes it, so a take-out made since it was asked for stands.
@@ -74,12 +79,12 @@ async function addLinkedThread(
   if (thread === null) return;
   const { ownerUserId: userId, spaceTenantId: spaceId } = transfer;
   if (link.pending) {
-    await reconcileThreadAdds(pool, { userId, spaceId, role: "owner", thread });
+    await reconcileThreadAdds(pool, { userId, spaceId, role: addingRole(transfer), thread });
     return;
   }
   // A source that was taken out stays so, also while its link is not deleted yet.
   const filter = { userId, sourceThreadIds: thread.ids, projectId: link.projectId, includeRemoved: true };
-  const sources = await inKeptSpace(spaceId, userId, "owner", () =>
+  const sources = await inKeptSpace(spaceId, userId, addingRole(transfer), () =>
     withTransaction(pool, (client) => listSharedMailSources(client, filter)),
   );
   if (sources.length > 0) return;

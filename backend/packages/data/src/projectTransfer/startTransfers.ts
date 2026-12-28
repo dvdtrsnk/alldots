@@ -10,3 +10,4 @@ export {
 export { readProjectSharing, type ProjectSharing } from "./sharingState.js";
 export { readSharingPreview, type SharingPreview } from "./preview.js";
 export { setShareInvitationDelivery, type ShareInvitationDelivery } from "./sendInvitations.js";
+export { moveItemToProject, type MoveItemInput, type MoveItemResult } from "./moveItemToProject.js";

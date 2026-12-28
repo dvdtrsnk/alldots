@@ -87,7 +87,7 @@ export type AdapterHandlerResult =
       keptItems?: KeptItem[];
       attachments?: CaptureAttachmentResponse[];
     }
-  | { status: number; body: unknown };
+  | { status: number; body: unknown; headers?: Record<string, string> };
 
 export type AdapterHandler = (ctx: AdapterRequestContext) => Promise<AdapterHandlerResult>;
 
@@ -221,7 +221,7 @@ export function createAdapterRequestListener(
         if (!moved) throw error;
         result = await answerElsewhere(pool, moved, tenantId, error, execute);
       }
-      sendJson(res, result.status, result.body);
+      sendJson(res, result.status, result.body, result.headers);
     } catch (err) {
       if (err instanceof PayloadTooLargeError) {
         sendJson(res, 413, { error: { code: "payload_too_large" } });

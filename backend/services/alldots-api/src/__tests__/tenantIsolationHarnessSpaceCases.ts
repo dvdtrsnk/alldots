@@ -605,6 +605,11 @@ async function trackHabit(member: Member, spaceId: string, ids: SpaceRowIds): Pr
  * One case per entry that declares `space`. An entry without it needs none: its space form is refused for everyone.
  */
 export const SPACE_CASES: Record<string, SpaceCase> = {
+  "move item to project": {
+    success: 200,
+    slots: ["taskId", "projectItemId"],
+    build: (ids) => POST(`/api/items/${ids.taskId}/move-to-project`, { projectId: ids.projectItemId }),
+  },
   "mail threads": {
     success: 200,
     slots: ["projectItemId"],
