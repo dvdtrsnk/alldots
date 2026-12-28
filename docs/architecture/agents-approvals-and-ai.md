@@ -60,7 +60,7 @@ run. See also [data-model-and-writes.md](data-model-and-writes.md), [transaction
 4. `page.insert`: additive, blocks authored `ai_agent`.
 5. Module agent tools classified `approval: "none"` (reads, writes through non-destructive generic operations, drafts
    nothing sends, the guarded `heartbeat.trigger` on the run's own project, and `project.agentRun.start`, which starts one
-   run in a shared project the chat's person owns; what that run writes obeys this list in the space) (_Handing work to a space_).
+   run in a space the chat's person owns; what that run writes obeys this list in the space) (_Handing work to a space_).
 
 ### Destructive generic operations
 
@@ -708,12 +708,11 @@ run is flagged counts too, for the history carries the text on. A run of a threa
 that needs no approval of its own is held for one (`createApprovalGatedMcpInvokeTool`). No tool sends mail without a
 person's approval anyway.
 
-A run that a hand-off starts from a run holding such text is flagged too, and so is the run that continues after the
-outcome of an approved operation in a shared project.
+A run that a hand-off starts from a run holding such text is flagged too.
 
 ### Handing work to a space
 
-A Semp chat hands a task to the agent of a shared project its person owns
+A Semp chat hands a task to the agent of a project of a space its person owns
 (`backend/packages/data/src/semp/sempSpaceHandoffTools.ts`). The agent works in the space with the space's own tools and
 grants, as any run of the space does (_Agents of a space project_).
 
