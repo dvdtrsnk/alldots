@@ -14,7 +14,7 @@ extension TranscriptScreen {
     var contextSection: some View {
         Section {
             if state.eventId != nil { eventRow }
-            contextRow("transcript.context.project", values: state.project.map { [$0] } ?? [])
+            projectRow
             contextRow("transcript.context.company", values: state.company.map { [$0] } ?? [])
             contextRow("transcript.context.people", values: state.people)
         } footer: {
@@ -22,20 +22,47 @@ extension TranscriptScreen {
         }
     }
 
-    /// The event the recording belongs to. It opens the event's page, which a shared space has none of, so there it is
-    /// only named.
+    /// The event the recording belongs to; it opens the page of the event.
     @ViewBuilder var eventRow: some View {
         let row = LabeledContent {
             Text(eventName).foregroundStyle(Theme.Colors.secondaryText)
         } label: {
             Text("transcript.context.event", bundle: .module)
         }
-        if state.opensEventPage {
-            Button { viewModel.send(.openEvent) } label: { row }
-                .listRowButton()
-                .accessibilityIdentifier(RecordingsIdentifiers.eventRow)
+        Button { viewModel.send(.openEvent) } label: { row }
+            .listRowButton()
+            .accessibilityIdentifier(RecordingsIdentifiers.eventRow)
+    }
+
+    /// The project of the recording; it opens the choice of another one for a person who may change it.
+    @ViewBuilder var projectRow: some View {
+        if let action = state.projectRowAction {
+            Button { viewModel.send(action) } label: {
+                HStack(spacing: Theme.Spacing.small) {
+                    projectLabel
+                    Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(.tertiary)
+                }
+            }
+            .listRowButton()
+            .accessibilityIdentifier(RecordingsIdentifiers.projectRow)
         } else {
-            row.accessibilityIdentifier(RecordingsIdentifiers.eventRow)
+            projectLabel
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(RecordingsIdentifiers.projectRow)
+        }
+    }
+
+    var projectLabel: some View {
+        LabeledContent {
+            HStack(spacing: 4) {
+                if state.project?.inherited == true {
+                    Image(systemName: "link").foregroundStyle(Theme.Colors.accent)
+                }
+                Text(contextText(state.project.map { [$0] } ?? [])).foregroundStyle(Theme.Colors.secondaryText)
+                if state.project?.isShared == true { SharedProjectMark() }
+            }
+        } label: {
+            Text("transcript.context.project", bundle: .module)
         }
     }
 

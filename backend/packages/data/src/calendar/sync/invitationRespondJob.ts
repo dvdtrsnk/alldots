@@ -177,7 +177,17 @@ export async function occurrenceOf(
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   const series = events === null ? null : await getItemById(client, events.id, seriesItemId);
   const own = series?.properties.timeZone;
-  return { recurrenceId, timeZone: typeof own === "string" ? own : (await getCalendarClock(client)).zone };
+  return seriesOccurrence(client, recurrenceId, typeof own === "string" ? own : null);
+}
+
+/** The occurrence in its series' own zone, else the current tenant's; none for an all-day series. */
+export async function seriesOccurrence(
+  client: PoolClient,
+  recurrenceId: string,
+  seriesTimeZone: string | null,
+): Promise<SeriesOccurrence> {
+  if (!recurrenceId.includes("T")) return { recurrenceId, timeZone: null };
+  return { recurrenceId, timeZone: seriesTimeZone ?? (await getCalendarClock(client)).zone };
 }
 
 /**

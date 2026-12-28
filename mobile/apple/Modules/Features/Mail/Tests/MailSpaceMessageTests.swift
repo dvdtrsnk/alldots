@@ -30,38 +30,42 @@ final class MailSpaceMessageTests: XCTestCase {
     }
 
     // MARK: - Names
-    func testALinkNamesItsProjectAndSpaceAndOpensUntilTheSpaceDoesNotHaveTheProject() {
+    func testALinkIsNamedByItsProjectAndBelowTheRootByBothAndOpensUntilTheProjectIsGone() {
         let project = MailSpaceProjectRef(spaceId: "s1", projectId: "p1")
         let item = MailSpaceItem(kind: .project, spaceId: "s1", itemId: "p1")
         let unnamed = String(localized: "mail.space.project.unnamed", bundle: .module)
         let unavailable = String(localized: "mail.space.project.unavailable", bundle: .module)
-        let cases: [(view: MailSpaceProjectView, title: String, item: MailSpaceItem?)] = [
-            (
-                MailSpaceProjectView(project: project, phase: .ready, projectName: "House", spaceName: "Family"),
-                "House \u{00B7} Family", item
-            ),
-            (MailSpaceProjectView(project: project), unnamed, item),
-            (
-                MailSpaceProjectView(project: project, phase: .error, spaceName: "Family"),
-                "\(unnamed) \u{00B7} Family", item
-            ),
-            (
-                MailSpaceProjectView(project: project, phase: .unavailable, usable: false, spaceName: "Family"),
-                "\(unavailable) \u{00B7} Family", nil
+        func view(
+            _ phase: MailSpaceProjectPhase = .ready,
+            name: String? = nil,
+            root: String? = nil
+        ) -> MailSpaceProjectView {
+            MailSpaceProjectView(
+                project: project,
+                phase: phase,
+                usable: phase != .unavailable,
+                projectName: name,
+                spaceName: root
             )
-        ]
-        for (view, title, item) in cases {
-            XCTAssertEqual(view.title, title)
-            XCTAssertEqual(view.item, item)
         }
-    }
-
-    func testVoiceOverReadsALinkAndOneItsSpaceDoesNotHaveAnyMore() {
-        let project = MailSpaceProjectRef(spaceId: "s1", projectId: "p1")
-        let ready = MailSpaceProjectView(project: project, phase: .ready, projectName: "House", spaceName: "Family")
-        XCTAssertTrue(ready.accessibilityText.contains("House \u{00B7} Family"))
-        let gone = MailSpaceProjectView(project: project, phase: .unavailable, usable: false, spaceName: "Family")
-        XCTAssertEqual(gone.accessibilityText, String(localized: "mail.space.linked.unavailable", bundle: .module))
+        let cases: [(view: MailSpaceProjectView, title: String, isRoot: Bool, item: MailSpaceItem?)] = [
+            (view(name: "Home", root: "Home"), "Home", true, item),
+            (view(name: "Kitchen", root: "Home"), "Home > Kitchen", false, item),
+            (view(name: "Kitchen"), "Kitchen", false, item),
+            (view(.loading), unnamed, false, item),
+            (view(.error, root: "Home"), "Home > \(unnamed)", false, item),
+            (view(.unavailable, root: "Home"), "Home > \(unavailable)", false, nil),
+            (view(.unavailable, name: "Home", root: "Home"), unavailable, true, nil)
+        ]
+        for (view, title, isRoot, item) in cases {
+            XCTAssertEqual(view.title, title)
+            XCTAssertEqual(view.isRoot, isRoot, title)
+            XCTAssertEqual(view.item, item, title)
+            let linked = view.usable
+                ? "Added to \(title)"
+                : String(localized: "mail.space.linked.unavailable", bundle: .module)
+            XCTAssertEqual(view.accessibilityText, linked)
+        }
     }
 
     // MARK: - Question

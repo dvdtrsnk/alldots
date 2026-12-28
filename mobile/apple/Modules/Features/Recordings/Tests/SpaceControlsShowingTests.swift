@@ -5,7 +5,7 @@ import XCTest
 @testable import RecordingsFeature
 
 /// What the recordings and the transcript offer in a shared space: a member who can only read has no recorder and no
-/// editing control, and a space's transcript opens no event page.
+/// editing control.
 final class SpaceControlsShowingTests: XCTestCase {
 
     // MARK: - Recorder
@@ -26,18 +26,16 @@ final class SpaceControlsShowingTests: XCTestCase {
             let inSpace: Bool
             let readOnly: Bool
             let offers: Bool
-            let opensEvent: Bool
             let explainsSemp: Bool
         }
         let cases = [
-            Case(inSpace: false, readOnly: false, offers: true, opensEvent: true, explainsSemp: true),
-            Case(inSpace: true, readOnly: false, offers: true, opensEvent: false, explainsSemp: false),
-            Case(inSpace: true, readOnly: true, offers: false, opensEvent: false, explainsSemp: false)
+            Case(inSpace: false, readOnly: false, offers: true, explainsSemp: true),
+            Case(inSpace: true, readOnly: false, offers: true, explainsSemp: false),
+            Case(inSpace: true, readOnly: true, offers: false, explainsSemp: false)
         ]
         for row in cases {
             let state = TranscriptState(inSpace: row.inSpace, readOnly: row.readOnly)
             XCTAssertEqual(state.offersChanges, row.offers, "\(row)")
-            XCTAssertEqual(state.opensEventPage, row.opensEvent, "\(row)")
             XCTAssertEqual(state.explainsSemp, row.explainsSemp, "\(row)")
         }
     }

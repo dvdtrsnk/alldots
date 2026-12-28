@@ -2,13 +2,16 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The sheet that adds the thread to a shared project the person may edit: the open ones, each shown by its path. A tap
-/// on a project asks the shared ViewModel, which closes the sheet and asks the person to confirm.
+/// The sheet that adds the thread to a shared project the person may edit: the open ones, each shown by its path, with
+/// a search over them. A tap on a project asks the shared ViewModel, which closes the sheet and asks the person to confirm.
 struct MailSpacePickerSheet: View {
 
     // MARK: - Dependencies
     let state: MailThreadSpaceState
     let send: (MailThreadSpaceAction) -> Void
+
+    // MARK: - State
+    @State private var query = ""
 
     // MARK: - Body
     var body: some View {
@@ -18,6 +21,7 @@ struct MailSpacePickerSheet: View {
                 if let failure = picker.failure { MailSpaceFailureSection(failure: failure) }
             }
             .formStyle(.grouped)
+            .searchable(text: $query)
             .navigationTitle(Text("mail.space.picker.title", bundle: .module))
             .inlineNavigationTitle()
             .toolbar {
@@ -52,7 +56,9 @@ private extension MailSpacePickerSheet {
             case .ready where picker.projects.isEmpty:
                 Text("mail.space.picker.empty", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
             case .ready:
-                ForEach(picker.projects) { project in row(project) }
+                ForEach(picker.projects.filter { ProjectPath.matches($0.path, search: query) }) { project in
+                    row(project)
+                }
             }
         } footer: {
             Text("mail.space.picker.footer", bundle: .module)
@@ -67,14 +73,18 @@ private extension MailSpacePickerSheet {
             if let spaceId = project.spaceId { send(.link(spaceId: spaceId, projectId: project.id)) }
         } label: {
             HStack {
-                Text(verbatim: ProjectPath.text(project.path)).foregroundStyle(.primary)
+                HStack(spacing: 4) {
+                    Text(verbatim: ProjectPath.text(project.path))
+                        .foregroundStyle(.primary)
+                        .accessibilityLabel(Text(verbatim: project.path.joined(separator: ", ")))
+                    if project.isShared { SharedProjectMark() }
+                }
                 Spacer(minLength: 0)
                 if isLinked { Image(systemName: "checkmark").foregroundStyle(Theme.Colors.accent) }
             }
         }
         .listRowButton()
         .disabled(state.writingLink || isLinked)
-        .accessibilityLabel(Text(verbatim: project.path.joined(separator: ", ")))
         .accessibilityAddTraits(isLinked ? .isSelected : [])
         .accessibilityIdentifier(MailIdentifiers.spacePickerProjectPrefix + project.id)
     }

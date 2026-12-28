@@ -18,7 +18,7 @@ import type { ItemRow } from "../types.js";
 import { listMemberValues } from "../personalValues/memberPropertyValuesStore.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { hasActivePersonalTenant, inPersonalTenantScopeOf } from "../tenancy/userTenants.js";
-import { assertBoundEventWritable } from "./boundEventWriteGuard.js";
+import { assertBoundEventWritable, getWritersBinding, takeSourceForWriter } from "./boundEventWriteGuard.js";
 import { getActiveAnsweringBinding } from "./calendarBindingStore.js";
 import { originalStartOf } from "./cancelledOccurrences.js";
 import {
@@ -37,11 +37,17 @@ import { changeSharedEventInvitees } from "./sharedEventGuests.js";
 import { respondToInvitation } from "./invitationRouteHandlers.js";
 import { recurrenceDatesInZone } from "./recurrenceExpansion.js";
 import { EVENT_RECURRENCE_ID_PROPERTY_KEY, formatLocalStart } from "./syncedEventFields.js";
-import type { RemoteEvent, RemoteParticipant } from "./sync/adapter.js";
+import type { RemoteEvent } from "./sync/adapter.js";
 import { attendeeRights } from "./sync/attendeeRights.js";
+import type { SyncMode } from "../mail/mailAccountSyncStateStore.js";
 import { storedEvent } from "./sync/boundEventCopy.js";
 import { BOUND_EVENT_RESPONSE_PROPERTY_KEY } from "./sync/boundEventReplyHooks.js";
-import { enqueueCalendarAttendeesChange, MAX_ATTENDEES_PER_CHANGE } from "./sync/attendeesChangeJob.js";
+import {
+  enqueueCalendarAttendeesChange,
+  MAX_ATTENDEES_PER_CHANGE,
+  type CalendarAttendeesChangePayload,
+} from "./sync/attendeesChangeJob.js";
+import { enqueueCalendarBoundAttendeesChange } from "./sync/boundAttendeesChangeJob.js";
 import { readCalendarSyncAccount } from "./sync/calendarAccountSyncJob.js";
 import { baseSnapshotSchema } from "./sync/calendarSyncSchemas.js";
 import {
@@ -330,9 +336,11 @@ async function listedAttendance(
 
 /** A member's own copy of a space meeting, read in the member's personal tenant. */
 interface OwnCopy {
-  meeting: { organizer: RemoteParticipant | null; attendees: RemoteParticipant[] };
+  meeting: Pick<RemoteEvent, "organizer" | "attendees" | "guestsCanInviteOthers">;
   ownAddresses: string[];
   readOnly: boolean;
+  /** `null` when the account's sync cannot be read. */
+  syncMode: SyncMode | null;
 }
 
 /** `null` when the member's account has no copy, or one it cannot be read from. */
@@ -357,6 +365,7 @@ async function readOwnCopy(
     meeting: version,
     ownAddresses: await accountOwnAddresses(client, account.id, account.properties),
     readOnly: calendar === null || calendar.properties.readOnly === true,
+    syncMode: (await readCalendarSyncAccount(client, ids, account.id))?.syncMode ?? null,
   };
 }
 
@@ -377,12 +386,15 @@ interface SpaceAttendance {
   /** The series master or single Event, and the user whose mailbox invited its guests, `null` for any other. */
   eventId: string;
   inviter: string | null;
+  /** The binding through which the member may change the Event, `null` when they have none. */
+  writerBindingId: string | null;
 }
 
 /**
  * The attendance of a space Event: read through the member's own copy when their account attends it, else from what
- * the source's calendar last gave (`event_calendar_facts`), with nothing to do; empty when neither says anything.
- * `null` outside a space.
+ * the source's calendar last gave (`event_calendar_facts`), with nothing to answer; empty when neither says anything.
+ * A member invites and removes through `getWritersBinding` when the account of that copy lets them (`attendeeRights`),
+ * the inviter of a meeting invited by mail while they may write. `null` outside a space.
  */
 async function readSpaceAttendance(pool: Pool, rawId: string, userId: string): Promise<SpaceAttendance | null> {
   const scope = currentTenantScope();
@@ -390,20 +402,34 @@ async function readSpaceAttendance(pool: Pool, rawId: string, userId: string): P
   const spaceId = scope.tenantId;
   const found = await withTransaction(pool, async (client) => {
     const target = await resolveTarget(client, await eventsOf(client), rawId);
+    const inviter = (await getMailFacts(client, target.seriesItemId)).invitedBy;
     return {
       target,
       facts: await getEventCalendarFacts(client, spaceId, target.seriesItemId),
-      inviter: (await getMailFacts(client, target.seriesItemId)).invitedBy,
+      inviter,
       binding: await getActiveAnsweringBinding(client, spaceId, target.seriesItemId, userId),
+      writer: inviter === null ? await getWritersBinding(client, spaceId, target.seriesItemId, userId) : null,
     };
   });
-  const { target, facts, inviter, binding } = found;
-  const copy =
-    binding !== null && (await hasActivePersonalTenant(pool, userId))
+  const { target, facts, inviter, binding, writer } = found;
+  const [copy, writerCopy] =
+    (binding !== null || writer !== null) && (await hasActivePersonalTenant(pool, userId))
       ? await inPersonalTenantScopeOf(pool, userId, () =>
-          withTransaction(pool, (client) => readOwnCopy(client, spaceId, target, binding.calendarItemId)),
+          withTransaction(pool, async (client) => [
+            binding === null ? null : await readOwnCopy(client, spaceId, target, binding.calendarItemId),
+            writer === null ? null : await readOwnCopy(client, spaceId, target, writer.calendarItemId),
+          ]),
         )
-      : null;
+      : [null, null];
+  const rights =
+    writerCopy === null || writerCopy.syncMode === null
+      ? null
+      : attendeeRights({
+          ...writerCopy.meeting,
+          ownAddresses: writerCopy.ownAddresses,
+          readOnly: writerCopy.readOnly,
+          syncMode: writerCopy.syncMode,
+        });
   // A copy whose account is no attendee says nothing of the reader: they read what every member reads.
   const own = copy !== null && providerAttends(copy.meeting, copy.ownAddresses) ? copy : null;
   const meeting = own?.meeting ?? facts ?? { organizer: null, attendees: [] };
@@ -415,14 +441,15 @@ async function readSpaceAttendance(pool: Pool, rawId: string, userId: string): P
     attendance: {
       ...listed,
       canRespond,
-      canInvite: invites,
-      canRemove: invites,
+      canInvite: invites || rights?.canInvite === true,
+      canRemove: invites || rights?.canRemove === true,
       recurring: target.recurring,
     },
     answering: canRespond ? own : null,
     lock: facts?.lock ?? null,
     eventId: target.seriesItemId,
     inviter,
+    writerBindingId: writer?.id ?? null,
   };
 }
 
@@ -639,12 +666,59 @@ function cannotChangeAttendees(): ConflictError {
   );
 }
 
+type AttendeeChangeRequest = Pick<CalendarAttendeesChangePayload, "add" | "remove">;
+
+/**
+ * Queues a member's change of the guests of a space Event that no mailbox invited to, through their own calendar. The
+ * transaction takes the locks of a write of the Event and makes their binding the source first; a refusal rolls it back.
+ */
+async function queueBoundAttendeesChange(
+  pool: Pool,
+  rawId: string,
+  userId: string,
+  inSpace: SpaceAttendance,
+  { add, remove }: AttendeeChangeRequest,
+  onlyOccurrence: boolean,
+): Promise<void> {
+  const scope = currentTenantScope();
+  if (scope?.kind !== "tenant") throw new Error("A space's guests are changed in the space's scope");
+  const spaceId = scope.tenantId;
+  const { canInvite, canRemove } = inSpace.attendance;
+  const allowed = (add.length === 0 || canInvite) && (remove.length === 0 || canRemove);
+  await withTransaction(pool, async (client) => {
+    const target = await resolveTarget(client, await eventsOf(client), rawId);
+    const eventId = target.seriesItemId;
+    const writer = allowed ? await getWritersBinding(client, spaceId, eventId, userId, { lock: true }) : null;
+    // The rights were read for one binding, outside this transaction.
+    if (writer === null || writer.id !== inSpace.writerBindingId) {
+      // A lock whose rule refuses the reader says why; everything else is a conflict.
+      if ((await getEventCalendarFacts(client, spaceId, eventId))?.lock != null) {
+        await assertBoundEventWritable(client, eventId, "user");
+      }
+      throw cannotChangeAttendees();
+    }
+    if (onlyOccurrence && target.recurrenceId === null) {
+      throw new ValidationError("Only an occurrence of a series can be changed alone", { field: "onlyOccurrence" });
+    }
+    await takeSourceForWriter(client, spaceId, eventId, writer.id);
+    await enqueueCalendarBoundAttendeesChange(client, {
+      eventItemId: eventId,
+      userId,
+      bindingId: writer.id,
+      add,
+      remove,
+      ...(onlyOccurrence && target.recurrenceId !== null ? { recurrenceId: target.recurrenceId } : {}),
+    });
+  });
+}
+
 /**
  * `POST /api/calendar/events/:id/attendance/invitees`. An Event in an account calendar queues the change to its
  * provider (`calendarAttendeesChange`) for the series or single Event, or with `onlyOccurrence` for the occurrence
- * the id names, and answers 202; an add needs `canInvite` and a remove `canRemove` (409 otherwise). An Event outside
- * an account calendar invites the named people from a mailbox and withdraws invitations (`changeEventInvitees`) and
- * answers 200.
+ * the id names, and answers 202; an add needs `canInvite` and a remove `canRemove` (409 otherwise). A space Event
+ * that no mailbox invited to queues `calendarBoundAttendeesChange` the same way, through the member's own calendar. An
+ * Event outside an account calendar invites the named people from a mailbox and withdraws invitations
+ * (`changeEventInvitees`) and answers 200.
  */
 export function createChangeEventInviteesRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteBody & RouteUser): Promise<CustomRouteResult<{ queued: boolean }>> => {
@@ -664,7 +738,10 @@ export function createChangeEventInviteesRouteHandler(pool: Pool) {
       throw new ValidationError("A change names at least one address to add or remove", { field: "add" });
     }
     const userId = ctx.identity.user.id;
-    // Guests are invited and removed at the provider alone: a space sends nothing, and says why when it is the lock.
+    const changes = {
+      add: add.map((invitee) => ({ email: normalizeEmailAddress(invitee.email), name: invitee.name ?? null })),
+      remove,
+    };
     const inSpace = await readSpaceAttendance(pool, rawId, userId);
     if (inSpace !== null && inSpace.inviter === userId) {
       if (onlyOccurrence) {
@@ -689,6 +766,11 @@ export function createChangeEventInviteesRouteHandler(pool: Pool) {
       });
       return { status: 200, body: { queued: false } };
     }
+    if (inSpace !== null && inSpace.inviter === null) {
+      await queueBoundAttendeesChange(pool, rawId, userId, inSpace, changes, onlyOccurrence);
+      return { status: 202, body: { queued: true } };
+    }
+    // Only the inviter changes the guests of a meeting invited by mail.
     if (inSpace !== null) {
       if (inSpace.lock !== null) {
         await withTransaction(pool, async (client) => {
@@ -733,8 +815,7 @@ export function createChangeEventInviteesRouteHandler(pool: Pool) {
       if ((add.length > 0 && !canInvite) || (remove.length > 0 && !canRemove)) throw cannotChangeAttendees();
       await enqueueCalendarAttendeesChange(client, {
         eventItemId: target.seriesItemId,
-        add: add.map((invitee) => ({ email: normalizeEmailAddress(invitee.email), name: invitee.name ?? null })),
-        remove,
+        ...changes,
         ...(onlyOccurrence && target.recurrenceId !== null ? { recurrenceId: target.recurrenceId } : {}),
       });
       return true;

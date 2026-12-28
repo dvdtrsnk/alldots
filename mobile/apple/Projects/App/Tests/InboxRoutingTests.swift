@@ -52,6 +52,23 @@ final class InboxRoutingTests: XCTestCase {
     }
 
     @MainActor
+    func testAProjectAndAFileOpenInTheSpaceTheyNameElsePersonally() {
+        for space in ["s1", nil] {
+            let (router, stack) = makeRouter()
+            router.showItem(databaseKey: "projects", itemId: "p1", spaceId: space)
+            router.showItem(databaseKey: "files", itemId: "f1", spaceId: space)
+            XCTAssertEqual(
+                stack.pushed,
+                [.collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: space)]
+            )
+            XCTAssertEqual(
+                stack.sheets,
+                [.itemSheet(itemId: "f1", databaseKey: "files", tab: .overview, space: space)]
+            )
+        }
+    }
+
+    @MainActor
     func testTheInboxOfATabIsPushedOntoThatTab() {
         let context = NavigationContext()
         let overview = InboxStackSpy()

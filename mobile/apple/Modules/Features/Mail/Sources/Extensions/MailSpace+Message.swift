@@ -28,7 +28,8 @@ extension MailSpaceFailure {
 // MARK: - Names
 extension MailSpaceProjectView {
 
-    /// The project with its space, as the thread and the list name it; what is known of it while a name is missing.
+    /// The project as the thread and the list name it: its name, below the name of the shared root when it is a
+    /// subproject; what is known of it while a name is missing.
     var title: String {
         switch phase {
         case .unavailable:
@@ -39,7 +40,14 @@ extension MailSpaceProjectView {
     }
 
     private func named(_ project: String) -> String {
-        [project, spaceName].compactMap(\.self).joined(separator: " \u{00B7} ")
+        guard let spaceName, projectName != spaceName else { return project }
+        return ProjectPath.text([spaceName, project])
+    }
+
+    /// Whether the project is the root of the shared project, which carries the mark.
+    var isRoot: Bool {
+        guard let projectName else { return false }
+        return projectName == spaceName
     }
 
     /// The link as VoiceOver reads it.
@@ -56,6 +64,19 @@ extension MailSpaceProjectView {
 }
 
 // MARK: - Question
+/// The buttons of the question; `add` alone shares the conversation.
+enum MailShareChoice: CaseIterable {
+    case add
+    case cancel
+
+    var action: MailThreadSpaceAction {
+        switch self {
+        case .add: .confirmLink
+        case .cancel: .dismissLink
+        }
+    }
+}
+
 extension MailShareQuestion {
 
     var title: String {

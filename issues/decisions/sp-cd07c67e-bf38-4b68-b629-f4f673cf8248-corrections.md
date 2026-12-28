@@ -16,6 +16,42 @@ Exact changes in `issues/items/sp-cd07c67e-bf38-4b68-b629-f4f673cf8248.md`:
 - ````` - Modules/Features/Habits: `Sources`, `Tests/HabitsViewModelTests.swift`⏎ ````` became ````` - Modules/Features/Habits: `Sources`, `Tests/HabitsViewModelTests.swift`⏎- Modules/Core/CoreKit: `Sources/Models/RefusedTask.swift`, `Sources/Shared/SharedTasksScreenModel.swift`, `Tests/SharedTasksActionMappingTests.swift` (the assignees of a refused task only)⏎ `````
 - ````` `TasksViewModelTests`: both answers of the question are sent once, and three offers in a row each show. ````` became ````` `TasksViewModelTests`: both answers of the question are sent once, and three offers in a row each show; the details asked for with a move open once, after it was confirmed, cancelled, refused or made without a question, and not when another card was opened before; a refused new task keeps the people picked. `````
 
+## The shared rule for a move, asked and not copied (2026-12-28)
+
+Question: the review of the pull request found that `TaskDraft.leavesTenant` repeats `movesToAnotherTenant` of the shared layer in Swift. Asked by the controller; the review is right.
+
+- **A bridge to the rule** (chosen): a function of the presentation layer, which is exported, and one of CoreKit. The rule stays where the shared ViewModels use it.
+- *Exporting the domain module.* Rejected: the framework is narrow on purpose, and one function does not open a layer.
+- *A value in the shared state.* Rejected: the answer depends on the project chosen in an open card, which the state does not know.
+- *The shared ViewModel keeps the id of the task and opens the details itself.* Rejected here: it would move the waiting, which is built and tested, into another layer; the copy goes without it.
+- *A copy with the same tests.* Rejected: the first one had already differed, for a project nobody offers.
+
+sp-8e3d9f01-bebd-4378-b350-c6974980f5b7 has no such copy: "Details" of a card on the Mac leaves the card and opens the task in the peek at once, whatever its project. The peek is a panel beside the page, not a sheet over it, so the question of `TasksPage` comes over it and the page follows its item; nothing there has to know beforehand whether a move will ask. That another tenant's project drops the people picked compares the `spaceId` of two values on both platforms and is another rule.
+
+The line about VoiceOver is explained in `issues/decisions/sp-4c9ca67a-5566-4825-a3ce-fb0a4e8dd28d-corrections.md`.
+
+Exact changes in `issues/items/sp-cd07c67e-bf38-4b68-b629-f4f673cf8248.md`:
+
+- ````` after "Cancel", after a refusal was read, and when nothing was asked. ````` became ````` after "Cancel", after a refusal was read, and when nothing was asked. Whether the card's project is of another tenant is the shared rule `movesToAnotherTenant` (`ProjectTree.kt`), by which the shared ViewModel decides about the move; Swift asks it and has no copy, for with another answer the details would wait for a move that never comes. The domain is not exported to Swift, so the presentation layer gets `taskLeavesTenant(spaceId: String?, currentProjectId: String?, projectId: String?, chosen: ProjectRef?): Boolean` (new `TaskMoves.kt`), which only calls it with `tenantOf(spaceId)`, and CoreKit `TaskRow.leavesTenant(choosing projectId: String?, of options: [TaskFilterOption]) -> Bool` (new `Sources/Shared/TaskRow+Tenant.swift`), which hands over the option with that id, or none when it is not among them. The screen calls that; `TaskDraft` has no such function. `````
+- ````` (the assignees of a refused task only) ````` became ````` (the assignees of a refused task only); `Sources/Shared/TaskRow+Tenant.swift` and `Tests/TaskRowTenantTests.swift` (new)⏎- mobile/shared/presentation: `TaskMoves.kt` and `TaskMovesTest.kt` (new, step 5); nothing else of the shared layer `````
+- ````` and set back by another project.⏎ ````` became ````` and set back by another project.⏎- `TaskMovesTest` (Kotlin) and `TaskRowTenantTests` (CoreKit): a row of a shared project with its own project, another one of its tenant, another shared project, a personal one, none, and one that is not offered; a personal row with a shared project, a personal one and none.⏎ `````
+- ````` VoiceOver reads the title, the project, "shared project" and the assignees of a row; ````` became ````` The accessibility tree (label, value, traits, order) of a row, read on the running app, has the title, the project, "shared project" and the assignees; `````
+
+## The mark at the project of the details (2026-12-28)
+
+Question: the trial of the Mac found no shared mark in the row "Project" of a task or an event of a shared project. The mapper of an item makes its project from a relation, which has no such value, and nothing filled it, so the iPhone, which reads `state.project.isShared`, draws none either. Where is it filled? Decided by the controller: by this issue, which merges first.
+
+- **In the shared ViewModel of the details, by the catalog** (chosen). The transcript already does the same, both apps get the value, and no route changes.
+- *In each app, from the choices of the project.* Rejected: they are read only when the picker opens, and the rule would be there twice.
+- *In the answer of the server.* Rejected: a relation of an item would have to know the space's project, for a value the app can read.
+- *By sp-8e3d9f01-bebd-4378-b350-c6974980f5b7, where it was found.* Rejected: the iPhone would have no mark until the Mac lands.
+
+Exact changes in `issues/items/sp-cd07c67e-bf38-4b68-b629-f4f673cf8248.md`:
+
+- ````` - `ProjectPickerPage`: `SharedProjectMark` behind the path of a choice with `isShared`, and in the row "Project" of the Podrobnosti. ````` became ````` - `ProjectPickerPage`: `SharedProjectMark` behind the path of a choice with `isShared`, and in the row "Project" of the Podrobnosti. The project of a shown item comes from a relation (`WorkItemMapper.toProject()`), which does not say whether it is shared, so the shared layer fills `ItemDetailsState.project.isShared` for the iPhone and the Mac: new `ItemDetailsSharedMark.kt`, used by `ItemDetailsViewModel`. For an item of a space it asks the catalog of `ItemDetailsDependencies.choices` once, when there is a project to show, and marks the project whose id is that of a project with `isShared`, as `TranscriptViewModel.markShared()` does; a subproject has no mark. The mark stays right after every write and every choice of another project. When the catalog cannot be read there is no mark and no notice. An item of the person's own asks nothing. `````
+- ````` - mobile/shared/presentation: `TaskMoves.kt` and `TaskMovesTest.kt` (new, step 5); nothing else of the shared layer ````` became ````` - mobile/shared/presentation: `TaskMoves.kt` and `TaskMovesTest.kt` (new, step 5); `ItemDetailsSharedMark.kt` and `ItemDetailsSharedMarkTest.kt` (new, step 5), `ItemDetailsViewModel.kt` (its use only); nothing else of the shared layer `````
+- ````` - `TaskRowCopyTests`: the names for nobody ````` became ````` - `ItemDetailsSharedMarkTest` (Kotlin, run): the project of a task and of an event of a shared project says that it is shared, also after an edit and after the project is chosen again; its subproject does not; an item without a project and one of the person's own ask nothing; a catalog that cannot be read gives no mark and no notice.⏎- `TaskRowCopyTests`: the names for nobody `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28; *The shared rule for a move, asked and not copied* 2026-12-28; *The mark at the project of the details* 2026-12-28.

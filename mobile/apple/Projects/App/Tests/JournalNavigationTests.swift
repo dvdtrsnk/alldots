@@ -9,7 +9,7 @@ final class JournalNavigationTests: XCTestCase {
     @MainActor
     func testAnEventOpensItsSheetOnItsPage() throws {
         let (router, stack) = makeRouter()
-        router.showEvent(id: "e1")
+        router.showEvent(id: "e1", spaceId: nil)
         XCTAssertEqual(stack.sheets, [.details(ItemDetailsTarget(kind: .event, id: "e1"))])
         guard case .details(let target) = try XCTUnwrap(stack.sheets.first) else { return XCTFail("No sheet") }
         XCTAssertEqual(target.opening, .page)
@@ -33,6 +33,29 @@ final class JournalNavigationTests: XCTestCase {
         let (router, stack) = makeRouter()
         router.showInbox()
         XCTAssertEqual(stack.pushed, [.inbox(tab: .journal)])
+    }
+
+    @MainActor
+    func testAnEventOfASharedProjectOpensOnItsPageInItsSpace() throws {
+        let (router, stack) = makeRouter()
+        router.showEvent(id: "e1", spaceId: "s1")
+        XCTAssertEqual(stack.sheets, [.details(ItemDetailsTarget(kind: .event, id: "e1", space: "s1"))])
+        guard case .details(let target) = try XCTUnwrap(stack.sheets.first) else { return XCTFail("No sheet") }
+        XCTAssertEqual(target.opening, .page)
+    }
+
+    @MainActor
+    func testWhatAnInboxItemMadeOpensInTheSpaceItNames() {
+        for space in ["s1", nil] {
+            let (router, stack) = makeRouter()
+            router.showItem(itemId: "t1", databaseKey: "tasks", spaceId: space)
+            router.showItem(itemId: "p1", databaseKey: "projects", spaceId: space)
+            XCTAssertEqual(stack.sheets, [.details(ItemDetailsTarget(kind: .task, id: "t1", space: space))])
+            XCTAssertEqual(
+                stack.pushed,
+                [.collectionItem(itemId: "p1", databaseKey: "projects", tab: .journal, space: space)]
+            )
+        }
     }
 
     // MARK: - Helpers

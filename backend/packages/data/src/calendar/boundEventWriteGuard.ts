@@ -18,7 +18,7 @@
 // sync does.
 //
 // An Event with a locked row in `event_calendar_facts` follows another rule, to which the switch adds nothing: only a
-// member whose own calendar has the Event with the right to change it may (`ALLOWS_CHANGE_SQL`), else the answer is
+// member whose own calendar has the Event with the right to change it may (`getWritersBinding`), else the answer is
 // 403 `calendar_event_locked` with the lock as `reason`. Their change goes out through their own calendar, so the
 // pre-lock hook makes their binding the `sourceOfTruth` first. A locked Event without a source can still be trashed
 // and restored by the space's owner.
@@ -27,6 +27,7 @@
 // whose mailbox invited them changes its calendar fields, trashes and restores it, and no binding opens it.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
+import { z } from "zod";
 import { currentActingUserId, currentTenantScope } from "@alldots/shared";
 import type {
   ItemDeleteApprovalRefusal,
@@ -49,23 +50,28 @@ import type { DatabaseRow } from "../types.js";
 import { accountCalendarEventDeleteApprovalGuard, edgeCalendarId } from "./accountCalendarWriteGuard.js";
 import {
   getEventSource,
+  BINDING_ROLES,
   getSourceOfTruthBinding,
   handOverToWriter,
   lockSourceRows,
+  type BindingRole,
   type SpaceEventBinding,
 } from "./calendarBindingStore.js";
-import { ALLOWS_CHANGE_SQL } from "./calendarLockRead.js";
 import {
   getEventCalendarFacts,
   getMailFacts,
   listMailGuestPersonIds,
   type CalendarLock,
 } from "./eventCalendarFactsStore.js";
+import { ALLOWS_CHANGE_SQL } from "./calendarLockRead.js";
 import { assertSpaceScope, outsideSpaceScope } from "./calendarSpaceScope.js";
 import { resolveParticipantEdgeEnds } from "./eventParticipantEdgeHook.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
+import { hasWaitingBoundAttendeesChange } from "./sync/boundAttendeesChangeQueue.js";
 import { hasPendingBoundEventPush } from "./sync/boundEventPushStore.js";
+
+const writersBindingRow = z.object({ id: z.uuid(), role: z.enum(BINDING_ROLES), calendar_item_id: z.uuid() });
 
 const CALENDAR_BINDING_READ_ONLY_CODE = "calendar_binding_read_only";
 const CALENDAR_EVENT_LOCKED_CODE = "calendar_event_locked";
@@ -138,25 +144,62 @@ async function readCalendarLock(client: PoolClient, masterId: string): Promise<E
 }
 
 /**
- * The acting member's oldest binding through which they may change the locked Event, their `sourceOfTruth` first;
- * `null` when they have none. Their membership is held `FOR SHARE`, then the Event's source rows.
+ * The member's oldest binding through which they may change the Event, their `sourceOfTruth` first (`ALLOWS_CHANGE_SQL`);
+ * `null` when they have none, and for a viewer or nobody of the space. With `lock`, their membership is held
+ * `FOR SHARE`, then the Event's source rows `FOR UPDATE`.
  */
-async function lockWritersBinding(client: PoolClient, spaceId: string, masterId: string): Promise<string | null> {
+export async function getWritersBinding(
+  client: PoolClient,
+  spaceId: string,
+  eventId: string,
+  userId: string,
+  options: { lock?: boolean } = {},
+): Promise<{ id: string; role: BindingRole; calendarItemId: string } | null> {
   assertSpaceScope(spaceId);
-  const userId = currentActingUserId();
-  if (userId == null) return null;
-  const membership = await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" });
+  const membership = await getActiveSpaceMembership(client, spaceId, userId, options.lock ? { lock: "share" } : {});
   if (membership === null || membership.role === "viewer") return null;
-  await lockSourceRows(client, spaceId, [masterId]);
-  const { rows } = await client.query<{ id: string }>(
-    `SELECT b.id FROM space_event_bindings b
-       JOIN event_calendar_facts f ON f.event_id = b.event_id
+  if (options.lock) await lockSourceRows(client, spaceId, [eventId]);
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT b.id, b.role, b.calendar_item_id FROM space_event_bindings b
+       LEFT JOIN event_calendar_facts f ON f.tenant_id = b.tenant_id AND f.event_id = b.event_id
       WHERE b.tenant_id = $1 AND b.event_id = $2 AND b.user_id = $3 AND ${ALLOWS_CHANGE_SQL}
       ORDER BY (b.role <> 'sourceOfTruth'), b.created_at, b.id
       LIMIT 1`,
-    [spaceId, masterId, userId],
+    [spaceId, eventId, userId],
   );
-  return rows[0]?.id ?? null;
+  if (rows[0] === undefined) return null;
+  const row = writersBindingRow.parse(rows[0]);
+  return { id: row.id, role: row.role, calendarItemId: row.calendar_item_id };
+}
+
+/** `getWritersBinding` of the acting member under its locks; `null` without one. */
+async function lockWritersBinding(client: PoolClient, spaceId: string, masterId: string): Promise<string | null> {
+  const userId = currentActingUserId();
+  if (userId == null) return null;
+  return (await getWritersBinding(client, spaceId, masterId, userId, { lock: true }))?.id ?? null;
+}
+
+/**
+ * Makes `bindingId`, a binding of the acting member that `getWritersBinding` answered under its locks, the source of the
+ * Event, so that a change goes out through their calendar. Refused while a push or a change of guests waits, which the
+ * former source still has to send.
+ */
+export async function takeSourceForWriter(
+  client: PoolClient,
+  spaceId: string,
+  masterId: string,
+  bindingId: string,
+): Promise<void> {
+  const source = await getEventSource(client, spaceId, masterId);
+  if (source?.id === bindingId) return;
+  if ((await hasPendingBoundEventPush(client, masterId)) || (await hasWaitingBoundAttendeesChange(client, masterId))) {
+    throw new ConflictError(
+      "A change of the event is still on its way to its calendar",
+      { eventId: masterId },
+      "conflict",
+    );
+  }
+  await handOverToWriter(client, spaceId, masterId, bindingId);
 }
 
 /** Whether the acting user is the one who invited the guests and may still write; their membership is held. */
@@ -235,8 +278,7 @@ async function boundMasterIdOfStored(client: PoolClient, itemId: string): Promis
 
 /**
  * Before a write locks the Event's row: takes the locks the guard reads under, and for a locked Event makes the
- * writer's own binding the source, so the change goes out through their calendar. Refused while a push of the Event
- * waits, which the former source still has to send.
+ * writer's own binding the source (`takeSourceForWriter`).
  */
 async function prepareBoundWrite(
   client: PoolClient,
@@ -259,17 +301,7 @@ async function prepareBoundWrite(
     return;
   }
   const bindingId = await lockWritersBinding(client, scope.tenantId, masterId);
-  if (bindingId === null) return;
-  const source = await getEventSource(client, scope.tenantId, masterId);
-  if (source?.id === bindingId) return;
-  if (await hasPendingBoundEventPush(client, masterId)) {
-    throw new ConflictError(
-      "A change of the event is still on its way to its calendar",
-      { eventId: masterId },
-      "conflict",
-    );
-  }
-  await handOverToWriter(client, scope.tenantId, masterId, bindingId);
+  if (bindingId !== null) await takeSourceForWriter(client, scope.tenantId, masterId, bindingId);
 }
 
 function changesGuardedKey(
