@@ -91,14 +91,7 @@ export const prepareContentBetween: TransferStep = {
     );
     // Those of an original that the take copies anew; the one of a copy the target has stays where it is.
     const fromOwn = { sourceTenantId: transfer.personalTenantId, targetTenantId: targetSpaceId };
-    const facts = await readSpaceFacts(pool, {
-      personalTenantId: transfer.personalTenantId,
-      spaceTenantId: targetSpaceId,
-    });
-    const companies = await runInTenant(transfer.personalTenantId, () =>
-      withTransaction(pool, (client) => listCompaniesOfPeople(client, [...originals.values()], facts.copyProjectId)),
-    );
-    await copyBlobs(run, fromOwn, [...originals.values(), ...companies]);
+    await copyBlobs(run, fromOwn, [...originals.values()]);
   },
 };
 
@@ -290,18 +283,6 @@ async function movePlaces(
   );
 }
 
-/** The companies of the people among `ids`, in the person's own tenant; theirs own are not copied with them. */
-async function listCompaniesOfPeople(client: PoolClient, ids: readonly string[], projectId: string): Promise<string[]> {
-  const own = await readSystemSchema(client);
-  const { rows } = await client.query<{ id: string }>(
-    "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND database_id = $2",
-    [ids, requireDatabaseId(own, PEOPLE_MODULE_ID)],
-  );
-  const selfPersonId = await getSelfPersonId(client);
-  const people = rows.map((row) => row.id).filter((id) => id !== selfPersonId);
-  return listLinked(client, people, requireDatabaseId(own, COMPANIES_MODULE_ID), projectId);
-}
-
 /**
  * The copies of the people, companies and files that stay behind and that the items are linked to: those the other space
  * has, and new ones made from the originals as a share makes them, never from the copies of the space the items leave.
@@ -347,7 +328,15 @@ async function copiesForTarget(
   const personIds = [...new Set(ofDatabase(peopleId))].sort();
   const selfPersonId = await getSelfPersonId(client);
   const companyIds = [
-    ...new Set([...ofDatabase(companiesId), ...(await listCompaniesOfPeople(client, personIds, facts.copyProjectId))]),
+    ...new Set([
+      ...ofDatabase(companiesId),
+      ...(await listLinked(
+        client,
+        personIds.filter((id) => id !== selfPersonId),
+        companiesId,
+        facts.copyProjectId,
+      )),
+    ]),
   ].sort();
 
   const fileIds = [...new Set(ofDatabase(requireDatabaseId(own, FILES_MODULE_ID)))].sort();
