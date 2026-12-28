@@ -800,6 +800,7 @@ export function writerIdentityOf(actor: AuthenticatedActor): WriterIdentity {
       agentRunId: actor.runId,
       agentProjectItemId: actor.agentProjectItemId,
       onBehalfOfUserId: actor.userId,
+      ...(actor.requestedByUserId === undefined ? {} : { requestedByUserId: actor.requestedByUserId }),
     };
   }
   if (actor.restSession === true) return { writerKind: "user" };

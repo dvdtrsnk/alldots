@@ -15,6 +15,7 @@ import { enqueueBadgeRefresh } from "../push/badgeRefreshEnqueue.js";
 import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { touchSempThreadActivityOfRun } from "../semp/sempThreadActivity.js";
 import type { ApprovalOutcomeKind } from "./approvalConflictReason.js";
+import { logger } from "./logger.js";
 import { isMcpItemId, parseMcpInvokeFailure, type McpInvokeFailure } from "./mcpFailure.js";
 
 /** Mirrored by the `approval_requests_reason_length_check` constraint. */
@@ -150,6 +151,8 @@ export interface ApprovalRequest {
   reason: string | null;
   /** `null` for older requests and paths without one. */
   toolCallId: string | null;
+  /** The space the operation of the request acts in; `null` when it acts in the request's own tenant. */
+  actingSpaceTenantId: string | null;
   /** `null` for older requests. */
   description: ApprovalDescription | null;
 }
@@ -240,6 +243,7 @@ interface ApprovalRequestRow {
   execution_result_jsonb: unknown;
   reason: string | null;
   tool_call_id: string | null;
+  acting_space_tenant_id: string | null;
   description: unknown;
 }
 
@@ -347,6 +351,7 @@ function rowToApprovalRequest(row: ApprovalRequestRow): ApprovalRequest {
     executionResult: row.execution_result_jsonb,
     reason: row.reason,
     toolCallId: assertNullableString(row.tool_call_id, "tool_call_id"),
+    actingSpaceTenantId: assertNullableString(row.acting_space_tenant_id, "acting_space_tenant_id"),
     description: assertDescriptionShape(row.description),
   };
 }
@@ -360,6 +365,8 @@ export interface CreatePendingApprovalRequestInput {
   /** Stored as `NULL` when absent. */
   reason?: string | null;
   toolCallId?: string | null;
+  /** Set when the operation acts in another tenant than the request is stored in. */
+  actingSpaceTenantId?: string;
   /** Computed by the caller in the same transaction. */
   description?: ApprovalDescription | null;
 }
@@ -390,8 +397,8 @@ export async function insertPendingApprovalRequest(
   // Read before the insert, while the item, property or view the request names exists; see `approvalRequestClosedSql`.
   const databaseIds = await listDatabaseIdsNamedByApprovalRequest(client, input);
   const { rows } = await client.query<ApprovalRequestRow>(
-    `INSERT INTO approval_requests (agent_run_id, tool_name, risk_class, payload, resource_snapshot, reason, tool_call_id, description, database_ids)
-     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8::jsonb, $9::uuid[])
+    `INSERT INTO approval_requests (agent_run_id, tool_name, risk_class, payload, resource_snapshot, reason, tool_call_id, description, database_ids, acting_space_tenant_id)
+     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8::jsonb, $9::uuid[], $10)
      ON CONFLICT (tenant_id, agent_run_id, tool_call_id) WHERE tool_call_id IS NOT NULL DO NOTHING
      RETURNING *`,
     [
@@ -404,6 +411,7 @@ export async function insertPendingApprovalRequest(
       toolCallId,
       input.description ? JSON.stringify(input.description) : null,
       databaseIds,
+      input.actingSpaceTenantId ?? null,
     ],
   );
   if (rows.length === 0 && toolCallId !== null) {
@@ -839,6 +847,15 @@ export async function claimApprovalRequestExecution(client: Queryable, id: strin
     [id],
   );
   return rows[0] ? rowToApprovalRequest(rows[0]) : null;
+}
+
+/** Frees a claim whose execution mutated nothing, so a later delivery runs it. */
+export async function releaseApprovalRequestClaim(client: Queryable, id: string): Promise<void> {
+  const { rowCount } = await client.query(
+    "UPDATE approval_requests SET executed_at = NULL WHERE id = $1 AND execution_status = 'queued'",
+    [id],
+  );
+  if (rowCount === 0) logger.info({ approvalRequestId: id }, "An approval claim to free was settled meanwhile");
 }
 
 export interface ApprovalRequestOutcome {

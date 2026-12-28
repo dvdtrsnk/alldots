@@ -2,10 +2,11 @@ import { createBoundedSempHistory, type ReconstructConversationHistory } from "@
 import type { BlobStorageWriter } from "@alldots/data";
 import { expandSempRefs } from "./refExpansion.js";
 
-export function createSempHistoryReconstruction(roots?: {
-  files: BlobStorageWriter;
-  mailAttachments: BlobStorageWriter;
-}): ReconstructConversationHistory {
+export function createSempHistoryReconstruction(
+  roots: { files: BlobStorageWriter; mailAttachments: BlobStorageWriter } | undefined,
+  /** Told of a thread whose history holds text of others, before the run that reads it exists. */
+  onSharedText: (threadId: string) => void,
+): ReconstructConversationHistory {
   const reconstruct = createBoundedSempHistory();
   return async (pool, wake) => {
     const history = await reconstruct(pool, wake);
@@ -18,6 +19,7 @@ export function createSempHistoryReconstruction(roots?: {
         continue;
       }
       const expanded = await expandSempRefs(pool, entry.message.context, roots, wake.signal, wake.projectItemId);
+      if (expanded.shared) onSharedText(wake.threadId);
       const text = typeof entry.message.text === "string" ? entry.message.text : "";
       entries.push({
         ...entry,

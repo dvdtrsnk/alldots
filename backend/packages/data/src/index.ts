@@ -944,3 +944,4 @@ export { readRecordingRequest, recordRecordingIntake } from "./transcription/rec
 export { createLibraryMetadataFetcher } from "./library/libraryMetadataFetcher.js";
 
 export * from "./inbox/inboxAgentTools.js";
+export * from "./sharedProjectSurface.js";
