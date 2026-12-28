@@ -214,7 +214,7 @@ final class SharingNavigationTests: XCTestCase {
 
             XCTAssertEqual(
                 stacks[.overview]?.sheets.last,
-                .details(ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, opening: .page, space: space)),
+                .details(ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, opening: .details, space: space)),
                 space ?? "-"
             )
         }

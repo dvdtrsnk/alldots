@@ -78,12 +78,18 @@ data class MeetingState(
         get() {
             val invited = attendance?.takeIf { inSpace } ?: return emptyList()
             val linked = people.map { it.id }.toSet()
-            val organizer = invited.organizer?.let { it.name ?: it.address }
-            val others = invited.attendees.filter { it.personId !in linked }.map { it.name ?: it.address }
             val listed = people.map { it.name }.toSet()
-            return (listOf(organizer) + others).filterNotNull().distinct().filter { it !in listed }
+            val organizer = invited.organizer?.let { Guest(it.name, it.address, null) }
+            val guests = listOfNotNull(organizer) + invited.attendees.map { Guest(it.name, it.address, it.personId) }
+            // One entry per address, so that the organizer and a guest named once and not the other time are one.
+            return guests.groupBy { it.address?.lowercase() ?: it.name }.values
+                .filter { same -> same.none { it.personId in linked && it.personId != null || it.name in listed } }
+                .mapNotNull { same -> same.firstNotNullOfOrNull { it.name } ?: same.first().address }
+                .distinct()
         }
 }
+
+private data class Guest(val name: String?, val address: String?, val personId: String?)
 
 sealed interface MeetingAction {
     data object Retry : MeetingAction

@@ -65,6 +65,22 @@ final class SharedProjectCopyTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testTheMailRowOfASharedProjectIsNamedAfterIt() {
+        let cases: [(line: ProjectMailLine?, expected: String)] = [
+            (ProjectMailLine(spaceId: "s1", projectId: "p1", projectName: "Chata"), "Mail \u{00B7} Chata"),
+            (nil, "Mail")
+        ]
+        for (line, expected) in cases {
+            let row = RelatedView(
+                databaseId: "d1", databaseKey: DatabaseKey.threads, name: "Mail",
+                icon: nil, color: nil, count: 1, projectMail: line
+            )
+
+            XCTAssertEqual(ProjectContent.title(of: row), expected)
+        }
+    }
+
     func testTheSecondLineOfAHealthRecordNamesItsOwnerForEverybodyElse() {
         let cases: [(name: String, mine: Bool, expected: String)] = [
             ("somebody else's", false, "Jana"),

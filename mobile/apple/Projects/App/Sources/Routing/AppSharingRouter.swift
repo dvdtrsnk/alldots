@@ -30,7 +30,7 @@ extension AppSharingRouter: SharingRouting {
 
     func openEvent(itemId: String, spaceId: String?) {
         context?.dismissSheets(in: tab)
-        context?.showItem(itemId: itemId, databaseKey: "events", from: tab, space: spaceId)
+        context?.showDetails(kind: .event, id: itemId, from: tab, space: spaceId)
     }
 
     func keepDraft(_ draft: SharingDraft) {

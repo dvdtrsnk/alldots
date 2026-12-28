@@ -18,6 +18,8 @@ class MeetingStateTest {
                     attendee("Bob", "bob@example.test"),
                     attendee(null, "cy@example.test"),
                     attendee("Ann B.", null, personId = "p1"),
+                    attendee("Dee", "dee@example.test"),
+                    attendee(null, "Dee@example.test"),
                 ),
                 canRespond = false,
                 recurring = false,
@@ -25,7 +27,14 @@ class MeetingStateTest {
             ),
         )
 
-        assertEquals(listOf("Bob", "cy@example.test"), state.invitedNames)
+        assertEquals(listOf("Bob", "cy@example.test", "Dee"), state.invitedNames)
+
+        val organizerLinked = state.copy(
+            attendance = state.attendance?.copy(
+                attendees = listOf(attendee("Robert", "bob@example.test", personId = "p1")),
+            ),
+        )
+        assertEquals(emptyList(), organizerLinked.invitedNames)
         assertEquals(emptyList(), state.copy(inSpace = false).invitedNames)
         assertEquals(emptyList(), state.copy(attendance = null).invitedNames)
     }
