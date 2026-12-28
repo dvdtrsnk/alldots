@@ -24,7 +24,19 @@ import time
 import uuid
 from pathlib import Path
 
-BUNDLE_ID = "cz.alldots.app"
+PROJECT_PROPERTIES = Path(__file__).resolve().parents[2] / "gradle/project.properties"
+
+
+def read_property(name: str) -> str:
+    """The value of `name` in gradle/project.properties, where the identity of the app lives."""
+    for line in PROJECT_PROPERTIES.read_text().splitlines():
+        key, separator, value = line.partition("=")
+        if separator and key.strip() == name and value.strip():
+            return value.strip()
+    raise SystemExit(f"{PROJECT_PROPERTIES} has no {name}")
+
+
+BUNDLE_ID = read_property("appleBundleId")
 COUNT = 32
 LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 DIGITS = "23456789"

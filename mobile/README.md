@@ -77,8 +77,8 @@ two files disagree on `appleBundleId`, `frameworkName`, `versionName`,
 | Display name | `Alldots` | not a property: Android's `app_name` string and Apple's `ProjectConfiguration.appName` (`CFBundleDisplayName`) |
 | Android application id | `cz.alldots.app`; debug builds `cz.alldots.app.debug` | `androidApplicationId`; the suffix is in `android/app/build.gradle.kts` |
 | Android namespace | `cz.alldots.app` for the app; a library appends its Gradle path (`cz.alldots.app.android.feature.home`) | `namespace` |
-| Apple bundle id | `cz.alldots.app`; modules and tests `cz.alldots.app.<Target>` | `appleBundleId` |
-| Kotlin framework | `SharedSDK`, dynamic, bundle id `cz.alldots.app.SharedSDK` | `frameworkName` |
+| Apple bundle id | `app.alldots` (dev build `app.alldots.dev`); modules and tests `app.alldots.<Target>` | `appleBundleId` |
+| Kotlin framework | `SharedSDK`, dynamic, bundle id `app.alldots.SharedSDK` | `frameworkName` |
 | Gradle root project | `alldots-mobile` | `projectName` |
 | Version | `0.1.0`, build `1` | `versionName`, `versionCode` |
 | Android SDK | min 28, compile and target 36, build tools 36.0.0 | `androidMinSdk`, `androidCompileSdk`, `androidTargetSdk`, `androidBuildTools` |
