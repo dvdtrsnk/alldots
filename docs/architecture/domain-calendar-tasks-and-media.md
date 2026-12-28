@@ -1650,7 +1650,9 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
 - **The set** is the series masters and single Events of the projects in the set, and the live stored days of those
   series that have no project outside it. A day with another project stays with the owner and its day is a skipped date
   of the series in the space, as a cancelled day is. `event_days_elsewhere` marks that date, which the return takes off
-  the series again, its item naming the series and day that hold it after a split. For a bound series it is a date no
+  the series again when the owner has an item, live or in the trash, for that day of that series; otherwise, as after the
+  purge of a deleted day, the date stays an exception. The item, a trashed one too, names the series and day that hold it
+  after a split. For a bound series it is a date no
   calendar is told: what is sent to a provider or compared with its version keeps the provider's entry for it, no
   exception of it is offered to the space, a split gives the marks from its day on to the new series, and the day's item
   keeps its own state and push, written as that one day of the series through the bound state. Trashed items stay with
@@ -1693,7 +1695,7 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   cursor, so that a push merges it or the next pass brings it. A push
   waiting for another member's calendar ends with its binding and is not sent. A
   companion gets its key back, the facts and marks go, and a date a mark stood for leaves the series unless the provider
-  excludes it too. Every
+  excludes it too or no item of the owner holds that day (*The set*). Every
   other Event is in the calendar of the owner's own it was in before, else in their default one, so none is created at a
   provider. Every other state of the space, one of another calendar
   copy of a returned Event included, is dropped and its calendar read in full by the next pass. A meeting
