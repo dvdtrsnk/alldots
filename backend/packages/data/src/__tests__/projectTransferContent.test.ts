@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Pool } from "pg";
 import * as Y from "yjs";
 import { deleteBlocks, readPageBlocks, writeBlock, type PageBlock } from "@alldots/block-model";
-import { runInTenant } from "@alldots/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { sweepUnreferencedBlobs } from "../blobs/unreferencedBlobSweep.js";
@@ -21,6 +21,7 @@ import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { ensurePagesDatabase } from "../docs/pagesDatabase.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { handleItemSearchPageTextTask } from "../search/pageTextJob.js";
+import { transferSpaceOwnership } from "../tenancy/spaceMembers.js";
 import { appendPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {
   asEditor,
@@ -528,3 +529,40 @@ async function moment(): Promise<Date> {
 function textBlock(text: string) {
   return { id: randomUUID(), type: "text" as const, text };
 }
+
+describe("a project that comes back to a person who shared it before", () => {
+  const handOver = (spaceId: string, from: ShareOwner, to: ShareOwner) =>
+    runAsSystem("test", () =>
+      transferSpaceOwnership(pool, { spaceId, actorUserId: from.userId, newOwnerUserId: to.userId }),
+    );
+
+  it.each([false, true])("has all that was written since, written in the last space: %s", async (writes) => {
+    const other = await newShareOwner(adminPool, pool);
+    const root = await owner.world.newProject({ name: "Garden" });
+    await own(() => writePageTextBlocks(pool, root, ["Owner before"]));
+    const sub = await newSubpage(root, "Beds", "Owner below");
+
+    const first = await shareWithEditor(adminPool, pool, owner, root, other);
+    await asEditor(first, async () => {
+      await writePageTextBlocks(pool, root, ["Other while shared"]);
+      await writePageTextBlocks(pool, sub, ["Other below"]);
+    });
+    await handOver(first.spaceId, owner, other);
+    await runTransferStrictly(pool, (await endShare(pool, other, root)).id);
+    await other.world.run(() => writePageTextBlocks(pool, root, ["Other at home"]));
+
+    const second = await shareWithEditor(adminPool, pool, other, root, owner);
+    if (writes) await asEditor(second, () => writePageTextBlocks(pool, root, ["Owner again"]));
+    await handOver(second.spaceId, other, owner);
+    await runTransferStrictly(pool, (await endShare(pool, owner, root)).id);
+
+    expect(await pageTexts(root)).toEqual([
+      "Owner before",
+      `page:${sub}`,
+      "Other while shared",
+      "Other at home",
+      ...(writes ? ["Owner again"] : []),
+    ]);
+    expect(await pageTexts(sub)).toEqual(["Owner below", "Other below"]);
+  });
+});
