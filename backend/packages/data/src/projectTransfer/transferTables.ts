@@ -173,6 +173,8 @@ const STAYING: PartClasses = {
     "sleepSettings.wakeCodes": [],
     "subscribedEvents.recurrenceId": [],
     "systemSettings.seededDefaultInboxTypes": [],
+    // A hint to one person about their own thread. The copy of a thread in a space is made without it.
+    "threads.suggestedProject": { holds: ["item", "tenant"], never: "mail never moves" },
   },
   tasks: {
     [CORE_TASK_NAMES.MAIL_LINK_PERSON_EMAILS]: "stays",

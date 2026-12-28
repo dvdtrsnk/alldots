@@ -29,7 +29,7 @@ import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRout
 import { createSession, markSessionReauthenticated } from "../auth/sessionsStore.js";
 import { deleteOwnAccount } from "../tenancy/deleteAccount.js";
 import { removeSpaceMember } from "../tenancy/spaceMembers.js";
-import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
 import { ensureEventPage } from "../calendar/eventPages.js";
 import { importSubscribedEvents } from "../calendar/subscribedEventsImport.js";
@@ -440,6 +440,19 @@ describe("what goes with the item that is moved in", () => {
     const task = await editor.world.newLinkedItem("tasks", "project", own, { name: "Answer" });
     await editor.world.link("threads", "project", threadItemId, own);
     await editor.world.link("threads", "tasks", threadItemId, task);
+    await editor.world.run(() =>
+      withTransaction(pool, (client) =>
+        updateItemWithClient(
+          client,
+          {
+            databaseId: editor.world.databaseId("threads"),
+            itemId: threadItemId,
+            propertiesPatch: { suggestedProject: { projectId: project, spaceId: shared.spaceId } },
+          },
+          { allowedSystemKeys: ["suggestedProject"] },
+        ),
+      ),
+    );
     await clearQueue(adminPool);
 
     await movedIn(editor, own, project);
@@ -452,6 +465,11 @@ describe("what goes with the item that is moved in", () => {
       [shared.spaceId, task],
     );
     expect(rows).toEqual([{ n: 1 }]);
+    const { rows: suggestions } = await adminPool.query<{ tenant_id: string }>(
+      "SELECT tenant_id FROM items WHERE properties ? 'suggestedProject' AND tenant_id = ANY($1::uuid[])",
+      [[shared.spaceId, editor.tenantId]],
+    );
+    expect(suggestions).toEqual([{ tenant_id: editor.tenantId }]);
   });
 
   it("goes on following the feed of the editor who moves a subscribed event", async () => {
