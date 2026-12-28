@@ -200,11 +200,11 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
   never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
   the space it has of its own is one transaction over both, because the project must be in exactly one of them at every
-  moment. Only `moveBetweenOwnTenants` opens it (_Scope API_), and both tenants belong to the same person. The exception
-  also covers the move of a single item (direction `item`), which the code does not have yet: between the personal tenant
+  moment. Only `moveBetweenOwnTenants` opens it (_Scope API_), and both tenants belong to the same person. The same
+  transaction, and no other, is permitted for the move of a single item (direction `item`): between the personal tenant
   of the person who moves it and a space that they own or move into as an active editor, or from one space they own to
-  another with their personal tenant in between. That transaction, too, takes every tenant from the locked transfer,
-  holds the person's right in each under lock and enters each once.
+  another with their personal tenant in between. It must take every tenant from the locked transfer, hold the person's
+  right in each under lock and enter each once.
 - A card confirmed into a space, and its reopen, start and end in the personal tenant with the space in between
   (_Confirming a card into a space_ in `domain-mail-and-inbox.md`). The first confirmation takes the space from the body;
   the settle job, a repeated confirmation and the reopen take it from the card, a row of the user's own personal tenant,
@@ -594,8 +594,7 @@ The rules:
   the project leaves, `writeHalf` in that of the one it comes to. Each half is a managed transaction of its own tenant:
   what the first registered for the end of its transaction has run before the tenant changes, so a job, a search document
   or a callback never belongs to the other one. Every statement runs as the ordinary role and sees the rows of one tenant.
-  This is the move of a whole project, the only one the function does today; the exception for a single item is stated
-  in _Tenant kinds and memberships_.
+  This is how a whole project moves; what is permitted for a single item is stated in _Tenant kinds and memberships_.
 - Use `AsyncLocalStorage.run` only, never `enterWith`, which would leak the scope into the
   surrounding async context.
 - `enforceTenantScope(site)` runs at every database access site. When `ALLDOTS_TENANT_SCOPE` is unset,
