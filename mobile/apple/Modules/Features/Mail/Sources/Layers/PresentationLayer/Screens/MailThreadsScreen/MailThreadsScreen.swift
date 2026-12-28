@@ -53,6 +53,7 @@ struct MailThreadsScreen: View {
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MailIdentifiers.threadsScreen)
+            .holdsScreen(filterOpen)
             .task { await viewModel.observe() }
             .onAppear { viewModel.appeared() }
     }

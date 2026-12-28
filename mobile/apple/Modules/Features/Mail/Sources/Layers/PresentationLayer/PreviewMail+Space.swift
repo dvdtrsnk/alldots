@@ -6,8 +6,15 @@ extension PreviewMail {
     private static let link = MailSpaceProjectView(
         project: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"),
         phase: .ready,
-        projectName: "Dům",
-        spaceName: "Rodina"
+        projectName: "Domácnost",
+        spaceName: "Domácnost"
+    )
+
+    private static let subprojectLink = MailSpaceProjectView(
+        project: MailSpaceProjectRef(spaceId: "s1", projectId: "p2"),
+        phase: .ready,
+        projectName: "Kuchyň",
+        spaceName: "Domácnost"
     )
 
     static let unlinked = MailThreadSpaceState(
@@ -16,23 +23,29 @@ extension PreviewMail {
             project: MailSpaceProjectRef(spaceId: "s2", projectId: "p3"),
             phase: .ready,
             projectName: "Tábor",
-            spaceName: "Oddíl"
+            spaceName: "Tábor"
         )
     )
 
     static let linked = MailThreadSpaceState(
         canLink: true,
-        links: [link],
+        links: [link, subprojectLink],
+        suggested: MailSpaceProjectView(
+            project: MailSpaceProjectRef(spaceId: "s2", projectId: "p3"),
+            phase: .ready,
+            projectName: "Tábor",
+            spaceName: "Tábor"
+        ),
         madeTask: MailSpaceMadeTask(
             item: MailSpaceItem(kind: .task, spaceId: "s1", itemId: "k9"),
             name: "Vybrat logo",
-            spaceName: "Rodina"
+            spaceName: "Domácnost"
         )
     )
 
     static let linkedToAnUnavailableProject = MailThreadSpaceState(
         canLink: true,
-        links: [MailSpaceProjectView(project: link.project, phase: .unavailable, usable: false, spaceName: "Rodina")]
+        links: [MailSpaceProjectView(project: link.project, phase: .unavailable, usable: false, spaceName: "Domácnost")]
     )
 
     static let linking = MailThreadSpaceState(
@@ -40,8 +53,8 @@ extension PreviewMail {
         links: [link],
         picker: MailSpacePicker(
             projects: [
-                ProjectRef(id: "p1", title: "Dům", spaceId: "s1", isShared: true),
-                ProjectRef(id: "p2", title: "Koupelna", parentId: "p1", ancestors: ["Dům"], spaceId: "s1")
+                ProjectRef(id: "p1", title: "Domácnost", spaceId: "s1", isShared: true),
+                ProjectRef(id: "p4", title: "Koupelna", parentId: "p1", ancestors: ["Domácnost"], spaceId: "s1")
             ],
             projectsPhase: .ready
         )

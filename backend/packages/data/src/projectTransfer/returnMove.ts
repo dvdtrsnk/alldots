@@ -228,6 +228,7 @@ async function bringContent(
     arrivingIds,
     prepared: await readPreparedPages(client, transfer.id),
     ownerUserId,
+    spaceTenantId,
   });
   await noteDifferences(client, plans, differences);
   await parkPrivateNotes(

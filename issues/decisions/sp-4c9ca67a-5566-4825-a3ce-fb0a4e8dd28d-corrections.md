@@ -63,6 +63,25 @@ Exact changes in `issues/items/sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d.md`:
 
 - ````` The controller tells the owner; do not write to the owner yourself. ````` became ````` **VoiceOver by ear** is the owner's own step on the phone and the Mac: name it in the record of step 7 and to the controller, with what to listen to: a marked row, "Only for you", the assignees of a task, a conversation of the project, the line of a lock, the question before a move and before something is shown to everybody. The controller tells the owner; do not write to the owner yourself. `````
 
+## The pictures of a trial stay on the Mac mini (2026-12-28)
+
+Question: records of epic 12 ask for pictures of a trial in the pull request. An agent reaches GitHub only through its API, which takes no picture for a pull request, and a picture in the repository would stay in its history. Where do they go? Decided by the controller.
+
+- **Into a folder of the thread's storage on the Mac mini, which the pull request names** (chosen), where sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d (13/08) already keeps its own. A folder in the worktree goes with it.
+- *Committed to the branch.* Rejected: files that serve one review would stay in the repository for good.
+- *Uploaded elsewhere and linked.* Rejected: that publishes screens of the app outside the approved services.
+- *No pictures.* Rejected: they are the evidence of the trial.
+
+The records of 12/15, 12/18, 12/19 and 12/20 ask for a table and for no picture, so nothing changes there.
+
+Exact changes:
+
+- `issues/items/sp-4c9ca67a-5566-4825-a3ce-fb0a4e8dd28d.md`: ````` - The table of step 10 is in the pull request, with a picture of the proposal, the transcript's question and the mail header, light and dark, and in the largest text size without a cut sentence. ````` became ````` - The table of step 10 is in the pull request and names the folder in the thread's storage on the Mac mini, outside the worktree, that holds a picture of the proposal, the transcript's question and the mail header, light and dark, and in the largest text size without a cut sentence; the pictures are not attached to the pull request. `````
+- `issues/items/sp-01b69e94-1796-4eed-8b73-12f6a153c2ce.md`: ````` a picture of each in the pull request: the list ````` became ````` the pull request names the folder in the thread's storage on the Mac mini, outside the worktree, that holds a picture of each, and the pictures are not attached to the pull request: the list `````
+- `issues/items/sp-84bd84f8-1812-40cb-a373-a219e9327689.md`: ````` in both looks and languages, with pictures: the project's mail ````` became ````` in both looks and languages; the pull request names the folder in the thread's storage on the Mac mini, outside the worktree, that holds a picture of each, and the pictures are not attached to the pull request: the project's mail `````
+- `issues/items/sp-095075f8-d646-4718-a275-e72b19a0fec9.md`: ````` - Seen in the simulator and recorded with pictures: the four points of the trial in step 8, in both languages and in dark. ````` became ````` - Seen in the simulator: the four points of the trial in step 8, in both languages and in dark; the pull request names the folder in the thread's storage on the Mac mini, outside the worktree, that holds a picture of each, and the pictures are not attached to the pull request. `````
+- `issues/items/sp-3e23e46f-de27-4f4e-936f-069c4a51487a.md`: ````` record what was done and a picture. A point ````` became ````` record what was done and the folder in the thread's storage on the Mac mini, outside the worktree, that holds the picture; the pictures are not attached to the pull request. A point `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28; *The accessibility tree in the place of VoiceOver* 2026-12-28.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28; *The accessibility tree in the place of VoiceOver* 2026-12-28; *The pictures of a trial stay on the Mac mini* 2026-12-28.

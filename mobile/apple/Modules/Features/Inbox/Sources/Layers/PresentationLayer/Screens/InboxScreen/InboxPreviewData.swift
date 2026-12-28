@@ -50,8 +50,9 @@ enum InboxPreviewData {
     static let headedForSpace = InboxCard(
         id: "headed",
         type: .task,
+        groups: [projectGroup(InboxChoice(id: "p1", label: "Domácnost", selected: true, isShared: true))],
         destination: InboxDestination(
-            target: InboxSpaceTarget(spaceId: "s1", spaceName: "Family", project: garden),
+            target: InboxSpaceTarget(spaceId: "s1", spaceName: "Domácnost", project: household),
             omitted: ["People", "Tags"],
             shared: InboxSharedContent(
                 values: [
@@ -78,13 +79,39 @@ enum InboxPreviewData {
         refusal: .projectUnavailable
     )
 
-    private static let garden = ProjectRef(id: "p1", title: "Garden", parentId: "p0", ancestors: ["House"])
+    /// A card headed for a subproject of a shared project, which carries no mark.
+    static let headedForSubproject = InboxCard(
+        id: "subproject",
+        type: .task,
+        groups: [projectGroup(InboxChoice(id: "p2", label: "Domácnost > Kuchyň", selected: true))],
+        destination: InboxDestination(
+            target: InboxSpaceTarget(spaceId: "s1", spaceName: "Domácnost", project: kitchen)
+        )
+    )
+
+    private static let household = ProjectRef(id: "p1", title: "Domácnost", spaceId: "s1", isShared: true)
+    private static let kitchen = ProjectRef(
+        id: "p2",
+        title: "Kuchyň",
+        parentId: "p1",
+        ancestors: ["Domácnost"],
+        spaceId: "s1"
+    )
+
+    private static func projectGroup(_ choice: InboxChoice) -> InboxGroup {
+        InboxGroup(
+            key: "main",
+            fields: [InboxField(key: "project", type: .select, label: "Project", selected: [choice])]
+        )
+    }
 
     static let content = InboxContent(
         cards: [
             task,
             InboxCard(id: "second", type: .person),
-            InboxCard(id: "third", type: .event)
+            InboxCard(id: "third", type: .event),
+            headedForSpace,
+            headedForSubproject
         ]
     )
 }

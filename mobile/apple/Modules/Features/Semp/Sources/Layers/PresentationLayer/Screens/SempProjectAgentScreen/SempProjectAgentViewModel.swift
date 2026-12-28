@@ -44,6 +44,11 @@ final class SempProjectAgentViewModel: ObservableObject {
     func retry() {
         model.send(.retry)
     }
+
+    /// Accepts the proposed instructions, which replace all four parts, or discards them.
+    func answerProposal(accept: Bool) {
+        model.send(accept ? .acceptProposal : .discardProposal)
+    }
 }
 
 // MARK: - Private

@@ -358,13 +358,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Do prostoru nepůjde: %@."
+            "value" : "Do projektu nepůjde: %@."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stays behind: %@."
+            "value" : "Does not go into the project: %@."
           }
         }
       }
@@ -406,13 +406,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prostor má vypnutý modul, který karta potřebuje."
+            "value" : "Sdílený projekt má vypnutý modul, který karta potřebuje."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The space has an app module switched off that the card needs."
+            "value" : "The shared project has an app module switched off that the card needs."
           }
         }
       }
@@ -422,13 +422,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tahle karta už do prostoru jít nemůže."
+            "value" : "Tahle karta už do sdíleného projektu jít nemůže."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This card cannot go into a space any more."
+            "value" : "This card cannot go into a shared project any more."
           }
         }
       }
@@ -438,13 +438,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karta nebo prostor už nejsou dostupné."
+            "value" : "Karta nebo projekt už nejsou dostupné."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The card or the space is no longer available."
+            "value" : "The card or the project is no longer available."
           }
         }
       }
@@ -454,13 +454,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tento prostor už nevlastníš."
+            "value" : "Tenhle projekt už nevlastníš."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You do not own this space any more."
+            "value" : "You do not own this project any more."
           }
         }
       }
@@ -502,13 +502,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Členové prostoru „%@“ uvidí, co z karty vznikne."
+            "value" : "Lidé v projektu „%@“ uvidí, co z karty vznikne."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The members of “%@” will see what the card creates."
+            "value" : "The people in “%@” will see what the card creates."
           }
         }
       }
@@ -774,13 +774,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karta je zpátky, ale v prostoru zůstává"
+            "value" : "Karta je zpátky, ale v projektu zůstává"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The card is back, but this stays in the space"
+            "value" : "The card is back, but this stays in the project"
           }
         }
       }
@@ -1350,7 +1350,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ uloženo do prostoru „%2$@“"
+            "value" : "%1$@ uloženo do projektu „%2$@“"
           }
         },
         "en" : {
@@ -1366,13 +1366,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ uloženo do prostoru"
+            "value" : "%@ uloženo do sdíleného projektu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ saved in a space"
+            "value" : "%@ saved in a shared project"
           }
         }
       }
@@ -1718,13 +1718,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tohle v prostoru mezitím někdo změnil: %@. Karta zůstává potvrzená."
+            "value" : "Tohle v projektu mezitím někdo změnil: %@. Karta zůstává potvrzená."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Someone changed this in the space: %@. The card stays confirmed."
+            "value" : "Someone changed this in the project: %@. The card stays confirmed."
           }
         }
       }

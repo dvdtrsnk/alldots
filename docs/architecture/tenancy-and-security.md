@@ -381,7 +381,7 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
   time. A direction without a `move` ends as `failed` with `move_missing`.
 - **Preparation of content**, before either move: the files are copied into the other tenant's directory
   (`project_transfer_blobs` of the owner names each attempt before it writes), and the pages are prepared as detached
-  documents in the space, or appended to their originals on the way back (`project_transfer_pages`). Too little disk
+  documents in the space, or brought into their originals on the way back (`project_transfer_pages`). Too little disk
   space ends the transfer with `storage_full`. After the move the settle step deletes the files no row names. On a share it
   waits while an export of the owner's tenant runs; a return does not, since the space that was left is purged.
 - **Completion of the space**, the first step of a share. In one transaction it writes the profile (the project's name
@@ -403,8 +403,8 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
   space is no longer `provisioning`. A `preparing` return waits for the account: it is looked at every 5 minutes,
   which counts no attempt and as progress. A share that fails or is cancelled turns its space from `provisioning` to
   `deleting` in the same commit (`abandonProvisioningSpace`) and leaves a space in any other status alone. A return
-  that fails changes neither tenant, except that what was written on a page in the space may already be appended to
-  the owner's detached original, which no route reads and a later return does not append again.
+  that fails changes neither tenant, except that the content of a page in the space may already be in the owner's
+  detached original, which no route reads and a later return does not append again.
 - **After the move** nothing fails: the project has arrived, so a `settling` transfer ends only as `done`, whatever
   its owner's account is. The commit of the move sets `attempts` to 0. From the tenth failed attempt on the pause is
   one hour, and each failure is logged as an error with the transfer's id. As long as there is such a transfer the system

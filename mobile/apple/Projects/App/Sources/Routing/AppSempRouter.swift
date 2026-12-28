@@ -69,20 +69,19 @@ extension AppSempRouter: SempRouting {
         show(.status)
     }
 
-    func showItem(itemId: String, databaseKey: String?) {
+    func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
         afterClosing { [context, tab] in
             switch databaseKey {
-            case "tasks": context.showDetails(kind: .task, id: itemId, from: tab())
-            case "events": context.showDetails(kind: .event, id: itemId, from: tab())
-            default: context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab())
+            case "tasks": context.showDetails(kind: .task, id: itemId, from: tab(), space: spaceId)
+            case "events": context.showDetails(kind: .event, id: itemId, from: tab(), space: spaceId)
+            default: context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab(), space: spaceId)
             }
         }
     }
 
-    func showProject(projectId: String) {
+    func showProject(projectId: String, spaceId: String?) {
         afterClosing { [context, tab] in
-            let tab = tab()
-            context.push(.collectionItem(itemId: projectId, databaseKey: "projects", tab: tab), in: tab)
+            context.showItem(itemId: projectId, databaseKey: "projects", from: tab(), space: spaceId)
         }
     }
 

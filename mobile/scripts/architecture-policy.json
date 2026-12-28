@@ -819,7 +819,10 @@
         "mail.title",
         "mail.trash",
         "mail.unflag",
-        "state.ok"
+        "state.ok",
+        "mail.space.suggested",
+        "projectMail.takeOut.title %@",
+        "projectMail.takeOut.message"
       ]
     },
     {
@@ -1881,7 +1884,14 @@
         "meeting.context.project",
         "meeting.context.company",
         "meeting.context.noProject",
-        "meeting.context.noCompany"
+        "meeting.context.noCompany",
+        "recordings.unavailable",
+        "transcript.project.close",
+        "transcript.project.failed",
+        "transcript.project.noMatch",
+        "transcript.project.none",
+        "transcript.project.search",
+        "transcript.project.title"
       ]
     },
     {
@@ -2082,7 +2092,8 @@
         "journal.today",
         "journal.week",
         "journal.week.collapsed",
-        "journal.week.expanded"
+        "journal.week.expanded",
+        "journal.events.unavailable"
       ]
     },
     {
@@ -2437,7 +2448,14 @@
         "semp.tick.runAgain",
         "semp.tick.running",
         "semp.tick.triggerFailed",
-        "semp.time.today"
+        "semp.time.today",
+        "semp.agent.proposal.accept",
+        "semp.agent.proposal.blocked",
+        "semp.agent.proposal.by",
+        "semp.agent.proposal.byUnknown",
+        "semp.agent.proposal.discard",
+        "semp.agent.proposal.footer",
+        "semp.agent.proposal.title"
       ]
     },
     {

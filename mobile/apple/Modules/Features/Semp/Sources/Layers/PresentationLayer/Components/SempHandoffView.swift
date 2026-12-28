@@ -74,7 +74,7 @@ private extension SempHandoffView {
             card: SempHandoffCard(
                 state: .done,
                 spaceId: "s1",
-                spaceName: "Rodina",
+                spaceName: "Domácnost",
                 projectName: "Dovolená",
                 runId: "r1",
                 result: "Hotovo:\n- **3** úkoly"
@@ -85,7 +85,7 @@ private extension SempHandoffView {
             card: SempHandoffCard(
                 state: .failed,
                 spaceId: "s2",
-                spaceName: "Tým",
+                spaceName: "Tábor",
                 projectName: nil,
                 runId: "r2",
                 errorCode: "budgetExceeded",
