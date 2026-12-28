@@ -79,12 +79,6 @@ struct TaskDraft: Equatable {
         projects.first { $0.id == id }?.spaceId
     }
 
-    /// Whether the draft takes `row` to another tenant, which the shared layer asks about first.
-    func leavesTenant(of row: TaskRow, in projects: [TaskFilterOption]) -> Bool {
-        let chosen = projects.first { $0.id == projectId }
-        return projectId != row.projectId && (projectId == nil || chosen != nil) && chosen?.spaceId != row.spaceId
-    }
-
     // MARK: - Actions
     /// The action that creates this draft as a task; `nil` for a blank title.
     func addAction(openDetails: Bool = false) -> TasksAction? {

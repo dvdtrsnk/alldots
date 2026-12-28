@@ -10,12 +10,15 @@ struct ProjectLabel: View {
     let color: String?
     /// The root of a shared project carries the mark behind its name.
     var isShared = false
+    @Environment(\.dynamicTypeSize)
+    private var dynamicTypeSize
 
     // MARK: - Body
     var body: some View {
         HStack(spacing: 4) {
             Circle().fill(tint).frame(width: 7, height: 7)
-            Text(name).lineLimit(1)
+            // At the largest text sizes one line holds only the start of a name.
+            Text(name).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
             if isShared { SharedProjectMark() }
         }
         .font(.subheadline)

@@ -93,7 +93,7 @@ extension TasksScreen {
             cardFrame = .zero
             create(add, from: open.draft)
         case .existing(let row):
-            let asks = open.draft.leavesTenant(of: row, in: viewModel.state.projectOptions)
+            let asks = row.leavesTenant(choosing: open.draft.projectId, of: viewModel.state.projectOptions)
             commit()
             viewModel.openDetails(taskId: row.id, afterMove: asks)
         }

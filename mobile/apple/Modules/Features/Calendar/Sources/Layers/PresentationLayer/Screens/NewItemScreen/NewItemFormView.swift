@@ -266,7 +266,7 @@ private extension NewItemFormView {
             NewItemRow(systemImage: "folder", key: "newItem.project") {
                 HStack(spacing: 6) {
                     if let project = projects.first(where: { $0.id == form.projectId }) {
-                        Text(project.title).lineLimit(1)
+                        Text(project.title)
                         if project.isShared { SharedProjectMark() }
                     } else {
                         Text("newItem.project.none", tableName: "Sheets", bundle: .module)

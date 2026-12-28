@@ -18,6 +18,9 @@ struct TaskRowView: View {
     @Environment(\.spaceControls)
     private var controls
 
+    @Environment(\.dynamicTypeSize)
+    private var dynamicTypeSize
+
     // MARK: - Body
     var body: some View {
         HStack(alignment: .top, spacing: Theme.Spacing.small + 4) {
@@ -70,7 +73,11 @@ private extension TaskRowView {
     @ViewBuilder var detailLine: some View {
         let hasRepeat = (!repeatText.isEmpty || row.habit) && controls.offersRecurrence
         if !whenText.isEmpty || hasRepeat || row.projectTitle != nil || !row.parentTrail.isEmpty {
-            HStack(spacing: 6) {
+            // At the largest text sizes each part gets the whole width of the column.
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(spacing: 6))
+            layout {
                 if !whenText.isEmpty { Text(whenText).font(.subheadline).foregroundStyle(metaStyle) }
                 if !row.parentTrail.isEmpty { parentTrail }
                 if let project = row.projectTitle {
