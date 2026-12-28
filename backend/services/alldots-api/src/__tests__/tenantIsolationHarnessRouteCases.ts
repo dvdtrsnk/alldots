@@ -3286,6 +3286,28 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     expect(ofB.reset).toBe(false);
     expectNoneOf(JSON.stringify(ofB), [a.itemId, a.databaseId], "sync changes");
   },
+  "sync connect of every tenant": async () => {
+    // A's tenant named in `since` by B is no tenant of B's: B's answer is B's alone.
+    const answer = await sendOk(b.member, GET(`/api/sync/connect?since=${a.tenantId}:1`));
+    expectNoneOf(answer, a.tenantRowIds, "B's connect");
+    expect(answer).not.toContain(a.tenantId);
+    expect(await sendOk(a.member, GET("/api/sync/connect"))).toContain(a.databaseId);
+  },
+  "batch of reads": async () => {
+    const entries = async (caller: Member, tenant: string) =>
+      sendOk(
+        caller,
+        POST("/api/batch-read", {
+          entries: [{ tenant, method: "POST", path: `/api/databases/${a.databaseId}/query`, body: {} }],
+        }),
+      );
+    const unknown = randomUUID();
+    for (const tenant of ["personal", a.tenantId]) {
+      expect(await entries(b.member, tenant)).toContain('"status":404');
+    }
+    expect(await entries(b.member, a.tenantId)).toEqual(await entries(b.member, unknown));
+    expect(await entries(a.member, "personal")).toContain(a.itemId);
+  },
   "calendar timeline": async () => {
     const seedDay = (tenant: TenantFixture) =>
       inTenantTransaction(tenant.tenantId, async (client) => {

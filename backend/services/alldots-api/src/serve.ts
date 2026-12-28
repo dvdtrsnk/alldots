@@ -33,6 +33,7 @@ import {
 import { createTransport, type Transporter } from "nodemailer";
 import { wireRealtimeHooks } from "@alldots/realtime";
 import { installFatalHandlers, withTraceContext } from "@alldots/shared";
+import { readApiPoolSize } from "./apiPoolSize.js";
 import { createDispatcher } from "./app.js";
 import type { CustomRouteDependencies, CustomRouteOAuthClient } from "./adapter/customRouteMount.js";
 import { createMailLiveSyncControl } from "./mailLiveSyncControl.js";
@@ -197,7 +198,7 @@ const speechGatewayPort = resolveAiGatewayPort();
 // `X-Forwarded-For`.
 const trustProxy = process.env.TRUST_PROXY === "1";
 
-const pool = createPool(connectionString);
+const pool = createPool(connectionString, { max: readApiPoolSize(process.env.ALLDOTS_API_POOL_SIZE) });
 await assertRuntimeRole(pool);
 // Read-aloud fills hold an advisory-lock session for their whole run; this pool bounds how many fills run at once,
 // so they cannot take the connections the requests and the queue worker use.

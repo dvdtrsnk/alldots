@@ -360,14 +360,18 @@ export async function handleCalendarPushChannelsTask(
   return result;
 }
 
-/** Queues the maintenance of every account that has a channel or could have one, each tenant in its own scope. */
+/** Queues the maintenance of every account that has a channel or could have one, each personal tenant in its scope. */
 export async function handleCalendarPushChannelsSweepTask(pool: Pool): Promise<void> {
   const current = runtime;
   const syncModes = (["google", "graph"] as const)
     .filter((provider) => hostedProvider(current, provider))
     .map((provider) => SYNC_MODE_OF_PROVIDER[provider]);
-  await forEachActiveTenant(pool, async () => {
-    const accounts = await withTransaction(pool, (client) => listCalendarPushAccounts(client, syncModes));
-    for (const accountItemId of accounts) await enqueueCalendarPushChannels(pool, accountItemId);
-  });
+  await forEachActiveTenant(
+    pool,
+    async () => {
+      const accounts = await withTransaction(pool, (client) => listCalendarPushAccounts(client, syncModes));
+      for (const accountItemId of accounts) await enqueueCalendarPushChannels(pool, accountItemId);
+    },
+    { personalOnly: true },
+  );
 }
