@@ -54,7 +54,8 @@ final class MailConversationTests: XCTestCase {
             MailThreadState(acting: true), MailThreadState(creatingTask: true), MailThreadState(sendPhase: .sending),
             MailThreadState(messages: [message]), MailThreadState(messages: [copying]),
             MailThreadState(space: MailThreadSpaceState(writingLink: true)),
-            MailThreadState(space: MailThreadSpaceState(creatingTask: true))
+            MailThreadState(space: MailThreadSpaceState(creatingTask: true)),
+            MailThreadState(space: MailThreadSpaceState(question: MailShareQuestion(project: link("p"))))
         ] {
             let model = ScriptedMailThreadScreenModel(state: busy)
             weak var left: MailThreadStore?
@@ -129,7 +130,8 @@ final class MailConversationTests: XCTestCase {
             project: MailLinkedValue(text: nil, link: nil),
             spaceCopies: [
                 MailSpaceProjectRef(spaceId: "s", projectId: "p1"): MailAttachmentCopy(phase: .saving),
-                MailSpaceProjectRef(spaceId: "s", projectId: "p2"): MailAttachmentCopy(phase: .failed, failure: refused),
+                MailSpaceProjectRef(spaceId: "s", projectId: "p2"):
+                    MailAttachmentCopy(phase: .failed, failure: refused),
                 MailSpaceProjectRef(spaceId: "s", projectId: "p3"): MailAttachmentCopy(
                     item: MailSpaceItem(kind: .file, spaceId: "s", itemId: "i")
                 )
@@ -153,7 +155,7 @@ final class MailConversationTests: XCTestCase {
         )
     }
 
-    func testAFailedTaskKeepsItsFormAndAMadeTaskOpens() async throws {
+    func testAMadeTaskOpens() async throws {
         let made = MailSpaceMadeTask(
             item: MailSpaceItem(kind: .task, spaceId: "s", itemId: "k"), name: "Call", spaceName: "Cottage"
         )
@@ -163,6 +165,51 @@ final class MailConversationTests: XCTestCase {
         page.press(MacMailIdentifiers.spaceTaskMade)
         await page.until { !model.actions.isEmpty }
         XCTAssertEqual(model.actions.last, .open(.inSpace(made.item)))
+    }
+
+    func testThePickerSaysThatItLoadsFailedOrHasNothing() async throws {
+        for (picker, expected) in [
+            (MailSpacePicker(projectsPhase: .loading), []),
+            (MailSpacePicker(projectsPhase: .failed), [MacMailIdentifiers.spacePickerRetry]),
+            (MailSpacePicker(projectsPhase: .ready, failure: MailSpaceFailure(kind: .rejected, refusal: .notOwner)),
+             [MacMailIdentifiers.spaceFailure])
+        ] as [(MailSpacePicker, [String])] {
+            var sent: [MailThreadAction] = []
+            let view = MailProjectPicker(picker: picker, links: [], isWriting: false) { sent.append($0) }
+            let page = try ShownPage(AnyView(view))
+            defer { page.close() }
+            await page.until { page.identifiers().contains(MacMailIdentifiers.spacePicker) }
+            let identifiers = page.identifiers()
+            for identifier in [MacMailIdentifiers.spacePickerRetry, MacMailIdentifiers.spaceFailure] {
+                XCTAssertEqual(identifiers.contains(identifier), expected.contains(identifier), identifier)
+            }
+            page.press(MacMailIdentifiers.spacePickerRetry)
+            XCTAssertEqual(sent, expected == [MacMailIdentifiers.spacePickerRetry] ? [.space(.retryProjects)] : [])
+        }
+    }
+
+    func testAFailedTaskKeepsItsFormAndSaysWhy() async throws {
+        let form = MailSpaceTaskForm(
+            project: link("p1"), suggestedName: "Call",
+            failure: MailSpaceFailure(kind: .rejected, refusal: .notOwner)
+        )
+        var sent: [MailThreadAction] = []
+        let page = try ShownPage(AnyView(MailProjectTaskForm(form: form, isCreating: false) { sent.append($0) }))
+        defer { page.close() }
+        await page.until { page.identifiers().contains(MacMailIdentifiers.spaceTaskForm) }
+        XCTAssertTrue(page.identifiers().contains(MacMailIdentifiers.spaceFailure))
+        page.press(MacMailIdentifiers.spaceTaskCreate)
+        XCTAssertEqual(sent, [.space(.createTask(name: "Call", day: nil))])
+    }
+
+    func testTheQuestionNamesTheProjectAndCountsWhatWillBeSeen() {
+        let asked = MailShareQuestion(project: link("p1"))
+        let counted = MailShareQuestion(
+            project: link("p1"),
+            preview: MailSharePreview(messages: 2, attachments: 0, attachmentBytes: 0, attachmentsKnown: false)
+        )
+        XCTAssertTrue(asked.title.contains("p1"))
+        XCTAssertEqual(counted.message.split(separator: "\n").count, asked.message.split(separator: "\n").count + 2)
     }
 
     func testWhatIsOpenedInASharedProjectNamesItsTenant() async throws {

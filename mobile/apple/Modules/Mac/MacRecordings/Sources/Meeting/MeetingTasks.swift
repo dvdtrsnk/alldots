@@ -27,6 +27,12 @@ struct MeetingTasks: View {
                 if !store.state.readOnly {
                     ForEach(store.state.suggestions) { MeetingSuggestionLine(suggestion: $0, send: store.write) }
                     newTask
+                } else if !draft.text.isEmpty {
+                    // A title typed before the person could only read any more stays to be copied.
+                    Text(verbatim: draft.text)
+                        .font(MacTypography.body)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 8)
                 }
             }
             .padding(.horizontal, -8)
@@ -36,7 +42,7 @@ struct MeetingTasks: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
         }
-        .onChange(of: draft.text.isEmpty, initial: true) { _, isEmpty in hasDraft = !isEmpty }
+        .onChange(of: !draft.text.isEmpty && !store.state.readOnly, initial: true) { _, holds in hasDraft = holds }
     }
 }
 

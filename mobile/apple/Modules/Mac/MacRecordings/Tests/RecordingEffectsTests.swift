@@ -103,7 +103,9 @@ final class RecordingEffectsTests: XCTestCase {
         let page = try ShownPage(
             MacRecordingsPages.view(for: .transcript(recordingId: "r", spaceId: "s"), models: models)
         )
-        await page.check(transcript, [(.openEvent(eventId: "e"), .open(.meeting(eventId: "e", spaceId: "s"), .current))])
+        await page.check(
+            transcript, [(.openEvent(eventId: "e"), .open(.meeting(eventId: "e", spaceId: "s"), .current))]
+        )
         page.close()
         let event = try ShownPage(MacRecordingsPages.view(for: .meeting(eventId: "e", spaceId: "s"), models: models))
         await event.check(meeting, [

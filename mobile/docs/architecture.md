@@ -199,9 +199,9 @@ iPhone and iPad app; the Mac app differs in this:
   navigation with `RecordingMacNavigator`.
 - `MacNotifications` schedules the reminders and sets the Dock badge; the Mac has no
   silent pushes, system alarms, background tasks or App Intents.
-- Of shared projects it has what the iPhone app has: the sharing sheet (`MacSharing`,
-  "Share…" of a project), the waiting invitations, on top of the sidebar and in the Settings
-  window, the mark and the rights of a shared project, and pages of a tenant in every area.
+- Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project), the waiting invitations, on top of the sidebar and in the Settings
+  window, the mark and the rights of a shared project, and the pages of its items, collections,
+  notes, tasks, events, habits, recordings, transcripts, agents and runs in its tenant.
   The sheet takes a project id alone, and the shared layer finds the tenant; the invitations
   take none and are answered by their own id. A `MacDestination` names its tenant (`spaceId`,
   `nil` for the person's own), and `contentModels` are the models of it. An effect of a

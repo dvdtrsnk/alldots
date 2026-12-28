@@ -189,7 +189,7 @@ extension MailThreadStore {
     func sendKeeping(_ action: MailThreadAction) {
         send(action) { state in
             state.sendPhase == .sending || state.acting || state.creatingTask
-                || state.space.writingLink || state.space.creatingTask
+                || state.space.writingLink || state.space.creatingTask || state.space.question != nil
                 || state.messages.contains {
                     $0.attachments.contains { file in
                         file.savePhase == .saving || file.spaceCopies.values.contains { $0.phase == .saving }
