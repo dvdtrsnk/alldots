@@ -1,5 +1,6 @@
 import CoreKit
 import NavigatorUI
+import OverviewFeature
 import SwiftUI
 import XCTest
 
