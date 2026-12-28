@@ -45,7 +45,7 @@ import {
   type TenantPlace,
   type TranslationSource,
 } from "@alldots/data";
-import { toShownItemEnvelope } from "./shownItems.js";
+import { conflictAsShown, toShownItemEnvelope } from "./shownItems.js";
 import { toRelationEnvelope } from "./relationEnvelope.js";
 import { logger } from "../logger.js";
 import { isThread, setPointer, spaceAccessOf, settlingPointers } from "./movedPointers.js";
@@ -622,7 +622,8 @@ async function follow(
   const withAreas = async (answer: RouteAnswer): Promise<RouteAnswer> => {
     if (adapted.areas === undefined || answer.status >= 300) return answer;
     const project = z.object({ id: z.uuid() }).parse(answer.body);
-    await saveFollowedAreas(pool, user, target.tenantId, project.id, adapted.areas);
+    const created = request.route === CREATE_ROUTE;
+    await saveFollowedAreas(pool, user, target.tenantId, project.id, adapted.areas, { created });
     return answer;
   };
   const made = await actionItemTaskMadeThere(pool, request, user, source);
@@ -682,7 +683,10 @@ async function answerUnchanged(
     });
     if (!item || item.deletedAt !== null) throw new NotFoundError(`Item ${itemId} not found`);
     if (ifVersion !== undefined && ifVersion !== item.version) {
-      throw new ConflictError("Item was modified since ifVersion was read", { current: item });
+      throw await conflictAsShown(
+        pool,
+        new ConflictError("Item was modified since ifVersion was read", { current: item }),
+      );
     }
     return { status: 200, body: await toShownItemEnvelope(pool, item) };
   });
