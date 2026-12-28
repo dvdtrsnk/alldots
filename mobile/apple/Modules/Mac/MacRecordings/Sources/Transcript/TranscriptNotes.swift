@@ -110,7 +110,8 @@ private extension TranscriptNotes {
     var projectRow: some View {
         PropertyRow(symbol: "folder", title: Text("transcript.context.project", bundle: .module)) {
             if let project = state.project {
-                HStack(spacing: 4) {
+                // The quiet button keeps 8 beside its name, and the mark stands 4 behind it.
+                HStack(spacing: -4) {
                     link(project, "projects")
                     if project.isShared { SharedProjectMark().fixedSize() }
                 }

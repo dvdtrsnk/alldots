@@ -86,6 +86,7 @@ final class SempProposalTests: XCTestCase {
             let unsaved = Bundle(for: SempInstructionsWork.self)
                 .localizedString(forKey: "semp.agent.instructions.unsaved", value: nil, table: nil)
             XCTAssertEqual(page.labels().contains { $0.contains(unsaved) }, !canEdit)
+            XCTAssertEqual(page.identifiers().contains(MacSempIdentifiers.agentSave), canEdit)
         }
     }
 
