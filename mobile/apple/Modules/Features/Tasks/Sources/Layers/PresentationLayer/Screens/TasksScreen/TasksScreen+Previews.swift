@@ -8,7 +8,8 @@ import SwiftUI
             viewModel: TasksViewModel(
                 model: ScriptedTasksScreenModel(state: .preview),
                 router: PreviewTasksRouter()
-            )
+            ),
+            makeMembers: { _, chosen in ItemDetailsState.previewMembers(chosen) }
         )
     }
 }
@@ -19,7 +20,8 @@ import SwiftUI
             viewModel: TasksViewModel(
                 model: ScriptedTasksScreenModel(state: TasksState(phase: .failure(.unavailable))),
                 router: PreviewTasksRouter()
-            )
+            ),
+            makeMembers: { _, chosen in ItemDetailsState.previewMembers(chosen) }
         )
     }
 }

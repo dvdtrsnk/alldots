@@ -65,6 +65,7 @@ extension View {
                         Text(verbatim: entry.title)
                     }
                 }
+                .accessibilityLabel(Text(verbatim: entry.accessibilityLabel ?? entry.title))
             case .group(let inline, let children):
                 if inline {
                     Section(entry.title) {

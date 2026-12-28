@@ -83,6 +83,8 @@ public struct ProjectRef: Equatable, Hashable, Sendable, Identifiable {
     public let isShared: Bool
     /// The person can only read what the project holds.
     public let readOnly: Bool
+    /// The colour the calendar draws the events of a shared project in; nil for a personal one.
+    public let eventColor: String?
 
     public init(
         id: String,
@@ -92,7 +94,8 @@ public struct ProjectRef: Equatable, Hashable, Sendable, Identifiable {
         ancestors: [String] = [],
         spaceId: String? = nil,
         isShared: Bool = false,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        eventColor: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -102,6 +105,7 @@ public struct ProjectRef: Equatable, Hashable, Sendable, Identifiable {
         self.spaceId = spaceId
         self.isShared = isShared
         self.readOnly = readOnly
+        self.eventColor = eventColor
     }
 
     /// The names from the top-level project down to this one, itself last.

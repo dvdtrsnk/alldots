@@ -221,12 +221,13 @@ final class SharedTasksActionMappingTests: XCTestCase {
         XCTAssertEqual(Tasks.effect(SharedSDK.TasksEffectAdded.shared), .added)
         let refused = SharedSDK.TasksActionAdd(
             title: "Call", notes: "Ask", date: "2026-12-23", timeFrom: "09:00", projectId: "p1", flagged: true,
-            openDetails: false, assignees: nil
+            openDetails: false, assignees: ["u1"]
         )
         XCTAssertEqual(
             Tasks.effect(SharedSDK.TasksEffectAddRefused(task: refused)),
             .addRefused(RefusedTask(
-                title: "Call", notes: "Ask", date: "2026-12-23", timeFrom: "09:00", projectId: "p1", flagged: true
+                title: "Call", notes: "Ask", date: "2026-12-23", timeFrom: "09:00", projectId: "p1", flagged: true,
+                assignees: ["u1"]
             ))
         )
     }

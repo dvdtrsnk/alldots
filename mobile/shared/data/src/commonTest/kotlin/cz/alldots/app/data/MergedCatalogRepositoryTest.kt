@@ -10,6 +10,7 @@ import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.PlaceChange
 import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SHARED_EVENT_COLOR
 import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.SharedProjectPlace
 import cz.alldots.app.domain.SharedProjectsRepository
@@ -139,11 +140,11 @@ class MergedCatalogRepositoryTest {
                 ProjectRef("p", "Parent"),
                 ProjectRef(
                     "Shared", "Child", parentId = "p", ancestors = listOf("Parent"), spaceId = SPACE_A,
-                    isShared = true
+                    isShared = true, eventColor = SHARED_EVENT_COLOR
                 ),
                 ProjectRef(
                     "s", "Grandchild", parentId = "Shared", ancestors = listOf("Parent", "Child"),
-                    spaceId = SPACE_A
+                    spaceId = SPACE_A, eventColor = SHARED_EVENT_COLOR
                 ),
             ),
             found,

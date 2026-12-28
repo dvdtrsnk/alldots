@@ -49,7 +49,15 @@ private extension TasksFilterMenu {
             systemImage: "flag",
             isSelected: state.flaggedOnly
         ) { send(.setFlaggedOnly(!state.flaggedOnly)) })
-        if state.habitsEnabled && !state.inSpace {
+        if state.offersAssignedToMe {
+            entries.append(.action(
+                String(localized: "tasks.filter.assignedToMe", bundle: .module),
+                id: TasksIdentifiers.filterAssignedToMe,
+                systemImage: "person.crop.circle",
+                isSelected: state.assignedToMeOnly
+            ) { send(.setAssignedToMeOnly(!state.assignedToMeOnly)) })
+        }
+        if state.habitsEnabled {
             entries.append(.action(
                 String(localized: "tasks.filter.habits", bundle: .module),
                 id: TasksIdentifiers.filterHabits,
@@ -79,7 +87,12 @@ private extension TasksFilterMenu {
             BarMenuEntry.action(
                 optionTitle(option),
                 id: option.id,
-                isSelected: state.projectId == option.id
+                // A menu draws no view behind a title, so the image marks a shared project.
+                systemImage: option.isShared ? "person.2.fill" : nil,
+                isSelected: state.projectId == option.id,
+                accessibilityLabel: option.isShared
+                    ? "\(optionTitle(option)), \(String(localized: "project.shared", bundle: .module))"
+                    : nil
             ) { send(.setProject(option.id)) }
         }
         return [all] + options

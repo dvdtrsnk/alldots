@@ -23,6 +23,14 @@ final class BarItemTests: XCTestCase {
         )
     }
 
+    func testAnEntrysAccessibilityLabelIsPartOfTheSignature() {
+        func menu(_ label: String?) -> [BarItem] {
+            let entry = BarMenuEntry.action("Home", id: "h", accessibilityLabel: label) {}
+            return [.menu(id: "m", label: "M", systemImage: "x", entries: [entry])]
+        }
+        XCTAssertNotEqual(BarItem.signature(of: menu(nil)), BarItem.signature(of: menu("Home, Shared project")))
+    }
+
     // MARK: - Handlers
     func testHandlersAreFoundByTheirPathFromTheItemDown() {
         var ran: [String] = []

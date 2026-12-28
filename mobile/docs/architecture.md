@@ -460,7 +460,8 @@ hold ends; until then the old screen goes on working, its writes follow the item
 and its reads answer `UNAVAILABLE` over what it shows. A first read of an old
 address answers `410`, on which the client emits the move again. The pages of a
 project's tasks and of an event's details keep their screen when only the tenant
-changes.
+changes. The sheet of a habit's task is made by the habits and on no stack, so
+`AppComposition.habitsRouter(in:)` wraps it in a `MovedDestination` itself.
 
 **Apple routing.** `NavigationContext` drops a route for a tab whose stack has
 not registered yet. A stack's root registers each time it appears, through

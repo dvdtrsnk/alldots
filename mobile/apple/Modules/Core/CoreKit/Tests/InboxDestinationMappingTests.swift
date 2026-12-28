@@ -11,7 +11,7 @@ final class InboxDestinationMappingTests: XCTestCase {
     @MainActor
     func testACardKeepsItsDestinationItsRefusalAndItsConfirmation() {
         let garden = SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: "p0", ancestors: ["House"],
-            spaceId: nil, isShared: false, readOnly: false)
+            spaceId: nil, isShared: false, readOnly: false, eventColor: nil)
         let headed = SharedInboxScreenModel.card(InboxKotlinBuilders.card(
             id: "a",
             destination: SharedSDK.InboxDestinationState(
@@ -62,7 +62,7 @@ final class InboxDestinationMappingTests: XCTestCase {
         let destination = SharedSDK.InboxDestinationState(
             target: SharedSDK.InboxSpaceTarget(spaceId: "s1", spaceName: "Family", project: SharedSDK.ProjectRef(
                 id: "p1", title: "Garden", color: nil, parentId: nil, ancestors: [], spaceId: "s1", isShared: true,
-                readOnly: false
+                readOnly: false, eventColor: nil
             )),
             omitted: [],
             omitsUnnamed: false,

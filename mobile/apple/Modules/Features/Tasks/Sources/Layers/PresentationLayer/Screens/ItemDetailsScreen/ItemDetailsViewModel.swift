@@ -13,6 +13,9 @@ final class ItemDetailsViewModel: ObservableObject {
     private let model: any ItemDetailsScreenModel
     /// `nil` where the sheet has no stack to open a person on; attendees then do not open.
     private let router: (any ItemDetailsRouting)?
+    /// What the sheet was opened for: its router is told of a move by both.
+    private let kind: ItemKind
+    private let sheetId: String
 
     // MARK: - Published Properties
     @Published private(set) var state: ItemDetailsState
@@ -32,9 +35,16 @@ final class ItemDetailsViewModel: ObservableObject {
     private var waiting: Field?
 
     // MARK: - Init
-    init(model: any ItemDetailsScreenModel, router: (any ItemDetailsRouting)? = nil) {
+    init(
+        model: any ItemDetailsScreenModel,
+        router: (any ItemDetailsRouting)? = nil,
+        kind: ItemKind = .task,
+        sheetId: String = ""
+    ) {
         self.model = model
         self.router = router
+        self.kind = kind
+        self.sheetId = sheetId
         state = model.state
     }
 
@@ -163,7 +173,8 @@ private extension ItemDetailsViewModel {
         case .deleted: deleted = true
         case .showPerson(let personId): router?.showPerson(personId: personId)
         case .sharedToSpace(let spaceId, let eventId): router?.showSharedEvent(spaceId: spaceId, eventId: eventId)
-        case .moved: break
+        case .moved(let itemId, let spaceId):
+            router?.itemMoved(kind: kind, sheetId: sheetId, itemId: itemId, spaceId: spaceId)
         }
     }
 }

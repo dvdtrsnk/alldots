@@ -2,9 +2,10 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// What the Tasks and Podrobnosti screens offer in a shared space. A member who can only read keeps every control that
-/// reads and the ones that set their own reminder and alarm. A member who can edit also repeats a task and gives it a
-/// time of day, as in the person's own tasks; a space has no habits, invitations or Semp. An event synced with
+/// What the Tasks and Podrobnosti screens offer for an item of a shared project, and each row of a list for its own.
+/// A member who can only read keeps every control that reads and the ones that set their own reminder and alarm. A
+/// member who can edit also repeats a task and gives it a time of day, as in the person's own tasks; a shared project
+/// has no invitations. An event synced with
 /// another member's calendar, which does not take the changes of others, keeps its content read-only for everyone
 /// but that member, while its own values stay editable.
 struct SpaceControls: Equatable {
@@ -25,6 +26,11 @@ struct SpaceControls: Equatable {
         self.init(inSpace: state.inSpace, readOnly: state.readOnly)
     }
 
+    /// The controls of one row: the merged list holds rows of several projects, each with its own rights.
+    init(_ row: TaskRow, in state: TasksState) {
+        self.init(inSpace: row.spaceId != nil || state.inSpace, readOnly: row.readOnly || state.readOnly)
+    }
+
     init(_ state: ItemDetailsState) {
         self.init(inSpace: state.inSpace, readOnly: state.readOnly, bindingReadOnly: state.bindingReadOnly)
     }
@@ -43,14 +49,8 @@ struct SpaceControls: Equatable {
     /// Whether a task can be given a time of day, which the calendar needs. The same people as `offersRecurrence`.
     var offersDayTime: Bool { !inSpace || canEdit }
 
-    /// Whether a repeating task can be tracked as a habit, which a space never does.
-    var offersHabits: Bool { !inSpace }
-
     /// Whether invitations and the answer to one are offered.
     var offersAttendance: Bool { !inSpace }
-
-    /// Whether a task can be dropped on the Semp bubble.
-    var offersSemp: Bool { !inSpace }
 
     /// Whether a task shows who it is assigned to: a personal task has no one to assign it to.
     var showsAssignees: Bool { inSpace }
@@ -74,12 +74,12 @@ extension EnvironmentValues {
 }
 
 // MARK: - Notice
-/// The line a screen shows while the member can only read the space.
+/// The line a screen shows while the member can only read the project.
 struct ReadOnlyNotice: View {
 
     // MARK: - Body
     var body: some View {
-        Label { Text("space.readOnly", bundle: .module) } icon: { Image(systemName: "eye") }
+        Label { Text("project.readOnly", bundle: .module) } icon: { Image(systemName: "eye") }
             .font(.footnote)
             .foregroundStyle(Theme.Colors.secondaryText)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -98,29 +98,6 @@ extension View {
     func readOnlyNotice(_ controls: SpaceControls) -> some View {
         safeAreaInset(edge: .top, spacing: 0) {
             if controls.readOnly { ReadOnlyNotice() }
-        }
-    }
-
-    /// Makes this view an object the Semp bubble can be dropped on, except in a space: the bubble is the person's own.
-    func sempDropTarget(_ payload: SempTarget) -> some View {
-        modifier(SempDropTarget(payload: payload))
-    }
-}
-
-private struct SempDropTarget: ViewModifier {
-
-    // MARK: - Dependencies
-    let payload: SempTarget
-    @Environment(\.spaceControls)
-    private var controls
-
-    // MARK: - Body
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if controls.offersSemp {
-            content.dropTarget(payload)
-        } else {
-            content
         }
     }
 }

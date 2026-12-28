@@ -1,3 +1,4 @@
+import CoreKit
 import TasksFeature
 
 /// Routes of the Podrobnosti sheet presented over the stack of one tab: an attendee's person closes the sheet, also an
@@ -31,5 +32,22 @@ extension AppItemDetailsRouter: ItemDetailsRouting {
     func showSharedEvent(spaceId: String, eventId: String) {
         context.leaveSheets(in: tab)
         context.showDetails(kind: .event, id: eventId, from: tab, space: spaceId)
+    }
+
+    func itemMoved(kind: ItemKind, sheetId: String, itemId: String, spaceId: String?) {
+        // An occurrence of a series is named by the series and its day.
+        let series = sheetId.split(separator: "@").first.map(String.init)
+        if kind == .event || sheetId == itemId || series == itemId {
+            // A whole series moves with an event, and a stored occurrence has an id of its own that the series' id
+            // does not match, so an event is recorded under the id its sheet has.
+            let moved = kind == .event ? sheetId : itemId
+            context.moved.record(
+                MovedItem(itemId: moved, from: space, to: spaceId, everything: false)
+            )
+        } else {
+            // The occurrence of a task was stored by the move under an id of its own.
+            context.leaveSheets(in: tab)
+            context.showDetails(kind: .task, id: itemId, from: tab, space: spaceId)
+        }
     }
 }

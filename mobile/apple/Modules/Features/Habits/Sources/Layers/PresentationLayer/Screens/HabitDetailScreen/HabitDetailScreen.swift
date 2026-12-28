@@ -39,7 +39,7 @@ struct HabitDetailScreen: View {
                 }
             }
         }
-        .sheet(item: openedTask) { viewModel.taskDetails($0.id) }
+        .sheet(item: openedTask) { viewModel.taskDetails($0) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(HabitsIdentifiers.detailScreen)
     }
@@ -49,11 +49,8 @@ struct HabitDetailScreen: View {
 private extension HabitDetailScreen {
 
     /// The task shown over this sheet, which the Open task button asks for.
-    var openedTask: Binding<SelectedHabit?> {
-        Binding(
-            get: { viewModel.openedTask.map(SelectedHabit.init) },
-            set: { viewModel.openedTask = $0?.id }
-        )
+    var openedTask: Binding<OpenedHabitTask?> {
+        Binding(get: { viewModel.openedTask }, set: { viewModel.openedTask = $0 })
     }
 
     func details(of habit: HabitRow) -> some View {
