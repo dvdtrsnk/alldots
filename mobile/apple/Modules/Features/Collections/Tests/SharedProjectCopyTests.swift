@@ -32,6 +32,7 @@ final class SharedProjectCopyTests: XCTestCase {
         XCTAssertTrue(RecordTakeOutText.title(RecordTakeOut(projectName: "Chata", others: false)).contains("Chata"))
     }
 
+    @MainActor
     func testARecordOfAnOwnerWithoutANameSaysAnotherMemberSharesIt() throws {
         let path = try XCTUnwrap(Bundle.module.path(forResource: "en", ofType: "lproj"))
         let english = try XCTUnwrap(Bundle(path: path))

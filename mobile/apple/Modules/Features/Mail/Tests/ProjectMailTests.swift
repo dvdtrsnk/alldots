@@ -125,6 +125,8 @@ final class ProjectMailTests: XCTestCase {
         model.emit(.openFile(fileItemId: "f1", spaceId: "s1"))
         model.emit(.openTask(taskId: "k1", spaceId: "s1"))
         model.emit(.openOwnThread(threadId: "t2"))
+        model.emit(.compose(.new))
+        viewModel.openProject("p1", spaceId: "s1")
         model.emit(.preview(filename: "a/b.txt", contentType: "text/plain", data: Data("x".utf8)))
         try await eventually { viewModel.previewURL != nil }
         let url = try XCTUnwrap(viewModel.previewURL)
@@ -134,7 +136,9 @@ final class ProjectMailTests: XCTestCase {
 
         XCTAssertNil(viewModel.previewURL)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
-        XCTAssertEqual(router.calls, ["space s1 file f1", "space s1 task k1", "thread t2"])
+        XCTAssertEqual(router.calls.sorted(), [
+            "compose new", "space s1 file f1", "space s1 project p1", "space s1 task k1", "thread t2"
+        ])
     }
 }
 
