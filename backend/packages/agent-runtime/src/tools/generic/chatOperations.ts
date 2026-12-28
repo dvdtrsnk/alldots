@@ -114,7 +114,8 @@ function namedIds(args: unknown): NamedIds {
 
 /** What the person's own databases, properties and views named in a call are told by. */
 interface SchemaNames {
-  databases: Map<string, string>;
+  /** `null` for a database without a key, which no other tenant has. */
+  databases: Map<string, string | null>;
   properties: Map<string, { databaseKey: string; key: string }>;
   views: Map<string, { databaseKey: string; systemKey: string }>;
 }
@@ -124,9 +125,9 @@ async function readSchemaNames(pool: Pool, ids: readonly string[]): Promise<Sche
   const chokePoint = createChokePoint(pool);
   const keyOf = async (databaseId: string) => (await chokePoint.getDatabase(databaseId))?.key ?? null;
   for (const id of ids) {
-    const database = await keyOf(id);
-    if (database !== null) {
-      names.databases.set(id, database);
+    const database = await chokePoint.getDatabase(id);
+    if (database) {
+      names.databases.set(id, database.key ?? null);
       continue;
     }
     const property = await chokePoint.getProperty(id);
@@ -162,7 +163,8 @@ async function translate(pool: Pool, names: SchemaNames, args: unknown): Promise
     if (typeof value !== "string") continue;
     const id = value.toLowerCase();
     if (name === "databaseId" && names.databases.has(id)) {
-      const database = await databaseOf(names.databases.get(id)!);
+      const key = names.databases.get(id);
+      const database = key ? await databaseOf(key) : null;
       if (!database) return { kind: "absent" };
       replaced[name] = database.id;
     } else if ((name === "propertyId" || name === "relationPropertyId") && names.properties.has(id)) {
@@ -337,10 +339,10 @@ export async function invokeForChat(
       actingSpaceTenantId: project.spaceId,
       inRunTenant: (work) => inChatPersonTenant(person, work),
     };
-    context.reachedProject = true;
     return inProjectTenant(context.userId, project, async () => {
       const translated = await translate(pool, names, callArgs);
       if (translated.kind !== "ready") return translated;
+      context.reachedProject = true;
       // The attachment opens the record itself, not what only takes its sensitivity from a record it is linked to.
       const inherited = await withTransaction(pool, (client) => sensitiveSourceDatabaseIdsByItem(client, allowed));
       const carried = allowed.filter((id) => !inherited.has(id));

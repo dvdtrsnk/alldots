@@ -702,8 +702,8 @@ What came from a shared project enters a prompt marked as untrusted, with the se
 (`data/src/semp/untrustedShared.ts`): an answer of a tool read in a shared project or naming one, as a whole; a
 reference; the project notes of a space run. So does a draft that quotes mail of a project, until it is sent.
 
-A run that such text has reached is flagged (`agent_runs.read_shared_text`): by the answer of a tool, which every tool
-of a space run gives, by a reference, and by project notes in the prompt of a space run. A run on a thread on which any
+A run that such text has reached is flagged (`agent_runs.read_shared_text`): by the answer of a tool, which every generic
+operation and module tool of a space run gives, by a reference, and by project notes in the prompt of a space run. A run on a thread on which any
 run is flagged counts too, for the history carries the text on. A run of a thread whose rebuilt history holds such a reference is flagged when its turn starts. From then on an MCP tool
 that needs no approval of its own is held for one (`createApprovalGatedMcpInvokeTool`). No tool sends mail without a
 person's approval anyway.

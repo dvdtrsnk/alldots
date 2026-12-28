@@ -597,6 +597,17 @@ describe("mail a shared project keeps", () => {
     expect(isMarked(sent.results[0]!)).toBe(false);
   });
 
+  it("leaves an answer from the person's own tenant unmarked, when no shared project has the database", async () => {
+    const person = await newPerson(admin, pool);
+    await share(pool, person, await newProject(person, "Quiet"));
+    const own = await runInTenant(person.tenantId, () => createChokePoint(pool).createDatabase({ name: "Cellar" }));
+
+    const turn = await say(person, [{ name: "database_query", args: { databaseId: own.id } }]);
+
+    expect(isMarked(turn.results[0]!)).toBe(false);
+    expect(await readSharedText(turn.threadId)).toBe(false);
+  });
+
   it("leaves a chat that read its own data alone unmarked", async () => {
     const projects = await databaseIdOf(pool, stranger.tenantId, "projects");
     const own = await newProject(stranger, "Own");
