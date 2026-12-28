@@ -22,6 +22,9 @@ import { moveItemToProject } from "../projectTransfer/moveItemToProject.js";
 import { startProjectShare } from "../projectTransfer/startProjectShare.js";
 import { handleSyncSharedCopyTask } from "../projectTransfer/syncSharedCopy.js";
 import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferSteps.js";
+import { createInvitationMail, ics } from "../calendar/__tests__/invitationMailFixtures.js";
+import { guestMails, inviteGuestByEmail } from "../testSupport/eventGuestFixture.js";
+import { setupMailAttachmentWorld } from "../testSupport/mailAttachmentFixtures.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import {
@@ -383,6 +386,80 @@ describe("a task made from a mail conversation of the shared project", () => {
       [shared.spaceId, "Answer them"],
     );
     expect(rows).toEqual([{ assignees: [userId] }]);
+  });
+});
+
+describe("meetings an editor moves in, once the sharing ends", () => {
+  const UID = "editor-review@example.test";
+
+  it("are local events of the owner, who can change them without mailing anybody", async () => {
+    const mails = guestMails(adminPool, pool);
+    const { owner, root: project, shared } = await sharedProject();
+    const { editor } = shared;
+    const invited = await editor.world.newLinkedItem("events", "project", await editor.world.newProject(), {
+      name: "With guests",
+      date: "2027-01-07",
+      timeFrom: "10:00",
+    });
+    await editor.world.run(() => withTransaction(pool, (client) => inviteGuestByEmail(client, invited)));
+    // A meeting waits for its invitation to leave before it moves.
+    await mails.send();
+    const mailbox = { userId: editor.userId, world: await setupMailAttachmentWorld(pool, editor.tenantId) };
+    const mail = createInvitationMail(pool);
+    await mail.deliver(mailbox.world, "invite-0", ics({ uid: UID }));
+    const invitationOfEditor = async () =>
+      (
+        await adminPool.query<{ id: string; properties: unknown }>(
+          "SELECT id, properties FROM items WHERE tenant_id = $1 AND properties ->> 'uid' = $2",
+          [editor.tenantId, UID],
+        )
+      ).rows;
+    await mail.respond(mailbox, (await invitationOfEditor())[0]!.id, "accepted");
+    await clearQueue(adminPool);
+    const { rows: received } = await adminPool.query<{ id: string }>(
+      `SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id AND d.owner_module_id = 'events'
+        WHERE i.tenant_id = $1 AND i.id <> $2`,
+      [editor.tenantId, invited],
+    );
+    const meetings = [invited, received[0]!.id];
+    for (const id of meetings) {
+      const result = await move(editor, id, project);
+      if (result.kind === "transfer") await runTransferStrictly(pool, result.transferId);
+      expect(await tenantsOf(id)).toEqual([shared.spaceId]);
+    }
+    const invitation = await invitationOfEditor();
+
+    await clearQueue(adminPool);
+    await runTransferStrictly(pool, (await endShare(pool, owner, project)).id);
+    const mailing = async () =>
+      (await queuedJobs(adminPool)).filter((job) => /Invitation|mailSend|Reply/i.test(job.task));
+    expect(await mailing()).toEqual([]);
+
+    for (const id of meetings) {
+      expect(await tenantsOf(id)).toEqual([owner.tenantId]);
+      await owner.world.run(() =>
+        createChokePoint(pool).updateItem(
+          { databaseId: owner.world.databaseId("events"), itemId: id, propertiesPatch: { timeFrom: "09:00" } },
+          owner.userId,
+          owner.userId,
+          { writerKind: "user" },
+        ),
+      );
+    }
+    expect(await mailing()).toEqual([]);
+    const { rows: locks } = await adminPool.query(
+      "SELECT 1 FROM event_calendar_facts WHERE tenant_id = $1 AND lock IS NOT NULL",
+      [owner.tenantId],
+    );
+    expect(locks).toEqual([]);
+    const { rows: invitedEdges } = await adminPool.query(
+      "SELECT 1 FROM item_relations WHERE tenant_id = $1 AND metadata ? 'invitation'",
+      [owner.tenantId],
+    );
+    expect(invitedEdges).toEqual([]);
+    expect(await findStrings(adminPool, owner.tenantId, [UID])).toEqual([]);
+    expect(await invitationOfEditor()).toEqual(invitation);
+    mails.close();
   });
 });
 
