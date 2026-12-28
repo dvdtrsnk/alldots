@@ -94,6 +94,17 @@ struct ItemDetailsPage: View {
                     dismiss: { send(.dismissMove) }
                 )
             }
+            .background {
+                Color.clear.bringQuestion(
+                    state.bring,
+                    isReady: openEditor == nil && !isConfirmingDelete && pendingInvitees == nil,
+                    confirm: { send(.confirmBring) },
+                    onlyMe: { send(.linkOnlyForMe) },
+                    cancel: { send(.dismissBring) }
+                )
+            }
+            // The page asks, so the picker the choice was made in closes.
+            .onChange(of: state.bring != nil) { _, asks in if asks { openEditor = nil } }
             .observing(session.store) { handle($0) }
             // A field is left by Return, by a click beside it and by the keyboard moving on; each ends its focus.
             .onChange(of: titleHasFocus) { _, focused in if !focused { session.leave(.title) } }

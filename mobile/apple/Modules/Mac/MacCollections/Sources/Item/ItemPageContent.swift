@@ -17,6 +17,7 @@ struct ItemPageContent: View {
     let commit: (ItemAction.Edit) -> Void
     let openRelated: (RelatedView) -> Void
     let openAgent: () -> Void
+    let openReturned: (ReturnedPage) -> Void
     @Environment(\.contentModels)
     private var models
 
@@ -70,6 +71,9 @@ struct ItemPageContent: View {
             }
             Divider()
             notes
+            if !state.returnedPages.isEmpty {
+                ReturnedPagesSection(pages: state.returnedPages, open: openReturned)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

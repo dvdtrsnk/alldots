@@ -63,6 +63,17 @@ struct TranscriptPage: View {
                     )
                     .accessibilityHidden(true)
             }
+            .background {
+                Color.clear
+                    .bringQuestion(
+                        state.bring,
+                        isReady: !isPickerOnScreen && state.move == ItemMoveView(),
+                        confirm: { store.write(.confirmBring) },
+                        onlyMe: nil,
+                        cancel: { store.send(.dismissBring) }
+                    )
+                    .accessibilityHidden(true)
+            }
             .holdsScreen(isPickerOnScreen)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacRecordingsIdentifiers.transcript)

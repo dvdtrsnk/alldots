@@ -118,6 +118,7 @@ enum MacCollectionsIdentifiers {
     static let relatedPrefix = "collections.item.related."
     /// Followed by the project id.
     static let subprojectPrefix = "collections.project.subproject."
+    static let returnedPagePrefix = "people.returned."
     static let sharedRecordLine = "record.shared"
     /// Followed by the project id.
     static let recordTakeOutPrefix = "record.takeOut."

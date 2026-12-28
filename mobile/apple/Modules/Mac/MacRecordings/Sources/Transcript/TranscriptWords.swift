@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import MacKit
 import SwiftUI
 
@@ -266,7 +267,7 @@ private struct TranscriptSpeaker: View {
 
     private var isShown: Binding<Bool> {
         Binding(
-            get: { isAsking && isMenuOpen },
+            get: { isAsking && isMenuOpen && store.state.bring == nil },
             set: { isOpen in
                 guard !isOpen else { return }
                 isAsking = false
@@ -307,11 +308,23 @@ private struct TranscriptSpeakerChoice: View {
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
             }
-            ForEach(store.state.candidates) { candidate in
-                row(Text(verbatim: candidate.name), isCurrent: candidate.current) {
-                    store.write(.assignSpeaker(personId: candidate.personId))
+            if store.state.ownCandidates.isEmpty {
+                candidates(store.state.candidates)
+            } else {
+                // The person's own people are not few, so the two lists scroll under the heading of the menu.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 1) {
+                        candidates(store.state.candidates)
+                        Text(verbatim: BringText.ownHeading)
+                            .font(MacTypography.groupHeader)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .accessibilityAddTraits(.isHeader)
+                        candidates(store.state.ownCandidates)
+                    }
                 }
-                .accessibilityIdentifier(MacRecordingsIdentifiers.candidatePrefix + candidate.personId)
+                .frame(height: 280)
             }
             if isMapped {
                 Divider().padding(.vertical, 4)
@@ -322,6 +335,15 @@ private struct TranscriptSpeakerChoice: View {
             }
         }
         .padding(6)
+    }
+
+    private func candidates(_ rows: [TranscriptCandidateRow]) -> some View {
+        ForEach(rows) { candidate in
+            row(Text(verbatim: candidate.name), isCurrent: candidate.current) {
+                store.write(.assignSpeaker(personId: candidate.personId))
+            }
+            .accessibilityIdentifier(MacRecordingsIdentifiers.candidatePrefix + candidate.personId)
+        }
     }
 
     private func row(_ title: Text, isCurrent: Bool = false, action: @escaping () -> Void) -> some View {

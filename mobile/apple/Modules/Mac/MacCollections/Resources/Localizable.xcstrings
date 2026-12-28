@@ -4395,6 +4395,38 @@
           }
         }
       }
+    },
+    "people.returned" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From shared projects"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ze sdílených projektů"
+          }
+        }
+      }
+    },
+    "people.returned.note" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What others wrote about this contact in your shared projects. Only you can see it."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Co o kontaktu napsali ostatní ve sdílených projektech. Vidíš to jen ty."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

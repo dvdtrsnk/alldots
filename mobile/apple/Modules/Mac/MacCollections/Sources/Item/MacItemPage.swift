@@ -85,7 +85,8 @@ private extension MacItemPage {
                         isNarrow: isNarrow,
                         commit: commit,
                         openRelated: openRelated,
-                        openAgent: { navigator.open(.projectAgent(projectId: itemId, spaceId: spaceId)) }
+                        openAgent: { navigator.open(.projectAgent(projectId: itemId, spaceId: spaceId)) },
+                        openReturned: openReturned
                     )
                 }
             }
@@ -261,6 +262,11 @@ private extension MacItemPage {
         MacProjectColors.shared.remember(colors)
     }
 
+    func openReturned(_ page: ReturnedPage) {
+        requested = MacDisposition.requested
+        store.send(.navigate(.openReturnedPage(id: page.id)))
+    }
+
     func openRelated(_ collection: RelatedView) {
         requested = MacDisposition.requested
         let projectId = collection.projectMail?.projectId
@@ -290,8 +296,9 @@ private extension MacItemPage {
         case .openProjectMail(let projectId, let spaceId):
             navigator.open(.projectMail(projectId: projectId, spaceId: spaceId), requested ?? .current)
             requested = nil
-        // The returned pages of a person or company are not drawn.
-        case .openPage: requested = nil
+        case .openPage(let pageId, _):
+            navigator.open(.note(itemId: pageId, spaceId: spaceId), requested ?? .current)
+            requested = nil
         case .close: navigator.leave()
         }
     }
