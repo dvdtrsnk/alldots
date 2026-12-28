@@ -53,7 +53,7 @@ final class ProjectMailPageTests: XCTestCase {
     // MARK: - Taking out
     func testTakingOutSendsNothingBeforeTheAnswer() async throws {
         let model = ScriptedProjectMailThreadScreenModel(
-            state: state(canRemove: true, question: ProjectMailTakeOut(projectName: "Cottage", others: true))
+            state: state(canRemove: true, question: ProjectMailTakeOut(projectId: "p", projectName: "Cottage", others: true))
         )
         let models = ScriptedSpaceScreenModelFactory("s")
         models.projectMailThread = { _ in model }

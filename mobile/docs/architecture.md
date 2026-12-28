@@ -214,6 +214,10 @@ iPhone and iPad app; the Mac app differs in this:
   what a question is about, but a run of the person's own only. The number on the Dock icon
   is the server's count over all of the person's tenants, as on every device, so it includes
   requests of a shared project.
+- The mail of a shared project is a page of its own (`ProjectMailPage` in `MacMail`,
+  `MacDestination.projectMail`), reached from the project's mail collection: the conversations given to the
+  project on one side, the open one on the other, and no drafts, accounts or unread count of the person's
+  Mail. A link to a conversation of a shared project opens this page, one of the person's own opens Mail.
 - A link on a page of a tenant takes the tenant of its target by the rule of `itemTenant`
   (`MacCollections`): a project says its own, anything else without one is in the tenant of
   what holds the link. A session of an item (`ItemSessions`) belongs to an id and a tenant.
