@@ -32,3 +32,18 @@ Exact changes:
 - ````` - By hand: step 9 on the Mac mini, with previews of ````` became ````` - The trial table of step 9 is in the pull request body, by the rule of that step for PASS, NOT TRIED and FAIL. Its scenarios include the previews of `````
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+
+## Which projects can take a task or a copy (2026-12-28)
+
+Question: the review of #2665 found that the Mac and the iPhone each decide in Swift which linked projects are offered a task or a copy, and differ for a person who can only read. Where does the rule belong? Agreed by the controller.
+
+- **In the shared state, `MailThreadSpaceState.targets`, drawn by both apps** (chosen).
+- *The rule of the Mac copied to the iPhone* is rejected: the next change would part them again.
+- *The iPhone in an issue of its own* is rejected: it would go on offering what the server refuses.
+
+Exact changes:
+
+- ````` Every change of shared Kotlin: sp-095075f8-d646-4718-a275-e72b19a0fec9 removes `offersSpaces` and the interface of spaces. ````` became ````` sp-095075f8-d646-4718-a275-e72b19a0fec9 removes `offersSpaces` and the interface of spaces. The one change of shared Kotlin here is `MailThreadSpaceState.targets`, the linked projects that can take a task or a copy (none for a person who may edit no shared project), which the Mac and the iPhone Mail views both draw. `````
+- ````` - mobile/docs/architecture.md: the one bullet ````` became ````` - shared/presentation: `MailSpaceState.kt`, `MailThreadSpaceFlow.kt`, `MailThreadFetchFlow.kt`, test `MailThreadSpaceTest.kt`; apple/Modules/Core/CoreKit: `MailSpaceValues.swift`, `SharedMailSpaceValues.swift`, test `MailSpaceMappingTests.swift`; apple/Modules/Features/Mail: `MailSpaceTaskSection.swift`, `MailThreadScreen.swift`, `PreviewMail+Space.swift`⏎- mobile/docs/architecture.md: the one bullet `````
+
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
