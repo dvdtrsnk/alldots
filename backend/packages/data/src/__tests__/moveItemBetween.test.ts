@@ -20,9 +20,10 @@ import { moveItemToProject } from "../projectTransfer/moveItemToProject.js";
 import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferSteps.js";
 import { addMailAccount, copyConversations, receiveMail } from "../testSupport/projectMailFixtures.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
+import { addAgentSetup } from "../testSupport/projectMoveAgentFixtures.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { createTaskHabitEnableRouteHandler } from "../tasks/taskHabitRoutes.js";
-import { afterEachStatement, stoppingAfterCommit } from "../testSupport/lostConnection.js";
+import { afterEachStatement, beforeStatementsAfter } from "../testSupport/lostConnection.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {
   asEditor,
@@ -32,6 +33,7 @@ import {
   writeDiaryLinks,
 } from "../testSupport/projectReturnFixtures.js";
 import {
+  MOVE_MARK,
   newShareOwner,
   runTransfer,
   runTransferStrictly,
@@ -39,7 +41,6 @@ import {
 } from "../testSupport/projectTransferFixtures.js";
 import {
   copyIn,
-  endA,
   findStrings,
   memberWorksInA,
   OWNED,
@@ -166,15 +167,6 @@ const task = (owner: ShareOwner, project: string, properties: Record<string, unk
 async function moveOut(person: ShareOwner, itemId: string, projectId: string | null): Promise<void> {
   const result = await move(person, itemId, projectId);
   if (result.kind === "transfer") await runTransferStrictly(pool, result.transferId);
-}
-
-/** Every item of the space but the named ones, as stored. */
-async function itemsBut(spaceId: string, gone: readonly string[]) {
-  const { rows } = await adminPool.query(
-    "SELECT id, database_id, properties, version FROM items WHERE tenant_id = $1 AND id <> ALL($2::uuid[]) ORDER BY id",
-    [spaceId, gone],
-  );
-  return rows;
 }
 
 async function count(sql: string, params: unknown[]): Promise<number> {
@@ -579,6 +571,267 @@ it("gives a subproject an option of its own where the target has the key with an
   const tagsOf = async (id: string) => z.array(z.string()).parse((await rowsOf(id))[0]?.properties.tags);
   expect(await tagsOf(to.project)).toEqual([theirs.key]);
   expect((await tagsOf(filled))[0]).not.toBe(theirs.key);
+});
+
+/** A task of the first project with a page and a file, whose move to the second waits for the job. */
+async function movePrepared() {
+  const both = await twoShared(async (person, root) => {
+    const main = await task(person, root, { name: "Prune roses" });
+    await person.world.run(() => writePageTextBlocks(pool, main, ["Before winter"]));
+    await person.world.link("tasks", "files", main, await fileWith(person, "roses.txt"));
+    return main;
+  });
+  const transferId = await accepted(both.owner, both.filled, both.to.project);
+  return { ...both, task: both.filled, transferId };
+}
+
+const failingMove = (error: Error): TransferSteps => ({
+  ...TRANSFER_STEPS,
+  itemBetween: {
+    ...TRANSFER_STEPS.itemBetween,
+    move: {
+      name: "failing",
+      run: async () => {
+        throw error;
+      },
+    },
+  },
+});
+
+async function runToEnd(transferId: string, steps?: TransferSteps): Promise<void> {
+  for (let run = 0; run < 14; run += 1) {
+    await adminPool.query("UPDATE project_transfers SET lease_until = now() - interval '1 second' WHERE id = $1", [
+      transferId,
+    ]);
+    await runTransfer(pool, transferId, steps);
+  }
+}
+
+describe("a move between two spaces that was accepted", () => {
+  it.each(["uses up its attempts", "finds the target no longer shared"])(
+    "leaves the item and tells its owner once when it %s",
+    async (what) => {
+      const { owner, shared, to, task: main, transferId } = await movePrepared();
+      if (what === "uses up its attempts") await runToEnd(transferId, failingMove(new Error("The step failed")));
+      else {
+        await runTransferStrictly(pool, (await endShare(pool, owner, to.project)).id);
+        await runToEnd(transferId);
+      }
+
+      expect(await transferStates(main)).toEqual([what === "uses up its attempts" ? "failed" : "cancelled"]);
+      expect(await tenantsOf(main)).toEqual([shared.spaceId]);
+      expect((await notices(owner.tenantId)).map((notice) => [notice.body, notice.link_href])).toEqual([
+        [
+          '"Prune roses" stayed where it was. You can try to move it again.',
+          `?page=item&id=${main}&database=tasks&space=${shared.spaceId}`,
+        ],
+      ]);
+    },
+  );
+
+  it("leaves nothing of the item in the first space, and what the owner was told opens it in the second", async () => {
+    const { owner, shared, to, task: main, transferId } = await movePrepared();
+    const link = `?page=item&id=${main}&space=${shared.spaceId}`;
+    const notify = async (tenantId: string, linkHref: string, kind: string) => {
+      const { rows } = await adminPool.query<{ id: string }>(
+        `INSERT INTO notifications
+           (tenant_id, user_id, kind, title, link_href, body, source_table, source_id, transition_instance)
+         VALUES ($1, $2, $3, 'Kept', $4, '', 'items', gen_random_uuid(), 'one') RETURNING id`,
+        [tenantId, owner.userId, kind, linkHref],
+      );
+      return rows[0]?.id ?? "";
+    };
+    await notify(owner.tenantId, link, "item_move_failed");
+    // The space reported the task to the owner, whose phone got it.
+    const reported = await notify(shared.spaceId, `?page=item&id=${main}`, "task_assigned");
+    await adminPool.query(
+      `WITH phone AS (INSERT INTO push_subscriptions (user_id, channel, platform, endpoint, p256dh, auth_secret)
+           VALUES ($1, 'web_push', 'web', 'https://push.example.test/between', 'key', 'secret') RETURNING id)
+       INSERT INTO push_deliveries (tenant_id, notification_id, push_subscription_id) SELECT $2, $3, id FROM phone`,
+      [owner.userId, shared.spaceId, reported],
+    );
+
+    await runTransferStrictly(pool, transferId);
+
+    expect(await tenantsOf(main)).toEqual([to.shared.spaceId]);
+    expect((await notices(owner.tenantId)).map((notice) => notice.link_href)).toEqual([
+      `?page=item&id=${main}&space=${to.shared.spaceId}`,
+    ]);
+    expect(await count("docs WHERE tenant_id = $1 AND item_id = $2", [shared.spaceId, main])).toBe(0);
+    for (const table of ["blobs", "push_deliveries"]) {
+      expect(await count(`${table} WHERE tenant_id = $1`, [shared.spaceId]), table).toBe(0);
+    }
+    expect(await count("notifications WHERE tenant_id = $1 AND id = $2", [shared.spaceId, reported])).toBe(0);
+    expect(await count("project_transfer_pages WHERE tenant_id = $1 AND item_id = $2", [owner.tenantId, main])).toBe(0);
+  });
+
+  it.each([
+    ["after the step of the source", 2],
+    ["after the step of the person's own tenant", 3],
+    ["after the step of the target", 4],
+  ])("has changed nothing in any of the three when it stops %s", async (_what, stop) => {
+    const { owner, shared, to, task: main, transferId } = await movePrepared();
+    const tenants = [owner.tenantId, shared.spaceId, to.shared.spaceId];
+    await runTransfer(pool, transferId, {
+      ...TRANSFER_STEPS,
+      itemBetween: { ...TRANSFER_STEPS.itemBetween, move: { name: "waiting", run: async () => undefined } },
+    });
+    await adminPool.query("UPDATE project_transfers SET lease_until = NULL WHERE id = $1", [transferId]);
+    const before = await written(...tenants);
+    let entered = 0;
+    let stopped = false;
+    const stopping = beforeStatementsAfter(pool, MOVE_MARK, async (statement) => {
+      if (statement.includes("set_config('app.tenant_id'")) entered += 1;
+      const here = statement.includes("set_config('app.tenant_id'")
+        ? entered === stop
+        : stop === 4 && statement === "COMMIT";
+      if (!stopped && here) {
+        stopped = true;
+        throw new Error("The process stopped");
+      }
+    });
+
+    await runTransfer(stopping, transferId).catch(() => undefined);
+
+    expect(stopped).toBe(true);
+    expect((await written(...tenants)).slice(0, -1)).toEqual(before.slice(0, -1));
+    expect(await tenantsOf(main)).toEqual([shared.spaceId]);
+    await adminPool.query("UPDATE project_transfers SET lease_until = NULL WHERE id = $1", [transferId]);
+    await runTransferStrictly(pool, transferId);
+    expect(await tenantsOf(main)).toEqual([to.shared.spaceId]);
+  });
+
+  it.each(["source", "target"])("is not made for a person who stopped to own the %s while it waited", async (which) => {
+    const { owner, shared, to, task: main, transferId } = await movePrepared();
+    const lost = which === "source" ? shared.spaceId : to.shared.spaceId;
+    const { rowCount } = await adminPool.query(
+      "UPDATE tenant_memberships SET role = 'editor' WHERE tenant_id = $1 AND user_id = $2",
+      [lost, owner.userId],
+    );
+    expect(rowCount).toBe(1);
+
+    await runToEnd(transferId);
+
+    expect(await transferStates(main)).toEqual(["failed"]);
+    expect(await tenantsOf(main)).toEqual([shared.spaceId]);
+  });
+});
+
+it("makes both of two moves at once in opposite directions", async () => {
+  const { owner, shared, to, filled } = await twoShared((person, root) => task(person, root, { name: "There" }));
+  const world = await spaceWorld(pool, to.shared);
+  const back = await asOwner(owner, to.shared.spaceId, async () => {
+    const tasks = world.databaseId("tasks");
+    const made = await world.cp.createItem({ databaseId: tasks, properties: { name: "Back" } });
+    const projects = (await world.cp.listProperties(tasks)).find((property) => property.key === "project");
+    if (!projects) throw new Error("The space has no project of a task");
+    await world.cp.createRelation({ relationPropertyId: projects.id, callerItemId: made.id, targetItemId: to.project });
+    return made.id;
+  });
+  const { rows } = await adminPool.query<{ id: string }>(
+    "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Garden'",
+    [shared.spaceId],
+  );
+
+  await Promise.all([moveOut(owner, filled, to.project), moveOut(owner, back, rows[0]?.id ?? "")]);
+
+  expect(await tenantsOf(filled)).toEqual([to.shared.spaceId]);
+  expect(await tenantsOf(back)).toEqual([shared.spaceId]);
+});
+
+describe("what a moved subproject's agent has", () => {
+  it("comes to the second space, and the agent of the first is unchanged", async () => {
+    const { owner, shared, to, filled } = await twoShared(async (person, root) => {
+      const subproject = await person.world.newProject({ name: "Greenhouse" });
+      await person.world.addSubproject(root, subproject);
+      await addAgentSetup(pool, person, root);
+      await addAgentSetup(pool, person, subproject);
+      return subproject;
+    });
+    const agentOf = async (tenantId: string, projectId: string) => {
+      const { rows } = await adminPool.query<{ kind: string }>(
+        `SELECT 'instructions' AS kind FROM project_agent_guidance WHERE tenant_id = $1 AND project_item_id = $2
+         UNION ALL
+         SELECT name FROM project_heartbeats WHERE tenant_id = $1 AND project_item_id = $2 AND enabled ORDER BY 1`,
+        [tenantId, projectId],
+      );
+      return rows.map((row) => row.kind);
+    };
+    const { rows } = await adminPool.query<{ id: string }>(
+      "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Garden'",
+      [shared.spaceId],
+    );
+    const root = rows[0]?.id ?? "";
+    const theirs = await agentOf(shared.spaceId, root);
+    const moving = await agentOf(shared.spaceId, filled);
+    expect(moving).toContain("instructions");
+
+    await moveOut(owner, filled, to.project);
+
+    expect(await agentOf(to.shared.spaceId, filled)).toEqual(moving);
+    expect(await agentOf(shared.spaceId, filled)).toEqual([]);
+    expect(await agentOf(shared.spaceId, root)).toEqual(theirs);
+  });
+});
+
+it.each([false, true])(
+  "shows a copied file in the second space, also where that has a copy of the original already: %s",
+  async (twice) => {
+    const owner = await newShareOwner(adminPool, pool);
+    const project = await owner.world.newProject({ name: "Garden" });
+    const other = await owner.world.newProject({ name: "Orchard" });
+    const main = await task(owner, project, { name: "Read" });
+    const theirs = await task(owner, other, { name: "Also read" });
+    const file = await fileWith(owner, "shared.txt");
+    const outside = await item(owner, "tasks", { name: "Elsewhere" });
+    for (const id of twice ? [main, theirs, outside] : [main, outside]) {
+      await owner.world.link("tasks", "files", id, file);
+    }
+    const from = await shareWithEditor(adminPool, pool, owner, project);
+    const target = await shareWithEditor(adminPool, pool, owner, other);
+    const files = (tenantId: string) =>
+      count("items WHERE tenant_id = $1 AND properties ->> 'name' = 'shared.txt'", [tenantId]);
+    expect(await files(from.spaceId)).toBe(1);
+
+    await moveOut(owner, main, other);
+
+    const shown = await adminPool.query(
+      `SELECT 1 FROM item_relations r JOIN items i ON i.tenant_id = r.tenant_id AND i.id IN (r.item_a, r.item_b)
+        WHERE r.tenant_id = $1 AND $2 IN (r.item_a, r.item_b) AND i.properties ->> 'name' = 'shared.txt'`,
+      [target.spaceId, main],
+    );
+    expect(shown.rowCount).toBe(1);
+    // The file of the first project stays its file.
+    expect(await files(from.spaceId)).toBe(1);
+    expect(await files(target.spaceId)).toBe(1);
+    await runTransferStrictly(pool, (await endShare(pool, owner, other)).id);
+    expect(await files(owner.tenantId)).toBe(1);
+    expect(
+      await count("item_relations WHERE tenant_id = $1 AND (item_a = $2 OR item_b = $2)", [owner.tenantId, main]),
+    ).toBeGreaterThanOrEqual(2);
+  },
+);
+
+it("tells a socket that still opens the old page in the first space where it went, also after that space ended", async () => {
+  const { owner, project, shared, to, filled } = await twoShared(async (person, root) => {
+    const main = await task(person, root, { name: "Sketch" });
+    await person.world.run(() => writePageTextBlocks(pool, main, ["Lines"]));
+    return main;
+  });
+  const { rows } = await adminPool.query<{ id: string }>("SELECT id FROM docs WHERE tenant_id = $1 AND item_id = $2", [
+    shared.spaceId,
+    filled,
+  ]);
+  const docId = rows[0]?.id ?? "";
+  const user = { userId: owner.userId, personalTenantId: owner.tenantId };
+
+  await moveOut(owner, filled, to.project);
+
+  const where = () => runAsSystem("test", () => locateMovedDocument(pool, user, shared.spaceId, docId));
+  const there = { itemId: filled, movedTo: to.shared.spaceId };
+  expect(await where()).toMatchObject(there);
+  await runTransferStrictly(pool, (await endShare(pool, owner, project)).id);
+  expect(await where()).toMatchObject(there);
 });
 
 /**

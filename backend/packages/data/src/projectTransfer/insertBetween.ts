@@ -69,6 +69,8 @@ export interface Books {
   copyPages: { pages: CopiedPages; copies: ReadonlyMap<string, string> };
   /** The files the originals of those copies name. */
   copyBlobs: { blobs: readonly SourceBlob[]; references: readonly BlobReference[] };
+  /** By the copy of a file, the preparation of its original. */
+  copyPreparations: ReadonlyMap<string, string>;
   preparedBlobs: ReadonlyMap<string, PreparedBlob>;
   events: BookedEvents;
 }
@@ -109,6 +111,7 @@ export async function insertBetween(
     })),
     copiedBlobIds,
   );
+  await restorePreparations(client, books.copyPreparations);
   await insertCopiedPages(client, books.copyPages.pages, books.copyPages.copies, target, ownerUserId);
   await indexEmailsOfPeople(
     client,

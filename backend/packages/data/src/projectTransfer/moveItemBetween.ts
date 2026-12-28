@@ -14,7 +14,7 @@ import {
   saveSharedProjectPlaces,
 } from "../projects/sharedProjectPlacesStore.js";
 import { rekeySpaceHandoffs } from "../semp/sempSpaceHandoffsStore.js";
-import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { COMPANIES_MODULE_ID, FILES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { publishSyncReset } from "../sync/syncChangeLog.js";
 import { judgeEventsInTheWay, readEventsInTheWayBetween } from "./betweenEventsInTheWay.js";
 import { bookEventsBetween, takeEventsBetween, type TakenEventsBetween } from "./betweenEvents.js";
@@ -35,7 +35,7 @@ import {
   repointPersonalSpaceLinks,
   type PersonalSpaceLinkInput,
 } from "./personalSpaceLinksStore.js";
-import { listBlobReferences, readSourceBlobs } from "./blobReferences.js";
+import { listBlobReferences, readPreparations, readSourceBlobs } from "./blobReferences.js";
 import { takeCopiedPages } from "./parts/pages.js";
 import { copyBlobs } from "./prepareBlobs.js";
 import { copiedOwnerIds } from "./preparePages.js";
@@ -284,8 +284,8 @@ async function movePlaces(
 }
 
 /**
- * The copies of the people and companies the items are linked to: those the other space has, and new ones made from the
- * originals as a share makes them, never from the copies of the space the items leave.
+ * The copies of the people, companies and files that stay behind and that the items are linked to: those the other space
+ * has, and new ones made from the originals as a share makes them, never from the copies of the space the items leave.
  */
 async function copiesForTarget(
   half: TransferHalf,
@@ -296,7 +296,12 @@ async function copiesForTarget(
     facts: SpaceFacts;
     target: SystemSchema;
   },
-): Promise<Pick<Books, "copies" | "copyOptions" | "copyEdges" | "reusedIds" | "copyIds" | "copyPages" | "copyBlobs">> {
+): Promise<
+  Pick<
+    Books,
+    "copies" | "copyOptions" | "copyEdges" | "reusedIds" | "copyIds" | "copyPages" | "copyBlobs" | "copyPreparations"
+  >
+> {
   const { client, transfer } = half;
   const { content, moved, originals, facts, target } = input;
   const own = await readSystemSchema(client);
@@ -333,20 +338,24 @@ async function copiesForTarget(
     ]),
   ].sort();
 
+  const fileIds = [...new Set(ofDatabase(requireDatabaseId(own, FILES_MODULE_ID)))].sort();
+
   const reused = new Map<string, string>();
-  for (const kind of ["person", "company"] as const) {
+  for (const kind of ["person", "company", "file"] as const) {
     for (const [original, copy] of await listCopies(client, transfer.spaceTenantId, kind)) {
       if (facts.presentCopyIds.has(copy)) reused.set(original, copy);
     }
   }
-  const reusedCopies = new Map([...reused].filter(([original]) => [...personIds, ...companyIds].includes(original)));
+  const reusedCopies = new Map(
+    [...reused].filter(([original]) => [...personIds, ...companyIds, ...fileIds].includes(original)),
+  );
   const set: ProjectSet = {
     rootItemId: transfer.projectItemId,
     copyProjectId: facts.copyProjectId,
     reusedCopies,
     itemIds: [],
     databaseIds: [],
-    fileCopyIds: [],
+    fileCopyIds: fileIds.filter((id) => !reusedCopies.has(id)),
     personIds: personIds.filter((id) => !reusedCopies.has(id)),
     companyIds: companyIds.filter((id) => !reusedCopies.has(id)),
     selfPersonId,
@@ -354,7 +363,8 @@ async function copiesForTarget(
   };
   const copies = await readCopies(half, set);
   const { pages, subpageCopies } = await takeCopiedPages(client, set, transfer.spaceTenantId);
-  const references = await listBlobReferences(client, copiedOwnerIds(set));
+  const references = await listBlobReferences(client, [...copiedOwnerIds(set), ...set.fileCopyIds]);
+  const preparations = await readPreparations(client, set.fileCopyIds);
   const copiedBlobs = await readSourceBlobs(client, [...new Set(references.map((reference) => reference.blobId))]);
   const copyOptions = await readUsedOptions(client, set, target, copies);
   const ids = new Map([
@@ -379,6 +389,9 @@ async function copiesForTarget(
     copyIds,
     copyPages: { pages, copies: allCopies },
     copyBlobs: { blobs: copiedBlobs, references },
+    copyPreparations: new Map(
+      [...preparations].map(([original, prepare]) => [allCopies.get(original) ?? original, prepare]),
+    ),
   };
 }
 
