@@ -308,7 +308,7 @@ export function lockAllSpaceMemberships(client: PoolClient, spaceId: string): Pr
 
 /** What only the owner of a space may do, asked by anyone else: 403 `space_owner_required`. */
 export function spaceOwnerRequiredError(): ForbiddenError {
-  return new ForbiddenError("Only the owner of the space may do this", undefined, "space_owner_required");
+  return new ForbiddenError("Only the owner of the shared project may do this", undefined, "space_owner_required");
 }
 
 /** Refuses any role but `owner` with 403 `space_owner_required`. */

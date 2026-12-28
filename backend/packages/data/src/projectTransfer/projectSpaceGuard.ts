@@ -95,7 +95,7 @@ async function getProjectSpaceRoot(client: PoolClient): Promise<string | null> {
 }
 
 function projectSharedError(projectId: string): ConflictError {
-  return new ConflictError("The shared project is the root of its space", { projectId }, "project_shared");
+  return new ConflictError("This is the shared project itself, which stays where it is", { projectId }, "project_shared");
 }
 
 /**

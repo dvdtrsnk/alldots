@@ -125,7 +125,7 @@ async function refuseOutOfSpace(
   if (role !== "owner" || (target.shared !== null && target.shared.role !== "owner")) throw spaceOwnerRequiredError();
   const root = await inPlace(user, source, () => withTransaction(pool, (client) => getSpaceProject(client)));
   if (root?.id === itemId) {
-    throw new ConflictError("The shared project is the root of its space", { projectId: itemId }, "project_shared");
+    throw new ConflictError("This is the shared project itself, which stays where it is", { projectId: itemId }, "project_shared");
   }
   await refuseWhileSharingChanges(pool, [source.tenantId, ...(target.shared ? [target.tenantId] : [])], itemId);
   // A space made by hand has no project to leave.
