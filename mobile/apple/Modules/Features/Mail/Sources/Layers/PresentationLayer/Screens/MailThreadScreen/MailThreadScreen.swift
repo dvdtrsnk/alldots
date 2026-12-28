@@ -118,7 +118,7 @@ private extension MailThreadScreen {
     func attachment(_ file: MailAttachmentItem, of message: MailMessageItem) -> some View {
         MailAttachmentRow(
             file: file,
-            copyTargets: copyTargets,
+            copyTargets: viewModel.state.space.targets,
             save: { viewModel.send(.saveAttachment(emailId: message.emailId, attachmentId: file.attachmentId)) },
             copy: { project in
                 viewModel.send(.copyAttachment(
@@ -188,9 +188,6 @@ private extension MailThreadScreen {
     var dismissButton: some View {
         Button(role: .cancel) { viewModel.send(.dismissFailure) } label: { Text("state.ok", bundle: .module) }
     }
-
-    /// The linked projects the attachments can be copied into: the ones that are still there.
-    var copyTargets: [MailSpaceProjectView] { viewModel.state.space.links.filter(\.usable) }
 
     /// The question waits until the sheet of the choice is gone: an alert shown over a closing sheet is dropped.
     var shareAsked: Binding<Bool> {

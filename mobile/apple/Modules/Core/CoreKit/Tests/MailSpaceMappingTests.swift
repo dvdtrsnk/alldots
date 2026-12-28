@@ -64,6 +64,7 @@ final class MailSpaceMappingTests: XCTestCase {
         ).space
         XCTAssertTrue(state.canLink)
         XCTAssertEqual(state.links, [CoreKit.MailSpaceProjectView(link(.ready))])
+        XCTAssertEqual(state.targets, state.links)
         XCTAssertEqual(state.suggested, CoreKit.MailSpaceProjectView(link(.loading)))
         XCTAssertEqual(
             state.question,

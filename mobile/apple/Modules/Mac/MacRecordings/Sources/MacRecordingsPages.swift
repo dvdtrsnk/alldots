@@ -12,8 +12,10 @@ public enum MacRecordingsPages: MacAreaPages {
     public static func view(for destination: MacDestination, models: any ScreenModelFactory) -> AnyView? {
         switch destination {
         case .recordings: AnyView(RecordingsPage(models: models))
-        case .transcript(let id, nil): AnyView(TranscriptPage(recordingId: id, models: models))
-        case .meeting(let eventId, nil): AnyView(MeetingPage(eventId: eventId, models: models))
+        case .transcript(let id, let spaceId):
+            AnyView(TranscriptPage(recordingId: id, spaceId: spaceId, models: models))
+        case .meeting(let eventId, let spaceId):
+            AnyView(MeetingPage(eventId: eventId, spaceId: spaceId, models: models))
         default: nil
         }
     }

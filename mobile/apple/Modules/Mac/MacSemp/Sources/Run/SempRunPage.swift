@@ -9,14 +9,18 @@ struct SempRunPage: View {
 
     // MARK: - Dependencies
     @StateObject private var store: ScreenStore<SempRunState, SempRunAction, SempRunEffect>
+    private let spaceId: String?
     @Environment(\.macNavigator)
     private var navigator
     @Environment(\.macPagePlacement)
     private var placement
 
     // MARK: - Init
-    init(runId: String, messageId: String?, models: any ScreenModelFactory) {
-        _store = StateObject(wrappedValue: ScreenStore(models.makeSempRun(runId: runId, messageId: messageId)))
+    init(runId: String, messageId: String?, spaceId: String?, models: any ScreenModelFactory) {
+        self.spaceId = spaceId
+        _store = StateObject(wrappedValue: ScreenStore(
+            models.content(in: spaceId).makeSempRun(runId: runId, messageId: messageId)
+        ))
     }
 
     // MARK: - Body
@@ -34,7 +38,8 @@ struct SempRunPage: View {
                 breadcrumb: SempCrumbs.semp(placement),
                 actions: { threadButton }
             )
-            .macSempSubject(state.run.map { SempTarget(kind: .run, title: $0.title, runId: $0.id) })
+            // The chat knows the person's own runs alone.
+            .macSempSubject(subject)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSempIdentifiers.run)
     }
@@ -44,6 +49,11 @@ struct SempRunPage: View {
 private extension SempRunPage {
 
     var state: SempRunState { store.state }
+
+    var subject: SempTarget? {
+        guard spaceId == nil else { return nil }
+        return state.run.map { SempTarget(kind: .run, title: $0.title, runId: $0.id) }
+    }
 
     @ViewBuilder var threadButton: some View {
         if state.run?.threadId != nil {
@@ -73,7 +83,22 @@ private extension SempRunPage {
                 } content: {
                     steps
                 }
-                usage(run)
+                if spaceId == nil { usage(run) } else { result(run) }
+            }
+        }
+    }
+
+    /// What the run of a shared project answered, which its members read here.
+    @ViewBuilder
+    func result(_ run: SempRunView) -> some View {
+        if let result = run.result {
+            SempSectionBox {
+                Text("semp.run.result", bundle: .module)
+            } content: {
+                SempMessageText(text: result, isMarkdown: true, opensOnlyWeb: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .accessibilityIdentifier(MacSempIdentifiers.runResult)
             }
         }
     }
@@ -122,7 +147,7 @@ private extension SempRunPage {
 
     func facts(_ run: SempRunView) -> some View {
         VStack(spacing: 0) {
-            SempFactRow(label: "semp.run.fact.trigger", value: run.trigger.title)
+            SempFactRow(label: "semp.run.fact.trigger", value: run.trigger.title(inSpace: spaceId != nil))
             if let project = run.projectName {
                 SempRowDivider()
                 SempFactRow(label: "semp.run.fact.project", value: project)
@@ -135,8 +160,11 @@ private extension SempRunPage {
                 SempRowDivider()
                 SempFactRow(label: "semp.run.fact.duration", value: SempTime.duration(milliseconds: duration))
             }
-            SempRowDivider()
-            approvals(run)
+            // The requests of a shared project's run are not opened from its page.
+            if spaceId == nil {
+                SempRowDivider()
+                approvals(run)
+            }
         }
         .sempCard()
     }
@@ -288,5 +316,5 @@ private struct SempRunStep: View {
             )]
         ))
     }
-    return SempRunPage(runId: "r1", messageId: nil, models: models).frame(width: 720, height: 760)
+    return SempRunPage(runId: "r1", messageId: nil, spaceId: nil, models: models).frame(width: 720, height: 760)
 }

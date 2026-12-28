@@ -14,9 +14,11 @@ final class SempInstructionsWork {
     final class Page: ObservableObject {
 
         let projectId: String
+        /// The tenant of the project, nil for the person's own.
+        let spaceId: String?
         let store: ScreenStore<SempProjectAgentState, SempProjectAgentAction, SempProjectAgentEffect>
         /// The texts changed since they were last handed to the model.
-        private(set) var drafts: [SempSection: String] = [:]
+        @Published private(set) var drafts: [SempSection: String] = [:]
         /// The text each part being written began from. It stays while the person writes on, so that words a newer text
         /// took the place of are never saved over it unnoticed; the person who comes back to the field means to.
         private var began: [SempSection: String] = [:]
@@ -26,8 +28,9 @@ final class SempInstructionsWork {
         fileprivate var trying: Task<Void, Never>?
         private var following: AnyCancellable?
 
-        init(projectId: String, _ model: any SempProjectAgentScreenModel) {
+        init(projectId: String, spaceId: String?, _ model: any SempProjectAgentScreenModel) {
             self.projectId = projectId
+            self.spaceId = spaceId
             store = ScreenStore(model)
             following = store.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         }
@@ -130,11 +133,14 @@ final class SempInstructionsWork {
     }
 
     // MARK: - Methods
-    /// The page for a project: a closed one that still holds unsaved words, so that the person sees them again, or a
-    /// new one.
-    func page(projectId: String, make: () -> any SempProjectAgentScreenModel) -> Page {
-        let kept = pages.values.first { $0.projectId == projectId && $0.isClosed && $0.hasUnsaved }
-        return kept ?? Page(projectId: projectId, make())
+    /// The page for a project of a tenant: a closed one of that tenant that still holds unsaved words, so that the
+    /// person sees them again, or a new one. Words written before a project was shared never come back into the shared
+    /// instructions.
+    func page(projectId: String, spaceId: String?, make: () -> any SempProjectAgentScreenModel) -> Page {
+        let kept = pages.values.first {
+            $0.projectId == projectId && $0.spaceId == spaceId && $0.isClosed && $0.hasUnsaved
+        }
+        return kept ?? Page(projectId: projectId, spaceId: spaceId, make())
     }
 
     func open(_ page: Page) {

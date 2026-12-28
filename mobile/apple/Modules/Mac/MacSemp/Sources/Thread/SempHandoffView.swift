@@ -3,12 +3,13 @@ import DesignSystem
 import MacKit
 import SwiftUI
 
-/// How the work Semp handed off to a space ended: where it ran, and what it answered or why it failed. The Mac has no
-/// page of a run of a space, so the card offers none.
+/// How the work Semp handed off to a shared project ended: where it ran, what it answered or why it failed, and the way
+/// to its run while the person has the project.
 struct SempHandoffView: View {
 
     // MARK: - Dependencies
     let card: SempHandoffCard
+    let openRun: () -> Void
 
     // MARK: - Body
     var body: some View {
@@ -19,7 +20,7 @@ struct SempHandoffView: View {
             }
             .font(MacTypography.bodyStrong)
             if let place = card.place {
-                Label(place, systemImage: "person.2").font(MacTypography.caption).foregroundStyle(.secondary)
+                Label(place, systemImage: "folder").font(MacTypography.caption).foregroundStyle(.secondary)
             }
             if let result = card.result, !result.isEmpty {
                 SempMessageText(text: result, isMarkdown: true, actions: [copyAction(result)], opensOnlyWeb: true)
@@ -27,6 +28,15 @@ struct SempHandoffView: View {
             }
             if let reason = card.failureReason {
                 Text(verbatim: reason).font(MacTypography.body).foregroundStyle(.secondary)
+            }
+            if card.canOpenRun {
+                Button(action: openRun) { Text("semp.handoff.openRun", bundle: .module) }
+                    .macButton(.second())
+                    .accessibilityIdentifier(MacSempIdentifiers.handoffRun)
+            } else {
+                Text("semp.handoff.spaceGone", bundle: .module)
+                    .font(MacTypography.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(14)
@@ -50,11 +60,8 @@ extension SempHandoffCard {
         }
     }
 
-    /// The space and the project the work was handed off to, as far as they have names; nil when neither has one.
-    var place: String? {
-        let names = [spaceName, projectName].compactMap(\.self)
-        return names.isEmpty ? nil : names.joined(separator: " \u{00B7} ")
-    }
+    /// The project the work was handed off to, when it has a name; `spaceName` is the tenant's and is not shown.
+    var place: String? { projectName }
 
     /// Why the run failed; nil when it did not, or when the app has no wording for the reason.
     var failureReason: String? {
@@ -92,11 +99,11 @@ private extension SempHandoffCard {
         SempHandoffView(card: SempHandoffCard(
             state: .done, spaceId: "s1", spaceName: "Family", projectName: "Holiday", runId: "r1",
             result: "Done:\n- **3** tasks"
-        ))
+        )) {}
         SempHandoffView(card: SempHandoffCard(
             state: .failed, spaceId: "s2", spaceName: "Team", projectName: nil, runId: "r2",
-            errorCode: "budgetExceeded"
-        ))
+            errorCode: "budgetExceeded", canOpenRun: false
+        )) {}
     }
     .padding()
     .frame(width: 560)

@@ -43,10 +43,41 @@ final class MacRecordingsPagesTests: XCTestCase {
         XCTAssertEqual(model.actions, [.seek(seconds: 60), .seek(seconds: 0), .seek(seconds: 35)])
     }
 
-    func testAPageOfATenantHasNoPageYet() {
+    func testAPageOfATenantAsksThatTenantAndAPageOfTheOwnAsksTheApp() async throws {
         let models = ScriptedScreenModelFactory()
-        for page in [MacDestination.transcript(recordingId: "r", spaceId: "s"), .meeting(eventId: "e", spaceId: "s")] {
-            XCTAssertNil(MacRecordingsPages.view(for: page, models: models), "\(page)")
+        var asked: [String] = []
+        models.transcript = { _ in
+            asked.append("personal transcript")
+            return ScriptedTranscriptScreenModel(state: TranscriptState())
         }
+        models.meeting = { _ in
+            asked.append("personal meeting")
+            return ScriptedMeetingScreenModel(state: MeetingState())
+        }
+        models.space = { spaceId in
+            let space = ScriptedSpaceScreenModelFactory(spaceId)
+            space.transcript = { _ in
+                asked.append("\(spaceId) transcript")
+                return ScriptedTranscriptScreenModel(state: TranscriptState())
+            }
+            space.meeting = { _ in
+                asked.append("\(spaceId) meeting")
+                return ScriptedMeetingScreenModel(state: MeetingState())
+            }
+            return space
+        }
+        for destination in [
+            MacDestination.transcript(recordingId: "r", spaceId: "s"), .meeting(eventId: "e", spaceId: "s"),
+            .transcript(recordingId: "r"), .meeting(eventId: "e")
+        ] {
+            let page = try ShownPage(MacRecordingsPages.view(for: destination, models: models))
+            let before = asked.count
+            await page.until { asked.count > before }
+            page.close()
+        }
+        await Task.yield()
+        XCTAssertEqual(
+            asked, ["s transcript", "s meeting", "personal transcript", "personal meeting"]
+        )
     }
 }

@@ -30,6 +30,7 @@ extension PreviewMail {
     static let linked = MailThreadSpaceState(
         canLink: true,
         links: [link, subprojectLink],
+        targets: [link, subprojectLink],
         suggested: MailSpaceProjectView(
             project: MailSpaceProjectRef(spaceId: "s2", projectId: "p3"),
             phase: .ready,
@@ -51,6 +52,7 @@ extension PreviewMail {
     static let linking = MailThreadSpaceState(
         canLink: true,
         links: [link],
+        targets: [link],
         picker: MailSpacePicker(
             projects: [
                 ProjectRef(id: "p1", title: "Domácnost", spaceId: "s1", isShared: true),
@@ -72,6 +74,7 @@ extension PreviewMail {
     static let makingATask = MailThreadSpaceState(
         canLink: true,
         links: [link],
+        targets: [link],
         taskForm: MailSpaceTaskForm(project: link, suggestedName: "Re: Nabídka na web")
     )
 

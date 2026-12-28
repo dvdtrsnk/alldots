@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailSpaceItemRef
 import cz.alldots.app.domain.MailSpaceOutcome
 import cz.alldots.app.domain.MailSpaceProject
@@ -59,7 +60,13 @@ internal class MailThreadSpaceFlow(
             MailThreadSpaceAction.ClosePicker -> change { it.copy(picker = null) }
             is MailThreadSpaceAction.Unlink -> unlink(action.project.toDomain())
             is MailThreadSpaceAction.OpenTaskForm -> openTaskForm(action.project)
-            is MailThreadSpaceAction.CreateTask -> createTask(action.name, action.day)
+            // The right to edit can be lost with the form open: it keeps what was typed and says why nothing is sent.
+            is MailThreadSpaceAction.CreateTask ->
+                if (host.state.space.canLink) {
+                    createTask(action.name, action.day)
+                } else {
+                    refuseTask(MailSpaceFailure(FailureKind.REJECTED))
+                }
             MailThreadSpaceAction.CloseTaskForm -> change { it.copy(taskForm = null) }
         }
     }
@@ -272,7 +279,7 @@ internal class MailThreadSpaceFlow(
         host.state.space.links.firstOrNull { it.project == project && it.usable }
 
     private fun openTaskForm(project: MailSpaceProjectRef) {
-        val link = usable(project) ?: return
+        val link = host.state.space.targets.firstOrNull { it.project == project } ?: return
         change { it.copy(taskForm = MailSpaceTaskForm(link, mailSpaceTaskName(host.state.subject).orEmpty())) }
     }
 

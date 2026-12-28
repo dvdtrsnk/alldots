@@ -77,7 +77,8 @@ extension JournalState {
                 quarters: quarters,
                 events: events,
                 birthdays: birthdays,
-                inbox: inbox
+                inbox: inbox,
+                unavailableProjects: unavailableProjects
             )
         }
     }

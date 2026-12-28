@@ -20,6 +20,9 @@ struct MailConversationView: View {
 
     // MARK: - State
     @State private var showsAll = false
+    /// The project the conversation is asked to be taken out of.
+    @State var takingOut: MailSpaceProjectView?
+    @State private var isPickerOnScreen = false
 
     // MARK: - Body
     var body: some View {
@@ -31,8 +34,7 @@ struct MailConversationView: View {
                 case .compose(let start): composer(start)
                 case .openTask(let id): navigator.follow(.item(kind: .task, id: id))
                 case .openFile(let id): navigator.follow(.collectionItem(id: id, databaseKey: "files"))
-                // The Mac has no page of a space.
-                case .openInSpace: break
+                case .openInSpace(let item): navigator.follow(Self.destination(of: item))
                 }
             }
             .onChange(of: offeredDraft, initial: true) { _, id in if let id { store.send(.showDraft(draftId: id)) } }
@@ -40,8 +42,26 @@ struct MailConversationView: View {
                 // Its editor changed it, sent it or discarded it.
                 if let id = new?.id ?? old?.id, old != nil { store.send(.showDraft(draftId: id)) }
             }
+            // A question nobody can answer any more would keep the store for good.
+            .onDisappear { if state.space.question != nil { store.send(.space(.dismissLink)) } }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacMailIdentifiers.thread)
+            .alert(
+                Text(verbatim: state.space.question?.title ?? ""),
+                isPresented: shareAsked,
+                presenting: state.space.question,
+                actions: { _ in shareButtons },
+                message: { Text(verbatim: $0.message) }
+            )
+            .background {
+                Color.clear.alert(
+                    Text(verbatim: takingOut.map { mailText("projectMail.takeOut.title %@", $0.title) } ?? ""),
+                    isPresented: Binding(get: { takingOut != nil }, set: { if !$0 { takingOut = nil } }),
+                    presenting: takingOut,
+                    actions: { link in takeOutButtons(link) },
+                    message: { _ in Text("projectMail.takeOut.message", bundle: .module) }
+                )
+            }
     }
 }
 
@@ -49,6 +69,25 @@ struct MailConversationView: View {
 private extension MailConversationView {
 
     var state: MailThreadState { store.state }
+
+    /// The question waits until the choice is gone.
+    var shareAsked: Binding<Bool> {
+        Binding(get: { state.space.question != nil && !isPickerOnScreen }, set: { _ in })
+    }
+
+    @ViewBuilder var shareButtons: some View {
+        Button { store.sendKeeping(.space(.confirmLink)) } label: { Text("mail.space.confirm.add", bundle: .module) }
+        Button(role: .cancel) { store.send(.space(.dismissLink)) } label: {
+            Text("mail.compose.cancel", bundle: .module)
+        }
+    }
+
+    @ViewBuilder func takeOutButtons(_ link: MailSpaceProjectView) -> some View {
+        Button(role: .destructive) { store.sendKeeping(.space(.unlink(link.project))) } label: {
+            Text("mail.space.remove", bundle: .module)
+        }
+        Button(role: .cancel) {} label: { Text("mail.compose.cancel", bundle: .module) }
+    }
 
     /// Semp's draft that the conversation does not show yet.
     var offeredDraft: String? {
@@ -76,12 +115,18 @@ private extension MailConversationView {
     var conversation: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                MailConversationHeader(state: state)
+                MailConversationHeader(
+                    state: state,
+                    send: { store.sendKeeping($0) },
+                    takeOut: { takingOut = $0 },
+                    isPickerOnScreen: $isPickerOnScreen
+                )
                 if state.actionFailed {
                     MailNotice(
                         symbol: "exclamationmark.triangle.fill",
                         text: mailText("mail.failure.title"),
-                        detail: MailRefusal.actionMessage(for: state.actionRefusal),
+                        detail: state.space.failure?.message
+                            ?? MailRefusal.actionMessage(for: state.actionRefusal),
                         dismiss: { store.send(.dismissFailure) }
                     )
                     .padding(.top, MacMetrics.Spacing.medium)
@@ -93,7 +138,9 @@ private extension MailConversationView {
                         if index == hidden?.lowerBound { showAll(hidden?.count ?? 0) }
                         if hidden?.contains(index) != true {
                             Divider()
-                            MailMessageView(message: message) { store.sendKeeping($0) }
+                            MailMessageView(message: message, projects: state.space.targets) {
+                                store.sendKeeping($0)
+                            }
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier(MacMailIdentifiers.messagePrefix + message.id)
                         }
@@ -145,7 +192,25 @@ extension MailThreadStore {
     func sendKeeping(_ action: MailThreadAction) {
         send(action) { state in
             state.sendPhase == .sending || state.acting || state.creatingTask
-                || state.messages.contains { $0.attachments.contains { $0.savePhase == .saving } }
+                || state.space.writingLink || state.space.creatingTask || state.space.question != nil
+                || state.messages.contains {
+                    $0.attachments.contains { file in
+                        file.savePhase == .saving || file.spaceCopies.values.contains { $0.phase == .saving }
+                    }
+                }
+        }
+    }
+}
+
+// MARK: - Shared projects
+extension MailConversationView {
+
+    /// Where something a link, a new task or a copy made is shown.
+    static func destination(of item: MailSpaceItem) -> MacDestination {
+        switch item.kind {
+        case .project: .project(id: item.itemId, spaceId: item.spaceId)
+        case .task: .item(kind: .task, id: item.itemId, spaceId: item.spaceId)
+        case .file: .collectionItem(id: item.itemId, databaseKey: "files", spaceId: item.spaceId)
         }
     }
 }
@@ -187,6 +252,9 @@ private struct MailConversationHeader: View {
 
     // MARK: - Dependencies
     let state: MailThreadState
+    let send: (MailThreadAction) -> Void
+    let takeOut: (MailSpaceProjectView) -> Void
+    @Binding var isPickerOnScreen: Bool
 
     // MARK: - Body
     var body: some View {
@@ -200,6 +268,7 @@ private struct MailConversationHeader: View {
                 sender
                 MailLinkChip(text: state.company.text ?? mailText("mail.thread.noCompany"), link: state.company.link)
                 MailLinkChip(text: state.project.text ?? mailText("mail.thread.noProject"), link: state.project.link)
+                MailProjectLinks(state: state.space, send: send, takeOut: takeOut, isPickerOnScreen: $isPickerOnScreen)
             }
             Text(verbatim: mailText(
                 "mail.thread.summary", state.mailboxNames.joined(separator: ", "), state.messageCount

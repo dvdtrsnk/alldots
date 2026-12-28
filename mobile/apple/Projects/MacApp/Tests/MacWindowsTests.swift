@@ -103,18 +103,24 @@ final class MacWindowsTests: XCTestCase {
         window.close()
     }
 
-    func testANotificationOfASharedSpaceThingOpensNoPage() async throws {
+    func testANotificationOfAnEventOrATaskOpensItAsideInItsTenantAndAnApprovalThePageOfRequests() async throws {
         let (windows, window) = try await open()
         let model = try XCTUnwrap(windows.active)
         let notifications = try XCTUnwrap(composition).notifications
-        let page = model.current.destination
-        for target in [NotificationTarget.event(id: "e", spaceId: "s1"), .task(id: "t", spaceId: "s1"),
-                       .approval(id: "a", spaceId: "s1"), .spaces] {
+        for (target, destination) in [
+            (NotificationTarget.event(id: "e", spaceId: "s1"),
+             MacDestination.item(kind: .event, id: "e", spaceId: "s1")),
+            (.event(id: "e", spaceId: nil), .item(kind: .event, id: "e")),
+            (.task(id: "t", spaceId: "s1"), .item(kind: .task, id: "t", spaceId: "s1")),
+            (.task(id: "t", spaceId: nil), .item(kind: .task, id: "t"))
+        ] {
             notifications.openTarget(target)
-            XCTAssertNil(model.activeTab.peek)
-            XCTAssertEqual(model.current.destination, page)
-            XCTAssertNil(model.sharing)
+            XCTAssertEqual(model.activeTab.peek?.current.destination, destination)
         }
+        notifications.openTarget(.approval(id: "a", spaceId: "s1"))
+        XCTAssertEqual(model.current.destination, .semp(.approvals))
+        notifications.openTarget(.spaces)
+        XCTAssertEqual(model.current.destination, .semp(.approvals))
         window.close()
     }
 

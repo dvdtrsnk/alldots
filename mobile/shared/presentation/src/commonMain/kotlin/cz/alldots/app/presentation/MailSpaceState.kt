@@ -93,7 +93,10 @@ data class MailThreadSpaceState(
     val taskForm: MailSpaceTaskForm? = null,
     val madeTask: MailSpaceMadeTask? = null,
     val failure: MailSpaceFailure? = null,
-)
+) {
+    /** The linked projects a task or a copy can be made in: none for a person who may edit no shared project. */
+    val targets: List<MailSpaceProjectView> get() = if (canLink) links.filter { it.usable } else emptyList()
+}
 
 /**
  * A copy of an attachment into the space its thread is linked to, apart from its save into the person's own Files.
