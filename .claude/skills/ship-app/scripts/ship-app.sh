@@ -6,7 +6,7 @@
 #
 # Usage: ship-app.sh <prod|dev> [--ref <git-ref>] [--build <number>] [--repo <path>] [--no-upload] [--dry-run]
 #   --ref        the commit to build (default HEAD); uncommitted changes are NOT included
-#   --build      CFBundleVersion (default: prod = UTC timestamp yymmddHHMM, always above the previous upload;
+#   --build      CFBundleVersion (default: prod = minutes since 2026-01-01 UTC, always above the previous upload and within the Gradle Int range;
 #                dev = highest build already on RoamRun for the dev bundle + 1)
 #   --no-upload  prod only: export the .ipa and stop, without sending it to App Store Connect
 #   --dry-run    stop after the project is generated (no archive, no upload)
@@ -67,7 +67,7 @@ fi
 
 if [[ -z "$build" ]]; then
   if [[ "$variant" == "prod" ]]; then
-    build="$(date -u +%y%m%d%H%M)"
+    build="$(( ($(date -u +%s) - 1767225600) / 60 ))"
   else
     ota_dir="$HOME/Library/Application Support/RoamRun/ota/$bundle_id"
     last="$(python3 - "$ota_dir" <<'PY'

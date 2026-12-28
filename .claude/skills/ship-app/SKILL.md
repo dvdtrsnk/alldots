@@ -37,7 +37,7 @@ Options: `--ref <git-ref>`, `--build <n>`, `--repo <path>`, `--dry-run` (stop af
 archiving and provisioning need the network and the Xcode account, and a run takes 5 to 15 minutes. Every step
 prints PASS or stops with FAIL and the last 40 lines of its log; the last line starts with `DONE`.
 
-Build numbers: prod uses the UTC time `yymmddHHMM`, so every upload is above the previous one without asking App
+Build numbers: prod uses the minutes since 2026-01-01 UTC (it must fit a 32-bit Int, because Gradle reads the same number as versionCode), so every upload is above the previous one without asking App
 Store Connect; dev uses RoamRun's highest build for `app.alldots.dev` plus one. The version bump and the signing
 settings (`CODE_SIGN_STYLE Automatic`, team `Z9RF348FQB`) exist only in the temporary worktree; do not commit them.
 
