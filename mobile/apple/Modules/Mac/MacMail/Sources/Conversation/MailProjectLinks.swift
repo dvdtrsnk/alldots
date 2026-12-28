@@ -43,8 +43,8 @@ private extension MailProjectLinks {
                 if !link.usable {
                     Image(systemName: "exclamationmark.triangle").font(.system(size: 9, weight: .semibold))
                 }
-                Text(verbatim: link.title)
-                if link.isRoot { SharedProjectMark() }
+                Text(verbatim: link.title).lineLimit(1)
+                if link.isRoot { SharedProjectMark().fixedSize() }
             }
             .foregroundStyle(Theme.Colors.secondaryText)
             .macChip()
@@ -53,7 +53,6 @@ private extension MailProjectLinks {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .fixedSize()
         .disabled(state.writingLink)
         .help(link.title)
         .accessibilityLabel(Text(verbatim: link.accessibilityText))
