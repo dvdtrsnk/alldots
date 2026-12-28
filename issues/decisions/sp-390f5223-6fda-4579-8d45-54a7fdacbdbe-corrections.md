@@ -14,3 +14,21 @@ Exact changes:
 - ````` finds nothing that means a space or its members. ````` became ````` finds nothing that means a space. The members of a shared project may stay where a text means them, as in `sharing.calendar`, `sharing.calendar.detail` and `sharing.refusal.alreadyShared`. `````
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+
+## The hand trial and what could not be tried (2026-12-28)
+
+Question: the record asks for a trial by hand of a long list of scenarios, and some cannot be tried there: a notification on the owner's Mac, a recording by its microphone, a second person, a real server. Is the pull request held up for them? The question is the same for sp-390f5223-6fda-4579-8d45-54a7fdacbdbe (12/20), sp-01b69e94-1796-4eed-8b73-12f6a153c2ce (12/25) and sp-84bd84f8-1812-40cb-a373-a219e9327689 (12/26). Agreed by the controller.
+
+- **A table with PASS, or NOT TRIED with its reason; the rest is tried later** (chosen). sp-3e23e46f-de27-4f4e-936f-069c4a51487a (12/23) waits for the three and takes over their open rows, as it does for sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b. A row that needs a second person or a real server goes on to sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d (13/08), which has both and names a test for what its preview cannot show. A FAIL still blocks, for it is a defect of the pull request.
+- **What can be tried nowhere is a known limit** (chosen), with its reason and the test behind it: a notification posted on the owner's Mac, a recording by its microphone. *A finding* is rejected: no change of the code would close it, and the epic would never end.
+- **The table is a file too**, so that the row is found with its evidence when the pull request is long closed.
+- *Every scenario before the merge* is rejected: a criterion nobody can meet on that machine stops the issue and all that wait for it.
+- *Taking the scenarios out* is rejected: nobody would try them.
+- *NOT TRIED without a reason* is rejected: a row that was only forgotten would look the same.
+
+Exact changes:
+
+- ````` A table in the pull request has a row for each: every list ````` became ````` The pull request body has the trial table: every scenario is PASS, or NOT TRIED with its reason. A scenario that is NOT TRIED here is tried by sp-3e23e46f-de27-4f4e-936f-069c4a51487a or sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d and does not block this pull request; a FAIL does. The same table, with the evidence of each row, is the file `trials/sp-390f5223-6fda-4579-8d45-54a7fdacbdbe/table.md` in a thread's storage on the Mac mini, and the pull request names its folder. These are the scenarios: every list `````
+- ````` - By hand: step 9 on the Mac mini, with previews of ````` became ````` - The trial table of step 9 is in the pull request body, by the rule of that step for PASS, NOT TRIED and FAIL. Its scenarios include the previews of `````
+
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
