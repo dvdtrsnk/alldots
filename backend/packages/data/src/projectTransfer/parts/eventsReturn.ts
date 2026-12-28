@@ -131,11 +131,11 @@ async function bringEventsBack(
   await placeInCalendars(client, ids, events, followed);
   await restoreCompanionKeys(client, transfer.spaceTenantId);
   await followSplits(client, ids, daysElsewhere);
-  await restoreDaysElsewhere(client, daysElsewhere, states);
+  await restoreDaysElsewhere(client, ids, daysElsewhere, states);
   await handOverPushes(client, events, bindings, pushes);
 }
 
-/** The item of a day whose series was split in the space names the series and day that have it now. */
+/** An item, live or trashed, of a day whose series was split in the space names the series and day that have it now. */
 async function followSplits(
   client: PoolClient,
   ids: CalendarSyncIds,
@@ -145,30 +145,34 @@ async function followSplits(
     if (seriesId === itemSeriesId) continue;
     const { rows } = await client.query<{ id: string; properties: Record<string, unknown> }>(
       `SELECT id, properties FROM items
-        WHERE tenant_id = app_tenant_default() AND database_id = $1 AND deleted_at IS NULL AND properties->>$2 = $3
+        WHERE tenant_id = app_tenant_default() AND database_id = $1 AND properties->>$2 = $3
         FOR UPDATE`,
       [ids.eventsDatabaseId, EVENT_SERIES_ID_PROPERTY_KEY, itemSeriesId],
     );
-    const item = rows.find((row) => occurrenceDayOf(row.properties) === itemDay);
-    if (item === undefined) continue;
     const delta = (Date.parse(day) - Date.parse(itemDay)) / 86_400_000;
-    const originalStart = movedOriginalStart(item, delta);
-    const patch = {
-      ...repointPatch(item, seriesId, delta),
-      ...(originalStart === null ? {} : { [EVENT_RECURRENCE_ID_PROPERTY_KEY]: originalStart }),
-    };
-    const { rowCount } = await client.query(
-      `UPDATE items SET properties = properties || $2::jsonb, version = version + 1, updated_at = now()
-        WHERE tenant_id = app_tenant_default() AND id = $1`,
-      [item.id, JSON.stringify(patch)],
-    );
-    requireRowCount({ rowCount }, 1, "the return of a day of a split series");
+    for (const item of rows.filter((row) => occurrenceDayOf(row.properties) === itemDay)) {
+      const originalStart = movedOriginalStart(item, delta);
+      const patch = {
+        ...repointPatch(item, seriesId, delta),
+        ...(originalStart === null ? {} : { [EVENT_RECURRENCE_ID_PROPERTY_KEY]: originalStart }),
+      };
+      const { rowCount } = await client.query(
+        `UPDATE items SET properties = properties || $2::jsonb, version = version + 1, updated_at = now()
+          WHERE tenant_id = app_tenant_default() AND id = $1`,
+        [item.id, JSON.stringify(patch)],
+      );
+      requireRowCount({ rowCount }, 1, "the return of a day of a split series");
+    }
   }
 }
 
-/** A series and its day of another project are together again, unless the provider excludes the day too. */
+/**
+ * A series and its day of another project are together again. The date stays an exception when the provider excludes the
+ * day too, or when no item, live or trashed, holds it any more.
+ */
 async function restoreDaysElsewhere(
   client: PoolClient,
+  ids: CalendarSyncIds,
   daysElsewhere: readonly DayElsewhere[],
   states: readonly BoundRemoteEvent[],
 ): Promise<void> {
@@ -183,12 +187,21 @@ async function restoreDaysElsewhere(
         .flatMap((state) => baseFieldsOf(snapshotFields(state.baseSnapshot)).exceptionDates ?? [])
         .map(dayOfStart),
     );
+    // Locked, so a purge of one waits for this transaction and then finds the series to put the date back on.
+    const { rows: items } = await client.query<{ properties: Record<string, unknown> }>(
+      `SELECT properties FROM items
+        WHERE tenant_id = app_tenant_default() AND database_id = $1 AND properties->>$2 = $3
+        FOR UPDATE`,
+      [ids.eventsDatabaseId, EVENT_SERIES_ID_PROPERTY_KEY, seriesId],
+    );
+    const held = new Set(items.map((item) => occurrenceDayOf(item.properties)));
     const { rows } = await client.query<{ properties: Record<string, unknown> }>(
       "SELECT properties FROM items WHERE tenant_id = app_tenant_default() AND id = $1 FOR UPDATE",
       [seriesId],
     );
     const dates = readExceptionDates(rows[0]?.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
-    const kept = dates.filter((start) => !days.has(dayOfStart(start)) || excluded.has(dayOfStart(start)));
+    const returned = new Set([...days].filter((day) => held.has(day)));
+    const kept = dates.filter((start) => !returned.has(dayOfStart(start)) || excluded.has(dayOfStart(start)));
     const { rowCount } = await client.query(
       `UPDATE items SET properties = properties || jsonb_build_object($2::text, $3::jsonb),
               version = version + 1, updated_at = now()
