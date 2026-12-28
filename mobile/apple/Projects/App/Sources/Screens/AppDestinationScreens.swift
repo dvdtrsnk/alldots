@@ -58,11 +58,9 @@ struct NewItemSheet: View {
                 people: NewItemPeople(
                     title: TasksScreenFactory.assigneesLabel,
                     summary: { TasksScreenFactory.newTaskAssignees($0) },
-                    picker: { [composition] spaceId, chosen, confirmed in
+                    picker: { spaceId, chosen, confirmed in
                         AnyView(TasksScreenFactory.memberPicker(
-                            makeModel: {
-                                composition.models.makeSpace(spaceId: spaceId).makeMemberPicker(chosen: chosen)
-                            },
+                            makeModel: { makeMembers(spaceId: spaceId, chosen: chosen) },
                             confirmed: confirmed
                         ))
                     }
@@ -71,6 +69,11 @@ struct NewItemSheet: View {
             )
         }
         .onDisappear { composition.calendarRouter.newItemSheetClosed() }
+    }
+
+    /// The people of a shared task are picked in the tenant of its project.
+    func makeMembers(spaceId: String, chosen: [String]) -> any MemberPickerScreenModel {
+        composition.models.makeSpace(spaceId: spaceId).makeMemberPicker(chosen: chosen)
     }
 }
 

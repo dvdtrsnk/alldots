@@ -1,5 +1,24 @@
 import CoreKit
+import Foundation
 import SwiftUI
+
+// MARK: - Card
+extension TasksScreen {
+
+    /// The card that is open: a new task, or an existing one, with what the person has written in it so far.
+    struct EditSession: Equatable {
+
+        enum Target: Equatable {
+            case new
+            case existing(TaskRow)
+        }
+
+        /// Tells one card from the next one, which a new task shares everything else with.
+        let id = UUID()
+        let target: Target
+        var draft: TaskDraft
+    }
+}
 
 // MARK: - Actions
 extension TasksScreen {
@@ -16,7 +35,9 @@ extension TasksScreen {
 
     /// A member who can only read has no card to edit: their tap on a task opens its Podrobnosti.
     func beginEditing(_ row: TaskRow) {
-        guard !SpaceControls(row, in: viewModel.state).tapOpensDetails else { return viewModel.send(.openDetails(taskId: row.id)) }
+        guard !SpaceControls(row, in: viewModel.state).tapOpensDetails else {
+            return viewModel.send(.openDetails(taskId: row.id))
+        }
         commit()
         session = EditSession(target: .existing(row), draft: TaskDraft(row: row))
         focus = .title
@@ -32,10 +53,7 @@ extension TasksScreen {
         case .new:
             if let add = open.draft.addAction() { create(add, from: open.draft) }
         case .existing(let row):
-            var draft = open.draft
-            // The people picked belong to the tenant the task was in; a task moved since is given by the move.
-            if let now = self.row(row.id), now.spaceId != row.spaceId { draft.assignees = nil }
-            if let change = draft.change(of: row) { viewModel.send(change) }
+            if let change = open.draft.change(of: row, live: self.row(row.id)) { viewModel.send(change) }
         }
     }
 
@@ -75,10 +93,9 @@ extension TasksScreen {
             cardFrame = .zero
             create(add, from: open.draft)
         case .existing(let row):
-            // The question before a move cannot be asked under the Podrobnosti.
             let asks = open.draft.leavesTenant(of: row, in: viewModel.state.projectOptions)
             commit()
-            if !asks { viewModel.send(.openDetails(taskId: row.id)) }
+            viewModel.openDetails(taskId: row.id, afterMove: asks)
         }
     }
 

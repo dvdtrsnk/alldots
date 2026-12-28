@@ -51,18 +51,6 @@ struct TasksScreen: View {
         case notes
     }
 
-    /// The card that is open: a new task, or an existing one, with what the person has written in it so far.
-    struct EditSession: Equatable {
-
-        enum Target: Equatable {
-            case new
-            case existing(TaskRow)
-        }
-
-        let target: Target
-        var draft: TaskDraft
-    }
-
     // MARK: - Init
     init(
         viewModel: @autoclosure @escaping () -> TasksViewModel,
@@ -91,7 +79,9 @@ struct TasksScreen: View {
             .accessibilityIdentifier(TasksIdentifiers.screen)
             .task { await viewModel.observe() }
             .onChange(of: viewModel.unsaved) { _, _ in reopenUnsaved() }
-            .onChange(of: session == nil) { _, closed in if closed { reopenUnsaved() } }
+            .onChange(of: session == nil) { _, closed in
+                if closed { reopenUnsaved() } else { viewModel.dropAwaitedDetails() }
+            }
             .onChange(of: searching || isSearching) { _, _ in reopenUnsaved() }
             .onDisappear {
                 commit()

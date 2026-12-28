@@ -1,16 +1,15 @@
 import CoreKit
-import DesignSystem
 import ItemMoves
 import SwiftUI
 
-/// The member picker the open card asked for: the tenant whose members are offered, who is picked and the task, `nil`
-/// for a new one. What it confirms goes into the card's draft and is sent when the card is left.
+/// The member picker the open card asked for: the tenant whose members are offered, who is picked and the card. What
+/// it confirms goes into the card's draft and is sent when the card is left.
 struct MemberPick: Identifiable, Equatable {
 
     let spaceId: String
     let chosen: [String]
-    let taskId: String?
-    var id: String { "\(spaceId)/\(taskId ?? "")" }
+    let sessionId: UUID
+    var id: UUID { sessionId }
 }
 
 // MARK: - Assignees
@@ -31,7 +30,7 @@ extension TasksScreen {
         memberPick = MemberPick(
             spaceId: chip.spaceId,
             chosen: chip.chosen ?? viewModel.state.me.map { [$0] } ?? [],
-            taskId: open.target.row?.id
+            sessionId: open.id
         )
     }
 
@@ -71,9 +70,10 @@ extension TasksScreen.EditSession.Target {
 
 extension TasksScreen.EditSession {
 
-    /// Takes what the picker confirmed, unless the card meanwhile holds another task or a project of another tenant.
+    /// Takes what the picker confirmed, unless another card meanwhile took its place or its project is of another
+    /// tenant.
     mutating func take(_ userIds: [String], from pick: MemberPick, projects: [TaskFilterOption]) {
-        guard target.row?.id == pick.taskId,
+        guard id == pick.sessionId,
               TaskDraft.space(of: draft.projectId, in: projects) == pick.spaceId else { return }
         draft.assignees = userIds
     }

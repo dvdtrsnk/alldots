@@ -188,7 +188,7 @@ extension TaskRowView {
 
     static func assignedLabel(_ names: [String]) -> String {
         String(
-            format: String(localized: "tasks.row.assignedTo", bundle: .module),
+            format: String(localized: "tasks.row.assignedTo %@", bundle: .module),
             locale: .current,
             names.formatted(.list(type: .and))
         )

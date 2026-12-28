@@ -32,10 +32,10 @@ struct ItemDetailsScreen<Principal: View>: View {
     @Environment(\.dismiss)
     private var dismiss
     @State var path: [ItemDetailsPage] = []
-    @State private var confirmingDelete = false
+    @State var confirmingDelete = false
     /// Set by the skip button until the occurrence moves or a notice is dismissed, so a refused skip is explained.
     @State var skipping = false
-    @State private var showingHistory = false
+    @State var showingHistory = false
     @State var showingInvitees = false
     @State var showingMembers = false
     @State var showingShare = false
@@ -354,17 +354,6 @@ extension ItemDetailsScreen {
     /// The calendar of the event decides what it holds, so its fields are shown and not offered.
     var isCalendarLocked: Bool { isEvent && (state.calendarLock != nil || state.bindingReadOnly) }
 
-    /// A sheet or a question of this screen is over it.
-    var isShowingSheet: Bool {
-        showingHistory || showingMembers || showingShare || showingInvitees || confirmingDelete || pendingChange != nil
-    }
-
-    /// Whether the sheet may not be replaced yet: something typed is unsent, or something is open over it.
-    var holds: Bool {
-        !viewModel.drafts.isEmpty || state.askingScope || !path.isEmpty || isShowingSheet || state.showsNotice
-            || state.merge.refusal != nil || state.move.offer != nil
-    }
-
     /// A field's text: what the person typed until it is written, then what the shared state holds.
     func text(_ field: ItemDetailsViewModel.Field) -> Binding<String> {
         Binding(get: { viewModel.text(field) }, set: { viewModel.type($0, into: field) })
@@ -415,23 +404,4 @@ private extension ItemDetailsScreen {
             InvitedPage(attendance: state.attendance, opensPeople: viewModel.opensPeople, send: viewModel.send)
         }
     }
-}
-
-// MARK: - Preview
-#Preview("Task") {
-    ItemDetailsScreen(
-        viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewTask)),
-        makeNote: ItemDetailsState.previewNote,
-        makeInvitees: ItemDetailsState.previewInvitees,
-        makeMembers: ItemDetailsState.previewMembers
-    )
-}
-
-#Preview("Event") {
-    ItemDetailsScreen(
-        viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewEvent)),
-        makeNote: ItemDetailsState.previewNote,
-        makeInvitees: ItemDetailsState.previewInvitees,
-        makeMembers: ItemDetailsState.previewMembers
-    )
 }

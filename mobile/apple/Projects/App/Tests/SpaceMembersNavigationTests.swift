@@ -65,6 +65,19 @@ final class SpaceMembersNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testThePickerOfTheNewItemSheetIsMadeByTheTenantOfTheProject() {
+        let space = RecordingSpaceModels()
+        let models = SignedInModels()
+        models.spaceModels["s1"] = space
+        let sheet = NewItemSheet(day: "2026-12-28", startMinutes: nil, composition: AppComposition(models: models))
+
+        _ = sheet.makeMembers(spaceId: "s1", chosen: ["u1"])
+
+        XCTAssertEqual(space.memberPickers, [["u1"]])
+        XCTAssertEqual(models.ownContentModels, [])
+    }
+
+    @MainActor
     func testThePersonalDataHasNoMembersToPick() {
         let space = RecordingSpaceModels()
         let models = SignedInModels()

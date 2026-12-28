@@ -11,6 +11,10 @@ final class TasksViewModel: ObservableObject {
     private let model: any TasksScreenModel
     private let router: any TasksRouting
 
+    // MARK: - Properties
+    /// The task whose Podrobnosti open once the move asked about is over.
+    private var awaitedDetails: (taskId: String, moving: Bool)?
+
     // MARK: - Published Properties
     @Published private(set) var state: TasksState
     /// The new tasks the server refused, each until a card shows it again.
@@ -27,13 +31,29 @@ final class TasksViewModel: ObservableObject {
     /// Applies shared state and routes effects until the screen's task is cancelled.
     func observe() async {
         await model.observe(
-            onState: { [weak self] in self?.state = $0 },
+            onState: { [weak self] in self?.apply($0) },
             onEffect: { [weak self] in self?.route($0) }
         )
     }
 
     func send(_ action: TasksAction) {
+        if case .openDetails = action { dropAwaitedDetails() }
         model.send(action)
+    }
+
+    /// Opens the Podrobnosti of the task. With `afterMove` they wait until the move that was just sent is over,
+    /// confirmed, cancelled or refused: its question cannot be shown under them.
+    func openDetails(taskId: String, afterMove: Bool) {
+        if afterMove {
+            awaitedDetails = (taskId, false)
+        } else {
+            send(.openDetails(taskId: taskId))
+        }
+    }
+
+    /// Another card or other details take the place of the ones that wait for a move.
+    func dropAwaitedDetails() {
+        awaitedDetails = nil
     }
 
     /// For a screen that is going away: keeps the model, and with it the shared ViewModel, until the server has
@@ -54,6 +74,16 @@ final class TasksViewModel: ObservableObject {
 
     // MARK: - Private
     private static let savingLimit = Duration.seconds(60)
+
+    private func apply(_ newState: TasksState) {
+        state = newState
+        guard let awaited = awaitedDetails else { return }
+        if newState.move != ItemMoveView() {
+            awaitedDetails?.moving = true
+        } else if awaited.moving {
+            send(.openDetails(taskId: awaited.taskId))
+        }
+    }
 }
 
 // MARK: - Routing

@@ -303,17 +303,16 @@ final class ItemDetailsViewModelTests: XCTestCase {
 @MainActor
 private final class RouterSpy: ItemDetailsRouting {
 
+    // MARK: - Properties
+    private(set) var people: [String] = []
+    private(set) var sharedEvents: [String] = []
     private(set) var moves: [String] = []
 
+    // MARK: - Methods
     func itemMoved(kind: ItemKind, sheetId: String, itemId: String, spaceId: String?) {
         moves.append("\(kind) \(sheetId) \(itemId) \(spaceId ?? "-")")
     }
 
-    // MARK: - Properties
-    private(set) var people: [String] = []
-    private(set) var sharedEvents: [String] = []
-
-    // MARK: - Methods
     func showPerson(personId: String) {
         people.append(personId)
     }
