@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-c0049ebc-bc8d-49e3-b05b-668db8bdd34d"
 title: "[shared-spaces-11 18/22] Bring the whole page back when a project returns to a former owner"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-28T01:23:40.503Z"
 updatedAt: "2026-12-28T01:57:13.578Z"
-closedAt: null
+closedAt: "2026-12-28T01:56:19.221Z"
 source: null
 approval: {"specSha256":"ac52324c19a9bf2c3fc2af1e7976eb29d35e03234ed582bb872a6be381b8377e","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T01:57:13.578Z"}
-resolution: null
+resolution: {"pullRequests":[2639],"commit":"759bbe42e96e46a3aa1fe5dbf5dfe77720590279","at":"2026-12-28T01:56:19.221Z"}
 ---
 **Blocked by:** none
 

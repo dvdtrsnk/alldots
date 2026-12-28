@@ -57,6 +57,16 @@ export async function deletePreparedPages(client: PoolClient, transferId: string
   ]);
 }
 
+/** The documents of the tenant in scope that the share into `spaceTenantId` made its pages from. */
+export async function listSharedSourceDocIds(client: PoolClient, spaceTenantId: string): Promise<Set<string>> {
+  const { rows } = await client.query<{ source_doc_id: string }>(
+    `SELECT p.source_doc_id FROM project_transfer_pages p JOIN project_transfers t ON t.id = p.transfer_id
+      WHERE p.tenant_id = app_tenant_default() AND t.space_tenant_id = $1 AND t.direction = 'share'`,
+    [spaceTenantId],
+  );
+  return new Set(rows.map((row) => row.source_doc_id));
+}
+
 /** Forgets what the shares into `spaceTenantId` prepared and returns the items whose pages they took. */
 export async function takeSharedPageItems(client: PoolClient, spaceTenantId: string): Promise<string[]> {
   const { rows } = await client.query<{ item_id: string }>(

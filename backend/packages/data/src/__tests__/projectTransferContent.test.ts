@@ -8,31 +8,37 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Pool } from "pg";
 import * as Y from "yjs";
 import { deleteBlocks, readPageBlocks, writeBlock, type PageBlock } from "@alldots/block-model";
-import { runInTenant } from "@alldots/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { sweepUnreferencedBlobs } from "../blobs/unreferencedBlobSweep.js";
 import { withTransaction } from "../db/pool.js";
 import { loadDocWithClient, mutateDoc } from "../docs/docPersistence.js";
-import { openDocVersionAt } from "../docs/docHistory.js";
+import { openDocVersionAt, rebaselineDocHistory } from "../docs/docHistory.js";
 import { getDocById, getOrCreateDoc } from "../docs/docsStore.js";
 import { docEtag } from "../docs/pageMarkdown.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { ensurePagesDatabase } from "../docs/pagesDatabase.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { handleItemSearchPageTextTask } from "../search/pageTextJob.js";
+import { TRANSFER_STEPS, type TransferStep, type TransferSteps } from "../projectTransfer/transferSteps.js";
+import { transferSpaceOwnership } from "../tenancy/spaceMembers.js";
 import { appendPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {
   asEditor,
   endShare,
   returnedPagesOf,
   shareWithEditor,
+  spaceWorld,
   type SharedProject,
 } from "../testSupport/projectReturnFixtures.js";
 import {
+  letLeaseRunOut,
   newShareOwner,
+  runTransfer,
   runTransferStrictly,
   startShare,
+  STEPS_WITH_WAITING_MOVE,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -97,6 +103,16 @@ function plain(block: PageBlock): string {
 }
 
 async function pageTexts(itemId: string): Promise<string[]> {
+  const doc = await storedPage(itemId);
+  return readPageBlocks(doc).map((block) => (block.type === "page" ? `page:${block.pageId}` : plain(block)));
+}
+
+/** The subpages the page records as trashed out of it. */
+async function trashedEntries(itemId: string): Promise<string[]> {
+  return [...(await storedPage(itemId)).getMap("trashedPages").keys()].sort();
+}
+
+async function storedPage(itemId: string): Promise<Y.Doc> {
   const { rows } = await adminPool.query<{ state: Buffer }>(
     `SELECT s.state FROM docs d JOIN doc_snapshots s ON s.doc_id = d.id WHERE d.item_id = $1
      UNION ALL
@@ -105,7 +121,7 @@ async function pageTexts(itemId: string): Promise<string[]> {
   );
   const doc = new Y.Doc();
   for (const row of rows) Y.applyUpdate(doc, row.state);
-  return readPageBlocks(doc).map((block) => (block.type === "page" ? `page:${block.pageId}` : plain(block)));
+  return doc;
 }
 
 async function docIdOf(itemId: string): Promise<string> {
@@ -528,3 +544,173 @@ async function moment(): Promise<Date> {
 function textBlock(text: string) {
   return { id: randomUUID(), type: "text" as const, text };
 }
+
+describe("a project that comes back to a person who shared it before", () => {
+  const handOver = (spaceId: string, from: ShareOwner, to: ShareOwner) =>
+    runAsSystem("test", () =>
+      transferSpaceOwnership(pool, { spaceId, actorUserId: from.userId, newOwnerUserId: to.userId }),
+    );
+
+  async function endFor(person: ShareOwner, root: string, steps?: TransferSteps): Promise<void> {
+    const back = await endShare(pool, person, root);
+    if (steps) await runTransfer(pool, back.id, steps);
+    else await runTransferStrictly(pool, back.id);
+  }
+
+  /**
+   * The owner shares a project, hands it to a second person, who keeps it at the end, shares it again and hands it back.
+   * Stops before the owner ends that second share.
+   */
+  async function goAroundTwoSpaces() {
+    const other = await newShareOwner(adminPool, pool);
+    const root = await owner.world.newProject({ name: "Garden" });
+    await own(() => writePageTextBlocks(pool, root, ["Owner before"]));
+    const below = await newSubpage(root, "Beds", "Owner below");
+    const purged = await newSubpage(root, "Purged", "purged");
+    const trashed = await newSubpage(root, "Trashed", "trashed");
+    const pages = await own(() => withTransaction(pool, ensurePagesDatabase));
+    await own(async () => {
+      await owner.world.cp.softDeleteItem(pages.id, purged);
+      await owner.world.cp.purgeExpiredTrashSubtree(purged, new Date(Date.now() + 1000));
+      await owner.world.cp.softDeleteItem(pages.id, trashed);
+    });
+    const beforeShare = await moment();
+
+    const first = await shareWithEditor(adminPool, pool, owner, root, other);
+    await asEditor(first, async () => {
+      await writePageTextBlocks(pool, root, ["Other while shared"]);
+      await writePageTextBlocks(pool, below, ["Other below"]);
+    });
+    await handOver(first.spaceId, owner, other);
+    await endFor(other, root);
+    await other.world.run(async () => {
+      await writePageTextBlocks(pool, root, ["Other at home"]);
+      await writePageTextBlocks(pool, below, ["Below at home"]);
+    });
+
+    const second = await shareWithEditor(adminPool, pool, other, root, owner);
+    await handOver(second.spaceId, other, owner);
+    return {
+      root,
+      below,
+      trashed,
+      beforeShare,
+      spaceId: second.spaceId,
+      asOwner: <T>(work: () => Promise<T>) => asEditor(second, work),
+      asOther: <T>(work: () => Promise<T>) => asEditor({ spaceId: second.spaceId, editor: other }, work),
+    };
+  }
+
+  const texts = (below: string, ...written: string[]) => [
+    "Owner before",
+    `page:${below}`,
+    "Other while shared",
+    "Other at home",
+    ...written,
+  ];
+  const BELOW = ["Owner below", "Other below", "Below at home"];
+
+  /** Lets the history of the space's pages expire and folds it, as the daily sweep does. */
+  async function foldHistory(spaceId: string): Promise<void> {
+    const expired = "SET expires_at = now() - interval '1 hour' WHERE tenant_id = $1";
+    await adminPool.query("UPDATE doc_snapshot_history " + expired, [spaceId]);
+    await adminPool.query("UPDATE doc_history_updates " + expired, [spaceId]);
+    const { rows } = await adminPool.query<{ id: string }>("SELECT id FROM docs WHERE tenant_id = $1", [spaceId]);
+    await runInTenant(spaceId, async () => {
+      for (const { id } of rows) await rebaselineDocHistory(pool, id);
+    });
+  }
+
+  it.each([
+    { writer: "nobody", folded: false },
+    { writer: "the owner", folded: false },
+    { writer: "the other", folded: false },
+    { writer: "nobody", folded: true },
+    { writer: "the owner", folded: true },
+  ])("has every text once, written by $writer in the last space, folded: $folded", async ({ writer, folded }) => {
+    const round = await goAroundTwoSpaces();
+    const written = writer === "nobody" ? [] : [`${writer} again`];
+    const as = writer === "the owner" ? round.asOwner : round.asOther;
+    if (written.length > 0) await as(() => writePageTextBlocks(pool, round.root, written));
+    if (folded) await foldHistory(round.spaceId);
+
+    await endFor(owner, round.root);
+
+    expect(await pageTexts(round.root)).toEqual(texts(round.below, ...written));
+    expect(await pageTexts(round.below)).toEqual(BELOW);
+    expect(await trashedEntries(round.root)).toEqual([round.trashed]);
+    const docId = await docIdOf(round.root);
+    const earlier = await own(() => openDocVersionAt(pool, docId, round.beforeShare));
+    expect(readPageBlocks(earlier).map(plain)).toContain("Owner before");
+    expect(readPageBlocks(earlier).map(plain)).not.toContain("Other while shared");
+    const { rows } = await adminPool.query(
+      "SELECT 1 FROM docs WHERE tenant_id = $1 AND detached_item_id = ANY($2::uuid[])",
+      [owner.tenantId, [round.root, round.below]],
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("ends with the same page when it stops after the preparation", async () => {
+    const round = await goAroundTwoSpaces();
+    const back = await endShare(pool, owner, round.root);
+    await runTransfer(pool, back.id, {
+      ...STEPS_WITH_WAITING_MOVE,
+      return: { ...STEPS_WITH_WAITING_MOVE.return, prepare: TRANSFER_STEPS.return.prepare, move: waitingMove },
+    });
+    await letLeaseRunOut(adminPool, back.id);
+    await runTransferStrictly(pool, back.id);
+
+    expect(await pageTexts(round.root)).toEqual(texts(round.below));
+    expect(await pageTexts(round.below)).toEqual(BELOW);
+    expect(await trashedEntries(round.root)).toEqual([round.trashed]);
+  });
+
+  it("has what changed between the preparation and the move, a restored subpage included", async () => {
+    const round = await goAroundTwoSpaces();
+    const spacePages = await round.asOwner(() => withTransaction(pool, ensurePagesDatabase));
+    const space = await spaceWorld(pool, { spaceId: round.spaceId, editor: owner });
+    await round.asOwner(() => space.cp.softDeleteItem(spacePages.id, round.below));
+    const writeMore: TransferStep = {
+      name: "writeMore",
+      run: () =>
+        round.asOwner(async () => {
+          await space.cp.restoreItem(spacePages.id, round.below);
+          await writePageTextBlocks(pool, round.root, ["written late"]);
+        }),
+    };
+
+    await endFor(owner, round.root, {
+      ...TRANSFER_STEPS,
+      return: { ...TRANSFER_STEPS.return, prepare: [...TRANSFER_STEPS.return.prepare, writeMore] },
+    });
+
+    expect(await pageTexts(round.root)).toEqual(texts(round.below, "written late"));
+    expect(await pageTexts(round.below)).toEqual(BELOW);
+    expect(await trashedEntries(round.root)).toEqual([round.trashed]);
+  });
+
+  it.each(["shared and ended twice", "handed over and handed back before the end"])(
+    "comes back as written when it was %s",
+    async (way) => {
+      const other = await newShareOwner(adminPool, pool);
+      const root = await owner.world.newProject({ name: "Shed" });
+      await own(() => writePageTextBlocks(pool, root, ["one"]));
+      let shared = await shareWithEditor(adminPool, pool, owner, root, other);
+      await asEditor(shared, () => writePageTextBlocks(pool, root, ["two"]));
+      if (way === "shared and ended twice") {
+        await endFor(owner, root);
+        shared = await shareWithEditor(adminPool, pool, owner, root, other);
+      } else {
+        await handOver(shared.spaceId, owner, other);
+        await handOver(shared.spaceId, other, owner);
+      }
+      await asEditor(shared, () => writePageTextBlocks(pool, root, ["three"]));
+
+      await endFor(owner, root);
+
+      expect(await pageTexts(root)).toEqual(["one", "two", "three"]);
+    },
+  );
+});
+
+const waitingMove = { name: "waitingMove", run: async () => {} };
