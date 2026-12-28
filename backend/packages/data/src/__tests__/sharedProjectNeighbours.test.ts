@@ -16,6 +16,7 @@ import {
 import { createAlldotsTickAction, type ProposalComputationResult } from "../inbox/inboxTickAction.js";
 import { createInboxTypeWithClient } from "../inbox/inboxTypesStore.js";
 import { createMailThreadListRouteHandler } from "../mail/mailThreadRoutes.js";
+import { createMailThreadSpaceProjectSetRouteHandler } from "../mail/mailThreadSpaceProjectRoutes.js";
 import { triageThreadProject } from "../mail/threadProjectTriage.js";
 import { recomputePersonLastContact } from "../people/lastContact.js";
 import {
@@ -116,6 +117,28 @@ describe("mail of a company with a shared project", () => {
     expect(after).toMatchObject({ outcome: "assignedFromSignals", projects: [staying] });
   });
 
+  it("that was added to the shared one gets no personal project, and is at it once the sharing ended", async () => {
+    const shared = await mail.project("Garden");
+    const personal = await mail.project("Website");
+    await mail.saveSignals(personal, { domains: ["acme.test"] });
+    const { spaceId } = await shareWithEditor(admin, pool, owner, shared);
+    const thread = await mail.receive({ from: "jana@acme.test" });
+    await asOwner(() =>
+      createMailThreadSpaceProjectSetRouteHandler(pool)({
+        params: { threadId: thread.threadId },
+        body: { spaceId, projectId: shared },
+        identity: { user: { id: owner.userId } },
+      }),
+    );
+
+    await mail.runPropagation();
+    expect(await triage(thread.threadItemId)).toBe("leftForShared");
+    expect(await mail.threadProjects(thread.threadItemId)).toEqual([]);
+
+    await endAndMoveBack(shared);
+    expect(await mail.threadProjects(thread.threadItemId)).toEqual([shared]);
+  });
+
   it("keeps the model's choice of a shared project as a suggestion and gives the thread no project", async () => {
     await mail.project("Kitchen");
     const shared = await mail.project("Garden");
@@ -195,12 +218,16 @@ describe("a card for a shared project", () => {
     return rows.map((row) => row.name);
   };
 
-  it("is made by the tick for the shared project it names", async () => {
+  it.each([
+    { how: "without a space in the request", named: false },
+    { how: "with the space named", named: true },
+  ])("is made by the tick for the shared project it names and confirmed $how", async ({ named }) => {
     const shared = await mail.project("Garden");
     const { spaceId } = await shareWithEditor(admin, pool, owner, shared);
     const cardId = await taskCard(shared);
+    const body = named ? { space: { spaceId, projectId: shared } } : {};
 
-    await asOwner(() => createConfirmProposalRouteHandler(pool)(context(cardId)));
+    await asOwner(() => createConfirmProposalRouteHandler(pool)({ ...context(cardId), body }));
 
     expect(await liveTasks(spaceId)).toEqual(["Order soil"]);
   });
