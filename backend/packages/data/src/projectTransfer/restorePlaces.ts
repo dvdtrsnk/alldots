@@ -99,16 +99,29 @@ async function restoreParent(
     "SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = $1 AND database_id = $2",
     [parentId, requireDatabaseId(target, PROJECTS_MODULE_ID)],
   );
+  const definitionId = requireDefinition(target, "projects.subprojects").id;
+  const { rows: parents } = await client.query<{ id: string; item_a: string }>(
+    `SELECT id, item_a FROM item_relations
+      WHERE tenant_id = app_tenant_default() AND relation_definition_id = $1 AND item_b = $2`,
+    [definitionId, restore.rootItemId],
+  );
+  // The link that stayed with the person is an edge again already, under its own id.
+  if (parents.some((edge) => edge.item_a === parentId)) return;
   const below = await listProjectDescendantIds(client, restore.rootItemId);
-  const inserted =
-    projects.rows.length > 0 && !below.includes(parentId)
-      ? await insertEdgeWithRoom(client, {
-          id: randomUUID(),
-          definitionId: requireDefinition(target, "projects.subprojects").id,
-          itemA: parentId,
-          itemB: restore.rootItemId,
-          metadata: "{}",
-        })
-      : "refused";
+  const movable = projects.rows.length > 0 && !below.includes(parentId);
+  if (movable) {
+    await client.query("DELETE FROM item_relations WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])", [
+      parents.map((edge) => edge.id),
+    ]);
+  }
+  const inserted = movable
+    ? await insertEdgeWithRoom(client, {
+        id: randomUUID(),
+        definitionId,
+        itemA: parentId,
+        itemB: restore.rootItemId,
+        metadata: "{}",
+      })
+    : "refused";
   if (inserted === "refused") unrestored.add("item_relations");
 }

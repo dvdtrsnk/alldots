@@ -5,6 +5,7 @@ import { z } from "zod";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { appModuleSatelliteHiddenSql, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { inSharedSpace } from "../calendar/sharedEventMailSpace.js";
+import { setPointerParent } from "../projectTransfer/personalSpaceLinksStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -200,7 +201,8 @@ export async function setSharedProjectPlace(
     throw new ValidationError("Only the shared project itself has a parent of yours", { field: "parentProjectId" });
   }
   return inPersonalTenant(pool, person, async (client) => {
-    if ((await lockActiveMembership(client, found.spaceId, person.userId)) === null) {
+    const membership = await lockActiveMembership(client, found.spaceId, person.userId);
+    if (membership === null) {
       throw new NotFoundError("Project not found");
     }
     const areas = change.areas === undefined ? undefined : [...new Set(change.areas)];
@@ -221,6 +223,10 @@ export async function setSharedProjectPlace(
       inheritedAreas: inherited,
       parentProjectId: parent,
     });
+    // The owner's project keeps the link to the shared one below it, which the sharing of that project names.
+    if (parent !== undefined && membership.role === "owner") {
+      await setPointerParent(client, { spaceId: found.spaceId, itemId: projectId }, parent);
+    }
     const [place] = await withLiveParents(client, [written]);
     if (!place) throw new Error("A place was not written");
     return place;
@@ -345,6 +351,8 @@ export async function listPersonalProjectLinks(
          SELECT item_a FROM personal_space_links
           WHERE tenant_id = app_tenant_default() AND item_a_tenant_id = tenant_id
             AND item_b_tenant_id = $1 AND item_b = ANY($2::uuid[])
+            -- The person's own parent of a shared project is its place, not a link of theirs.
+            AND NOT (database_key = 'projects' AND relation_key = 'subprojects')
          UNION
          SELECT item_b FROM personal_space_links
           WHERE tenant_id = app_tenant_default() AND item_b_tenant_id = tenant_id

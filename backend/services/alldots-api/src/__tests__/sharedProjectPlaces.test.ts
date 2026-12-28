@@ -125,6 +125,30 @@ describe("a shared project in a person's own list", () => {
     expect(await read(owner)).toEqual([]);
   });
 
+  it.each([
+    ["another project", true],
+    ["none", false],
+  ])("returns the shared project below the parent the owner set meanwhile: %s", async (_label, moved) => {
+    const { owner, project } = await shared();
+    const other = moved ? await make(owner, "projects", { name: "Elsewhere" }) : null;
+    const put = await harness.call(owner, "PUT", `/api/shared-projects/${project.id}/place`, {
+      parentProjectId: other,
+    });
+    expect(put.status).toBe(200);
+
+    const transfer = await endShare(harness.runtimePool, owner, project.id);
+    await runTransferStrictly(harness.runtimePool, transfer.id);
+
+    const { rows } = await harness.adminPool.query<{ item_a: string }>(
+      `SELECT edge.item_a FROM item_relations edge
+         JOIN relation_definitions rd ON rd.tenant_id = edge.tenant_id AND rd.id = edge.relation_definition_id
+         JOIN properties p ON p.tenant_id = rd.tenant_id AND p.id = rd.property_id_a AND p.key = 'subprojects'
+        WHERE edge.tenant_id = $1 AND edge.item_b = $2`,
+      [owner.tenantId, project.id],
+    );
+    expect(rows).toEqual(other === null ? [] : [{ item_a: other }]);
+  });
+
   it("lets each member set their own place, seen by nobody else", async () => {
     const { owner, editor, project, parent, child, read } = await shared();
     const area = await areaOf(editor, "Mine");

@@ -600,3 +600,24 @@ export async function insertPointerOfEnd(
     [end.databaseKey, end.relationKey, end.sideA, end.itemId, target.spaceId, target.itemId],
   );
 }
+
+/** Makes the pointer from a project of the tenant in scope to the root of a shared project lead from `parentId`. */
+export async function setPointerParent(
+  client: PoolClient,
+  root: { spaceId: string; itemId: string },
+  parentId: string | null,
+): Promise<void> {
+  await client.query(
+    `DELETE FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND item_a_tenant_id = tenant_id AND item_b_tenant_id = $1 AND item_b = $2
+        AND database_key = 'projects' AND relation_key = 'subprojects' AND item_a IS DISTINCT FROM $3::uuid`,
+    [root.spaceId, root.itemId, parentId],
+  );
+  if (parentId === null) return;
+  await client.query(
+    `INSERT INTO personal_space_links (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b)
+     VALUES ('projects', 'subprojects', app_tenant_default(), $1, $2, $3)
+     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO NOTHING`,
+    [parentId, root.spaceId, root.itemId],
+  );
+}
