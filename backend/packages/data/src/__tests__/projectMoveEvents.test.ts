@@ -27,6 +27,7 @@ import {
 } from "../testSupport/accountCalendarFixture.js";
 import { inviteGuestByEmail } from "../testSupport/eventGuestFixture.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
+import { purgeTrashedItem } from "../testSupport/projectReturnFixtures.js";
 import { changeSeriesDay, openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import {
   clearQueue,
@@ -636,6 +637,31 @@ describe("a day of a series that has another project", () => {
 
     expect((await itemsOf(owner.tenantId, [series])).get(series)?.exceptionDates ?? []).toEqual([]);
     expect((await itemsOf(owner.tenantId, [day])).get(day)?.seriesId).toBe(series);
+  });
+});
+
+describe("a day of another project that its owner deletes while the series is shared", () => {
+  it.each([true, false])("does not come back with the series, purged: %s", async (purged) => {
+    const owner = await newShareOwner(adminPool, pool);
+    const { world } = owner;
+    const [shared, other] = [(await world.newChain(1))[0]!, (await world.newChain(1))[0]!];
+    const series = await world.newLinkedItem("events", "project", shared, {
+      name: "Standup",
+      date: "2027-01-06",
+      timeFrom: "08:00",
+      recurrence: { kind: "weekdays", days: ["wed"] },
+    });
+    const day = await runInTenant(owner.tenantId, () => openSeriesDay(pool, series, "2027-01-13", owner.userId));
+    await moveDayToProject(owner, day, shared, other);
+    const share = await prepareShare(adminPool, pool, owner, shared);
+    await runTransferStrictly(pool, share.id);
+
+    await world.run(() => world.cp.softDeleteItem(world.databaseId("events"), day));
+    if (purged) await world.run(() => purgeTrashedItem(pool, day));
+    await bringBack(owner, shared);
+    if (!purged) await world.run(() => purgeTrashedItem(pool, day));
+
+    expect((await itemsOf(owner.tenantId, [series])).get(series)?.exceptionDates).toEqual(["2027-01-13T08:00"]);
   });
 });
 
