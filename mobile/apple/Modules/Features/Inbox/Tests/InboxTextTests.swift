@@ -129,10 +129,12 @@ final class InboxTextTests: XCTestCase {
             "inbox.destination.refusal.notOwner", "inbox.kept.title", "inbox.toast.doneInSpace",
             "inbox.toast.doneInUnnamedSpace", "inbox.undo.changed"
         ]
+        // These two say in English only the name of the project.
+        let namedOnly: Set = ["inbox.destination.shared", "inbox.toast.doneInSpace"]
         for key in keys {
             let english = String(localized: String.LocalizationValue(key), bundle: .module)
             let translated = czech.localizedString(forKey: key, value: nil, table: nil)
-            XCTAssertTrue(english.lowercased().contains("project"), "\(key): \(english)")
+            XCTAssertTrue(english.lowercased().contains(namedOnly.contains(key) ? "@" : "project"), "\(key): \(english)")
             XCTAssertTrue(translated.lowercased().contains("projekt"), "\(key): \(translated)")
         }
     }
