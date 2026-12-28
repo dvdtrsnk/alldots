@@ -125,7 +125,11 @@ export async function copyKeptMail(
   await lockMailThreadMutation(client);
   const read = async (sql: string): Promise<string[]> =>
     (await client.query<{ row: string }>(sql, [itemIds])).rows.map((row) => row.row);
-  const rowsOf = (table: string, column: string): Promise<string[]> =>
+  // Only these literals are interpolated.
+  const rowsOf = (
+    table: "items" | "mail_threads" | "mail_message_meta" | "mail_attachments" | "item_search_index",
+    column: "id" | "item_id" | "message_item_id",
+  ): Promise<string[]> =>
     read(
       `SELECT to_jsonb(x)::text AS row FROM ${table} x
         WHERE x.tenant_id = app_tenant_default() AND x.${column} = ANY($1::uuid[])`,

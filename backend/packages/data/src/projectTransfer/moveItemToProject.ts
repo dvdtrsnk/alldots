@@ -333,7 +333,7 @@ async function readSpaceSide(
     underWay,
     needsPreparation,
     // A way out locks no Event and connects none. A space holds no calendars or folders of mail to tell kinds by.
-    contents: () => readContents(client, item.set, [], () => listLiveThreadItems(client, set.itemIds)),
+    contents: () => readContents(client, item.set, [], () => listLiveThreadItems(client, mailIds)),
   };
 }
 

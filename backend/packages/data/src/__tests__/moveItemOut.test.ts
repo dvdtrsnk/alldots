@@ -946,6 +946,7 @@ describe("what came about in the shared project", () => {
     expect(await mail(shared.spaceId)).toEqual(whole);
     expect(await shownAt(shared.spaceId)).toEqual([project, subproject].sort());
 
+    expect(await move(owner, subproject, null, true)).toMatchObject({ contents: { shared: { mailThreads: 1 } } });
     await moveOut(owner, subproject, null);
 
     expect(await mail(shared.spaceId)).toEqual(whole);
