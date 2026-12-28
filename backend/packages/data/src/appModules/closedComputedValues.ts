@@ -23,8 +23,8 @@ export function registerClosedComputedValueHider(hider: ClosedComputedValueHider
 }
 
 /**
- * `items` with the `computed` of each hidden what a disabled app module hides, by the hiders that were registered. An
- * item that carries no registered value is returned as it is. Reads the switches without a lock, as the listings do.
+ * `items` with the `computed` of each without what the registered hiders hide. An item that carries no registered value
+ * is returned as it is. A hider reads what it decides by without a lock, as the listings do.
  */
 export async function hideClosedComputedValues<T extends Pick<ItemRow, "computed">>(
   client: PoolClient,

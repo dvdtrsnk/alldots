@@ -39,9 +39,12 @@ export const JOURNAL_ENTRY_RESPONSE_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-function listedIds(workspace: ProposalWorkspaceGroup[], moduleId: ProposalWorkspaceGroup["moduleId"]): Set<string> {
+/** A shared project is left out: a journal entry is the person's own and may not name one. */
+function listedProjectIds(workspace: ProposalWorkspaceGroup[]): Set<string> {
   return new Set(
-    workspace.filter((group) => group.moduleId === moduleId).flatMap((group) => group.items.map((item) => item.id)),
+    workspace.flatMap((group) =>
+      group.moduleId === "projects" ? group.items.filter((item) => !item.shared).map((item) => item.id) : [],
+    ),
   );
 }
 
@@ -56,7 +59,7 @@ export function parseJournalEntryAnswer(
 ): ProposalComputationResult {
   const answer = journalEntryAnswerSchema.parse(content);
   const { reason, confidence, ...entry } = answer;
-  if (entry.projectId !== undefined && !listedIds(workspace, "projects").has(entry.projectId)) {
+  if (entry.projectId !== undefined && !listedProjectIds(workspace).has(entry.projectId)) {
     delete entry.projectId;
     logger.info("Dropped an unlisted projectId from a journal entry answer");
   }

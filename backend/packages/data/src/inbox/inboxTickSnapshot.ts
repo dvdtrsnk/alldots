@@ -77,7 +77,7 @@ export interface ProposalComputationResult {
   pageSections?: ProposalPageSection[];
   /** Single-step `database` answers only; a `properties` value references one as `{ newOption: "<label>" }`. */
   newOptions?: ProposalNewOption[];
-  invalidProposal?: "workspaceReference" | "unrepresentableOperations";
+  invalidProposal?: "workspaceReference" | "unrepresentableOperations" | "duplicateProjectName";
   /**
    * Present only for more than one operation or an operation marked `primary`, which makes a multi-step envelope. A
    * single unmarked operation is returned as `properties`.

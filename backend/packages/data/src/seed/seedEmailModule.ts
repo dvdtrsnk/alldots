@@ -45,7 +45,10 @@ export async function createThreadsDatabase(
   computedKeyRegistry?: ComputedKeyRegistry,
 ): Promise<DatabaseRow> {
   const threads = await createDb(client, "Threads", THREADS_MODULE_ID, ownerProjectItemId);
-  await createProps(client, threads.id, [{ key: "name", name: "Name", type: "title", owner: "system" }]);
+  await createProps(client, threads.id, [
+    { key: "name", name: "Name", type: "title", owner: "system" },
+    { key: "suggestedProject", name: "Suggested project", type: "json", owner: "system" },
+  ]);
   for (const target of [
     { key: "project", name: "Project", id: projectsDatabaseId },
     { key: "company", name: "Company", id: companiesDatabaseId },
