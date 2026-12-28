@@ -305,11 +305,11 @@ export async function takeDocs(client: PoolClient, pages: readonly SpacePage[]):
   const docs = await takeRows(client, "docs", "x.id = ANY($1::uuid[])", [docIds]);
   // Their other rows go with them, by the foreign keys, and none is sent back.
   const left = pages.filter((page) => !page.documentCarried).map((page) => page.docId);
-  requireRowCount(
-    await client.query("DELETE FROM docs WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])", [left]),
-    left.length,
-    "the delete of documents that stay behind",
+  const { rowCount } = await client.query(
+    "DELETE FROM docs WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+    [left],
   );
+  requireRowCount({ rowCount }, left.length, "the delete of documents that stay behind");
   return { docs, snapshots, updates, history, versions };
 }
 
