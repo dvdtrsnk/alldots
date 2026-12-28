@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-28T00:40:36.118Z"
-updatedAt: "2026-12-28T02:09:52.970Z"
+updatedAt: "2026-12-28T03:59:20.270Z"
 closedAt: null
 source: null
-approval: {"specSha256":"ee42ff7dfb77666b621e3d7b484ffbf9bd576327f88ba0bde9501dca2715311f","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T02:09:52.970Z"}
+approval: {"specSha256":"5620f9db98cb93ea973c3115cc3da1ef1355a4fb277bbb4461c03d79fc3275b3","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T03:59:20.270Z"}
 resolution: null
 ---
 **Blocked by:** sp-c3dd6585-716f-478e-a47c-313d4b248808
@@ -40,7 +40,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
   - An edge to something that stays in A becomes a pointer of the person. A's copies of people and companies stay, and so do the rows about them.
 - **P: keeps the books.** Only what the person's tenant keeps about the item is written: the map of copies, parked rows, pointers, the document rows of `moved_ids` (below), the create keys of items that left (`moved_create_keys`), proposals to merge events, hand-offs of Semp to a moved project, the state and companions of events, and the mail kept for a shared event. No row of the item, no page and no bytes, not for a moment.
   - What names an item of the set is re-keyed from A to B. Parked rows that name no item stay with A.
-  - The map of copies gets the rows of B; those of A's people and companies stay as they are. The row of a health record goes as sp-c3dd6585-716f-478e-a47c-313d4b248808 takes it. A file or page of the set that is itself a copy takes its row along to B; when B has a copy of the same original, it arrives as an item of its own, without a row, so nothing written on it is lost.
+  - The map of copies gets the rows of B; those of A's people and companies, and of its files that stay, stay as they are. The row of a health record goes as sp-c3dd6585-716f-478e-a47c-313d4b248808 takes it. A file or page of the set that is itself a copy takes its row along to B; when B has a copy of the same original, it arrives as an item of its own, without a row, so nothing written on it is lost.
   - Here the new copies for B get their ids, are read from the originals, and their `base` and `offer` are written. Which copies B has is read before the transaction and compared in B's step. When it differs, the whole transaction rolls back and is tried again.
 - **B: inserts**, with one set of insert code. The new composer turns what was taken into the input of the helpers with which the parts of the share write a space (`parts/`: items, series, views, personal values, edges, places of tasks, value links, files, pages, events, meetings by mail, recordings, habits, agent), and exports them where needed. Where the input of a helper does not fit, the helper changes; no statement is written a second time.
   - B is not empty. An option key that B has with another meaning gets a new key, as at the return (`addReturnedOptions`).
@@ -50,7 +50,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
   - The agent of a moved subproject goes as the agent part of the share does it. A's own agent, views and grants stay.
 - **Nothing taken stays unwritten.** A test compares the tables the take of a set reads or deletes with those B's step writes, on the classes of the parts (`transferTables.ts`). A table that is taken and not written fails it, unless it is listed there with a reason. A second one lists every table of the personal tenant that names a space (`space_tenant_id`, read from the catalog) with what P's step does with it; a table that is not in the list fails it.
 - **People and companies.** The item takes B's copy of the same original, or a new one made from the original with what sp-77fa143c-90d1-4e73-83ee-31b64361ebe4 withholds, never from the copy of A. A copy that B has keeps its `base`. A person or company of A that has no original does not go along; the link stays with the person who moves the item as a pointer.
-- **Files and pages** are prepared before the transaction, read in A and written for B, never in P. The request is answered with 202, and the item stays in A for everybody while it waits.
+- **Files and pages** are prepared before the transaction, read in A and written for B; those of a copy made from an original are read in P, where nothing is written. The request is answered with 202, and the item stays in A for everybody while it waits. A copy of a file in A that stays there, because something that stays uses it, is treated as a person is: B takes its copy of the same original, or a new one made from the original. A file that stays and has no original does not go along; the link stays with the person who moves the item as a pointer. The way out has the same two cases: there the item is linked to the original, or gets the pointer.
 - **An event that stands in the way** refuses the move and the dry run as sp-929bcb78-87d6-4d43-9da6-a271f6aca09d does, by the calendars of the person who moves.
 - **Health records** (functions of sp-09838d58-02a7-4449-ae5b-3ebc3f79698d). A project that is moved leaves none in A, as sp-c3dd6585-716f-478e-a47c-313d4b248808 does it. The live records of the person that were shown at it are shown in B, as sp-929bcb78-87d6-4d43-9da6-a271f6aca09d does for a project that is moved in; a link of anybody else goes. A moved task or file leaves no record behind, and its link to one of the person's own becomes the person's own.
 - **Late requests.** `readRequestTranslation` already goes from one living space through the words of the personal tenant into another; this issue proves it for B. The way between writes no row of `moved_ids` that translates an id or a key: its key holds one new id for each old one, so a later return of A would keep the one that B has. The pages of the set are the exception, as on the way out: a row of the kind `document` names the item, which keeps its id, and the later return of A does not know the page.
@@ -61,6 +61,8 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 - backend/packages/data/src/projectTransfer/ (a new file for B's step, `moveItemToProject.ts`, `itemSet.ts`, `moveBetweenOwnTenants.ts`, `returnTake.ts`, `returnContent.ts`, `parkedRowsStore.ts`, `copiesStore.ts`, `movedCreateKeysStore.ts`, `movedIdsStore.ts`, `personalSpaceLinksStore.ts`, `prepareBlobs.ts`, `preparePages.ts`, `transferSteps.ts`, `transferJob.ts`, `transferTables.ts`, `translateRequest.ts`, `sharedHealthRecords/`, `parts/`, tests)
 - backend/packages/data/src/calendar/ (the stores of the state, the companions and the merge proposals of events, re-keyed from A to B)
 - backend/packages/data/src/semp/ (`sempSpaceHandoffsStore.ts`, re-keyed from A to B)
+- backend/packages/data/src/mail/sharedMail/sharedMailStore.ts (the records of the kept mail of a moved project, taken in A and written in B)
+- backend/packages/data/src/testSupport/ (fixtures of the move tests)
 - backend/services/alldots-api/src/ (`moveItemHandler.ts`, tests)
 - docs/architecture/tenancy-and-security.md, issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-client-contract.md (section 6, the one sentence)
 
@@ -91,6 +93,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 - A table added to the take and not to B's step fails the comparison of the tables, and so does a table of the personal tenant that names a space and is not in the list of P's step.
 - A task the owner made personally and moved into A is moved to B; a device that repeats its create at the old address is answered with the task in B, not with a second one.
 - A file copied into A, whose original the owner still has, goes with its task to B, once without and once with a copy of the same original there: B shows it, and after the end of B the owner has it once in the first case, and in the second nothing written on it is lost.
+- A file copied into A is used by the task that moves and by one that stays: the staying task has it in A as before, and the moved one has B's copy of the same original, once with a copy already in B and once without. A file uploaded in A and used by both stays in A, no row of B names it, and the owner sees the link.
 - A socket that opens the page of the moved task at its old document in A is told the item and B, also after A has ended.
 - The owner moves a task with a person, a private note and a link to their diary from A to B, then ends B, and in another run ends A first and then B: the owner has the task, the note and the link once and the person once.
 - A task changed offline in A before the move, its person and an option among the change, is changed in B after it (as sp-80e30530-0b02-4807-9faf-954a102c7921), also when A has ended meanwhile.
