@@ -80,10 +80,7 @@ extension CollectionTableView {
 
     func startEditing(_ cell: TableCursor.Cell) {
         let row = shown.rows.first { $0.ref == cell.row }
-        // The name of a locked event is its calendar's.
-        if cell.column == TableCursor.title, row?.row.mayEdit("title") == false || table.locks[cell.row.id] != nil {
-            return
-        }
+        if cell.column == TableCursor.title, row?.row.mayRename(lock: table.locks[cell.row.id]) == false { return }
         if editing.cell?.row != cell.row {
             // The relation, the tags and the origin of a value are changed through the item itself.
             _ = row.flatMap(session)

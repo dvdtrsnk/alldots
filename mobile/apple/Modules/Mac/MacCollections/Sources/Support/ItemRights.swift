@@ -13,4 +13,7 @@ extension CollectionRow {
     func mayEdit(_ propertyKey: String) -> Bool {
         MacCollections.mayEdit(propertyKey, readOnly: readOnly, isShared: isShared)
     }
+
+    /// The name of an event its calendar locks is the calendar's.
+    func mayRename(lock: EventLock?) -> Bool { lock == nil && mayEdit("title") }
 }

@@ -130,7 +130,6 @@ private extension TableRowView {
         .frame(width: titleWidth, alignment: .leading)
         .frame(maxHeight: .infinity)
         .clipped()
-        .help(lock?.macText ?? "")
         .keyboardRing(isShown: isCurrent(TableCursor.title))
         .overlay(alignment: .trailing) { TableMetrics.line.frame(width: 1) }
     }
@@ -181,7 +180,8 @@ private extension TableRowView {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(row.isDimmed ? Text("collection.tree.context", bundle: .module) : Text(verbatim: title))
+        .help(row.isDimmed
+            ? Text("collection.tree.context", bundle: .module) : Text(verbatim: lock?.macText ?? title))
         .accessibilityValue(Text(verbatim: level ?? ""))
         .accessibilityHint(row.isDimmed ? Text("collection.tree.context", bundle: .module) : Text(verbatim: ""))
         .accessibilityIdentifier(MacCollectionsIdentifiers.titlePrefix + row.ref.id)
