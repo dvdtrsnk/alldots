@@ -52,7 +52,7 @@ private fun shared(
     role: SpaceRole = SpaceRole.EDITOR,
     places: Map<String, List<String>> = emptyMap(),
 ): SharedProject = SharedProject(
-    Space(spaceId, role, "UTC", "en", SpaceProject("p-$spaceId", id)),
+    Space(spaceId, role, "UTC", SpaceProject("p-$spaceId", id)),
     id,
     id,
     places.mapValues { SharedProjectPlace(it.key, spaceId, it.value, null) } +

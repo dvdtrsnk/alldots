@@ -94,11 +94,11 @@ private const val PRAGUE = "Europe/Prague"
 private const val LONDON = "Europe/London"
 
 private fun space(id: String, name: String, role: SpaceRole = SpaceRole.EDITOR, zone: String = PRAGUE) =
-    Space(id, role, zone, "en", SpaceProject("p-$id", name))
+    Space(id, role, zone, SpaceProject("p-$id", name))
 
 /** A space of the shared project [project], named apart from it. */
 private fun sharedSpace(id: String, project: String, role: SpaceRole = SpaceRole.EDITOR) =
-    Space(id, role, PRAGUE, "en", SpaceProject(project, project))
+    Space(id, role, PRAGUE, SpaceProject(project, project))
 
 private fun treeOf(vararg projects: ProjectNode): RepositoryResult<ProjectTree> =
     RepositoryResult.Content(ProjectTree.of(projects.toList()))

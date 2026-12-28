@@ -33,7 +33,7 @@ class BatchedSempApprovalReadsTest {
             HttpSempApprovalRepository(recorder.api),
             {
                 RepositoryResult.Content(
-                    (1..owned).map { Space("s$it", SpaceRole.OWNER, "UTC", "en", SpaceProject("p-s$it", "S$it")) },
+                    (1..owned).map { Space("s$it", SpaceRole.OWNER, "UTC", SpaceProject("p-s$it", "S$it")) },
                 )
             },
             {},

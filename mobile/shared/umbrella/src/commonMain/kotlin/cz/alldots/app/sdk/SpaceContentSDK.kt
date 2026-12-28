@@ -25,7 +25,6 @@ import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CalendarChanges
-import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -126,9 +125,6 @@ class SpaceContentSDK internal constructor(
     /** The repositories a task of the space is created and changed through from the person's own list and sheet. */
     internal val tasks: TaskRepository = work.tasks
     internal val items: ItemRepository = work.details
-
-    /** The projects of the space, which a personal event picks one of when it moves into the space. */
-    internal val catalog: CatalogRepository = work.catalog
 
     /** The approval requests of the space's runs, which the person's own list merges with theirs when they own it. */
     internal val approvals: SempApprovalRepository = HttpSempApprovalRepository(api)

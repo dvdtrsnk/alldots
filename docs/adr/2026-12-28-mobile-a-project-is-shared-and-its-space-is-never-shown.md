@@ -24,7 +24,8 @@ between them when it was shared.
   linked mail thread, an accepted merge proposal.
 - **There is no screen of a space.** The screens of a shared project are the project's, over models of its tenant.
   Tasks open in the person's merged list, and lists are merged on the device.
-- **Code names keep `space`.** Types, keys and routes name the tenant as the server does.
+- **Code names keep `space`.** It is the word of tenant isolation, which types, keys and routes share with the server,
+  and renaming them would touch every reviewed rule for no gain to a person.
 
 ## Alternatives considered
 
@@ -37,8 +38,8 @@ between them when it was shared.
 
 The records below stay accepted. These sentences of theirs no longer hold.
 
-- `2026-12-26-mobile-space-content-follows-a-returned-project`: "The overview of a space is its databases and the
-  member's pinned projects." There is no overview of a space.
+- `2026-12-26-mobile-space-content-follows-a-returned-project`: "Its overview shows its databases and the member's
+  pinned projects." There is no overview of a space.
 - `2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device`: the app opens a space event "as its
   Podrobnosti alone", and the list under "What a space's calendar cannot do yet". The event opens as any event does,
   and a space serves the whole calendar.

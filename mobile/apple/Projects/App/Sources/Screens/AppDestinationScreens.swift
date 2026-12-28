@@ -6,7 +6,6 @@ import DesignSystem
 import InboxFeature
 import JournalFeature
 import NotesFeature
-import OverviewFeature
 import SempFeature
 import SharingFeature
 import SleepFeature

@@ -564,8 +564,8 @@ class CalendarSpacesTest : MainDispatcherTest() {
 private const val PRAGUE_ZONE = "Europe/Prague"
 
 /** The two spaces of the search tests: the family reads the person's clock, the team an hour less in winter. */
-private val FAMILY_SPACE = Space(FAMILY_ID, SpaceRole.OWNER, PRAGUE_ZONE, "en", SpaceProject("p-$FAMILY_ID", "Family"))
-private val TEAM_SPACE = Space(TEAM_ID, SpaceRole.VIEWER, "UTC", "en", SpaceProject("p-$TEAM_ID", "Team"))
+private val FAMILY_SPACE = Space(FAMILY_ID, SpaceRole.OWNER, PRAGUE_ZONE, SpaceProject("p-$FAMILY_ID", "Family"))
+private val TEAM_SPACE = Space(TEAM_ID, SpaceRole.VIEWER, "UTC", SpaceProject("p-$TEAM_ID", "Team"))
 
 private const val SEARCHED_DAY = "2026-12-21"
 

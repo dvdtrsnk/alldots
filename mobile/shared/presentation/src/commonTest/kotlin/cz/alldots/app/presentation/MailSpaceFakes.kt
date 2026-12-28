@@ -26,7 +26,7 @@ import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.Tenant
 
 /** A second space the person owns, next to [FAMILY]. */
-internal val CLUB = Space("s3", SpaceRole.OWNER, "UTC", "cs", SpaceProject("p-s3", "Klub"))
+internal val CLUB = Space("s3", SpaceRole.OWNER, "UTC", SpaceProject("p-s3", "Klub"))
 
 /** A subproject of the shared project of [FAMILY], as the choice shows it. */
 internal val GARDEN = ProjectRef("p1", "Zahrada", parentId = "p0", ancestors = listOf("Dům"), spaceId = "s1")

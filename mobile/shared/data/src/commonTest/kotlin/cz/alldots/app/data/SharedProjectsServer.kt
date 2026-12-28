@@ -7,7 +7,7 @@ import io.ktor.http.HttpStatusCode
 
 internal fun sharedSpaceId(number: Int): String = "cccccccc-3333-4333-8333-${number.toString().padStart(12, '0')}"
 
-/** A space of the person, holding the shared project [project] or made by hand with `null`. */
+/** A space of the person, holding the shared project [project]. */
 internal fun spaceJson(id: String, project: String, name: String = "S"): String {
     return """{"id":"$id","role":"editor","timezone":"UTC","name":"$name","locale":"en",""" +
         """"project":{"id":"$project","name":"$project"}}"""

@@ -8,9 +8,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-private val OWNED = Space("S1", SpaceRole.OWNER, "Europe/Prague", "en", SpaceProject("p-S1", "Family"))
-private val EDITED = Space("S2", SpaceRole.EDITOR, "Europe/Prague", "en", SpaceProject("p-S2", "Team"))
-private val VIEWED = Space("S3", SpaceRole.VIEWER, "Europe/Prague", "en", SpaceProject("p-S3", "Club"))
+private val OWNED = Space("S1", SpaceRole.OWNER, "Europe/Prague", SpaceProject("p-S1", "Family"))
+private val EDITED = Space("S2", SpaceRole.EDITOR, "Europe/Prague", SpaceProject("p-S2", "Team"))
+private val VIEWED = Space("S3", SpaceRole.VIEWER, "Europe/Prague", SpaceProject("p-S3", "Club"))
 
 private val UNAVAILABLE = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
 

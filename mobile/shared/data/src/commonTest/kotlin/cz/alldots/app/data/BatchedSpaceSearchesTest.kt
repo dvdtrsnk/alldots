@@ -18,7 +18,7 @@ class BatchedSpaceSearchesTest {
         val spaces = List(50) {
             val tenant = Tenant.Space("s$it")
             SpaceSearch(
-                Space(tenant.id, SpaceRole.EDITOR, "UTC", "en", SpaceProject("p-$tenant.id", tenant.id)),
+                Space(tenant.id, SpaceRole.EDITOR, "UTC", SpaceProject("p-${tenant.id}", tenant.id)),
                 SearchEverything(HttpSearchRepository(server.apiOf(tenant))),
             )
         }
@@ -33,7 +33,7 @@ class BatchedSpaceSearchesTest {
     @Test fun `a blank text asks no space`() = runTest {
         val server = ScriptedTenants()
         val space = SpaceSearch(
-            Space("s1", SpaceRole.EDITOR, "UTC", "en", SpaceProject("p-s1", "s1")),
+            Space("s1", SpaceRole.EDITOR, "UTC", SpaceProject("p-s1", "s1")),
             SearchEverything(HttpSearchRepository(server.apiOf(Tenant.Space("s1")))),
         )
 
@@ -51,7 +51,7 @@ class BatchedSpaceSearchesTest {
         }
         val spaces = listOf("s1", "s2").map { id ->
             SpaceSearch(
-                Space(id, SpaceRole.EDITOR, "UTC", "en", SpaceProject("p-$id", id)),
+                Space(id, SpaceRole.EDITOR, "UTC", SpaceProject("p-$id", id)),
                 SearchEverything(HttpSearchRepository(server.apiOf(Tenant.Space(id)))),
             )
         }

@@ -16,10 +16,9 @@ import cz.alldots.app.domain.SpaceMemberState
 import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.SpacesRepository
-import kotlinx.coroutines.CancellationException
 
-val FAMILY = Space("s1", SpaceRole.OWNER, "Europe/Prague", "cs", SpaceProject("p-s1", "Rodina"))
-val TEAM = Space("s2", SpaceRole.VIEWER, "UTC", "en", SpaceProject("p-s2", "Tým"))
+val FAMILY = Space("s1", SpaceRole.OWNER, "Europe/Prague", SpaceProject("p-s1", "Rodina"))
+val TEAM = Space("s2", SpaceRole.VIEWER, "UTC", SpaceProject("p-s2", "Tým"))
 
 fun member(id: String, name: String, role: SpaceRole, state: SpaceMemberState = SpaceMemberState.ACTIVE) =
     SpaceMember(id, name, "$id@example.com", role, state)
@@ -45,7 +44,6 @@ class FakeSpaces(
         listOf(SpaceInvitation("i1", "a@example.com", SpaceRole.EDITOR, "c", "e")),
 ) : SpacesRepository {
     var feedLink = SpaceFeedLink(active = false, createdAt = null)
-    var feedLinkRead: RepositoryResult<SpaceOutcome<SpaceFeedLink>>? = null
     var writeThrough = false
     var connectedEvents = 0
     var offersFailure: FailureKind? = null
@@ -59,8 +57,6 @@ class FakeSpaces(
     var spacesStep: (suspend () -> RepositoryResult<List<Space>>)? = null
     val writes = mutableListOf<String>()
     private var feedLinkMade = 0
-    var spaceReadCancellations = 0
-        private set
 
     private fun <T> write(call: String, apply: () -> T): RepositoryResult<SpaceOutcome<T>> {
         writes += call
@@ -75,12 +71,7 @@ class FakeSpaces(
 
     override suspend fun spaces(): RepositoryResult<List<Space>> {
         val step = spacesStep ?: return RepositoryResult.Content(spaces.sortedBy { it.project.name })
-        return try {
-            step()
-        } catch (cancelled: CancellationException) {
-            spaceReadCancellations += 1
-            throw cancelled
-        }
+        return step()
     }
 
     override suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
@@ -126,7 +117,7 @@ class FakeSpaces(
     }
 
     override suspend fun feedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLink>> =
-        feedLinkRead ?: RepositoryResult.Content(SpaceOutcome.Done(feedLink))
+        RepositoryResult.Content(SpaceOutcome.Done(feedLink))
 
     override suspend fun replaceFeedLink(spaceId: String) = write("feedLink $spaceId") {
         feedLinkMade += 1
@@ -159,7 +150,7 @@ class FakeSpaces(
     override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation>> {
         acceptGate?.invoke()
         return answer("accept $invitationId", invitationId) { found ->
-            spaces = spaces + Space("from-$invitationId", found.role, "UTC", "cs", found.project)
+            spaces = spaces + Space("from-$invitationId", found.role, "UTC", found.project)
             AcceptedInvitation("from-$invitationId", found.project)
         }
     }

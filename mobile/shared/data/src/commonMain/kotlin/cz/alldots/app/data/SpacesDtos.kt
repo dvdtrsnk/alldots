@@ -15,7 +15,6 @@ internal data class SpaceDto(
     val id: String,
     val role: String,
     val timezone: String,
-    val locale: String,
     val project: SpaceProjectDto,
 )
 

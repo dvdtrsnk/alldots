@@ -7,14 +7,13 @@ import cz.alldots.app.core.SpaceRole
 data class SpaceProject(val id: String, val name: String)
 
 /**
- * A shared space the person is an active member of, with their [role] in it; [locale] is `cs` or `en`. [project] is
+ * A shared space the person is an active member of, with their [role] in it. [project] is
  * the project the space holds.
  */
 data class Space(
     val id: String,
     val role: SpaceRole,
     val timezone: String,
-    val locale: String,
     val project: SpaceProject,
 )
 

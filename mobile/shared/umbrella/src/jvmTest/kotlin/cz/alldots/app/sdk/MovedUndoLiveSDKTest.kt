@@ -146,7 +146,6 @@ private class MovingServer(@Volatile var sharedIn: String?) {
             }
             item != null -> item(method, asked, item.groupValues[1], item.groupValues[2], body)
             else -> {
-                println("MISS $method $path $asked")
                 if (method != HttpMethod.Get) unknown += "${method.value} $path $body"
                 missing()
             }

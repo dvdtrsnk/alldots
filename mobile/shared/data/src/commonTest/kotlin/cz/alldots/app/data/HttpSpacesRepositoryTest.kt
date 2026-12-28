@@ -66,7 +66,7 @@ class HttpSpacesRepositoryTest {
     private fun <T> RepositoryResult<SpaceOutcome<T>>.done(): T =
         assertIs<SpaceOutcome.Done<T>>(content()).value
 
-    private val owned = Space("s1", SpaceRole.OWNER, "Europe/Prague", "cs", SpaceProject("p-s1", "Rodina"))
+    private val owned = Space("s1", SpaceRole.OWNER, "Europe/Prague", SpaceProject("p-s1", "Rodina"))
 
     @Test fun `the spaces are read with their role and every other field the app uses`() = runTest {
         val recorder = recorder(body = SPACES)
@@ -74,7 +74,7 @@ class HttpSpacesRepositoryTest {
         val spaces = repository(recorder).spaces().content()
 
         assertEquals("GET /api/spaces", recorder.requests.single().let { "${it.method.value} ${it.url.encodedPath}" })
-        assertEquals(listOf(owned, Space("s2", SpaceRole.VIEWER, "UTC", "en", SpaceProject("p-s2", "Tým"))), spaces)
+        assertEquals(listOf(owned, Space("s2", SpaceRole.VIEWER, "UTC", SpaceProject("p-s2", "Tým"))), spaces)
     }
 
     @Test fun `a space with a role the app does not know is unreadable`() = runTest {

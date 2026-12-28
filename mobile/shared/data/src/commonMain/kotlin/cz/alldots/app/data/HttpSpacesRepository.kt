@@ -184,7 +184,7 @@ private fun String.toMemberState(): SpaceMemberState? = when (this) {
 }
 
 private fun SpaceDto.toSpace(): Space? =
-    role.toRole()?.let { Space(id, it, timezone, locale, project.toProject()) }
+    role.toRole()?.let { Space(id, it, timezone, project.toProject()) }
 
 private fun SpaceMemberDto.toMember(): SpaceMember? {
     val memberRole = role.toRole()

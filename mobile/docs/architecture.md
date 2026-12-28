@@ -1118,12 +1118,13 @@ id of the space the sharing names.
   its list again on every change the window learns of, keeps the marks and ignores a failed read.
 - Every member, a viewer included, has one calendar feed link of a shared project, which the sheet offers
   (`SpacesRepository.feedLink`, `replaceFeedLink` and `revokeFeedLink` call
-  `/api/spaces/<id>/api/calendar/feed-link`). `ProjectSharingState.feed` holds whether the link is active and since when;
-  the address of a link just made, the session's server address with the path the server answered, stays in it until the
-  next write of the sheet succeeds or a read shows another link, because the server never shows it again. A
+  `/api/spaces/<id>/api/calendar/feed-link`). `ProjectSharingState.feedLinkActive` and `feedLinkCreatedAt` hold whether the link is
+  active and since when; the address of a link just made, the session's server address with the path the server answered,
+  stays in `feedLinkUrl` until the next write of the sheet succeeds or a read shows another link, because the server never shows it again. A
   failed write leaves the previous state with its failure. The Apple sheet offers Copy and Subscribe in Calendar (the
   same address with the `webcal` scheme) for that address, and asks before it replaces or revokes a link.
-- An owner and an editor have the switch of writing members' changes to their calendar, a viewer does not
+- An owner and an editor with events of the project synced with their calendar (`connectedEvents` above zero) have the
+  switch of writing members' changes to it, a viewer does not
   (`SpacesRepository.writeThrough` and `setWriteThrough`, `/api/spaces/<id>/api/calendar/write-through`); a failed write
   leaves the previous value with its failure.
 
@@ -1157,7 +1158,7 @@ change (`ReadingAgain` in `OfflineLayer`)
 `docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 
 Writes whose answer has to be the server's own go out last (`AuthenticatedApi.send` with `goesLast`,
-`OfflineLayer.sendLast`): sharing an event into a space, accepting its merge, disconnecting a tool server of a space,
+`OfflineLayer.sendLast`): accepting a merge proposal of an event, disconnecting a tool server of a space,
 linking a mail thread to a project of a space and removing the link, the task and the copy of an attachment a linked
 thread makes there, the confirmation of an Inbox card into a project of a space and its undo, starting and ending the
 sharing of a project, and a decision made in the approvals of Semp or in a conversation. They first replay the queue,
@@ -1354,8 +1355,7 @@ project's and the project names can be read (`NamedEventMerges`); a failed read 
 `SharedToSpace` with the space event, which the app routes to the event sheet of that event. A `409 event_not_mergeable` sets `mergeRefusal` (`linkedContent`,
 `spaceEventGone` or `notPairable`) and keeps the proposal, a `404` removes it, and a second accept or a dismissal while
 one runs is dropped. While an accept runs and after it succeeded, an edit or a delete asked for in the sheet is not made and shows the
-`REJECTED` notice, and a read that no longer finds the personal event does not close the sheet; when the accept ends in a
-refusal or a failure, the sheet makes such a read again, so an event that is gone closes it.
+`REJECTED` notice, and a read that no longer finds the personal event does not close the sheet.
 `DismissMerge` calls `.../dismiss`, where a `404` counts as dismissed, and removes the proposal. Neither write is
 queued; an accept waits for the edits of the sheet and goes out last (above), and names the event they left; after an edit that
 failed it is not sent and the notice of that edit stays. The Apple sheet shows "This looks like <event> in <space>" with "Merge", which asks first, and "Keep
