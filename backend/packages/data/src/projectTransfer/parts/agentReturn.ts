@@ -18,7 +18,12 @@ import type { ReadParked } from "../parkedRowsStore.js";
 import type { Unrestored } from "../restoreParked.js";
 import { isAsMade, mapIds } from "./agent.js";
 import { insertHeartbeats, lockHeartbeats, type MovedHeartbeat } from "./agentHeartbeats.js";
-import { bringNotifications, readSpaceNotifications, resolveDriftNotifications } from "./agentNotifications.js";
+import {
+  bringNotifications,
+  deleteSpaceNotifications,
+  readSpaceNotifications,
+  resolveDriftNotifications,
+} from "./agentNotifications.js";
 import { closeApprovals, closeRuns, listWorkingRuns, takeDueTimes } from "./agentStops.js";
 import { requireAffectedRows } from "../../db/pool.js";
 import { logger } from "../logger.js";
@@ -80,7 +85,10 @@ export async function takeSpaceAgent(
     [ofSet, itemIds],
   );
   const notifications = await readSpaceNotifications(client, ownerUserId, itemIds);
-  if (ofSet) await dropAgentOfLeavingProjects(client, itemIds);
+  if (ofSet) {
+    await dropAgentOfLeavingProjects(client, itemIds);
+    await deleteSpaceNotifications(client, ownerUserId, itemIds);
+  }
   return {
     guidance: guidance.rows,
     clearedByOwner: new Set(cleared.rows.map((row) => row.project_item_id)),
@@ -144,7 +152,7 @@ export interface ReturnedAgent {
   /** From the ids of the space to the owner's. */
   systemIds: ReadonlyMap<string, string>;
   /** Whether the space goes on, so that only the chats of the taken runs are answered. */
-  handoffsOfRunsOnly: boolean;
+  spaceLives: boolean;
 }
 
 export async function bringAgent(
@@ -168,7 +176,9 @@ export async function bringAgent(
   }
   await finishHandoffs(client, returned, agent.handoffRuns);
   await resolveDriftNotifications(client, returned.itemIds);
-  await bringNotifications(client, returned.spaceTenantId, agent.notifications);
+  await bringNotifications(client, returned.spaceTenantId, agent.notifications, {
+    spaceLives: returned.spaceLives,
+  });
 }
 
 /**
@@ -357,7 +367,7 @@ async function bringGrants(
 /** A chat that handed work to the space is not left waiting for a report from it. */
 async function finishHandoffs(
   client: PoolClient,
-  { spaceTenantId, handoffsOfRunsOnly }: ReturnedAgent,
+  { spaceTenantId, spaceLives }: ReturnedAgent,
   runs: SpaceAgent["handoffRuns"],
 ): Promise<void> {
   const { rows } = await client.query<{ id: string; agent_run_id: string | null }>(
@@ -365,7 +375,7 @@ async function finishHandoffs(
       WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND state IN ('starting', 'running')
         AND (NOT $2::boolean OR id = ANY($3::uuid[]))
       ORDER BY id FOR UPDATE`,
-    [spaceTenantId, handoffsOfRunsOnly, runs.map((run) => run.handoff_id)],
+    [spaceTenantId, spaceLives, runs.map((run) => run.handoff_id)],
   );
   for (const handoff of rows) {
     const run = runs.find((candidate) => candidate.handoff_id === handoff.id);

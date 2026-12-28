@@ -1,6 +1,7 @@
 // The pages of a project on its way back. A page that has an original of this share gets it back with what was written
 // in the space appended to it, one update per update there; an original of an earlier share gets the whole present state
 // of the space's page merged into it. A page that has no original moves as it is, with its history.
+import { randomUUID } from "node:crypto";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import type { PoolClient } from "pg";
 import * as Y from "yjs";
@@ -329,23 +330,37 @@ export async function insertDocs(
   taken: TakenDocs,
   itemOf: ReadonlyMap<string, string>,
   ownerUserId: string,
+  renamed: ReadonlyMap<string, string> = new Map(),
 ): Promise<void> {
   const only = (rows: readonly string[], column: "id" | "doc_id") =>
     rows.filter((row) => itemOf.has(idOf(row, column)));
+  const names = JSON.stringify(Object.fromEntries(renamed));
+  const insertOfDocs = (
+    table: "doc_snapshots" | "doc_updates" | "doc_history_updates" | "doc_snapshot_history",
+    rows: readonly string[],
+  ) =>
+    insertRows(
+      client,
+      table,
+      only(rows, "doc_id"),
+      { doc_id: "coalesce(($2::jsonb ->> x.doc_id::text)::uuid, x.doc_id)" },
+      [names],
+    );
   await insertRows(
     client,
     "docs",
     only(taken.docs, "id"),
     {
+      id: "coalesce(($4::jsonb ->> x.id::text)::uuid, x.id)",
       item_id: "($2::jsonb ->> x.id::text)::uuid",
       last_edited_by_user: "CASE WHEN x.last_edited_by_user = $3::uuid THEN x.last_edited_by_user END",
     },
-    [JSON.stringify(Object.fromEntries(itemOf)), ownerUserId],
+    [JSON.stringify(Object.fromEntries(itemOf)), ownerUserId, names],
   );
-  await insertRows(client, "doc_snapshots", only(taken.snapshots, "doc_id"));
-  await insertRows(client, "doc_updates", only(taken.updates, "doc_id"));
-  await insertRows(client, "doc_history_updates", only(taken.history, "doc_id"));
-  await insertRows(client, "doc_snapshot_history", only(taken.versions, "doc_id"));
+  await insertOfDocs("doc_snapshots", taken.snapshots);
+  await insertOfDocs("doc_updates", taken.updates);
+  await insertOfDocs("doc_history_updates", taken.history);
+  await insertOfDocs("doc_snapshot_history", taken.versions);
 }
 
 function idOf(row: string, column: "id" | "doc_id"): string {
@@ -378,6 +393,8 @@ export interface ReturnedPages {
   prepared: ReadonlyMap<string, PreparedPage>;
   ownerUserId: string;
   spaceTenantId: string;
+  /** A document left a detached one under its id behind, so it arrives under another. */
+  renameDocs: boolean;
 }
 
 /**
@@ -433,12 +450,13 @@ export async function bringPages(client: PoolClient, returned: ReturnedPages): P
     });
   }
   for (const [itemId, docId] of detached) await reattach(client, docId, itemId);
-  await insertDocs(client, taken, moved, returned.ownerUserId);
+  const renamed = new Map(returned.renameDocs ? [...moved.keys()].map((docId) => [docId, randomUUID()]) : []);
+  await insertDocs(client, taken, moved, returned.ownerUserId, renamed);
   for (const page of pages) {
     if (moved.has(page.docId) && originalsOfPages.size > 0) {
       await appendToOriginal(
         client,
-        page.docId,
+        renamed.get(page.docId) ?? page.docId,
         { ...page, updates: [], wholeState: null },
         { since: "0", originalsOfCopies: originalsOfPages, keepVersion: false },
       );

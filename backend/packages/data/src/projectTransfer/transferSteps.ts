@@ -26,12 +26,18 @@ import { lockSharing } from "./sharedHealthRecords/follow.js";
 import { shareProjectHealthRecords } from "./sharedHealthRecords/lifecycle.js";
 import { fetchKeptBodies, removeMemberMailLinks } from "./returnMail.js";
 import { shareProjectMail } from "./shareMail.js";
-import { isWayOut, moveOutOfSpace, prepareLeavingContent } from "./moveItemOut.js";
+import { moveOutOfSpace, prepareLeavingContent } from "./moveItemOut.js";
 import { moveIntoSpace, queueSearchAfterShare } from "./shareMove.js";
 import { deletePreparedPages } from "./transferPagesStore.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
 import type { TransferStorages } from "./transferStorage.js";
-import { blockedCode, TransferFailedError, type ProjectTransfer, type TransferDirection } from "./transferStore.js";
+import {
+  isWayOut,
+  blockedCode,
+  TransferFailedError,
+  type ProjectTransfer,
+  type TransferDirection,
+} from "./transferStore.js";
 
 /** One run of the job on one transfer, as its steps see it. A step enters each tenant of `transfer` on its own. */
 export interface TransferRun {

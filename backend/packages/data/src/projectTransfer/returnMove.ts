@@ -94,6 +94,7 @@ import { listUnclassified, listUnclassifiedTasks } from "./transferTables.js";
 /** What only a space has; an item of a personal tenant carries none of it. */
 const SPACE_ONLY_KEYS = ["assignees", "response", "timelineVisibility"];
 const PRIVATE_NOTE_KEY = "privateNote";
+const databaseRowSchema = z.object({ id: z.uuid() });
 
 /**
  * Brings the project back, makes its space `deleting` and the transfer `settling`, all in one transaction. A space with
@@ -211,7 +212,7 @@ export interface LeavingItem {
   /** Puts the item into its project, before any other edge takes its place there. */
   attach: () => Promise<void>;
   /** Removes what was read of the parked rows, and the rows of the copies that folded. */
-  forget: (foldedCopyIds: readonly string[]) => Promise<void>;
+  forget: (foldedCopyIds: readonly string[], hiddenIds: readonly string[]) => Promise<void>;
 }
 
 export interface Arrival {
@@ -244,7 +245,13 @@ export async function bringContent(
 
   const options = await addReturnedOptions(client, content, target);
   const renamedColumns = await insertReturnedSchema(client, content, systemIds);
-  const hiddenDatabases = await listCopies(client, spaceTenantId, "database");
+  const everyHidden = await listCopies(client, spaceTenantId, "database");
+  // A space that goes on keeps the databases that did not leave, and what was hidden for them.
+  const leavingDatabases =
+    leaving && new Set(content.databases.map((row) => databaseRowSchema.parse(JSON.parse(row)).id));
+  const hiddenDatabases = leavingDatabases
+    ? new Map([...everyHidden].filter(([original]) => leavingDatabases.has(original)))
+    : everyHidden;
   await takeBackTrashedRows(client, hiddenDatabases);
 
   const preparedBlobs = await readPreparedBlobs(client, transfer.id);
@@ -282,6 +289,7 @@ export async function bringContent(
     prepared: await readPreparedPages(client, transfer.id),
     ownerUserId,
     spaceTenantId,
+    renameDocs: leaving !== undefined,
   });
   await noteDifferences(client, plans, differences);
   await parkPrivateNotes(
@@ -344,7 +352,7 @@ export async function bringContent(
       trashAfter,
       itemIds: arrivingIds,
       systemIds,
-      handoffsOfRunsOnly: leaving !== undefined,
+      spaceLives: leaving !== undefined,
     },
     unrestored,
     readParked,
@@ -367,7 +375,10 @@ export async function bringContent(
       spaceTenantId,
       moved.filter((row) => row.kind === "document"),
     );
-    await leaving.forget([...folded.keys()].filter((id) => content.items.some((item) => item.id === id)));
+    await leaving.forget(
+      [...folded.keys()].filter((id) => content.items.some((item) => item.id === id)),
+      [...hiddenDatabases.values()],
+    );
     return;
   }
   await deleteParkedRows(client, spaceTenantId);

@@ -19,7 +19,7 @@ import {
   type TransferBlobRow,
 } from "./transferBlobsStore.js";
 import { deleteEverywhere, TransferLeaseLostError, type TransferStorages } from "./transferStorage.js";
-import { TransferFailedError, type ProjectTransfer } from "./transferStore.js";
+import { isWayOut, TransferFailedError, type ProjectTransfer } from "./transferStore.js";
 import type { TransferRun } from "./transferSteps.js";
 
 /** How often a long copy records that it advanced. */
@@ -174,7 +174,7 @@ export async function settleBlobs(
   hold: (client: PoolClient) => Promise<void>,
 ): Promise<void> {
   const [sourceTenantId, targetTenantId] =
-    transfer.direction === "return"
+    transfer.direction === "return" || isWayOut(transfer)
       ? [transfer.spaceTenantId, transfer.personalTenantId]
       : [transfer.personalTenantId, transfer.spaceTenantId];
   const inTenant = <T>(tenantId: string, read: (client: PoolClient) => Promise<T>): Promise<T> =>

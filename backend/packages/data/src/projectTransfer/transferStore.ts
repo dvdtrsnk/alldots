@@ -563,3 +563,10 @@ export async function findLastTransfer(
   );
   return rows[0] ? toTransfer(rows[0]) : null;
 }
+
+/** A single item on its way out of a space; its source is the space. */
+export const isWayOut = (transfer: {
+  direction: TransferDirection;
+  sourceTenantId: string | null;
+  spaceTenantId: string;
+}): boolean => transfer.direction === "item" && transfer.sourceTenantId === transfer.spaceTenantId;
