@@ -260,14 +260,17 @@ export async function takeSharedMailRecords(
 /** The members' conversations of which a kept message has its snippet only. */
 export async function listUnfilledSourceThreads(
   client: PoolClient,
+  /** Of these messages alone. */
+  emailIds?: readonly string[],
 ): Promise<{ userId: string; sourceThreadId: string }[]> {
   const { rows } = await client.query(
     `SELECT DISTINCT s.user_id, src.source_thread_id FROM shared_mail_messages s
        JOIN mail_message_meta m ON m.tenant_id = s.tenant_id AND m.item_id = s.email_id AND m.content_state = 'index'
        JOIN shared_mail_sources src ON src.tenant_id = s.tenant_id AND src.thread_id = m.thread_id
          AND src.user_id = s.user_id AND src.removed_at IS NULL
-      WHERE s.tenant_id = app_tenant_default()
+      WHERE s.tenant_id = app_tenant_default() AND ($1::uuid[] IS NULL OR s.email_id = ANY($1::uuid[]))
       ORDER BY s.user_id, src.source_thread_id`,
+    [emailIds ?? null],
   );
   return rows.map((raw) => {
     const row = z.object({ user_id: z.uuid(), source_thread_id: z.uuid() }).parse(raw);

@@ -27,7 +27,7 @@ import { insertPersonalSpaceLinks, type PersonalSpaceLinkInput } from "./persona
 import { prepareContentBack } from "./returnContent.js";
 import { skipMovedDays, skipStayingDays } from "./parts/series.js";
 import { propagateFromRemainingSources, readFollowersOfMoved } from "./parts/valueLinks.js";
-import { listMailItemsOfProjects } from "./returnMail.js";
+import { askForKeptBodies, endMemberMailLinks, listMailItemsOfProjects } from "./returnMail.js";
 import { bringContent } from "./returnMove.js";
 import { readWaitingOriginals, type WaitingOriginal } from "./returnPages.js";
 import { takeSpaceContent, type LeavingSet, type SpaceContent } from "./returnTake.js";
@@ -40,6 +40,7 @@ import { lockSharing } from "./sharedHealthRecords/follow.js";
 import { requireTargetProject } from "./shareMove.js";
 import { DATABASE_KEY_SQL, requireDatabaseId, requireDefinition } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
+import { listUnclassified, listUnclassifiedTasks } from "./transferTables.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import { NotPreparedError } from "./transferStorage.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
@@ -130,6 +131,31 @@ export const prepareLeavingContent: TransferStep = {
       return leaving.set.itemIds;
     });
   },
+};
+
+/** Asks once more for the bodies of the kept mail that leaves, which the person's tenant cannot read afterwards. */
+export const fetchLeavingKeptBodies: TransferStep = {
+  name: "fetchKeptBodies",
+  async run(run) {
+    await requireOwnerOfSpace(run);
+    const { projectItemId, spaceTenantId } = run.transfer;
+    const leaving = await runInTenant(spaceTenantId, () =>
+      withTransaction(run.pool, (client) => readLeavingSet(client, projectItemId, spaceTenantId)),
+    );
+    if (!leaving) throw new TransferFailedError("project_unavailable");
+    await askForKeptBodies(run, leaving.set.itemIds);
+  },
+};
+
+/** Ends the links other members had from their mail to projects that left the space. */
+export const removeLeftMemberMailLinks: TransferStep = {
+  name: "removeMemberMailLinks",
+  run: (run) =>
+    endMemberMailLinks(run, (projectIds) =>
+      runInTenant(run.transfer.spaceTenantId, () =>
+        withTransaction(run.pool, (client) => existing(client, projectIds)),
+      ),
+    ),
 };
 
 /** Moves the item out of the space and makes the transfer `settling`, in one transaction. */
@@ -403,9 +429,13 @@ async function existingRows(client: PoolClient, ids: readonly string[]): Promise
 }
 
 async function moveOnce({ pool, transfer, hold }: TransferRun): Promise<void> {
-  const waiting = await runInTenant(transfer.personalTenantId, () =>
-    withTransaction(pool, (client) => readWaitingOriginals(client, transfer)),
+  const { unknown, waiting } = await runInTenant(transfer.personalTenantId, () =>
+    withTransaction(pool, async (client) => ({
+      unknown: [...(await listUnclassified(client)), ...listUnclassifiedTasks()],
+      waiting: await readWaitingOriginals(client, transfer),
+    })),
   );
+  if (unknown.length > 0) throw new Error(`The move of an item does not know: ${unknown.join(", ")}`);
   await moveBetweenOwnTenants(pool, transfer.id, {
     readHalf: async (half) => {
       await hold(half.client);

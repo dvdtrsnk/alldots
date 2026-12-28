@@ -1036,6 +1036,10 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   - Other members' links to the space are deleted in their tenants by the settle step `removeMemberMailLinks`; their
     own mail is not touched, so a thread of theirs without a mailbox that was only in this space stays at no project,
     found by search. The space keeps no mail row.
+- **A project moved out of a shared project** (`projectTransfer/moveItemOut.ts`) takes the kept conversations shown at
+  the moved projects in the same way, with their source and contribution records, while the space lives on. The bodies
+  never read among them are asked for first, and afterwards the other members' links to the projects that left are
+  deleted in their tenants.
 - **Mail without a mailbox** in a personal tenant is what a return brought (`mail/mailboxlessThreads.ts`). It is in no
   folder, no unread count and no sync, and no action writes it to a provider. A project's and a person's Inbox list, search
   and related lists show it. Nobody can answer as its account; an answer is a mail of the user's own mailbox. A thread taken out of

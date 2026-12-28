@@ -102,15 +102,19 @@ export async function takeSpaceAgent(
   };
 }
 
-/** A heartbeat stays for the runs that name it, but nothing of a project that left fires or waits there. */
+/**
+ * A heartbeat stays for the runs that name it, but nothing of a project that left fires or waits there. It is marked as
+ * gone elsewhere, so a later move of the project does not take it again.
+ */
 async function dropAgentOfLeavingProjects(client: PoolClient, itemIds: readonly string[]): Promise<void> {
   const heartbeats = await client.query(
-    `UPDATE project_heartbeats SET enabled = false, next_fire_at = NULL
+    `UPDATE project_heartbeats
+        SET enabled = false, next_fire_at = NULL, transferred_to = coalesce(transferred_to, gen_random_uuid())
       WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])`,
     [itemIds],
   );
   const dropped = [heartbeats.rowCount];
-  for (const table of ["project_agent_guidance", "project_mcp_grants"]) {
+  for (const table of ["project_agent_guidance", "project_agent_guidance_versions", "project_mcp_grants"]) {
     // The names of this list are what is interpolated.
     const result = await client.query(
       `DELETE FROM ${table} WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])`,

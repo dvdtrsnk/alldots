@@ -261,9 +261,11 @@ export async function bringContent(
   const fold = await foldReturnedCopies(client, spaceTenantId, items, content, transfer.projectItemId);
   const { originals: folded, addressed, originalsOfPages, plans, dropped, differences, persons } = fold;
   for (const [copy, original] of mail.folded) folded.set(copy, original);
-  const ids = new Map([...systemIds, ...(leaving?.originals ?? []), ...folded]);
   const arriving = items.filter((item) => !folded.has(item.id) && !dropped.has(item.id));
   const arrivingIds = arriving.map((item) => item.id);
+  // A copy that leaves the space and does not fold is itself from here on, not its original.
+  const stayingCopies = [...(leaving?.originals ?? [])].filter(([copy]) => !arrivingIds.includes(copy));
+  const ids = new Map([...systemIds, ...stayingCopies, ...folded]);
   await insertItems(client, arriving, systemIds, ownerUserId);
   await createReturnedPages(client, plans, { title: projectNameOf(content, transfer.projectItemId), ownerUserId });
   const returnedPages = new Map(plans.map((plan) => [plan.copyId, plan.pageId]));
@@ -309,7 +311,16 @@ export async function bringContent(
   const left = leaving && new Set(arrivingIds);
   const droppedLinks = await settleOwnThreadLinks(client, spaceTenantId, content, mail, target, transfer, left);
   for (let i = 0; i < droppedLinks; i += 1) unrestored.add("pointers");
-  const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored, left);
+  // A pointer to a copy that folded left with it.
+  const pointersTo = left && new Set([...left, ...folded.values()]);
+  const pointers = await readPointerEdges(
+    client,
+    spaceTenantId,
+    transfer.personalTenantId,
+    folded,
+    unrestored,
+    pointersTo,
+  );
   if (!leaving) await deleteMovedCreateKeys(client, spaceTenantId);
   await enqueueRollups(client);
   await leaving?.attach();

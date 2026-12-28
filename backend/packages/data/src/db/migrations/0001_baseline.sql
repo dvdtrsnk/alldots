@@ -3113,7 +3113,7 @@ ALTER TABLE ONLY public.project_heartbeats
 
 CREATE INDEX project_heartbeats_due_idx ON public.project_heartbeats USING btree (next_fire_at) WHERE (enabled AND (next_fire_at IS NOT NULL));
 
-CREATE UNIQUE INDEX project_heartbeats_guidance_drift_unique ON public.project_heartbeats USING btree (tenant_id, project_item_id, action_id) WHERE (action_id = 'core.agentGuidanceDrift'::text);
+CREATE UNIQUE INDEX project_heartbeats_guidance_drift_unique ON public.project_heartbeats USING btree (tenant_id, project_item_id, action_id) WHERE ((action_id = 'core.agentGuidanceDrift'::text) AND (transferred_to IS NULL));
 
 CREATE INDEX project_heartbeats_on_item_event_idx ON public.project_heartbeats USING btree (((rule ->> 'databaseId'::text)), ((rule ->> 'event'::text))) WHERE (enabled AND ((rule ->> 'kind'::text) = 'onItemEvent'::text));
 

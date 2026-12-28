@@ -35,6 +35,7 @@ import {
   syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
+import { addAgentSetup } from "../testSupport/projectMoveAgentFixtures.js";
 import { openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import {
   asEditor,
@@ -180,7 +181,9 @@ async function itemsBut(spaceId: string, gone: readonly string[]) {
   return rows;
 }
 
+/** `sql` is only ever literal text of this file; every value goes through `params`. */
 async function count(sql: string, params: unknown[]): Promise<number> {
+  // The literal fragment of the caller is what is interpolated.
   const { rows } = await adminPool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${sql}`, params);
   return rows[0]?.n ?? 0;
 }
@@ -397,6 +400,86 @@ describe("a move out of a shared project", () => {
         ]),
       ).toBe(1);
     }
+  });
+
+  it("keeps a copied file that was changed in the project as a file of its own, linked to its task", async () => {
+    const { owner, shared, filled } = await sharedWith(async (person, root) => {
+      const sub = await person.world.newProject({ name: "Shelf" });
+      await person.world.addSubproject(root, sub);
+      const main = await task(person, sub, { name: "Read" });
+      const file = await fileWith(person, "draft.txt");
+      await person.world.link("tasks", "files", main, file);
+      const outside = await item(person, "tasks", { name: "Elsewhere" });
+      await person.world.link("tasks", "files", outside, file);
+      return { sub, main, file, outside };
+    });
+    const { sub, main, file, outside } = filled;
+    const { rows: copies } = await adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE tenant_id = $1 AND original_id = $2",
+      [owner.tenantId, file],
+    );
+    const copy = copies[0]?.copy_id ?? "";
+    await adminPool.query(
+      `UPDATE items SET properties = jsonb_set(properties, '{name}', '"final.txt"') WHERE tenant_id = $1 AND id = $2`,
+      [shared.spaceId, copy],
+    );
+
+    await moveOut(owner, sub, null);
+
+    const linked = (taskId: string, fileId: string) =>
+      count("item_relations WHERE tenant_id = $1 AND (item_a, item_b) IN (($2, $3), ($3, $2))", [
+        owner.tenantId,
+        taskId,
+        fileId,
+      ]);
+    expect([await linked(main, copy), await linked(main, file)]).toEqual([1, 0]);
+    expect([await linked(outside, file), await linked(outside, copy)]).toEqual([1, 0]);
+  });
+
+  it("turns a link of the owner's to a copy that folds into a link to the original", async () => {
+    const { owner, shared, filled } = await sharedWith(async (person, root) => {
+      const sub = await person.world.newProject({ name: "Shelf" });
+      await person.world.addSubproject(root, sub);
+      const main = await task(person, sub, { name: "Read" });
+      const file = await fileWith(person, "sheet.txt");
+      await person.world.link("tasks", "files", main, file);
+      const outside = await item(person, "tasks", { name: "Elsewhere" });
+      await person.world.link("tasks", "files", outside, file);
+      const later = await item(person, "tasks", { name: "Later" });
+      return { sub, main, file, outside, later };
+    });
+    const { sub, file, outside, later } = filled;
+    const { rows: copies } = await adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE tenant_id = $1 AND original_id = $2",
+      [owner.tenantId, file],
+    );
+    const copy = copies[0]?.copy_id ?? "";
+    // The pointer of the edge the other task has to the original, to the copy instead.
+    await adminPool.query(
+      `INSERT INTO personal_space_links
+         (tenant_id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+       SELECT r.tenant_id, d.owner_module_id, p.key,
+              CASE WHEN r.item_a = $3 THEN $5::uuid ELSE r.tenant_id END, CASE WHEN r.item_a = $3 THEN $6::uuid ELSE $4::uuid END,
+              CASE WHEN r.item_b = $3 THEN $5::uuid ELSE r.tenant_id END, CASE WHEN r.item_b = $3 THEN $6::uuid ELSE $4::uuid END,
+              '{}'
+         FROM item_relations r
+         JOIN relation_definitions rd ON rd.tenant_id = r.tenant_id AND rd.id = r.relation_definition_id
+         JOIN properties p ON p.tenant_id = rd.tenant_id AND p.id = rd.property_id_a
+         JOIN databases d ON d.tenant_id = p.tenant_id AND d.id = p.database_id
+        WHERE r.tenant_id = $1 AND (r.item_a, r.item_b) IN (($2, $3), ($3, $2))`,
+      [owner.tenantId, outside, file, later, shared.spaceId, copy],
+    );
+
+    await moveOut(owner, sub, null);
+
+    expect(await count("personal_space_links WHERE item_a = $1 OR item_b = $1", [copy])).toBe(0);
+    expect(
+      await count("item_relations WHERE tenant_id = $1 AND (item_a, item_b) IN (($2, $3), ($3, $2))", [
+        owner.tenantId,
+        later,
+        file,
+      ]),
+    ).toBe(1);
   });
 
   it("tells a socket that still opens the old page where it went, also after the sharing ended", async () => {
@@ -676,6 +759,67 @@ describe("what came about in the shared project", () => {
     );
     expect(await count("notifications WHERE tenant_id = $1 AND id = $2", [shared.spaceId, reported])).toBe(0);
     expect(await count("push_deliveries WHERE tenant_id = $1", [shared.spaceId])).toBe(0);
+  });
+
+  it("takes the agent setup of a subproject along, once however often it goes and comes", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const project = await owner.world.newProject({ name: "Garden" });
+    const subproject = await owner.world.newProject({ name: "Greenhouse" });
+    await owner.world.addSubproject(project, subproject);
+    await addAgentSetup(pool, owner, project);
+    await addAgentSetup(pool, owner, subproject);
+    const of = (tenantId: string, table: string, projectId: string, only = "true") =>
+      count(`${table} WHERE tenant_id = $1 AND project_item_id = $2 AND ${only}`, [tenantId, projectId]);
+    const setup = async (tenantId: string, projectId: string) => ({
+      heartbeats: await of(tenantId, "project_heartbeats", projectId, "transferred_to IS NULL"),
+      guidance: await of(tenantId, "project_agent_guidance", projectId),
+      grants: await of(tenantId, "project_mcp_grants", projectId),
+    });
+    const leaves = await setup(owner.tenantId, subproject);
+    expect(leaves.heartbeats).toBeGreaterThan(0);
+    const shared = await shareWithEditor(adminPool, pool, owner, project);
+    const stays = await setup(shared.spaceId, project);
+
+    await moveOut(owner, subproject, null);
+
+    expect(await setup(owner.tenantId, subproject)).toEqual(leaves);
+    expect(await setup(shared.spaceId, subproject)).toEqual({ heartbeats: 0, guidance: 0, grants: 0 });
+    expect(await of(shared.spaceId, "project_heartbeats", subproject, "enabled")).toBe(0);
+    expect(await setup(shared.spaceId, project)).toEqual(stays);
+
+    await moveOut(owner, subproject, project);
+    await moveOut(owner, subproject, null);
+
+    expect(await setup(owner.tenantId, subproject)).toEqual(leaves);
+  });
+
+  it("ends the links another member's mail had to a project that left, and keeps the others", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const project = await owner.world.newProject({ name: "Garden" });
+    const subproject = await owner.world.newProject({ name: "Orders" });
+    await owner.world.addSubproject(project, subproject);
+    const shared = await shareWithEditor(adminPool, pool, owner, project);
+    const account = await addMailAccount(pool, shared.editor);
+    const threads = [
+      { to: subproject, ...(await receiveMail(pool, account, { id: "pots", day: 1 })) },
+      { to: project, ...(await receiveMail(pool, account, { id: "soil", day: 2 })) },
+    ];
+    for (const { to, threadItemId } of threads) {
+      await adminPool.query(
+        `INSERT INTO personal_space_links
+           (tenant_id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+         VALUES ($1, 'threads', 'project', $1, $2, $3, $4, '{}')`,
+        [shared.editor.tenantId, threadItemId, shared.spaceId, to],
+      );
+    }
+
+    await moveOut(owner, subproject, null);
+
+    const { rows } = await adminPool.query<{ item_b: string }>(
+      "SELECT item_b FROM personal_space_links WHERE tenant_id = $1",
+      [shared.editor.tenantId],
+    );
+    expect(rows.map((row) => row.item_b)).toEqual([project]);
   });
 
   it("takes the conversations that show at a subproject", async () => {

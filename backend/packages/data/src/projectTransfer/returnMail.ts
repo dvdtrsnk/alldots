@@ -25,7 +25,7 @@ import { clearMailThreadLinkAddState, deleteMailThreadLinks, listMailThreadLinks
 import { insertEdgeWithRoom } from "./returnEdges.js";
 import type { ReturnedEdge, ReturnedItem, SpaceContent } from "./returnTake.js";
 import { requireDefinition, type SystemSchema } from "./systemSchema.js";
-import type { TransferStep } from "./transferSteps.js";
+import type { TransferRun, TransferStep } from "./transferSteps.js";
 
 /** The mail rows of the space, as they left it. */
 export interface TakenMail {
@@ -434,67 +434,82 @@ const BODY_WAIT_MS = 2 * 60 * 1000;
  * Asks each member's provider once more for the bodies the space has a snippet of. What is still missing afterwards
  * comes back with its snippet; a read that outlasts the wait goes on and writes nothing once the space has ended.
  */
-export const fetchKeptBodies: TransferStep = {
-  name: "fetchKeptBodies",
-  async run({ pool, transfer, progress }) {
-    const runtime = getSharedMailRuntime();
-    if (runtime === null) return;
-    const spaceId = transfer.spaceTenantId;
-    const threads = await runInTenant(spaceId, () => withTransaction(pool, listUnfilledSourceThreads));
-    const deadline = Date.now() + BODY_WAIT_MS;
-    for (const { userId, sourceThreadId } of threads) {
-      const left = deadline - Date.now();
-      if (left <= 0) return;
-      const binding = await getUserTenantBinding(pool, userId);
-      if (binding === null || binding.status !== "active") continue;
-      const read = runDetachedAsSystem("shared-project-mail", () =>
-        runInTenant(binding.tenantId, () =>
-          handleShareMailThreadTask(pool, runtime, { spaceId, threadId: sourceThreadId }),
-        ),
-      ).catch((error: unknown) => {
-        // The class only: the error of a copy can carry the text of mail or the name of a file.
-        const errorName = error instanceof Error ? error.name : typeof error;
-        logger.info({ transferId: transfer.id, spaceId, errorName }, "A kept body could not be read before the return");
-      });
-      let timer: NodeJS.Timeout | undefined;
-      await Promise.race([read, new Promise<void>((resolve) => (timer = setTimeout(resolve, left)))]);
-      clearTimeout(timer);
-      await progress();
-    }
-  },
-};
+export async function askForKeptBodies(
+  { pool, transfer, progress }: TransferRun,
+  emailIds?: readonly string[],
+): Promise<void> {
+  const runtime = getSharedMailRuntime();
+  if (runtime === null) return;
+  const spaceId = transfer.spaceTenantId;
+  const threads = await runInTenant(spaceId, () =>
+    withTransaction(pool, (client) => listUnfilledSourceThreads(client, emailIds)),
+  );
+  const deadline = Date.now() + BODY_WAIT_MS;
+  for (const { userId, sourceThreadId } of threads) {
+    const left = deadline - Date.now();
+    if (left <= 0) return;
+    const binding = await getUserTenantBinding(pool, userId);
+    if (binding === null || binding.status !== "active") continue;
+    const read = runDetachedAsSystem("shared-project-mail", () =>
+      runInTenant(binding.tenantId, () =>
+        handleShareMailThreadTask(pool, runtime, { spaceId, threadId: sourceThreadId }),
+      ),
+    ).catch((error: unknown) => {
+      // The class only: the error of a copy can carry the text of mail or the name of a file.
+      const errorName = error instanceof Error ? error.name : typeof error;
+      logger.info({ transferId: transfer.id, spaceId, errorName }, "A kept body could not be read before the move");
+    });
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([read, new Promise<void>((resolve) => (timer = setTimeout(resolve, left)))]);
+    clearTimeout(timer);
+    await progress();
+  }
+}
+
+export const fetchKeptBodies: TransferStep = { name: "fetchKeptBodies", run: (run) => askForKeptBodies(run) };
 
 /**
- * Ends the links other members had to the space, in their own tenants. Their mail stays as it is, also a thread without
- * a mailbox that is left with no project: somebody else ended the sharing, so nothing of theirs goes to the trash.
+ * Ends the links other members had to projects of the space that `listStanding` does not name, in their own tenants.
+ * Their mail stays as it is, also a thread without a mailbox that is left with no project: somebody else moved the
+ * project, so nothing of theirs goes to the trash.
  */
+export async function endMemberMailLinks(
+  { pool, transfer }: TransferRun,
+  listStanding: (projectIds: readonly string[]) => Promise<ReadonlySet<string>>,
+): Promise<void> {
+  const spaceId = transfer.spaceTenantId;
+  for (const member of await listSpaceMembers(pool, spaceId)) {
+    if (member.userId === transfer.ownerUserId) continue;
+    const binding = await getUserTenantBinding(pool, member.userId);
+    // The tenant of a deleted account goes with its links.
+    if (binding === null || binding.status === "deleting") continue;
+    const inMember = <T>(work: (client: PoolClient) => Promise<T>): Promise<T> =>
+      runDetachedAsSystem("shared-project-mail", () =>
+        runInTenant(binding.tenantId, () => withTransaction(pool, work)),
+      );
+    const linked = await inMember((client) => listMailThreadLinks(client, { spaceId }));
+    if (linked.length === 0) continue;
+    const standing = await listStanding(linked.map((link) => link.projectId));
+    await inMember(async (client) => {
+      await lockMailThreadMutation(client);
+      const gone = (await listMailThreadLinks(client, { spaceId })).filter((link) => !standing.has(link.projectId));
+      for (const { threadItemId, projectId } of gone) {
+        await deleteMailThreadLinks(client, { threadItemId, spaceId, projectId });
+      }
+      const { rows } = await client.query<{ id: string }>(
+        "SELECT id FROM mail_threads WHERE tenant_id = app_tenant_default() AND item_id = ANY($1::uuid[])",
+        [gone.map((link) => link.threadItemId)],
+      );
+      touchMailThreads(
+        client,
+        rows.map((row) => row.id),
+      );
+    });
+  }
+}
+
+/** Ends every link other members had to the space. */
 export const removeMemberMailLinks: TransferStep = {
   name: "removeMemberMailLinks",
-  async run({ pool, transfer }) {
-    const spaceId = transfer.spaceTenantId;
-    for (const member of await listSpaceMembers(pool, spaceId)) {
-      if (member.userId === transfer.ownerUserId) continue;
-      const binding = await getUserTenantBinding(pool, member.userId);
-      // The tenant of a deleted account goes with its links.
-      if (binding === null || binding.status === "deleting") continue;
-      await runDetachedAsSystem("shared-project-mail", () =>
-        runInTenant(binding.tenantId, () =>
-          withTransaction(pool, async (client) => {
-            await lockMailThreadMutation(client);
-            const links = await listMailThreadLinks(client, { spaceId });
-            const threadItemIds = [...new Set(links.map((link) => link.threadItemId))];
-            for (const threadItemId of threadItemIds) await deleteMailThreadLinks(client, { threadItemId, spaceId });
-            const { rows } = await client.query<{ id: string }>(
-              "SELECT id FROM mail_threads WHERE tenant_id = app_tenant_default() AND item_id = ANY($1::uuid[])",
-              [threadItemIds],
-            );
-            touchMailThreads(
-              client,
-              rows.map((row) => row.id),
-            );
-          }),
-        ),
-      );
-    }
-  },
+  run: (run) => endMemberMailLinks(run, async () => new Set()),
 };

@@ -5,6 +5,7 @@
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
+import { listUnfilledSourceThreads } from "../mail/sharedMail/sharedMailStore.js";
 import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from "../errors.js";
 import { listProjectAncestorIds, lockProjectTree } from "../projects/projectTree.js";
 import { spaceOwnerRequiredError } from "../tenancy/membershipsStore.js";
@@ -325,6 +326,7 @@ async function readSpaceSide(
   const needsPreparation =
     (await listBlobReferences(client, set.itemIds)).length > 0 ||
     (await listMailBlobIds(client, set.itemIds)).length > 0 ||
+    (await listUnfilledSourceThreads(client, set.itemIds)).length > 0 ||
     (await readPageSources(client, set.itemIds)).length > 0;
   return {
     underWay,

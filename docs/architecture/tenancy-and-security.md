@@ -427,9 +427,9 @@ decides the dry run and the move alike). Within one tenant it is the ordinary ch
 personal tenant into a shared project it is a transfer with the direction `item`, which its owner and editors may start;
 out of a shared project the direction `item` runs from the space to the personal tenant of its owner, who alone may start
 it, and a move between two shared projects is refused (`409 item_not_shareable` for the owner of both). What moves is closed as the set of
-a project is (`projectTransfer/itemSet.ts`), loses its former projects and gets the target one, and its tasks are
-assigned to the person who moves it. A copy the space already has of a person, a company or a file of the same original
-is used and keeps its `base`. On the way out what moves is taken and brought as a return does for a whole space, restricted to the set, and the space
+a project is (`projectTransfer/itemSet.ts`), loses its former projects and gets the target one. On the way in its tasks
+are assigned to the person who moves it, and a copy the space already has of a person, a company or a file of the same
+original is used and keeps its `base`. On the way out what moves is taken and brought as a return does for a whole space, restricted to the set, and the space
 lives on (`projectTransfer/moveItemOut.ts`): the tasks lose their assignees, the copies of people and companies stay and
 the items are linked to their originals, a copied file or page folds into the one the person has, an edge to something
 that stays becomes a pointer of theirs, and a page leaves a detached document and a `document` row of `moved_ids` behind.

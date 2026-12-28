@@ -26,7 +26,12 @@ import { lockSharing } from "./sharedHealthRecords/follow.js";
 import { shareProjectHealthRecords } from "./sharedHealthRecords/lifecycle.js";
 import { fetchKeptBodies, removeMemberMailLinks } from "./returnMail.js";
 import { shareProjectMail } from "./shareMail.js";
-import { moveOutOfSpace, prepareLeavingContent } from "./moveItemOut.js";
+import {
+  moveOutOfSpace,
+  fetchLeavingKeptBodies,
+  prepareLeavingContent,
+  removeLeftMemberMailLinks,
+} from "./moveItemOut.js";
 import { moveIntoSpace, queueSearchAfterShare } from "./shareMove.js";
 import { deletePreparedPages } from "./transferPagesStore.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
@@ -207,9 +212,9 @@ export const TRANSFER_STEPS: TransferSteps = {
     settle: [queueSearchAfterShare, shareProjectMail, settleTransferFiles, shareProjectHealthRecords],
   },
   itemOut: {
-    prepare: [prepareLeavingContent],
+    prepare: [fetchLeavingKeptBodies, prepareLeavingContent],
     move: moveOutOfSpace,
-    settle: [queueSearchAfterReturn, settleTransferFiles],
+    settle: [queueSearchAfterReturn, removeLeftMemberMailLinks, settleTransferFiles],
   },
   return: {
     prepare: [fetchKeptBodies, prepareReturnContent],
