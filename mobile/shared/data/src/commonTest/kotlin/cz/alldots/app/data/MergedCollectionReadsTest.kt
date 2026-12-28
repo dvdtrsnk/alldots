@@ -460,11 +460,8 @@ class MergedCollectionReadsTest {
 
             val listed = server.reads(own).page(server, "events").items
 
-            assertEquals(
-                listOf(listOf(Triple("project", Tenant.Personal as Tenant, false))),
-                listed.map { it.marks() },
-                "$own",
-            )
+            val unmarked = listOf(listOf(Triple("project", Tenant.Personal as Tenant, false)))
+            assertEquals(unmarked, listed.map { it.marks() }, "$own")
         }
     }
 
