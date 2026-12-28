@@ -56,7 +56,7 @@ final class NoteFormat: NSObject, Sendable {
 // MARK: - Attribute
 extension NSAttributedString.Key {
 
-    static let noteFormat = NSAttributedString.Key("cz.alldots.noteFormat")
+    static let noteFormat = NSAttributedString.Key("app.alldots.noteFormat")
 }
 
 /// Text as the text storage holds it. A soft line break inside a block is a line separator there, so that a paragraph

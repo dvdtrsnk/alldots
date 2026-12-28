@@ -298,7 +298,7 @@ private extension AppNotifications {
         set { defaults.set(newValue, forKey: Self.ownerKey) }
     }
 
-    static var ownerKey: String { "cz.alldots.notifications.owner" }
+    static var ownerKey: String { "app.alldots.notifications.owner" }
 
     /// Forgets what the notifications keep in memory of the person who is gone and stops the run in progress, which
     /// belongs to their session; answers it, for the removal to wait for it, so it cannot schedule anything after the

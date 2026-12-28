@@ -18,7 +18,7 @@ final class MacNotifications {
 
     /// The prefix of the identifiers of the reminders, so a new plan replaces only them.
     static let reminderPrefix = "reminder."
-    private static let ownerKey = "cz.alldots.notifications.owner"
+    private static let ownerKey = "app.alldots.notifications.owner"
 
     // MARK: - Dependencies
     private let service: any DeviceNotificationService

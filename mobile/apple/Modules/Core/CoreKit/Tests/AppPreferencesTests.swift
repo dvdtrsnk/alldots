@@ -107,7 +107,7 @@ final class AppPreferencesTests: XCTestCase {
     @MainActor
     func testAnAgreementThatCannotBeReadCountsAsTheDefaults() throws {
         let defaults = try Self.isolatedDefaults()
-        defaults.set(Data("not json".utf8), forKey: "cz.alldots.appPreferences.agreed")
+        defaults.set(Data("not json".utf8), forKey: "app.alldots.appPreferences.agreed")
 
         let held = DefaultsAppPreferencesStorage(defaults: defaults).load()
 
@@ -156,6 +156,6 @@ final class AppPreferencesTests: XCTestCase {
 private extension AppPreferencesTests {
 
     static func isolatedDefaults() throws -> UserDefaults {
-        try XCTUnwrap(UserDefaults(suiteName: "cz.alldots.tests.\(UUID().uuidString)"))
+        try XCTUnwrap(UserDefaults(suiteName: "app.alldots.tests.\(UUID().uuidString)"))
     }
 }

@@ -13,7 +13,7 @@ final class DefaultsAppPreferencesStorage: NSObject {
     private let agreedKey: String
 
     // MARK: - Init
-    init(defaults: UserDefaults = .standard, agreedKey: String = "cz.alldots.appPreferences.agreed") {
+    init(defaults: UserDefaults = .standard, agreedKey: String = "app.alldots.appPreferences.agreed") {
         self.defaults = defaults
         self.agreedKey = agreedKey
     }

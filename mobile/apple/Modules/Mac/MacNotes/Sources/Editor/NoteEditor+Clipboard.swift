@@ -5,7 +5,7 @@ import CoreKit
 extension NSPasteboard.PasteboardType {
 
     /// Blocks of a note, for another note.
-    static let noteBlocks = NSPasteboard.PasteboardType("cz.alldots.note-blocks")
+    static let noteBlocks = NSPasteboard.PasteboardType("app.alldots.note-blocks")
 }
 
 // MARK: - Copying

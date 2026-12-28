@@ -20,7 +20,7 @@ final class DebugMenuAccess: ObservableObject {
 
     // MARK: - Constants
     static let tapsToUnlock = 7
-    static let unlockedKey = "cz.alldots.debugMenuUnlocked"
+    static let unlockedKey = "app.alldots.debugMenuUnlocked"
 
     // MARK: - State
     @Published private(set) var isAvailable: Bool

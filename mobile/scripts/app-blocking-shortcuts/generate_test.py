@@ -21,13 +21,13 @@ class ShortcutStructureTests(unittest.TestCase):
     def test_the_automatic_one_passes_the_current_app_to_the_intent(self):
         get_app, pause = generate.automatic()["WFWorkflowActions"]
         self.assertEqual(get_app["WFWorkflowActionIdentifier"], "is.workflow.actions.getcurrentapp")
-        self.assertEqual(pause["WFWorkflowActionIdentifier"], "cz.alldots.app.PauseCurrentAppIntent")
+        self.assertEqual(pause["WFWorkflowActionIdentifier"], "app.alldots.PauseCurrentAppIntent")
         parameters = pause["WFWorkflowActionParameters"]
         self.assertEqual(
             parameters["AppIntentDescriptor"],
             {
                 "TeamIdentifier": "Z9RF348FQB",
-                "BundleIdentifier": "cz.alldots.app",
+                "BundleIdentifier": "app.alldots",
                 "Name": "Alldots",
                 "AppIntentIdentifier": "PauseCurrentAppIntent",
             },
@@ -48,7 +48,7 @@ class ShortcutStructureTests(unittest.TestCase):
         text = comment["WFWorkflowActionParameters"]["WFCommentActionText"]
         self.assertIn("type the app's name", text)
         self.assertIn("napiš název aplikace", text)
-        self.assertEqual(pause["WFWorkflowActionIdentifier"], "cz.alldots.app.PauseBeforeAppIntent")
+        self.assertEqual(pause["WFWorkflowActionIdentifier"], "app.alldots.PauseBeforeAppIntent")
         parameters = pause["WFWorkflowActionParameters"]
         self.assertEqual(parameters["appName"], "")
         self.assertEqual(parameters["appLink"], "")

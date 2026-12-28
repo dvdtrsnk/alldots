@@ -26,7 +26,7 @@ public struct MacSempDrag: Codable, Transferable, Sendable {
 extension UTType {
 
     /// Declared in the Info.plist of the Mac app.
-    public static let sempTarget = UTType(exportedAs: "cz.alldots.semp-target")
+    public static let sempTarget = UTType(exportedAs: "app.alldots.semp-target")
 }
 
 // MARK: - Drag

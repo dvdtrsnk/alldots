@@ -124,7 +124,7 @@ final class ServerEnvironmentBridgeTests: XCTestCase {
         let suite = "ServerEnvironmentBridgeTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set("T1-1", forKey: "cz.alldots.serverEnvironment.previewStamp")
+        defaults.set("T1-1", forKey: "app.alldots.serverEnvironment.previewStamp")
         DefaultsServerEnvironmentStorage(defaults: defaults, preview: nil).save(key: "development")
 
         XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults, preview: nil).load(), "development")
