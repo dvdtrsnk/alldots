@@ -31,6 +31,8 @@ import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRout
 import { createTaskHabitEnableRouteHandler } from "../tasks/taskHabitRoutes.js";
 import { afterEachStatement, beforeStatementsAfter } from "../testSupport/lostConnection.js";
 import { openSeriesDay } from "../testSupport/seriesDayFixture.js";
+import { readWholeState } from "../projectTransfer/returnPages.js";
+import { MAX_PAGES_WRITTEN_IN_MOVE } from "../projectTransfer/pageDocs.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {
   asEditor,
@@ -862,6 +864,47 @@ it("leaves a file of the first space that has no original there, with the link a
       file,
     ]),
   ).toBe(1);
+});
+
+it("moves an item with a page back to the space it came from, with what was written meanwhile", async () => {
+  const { owner, shared, project, to, filled } = await twoShared(async (person, root) => {
+    const main = await task(person, root, { name: "Sketch" });
+    await person.world.run(() => writePageTextBlocks(pool, main, ["Lines"]));
+    return main;
+  });
+
+  await moveOut(owner, filled, to.project);
+  await asOwner(owner, to.shared.spaceId, () => writePageTextBlocks(pool, filled, ["Meanwhile"]));
+  await moveOut(owner, filled, project);
+
+  expect(await tenantsOf(filled)).toEqual([shared.spaceId]);
+  const { rows } = await adminPool.query<{ id: string }>("SELECT id FROM docs WHERE tenant_id = $1 AND item_id = $2", [
+    shared.spaceId,
+    filled,
+  ]);
+  expect(rows).toHaveLength(1);
+  const state = await asOwner(owner, shared.spaceId, () =>
+    withTransaction(pool, (client) => readWholeState(client, rows[0]?.id ?? "")),
+  );
+  expect([state.includes("Lines"), state.includes("Meanwhile")]).toEqual([true, true]);
+});
+
+it("moves a subproject with more pages than one transaction writes back to the space it came from", async () => {
+  const { owner, shared, project, to, filled } = await twoShared(async (person, root) => {
+    const subproject = await person.world.newProject({ name: "Greenhouse" });
+    await person.world.addSubproject(root, subproject);
+    for (let i = 0; i <= MAX_PAGES_WRITTEN_IN_MOVE; i += 1) {
+      const id = await task(person, subproject, { name: `Page ${i}` });
+      await person.world.run(() => writePageTextBlocks(pool, id, ["Lines"]));
+    }
+    return subproject;
+  });
+
+  await moveOut(owner, filled, to.project);
+  await moveOut(owner, filled, project);
+
+  expect(await tenantsOf(filled)).toEqual([shared.spaceId]);
+  expect(await count("docs WHERE tenant_id = $1 AND detached_item_id IS NOT NULL", [shared.spaceId])).toBe(0);
 });
 
 it("tells a socket that still opens the old page in the first space where it went, also after that space ended", async () => {

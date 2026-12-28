@@ -1,5 +1,6 @@
 // The step of a move between two spaces that writes into the one the item comes to, with the inserts a share writes a
 // space with and those the way back writes rows as they are with.
+import type { PreparedPage } from "./transferPagesStore.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { enqueueRemindersResync } from "../calendar/remindersResync.js";
@@ -79,7 +80,11 @@ export interface Books {
 export async function insertBetween(
   half: TransferHalf,
   books: Books,
-  taken: { events: TakenEventsBetween; attached: ItemSet["members"] },
+  taken: {
+    events: TakenEventsBetween;
+    attached: ItemSet["members"];
+    preparedPages: ReadonlyMap<string, PreparedPage>;
+  },
 ): Promise<void> {
   const { client, transfer } = half;
   const { ownerUserId, spaceTenantId: spaceId, targetProjectId } = transfer;
@@ -144,8 +149,9 @@ export async function insertBetween(
     leftBehind: new Set(),
     originalsOfPages: new Map(),
     arrivingIds: itemIds,
-    prepared: new Map(),
+    prepared: taken.preparedPages,
     ownerUserId,
+    spaceTenantId: half.transfer.spaceTenantId,
     renameDocs: true,
   });
 

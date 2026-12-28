@@ -46,8 +46,21 @@ import { lockSharing } from "./sharedHealthRecords/follow.js";
 import { ProjectSetChangedError, refreshCopyMap, SET_ATTEMPTS } from "./shareMove.js";
 import { mapSystemIds, readSystemSchema, requireDatabaseId, type SystemSchema } from "./systemSchema.js";
 import { insertDiscarded, readPreparedBlobs } from "./transferBlobsStore.js";
-import { deleteSharedPagesOfItems } from "./transferPagesStore.js";
+import {
+  deleteSharedPagesOfItems,
+  deletePreparedPages,
+  readPreparedPages,
+  savePreparedPage,
+  type PreparedPage,
+} from "./transferPagesStore.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
+import {
+  appendToOriginal,
+  listDetachedDocs,
+  readSpacePages,
+  readWholeState,
+  type WaitingOriginal,
+} from "./returnPages.js";
 import { NotPreparedError } from "./transferStorage.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
 import { blockedCode, settleTransfer, TransferFailedError } from "./transferStore.js";
@@ -92,6 +105,7 @@ export const prepareContentBetween: TransferStep = {
     // Those of an original that the take copies anew; the one of a copy the target has stays where it is.
     const fromOwn = { sourceTenantId: transfer.personalTenantId, targetTenantId: targetSpaceId };
     await copyBlobs(run, fromOwn, [...originals.values()]);
+    await prepareLeftDocs(run, leaving.set.itemIds);
   },
 };
 
@@ -131,12 +145,13 @@ async function moveOnce(run: TransferRun, target: SystemSchema): Promise<void> {
     personalTenantId: transfer.personalTenantId,
     spaceTenantId: targetSpaceId,
   });
+  const left = await readLeftDocs(run);
   await moveBetweenOwnTenants<Moved, void>(pool, transfer.id, {
     readHalf: async ({ client }) => {
       await hold(client);
       const half: TransferHalf = { client, transfer: { ...transfer, spaceTenantId: sourceSpaceId } };
       let events: TakenEventsBetween | undefined;
-      const taken = await takeItem(half, {
+      const taken = await takeItem(half, left.waiting, {
         events: async (eventsHalf, itemIds, schema) => {
           events = await takeEventsBetween(eventsHalf, itemIds, schema);
           return () => Promise.resolve();
@@ -151,9 +166,88 @@ async function moveOnce(run: TransferRun, target: SystemSchema): Promise<void> {
     }),
     writeHalf: async (half, { taken, events, books }) => {
       if (!books) throw new Error("A move between two spaces has its books before it writes");
-      await insertBetween(half, books, { events, attached: taken.attached });
+      await insertBetween(half, books, { events, attached: taken.attached, preparedPages: left.prepared });
     },
   });
+}
+
+/**
+ * Merges the pages of the items that come back to a space they were moved out of into the documents they left there, one
+ * transaction each, so the move itself writes only what was written meanwhile. Nobody reads such a document.
+ */
+async function prepareLeftDocs(run: TransferRun, itemIds: readonly string[]): Promise<void> {
+  const { pool, transfer, hold, progress } = run;
+  const { sourceSpaceId, targetSpaceId } = spacesOf(run);
+  const inTenant = <T>(tenantId: string, work: (client: PoolClient) => Promise<T>): Promise<T> =>
+    runInTenant(tenantId, () => withTransaction(pool, work));
+  const left = await inTenant(targetSpaceId, (client) => listDetachedDocs(client, itemIds));
+  const prepared = await inTenant(transfer.personalTenantId, (client) => readPreparedPages(client, transfer.id));
+  // One page at a time, so only one document is held in memory and locked.
+  for (const [itemId, docId] of left) {
+    const { page, wholeState } = await inTenant(sourceSpaceId, async (client) => {
+      const [found] = await readSpacePages(client, [itemId]);
+      return { page: found, wholeState: found && (await readWholeState(client, found.docId)) };
+    });
+    if (!page || page.lastUpdateId === preparedThrough(prepared, itemId, docId)) continue;
+    await inTenant(targetSpaceId, async (client) => {
+      await hold(client);
+      await appendToOriginal(client, docId, page, {
+        since: "0",
+        wholeState,
+        originalsOfCopies: new Map(),
+        keepVersion: false,
+      });
+    });
+    await inTenant(transfer.personalTenantId, (client) =>
+      savePreparedPage(client, {
+        transferId: transfer.id,
+        itemId,
+        sourceDocId: page.docId,
+        sourceLastUpdateId: page.lastUpdateId,
+        preparedDocId: docId,
+      }),
+    );
+    await progress();
+  }
+}
+
+/** The update of the page up to which the document left for `itemId` holds it, if it was merged into that one. */
+function preparedThrough(
+  prepared: ReadonlyMap<string, PreparedPage>,
+  itemId: string,
+  docId: string,
+): string | undefined {
+  const made = prepared.get(itemId);
+  return made?.preparedDocId === docId ? made.sourceLastUpdateId : undefined;
+}
+
+/**
+ * The items that left a detached document in the space the item comes to, and what each of those holds of the page.
+ * The move reads this before its transaction, which takes the whole state of a page its document lacks something of.
+ */
+async function readLeftDocs(run: TransferRun): Promise<{
+  waiting: Map<string, WaitingOriginal>;
+  prepared: ReadonlyMap<string, PreparedPage>;
+}> {
+  const { pool, transfer } = run;
+  const { targetSpaceId } = spacesOf(run);
+  const prepared = await runInTenant(transfer.personalTenantId, () =>
+    withTransaction(pool, (client) => readPreparedPages(client, transfer.id)),
+  );
+  const { rows } = await runInTenant(targetSpaceId, () =>
+    withTransaction(pool, (client) =>
+      client.query<{ id: string; detached_item_id: string }>(
+        "SELECT id, detached_item_id FROM docs WHERE tenant_id = app_tenant_default() AND detached_item_id IS NOT NULL",
+      ),
+    ),
+  );
+  const waiting = new Map(
+    rows.map((row) => [
+      row.detached_item_id,
+      { since: preparedThrough(prepared, row.detached_item_id, row.id), earlierShare: true },
+    ]),
+  );
+  return { waiting, prepared };
 }
 
 /** What the person's own tenant keeps about the item, re-keyed from the space it leaves to the one it comes to. */
@@ -259,6 +353,8 @@ async function keepBooks(
     itemIds,
     spaceTenantId: targetSpaceId,
   });
+  // Read before the transaction; nothing needs the rows after it.
+  await deletePreparedPages(client, transfer.id);
   const preparedBlobs = await readPreparedBlobs(client, transfer.id);
   if (copies.copyBlobs.blobs.some((blob) => !preparedBlobs.has(blob.id))) throw new NotPreparedError("a file");
   await publishSyncReset(client);
