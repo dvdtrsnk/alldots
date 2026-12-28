@@ -100,6 +100,24 @@ describe("a captured text beside a shared project", () => {
     expect(card).toMatchObject({ status: "proposed", proposal: { relations: { project: [shared] } } });
   });
 
+  it("drops the shared project from an answer that also names a personal one", async () => {
+    const staying = await owner.world.newProject({ name: "Kitchen", status: "inProgress" });
+    const task = (projectId: string, name: string) => ({
+      op: "create",
+      database: "tasks",
+      properties: { name },
+      relations: { project: [projectId] },
+    });
+
+    const { card } = await capture("tasks", {
+      properties: { name: "Order soil" },
+      operations: [task(staying, "Order soil"), task(shared, "Plant roses")],
+    });
+
+    expect(JSON.stringify(card?.proposal)).toContain(staying);
+    expect(JSON.stringify(card?.proposal)).not.toContain(shared);
+  });
+
   it.each([
     { name: " garden ", status: "needsClarification" },
     { name: "Shed", status: "proposed" },

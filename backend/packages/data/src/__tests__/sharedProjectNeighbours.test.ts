@@ -13,7 +13,7 @@ import {
   createReopenProposalRouteHandler,
   createUpdateProposalValuesRouteHandler,
 } from "../inbox/inboxRouteHandlers.js";
-import { createAlldotsTickAction } from "../inbox/inboxTickAction.js";
+import { createAlldotsTickAction, type ProposalComputationResult } from "../inbox/inboxTickAction.js";
 import { createInboxTypeWithClient } from "../inbox/inboxTypesStore.js";
 import { createMailThreadListRouteHandler } from "../mail/mailThreadRoutes.js";
 import { triageThreadProject } from "../mail/threadProjectTriage.js";
@@ -139,7 +139,7 @@ describe("a card for a shared project", () => {
   }
 
   /** The card the tick writes when the computed task names `projectId`. */
-  async function taskCard(projectId: string): Promise<string> {
+  async function taskCard(projectId: string, operations?: ProposalComputationResult["operations"]): Promise<string> {
     const config = {
       inboxDatabaseId: await databaseId(INBOX_MODULE_ID),
       inboxItemTypesDatabaseId: await databaseId(INBOX_ITEM_TYPES_MODULE_ID),
@@ -167,6 +167,7 @@ describe("a card for a shared project", () => {
       await createAlldotsTickAction(pool, async () => ({
         properties: { name: "Order soil" },
         relations: { project: [projectId] },
+        ...(operations ? { operations } : {}),
       }))(config, { heartbeatId: "hb", projectItemId: "proj", itemId: sourceId });
       const { rows } = await admin.query<{ id: string }>(
         "SELECT p.id FROM items p JOIN item_relations r ON r.item_a = p.id AND r.item_b = $2 WHERE p.database_id = $1",
@@ -202,6 +203,27 @@ describe("a card for a shared project", () => {
     await asOwner(() => createConfirmProposalRouteHandler(pool)(context(cardId)));
 
     expect(await liveTasks(spaceId)).toEqual(["Order soil"]);
+  });
+
+  it("refuses a plain confirmation of a card that also names a personal project, and writes nothing", async () => {
+    const shared = await mail.project("Garden");
+    const staying = await mail.project("Kitchen");
+    const { spaceId } = await shareWithEditor(admin, pool, owner, shared);
+    const task = (projectId: string, name: string) => ({
+      op: "create" as const,
+      database: "tasks",
+      properties: { name },
+      relations: { project: [projectId] },
+    });
+    const cardId = await taskCard(staying, [task(staying, "Order soil"), task(shared, "Plant roses")]);
+
+    await expect(asOwner(() => createConfirmProposalRouteHandler(pool)(context(cardId)))).rejects.toMatchObject({
+      status: 409,
+      code: "proposal_not_for_space",
+    });
+
+    expect(await liveTasks(spaceId)).toEqual([]);
+    expect(await liveTasks(owner.tenantId)).toEqual([]);
   });
 
   it("offers it with its space, creates the task there on a plain confirmation and removes it on undo", async () => {

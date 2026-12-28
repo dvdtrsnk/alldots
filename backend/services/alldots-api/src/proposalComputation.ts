@@ -245,6 +245,28 @@ function createsSharedProjectAgain(
 }
 
 /**
+ * Whether the answer, were it to name a shared project, is a card a confirmation into its space takes: it creates into
+ * the databases of such cards only, and names no second project.
+ */
+function mayGoIntoSpace(
+  parsed: z.infer<typeof proposalResultSchema>,
+  targets: CatalogTarget[],
+  targetDatabaseId: string | undefined,
+): boolean {
+  const operations = parsed.operations ?? [];
+  const fits = operations.length
+    ? operations.every(
+        (step) => step.op === "link" || (step.op === "create" && SPACE_CONFIRM_DATABASES.has(step.database ?? "")),
+      )
+    : SPACE_CONFIRM_DATABASES.has(targets.find((entry) => entry.databaseId === targetDatabaseId)?.module ?? "");
+  const projects = [
+    parsed.relations,
+    ...operations.filter((step) => step.op === "create").map((s) => s.relations),
+  ].flatMap((relations) => [...(relations?.project ?? []), ...(relations?.projects ?? [])]);
+  return fits && new Set(projects).size <= 1;
+}
+
+/**
  * Drops the ids the context did not list and, for a shared project, every use but the one project of a new record that
  * may be confirmed into its space.
  */
@@ -260,6 +282,7 @@ function filterModelReferences(
     workspace.flatMap((group) => group.items.map((item) => [item.id, group.databaseId] as const)),
   );
   const shared = sharedProjectIds(workspace);
+  const sharedMayStay = mayGoIntoSpace(parsed, targets, targetDatabaseId);
   const filter = (
     relations: Record<string, Array<string | { alias: string }>> | undefined,
     databaseId: string | undefined,
@@ -278,7 +301,8 @@ function filterModelReferences(
       const seen = new Set<string>();
       const accepted = values.filter((value) => {
         if (typeof value !== "string") return true;
-        const sharedElsewhere = shared.has(value) && !(creates && key === projectRelation && values.length === 1);
+        const sharedElsewhere =
+          shared.has(value) && !(sharedMayStay && creates && key === projectRelation && values.length === 1);
         if (!byDatabase.get(relation.targetDatabaseId)?.has(value) || seen.has(value) || sharedElsewhere) {
           dropped++;
           return false;
