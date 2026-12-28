@@ -56,21 +56,22 @@ Exact changes in `issues/items/sp-cd07c67e-bf38-4b68-b629-f4f673cf8248.md`:
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28; *The shared rule for a move, asked and not copied* 2026-12-28; *The mark at the project of the details* 2026-12-28.
 
-## The color of a shared project without one (2026-12-28)
+## The color of a new item in a shared project (2026-12-28)
 
-Question of the controller: step 7 gives `#FF9500`, which is `SHARED_EVENT_COLOR` of the shared layer, and both forms wrote it into Swift. Where does Swift take it from?
+Question of the controller: step 7 gives `#FF9500`, which is `SHARED_EVENT_COLOR` of the shared layer, and both forms wrote it into Swift. Where does Swift take it from? The review of the first answer added: the calendar draws the color of the person's area of the project before the project's own, which neither form did.
 
-- **Chosen: one function of the presentation layer, `sharedEventColor`, which the mapping of a calendar entry uses too, and `ProjectRef.eventColor` in CoreKit.** The form and the calendar then cannot differ, and the Mac takes the same.
-- *Rejected: the constant itself exported.* Each form would repeat the choice between the project's color and it.
-- *Rejected: `ProjectRef.color` filled by the shared layer.* A project without a color is drawn without one everywhere else.
-- *Rejected: a constant in DesignSystem.* It is a second copy.
+- **Chosen: `ProjectRef.eventColor`, worked out in the domain by `ProjectNode.eventColor`.** The project tree knows the area's color, and `SHARED_EVENT_COLOR` stands in the same layer. The form promises the color the calendar will draw, and a shared project in an area with a color is the usual case for its owner.
+- *Rejected: a function of the presentation layer over the project's color.* It cannot know the area's color, so the form and the calendar differ.
+- *Rejected: the promise dropped and the project's own color shown.* The item would change its color as soon as it is made.
+- *Rejected: the constant exported to Swift, or a copy in DesignSystem.* Each form would repeat the order of the three colors.
+- *Rejected: `ProjectRef.color` filled with it.* Everywhere else a project shows its own color, and none without one.
 
 Exact changes in `issues/items/sp-cd07c67e-bf38-4b68-b629-f4f673cf8248.md`:
 
-- ````` has the project's color, `#FF9500` without one, which is the color the calendar will draw. ````` became ````` has the project's color, `SHARED_EVENT_COLOR` without one, which is the color the calendar will draw. Swift has no copy of that color. The domain is not exported to Swift, so the presentation layer gets `sharedEventColor(projectColor: String?): String` (public, in `CalendarMapping.kt`, whose mapping of an entry uses it), and CoreKit `ProjectRef.eventColor: String` (new `Sources/Shared/ProjectRef+EventColor.swift`), which only calls it. The form asks for `project.eventColor`. `````
-- ````` `Sources/Shared/TaskRow+Tenant.swift` and `Tests/TaskRowTenantTests.swift` (new) ⏎ ````` became ````` `Sources/Shared/TaskRow+Tenant.swift` and `Tests/TaskRowTenantTests.swift` (new); `Sources/Shared/ProjectRef+EventColor.swift` (new) and `Tests/ProjectRefMappingTests.swift` (step 7) ⏎ `````
-- ````` `ItemDetailsViewModel.kt` (its use only); nothing else ````` became ````` `ItemDetailsViewModel.kt` (its use only), `CalendarMapping.kt` and `CalendarSpacesTest.kt` (the color of step 7); nothing else `````
-- ````` the color, orange without one; ````` became ````` the color, `SHARED_EVENT_COLOR` through `eventColor` without one; `````
-- ````` - The table of step 9 is in the pull request. ````` became ````` - `CalendarSpacesTest` (Kotlin, run) and `ProjectRefMappingTests` (CoreKit): a project with a color gives it, one without gives the color its events have. No Swift source draws a shared project with a color written there. ⏎ - The table of step 9 is in the pull request. `````
+- ````` has the project's color, `#FF9500` without one, which is the color the calendar will draw. ````` became ````` has `project.eventColor`, which is the color the calendar will draw: that of the person's area of the project, else the project's, else `SHARED_EVENT_COLOR`. The shared layer works it out and Swift has no copy of the rule or of a color: `ProjectNode.eventColor: String?` (`ProjectTree.kt`) is that color for a project of a space and `null` for a personal one, `ProjectTree.refOf` hands it to the new last field `ProjectRef.eventColor: String? = null` (`WorkVocabulary.kt`), and CoreKit maps it. The calendar of a shared project in `MergedCalendars.kt` takes its color from `ProjectNode.eventColor` too. The dot of a project in the chooser stays in the project's own color. `````
+- ````` `Sources/Shared/TaskRow+Tenant.swift` and `Tests/TaskRowTenantTests.swift` (new) ⏎ ````` became ````` `Sources/Shared/TaskRow+Tenant.swift` and `Tests/TaskRowTenantTests.swift` (new); `ProjectRef` in `Sources/Models/WorkValues.swift` and its mapping in `Sources/Shared/SharedWorkValues.swift`, `Tests/ProjectRefMappingTests.swift`, and the tests that build a `SharedSDK.ProjectRef` (one argument) (step 7) ⏎ `````
+- ````` `ItemDetailsViewModel.kt` (its use only); nothing else of the shared layer ````` became ````` `ItemDetailsViewModel.kt` (its use only) ⏎ - mobile/shared, the color of step 7: `WorkVocabulary.kt` (core), `ProjectTree.kt` and `ProjectTreeTest.kt` (domain), `MergedCalendars.kt` (data), and the tests that compare a `ProjectRef` of a space; nothing else of the shared layer `````
+- ````` the color, orange without one; ````` became ````` the color is `eventColor`, also where it differs from the project's own; `````
+- ````` - The table of step 9 is in the pull request. ````` became ````` - `ProjectTreeTest` (Kotlin, run): `eventColor` of the reference of a shared project with an area's color and its own, with one of the two, and with none (`SHARED_EVENT_COLOR`), and `null` for a personal project; `MergedCalendarsTest` passes unchanged. `ProjectRefMappingTests` (CoreKit): the value arrives, and `null`. No Swift source draws a shared project with a color written there. ⏎ - The table of step 9 is in the pull request. `````
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.

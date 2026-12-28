@@ -47,12 +47,12 @@ Exact changes in `issues/items/sp-8e3d9f01-bebd-4378-b350-c6974980f5b7.md`:
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28; *The mark at the project of the details* 2026-12-28.
 
-## The color of a shared project without one (2026-12-28)
+## The color of a new item in a shared project (2026-12-28)
 
 The form of a new item takes `ProjectRef.eventColor`, not a literal; the options and the reason are in `issues/decisions/sp-cd07c67e-bf38-4b68-b629-f4f673cf8248-corrections.md`.
 
 Exact changes in `issues/items/sp-8e3d9f01-bebd-4378-b350-c6974980f5b7.md`:
 
-- ````` `color` is the project's, `#FF9500` without one; ````` became ````` `color` is `project.eventColor` (CoreKit, sp-cd07c67e-bf38-4b68-b629-f4f673cf8248), the project's own or the shared default; the Mac writes no such color itself; `````
+- ````` `color` is the project's, `#FF9500` without one; ````` became ````` `color` is `project.eventColor` (CoreKit, sp-cd07c67e-bf38-4b68-b629-f4f673cf8248), the color the calendar will draw; the Mac writes no such color itself; `````
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
