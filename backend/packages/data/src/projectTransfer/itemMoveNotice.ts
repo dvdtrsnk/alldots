@@ -7,7 +7,7 @@ import { writeNotification } from "../notifications/notify.js";
 import { getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { readItemKind, DATABASE_KEY_BY_KIND } from "./itemSet.js";
 import { inPlace, itemsHeldIn, listPlaces, personalPlace, type TenantPlace } from "./locateMovedItem.js";
-import { isWayOut, type ProjectTransfer } from "./transferStore.js";
+import { isBetweenSpaces, isWayOut, type ProjectTransfer } from "./transferStore.js";
 
 const MAX_NAME_CHARACTERS = 120;
 
@@ -22,8 +22,8 @@ export async function tellItemMoveFailed(pool: Pool, transfer: ProjectTransfer):
   if (binding?.status !== "active") return;
   const user = { userId, personalTenantId };
   let place: TenantPlace | undefined = personalPlace(user);
-  if (isWayOut(transfer)) {
-    place = (await listPlaces(pool, user)).find((candidate) => candidate.tenantId === transfer.spaceTenantId);
+  if (isWayOut(transfer) || isBetweenSpaces(transfer)) {
+    place = (await listPlaces(pool, user)).find((candidate) => candidate.tenantId === transfer.sourceTenantId);
   }
   if (!place || !(await itemsHeldIn(pool, user, place, [itemId])).has(itemId)) return;
   const spaceQuery = place.member ? `&space=${place.tenantId}` : "";

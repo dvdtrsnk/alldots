@@ -462,7 +462,7 @@ function movedIds(
 }
 
 /** The space's system project of the calendar stays behind; what hangs on it goes to the owner's own. */
-async function mapCalendarProjects(
+export async function mapCalendarProjects(
   client: PoolClient,
   spaceProjects: readonly string[],
   ids: Map<string, string>,
@@ -487,7 +487,7 @@ function blobsThatArrive(content: SpaceContent, mail: KeptMailPlan): SpaceConten
 }
 
 /** The content with each item naming the owner's blobs. */
-function withBlobs(content: SpaceContent, blobIds: ReadonlyMap<string, string>): SpaceContent {
+export function withBlobs(content: SpaceContent, blobIds: ReadonlyMap<string, string>): SpaceContent {
   const items = new Map(content.items.map((item) => [item.id, { ...item, properties: { ...item.properties } }]));
   for (const reference of content.blobReferences) {
     const blobId = blobIds.get(reference.blobId);
@@ -538,7 +538,7 @@ async function repointSubpages(
   );
 }
 
-interface PreparedItem extends ReturnedItem {
+export interface PreparedItem extends ReturnedItem {
   /** The keys that leave `properties`, and the values that come into it. */
   removed: readonly string[];
   set: Record<string, unknown>;
@@ -733,7 +733,7 @@ function isAsCopied(
   return isDeepStrictEqual(values, copied);
 }
 
-async function insertItems(
+export async function insertItems(
   client: PoolClient,
   items: readonly PreparedItem[],
   systemIds: ReadonlyMap<string, string>,
@@ -784,7 +784,7 @@ async function parkPrivateNotes(
 }
 
 /** Mail finds people by an index of their addresses, which the rows written by the move are not in yet. */
-async function indexEmailsOfPeople(
+export async function indexEmailsOfPeople(
   client: PoolClient,
   target: SystemSchema,
   itemIds: readonly string[],
@@ -817,7 +817,7 @@ const linkRowSchema = z.object({ id: z.uuid(), item_id: z.uuid() });
 const sourceRowSchema = z.object({ link_id: z.uuid() });
 
 /** Views, series, create keys, value links, grants and provenance of the returned items; `gone` name none of them. */
-async function insertRest(
+export async function insertRest(
   client: PoolClient,
   content: SpaceContent,
   ids: ReadonlyMap<string, string>,
@@ -934,7 +934,7 @@ function sortEdges(
   return { own, touching };
 }
 
-function tasksOfHostEdges(target: SystemSchema, edges: readonly ReturnedEdge[]): string[] {
+export function tasksOfHostEdges(target: SystemSchema, edges: readonly ReturnedEdge[]): string[] {
   const hostEvents = requireDefinition(target, "tasks.hostEvents");
   return edges
     .filter((edge) => edge.definitionId === hostEvents.id)

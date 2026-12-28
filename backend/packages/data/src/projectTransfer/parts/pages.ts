@@ -6,6 +6,7 @@ import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import type { PoolClient } from "pg";
 import * as Y from "yjs";
 import { requireAffectedRows } from "../../db/pool.js";
+import { ensurePagesDatabase } from "../../docs/pagesDatabase.js";
 import { PAGES_MODULE_ID } from "../../seed/pagesModuleKey.js";
 import { insertCopies } from "../copiesStore.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
@@ -49,6 +50,58 @@ async function readSubpageCopies(client: PoolClient, set: ProjectSet): Promise<S
     [ids],
   );
   return rows.map((row) => ({ originalId: row.id, parentId: row.parent_id, title: row.title }));
+}
+
+/** The pages of copied people and companies, read for a tenant that writes them from memory. */
+export interface CopiedPages {
+  subpages: readonly SubpageCopy[];
+  sources: readonly PageSource[];
+  /** By the item of a source. */
+  states: ReadonlyMap<string, EncodedState>;
+}
+
+/** Reads the pages of the originals that `set` copies, and records the copies of their subpages for `spaceTenantId`. */
+export async function takeCopiedPages(
+  client: PoolClient,
+  set: ProjectSet,
+  spaceTenantId: string,
+): Promise<{ pages: CopiedPages; subpageCopies: ReadonlyMap<string, string> }> {
+  const ownerIds = await listPageOwnerIds(client, set);
+  await lockPageDocs(client, ownerIds);
+  const sources = await readPageSources(client, ownerIds);
+  const states = new Map<string, EncodedState>();
+  for (const source of sources) states.set(source.itemId, await presentState(client, source.docId));
+  const subpages = await readSubpageCopies(client, set);
+  const subpageCopies = await insertCopies(
+    client,
+    spaceTenantId,
+    "page",
+    subpages.map((page) => ({ id: page.originalId, base: null })),
+  );
+  return { pages: { subpages, sources, states }, subpageCopies };
+}
+
+/** Writes those pages for the copies, `copies` naming the copy of every original they are of. */
+export async function insertCopiedPages(
+  client: PoolClient,
+  { subpages, sources, states }: CopiedPages,
+  copies: ReadonlyMap<string, string>,
+  target: SystemSchema,
+  ownerUserId: string,
+): Promise<void> {
+  if (sources.length === 0 && subpages.length === 0) return;
+  await ensurePagesDatabase(client);
+  await insertSubpageCopies(client, subpages, copies, target, ownerUserId);
+  const repointed = new Map([...copies].filter(([original]) => subpages.some((page) => page.originalId === original)));
+  for (const source of sources) {
+    await writePage(client, source, {
+      itemId: copies.get(source.itemId) ?? source.itemId,
+      prepared: undefined,
+      changed: states.get(source.itemId),
+      ownerUserId,
+      repointed,
+    });
+  }
 }
 
 async function takePages(half: TransferHalf, set: ProjectSet, target: SystemSchema): Promise<PartInsert> {

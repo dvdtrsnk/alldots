@@ -13,16 +13,17 @@ export async function listDaysElsewhere(client: PoolClient, seriesId: string): P
   return new Set(rows.map((row) => rowSchema.parse(row).day));
 }
 
-export async function insertDaysElsewhere(
-  client: PoolClient,
-  seriesId: string,
-  days: readonly string[],
-): Promise<void> {
+export async function insertDaysElsewhere(client: PoolClient, marks: readonly DayElsewhere[]): Promise<void> {
   await client.query(
     `INSERT INTO event_days_elsewhere (series_id, day, item_series_id, item_day)
-     SELECT $1, day, $1, day FROM unnest($2::text[]) AS day
+     SELECT * FROM unnest($1::uuid[], $2::text[], $3::uuid[], $4::text[])
        ON CONFLICT (tenant_id, series_id, day) DO NOTHING`,
-    [seriesId, days],
+    [
+      marks.map((mark) => mark.seriesId),
+      marks.map((mark) => mark.day),
+      marks.map((mark) => mark.itemSeriesId),
+      marks.map((mark) => mark.itemDay),
+    ],
   );
 }
 

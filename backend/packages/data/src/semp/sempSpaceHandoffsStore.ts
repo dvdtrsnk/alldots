@@ -3,6 +3,7 @@ import { getTenantKind } from "../auth/usersStore.js";
 import { requireSingleRow } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { logger } from "./logger.js";
+import { logRekeyed } from "../projectTransfer/logger.js";
 
 /* The hand-offs of a Semp chat to agents in spaces: rows of the personal tenant of the person who owns the space. */
 
@@ -155,4 +156,19 @@ export async function closeSpaceHandoff(
     [input.handoffId, input.state, input.agentRunId],
   );
   return rowCount === 1;
+}
+
+/** The hand-offs to the projects among `projectIds`, which moved from one space into another. */
+export async function rekeySpaceHandoffs(
+  client: PoolClient,
+  projectIds: readonly string[],
+  fromSpaceId: string,
+  toSpaceId: string,
+): Promise<void> {
+  const rekeyed = await client.query(
+    `UPDATE semp_space_handoffs SET space_tenant_id = $3
+      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $2 AND project_item_id = ANY($1::uuid[])`,
+    [projectIds, fromSpaceId, toSpaceId],
+  );
+  logRekeyed(rekeyed.rowCount, "semp_space_handoffs", toSpaceId);
 }

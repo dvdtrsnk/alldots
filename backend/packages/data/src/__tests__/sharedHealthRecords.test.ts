@@ -2292,3 +2292,85 @@ describe("a subproject moved out of the shared project", () => {
     expect(await editorRows()).toEqual(theirsBefore);
   });
 });
+
+describe("a subproject moved into another shared project", () => {
+  it("leaves no copy of a record behind and shows the owner's record there, however often the move is stopped", async () => {
+    let onlySub = "";
+    const scene = await newScene(async (owner, root) => {
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Physio'",
+        [owner.tenantId],
+      );
+      const sub = rows[0]!.id;
+      onlySub = await item(owner, "healthRecords", { name: "Sprain" });
+      await owner.world.link("healthRecords", "projects", onlySub, sub);
+      const shown = await adminPool.query<{ id: string }>(
+        "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Knee surgery'",
+        [owner.tenantId],
+      );
+      await owner.world.link("healthRecords", "projects", shown.rows[0]!.id, sub);
+      const task = await item(owner, "tasks", { name: "Stretch" });
+      await owner.world.link("tasks", "project", task, sub);
+      await owner.world.run(() => writePageTextBlocks(pool, task, ["Slowly"]));
+      expect(root).not.toBe(sub);
+    });
+    const { editor } = scene.shared;
+    const theirs = await item(editor, "healthRecords", { name: "Editor allergy" });
+    await bringIntoSharedProject(pool, editor.tenantId, {
+      userId: editor.userId,
+      projectId: scene.sub,
+      itemId: theirs,
+      dryRun: false,
+    });
+    await drain();
+    const copyOf = async (tenantId: string, originalId: string) =>
+      (
+        await adminPool.query<{ id: string }>(
+          "SELECT copy_id AS id FROM project_transfer_copies WHERE tenant_id = $1 AND original_id = $2",
+          [tenantId, originalId],
+        )
+      ).rows[0]!.id;
+    const gone = [await copyOf(scene.owner.tenantId, onlySub), await copyOf(editor.tenantId, theirs)];
+    const editorRows = async () =>
+      (await adminPool.query("SELECT * FROM items WHERE tenant_id = $1 AND id = $2", [editor.tenantId, theirs])).rows;
+    const theirsBefore = await editorRows();
+
+    const orchard = await scene.owner.world.newProject({ name: "Orchard" });
+    const second = await shareWithEditor(adminPool, pool, scene.owner, orchard);
+    await drain();
+
+    const result = await runAsSystem("test", () =>
+      moveItemToProject(pool, { userId: scene.owner.userId, itemId: scene.sub, projectId: orchard, dryRun: false }),
+    );
+    if (result.kind !== "transfer") throw new Error(`The move answered ${result.kind}`);
+    for (let commits = 1; commits <= 8; commits += 1) {
+      await adminPool.query("UPDATE project_transfers SET lease_until = NULL WHERE id = $1", [result.transferId]);
+      await runTransfer(stoppingAfterCommit(pool, commits), result.transferId).catch(() => undefined);
+    }
+    await adminPool.query("UPDATE project_transfers SET lease_until = NULL WHERE id = $1", [result.transferId]);
+    await runTransferStrictly(pool, result.transferId);
+    await drain();
+
+    expect(await idsIn(scene.shared.spaceId, gone)).toBe(0);
+    const left = await adminPool.query(
+      `SELECT item_id FROM docs WHERE tenant_id = $1 AND item_id = ANY($2::uuid[])
+        UNION ALL SELECT item_id FROM item_search_index WHERE tenant_id = $1 AND item_id = ANY($2::uuid[])`,
+      [scene.shared.spaceId, gone],
+    );
+    expect(left.rows).toEqual([]);
+    expect(await idsIn(scene.shared.spaceId, [scene.copy])).toBe(1);
+    const shown = async (tenantId: string, originalId: string) =>
+      (
+        await adminPool.query(
+          `SELECT 1 FROM project_transfer_copies c
+             JOIN items i ON i.tenant_id = c.space_tenant_id AND i.id = c.copy_id
+            WHERE c.tenant_id = $1 AND c.original_id = $2 AND c.space_tenant_id = $3`,
+          [tenantId, originalId, second.spaceId],
+        )
+      ).rowCount;
+    expect(await shown(scene.owner.tenantId, onlySub)).toBe(1);
+    expect(await shown(editor.tenantId, theirs)).toBe(0);
+    expect(await projectLinks(editor, theirs, scene.sub)).toBe(0);
+    expect(await editorRows()).toEqual(theirsBefore);
+  });
+});

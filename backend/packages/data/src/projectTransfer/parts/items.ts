@@ -177,7 +177,7 @@ async function assertItemsCross(
   }
 }
 
-interface UsedOption {
+export interface UsedOption {
   /** Of the target. */
   propertyId: string;
   key: string;
@@ -186,7 +186,7 @@ interface UsedOption {
 }
 
 /** The options of system selects that a moved or copied item has, but for the areas of a project. */
-async function readUsedOptions(
+export async function readUsedOptions(
   client: PoolClient,
   set: ProjectSet,
   target: SystemSchema,
@@ -221,7 +221,7 @@ async function readUsedOptions(
   });
 }
 
-async function addOptions(client: PoolClient, used: readonly UsedOption[]): Promise<void> {
+export async function addOptions(client: PoolClient, used: readonly UsedOption[]): Promise<void> {
   for (const { propertyId, key, option } of used) {
     await client.query(
       `UPDATE properties SET config = jsonb_set(config, '{options}', coalesce(config -> 'options', '[]') || $3::jsonb)
@@ -258,7 +258,7 @@ async function readPersonalValues(client: PoolClient, set: ProjectSet, target: S
 }
 
 /** The edges made between copied people and companies, kept with each person's base: an unlink removes those only. */
-async function recordCompanyEdges(
+export async function recordCompanyEdges(
   { client, transfer }: TransferHalf,
   set: ProjectSet,
   copies: ReadonlyMap<string, CopiedItem>,
@@ -313,7 +313,7 @@ async function takeKeptNotes(client: PoolClient, set: ProjectSet, target: System
   return [...kept.values()];
 }
 
-async function insertPersonalValues(
+export async function insertPersonalValues(
   client: PoolClient,
   values: readonly PersonalValue[],
   ownerUserId: string,
@@ -398,7 +398,7 @@ async function insertMovedItems(
   );
 }
 
-interface CopiedItem {
+export interface CopiedItem {
   id: string;
   databaseKey: string;
   /** JSON text. */
@@ -409,7 +409,10 @@ interface CopiedItem {
  * The copies of the project's people, companies and shared files, by original: all values, but of the owner's own person
  * the name.
  */
-async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): Promise<Map<string, CopiedItem>> {
+export async function readCopies(
+  { client, transfer }: TransferHalf,
+  set: ProjectSet,
+): Promise<Map<string, CopiedItem>> {
   const originalIds = [...set.personIds, ...set.companyIds, ...set.fileCopyIds];
   const copies = new Map<string, CopiedItem>();
   const prepared = await readPreparedBlobs(client, transfer.id);
@@ -457,7 +460,7 @@ function withIds(json: string, ids: readonly (readonly [string, string])[]): str
   return next;
 }
 
-async function insertCopiedItems(
+export async function insertCopiedItems(
   client: PoolClient,
   copies: readonly CopiedItem[],
   ownerUserId: string,

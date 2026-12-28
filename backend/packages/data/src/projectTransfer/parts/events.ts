@@ -7,7 +7,11 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
-import { insertActiveSpaceEventBinding, putCalendarAddresses } from "../../calendar/calendarBindingStore.js";
+import {
+  insertActiveSpaceEventBinding,
+  putCalendarAddresses,
+  type BindingRole,
+} from "../../calendar/calendarBindingStore.js";
 import {
   listedDaysOfSeries,
   namesStart,
@@ -54,7 +58,7 @@ import { holdsItemsOf, projectNotShareable, type PartInsert, type TransferPart }
 const ACCOUNT_ROWS_STAY = { class: "stays" } as const;
 
 /** The live days of the series that do not move, for they are another project's. */
-async function readDaysLeftBehind(client: PoolClient, master: ItemRow, moved: readonly ItemRow[]): Promise<string[]> {
+async function readDaysLeftBehind(client: PoolClient, master: SeriesRow, moved: readonly DayRow[]): Promise<string[]> {
   const { rows } = await client.query<{ properties: Record<string, unknown> }>(
     `SELECT properties FROM items
       WHERE tenant_id = app_tenant_default() AND database_id = $1 AND deleted_at IS NULL AND properties->>$2 = $3
@@ -112,31 +116,54 @@ async function guardAccounts(client: PoolClient, set: ProjectSet): Promise<void>
   }
 }
 
-interface TakenSeries {
-  series: MovedSeries;
+export interface TakenSeries {
+  series: BoundSeries;
   /** The days whose items are in another project, which the series in the space leaves out. */
   daysElsewhere: string[];
-  pushes: readonly TakenEventPush[];
+  pushes: readonly Pick<TakenEventPush, "eventItemId" | "status" | "lastErrorCode">[];
   /** Whether the series in the space leaves out a day the provider still has. */
   cancels: boolean;
+  /** What the binding the series comes from says of its details; a new binding says neither. */
+  sharing?: { privateDetails: boolean; merged: boolean };
 }
 
-const isGivenUp = (push: TakenEventPush): boolean => push.status === "conflict" || push.status === "failed";
+type BoundKind = Extract<MovedSeries["kind"], { kind: "bound" }>;
+
+/** What binding a series reads of it; the binding of a member may have any role, and its account is not asked for. */
+type BoundSeries = {
+  kind: MovedSeries["kind"] | (Omit<BoundKind, "accountItemId" | "role"> & { role: BindingRole });
+  master: Pick<MovedSeries["master"], "id">;
+  days: readonly Pick<MovedSeries["days"][number], "id">[];
+};
+
+const isGivenUp = (push: Pick<TakenEventPush, "status">): boolean =>
+  push.status === "conflict" || push.status === "failed";
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
+type SeriesRow = Pick<ItemRow, "id" | "databaseId" | "properties">;
+type DayRow = Pick<ItemRow, "id" | "properties">;
+
 /**
- * The days the series in the space leaves out: those cancelled here, whose items stay with the owner, and those of the
- * items that are in another project. `cancels` says whether the provider of a bound series still has a cancelled one;
- * a day of another project is deleted nowhere.
+ * The days a series leaves out where it goes: those cancelled here, whose items stay, and those of the items that do
+ * not move with it; `exceptionDates` is the list that says so.
  */
-async function readLeftOutDays(client: PoolClient, { master, days, kind }: MovedSeries) {
-  if (!isEventSeriesRow(master.properties)) return { exceptionDates: null, cancels: false, daysElsewhere: [] };
+export async function readSeriesExceptions(client: PoolClient, master: SeriesRow, days: readonly DayRow[]) {
   const cancelled = await readCancelledStarts(client, master.databaseId, master);
   const elsewhere = await readDaysLeftBehind(client, master, days);
   // A day that was restored is live, so the list the series keeps must not leave it out.
   const live = days.map((day) => day.properties);
   const exceptionDates = listedDaysOfSeries(master.properties, [...cancelled, ...elsewhere], live);
+  return { cancelled, elsewhere, live, exceptionDates };
+}
+
+/**
+ * The days the series in the space leaves out, and whether the provider of a bound series still has a cancelled one; a
+ * day of another project is deleted nowhere.
+ */
+async function readLeftOutDays(client: PoolClient, { master, days, kind }: MovedSeries) {
+  if (!isEventSeriesRow(master.properties)) return { exceptionDates: null, cancels: false, daysElsewhere: [] };
+  const { cancelled, elsewhere, live, exceptionDates } = await readSeriesExceptions(client, master, days);
   let cancels = false;
   if (kind.kind === "bound") {
     const remote = await getEventRemoteState(client, master.id);
@@ -230,7 +257,9 @@ async function takeEvents(half: TransferHalf, set: ProjectSet, target: SystemSch
     await insertFacts(half.client, taken);
     await insertMailMeetings(half.client, target, mail);
     for (const { series: moved, daysElsewhere } of taken) {
-      if (daysElsewhere.length > 0) await insertDaysElsewhere(half.client, moved.master.id, daysElsewhere);
+      const seriesId = moved.master.id;
+      const marks = daysElsewhere.map((day) => ({ seriesId, day, itemSeriesId: seriesId, itemDay: day }));
+      if (marks.length > 0) await insertDaysElsewhere(half.client, marks);
     }
     await insertOwnResponses(half, target, responses);
     await bindInSpace(half, taken);
@@ -299,7 +328,11 @@ async function listTrashedDays(client: PoolClient, master: ItemRow): Promise<str
 }
 
 /** Every Event of the space is in its default calendar. */
-async function placeInCalendar(client: PoolClient, target: SystemSchema, eventIds: readonly string[]): Promise<void> {
+export async function placeInCalendar(
+  client: PoolClient,
+  target: SystemSchema,
+  eventIds: readonly string[],
+): Promise<void> {
   const calendar = await client.query<{ id: string }>(
     `SELECT id FROM items WHERE tenant_id = app_tenant_default() AND database_id = $1 AND deleted_at IS NULL
         AND properties->'isDefault' = 'true'::jsonb
@@ -319,7 +352,7 @@ async function placeInCalendar(client: PoolClient, target: SystemSchema, eventId
 }
 
 /** A timed Event without a zone of its own keeps the one it was read in. */
-async function applyPatches(
+export async function applyPatches(
   client: PoolClient,
   patches: readonly { itemId: string; properties: Record<string, unknown>; snapshotZone: string | null }[],
   sourceZone: string,
@@ -346,9 +379,9 @@ async function applyPatches(
 }
 
 /** Binds each bound series to the owner's calendar, with the changes its provider still needs. */
-async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly TakenSeries[]): Promise<void> {
+export async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly TakenSeries[]): Promise<void> {
   const spaceId = transfer.spaceTenantId;
-  for (const { series, pushes, cancels } of taken) {
+  for (const { series, pushes, cancels, sharing } of taken) {
     const { kind } = series;
     if (kind.kind !== "bound") continue;
     const masterId = series.master.id;
@@ -359,8 +392,8 @@ async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly T
       role: kind.role,
       calendarItemId: kind.calendarItemId,
       writable: kind.writable,
-      privateDetails: false,
-      merged: false,
+      privateDetails: sharing?.privateDetails ?? false,
+      merged: sharing?.merged ?? false,
     });
     await putCalendarAddresses(client, transfer.ownerUserId, kind.calendarItemId, kind.calendarAddresses);
     // A locked series sends nothing at the move: not to a mirror, and nothing its guests would be told of. A push that

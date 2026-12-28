@@ -102,6 +102,17 @@ export async function forgetKeptDay(client: Queryable, key: KeptDayKey): Promise
   return result.rowCount === 1;
 }
 
+/** Makes what is kept of days of the space series among `eventIds` in `from` name the space `to`. */
+export async function rekeyKeptDays(
+  db: Queryable,
+  eventIds: readonly string[],
+  from: string,
+  to: string,
+): Promise<void> {
+  const sql = "UPDATE bound_event_kept_days SET space_tenant_id = $3 WHERE space_tenant_id = $2";
+  await db.query(`${sql} AND space_event_id = ANY($1::uuid[])`, [eventIds, from, to]);
+}
+
 /** Deletes what was kept before `cutoff`; returns the rows deleted. */
 export async function deleteExpiredKeptDays(client: Queryable, cutoff: Date): Promise<number> {
   const result = await client.query("DELETE FROM bound_event_kept_days WHERE kept_at < $1", [cutoff]);

@@ -66,6 +66,7 @@ export const STEPS_WITH_WAITING_MOVE: TransferSteps = {
   return: { prepare: [], settle: [] },
   item: { prepare: [], settle: [] },
   itemOut: { prepare: [], settle: [] },
+  itemBetween: { prepare: [], settle: [] },
 };
 
 /** The registered steps, each with its error handed to `onError` before the job stores the outcome without it. */
@@ -91,6 +92,7 @@ export function observingErrors(onError: (step: string, error: unknown) => void)
     return: plan(TRANSFER_STEPS.return),
     item: plan(TRANSFER_STEPS.item),
     itemOut: plan(TRANSFER_STEPS.itemOut),
+    itemBetween: plan(TRANSFER_STEPS.itemBetween),
   };
 }
 

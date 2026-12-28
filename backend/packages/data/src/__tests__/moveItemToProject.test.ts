@@ -713,10 +713,7 @@ describe("a refused move", () => {
     const viewers = await item(viewer, "tasks", { name: "Look" });
     const stranger = await newShareOwner(adminPool, pool);
     const strangers = await item(stranger, "tasks", { name: "Peek" });
-    const notShareable = { code: "item_not_shareable", details: { reason: null, events: [] } };
     const cases: [string, ShareOwner, string, string | null, object][] = [
-      ["the owner moves between two of theirs", owner, task, second.root, notShareable],
-      ["a subproject between two of theirs", owner, sub, second.root, notShareable],
       ["into one they only edit", owner, task, foreign.root, { code: "space_owner_required" }],
       ["an editor moves out", shared.editor, task, null, { code: "space_owner_required" }],
       ["a viewer moves out", viewer, task, null, { code: "space_read_only" }],

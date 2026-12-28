@@ -19,7 +19,7 @@ import {
   type TransferBlobRow,
 } from "./transferBlobsStore.js";
 import { deleteEverywhere, TransferLeaseLostError, type TransferStorages } from "./transferStorage.js";
-import { isWayOut, TransferFailedError, type ProjectTransfer } from "./transferStore.js";
+import { TransferFailedError, type ProjectTransfer } from "./transferStore.js";
 import type { TransferRun } from "./transferSteps.js";
 
 /** How often a long copy records that it advanced. */
@@ -162,6 +162,15 @@ async function hasRunningExport(client: PoolClient): Promise<boolean> {
   return rows.length > 0;
 }
 
+/** The tenant the files of a transfer are read in and the one they are written for. */
+function tenantsOfFiles(transfer: ProjectTransfer): readonly [string, string] {
+  if (transfer.direction === "share") return [transfer.personalTenantId, transfer.spaceTenantId];
+  if (transfer.direction === "return") return [transfer.spaceTenantId, transfer.personalTenantId];
+  const { sourceTenantId, targetTenantId } = transfer;
+  if (sourceTenantId === null || targetTenantId === null) throw new Error("A move of an item names its tenants");
+  return [sourceTenantId, targetTenantId];
+}
+
 /**
  * Deletes the files of a moved transfer that nothing names: the sources whose rows the move deleted, the copies the
  * other tenant has no use for and what interrupted attempts left. No source is deleted before every copy the other
@@ -173,10 +182,7 @@ export async function settleBlobs(
   storage: TransferStorages,
   hold: (client: PoolClient) => Promise<void>,
 ): Promise<void> {
-  const [sourceTenantId, targetTenantId] =
-    transfer.direction === "return" || isWayOut(transfer)
-      ? [transfer.spaceTenantId, transfer.personalTenantId]
-      : [transfer.personalTenantId, transfer.spaceTenantId];
+  const [sourceTenantId, targetTenantId] = tenantsOfFiles(transfer);
   const inTenant = <T>(tenantId: string, read: (client: PoolClient) => Promise<T>): Promise<T> =>
     runInTenant(tenantId, () => withTransaction(pool, read));
   const rows = await inTenant(transfer.personalTenantId, (client) => listTransferBlobs(client, transfer.id));

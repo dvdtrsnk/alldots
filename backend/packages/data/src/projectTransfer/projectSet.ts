@@ -182,7 +182,7 @@ async function listRowsOf(client: PoolClient, databaseIds: readonly string[]): P
 }
 
 /** With `projectId`, without the links a return of another project made. */
-async function listLinked(
+export async function listLinked(
   client: PoolClient,
   itemIds: readonly string[],
   databaseId: string,

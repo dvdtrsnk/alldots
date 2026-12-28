@@ -19,9 +19,11 @@ export interface PersonalSpaceLinkInput {
   metadata: string;
 }
 
+/** With `skipKept` a pointer the person has already, between the same two items, stays as it is. */
 export async function insertPersonalSpaceLinks(
   client: PoolClient,
   links: readonly PersonalSpaceLinkInput[],
+  { skipKept = false }: { skipKept?: boolean } = {},
 ): Promise<void> {
   if (links.length === 0) return;
   const result = await client.query(
@@ -30,7 +32,8 @@ export async function insertPersonalSpaceLinks(
      SELECT id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b,
             metadata::jsonb - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
        FROM unnest($1::uuid[], $2::text[], $3::text[], $4::uuid[], $5::uuid[], $6::uuid[], $7::uuid[], $8::text[])
-         AS link (id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)`,
+         AS link (id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+     ${skipKept ? "ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO NOTHING" : ""}`,
     [
       links.map((link) => link.id),
       links.map((link) => link.databaseKey),
@@ -42,7 +45,7 @@ export async function insertPersonalSpaceLinks(
       links.map((link) => link.metadata),
     ],
   );
-  requireRowCount(result, links.length, "personal_space_links insert");
+  if (!skipKept) requireRowCount(result, links.length, "personal_space_links insert");
 }
 
 /** Rewrites the ends of older pointers that name one of `itemIds` where it was, in `fromTenantId`. */
@@ -59,6 +62,50 @@ export async function repointPersonalSpaceLinks(
       WHERE tenant_id = app_tenant_default()
         AND ((item_a_tenant_id = $2 AND item_a = ANY($1::uuid[])) OR (item_b_tenant_id = $2 AND item_b = ANY($1::uuid[])))`,
     [itemIds, fromTenantId, toTenantId],
+  );
+}
+
+/**
+ * Makes the pointers that name an item of the space by a key of `folded` name the item it maps to; of two that then
+ * say the same, one stays.
+ */
+export async function foldPointedItems(
+  client: PoolClient,
+  spaceTenantId: string,
+  folded: ReadonlyMap<string, string>,
+): Promise<void> {
+  if (folded.size === 0) return;
+  const end = (tenantId: string, id: string) => (tenantId === spaceTenantId ? (folded.get(id) ?? id) : id);
+  const moved = (await lockPersonalSpaceLinks(client, spaceTenantId)).flatMap((link) => {
+    const itemA = end(link.item_a_tenant_id, link.item_a);
+    const itemB = end(link.item_b_tenant_id, link.item_b);
+    if (itemA === link.item_a && itemB === link.item_b) return [];
+    return {
+      id: link.id,
+      databaseKey: link.database_key,
+      relationKey: link.relation_key,
+      itemATenantId: link.item_a_tenant_id,
+      itemA,
+      itemBTenantId: link.item_b_tenant_id,
+      itemB,
+      metadata: link.metadata,
+    };
+  });
+  await deletePersonalSpaceLinks(
+    client,
+    moved.map((link) => link.id),
+  );
+  await insertPersonalSpaceLinks(client, moved, { skipKept: true });
+}
+
+/** The items of the space that a pointer of the person names, the pointers locked to the end of the transaction. */
+export async function listPointedSpaceItems(client: PoolClient, spaceTenantId: string): Promise<Set<string>> {
+  const links = await lockPersonalSpaceLinks(client, spaceTenantId);
+  return new Set(
+    links.flatMap((link) => [
+      ...(link.item_a_tenant_id === spaceTenantId ? [link.item_a] : []),
+      ...(link.item_b_tenant_id === spaceTenantId ? [link.item_b] : []),
+    ]),
   );
 }
 

@@ -3,11 +3,13 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
+import { z } from "zod";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { projectAgentGuidanceVersionStore } from "../../projectAgentGuidanceVersionStore.js";
 import { resolveProblem } from "../../semp/sempProblemsStore.js";
+import type { SpaceAgent } from "./agentReturn.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
-import { insertParkedRows, parkTakenRows } from "../parkedRowsStore.js";
+import { insertParkedRows, parkTakenRows, listParkedRows, replaceParkedHeartbeat } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
 import { mapSystemIds, readSystemSchema, type SystemSchema } from "../systemSchema.js";
 import { NotPreparedError } from "../transferStorage.js";
@@ -251,19 +253,23 @@ async function takeAgent(half: TransferHalf, set: ProjectSet, target: SystemSche
   const copies = await takeHeartbeats(half, heartbeats, mapSystemIds(await readSystemSchema(client), target));
 
   return async ({ client: space }) => {
-    for (const row of guidance) {
-      await space.query(`INSERT INTO project_agent_guidance_versions (project_item_id, last_version) VALUES ($1, $2)`, [
-        row.project_item_id,
-        row.updated_at,
-      ]);
-      await space.query(
-        `INSERT INTO project_agent_guidance (project_item_id, owner_user_id, markdown, updated_at, updated_by)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [row.project_item_id, row.owner_user_id, row.markdown, row.updated_at, row.updated_by],
-      );
-    }
+    await insertGuidance(space, guidance);
     await insertHeartbeats(space, copies);
   };
+}
+
+async function insertGuidance(client: PoolClient, guidance: readonly MovedGuidance[]): Promise<void> {
+  for (const row of guidance) {
+    await client.query(`INSERT INTO project_agent_guidance_versions (project_item_id, last_version) VALUES ($1, $2)`, [
+      row.project_item_id,
+      row.updated_at,
+    ]);
+    await client.query(
+      `INSERT INTO project_agent_guidance (project_item_id, owner_user_id, markdown, updated_at, updated_by)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [row.project_item_id, row.owner_user_id, row.markdown, row.updated_at, row.updated_by],
+    );
+  }
 }
 
 async function resolveProjectProblems(client: PoolClient, projectItemIds: readonly string[]): Promise<void> {
@@ -388,4 +394,75 @@ function madeAs(heartbeat: MovedHeartbeat): Record<string, unknown> {
 
 export function isAsMade(heartbeat: MovedHeartbeat, made: Record<string, unknown>): boolean {
   return isDeepStrictEqual(madeAs(heartbeat), made);
+}
+
+/**
+ * In the person's own tenant: ties each of their heartbeats that a space has a copy of to the copy under its id in
+ * `ids`, with what the move made of it in the words of that space, so a later return still knows its original.
+ */
+export async function relinkMovedHeartbeats(
+  client: PoolClient,
+  spaceTenantId: string,
+  ids: ReadonlyMap<string, string>,
+  systemIds: ReadonlyMap<string, string>,
+): Promise<void> {
+  const parked = await listParkedRows(client, spaceTenantId, "project_heartbeats");
+  for (const row of parked) {
+    const id = ids.get(row.id);
+    if (id === undefined) continue;
+    const made = Object.fromEntries(
+      Object.entries(row.made).map(([key, value]) => [
+        key,
+        key === "rule" || key === "action_config"
+          ? mapIds(z.record(z.string(), z.unknown()).parse(value), systemIds)
+          : value,
+      ]),
+    );
+    await replaceParkedHeartbeat(client, spaceTenantId, row.id, { ...row, id, made });
+    // None for a heartbeat whose original the person has deleted.
+    const originals = await client.query<{ id: string }>(
+      `SELECT id FROM project_heartbeats WHERE tenant_id = app_tenant_default() AND transferred_to = $1 FOR UPDATE`,
+      [row.id],
+    );
+    for (const original of originals.rows) {
+      const tied = await client.query(
+        "UPDATE project_heartbeats SET transferred_to = $2 WHERE tenant_id = app_tenant_default() AND id = $1",
+        [original.id, id],
+      );
+      requireAffectedRows(tied, "Heartbeat original tie");
+    }
+  }
+}
+
+/**
+ * Puts the agent of projects that left one space into another, as a share writes one: instructions as they are, and
+ * each heartbeat as a new one that carries its rule and due time. How its runs ended stays with the space it left.
+ */
+export async function insertMovedAgent(
+  client: PoolClient,
+  agent: SpaceAgent,
+  moved: {
+    ownerUserId: string;
+    itemIds: ReadonlySet<string>;
+    systemIds: ReadonlyMap<string, string>;
+    /** The id each heartbeat gets. */
+    heartbeatIds: ReadonlyMap<string, string>;
+  },
+): Promise<void> {
+  const guidance = agent.guidance
+    .filter((row) => moved.itemIds.has(row.project_item_id) && row.markdown !== "")
+    .map((row) => ({ ...row, owner_user_id: moved.ownerUserId }));
+  await insertGuidance(client, guidance);
+  await insertHeartbeats(
+    client,
+    agent.heartbeats.map((original) => ({
+      ...original,
+      id: moved.heartbeatIds.get(original.id) ?? randomUUID(),
+      rule: mapIds(original.rule, moved.systemIds),
+      action_config: mapIds(original.action_config, moved.systemIds),
+      next_fire_at: original.enabled ? original.next_fire_at : null,
+      last_error: null,
+      carried_outcome: null,
+    })),
+  );
 }

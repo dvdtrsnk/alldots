@@ -1058,8 +1058,8 @@ describe("a value taken over across what leaves and what stays", () => {
 });
 
 describe("each kind that a shared project holds", () => {
-  it("is refused between two shared projects and moves out to the owner", async () => {
-    const { owner, shared, filled } = await sharedWith(async (person, root) => {
+  it("moves out to the owner", async () => {
+    const { owner, filled } = await sharedWith(async (person, root) => {
       const linked = (moduleId: string, name: string) =>
         person.world.newLinkedItem(moduleId, "project", root, {
           name,
@@ -1075,17 +1075,7 @@ describe("each kind that a shared project holds", () => {
         subproject,
       };
     });
-    const second = await secondShared(owner);
     const items = Object.values(filled);
-    const notShareable = { code: "item_not_shareable", details: { reason: null, events: [] } };
-    const before = await written(owner.tenantId, shared.spaceId, second.shared.spaceId);
-
-    for (const id of items) {
-      await expect(move(owner, id, second.project), id).rejects.toMatchObject(notShareable);
-      await expect(move(owner, id, second.project, true), id).rejects.toMatchObject(notShareable);
-      await expect(move(owner, id, null, true), id).resolves.toMatchObject({ kind: "preview" });
-    }
-    expect(await written(owner.tenantId, shared.spaceId, second.shared.spaceId)).toEqual(before);
 
     for (const id of items) await moveOut(owner, id, null);
     for (const id of items) expect(await tenantsOf(id), id).toEqual([owner.tenantId]);

@@ -214,7 +214,7 @@ describe("moveBetweenOwnTenants, of a single item", () => {
           userId: editor.userId,
           personalTenantId: editor.tenantId,
           spaceTenantId: spaceId,
-          leaving: false,
+          sourceSpaceId: null,
           itemId: task,
           targetProjectId: root,
         }),
@@ -251,12 +251,12 @@ describe("moveBetweenOwnTenants, of a single item", () => {
     [
       "a source that is not the person's personal tenant",
       "UPDATE project_transfers SET source_tenant_id = gen_random_uuid() WHERE space_tenant_id = $1 AND owner_user_id = $2",
-      "personal tenant and the space",
+      "space_closed",
     ],
     [
       "a target that is not the space",
       "UPDATE project_transfers SET target_tenant_id = gen_random_uuid() WHERE space_tenant_id = $1 AND owner_user_id = $2",
-      "personal tenant and the space",
+      "spaces of theirs alone",
     ],
   ])("enters no tenant for %s", async (_label, change, message) => {
     const { transfer, editor, spaceId } = await newItemTransfer();
@@ -311,7 +311,7 @@ describe("moveBetweenOwnTenants, of a single item leaving a space", () => {
           userId: owner.userId,
           personalTenantId: owner.tenantId,
           spaceTenantId: spaceId,
-          leaving: true,
+          sourceSpaceId: spaceId,
           itemId: task,
           targetProjectId: null,
         }),

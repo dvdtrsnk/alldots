@@ -96,8 +96,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   `project_item_id`, `direction`, `trash_after`, `state`, `lease_id`, `lease_until`, `attempts`, `progress_at`,
   `error_code`, `bytes_total`, `bytes_done`, `calendar_write_through`, `removed_member_ids`, `unrestored_counts`, `created_at`,
   `finished_at`, `source_tenant_id`, `target_tenant_id`, `target_project_id`) with the primary key `id`: one move of a
-  project between its owner's personal tenant and the space it has of its own, or of a single item into or out of a shared
-  project (direction `item`; see _Project spaces_). It holds ids and states and
+  project between its owner's personal tenant and the space it has of its own, or of a single item into, out of or
+  between shared projects (direction `item`; see _Project spaces_). It holds ids and states and
   no content; a failure is stored as a code. Two partial unique indexes allow one `preparing` transfer per project and one
   per space; the second leaves out the direction `item`, of which several items may be on their way at once. The space and the project have no key, since a finished transfer outlives the purge of its space; the owner
   and the personal tenant have one. Its only writer is `projectTransfer/transferStore.ts`, and only `alldots_data` holds a
@@ -427,13 +427,19 @@ a file, a transcript or a project with its subtree into another project (`projec
 decides the dry run and the move alike). Within one tenant it is the ordinary change of the relation. From the person's
 personal tenant into a shared project it is a transfer with the direction `item`, which its owner and editors may start;
 out of a shared project the direction `item` runs from the space to the personal tenant of its owner, who alone may start
-it, and a move between two shared projects is refused (`409 item_not_shareable` for the owner of both). What moves is closed as the set of
+it, and between two shared projects from one space to the other, which only the owner of both may start. What moves is closed as the set of
 a project is (`projectTransfer/itemSet.ts`), loses its former projects and gets the target one. On the way in its tasks
 are assigned to the person who moves it, and a copy the space already has of a person, a company or a file of the same
 original is used and keeps its `base`. On the way out what moves is taken and brought as a return does for a whole space, restricted to the set, and the space
 lives on (`projectTransfer/moveItemOut.ts`): the tasks lose their assignees, the copies of people and companies stay and
 the items are linked to their originals, a copied file or page folds into the one the person has, an edge to something
 that stays becomes a pointer of theirs, and a page leaves a detached document and a `document` row of `moved_ids` behind.
+Between two shared projects (`projectTransfer/moveItemBetween.ts`) the source gives the set as on the way out, what the
+person keeps about it is re-keyed to the target in their personal tenant, and the target takes it with the person's own
+values and habits; what other members keep for themselves does not cross. A conversation that a staying project shows too
+stays in the source and the target gets a copy, as on the way out. People and companies are copied from the
+person's originals, never from the copies of the source; the copies the target has are read before the transaction and
+checked in it, which rolls back and runs again when they differ.
 A move without files and pages is done in the request; another one, or one the request could
 not finish, is the transfer's job, and the item stays where it is until the commit. While an item's transfer is
 `preparing`, this route refuses to move that item elsewhere, within their own tenant neither; an ordinary relation write
@@ -640,19 +646,26 @@ The rules:
   "Every transaction"); and to stamp the envelope of the job that the end of a membership in another tenant queues
   for its space (`formerMemberUnassign`, _The end of a membership_). Do not use it for other work in the caller's tenant, which would then run without the member's
   checks.
-- `moveBetweenOwnTenants(pool, transferId, { readHalf, writeHalf })` (`projectTransfer/moveBetweenOwnTenants.ts`) is the
-  one transaction over two tenants. It starts in a system scope outside every transaction. Under the lock of the
-  transfer's row it takes both tenants from that row alone, and it checks that the transfer waits for its move, that the
+- `moveBetweenOwnTenants(pool, transferId, { readHalf, bookHalf, writeHalf })` (`projectTransfer/moveBetweenOwnTenants.ts`) is the
+  one transaction over more than one tenant. It starts in a system scope outside every transaction. Under the lock of the
+  transfer's row it takes the tenants from that row alone, and it checks that the transfer waits for its move, that the
   personal tenant is the person's, that their account is active and that they are the active owner of the space. For
-  the direction `item` the source and the target must be that personal tenant and the space. Into the space the person is
+  the direction `item` the source and the target must be that personal tenant and the space, or two spaces of which the
+  target is the transfer's space. Into the space the person is
   an active owner or editor of it, with the tenant row of the space and then the membership held `FOR SHARE` to the
   commit, so a removal, a change of role and the end of the sharing wait for the move or refuse it. Out of the space the
   person is its active owner, and the tenant row and every membership are locked as the return locks them, so no member
-  writes while the set is read and taken. An account that is not active
+  writes while the set is read and taken. Between two spaces the person is the active owner of both: the two tenant rows
+  are locked in the order of their ids and then the memberships in the same order, so that moves in opposite directions
+  end. An account that is not active
   moves nothing and leaves the transfer `preparing`. A return that has moved already, run
   again by the purge for rows that came late, is accepted in `settling` or `done` when the space is `deleting`; it has
   no membership left to check. `readHalf` runs in the scope of the tenant
-  the project leaves, `writeHalf` in that of the one it comes to. Each half is a managed transaction of its own tenant:
+  the project leaves, `writeHalf` in that of the one it comes to. Between two spaces, and only there, `bookHalf` runs
+  between them in the scope of the personal tenant. It writes what that tenant keeps about the items and the transfer:
+  the map of copies, parked rows, pointers, `moved_ids` rows of pages, create keys, merge proposals, hand-offs of Semp,
+  places of projects, shown health records, the link of a heartbeat to its copy, the state, kept days, companions and kept mail of events, the rows of shared pages,
+  notifications and the transfer's own rows and job. It writes no row of an item, no page and no bytes. Each half is a managed transaction of its own tenant:
   what the first registered for the end of its transaction has run before the tenant changes, so a job, a search document
   or a callback never belongs to the other one. Every statement runs as the ordinary role and sees the rows of one tenant.
   A whole project and a single item both move this way; what is permitted for them is stated in _Tenant kinds and

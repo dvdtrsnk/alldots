@@ -15,8 +15,9 @@ import {
   takeSharedMailRecords,
   takeSharedMailSourcesOfProjects,
   type SharedMailSource,
+  listSharedMailSources,
 } from "../mail/sharedMail/sharedMailStore.js";
-import { requireSpaceDatabaseId } from "../mail/sharedMail/spaceThreads.js";
+import { requireSpaceDatabaseId, resolveKeptThreadId } from "../mail/sharedMail/spaceThreads.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { listSpaceMembers } from "../tenancy/membershipsStore.js";
 import { getUserTenantBinding } from "../tenancy/tenantsStore.js";
@@ -35,6 +36,9 @@ export interface TakenMail {
   attachments: readonly { messageItemId: string; blobId: string | null; row: string }[];
   aliases: readonly { toThreadId: string; row: string }[];
   sources: readonly SharedMailSource[];
+  /** The rows of those sources and of the members' contributions to the messages, as JSON text. */
+  sourceRows: readonly string[];
+  contributionRows: readonly string[];
   /** The search documents of the messages: mail is not indexed again from its item, as other items are. */
   searchRows: readonly { itemId: string; row: string }[];
 }
@@ -96,6 +100,9 @@ export async function listMailItemsOfProjects(
 /** Rows of kept mail as JSON text, with who added them. */
 interface MailRows {
   sources: readonly SharedMailSource[];
+  /** The rows of those sources and of the members' contributions to the messages. */
+  sourceRows: readonly string[];
+  contributionRows: readonly string[];
   aliases: readonly string[];
   attachments: readonly string[];
   searchRows: readonly string[];
@@ -151,6 +158,10 @@ export async function copyKeptMail(
         AND relation_definition_id <> $2`,
     [itemIds, projectDefinitionId],
   );
+  const contributions = await read(
+    `SELECT to_jsonb(x)::text AS row FROM shared_mail_messages x
+      WHERE x.tenant_id = app_tenant_default() AND x.email_id = ANY($1::uuid[])`,
+  );
   const sources = await takeSharedMailSourcesOfProjects(client, {
     threadItemIds: itemIds,
     definitionId: projectDefinitionId,
@@ -171,7 +182,9 @@ export async function copyKeptMail(
       metadata: edge.metadata,
     })),
     mail: {
-      sources: sources.map((source) => ({ ...source, threadId: renamed(source.threadId) })),
+      sources: sources.taken.map((source) => ({ ...source, threadId: renamed(source.threadId) })),
+      sourceRows: copy(sources.rows),
+      contributionRows: copy(contributions),
       // An alias stays with the conversation it was made for.
       aliases: [],
       attachments: copy(attachments),
@@ -189,8 +202,11 @@ export async function copyKeptMail(
 export async function takeMail(client: PoolClient, itemIds?: readonly string[], copies?: MailRows): Promise<TakenMail> {
   await lockMailThreadMutation(client);
   const only = itemIds ? [...itemIds] : null;
-  const { sources, contributions } = await takeSharedMailRecords(client, only);
-  logger.debug({ sources: sources.length, contributions }, "Taking the kept mail out of the space");
+  const shared = await takeSharedMailRecords(client, only);
+  logger.debug(
+    { sources: shared.sources.length, contributions: shared.contributionRows.length },
+    "Taking the kept mail out of the space",
+  );
   const ofThread = `$1::uuid[] IS NULL OR x.to_thread_id IN (SELECT t.id FROM mail_threads t
     WHERE t.tenant_id = x.tenant_id AND t.item_id = ANY($1::uuid[]))`;
   const aliases = await takeRows(client, "mail_thread_aliases", ofThread, [only]);
@@ -211,7 +227,9 @@ export async function takeMail(client: PoolClient, itemIds?: readonly string[], 
   const messages = await takeRows(client, "mail_message_meta", ofItem, [only]);
   const threads = await takeRows(client, "mail_threads", ofItem, [only]);
   return readTakenMail({
-    sources: [...sources, ...(copies?.sources ?? [])],
+    sources: [...shared.sources, ...(copies?.sources ?? [])],
+    sourceRows: [...shared.sourceRows, ...(copies?.sourceRows ?? [])],
+    contributionRows: [...shared.contributionRows, ...(copies?.contributionRows ?? [])],
     aliases: [...aliases, ...(copies?.aliases ?? [])],
     attachments: [...attachments, ...(copies?.attachments ?? [])],
     searchRows: [...searchRows, ...(copies?.searchRows ?? [])],
@@ -220,9 +238,20 @@ export async function takeMail(client: PoolClient, itemIds?: readonly string[], 
   });
 }
 
-function readTakenMail({ sources, aliases, attachments, searchRows, messages, threads }: MailRows): TakenMail {
+function readTakenMail({
+  sources,
+  sourceRows,
+  contributionRows,
+  aliases,
+  attachments,
+  searchRows,
+  messages,
+  threads,
+}: MailRows): TakenMail {
   return {
     sources,
+    sourceRows,
+    contributionRows,
     searchRows: searchRows.map((row) => ({ itemId: searchRow.parse(JSON.parse(row)).item_id, row })),
     aliases: aliases.map((row) => ({ toThreadId: aliasRow.parse(JSON.parse(row)).to_thread_id, row })),
     attachments: attachments.map((row) => {
@@ -306,23 +335,94 @@ export async function planKeptMail(
   content: SpaceContent,
   ownerUserId: string,
 ): Promise<KeptMailPlan> {
-  const { mail } = content;
-  await lockMailThreadMutation(client);
-  const items = new Map(content.items.map((item) => [item.id, item]));
-  const into = new Map<string, OwnThread[]>();
-  const folded = new Map<string, string>();
-  for (const thread of mail.threads) {
+  const plan = await planFold(client, content, async (thread) => {
     const own = new Map<string, OwnThread>();
-    for (const source of mail.sources) {
+    for (const source of content.mail.sources) {
       if (source.threadId !== thread.id || source.userId !== ownerUserId || source.removedAt !== null) continue;
       const found = await readLiveOwnThread(client, source.sourceThreadId);
       if (found) own.set(found.threadId, found);
     }
-    const [first] = own.values();
+    return [...own.values()];
+  });
+  return {
+    ...plan,
+    threadItemIds: new Set(content.mail.threads.map((thread) => thread.itemId)),
+    messageItemIds: new Set(content.mail.messages.map((message) => message.itemId)),
+  };
+}
+
+/**
+ * Decides, in the space the mail comes to, which conversations it keeps already: one of the same source of a member, or
+ * one with a message of the same conversation. A space holds one kept thread of each. Writes nothing.
+ */
+export async function planKeptMailInSpace(client: PoolClient, content: SpaceContent): Promise<KeptMailPlan> {
+  const items = new Map(content.items.map((item) => [item.id, item]));
+  const plan = await planFold(client, content, async (thread) => {
+    const sources = await listSharedMailSources(client, {
+      sourceThreadIds: content.mail.sources.filter((s) => s.threadId === thread.id).map((s) => s.sourceThreadId),
+      includeRemoved: true,
+    });
+    const bySource: string[] = [];
+    for (const source of sources) {
+      const threadId = await resolveKeptThreadId(client, source.threadId);
+      if (threadId !== null) bySource.push(threadId);
+    }
+    const messages = content.mail.messages.filter((message) => message.threadId === thread.id);
+    const keys = new Set(
+      messages.map((message) => messageKey(message.messageId, message.sender, dateOf(items, message.itemId))),
+    );
+    const { rows } = await client.query<{
+      thread_id: string;
+      thread_item_id: string;
+      message_id: string;
+      sender: string | null;
+      date: string | null;
+    }>(
+      `SELECT t.id AS thread_id, t.item_id AS thread_item_id, m.message_id,
+              m.envelope->'from'->>'address' AS sender, NULLIF(i.properties->>'date', '') AS date
+         FROM mail_threads t
+         LEFT JOIN mail_message_meta m ON m.tenant_id = t.tenant_id AND m.thread_id = t.id
+         LEFT JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id
+        WHERE t.tenant_id = app_tenant_default() AND (t.id = ANY($1::uuid[]) OR m.message_id = ANY($2::text[]))
+        ORDER BY t.id`,
+      [bySource, messages.map((message) => message.messageId)],
+    );
+    const kept = rows.filter(
+      (row) =>
+        bySource.includes(row.thread_id) || keys.has(messageKey(row.message_id, normalized(row.sender), row.date)),
+    );
+    return [
+      ...new Map(kept.map((row) => [row.thread_id, { threadId: row.thread_id, itemId: row.thread_item_id }])).values(),
+    ];
+  });
+  const folds = (itemIds: readonly string[]) => new Set(itemIds.filter((itemId) => plan.folded.has(itemId)));
+  return {
+    ...plan,
+    threadItemIds: folds(content.mail.threads.map((thread) => thread.itemId)),
+    messageItemIds: folds(content.mail.messages.map((message) => message.itemId)),
+  };
+}
+
+async function planFold(
+  client: PoolClient,
+  content: SpaceContent,
+  findKept: (thread: SpaceContent["mail"]["threads"][number]) => Promise<readonly OwnThread[]>,
+): Promise<Pick<KeptMailPlan, "into" | "folded">> {
+  const { mail } = content;
+  await lockMailThreadMutation(client);
+  const items = new Map(content.items.map((item) => [item.id, item]));
+  const into = new Map<string, readonly OwnThread[]>();
+  const folded = new Map<string, string>();
+  for (const thread of mail.threads) {
+    const own = await findKept(thread);
+    const [first] = own;
     if (!first) continue;
-    into.set(thread.id, [...own.values()]);
+    into.set(thread.id, own);
     folded.set(thread.itemId, first.itemId);
-    const has = await readOwnMessages(client, [...own.keys()]);
+    const has = await readOwnMessages(
+      client,
+      own.map((kept) => kept.threadId),
+    );
     for (const message of mail.messages) {
       if (message.threadId !== thread.id) continue;
       const key = messageKey(message.messageId, message.sender, dateOf(items, message.itemId));
@@ -330,12 +430,7 @@ export async function planKeptMail(
       if (ownItemId !== undefined) folded.set(message.itemId, ownItemId);
     }
   }
-  return {
-    into,
-    folded,
-    threadItemIds: new Set(mail.threads.map((thread) => thread.itemId)),
-    messageItemIds: new Set(mail.messages.map((message) => message.itemId)),
-  };
+  return { into, folded };
 }
 
 /**
@@ -513,6 +608,8 @@ export async function linkKeptThreads(
   plan: KeptMailPlan,
   target: SystemSchema,
   rootProjectId: string,
+  /** A space keeps its threads as they are; only the person's own tenant takes one out of the trash. */
+  inSpace = false,
 ): Promise<void> {
   const { mail } = content;
   if (mail.threads.length === 0) return;
@@ -523,7 +620,8 @@ export async function linkKeptThreads(
     const [projectId] = await readSourceProjects(client, mail, thread.id, rootProjectId);
     if (projectId === undefined) continue;
     for (const threadItemId of own) {
-      if (plan.into.has(thread.id) && !trashedInSpace.has(thread.itemId)) await showOwnThread(client, threadItemId);
+      if (!inSpace && plan.into.has(thread.id) && !trashedInSpace.has(thread.itemId))
+        await showOwnThread(client, threadItemId);
       if (await hasProject(client, definition.id, threadItemId)) continue;
       const [itemA, itemB] = definition.side === "a" ? [threadItemId, projectId] : [projectId, threadItemId];
       await insertEdgeWithRoom(client, {
