@@ -2,7 +2,11 @@
 // personal tenant; `space_tenant_id` and the two project ids are no foreign keys.
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { requireAffectedRows } from "../db/pool.js";
+import { ValidationError } from "../errors.js";
+import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 
 export interface SharedProjectPlace {
   spaceId: string;
@@ -121,4 +125,25 @@ export async function upsertSharedProjectPlace(client: PoolClient, place: PlaceU
     ],
   );
   return toPlace(rows[0]);
+}
+
+/** The area options of the person's own projects, their column held so an option cannot be removed meanwhile. */
+export async function lockOwnAreaOptions(client: PoolClient): Promise<Set<string>> {
+  const projects = await getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
+  const property = projects && (await getPropertyByKey(client, projects.id, "tags"));
+  if (!property) throw new Error("The tenant has no areas of projects");
+  const { rows } = await client.query<{ key: string }>(
+    `SELECT option.value ->> 'key' AS key
+       FROM (SELECT config FROM properties WHERE tenant_id = app_tenant_default() AND id = $1 FOR SHARE) locked
+      CROSS JOIN LATERAL jsonb_array_elements(coalesce(locked.config -> 'options', '[]')) option`,
+    [property.id],
+  );
+  return new Set(rows.map((row) => row.key));
+}
+
+/** Refuses areas that are not among the person's own options. */
+export function assertOwnAreas(areas: readonly string[], options: ReadonlySet<string>): void {
+  if (areas.some((area) => !options.has(area))) {
+    throw new ValidationError("'areas' must be options of your projects' areas", { field: "areas" });
+  }
 }

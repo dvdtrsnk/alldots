@@ -1108,6 +1108,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "runPropertyTypeMigrationJob",
   "runRefusingPointerRivals",
   "runWithAdoptedResponses",
+  "saveFollowedAreas",
   "saveGuidanceSections",
   "schemaCoreModuleManifest",
   "searchItemGroups",

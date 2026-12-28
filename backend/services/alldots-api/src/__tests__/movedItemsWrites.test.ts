@@ -115,29 +115,186 @@ describe("a late write to what moved", () => {
     });
   });
 
+  const takeBack = async (owner: Person, projectId: string) =>
+    runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, projectId)).id);
+
+  /** A new option of one of the person's own select properties. */
+  const ownOption = (person: Person, databaseId: string, propertyKey: string, label: string) =>
+    person.world.run(async () => {
+      const property = await person.world.cp.getPropertyByKey(databaseId, propertyKey);
+      if (!property) throw new Error(`There is no property ${propertyKey}`);
+      return (await person.world.cp.addPropertyOption(property.id, { label })).key;
+    });
+
+  const ownArea = (person: Person, label: string) => ownOption(person, person.world.projectsDatabaseId, "tags", label);
+
+  const placeAreas = async (person: Person, projectId: string) =>
+    (
+      await harness.adminPool.query<{ areas: string[] }>(
+        "SELECT areas FROM shared_project_places WHERE tenant_id = $1 AND project_item_id = $2",
+        [person.tenantId, projectId],
+      )
+    ).rows[0]?.areas;
+
+  const propertiesOf = async (person: Person, prefix: string, itemId: string) => {
+    const answer = await call(person, "GET", `${prefix}/api/items/${itemId}`);
+    return itemBody.extend({ properties: z.record(z.string(), z.unknown()) }).parse(answer.body);
+  };
+
+  /** A project with an area of its owner's, shared, and a second area that only a late write sets. */
+  async function sharedWithAreas() {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const before = await ownArea(owner, "Area-held-before");
+    const late = await ownArea(owner, "Area-set-late");
+    await owner.world.run(() =>
+      owner.world.cp.updateItem({
+        databaseId: owner.world.projectsDatabaseId,
+        itemId: project.id,
+        propertiesPatch: { tags: [before] },
+      }),
+    );
+    const { spaceId } = await share(owner, project.id);
+    const space = `/api/spaces/${spaceId}`;
+    const { version } = await propertiesOf(owner, space, project.id);
+    const areaNames = () => findStrings(harness.adminPool, spaceId, ["Area-held-before", "Area-set-late"]);
+    return { owner, project, before, late, spaceId, space, version, areaNames };
+  }
+
   it.each(["current", "outdated"])(
     "tells the space nothing of an area set late with a version that is %s",
     async (kind) => {
-      const owner = await newPerson();
-      const project = await newProject(owner);
-      const { world } = owner;
-      const label = "Area-of-the-owner-alone";
-      const area = await world.run(async () => {
-        const areas = await world.cp.getPropertyByKey(world.projectsDatabaseId, "tags");
-        if (!areas) throw new Error("Projects have no areas");
-        return world.cp.addPropertyOption(areas.id, { label });
-      });
-      const { spaceId } = await share(owner, project.id);
+      const { owner, project, before, late, space, version, areaNames } = await sharedWithAreas();
 
       const answer = await call(owner, "PATCH", `/api/items/${project.id}`, {
-        properties: { tags: [area.key] },
-        ifVersion: kind === "current" ? project.versions.project : "999",
+        properties: { tags: [late] },
+        ifVersion: kind === "current" ? version : "999",
       });
 
       expect(answer.status).toBe(kind === "current" ? 200 : 409);
-      expect(await findStrings(harness.adminPool, spaceId, [label])).toEqual([]);
+      expect(await areaNames()).toEqual([]);
+      expect((await propertiesOf(owner, space, project.id)).version).toBe(version);
+      const kept = kind === "current" ? [late] : [before];
+      expect(await placeAreas(owner, project.id)).toEqual(kept);
+
+      await takeBack(owner, project.id);
+      expect((await propertiesOf(owner, "", project.id)).properties.tags).toEqual(kept);
     },
   );
+
+  it("takes an empty list of areas set late", async () => {
+    const { owner, project, version } = await sharedWithAreas();
+    const answer = await call(owner, "PATCH", `/api/items/${project.id}`, {
+      properties: { tags: [] },
+      ifVersion: version,
+    });
+    expect(answer.status).toBe(200);
+    expect(await placeAreas(owner, project.id)).toEqual([]);
+  });
+
+  it.each([
+    ["changes the name in the space beside a late area", "late", "current", 200],
+    ["changes neither for an area that does not exist", "unknown", "current", 400],
+    ["changes neither for an outdated version", "late", "outdated", 409],
+  ])("%s", async (_label, area, kind, status) => {
+    const { owner, project, before, late, space, version, areaNames } = await sharedWithAreas();
+
+    const answer = await call(owner, "PATCH", `/api/items/${project.id}`, {
+      properties: { name: "Orchard", tags: [area === "late" ? late : "no-such-area"] },
+      ifVersion: kind === "current" ? version : "999",
+    });
+
+    expect(answer.status).toBe(status);
+    const done = status === 200;
+    expect((await propertiesOf(owner, space, project.id)).properties.name).toBe(done ? "Orchard" : "Garden");
+    expect(await placeAreas(owner, project.id)).toEqual(done ? [late] : [before]);
+    expect(await areaNames()).toEqual([]);
+  });
+
+  it("makes a subproject created late without its area, which the person's place has", async () => {
+    const { owner, project, late, space, spaceId, areaNames } = await sharedWithAreas();
+    const create = (name: string, area: string) =>
+      call(owner, "POST", `/api/databases/${owner.world.projectsDatabaseId}/items`, {
+        properties: { name, tags: [area] },
+        relations: [{ propertyKey: "parent", targetItemIds: [project.id] }],
+      });
+
+    const refused = await create("Shed", "no-such-area");
+    expect(refused).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
+    const made = await create("Pond", late);
+
+    expect(made).toMatchObject({ status: 201, space: spaceId });
+    const { id } = itemBody.parse(made.body);
+    expect((await propertiesOf(owner, space, id)).properties.tags).toBeUndefined();
+    expect(await placeAreas(owner, id)).toEqual([late]);
+    expect(await areaNames()).toEqual([]);
+    expect(await findStrings(harness.adminPool, spaceId, ["Shed"])).toEqual([]);
+  });
+
+  it.each(["current", "outdated"])(
+    "brings an option of a task used late with a version that is %s only when it is current",
+    async (kind) => {
+      const owner = await newPerson();
+      const project = await newProject(owner);
+      const label = "Status-of-the-owner";
+      const key = await ownOption(owner, owner.world.databaseId("tasks"), "status", label);
+      const { spaceId } = await share(owner, project.id);
+      expect(await findStrings(harness.adminPool, spaceId, [label])).toEqual([]);
+
+      const answer = await call(owner, "PATCH", `/api/items/${project.dig}`, {
+        properties: { status: key },
+        ifVersion: kind === "current" ? project.versions.dig : "999",
+      });
+
+      expect(answer.status).toBe(kind === "current" ? 200 : 409);
+      const found = await findStrings(harness.adminPool, spaceId, [label]);
+      if (kind === "current") expect(found).not.toEqual([]);
+      else expect(found).toEqual([]);
+    },
+  );
+
+  it("lets a viewer set their own areas late and nothing else", async () => {
+    const owner = await newPerson();
+    const member = await newPerson();
+    const project = await newProject(owner);
+    const { spaceId } = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, project.id, member);
+    const role = { spaceId, actorUserId: owner.userId, memberUserId: member.userId };
+    await runAsSystem("test", () => changeSpaceMemberRole(harness.runtimePool, { ...role, role: "viewer" }));
+    const area = await ownArea(member, "Area-of-the-viewer");
+    const patch = (properties: Record<string, unknown>) =>
+      call(member, "PATCH", `/api/items/${project.id}`, { properties });
+
+    expect(await patch({ tags: [area], name: "Mine" })).toMatchObject({ status: 403 });
+    expect(await placeAreas(member, project.id)).toBeUndefined();
+    expect(await patch({ tags: [area] })).toMatchObject({ status: 200, space: spaceId });
+    expect(await placeAreas(member, project.id)).toEqual([area]);
+    // A tags-shaped write of what is no project needs the role to write.
+    expect(await call(member, "PATCH", `/api/items/${project.dig}`, { properties: { tags: [area] } })).toMatchObject({
+      status: 403,
+    });
+    expect(await findStrings(harness.adminPool, spaceId, ["Area-of-the-viewer"])).toEqual([]);
+  });
+
+  it("brings no area into the space for a late write of personal values, which stays refused", async () => {
+    const { owner, project, late, areaNames } = await sharedWithAreas();
+    const answer = await call(owner, "PUT", `/api/items/${project.id}/personal`, { values: { tags: [late] } });
+    expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
+    expect(await areaNames()).toEqual([]);
+  });
+
+  it("keeps a late area of the address of an earlier sharing in the place of the current one", async () => {
+    const { owner, project, late, spaceId: first } = await sharedWithAreas();
+    await takeBack(owner, project.id);
+    const { spaceId } = await share(owner, project.id);
+
+    const answer = await call(owner, "PATCH", `/api/spaces/${first}/api/items/${project.id}`, {
+      properties: { tags: [late] },
+    });
+
+    expect(answer).toMatchObject({ status: 200, space: spaceId });
+    expect(await placeAreas(owner, project.id)).toEqual([late]);
+    expect(await findStrings(harness.adminPool, spaceId, ["Area-set-late"])).toEqual([]);
+  });
 
   it("adds no option to a shared project's schema for a viewer's late write", async () => {
     const owner = await newPerson();

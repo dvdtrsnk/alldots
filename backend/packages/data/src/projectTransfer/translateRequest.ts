@@ -2,9 +2,13 @@
 // ids of system databases, properties, relation definitions and copies, the keys a return gave anew, the values that
 // are personal in a space, and the options a value uses.
 import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
-import { OptionLabelExistsError } from "../errors.js";
+import { NotFoundError, OptionLabelExistsError, ValidationError } from "../errors.js";
 import { withTransaction } from "../db/pool.js";
+import { assertOwnAreas, lockOwnAreaOptions, upsertSharedProjectPlace } from "../projects/sharedProjectPlacesStore.js";
+import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { lockActiveMembership } from "../tenancy/membershipsStore.js";
 import { listCopies } from "./copiesStore.js";
 import { inPlace, personalPlace, type MovedItemUser, type TenantPlace } from "./locateMovedItem.js";
 import { readMovedIds } from "./movedIdsStore.js";
@@ -148,12 +152,55 @@ export interface ItemValues {
   readonly properties: Record<string, unknown>;
   /** The values that are each member's own in the target, written for the member alone. */
   readonly personal: Record<string, unknown>;
+  /** The areas of a project followed into a space, which are the person's own and never written there. */
+  readonly areas?: readonly string[];
+}
+
+const areasSchema = z.array(z.string()).nullable();
+
+/** The areas a write names, each once, refused unless all are options of the person's own projects. */
+async function readOwnAreas(pool: Pool, user: MovedItemUser, value: unknown): Promise<string[]> {
+  const parsed = areasSchema.safeParse(value);
+  if (!parsed.success) throw new ValidationError("'tags' must be a list of options", { field: "tags" });
+  const areas = [...new Set(parsed.data ?? [])];
+  await inPlace(user, personalPlace(user), () =>
+    withTransaction(pool, async (client) => assertOwnAreas(areas, await lockOwnAreaOptions(client))),
+  );
+  return areas;
+}
+
+/**
+ * Writes the person's areas of a project of a space into their place of it. An option removed since it was checked is
+ * left out; a person whose membership ended meanwhile is answered as for a project that is not theirs.
+ */
+export async function saveFollowedAreas(
+  pool: Pool,
+  user: MovedItemUser,
+  spaceId: string,
+  projectId: string,
+  areas: readonly string[],
+): Promise<void> {
+  await inPlace(user, personalPlace(user), () =>
+    withTransaction(pool, async (client) => {
+      if ((await lockActiveMembership(client, spaceId, user.userId)) === null) {
+        throw new NotFoundError("Project not found");
+      }
+      const options = await lockOwnAreaOptions(client);
+      await upsertSharedProjectPlace(client, {
+        spaceId,
+        projectId,
+        areas: areas.filter((area) => options.has(area)),
+        inheritedAreas: [],
+      });
+    }),
+  );
 }
 
 /**
  * The values of an item write as `target` takes them. `properties` are in the words of the request, `databaseId` is the
- * target's. In a space the personal values are set apart; a personal tenant leaves out what it does not have. An option
- * a value uses and the target's system property lacks is added to it.
+ * target's. In a space the personal values are set apart; a personal tenant leaves out what it does not have. The areas
+ * of a project written from the person's own words into a space are set apart too and checked against their own
+ * options. With `bringsOptions`, an option a value uses and the target's system property lacks is added to it.
  */
 export async function adaptItemValues(
   pool: Pool,
@@ -163,6 +210,7 @@ export async function adaptItemValues(
   translation: RequestTranslation,
   databaseId: string,
   properties: Record<string, unknown>,
+  { bringsOptions }: { bringsOptions: boolean },
 ): Promise<ItemValues> {
   const schema = await readSchema(pool, user, target);
   const databaseKey = [...schema.databases].find(([, id]) => id === databaseId)?.[0];
@@ -182,7 +230,12 @@ export async function adaptItemValues(
 
   // Past an ended space the request is in the owner's personal words, and an option it added is there.
   const from = "place" in source ? source.place : personalPlace(user);
-  if (from.tenantId !== target.tenantId && databaseKey !== undefined) {
+  let areas: string[] | undefined;
+  if (databaseKey === PROJECTS_MODULE_ID && target.member !== null && from.member === null && named.has("tags")) {
+    areas = await readOwnAreas(pool, user, named.get("tags"));
+    named.delete("tags");
+  }
+  if (bringsOptions && from.tenantId !== target.tenantId && databaseKey !== undefined) {
     await bringOptions(pool, user, from, target, databaseKey, named);
   }
 
@@ -192,7 +245,7 @@ export async function adaptItemValues(
     const mine = target.member !== null && schema.properties.get(`${databaseKey}.${key}`)?.personal === true;
     (mine ? personal : shared)[key] = value;
   }
-  return { properties: shared, personal };
+  return { properties: shared, personal, ...(areas === undefined ? {} : { areas }) };
 }
 
 async function bringOptions(
