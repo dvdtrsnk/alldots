@@ -220,7 +220,8 @@ iPhone and iPad app; the Mac app differs in this:
 - A link on a page of a tenant takes the tenant of its target by the rule of `itemTenant`
   (`MacCollections`): a project says its own, anything else without one is in the tenant of
   what holds the link. A session of an item (`ItemSessions`) belongs to an id and a tenant.
-  Who can only read a shared project is offered only what `mayEdit` allows.
+  Who can only read a shared project is offered no write the shared layer would drop: cells
+  and fields follow its editability, and `mayEdit` answers where it gives none.
 - Its sandbox may write a file the person names in a save panel
   (`com.apple.security.files.user-selected.read-write`), because a file of an item is
   saved where the person chooses (`FilePanel` in `MacCollections`). The recording ADR

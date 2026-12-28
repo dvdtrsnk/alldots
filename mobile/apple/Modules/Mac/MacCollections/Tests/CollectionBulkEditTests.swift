@@ -39,5 +39,11 @@ final class CollectionBulkEditTests: XCTestCase {
         XCTAssertEqual(state.editable(ids, "parent"), ["mine", "root", "unloaded"])
         XCTAssertEqual(["mine", "root", "below"].map { state.offersDeletion([$0]) }, [true, true, false])
         XCTAssertTrue(state.offersDeletion(["mine", "below"]))
+        var tabled = state
+        tabled.table = CollectionTable(
+            titleKey: "name", titleName: "Name", columns: [],
+            cells: ["below": ["privateNote": CollectionCell(content: .empty, isEditable: true)]]
+        )
+        XCTAssertEqual(tabled.editable(["below"], "privateNote"), ["below"], "The shared cell answers")
     }
 }

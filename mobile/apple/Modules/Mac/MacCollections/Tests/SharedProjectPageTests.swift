@@ -32,6 +32,88 @@ final class SharedProjectPageTests: XCTestCase {
         }
     }
 
+    func testAListOfATenantThatIsNotFoundLeadsToAllProjects() async throws {
+        for (spaceId, expected) in [("s", [RecordingMacNavigator.Call.open(.allProjects, .current)]), (nil, [])] {
+            let model = ScriptedCollectionScreenModel(state: CollectionState(phase: .error, failure: .notFound))
+            let models = ScriptedScreenModelFactory()
+            models.collection = { _ in model }
+            let recording = RecordingMacNavigator()
+            let host = SharedPageHost(MacCollectionPage(
+                target: .whole(databaseKey: "books", databaseId: "db"), spaceId: spaceId, models: models,
+                sharing: models
+            ).environment(\.macNavigator, recording.navigator))
+            try await host.wait { !host.buttons().isEmpty }
+            host.buttons().forEach(SharedPageHost.press)
+            XCTAssertEqual(recording.calls, expected, spaceId ?? "-")
+            XCTAssertEqual(model.actions.contains(.retry), spaceId == nil)
+            host.close()
+        }
+    }
+
+    // MARK: - Opening
+    func testAnItemTheSharedLayerOpensWithoutATenantIsThePersonsOwn() async throws {
+        let model = ScriptedCollectionScreenModel(
+            state: CollectionState(phase: .content),
+            effects: [.openItem(itemId: "own", databaseKey: "healthRecords", spaceId: nil)]
+        )
+        let models = ScriptedScreenModelFactory()
+        models.collection = { _ in model }
+        let recording = RecordingMacNavigator()
+        let host = SharedPageHost(MacCollectionPage(
+            target: .whole(databaseKey: "healthRecords", databaseId: "db"), spaceId: "s", models: models,
+            sharing: models
+        ).environment(\.macNavigator, recording.navigator))
+        defer { host.close() }
+        try await Task.sleep(for: .milliseconds(100))
+        // Nothing was made by this page, so nothing is opened for it.
+        XCTAssertEqual(recording.calls, [])
+    }
+
+    // MARK: - Question before a move
+    func testBothAnswersOfTheQuestionAreSentAlsoForACellOfATableAndNoneOverAnotherAlert() async throws {
+        let offer = ItemMoveOffer(
+            itemId: "p", title: "Cottage", projectId: "q", projectTitle: "Home", audience: .othersSee, contents: nil
+        )
+        for isConfirmed in [true, false] {
+            let item = ScriptedItemScreenModel(state: ItemState(phase: .content, move: ItemMoveView(offer: offer)))
+            let store = ItemStore(item)
+            try await answer(Color.clear.itemAlerts(store), isConfirmed: isConfirmed)
+            XCTAssertEqual(item.actions, [isConfirmed ? .confirmMove : .dismissMove])
+
+            var sent: [CollectionAction] = []
+            try await answer(alerts(offer, deletion: nil) { sent.append($0) }, isConfirmed: isConfirmed)
+            XCTAssertEqual(sent, [isConfirmed ? .confirmMove : .dismissMove])
+        }
+        var sent: [CollectionAction] = []
+        try await answer(alerts(offer, deletion: PendingDeletion(ids: ["a", "b"])) { sent.append($0) },
+                         isConfirmed: false)
+        XCTAssertEqual(sent, [], "The question of the deletion is answered, not the one of the move")
+    }
+
+    private func alerts(
+        _ offer: ItemMoveOffer, deletion: PendingDeletion?, send: @escaping (CollectionAction) -> Void
+    ) -> some View {
+        Color.clear.modifier(CollectionAlerts(
+            state: CollectionState(phase: .content, move: ItemMoveView(offer: offer)),
+            deletion: .constant(deletion), uploads: UploadQueue(), send: send
+        ))
+    }
+
+    /// Presses the button of the alert `content` shows that says yes, or the one of Escape.
+    private func answer(_ content: some View, isConfirmed: Bool) async throws {
+        let host = SharedPageHost(content.frame(width: 400, height: 300))
+        defer { host.close() }
+        try await host.wait { host.window.attachedSheet != nil }
+        func views(in view: NSView?) -> [NSView] {
+            guard let view else { return [] }
+            return [view] + view.subviews.flatMap { views(in: $0) }
+        }
+        let buttons = views(in: host.window.attachedSheet?.contentView).compactMap { $0 as? NSButton }
+            .filter { $0.action != nil }
+        try XCTUnwrap(buttons.first { ($0.keyEquivalent == "\u{1b}") != isConfirmed }).performClick(nil)
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
     // MARK: - Menu
     func testTheMenuOfAProjectOffersWhatItsTenantAndRoleAllow() async throws {
         let agent = { (spaceId: String?) in

@@ -237,16 +237,22 @@ private extension TableRowView {
         .help(tooltip(of: cell.content))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: column.column.name))
-        .accessibilityValue(Text(verbatim: FieldFormat().text(for: cell.content) ?? ""))
+        .accessibilityValue(spoken(cell.content))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { actions.click(row, column.id) }
         .accessibilityIdentifier(MacCollectionsIdentifiers.cellPrefix + row.ref.id + "." + column.id)
     }
 
+    /// The value read out, followed by the mark where a shared project is among its targets.
+    func spoken(_ content: FieldContent) -> Text {
+        let text = Text(verbatim: FieldFormat().text(for: content) ?? "")
+        guard case .targets(let targets) = content, targets.contains(where: \.isShared) else { return text }
+        return text + Text(verbatim: ", ") + Text("project.shared", bundle: .module)
+    }
+
     @ViewBuilder
     func content(of column: TableColumn, _ cell: CollectionCell) -> some View {
-        if column.id == RatingStars.propertyKey, column.column.kind == .number, cell.isEditable,
-            row.row.mayEdit(column.id) {
+        if column.id == RatingStars.propertyKey, column.column.kind == .number, cell.isEditable {
             let rating = rating(in: cell)
             if rating > 0 || isHovering || cursor == column.id {
                 RatingStars(rating: rating) { value in

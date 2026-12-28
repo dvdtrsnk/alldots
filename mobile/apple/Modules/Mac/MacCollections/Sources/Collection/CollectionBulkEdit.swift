@@ -34,6 +34,12 @@ extension CollectionState {
         return nil
     }
 
+    /// Whether a new item is offered on a page of the tenant `spaceId`. A new health record of a shared project
+    /// waits for a question this page does not ask.
+    func offersCreation(in spaceId: String?) -> Bool {
+        canCreate && (spaceId == nil || header?.key != "healthRecords")
+    }
+
     /// Whether deleting `ids` is offered: not for a single item the person can only read and cannot leave.
     func offersDeletion(_ ids: [String]) -> Bool {
         guard ids.count == 1, let row = row(ids[0]) else { return true }
@@ -42,6 +48,8 @@ extension CollectionState {
 
     /// Those of `ids` whose property `propertyKey` the person may change; one that is not loaded counts as theirs.
     func editable(_ ids: [String], _ propertyKey: String) -> [String] {
-        ids.filter { row($0)?.mayEdit(propertyKey) != false }
+        ids.filter { id in
+            table?.cells[id]?[propertyKey]?.isEditable ?? (row(id)?.mayEdit(propertyKey) != false)
+        }
     }
 }

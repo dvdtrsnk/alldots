@@ -12,7 +12,6 @@ struct PropertyList: View {
     let isNarrow: Bool
     var spaceId: String? = nil
     var readOnly = false
-    var isShared = false
     let commit: (ItemAction.Edit) -> Void
 
     // MARK: - State
@@ -50,7 +49,7 @@ struct PropertyList: View {
             isNarrow: isNarrow,
             note: note(for: field),
             tenant: spaceId,
-            mayEdit: MacCollections.mayEdit(field.propertyKey, readOnly: readOnly, isShared: isShared),
+            mayEdit: !readOnly || field.editable,
             commit: commit
         )
     }

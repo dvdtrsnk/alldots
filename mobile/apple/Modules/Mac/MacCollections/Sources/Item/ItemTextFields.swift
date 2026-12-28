@@ -19,19 +19,10 @@ struct ItemTitle: View {
                         .textSelection(.enabled)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier(MacCollectionsIdentifiers.itemTitle)
-                } else if header.isShared {
-                    // As wide as the title, so that the mark stands behind it.
-                    Text(verbatim: header.title + " ")
-                        .font(font)
-                        .hidden()
-                        .accessibilityHidden(true)
-                        .overlay(alignment: .topLeading) {
-                            ItemTitleField(title: header.title, isNarrow: isNarrow, commit: commit)
-                        }
                 } else {
-                    ItemTitleField(title: header.title, isNarrow: isNarrow, commit: commit)
+                    ItemTitleField(title: header.title, isNarrow: isNarrow, isShared: header.isShared, commit: commit)
                 }
-                if header.isShared { SharedProjectMark() }
+                if header.readOnly && header.isShared { SharedProjectMark() }
             }
             if header.readOnly {
                 Text("item.readOnly", bundle: .module).font(MacTypography.caption).foregroundStyle(.secondary)
@@ -49,6 +40,8 @@ struct ItemTitleField: View {
     // MARK: - Dependencies
     let title: String
     let isNarrow: Bool
+    /// The mark of a shared project stands behind the text.
+    var isShared = false
     let commit: (ItemAction.Edit) -> Void
 
     // MARK: - State
@@ -59,6 +52,26 @@ struct ItemTitleField: View {
 
     // MARK: - Body
     var body: some View {
+        if isShared {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                // As wide as what is typed, so that the mark stands behind it.
+                sizing
+                    .font(isNarrow ? MacTypography.panelTitle : MacTypography.pageTitle)
+                    .hidden()
+                    .accessibilityHidden(true)
+                    .overlay(alignment: .topLeading) { field }
+                SharedProjectMark()
+            }
+        } else {
+            field
+        }
+    }
+
+    private var sizing: Text {
+        draft.isEmpty ? Text("item.title.placeholder", bundle: .module) : Text(verbatim: draft + " ")
+    }
+
+    private var field: some View {
         TextField(text: $draft, axis: .vertical) { Text("item.title.placeholder", bundle: .module) }
             .textFieldStyle(.plain)
             .font(isNarrow ? MacTypography.panelTitle : MacTypography.pageTitle)
@@ -90,7 +103,6 @@ struct NotesField: View {
 
     // MARK: - Dependencies
     let field: FieldView
-    var mayEdit = true
     let commit: (ItemAction.Edit) -> Void
     @Environment(\.macTextScale)
     private var scale
@@ -109,7 +121,7 @@ struct NotesField: View {
             .lineSpacing(4)
             .focused($isFocused)
             .holdsScreen(isFocused)
-            .disabled(!field.editable || !mayEdit)
+            .disabled(!field.editable)
             .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
             .contentShape(.rect)
             .onTapGesture { isFocused = true }
