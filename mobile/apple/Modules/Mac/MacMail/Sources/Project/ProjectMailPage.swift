@@ -130,7 +130,7 @@ private extension ProjectMailPage {
 
     /// A click with ⌘ or ⌥ opens the conversation elsewhere, as it does on any row.
     func open(_ threadId: String) {
-        let disposition = MacDisposition.requested
+        let disposition = MacDisposition.requested ?? .current
         guard disposition == .current else {
             navigator.open(.projectMail(projectId: projectId, spaceId: spaceId, thread: threadId), disposition)
             return
