@@ -216,6 +216,7 @@ export async function sendApnsNotification(
     },
     link_href: payload.linkHref,
     notification_id: payload.notificationId,
+    ...(payload.space === undefined ? {} : { space_id: payload.space.id, space_name: payload.space.name }),
     ...(payload.apns?.approvalRequestId === undefined ? {} : { approvalRequestId: payload.apns.approvalRequestId }),
   });
 

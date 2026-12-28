@@ -1,9 +1,10 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
+import { assertMemberMayWrite, requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import type { Queryable } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
-import { endTaskHabit, recordHabitScheduleChange, tenantToday } from "./taskHabitStore.js";
+import { copyItemMemberValues } from "../personalValues/memberPropertyValuesStore.js";
+import { endTaskHabitsOfSeries, recordHabitScheduleChange, tenantToday } from "./taskHabitStore.js";
 import {
   parseTaskRecurrenceRule,
   TASK_RECURRENCE_MODES,
@@ -11,14 +12,17 @@ import {
   type TaskRecurrenceRule,
 } from "./taskRecurrenceRule.js";
 
-/** The properties a series' occurrences are created from. */
+/**
+ * The properties a series' occurrences are created from. `notifications` and `alarm` are personal properties: a
+ * space's series template holds neither.
+ */
 const templateSchema = z
   .object({
     name: z.string().nullable(),
     timeFrom: z.string().nullable(),
     timeTo: z.string().nullable(),
-    notifications: z.boolean(),
-    alarm: z.boolean(),
+    notifications: z.boolean().optional(),
+    alarm: z.boolean().optional(),
     flagged: z.boolean(),
     description: z.string().nullable(),
   })
@@ -102,7 +106,8 @@ export async function createTaskRecurrence(
 
 /**
  * Starts a new series in the item's own inactive row (`item_id` is the primary key) with a new `series_id`;
- * old occurrences keep their `seriesId`. Call holding the row lock; fails without an inactive row.
+ * old occurrences keep their `seriesId`, and the dates the old series skipped are days of the new one. Call holding the
+ * row lock; fails without an inactive row.
  */
 export async function restartTaskRecurrence(
   client: PoolClient,
@@ -112,7 +117,8 @@ export async function restartTaskRecurrence(
   const template = parseTaskRecurrenceTemplate(input.template);
   const result = await client.query<TaskRecurrenceDbRow>(
     `UPDATE task_recurrence
-     SET mode = $2, rule = $3::jsonb, active = true, series_id = gen_random_uuid(), anchor_date = $4::date, template = $5::jsonb
+     SET mode = $2, rule = $3::jsonb, active = true, series_id = gen_random_uuid(), anchor_date = $4::date, template = $5::jsonb,
+         skipped_dates = '{}'
      WHERE item_id = $1 AND NOT active RETURNING ${COLUMNS}`,
     [input.itemId, input.mode, JSON.stringify(rule), input.anchorDate, JSON.stringify(template)],
   );
@@ -151,6 +157,7 @@ export async function updateTaskRecurrenceTemplate(
   seriesId: string,
   template: TaskRecurrenceTemplate,
 ): Promise<void> {
+  assertMemberMayWrite();
   const parsed = parseTaskRecurrenceTemplate(template);
   const result = await client.query("UPDATE task_recurrence SET template = $2::jsonb WHERE series_id = $1::uuid", [
     seriesId,
@@ -159,11 +166,11 @@ export async function updateTaskRecurrenceTemplate(
   requireAffectedRows(result, "task_recurrence series row");
 }
 
-/** The row stays, inactive, so the advance creates no next occurrence; a habit of the series ends today. */
+/** The row stays, inactive, so the advance creates no next occurrence; the habits of the series end today. */
 export async function deactivateTaskRecurrenceSeries(client: PoolClient, seriesId: string): Promise<void> {
   const result = await client.query("UPDATE task_recurrence SET active = false WHERE series_id = $1::uuid", [seriesId]);
   requireAffectedRows(result, "task_recurrence series row");
-  await endTaskHabit(client, seriesId, await tenantToday(client));
+  await endTaskHabitsOfSeries(client, seriesId, await tenantToday(client));
 }
 
 /**
@@ -208,7 +215,29 @@ export async function getTaskRecurrenceBySeriesId(
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
-export async function moveTaskRecurrenceToItem(client: PoolClient, seriesId: string, itemId: string): Promise<void> {
+/** The task each series points at, by series id. A series that does not exist has no entry. */
+export async function listSeriesItemIds(client: Queryable, seriesIds: readonly string[]): Promise<Map<string, string>> {
+  if (seriesIds.length === 0) return new Map();
+  const { rows } = await client.query<{ series_id: string; item_id: string }>(
+    "SELECT series_id::text AS series_id, item_id FROM task_recurrence WHERE series_id = ANY($1::uuid[])",
+    [[...seriesIds]],
+  );
+  return new Map(rows.map((row) => [row.series_id, row.item_id]));
+}
+
+/**
+ * Points the series at its next task. In a space each member's personal values of the previous task that the member
+ * has not set on the next one are copied to it, so the series keeps them from one occurrence to the next. A next task
+ * created for the move ends with the values of the previous one; one that was stored before can differ, and its caller
+ * then lets the other stored occurrences follow (`followSeriesMove`).
+ */
+export async function moveTaskRecurrenceToItem(
+  client: PoolClient,
+  seriesId: string,
+  itemId: string,
+  previousItemId: string,
+): Promise<void> {
+  await copyItemMemberValues(client, { fromItemId: previousItemId, toItemId: itemId });
   const result = await client.query(`UPDATE task_recurrence SET item_id = $2 WHERE series_id = $1::uuid`, [
     seriesId,
     itemId,
@@ -262,6 +291,18 @@ export async function addTaskRecurrenceSkippedDates(
     [seriesId, dates],
   );
   requireAffectedRows(result, "task_recurrence series row");
+}
+
+/** The dates the series passes over. Run holding the series row lock. */
+export async function getTaskRecurrenceSkippedDates(
+  client: PoolClient,
+  seriesId: string,
+): Promise<ReadonlySet<string>> {
+  const { rows } = await client.query<{ skipped: string[] }>(
+    "SELECT skipped_dates::text[] AS skipped FROM task_recurrence WHERE series_id = $1::uuid",
+    [seriesId],
+  );
+  return new Set(requireSingleRow(rows, "task_recurrence series row").skipped);
 }
 
 /**

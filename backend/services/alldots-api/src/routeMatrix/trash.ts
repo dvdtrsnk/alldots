@@ -8,6 +8,7 @@ export const TRASH_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "list trash databases",
@@ -16,6 +17,7 @@ export const TRASH_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "restore trash",
@@ -24,5 +26,6 @@ export const TRASH_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
 ];

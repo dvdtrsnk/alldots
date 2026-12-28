@@ -15,13 +15,13 @@ import {
   ValidationError,
   type ApprovalRequestSourceKind,
   describeModuleToolFailure,
+  type ApprovalRequestSource,
 } from "@alldots/data";
 import type { Pool } from "pg";
 import { toPublicErrorBody } from "./adapter/errorContract.js";
 import { assertUuid, requireJsonObjectBody } from "./adapter/requestValidation.js";
 import { PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
-import { runInTenant } from "@alldots/shared";
-import { authenticateRequest } from "./authHandler.js";
+import { openRequestScope } from "./adapter/requestScope.js";
 import { logger } from "./logger.js";
 
 const MAX_BODY_BYTES = 1 * 1024 * 1024;
@@ -30,6 +30,23 @@ const APPROVAL_REQUEST_PATH = /^\/api\/approval-requests\/([^/]+)$/;
 
 /** Served before `APPROVAL_REQUEST_PATH` is tried, which would take `count` for an id. */
 const APPROVAL_REQUEST_COUNT_PATH = "/api/approval-requests/count";
+
+const APPROVAL_REQUEST_LIST_PATH = "/api/approval-requests";
+
+/** The list, the count and one request: the paths `GET` serves in a space. */
+export function isApprovalRequestReadPath(pathname: string): boolean {
+  return pathname === APPROVAL_REQUEST_LIST_PATH || APPROVAL_REQUEST_PATH.test(pathname);
+}
+
+/** One request, which `PATCH` decides. */
+export function isApprovalRequestDecisionPath(pathname: string): boolean {
+  return pathname !== APPROVAL_REQUEST_COUNT_PATH && APPROVAL_REQUEST_PATH.test(pathname);
+}
+
+/** A space serves no chat thread, so a request answered there names none. */
+function withoutThread<T extends { source: ApprovalRequestSource }>(request: T): T {
+  return { ...request, source: { ...request.source, threadId: null, threadTitle: null } };
+}
 
 /** The presence of any one selects the paged answer. */
 const LIST_PARAMETERS = ["status", "source", "q", "order", "cursor", "limit"] as const;
@@ -122,22 +139,26 @@ function parseCountQuery(query: URLSearchParams) {
  * Another user's request, an unknown id and another tenant's id answer the same 404. Every 200 is
  * the `toApprovalRequestDecisionView` projection (argument names, never values) with `source` in
  * the session user's locale.
+ *
+ * In a space the routes are the owner's, who is the actor of its runs, and no `source` names a thread.
  */
 export function createApprovalRequestsRequestListener(pool: Pool) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
+    const shown = <T extends { source: ApprovalRequestSource }>(request: T): T =>
+      spaceId === undefined ? request : withoutThread(request);
 
     try {
-      const identity = await authenticateRequest(pool, req);
+      const { identity, run } = await openRequestScope(pool, req, spaceId, "owner");
 
-      await runInTenant(identity.tenantId, async () => {
-        if (req.method === "GET" && url.pathname === "/api/approval-requests") {
+      await run(async () => {
+        if (req.method === "GET" && url.pathname === APPROVAL_REQUEST_LIST_PATH) {
           const pageQuery = parseListQuery(url.searchParams);
           if (pageQuery === null) {
             const rows = await withTransaction(pool, (client) =>
               listApprovalRequestsQueue(client, identity.user.id, identity.user.locale),
             );
-            sendJson(res, 200, { rows });
+            sendJson(res, 200, { rows: rows.map(shown) });
             return;
           }
           const page = await withTransaction(pool, (client) =>
@@ -147,7 +168,7 @@ export function createApprovalRequestsRequestListener(pool: Pool) {
               locale: identity.user.locale,
             }),
           );
-          sendJson(res, 200, page);
+          sendJson(res, 200, { ...page, rows: page.rows.map(shown) });
           return;
         }
 
@@ -186,7 +207,7 @@ export function createApprovalRequestsRequestListener(pool: Pool) {
             sendJson(res, 404, { error: "Not found" });
             return;
           }
-          sendJson(res, 200, detail);
+          sendJson(res, 200, shown(detail));
           return;
         }
         const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
@@ -211,7 +232,7 @@ export function createApprovalRequestsRequestListener(pool: Pool) {
           sendJson(res, 404, { error: "Not found" });
           return;
         }
-        sendJson(res, 200, answer);
+        sendJson(res, 200, shown(answer));
       });
     } catch (err) {
       if (err instanceof PayloadTooLargeError) {
@@ -235,8 +256,8 @@ export function createApprovalRequestsRequestListener(pool: Pool) {
    * unhandled rejection and exit the process. A synchronous boundary confines it to a 500 for the
    * one request.
    */
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();

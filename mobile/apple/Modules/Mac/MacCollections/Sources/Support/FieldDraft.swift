@@ -12,24 +12,44 @@ enum FieldDraft {
         case .number(let number): format.draft(for: number)
         case .clock(let time): format.time(time)
         case .day(let iso): format.dayDraft(iso)
-        case .empty, .flag, .choices, .targets, .blob: ""
+        case .empty, .flag, .choices, .targets, .members, .blob: ""
         }
     }
 
-    /// The edit that saves `draft` as the value of the property; nil when it is the stored value already.
+    /// The edit that saves `draft` as the value of the property; nil when it is the stored value already. It names
+    /// `original`, the text the typing began over, when the stored value is another by now.
     static func edit(
         saving draft: String,
+        over original: String? = nil,
         propertyKey: String,
         content: FieldContent,
         format: FieldFormat
     ) -> ItemAction.Edit? {
-        draft == text(of: content, format: format) ? nil : .setText(propertyKey: propertyKey, text: draft)
+        let stored = text(of: content, format: format)
+        guard draft != stored else { return nil }
+        return .setText(propertyKey: propertyKey, text: draft, shown: original == stored ? nil : original)
+    }
+
+    /// The edit that sets `day`, nil for none. It names `shown`, the day the person replaces, when the value is another
+    /// by now.
+    static func edit(
+        picking day: String?,
+        over shown: String?,
+        propertyKey: String,
+        content: FieldContent
+    ) -> ItemAction.Edit {
+        let stored: String? = if case .day(let iso) = content { iso } else { nil }
+        return .setText(propertyKey: propertyKey, text: day ?? "", shown: shown == stored ? nil : shown ?? "")
     }
 
     /// The day a person typed, as `YYYY-MM-DD`: "24. 12.", "24.12.2026", "2026-12-24" or what the locale's own order
     /// writes. A day without a year is the one nearest to today.
-    static func day(_ text: String, calendar: Calendar = .current, locale: Locale = .current, now: Date = Date())
-        -> String? {
+    static func day(
+        _ text: String,
+        calendar: Calendar = IsoDay.calendar,
+        locale: Locale = .current,
+        now: Date = Date()
+    ) -> String? {
         let parts = text.split { !$0.isNumber }.compactMap { Int($0) }
         let year = calendar.component(.year, from: now)
         var components = DateComponents(year: year, hour: 12)

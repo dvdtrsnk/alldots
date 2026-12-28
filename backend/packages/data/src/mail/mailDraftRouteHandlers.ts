@@ -1,6 +1,7 @@
 // HTTP routes of Alldots mail drafts. Each handler parses and bounds the request, runs one `draft.ts` operation in one
 // transaction and answers its view.
 import type { Pool } from "pg";
+import { logger } from "./logger.js";
 import { z } from "zod";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
@@ -23,13 +24,14 @@ import {
 
 export type { MailDraftSendRouteDependencies };
 import { createPrefilledEmailDraft, isPrefilledDraftMode } from "./mailDraftPrefill.js";
+import { describeReplyTo, readReplySource, type DraftReplyToView } from "./sharedMail/replyTo.js";
 import {
   draftAddress as address,
   draftBody as body,
   draftRecipients as recipients,
   draftSubject as subject,
 } from "./mailDraftFields.js";
-import { MAIL_DRAFT_MODES } from "./mailDraftsStore.js";
+import { MAIL_DRAFT_MODES, type MailDraftReplyTo } from "./mailDraftsStore.js";
 import type { CustomRouteResult, RouteParams, RouteBody, RouteUser, RouteLocale } from "../customRoute.js";
 
 /** Prefilled modes compute most fields, so they are optional here; `newDraftFieldsSchema` requires them for `new`. */
@@ -45,6 +47,8 @@ const createBodySchema = z
     threadId: z.uuid().nullable().default(null),
     mode: z.enum(MAIL_DRAFT_MODES).default("new"),
     sourceEmailId: z.uuid().nullable().default(null),
+    /** A message of a space the user is a member of, instead of `sourceEmailId`. */
+    replyTo: z.strictObject({ spaceId: z.uuid(), emailId: z.uuid() }).optional(),
   })
   .strict();
 
@@ -81,6 +85,28 @@ function invalidBody(error: z.ZodError): ValidationError {
 
 type DraftRouteResult<T> = Promise<CustomRouteResult<T>>;
 
+/** A draft as the routes answer it: `replyTo` is there for one that answers the mail of a shared project. */
+export type MailDraftRouteView = EmailDraftView & { replyTo?: DraftReplyToView };
+
+async function withReplyTo(pool: Pool, userId: string, draft: EmailDraftView): Promise<MailDraftRouteView> {
+  const replyTo = await describeReplyTo(pool, userId, draft.id);
+  return replyTo === null ? draft : { ...draft, replyTo };
+}
+
+/**
+ * For an answer to a committed write: a failed read leaves `replyTo` out instead of failing the request, which a client
+ * would repeat.
+ */
+async function withReplyToAfterWrite(pool: Pool, userId: string, draft: EmailDraftView): Promise<MailDraftRouteView> {
+  try {
+    return await withReplyTo(pool, userId, draft);
+  } catch (error) {
+    const errorName = error instanceof Error ? error.name : typeof error;
+    logger.warn({ draftId: draft.id, errorName }, "The reply target of a written draft was not read");
+    return draft;
+  }
+}
+
 /** A malformed id names no draft, so it gets the same 404 as an unknown one. */
 function draftIdOf(ctx: RouteParams & RouteBody & RouteUser): string {
   const id = z.uuid().safeParse(ctx.params.id);
@@ -96,6 +122,11 @@ function writeContext(
   return { writer: { writerKind: "user" }, actingUserId: ctx.identity.user.id, queueAffinity };
 }
 
+async function readSpaceSource(pool: Pool, userId: string, replyTo: MailDraftReplyTo | undefined) {
+  if (replyTo === undefined) throw new ValidationError("The draft body is invalid", { field: "sourceEmailId" });
+  return { replyTo, replySource: await readReplySource(pool, userId, replyTo) };
+}
+
 /**
  * `POST /api/mail/drafts`: creates the draft and answers 201. Unknown keys, malformed addresses, a subject with a line
  * break and over 100 recipients are 400s.
@@ -106,21 +137,24 @@ function writeContext(
  */
 export function createMailDraftCreateRouteHandler(pool: Pool, dependencies: MailDraftAttachmentRouteDependencies = {}) {
   const queueAffinity = createActionQueueAffinity();
-  return async (ctx: RouteParams & RouteBody & RouteUser & RouteLocale): DraftRouteResult<EmailDraftView> => {
+  return async (ctx: RouteParams & RouteBody & RouteUser & RouteLocale): DraftRouteResult<MailDraftRouteView> => {
     const parsed = createBodySchema.safeParse(ctx.body);
     if (!parsed.success) throw invalidBody(parsed.error);
-    const { mailboxId, sourceEmailId, mode, threadId, ...fields } = parsed.data;
+    const { mailboxId, sourceEmailId, mode, threadId, replyTo, ...fields } = parsed.data;
+    const userId = ctx.identity.user.id;
+    if (replyTo !== undefined && (!isPrefilledDraftMode(mode) || sourceEmailId !== null)) {
+      throw new ValidationError("The draft body is invalid", { field: "replyTo" });
+    }
     if (isPrefilledDraftMode(mode)) {
-      if (sourceEmailId === null) {
-        throw new ValidationError("The draft body is invalid", { field: "sourceEmailId" });
-      }
       const uploadLimitBytes = mode === "forward" ? requireUploadLimit(dependencies) : undefined;
+      const source =
+        sourceEmailId !== null ? { sourceEmailItemId: sourceEmailId } : await readSpaceSource(pool, userId, replyTo);
       const prefilled = await withTransaction(pool, (client) =>
         createPrefilledEmailDraft(
           client,
           {
+            ...source,
             mailboxItemId: mailboxId,
-            sourceEmailItemId: sourceEmailId,
             mode,
             locale: ctx.identity.user.locale,
             body: fields.body ?? "",
@@ -129,7 +163,7 @@ export function createMailDraftCreateRouteHandler(pool: Pool, dependencies: Mail
           writeContext(ctx, queueAffinity),
         ),
       );
-      return { status: 201, body: prefilled };
+      return { status: 201, body: await withReplyToAfterWrite(pool, userId, prefilled) };
     }
     const newFields = newDraftFieldsSchema.safeParse(fields);
     if (!newFields.success) throw invalidBody(newFields.error);
@@ -146,16 +180,17 @@ export function createMailDraftCreateRouteHandler(pool: Pool, dependencies: Mail
 
 /** `GET /api/mail/drafts/:id`. */
 export function createMailDraftReadRouteHandler(pool: Pool) {
-  return async (ctx: RouteParams & RouteBody & RouteUser): DraftRouteResult<EmailDraftView> => {
+  return async (ctx: RouteParams & RouteBody & RouteUser): DraftRouteResult<MailDraftRouteView> => {
     const draftId = draftIdOf(ctx);
-    return { status: 200, body: await withTransaction(pool, (client) => readEmailDraft(client, draftId)) };
+    const draft = await withTransaction(pool, (client) => readEmailDraft(client, draftId));
+    return { status: 200, body: await withReplyTo(pool, ctx.identity.user.id, draft) };
   };
 }
 
 /** `PATCH /api/mail/drafts/:id`: `ifVersion` is the `version` the caller read; absent fields keep their value. */
 export function createMailDraftUpdateRouteHandler(pool: Pool) {
   const queueAffinity = createActionQueueAffinity();
-  return async (ctx: RouteParams & RouteBody & RouteUser): DraftRouteResult<EmailDraftView> => {
+  return async (ctx: RouteParams & RouteBody & RouteUser): DraftRouteResult<MailDraftRouteView> => {
     const draftId = draftIdOf(ctx);
     const parsed = updateBodySchema.safeParse(ctx.body);
     if (!parsed.success) throw invalidBody(parsed.error);
@@ -167,7 +202,7 @@ export function createMailDraftUpdateRouteHandler(pool: Pool) {
         writeContext(ctx, queueAffinity),
       ),
     );
-    return { status: 200, body: draft };
+    return { status: 200, body: await withReplyToAfterWrite(pool, ctx.identity.user.id, draft) };
   };
 }
 
@@ -200,7 +235,7 @@ export function createMailDraftAttachmentAddRouteHandler(
   dependencies: MailDraftAttachmentRouteDependencies,
 ) {
   const queueAffinity = createActionQueueAffinity();
-  return async (ctx: RouteParams & RouteBody & RouteUser): DraftRouteResult<EmailDraftView> => {
+  return async (ctx: RouteParams & RouteBody & RouteUser): DraftRouteResult<MailDraftRouteView> => {
     const uploadLimitBytes = requireUploadLimit(dependencies);
     const draftId = draftIdOf(ctx);
     const parsed = attachBodySchema.safeParse(ctx.body);
@@ -212,7 +247,7 @@ export function createMailDraftAttachmentAddRouteHandler(
         writeContext(ctx, queueAffinity),
       ),
     );
-    return { status: 200, body: draft };
+    return { status: 200, body: await withReplyToAfterWrite(pool, ctx.identity.user.id, draft) };
   };
 }
 
@@ -222,7 +257,7 @@ export function createMailDraftAttachmentAddRouteHandler(
  */
 export function createMailDraftAttachmentRemoveRouteHandler(pool: Pool) {
   const queueAffinity = createActionQueueAffinity();
-  return async (ctx: RouteParams & RouteBody & RouteUser): DraftRouteResult<EmailDraftView> => {
+  return async (ctx: RouteParams & RouteBody & RouteUser): DraftRouteResult<MailDraftRouteView> => {
     const draftId = draftIdOf(ctx);
     const fileItemId = z.uuid().safeParse(ctx.params.fileItemId);
     if (!fileItemId.success) throw new NotFoundError("Attachment not found");
@@ -233,7 +268,7 @@ export function createMailDraftAttachmentRemoveRouteHandler(pool: Pool) {
         writeContext(ctx, queueAffinity),
       ),
     );
-    return { status: 200, body: draft };
+    return { status: 200, body: await withReplyToAfterWrite(pool, ctx.identity.user.id, draft) };
   };
 }
 

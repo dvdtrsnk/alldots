@@ -54,16 +54,16 @@ function addDays(day: string, days: number): string {
 }
 
 /**
- * Every habit the tenant tracks, with its stats and the scheduled days of the last `windowDays` days. A habit whose
- * occurrences are all trashed and whose series is off is not listed, so a trashed series leaves the list with its
- * tasks and returns with them.
+ * Every habit the user tracks in the tenant in scope, with its stats and the scheduled days of the last `windowDays`
+ * days. A habit whose occurrences are all trashed and whose series is off is not listed, so a trashed series leaves the
+ * list with its tasks and returns with them.
  */
 export async function loadHabits(
   client: PoolClient,
-  options: { windowDays: number; seriesId?: string; at?: Date },
+  options: { userId: string; windowDays: number; seriesId?: string; at?: Date },
 ): Promise<{ today: string; habits: HabitView[] }> {
   const today = await tenantToday(client, options.at);
-  const all = await listTaskHabits(client);
+  const all = await listTaskHabits(client, options.userId);
   const habits = options.seriesId ? all.filter((habit) => habit.seriesId === options.seriesId) : all;
   const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);
   if (!tasks || habits.length === 0) return { today, habits: [] };
@@ -154,8 +154,8 @@ export interface HabitSummary {
   doneToday: number;
 }
 
-export async function getHabitSummary(client: PoolClient, at?: Date): Promise<HabitSummary> {
-  const { habits } = await loadHabits(client, { windowDays: 1, at });
+export async function getHabitSummary(client: PoolClient, userId: string, at?: Date): Promise<HabitSummary> {
+  const { habits } = await loadHabits(client, { userId, windowDays: 1, at });
   const active = habits.filter((habit) => habit.status === "active");
   return {
     total: habits.length,

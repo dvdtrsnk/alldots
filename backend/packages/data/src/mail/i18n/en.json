@@ -51,6 +51,7 @@
   "database.threads.name": "Threads",
   "property.threads.name.name": "Name",
   "property.threads.project.name": "Project",
+  "property.threads.suggestedProject.name": "Suggested project",
   "property.threads.company.name": "Company",
   "property.threads.tasks.name": "Tasks",
   "property.threads.attachments.name": "Attachments",

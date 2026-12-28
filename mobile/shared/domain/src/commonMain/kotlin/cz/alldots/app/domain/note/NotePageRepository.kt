@@ -1,9 +1,38 @@
 package cz.alldots.app.domain.note
 
 import cz.alldots.app.domain.JournalPeriod
+import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.PageDocument
+import cz.alldots.app.domain.PageInlineParser
+import cz.alldots.app.domain.PageMarkdown
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
+
+/**
+ * A block as the server's summary of a page lists it: the [id] the subpage operations name, and what tells which block
+ * of the editor it is, its [type], its [plainText] and the page a page block links ([pageId]).
+ */
+data class NotePageBlock(val id: String, val type: PageBlockType, val plainText: String, val pageId: String? = null) {
+
+    /** Whether [block] of the editor is this block: a page block by its page, any other by its type and plain text. */
+    fun isShownAs(block: NoteBlock): Boolean = type == block.type &&
+        if (type == PageBlockType.PAGE) pageId == block.pageId else plainText == block.plainText
+
+    companion object {
+        /**
+         * The block the summary lists as [id] with the type key [type], its text as inline Markdown ([text]) and
+         * [pageId], read the way the editor reads the page: a type this app does not know, and a page block without
+         * a page, are text.
+         */
+        fun of(id: String, type: String, text: String, pageId: String?): NotePageBlock {
+            val known = PageMarkdown.blockTypeOf(type)
+                ?.takeUnless { it == PageBlockType.PAGE && pageId.isNullOrEmpty() }
+                ?: PageBlockType.TEXT
+            val plainText = PageInlineParser.parse(text.trim()).joinToString("") { it.text }
+            return NotePageBlock(id, known, plainText, pageId.takeIf { known == PageBlockType.PAGE })
+        }
+    }
+}
 
 /**
  * One item on the way to a subpage: the item whose page holds the next one, or the subpage itself. [title] is its own,
@@ -17,13 +46,13 @@ data class NotePathStep(
 )
 
 /**
- * What the server says about a page beside its Markdown: its [title], the server ids of its blocks in order (which
- * the subpage operations name) and when it was last edited (`null` for a page never written). [path] leads to a subpage
- * from the outermost item to the subpage itself; it is empty for the page of any other item.
+ * What the server says about a page beside its Markdown: its [title], its [blocks] in order and when it was last
+ * edited (`null` for a page never written). [path] leads to a subpage from the outermost item to the subpage itself;
+ * it is empty for the page of any other item.
  */
 data class NotePageInfo(
     val title: String,
-    val blockIds: List<String>,
+    val blocks: List<NotePageBlock>,
     val lastEditedAt: String?,
     val path: List<NotePathStep> = emptyList(),
 )
@@ -44,8 +73,11 @@ interface NotePageRepository {
 
     suspend fun info(itemId: String): RepositoryResult<NotePageInfo>
 
-    /** Turns the block [blockId] of the page into a subpage whose title is the block's text. */
-    suspend fun subpageFromBlock(itemId: String, blockId: String): RepositoryResult<Unit>
+    /**
+     * Turns the block [blockId] of the page into a subpage whose title is the block's text, and answers the item id of
+     * that subpage; `null` while the change waits on the device, since only the server names it.
+     */
+    suspend fun subpageFromBlock(itemId: String, blockId: String): RepositoryResult<String?>
 
     /** Copies the subpage [pageItemId] with every page under it; the copy's block goes right after the original. */
     suspend fun duplicateSubpage(pageItemId: String): RepositoryResult<Unit>
@@ -56,5 +88,9 @@ interface NotePageRepository {
      */
     suspend fun restoreSubpages(pageItemIds: List<String>): RepositoryResult<Unit>
 
-    suspend fun rename(pageItemId: String, title: String): RepositoryResult<Unit>
+    /**
+     * Gives the page [title]. [over] is the title the person saw: in a space the name is refused when another member
+     * gave the page a different one.
+     */
+    suspend fun rename(pageItemId: String, title: String, over: String? = null): RepositoryResult<Unit>
 }

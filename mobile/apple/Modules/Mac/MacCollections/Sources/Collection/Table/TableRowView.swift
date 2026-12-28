@@ -39,6 +39,8 @@ struct TableRowView<Editor: View>: View, Equatable {
     /// The column being edited, when it is in this row.
     let editing: String?
     let isTargeted: Bool
+    /// Why the event's calendar keeps the cells it holds, which they then say.
+    var lock: EventLock?
     let actions: TableRowActions
     /// The popover that edits the cell of a column.
     let editor: (TableColumn) -> Editor
@@ -52,7 +54,7 @@ struct TableRowView<Editor: View>: View, Equatable {
             && lhs.titleWidth == rhs.titleWidth
             && lhs.appearance == rhs.appearance && lhs.isSelected == rhs.isSelected
             && lhs.isSelecting == rhs.isSelecting && lhs.cursor == rhs.cursor && lhs.editing == rhs.editing
-            && lhs.isTargeted == rhs.isTargeted
+            && lhs.isTargeted == rhs.isTargeted && lhs.lock == rhs.lock
     }
 
     // MARK: - Body
@@ -115,8 +117,8 @@ private extension TableRowView {
         HStack(spacing: 0) {
             disclosure
             if editing == TableCursor.title {
-                InlineTextEditor(label: titleName, text: row.row.title) { text in
-                    actions.commit(row, .rename(text))
+                InlineTextEditor(label: titleName, text: row.row.title) { text, original in
+                    actions.commit(row, .rename(text, shown: original == row.row.title ? nil : original))
                 } end: { actions.endEditing(row, TableCursor.title, $0) }
             } else {
                 titleButton
@@ -158,7 +160,13 @@ private extension TableRowView {
         Button { actions.open(row, nil) } label: {
             HStack(spacing: 8) {
                 appearance.badge(of: row.row)
-                Text(verbatim: title).font(MacTypography.bodyStrong).lineLimit(1).truncationMode(.tail)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: title).font(MacTypography.bodyStrong).lineLimit(1).truncationMode(.tail)
+                    if let owner = appearance.owner(of: row.row) {
+                        Text(verbatim: owner).font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                if row.row.isShared { SharedProjectMark().fixedSize() }
                 if let subproject = row.row.subproject {
                     SubprojectChip(
                         name: subproject,
@@ -172,11 +180,12 @@ private extension TableRowView {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(row.isDimmed ? Text("collection.tree.context", bundle: .module) : Text(verbatim: title))
+        .help(row.isDimmed
+            ? Text("collection.tree.context", bundle: .module) : Text(verbatim: lock?.macText ?? title))
         .accessibilityValue(Text(verbatim: level ?? ""))
         .accessibilityHint(row.isDimmed ? Text("collection.tree.context", bundle: .module) : Text(verbatim: ""))
         .accessibilityIdentifier(MacCollectionsIdentifiers.titlePrefix + row.ref.id)
-        .draggable(actions.drag(row)) { DragPreview(title: title) }
+        .draggable(actions.drag(row)) { DragPreview(title: title, isShared: row.row.isShared) }
         .onDragSessionUpdated { session in actions.dragUpdated(session) }
     }
 
@@ -208,8 +217,8 @@ private extension TableRowView {
                 InlineTextEditor(
                     label: column.column.name,
                     text: FieldDraft.text(of: cell.content, format: FieldFormat())
-                ) { text in
-                    commit(text, to: column, holding: cell)
+                ) { text, original in
+                    commit(text, over: original, to: column, holding: cell)
                 } end: { actions.endEditing(row, column.id, $0) }
             } else {
                 content(of: column, cell)
@@ -233,13 +242,28 @@ private extension TableRowView {
                 ) { editor(column) }
             }
         }
-        .help(tooltip(of: cell.content))
+        .help(lock.flatMap { column.column.isEditable && !cell.isEditable ? $0.macText : nil }
+            ?? tooltip(of: cell.content))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: column.column.name))
-        .accessibilityValue(Text(verbatim: FieldFormat().text(for: cell.content) ?? ""))
+        .accessibilityValue(spoken(cell.content))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { actions.click(row, column.id) }
         .accessibilityIdentifier(MacCollectionsIdentifiers.cellPrefix + row.ref.id + "." + column.id)
+    }
+
+    /// The value read out; the mark follows the name of each shared project among its targets.
+    func spoken(_ content: FieldContent) -> Text {
+        let format = FieldFormat()
+        guard case .targets(let targets) = content, targets.contains(where: \.isShared) else {
+            return Text(verbatim: format.text(for: content) ?? "")
+        }
+        let mark = String(localized: "project.shared", bundle: .module)
+        let names = targets.map { target in
+            let name = format.text(for: .targets([target])) ?? ""
+            return target.isShared ? name + ", " + mark : name
+        }
+        return Text(verbatim: names.joined(separator: ", "))
     }
 
     @ViewBuilder
@@ -270,9 +294,10 @@ private extension TableRowView {
         if case .number(let number) = cell.content { RatingStars.rating(of: number) ?? 0 } else { 0 }
     }
 
-    func commit(_ text: String, to column: TableColumn, holding cell: CollectionCell) {
+    func commit(_ text: String, over original: String, to column: TableColumn, holding cell: CollectionCell) {
         let edit = FieldDraft.edit(
             saving: text,
+            over: original,
             propertyKey: column.id,
             content: cell.content,
             format: FieldFormat()
@@ -286,7 +311,7 @@ private extension TableRowView {
         case .day(let iso): FieldFormat().fullDay(iso)
         case .flag, .empty: ""
         case .link(let url): url
-        case .text, .number, .clock, .choices, .targets, .blob: FieldFormat().text(for: content) ?? ""
+        case .text, .number, .clock, .choices, .targets, .members, .blob: FieldFormat().text(for: content) ?? ""
         }
     }
 }
@@ -314,7 +339,7 @@ extension FieldKind {
     var isTextual: Bool {
         switch self {
         case .text, .number, .time, .url: true
-        case .longText, .select, .multiSelect, .date, .checkbox, .relation, .file: false
+        case .longText, .select, .multiSelect, .date, .checkbox, .relation, .file, .member: false
         }
     }
 }
@@ -323,11 +348,14 @@ extension FieldKind {
 struct DragPreview: View {
 
     let title: String
+    var isShared = false
 
     var body: some View {
-        Text(verbatim: title)
+        HStack(spacing: 4) {
+            Text(verbatim: title).lineLimit(1)
+            if isShared { SharedProjectMark().fixedSize() }
+        }
             .font(MacTypography.bodyStrong)
-            .lineLimit(1)
             .padding(.horizontal, 10)
             .frame(height: MacMetrics.rowHeight)
             .frame(maxWidth: 260)

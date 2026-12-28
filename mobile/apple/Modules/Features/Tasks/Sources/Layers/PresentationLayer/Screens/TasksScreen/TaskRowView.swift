@@ -15,6 +15,11 @@ struct TaskRowView: View {
     let toggle: () -> Void
     let skip: () -> Void
     let beginEdit: () -> Void
+    @Environment(\.spaceControls)
+    private var controls
+
+    @Environment(\.dynamicTypeSize)
+    private var dynamicTypeSize
 
     // MARK: - Body
     var body: some View {
@@ -31,6 +36,7 @@ struct TaskRowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture(perform: beginEdit)
+            if !row.assignees.isEmpty { assignees }
             if row.flagged {
                 Image(systemName: "flag.fill").foregroundStyle(.orange).accessibilityLabel(flagLabel)
             }
@@ -38,7 +44,9 @@ struct TaskRowView: View {
         .padding(.leading, Self.indentWidth * CGFloat(row.depth))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(TasksIdentifiers.rowPrefix + row.id)
-        .dropTarget(SempTarget(kind: .task, title: row.title, meta: dropMeta, itemId: row.id))
+        .dropTarget(
+            SempTarget(kind: .task, title: row.title, meta: dropMeta, itemId: row.id, spaceId: row.spaceId)
+        )
     }
 }
 
@@ -53,6 +61,7 @@ private extension TaskRowView {
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 28, height: 28)
         }
+        .disabled(!controls.canEdit)
         .accessibilityLabel(checkLabel)
         .accessibilityAddTraits(isClosed ? .isSelected : [])
         .accessibilityAction(named: Text("tasks.row.skip", bundle: .module), skip)
@@ -62,19 +71,34 @@ private extension TaskRowView {
     /// When the task is, the tasks it is a subtask of, the project it is in and how it repeats; nothing for a task
     /// with none of them.
     @ViewBuilder var detailLine: some View {
-        let hasRepeat = !repeatText.isEmpty || row.habit
+        let hasRepeat = (!repeatText.isEmpty || row.habit) && controls.offersRecurrence
         if !whenText.isEmpty || hasRepeat || row.projectTitle != nil || !row.parentTrail.isEmpty {
-            HStack(spacing: 6) {
+            // At the largest text sizes each part gets the whole width of the column.
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(spacing: 6))
+            layout {
                 if !whenText.isEmpty { Text(whenText).font(.subheadline).foregroundStyle(metaStyle) }
                 if !row.parentTrail.isEmpty { parentTrail }
                 if let project = row.projectTitle {
-                    ProjectLabel(name: project, color: row.projectColor)
-                        .accessibilityLabel(Text(projectLabel(project)))
+                    ProjectLabel(name: project, color: row.projectColor, isShared: row.projectShared)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(Self.projectLabel(of: row, project: project)))
                         .accessibilityIdentifier(TasksIdentifiers.projectLabelPrefix + row.id)
                 }
                 if hasRepeat { repeatLabel }
             }
         }
+    }
+
+    /// Who the task is for, as initials; the badges keep their size while the title wraps.
+    var assignees: some View {
+        let names = Self.assigneeNames(row)
+        return PersonInitials(names: names)
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(Self.assignedLabel(names)))
+            .accessibilityIdentifier(TasksIdentifiers.assigneesPrefix + row.id)
     }
 
     /// How the task repeats, led by a small flame for a habit: quiet, in the colour of the rest of the line.
@@ -156,12 +180,31 @@ private extension TaskRowView {
         return String(format: String(localized: key, bundle: .module), locale: .current, row.title)
     }
 
-    func projectLabel(_ project: String) -> String {
-        let key: String.LocalizationValue = row.fromSubproject ? "tasks.row.fromSubproject" : "tasks.row.inProject"
-        return String(format: String(localized: key, bundle: .module), locale: .current, project)
-    }
-
     var flagLabel: String {
         String(localized: "tasks.row.flagged", bundle: .module)
+    }
+}
+
+// MARK: - Words
+extension TaskRowView {
+
+    /// The names of the people a task is assigned to, a former member marked.
+    static func assigneeNames(_ row: TaskRow) -> [String] {
+        row.assignees.map(MemberFormatting.label)
+    }
+
+    static func assignedLabel(_ names: [String]) -> String {
+        String(
+            format: String(localized: "tasks.row.assignedTo %@", bundle: .module),
+            locale: .current,
+            names.formatted(.list(type: .and))
+        )
+    }
+
+    /// What VoiceOver reads for the project of a row, which says it is shared when it is.
+    static func projectLabel(of row: TaskRow, project: String) -> String {
+        let key: String.LocalizationValue = row.fromSubproject ? "tasks.row.fromSubproject" : "tasks.row.inProject"
+        let label = String(format: String(localized: key, bundle: .module), locale: .current, project)
+        return row.projectShared ? label + ", " + String(localized: "project.shared", bundle: .module) : label
     }
 }

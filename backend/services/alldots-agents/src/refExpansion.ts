@@ -2,7 +2,13 @@ import type { Pool } from "pg";
 import type { Readable } from "node:stream";
 import {
   ForbiddenError,
+  actsInSharedProject,
+  runHoldsSharedText,
   extractAttachmentText,
+  getTenantOwnerUserId,
+  holdsDraftQuotingKeptMail,
+  markSharedText,
+  readSharedRefContext,
   isTextExtractableContentType,
   openBlobFromRoots,
   primaryRootForBlob,
@@ -88,6 +94,10 @@ async function readRefBytes(stream: Readable, cap: number, signal?: AbortSignal)
  *
  * A `sleepNight` ref (sensitive) needs a grant or `attachedThisTurn`; otherwise it renders as
  * unavailable and the turn goes on.
+ *
+ * An item or attachment that the personal tenant lacks is read in the shared project of the person that holds it. Its
+ * section, and that of a draft quoting mail of a shared project, is marked as text of others, and `shared` says that the
+ * text holds one.
  */
 export async function expandSempRefs(
   pool: Pool,
@@ -95,13 +105,15 @@ export async function expandSempRefs(
   roots?: StorageRoots,
   signal?: AbortSignal,
   agentProjectItemId?: string,
-  options: { attachedThisTurn?: boolean } = {},
-): Promise<{ context: LabeledSempMessageRef[]; text: string; images: AgentImage[] }> {
-  if (!Array.isArray(stored)) return { context: [], text: "", images: [] };
+  options: { attachedThisTurn?: boolean; reachesProjects?: boolean } = {},
+): Promise<{ context: LabeledSempMessageRef[]; text: string; images: AgentImage[]; shared: boolean }> {
+  if (!Array.isArray(stored)) return { context: [], text: "", images: [], shared: false };
   const entries: unknown[] = stored;
   const context: LabeledSempMessageRef[] = [];
   const sections: string[] = [];
   const images: AgentImage[] = [];
+  const reader = agentProjectItemId === undefined ? undefined : { agentProjectItemId };
+  let holdsShared = false;
   for (const entry of entries) {
     signal?.throwIfAborted();
     const old = labeledSempMessageRefSchema.safeParse(entry);
@@ -116,20 +128,36 @@ export async function expandSempRefs(
       const observed = await withTransaction(
         pool,
         async (client) => {
-          const resolved = await readSempRefContext(
-            client,
-            ref,
-            agentProjectItemId === undefined ? undefined : { agentProjectItemId },
-            options,
-          );
+          const resolved = await readSempRefContext(client, ref, reader, options);
           const primary = roots && resolved?.blob ? await primaryRootForBlob(client, resolved.blob.id) : null;
-          return { resolved, primary };
+          const shared =
+            resolved !== null &&
+            ((ref.kind === "item" && (await holdsDraftQuotingKeptMail(client, [ref.itemId]))) ||
+              (ref.kind === "approvalRequest" && (await actsInSharedProject(client, ref.approvalRequestId))) ||
+              (ref.kind === "agentRun" && (await runHoldsSharedText(client, ref.agentRunId))));
+          const ownerUserId = resolved ? null : await getTenantOwnerUserId(client);
+          return { resolved, primary, shared, ownerUserId };
         },
         // A night is resolved from several rows of three databases, which must describe one state.
         ref.kind === "sleepNight" ? { isolation: "repeatable_read" } : {},
       );
       signal?.throwIfAborted();
-      const { resolved, primary } = observed;
+      let { resolved, primary } = observed;
+      let { shared } = observed;
+      if (!resolved && observed.ownerUserId !== null && options.reachesProjects === true) {
+        const found = await readSharedRefContext(
+          pool,
+          observed.ownerUserId,
+          ref,
+          { reader, attachedThisTurn: options.attachedThisTurn === true },
+          async (client, context) => (roots && context.blob ? await primaryRootForBlob(client, context.blob.id) : null),
+        );
+        signal?.throwIfAborted();
+        if (found) {
+          ({ resolved, extra: primary } = found);
+          shared = true;
+        }
+      }
       if (!resolved) {
         sections.push(`${ref.kind}: no longer exists or is unavailable.`);
       } else {
@@ -181,6 +209,11 @@ export async function expandSempRefs(
             }
           }
         }
+        if (shared) {
+          holdsShared = true;
+          section = markSharedText(section);
+          if (blob?.mimeType.startsWith("image/")) section += "\nThe image of this reference is shared content too.";
+        }
         sections.push(section);
       }
     } catch (error) {
@@ -201,5 +234,5 @@ export async function expandSempRefs(
     }
     context.push({ ...ref, label });
   }
-  return { context, text: boundRefSections(sections), images };
+  return { context, text: boundRefSections(sections), images, shared: holdsShared };
 }

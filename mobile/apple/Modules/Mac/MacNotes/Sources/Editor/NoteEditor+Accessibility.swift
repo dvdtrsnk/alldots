@@ -67,7 +67,10 @@ extension NoteEditor {
                     role: .checkBox,
                     identifier: MacNotesIdentifiers.box(index),
                     label: text(of: index),
-                    press: { [weak self] in self?.send(.blocks(.toggleDone(blockId: block.id))) }
+                    press: { [weak self] in
+                        guard self?.state.readOnly == false else { return }
+                        self?.send(.blocks(.toggleDone(blockId: block.id)))
+                    }
                 )
                 element.setAccessibilityValue(block.done ? 1 : 0)
                 elements.append(framed(element, index))
@@ -80,7 +83,7 @@ extension NoteEditor {
                 )
                 elements.append(framed(element, index, isWide: true))
             }
-            if row.showsEmptyHint {
+            if row.showsEmptyHint, !state.readOnly {
                 elements.append(framed(NoteMarkerElement(
                     role: .button,
                     identifier: MacNotesIdentifiers.emptyToggle(index),

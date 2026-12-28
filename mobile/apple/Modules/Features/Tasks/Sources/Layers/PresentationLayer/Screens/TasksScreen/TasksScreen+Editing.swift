@@ -1,5 +1,24 @@
 import CoreKit
+import Foundation
 import SwiftUI
+
+// MARK: - Card
+extension TasksScreen {
+
+    /// The card that is open: a new task, or an existing one, with what the person has written in it so far.
+    struct EditSession: Equatable {
+
+        enum Target: Equatable {
+            case new
+            case existing(TaskRow)
+        }
+
+        /// Tells one card from the next one, which a new task shares everything else with.
+        let id = UUID()
+        let target: Target
+        var draft: TaskDraft
+    }
+}
 
 // MARK: - Actions
 extension TasksScreen {
@@ -14,7 +33,11 @@ extension TasksScreen {
         focus = .title
     }
 
+    /// A member who can only read has no card to edit: their tap on a task opens its Podrobnosti.
     func beginEditing(_ row: TaskRow) {
+        guard !SpaceControls(row, in: viewModel.state).tapOpensDetails else {
+            return viewModel.send(.openDetails(taskId: row.id))
+        }
         commit()
         session = EditSession(target: .existing(row), draft: TaskDraft(row: row))
         focus = .title
@@ -25,12 +48,12 @@ extension TasksScreen {
         guard let open = session else { return }
         session = nil
         focus = nil
+        cardFrame = .zero
         switch open.target {
         case .new:
             if let add = open.draft.addAction() { create(add, from: open.draft) }
         case .existing(let row):
-            let actions = open.draft.actions(changing: row)
-            if !actions.isEmpty { viewModel.send(.batch(actions)) }
+            if let change = open.draft.change(of: row, live: self.row(row.id)) { viewModel.send(change) }
         }
     }
 
@@ -41,6 +64,15 @@ extension TasksScreen {
         guard let add = open.draft.addAction() else { return commit() }
         create(add, from: open.draft)
         session = EditSession(target: .new, draft: preset)
+        focus = .title
+    }
+
+    /// Shows the oldest refused task in a card again, once no other card is written in and the list offers the card.
+    func reopenUnsaved() {
+        guard controls.canEdit, !searching, !isSearching, let card = viewModel.unsaved.next(over: session) else {
+            return
+        }
+        session = card
         focus = .title
     }
 
@@ -58,10 +90,12 @@ extension TasksScreen {
             guard let add = open.draft.addAction(openDetails: true) else { return }
             session = nil
             focus = nil
+            cardFrame = .zero
             create(add, from: open.draft)
         case .existing(let row):
+            let asks = row.leavesTenant(choosing: open.draft.projectId, of: viewModel.state.projectOptions)
             commit()
-            viewModel.send(.openDetails(taskId: row.id))
+            viewModel.openDetails(taskId: row.id, afterMove: asks)
         }
     }
 
@@ -72,17 +106,7 @@ extension TasksScreen {
     }
 
     func tapEmptyArea() {
+        guard controls.canEdit else { return }
         if session == nil { beginNew() } else { commit() }
-    }
-
-    /// Scrolls the open card above the keyboard when its bottom is under it, and does nothing otherwise, so a card
-    /// that is in view stays where it is.
-    func revealCard(_ proxy: ScrollViewProxy) {
-        guard session != nil,
-            CardReveal.isCovered(cardBottom: cardFrame.maxY, listHeight: listHeight, keyboardLift: keyboardLift)
-        else { return }
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
-            proxy.scrollTo(Self.cardId, anchor: .bottom)
-        }
     }
 }

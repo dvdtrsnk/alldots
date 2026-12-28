@@ -27,7 +27,8 @@ class MailThreadsViewModelTest : MainDispatcherTest() {
         mail: ScriptedMailRepository = ScriptedMailRepository(),
         mailboxes: ScriptedMailboxRepository = ScriptedMailboxRepository(),
         start: MailListStart = MailListStart(),
-    ) = MailViewModelFactory(mail, mail, ScriptedMailDraftRepository(), mailboxes, mail, mail).threadsViewModel(start)
+    ) = MailViewModelFactory(mail, mail, ScriptedMailDraftRepository(), mailboxes, mail, mail, mailSpaces())
+        .threadsViewModel(start)
 
     @Test fun `starts loading and publishes the rows the server listed`() = runTest(dispatcher) {
         val vm = viewModel(ScriptedMailRepository(threads = MailCall(mailContent(mailPage(next = "c1")))))
@@ -584,7 +585,8 @@ class MailThreadsViewModelTest : MainDispatcherTest() {
             threads = MailCall(mailContent(mailPage()), mailContent(mailPage(mailThread(id = "t2")))),
         )
         val drafts = ScriptedMailDraftRepository()
-        val vm = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail, changes)
+        val mailboxes = ScriptedMailboxRepository()
+        val vm = MailViewModelFactory(mail, mail, drafts, mailboxes, mail, mail, mailSpaces(), changes)
             .threadsViewModel(MailListStart())
         runCurrent()
         changes.emit(Unit)

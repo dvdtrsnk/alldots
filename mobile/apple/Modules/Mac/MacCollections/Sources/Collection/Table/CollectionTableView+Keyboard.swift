@@ -114,7 +114,7 @@ extension CollectionTableView {
         case .number: commit(.setNumber(propertyKey: key, number: nil), row: row)
         case .select, .multiSelect: commit(.setChoices(propertyKey: key, keys: []), row: row)
         case .checkbox: commit(.setFlag(propertyKey: key, isOn: false), row: row)
-        case .relation, .file: break
+        case .relation, .file, .member: break
         }
     }
 }

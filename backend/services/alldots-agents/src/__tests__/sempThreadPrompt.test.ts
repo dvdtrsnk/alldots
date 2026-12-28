@@ -47,6 +47,9 @@ import type { GatewayModel } from "../modelComposition.js";
 import { createSempMessageTask } from "../sempMessageTask.js";
 import { createInFlightAgentRuns } from "../inFlightAgentRuns.js";
 
+/** Opens the rules of a hand-off to a shared space. */
+const SPACE_HANDOFF_RULE = "project.agentRun.start gives a task to the agent of a shared project";
+
 let admin: Pool;
 let runtime: Pool;
 let tenant: string;
@@ -425,6 +428,10 @@ describe("Semp thread live prompt", () => {
       task({ threadId: chat.threadId, assistantMessageId: chat.assistantMessageId }, { job: { id: "chat-test" } }),
     );
     expect(prompts[2]).not.toContain("Automation:");
+    expect(prompts[0]).not.toContain(SPACE_HANDOFF_RULE);
+    expect(tools[0]?.filter((name) => name.startsWith("project_agentRun_"))).toEqual([]);
+    expect(prompts[2]).toContain(SPACE_HANDOFF_RULE);
+    expect(tools[1]).toEqual(expect.arrayContaining(["project_agentRun_start", "project_agentRun_get"]));
     expect(tools[1]).toEqual(expect.arrayContaining(["heartbeat_list", "heartbeat_history", "heartbeat_trigger"]));
     await expect(
       runInTenant(tenant, () => runtime.query("DELETE FROM project_heartbeats WHERE id = $1", [fixture.restricted])),
@@ -528,6 +535,9 @@ describe("Semp thread live prompt", () => {
       const itemTools = toolLists[1] ?? [];
       expect(userInputs[0]).not.toContain("Automation:");
       expect(userInputs[1]).not.toContain("Automation:");
+      expect(prompts[0]).toContain(SPACE_HANDOFF_RULE);
+      expect(prompts[1]).not.toContain(SPACE_HANDOFF_RULE);
+      expect(itemTools.filter((name) => name.startsWith("space_"))).toEqual([]);
       // The grants cover the REST-only operations' capability, so only the gateway keeps them out.
       expect(fixture.grants).toContain("core.schema.write");
       for (const name of GENERIC_OPERATION_NAMES) {

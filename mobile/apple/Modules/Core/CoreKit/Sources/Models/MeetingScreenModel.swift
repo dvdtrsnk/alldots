@@ -77,7 +77,9 @@ public struct MeetingPersonRow: Equatable, Sendable, Identifiable {
 
 /// The page of an event. `date` and `endDate` are `YYYY-MM-DD`, `timeFrom` and `timeTo` `HH:MM`; no `timeFrom` is an
 /// all-day event. `transcriptsEnabled` is whether the Transcripts app module is switched on, which the suggestions, the
-/// recordings and the recorder depend on.
+/// recordings and the recorder depend on. `inSpace` is the page of an event of a shared space and `readOnly` a member
+/// of it who can only read; `pageRefused` is a page the server refused that member, whose event then shows only its
+/// Podrobnosti.
 public struct MeetingState: Equatable, Sendable {
 
     public var phase: MeetingPhase
@@ -102,6 +104,18 @@ public struct MeetingState: Equatable, Sendable {
     /// The title of the new task the last change could not add. A `writeFailure` alone can also mean that the change
     /// was made and only the page could not be read again.
     public var refusedTask: String?
+    public var inSpace: Bool
+    public var readOnly: Bool
+    public var pageRefused: Bool
+    /// Who the meeting of an event of a shared space invites and how each answered; `nil` outside a space, without
+    /// attendees and until it is read.
+    public var attendance: ItemAttendance?
+
+    /// Whether the page lists people, as the shared ViewModel decides it.
+    public var showsPeople: Bool
+
+    /// Who a shared event invites besides `people`, as the shared ViewModel names them.
+    public var invitedNames: [String]
 
     public init(
         phase: MeetingPhase = .loading,
@@ -123,7 +137,13 @@ public struct MeetingState: Equatable, Sendable {
         working: Bool = false,
         writeFailure: Failed? = nil,
         transcriptsEnabled: Bool = false,
-        refusedTask: String? = nil
+        refusedTask: String? = nil,
+        inSpace: Bool = false,
+        readOnly: Bool = false,
+        pageRefused: Bool = false,
+        attendance: ItemAttendance? = nil,
+        showsPeople: Bool = true,
+        invitedNames: [String] = []
     ) {
         self.phase = phase
         self.failure = failure
@@ -145,6 +165,12 @@ public struct MeetingState: Equatable, Sendable {
         self.writeFailure = writeFailure
         self.transcriptsEnabled = transcriptsEnabled
         self.refusedTask = refusedTask
+        self.inSpace = inSpace
+        self.readOnly = readOnly
+        self.pageRefused = pageRefused
+        self.attendance = attendance
+        self.showsPeople = showsPeople
+        self.invitedNames = invitedNames
     }
 }
 

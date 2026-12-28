@@ -2,6 +2,7 @@
 enum RecordingsIdentifiers {
 
     static let recordingsScreen = "recordings.screen"
+    static let unavailable = "recordings.unavailable"
     static let recordingRowPrefix = "recordings.row."
     static let importButton = "recordings.import"
     static let record = "recorder.record"
@@ -17,11 +18,17 @@ enum RecordingsIdentifiers {
     static let search = "transcript.search"
     static let segmentPrefix = "transcript.segment."
     static let speakerPrefix = "transcript.speaker."
+    static let speakerSheet = "transcript.speakerSheet"
     static let actionPrefix = "transcript.action."
     static let play = "transcript.play"
     static let rate = "transcript.rate"
     static let scrubber = "transcript.scrubber"
     static let eventRow = "transcript.event"
+    static let projectRow = "transcript.project"
+    static let projectSheet = "transcript.project.sheet"
+    static let projectClose = "transcript.project.close"
+    static let projectNone = "transcript.project.none"
+    static let projectOptionPrefix = "transcript.project.option."
 
     static let meetingScreen = "meeting.screen"
     static let taskPrefix = "meeting.task."

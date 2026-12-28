@@ -58,7 +58,14 @@ extension SharedSempProjectAgentScreenModel {
             ),
             saveState: SempSaveState(state.saveState),
             finding: state.finding.map(SempFinding.init),
+            inSpace: state.inSpace,
+            canEdit: state.canEdit,
+            canManage: state.canManage,
+            canAnswerFinding: state.canAnswerFinding,
             servers: state.servers.map(SempToolServer.init),
+            choice: state.choice.map(SempServerChoice.init),
+            databases: state.databases.map(SempDatabaseRow.init),
+            form: state.form.map(SempTaskForm.init),
             tasks: state.tasks.map(SempTaskRow.init),
             runs: state.runs.map(SempAgentRunRow.init),
             partialFailure: state.partialFailure,
@@ -66,24 +73,52 @@ extension SharedSempProjectAgentScreenModel {
             hasUnsavedInstructions: state.hasUnsavedInstructions,
             refusedInstructions: Dictionary(
                 uniqueKeysWithValues: state.refusedInstructions.map { (SempSection($0.key), $0.value) }
-            )
+            ),
+            proposed: state.proposed.map { SempProposedText(text: $0.text, savedByName: $0.savedByName) },
+            answeringProposal: state.answeringProposal
         )
     }
 
     static func action(_ action: SempProjectAgentAction) -> any SharedSDK.SempProjectAgentAction {
         switch action {
         case .retry: SharedSDK.SempProjectAgentActionRetry.shared
-        case .saveSection(let section, let text):
-            SharedSDK.SempProjectAgentActionSaveSection(section: section.shared, text: text)
+        case .saveSection(let section, let from, let text):
+            SharedSDK.SempProjectAgentActionSaveSection(section: section.shared, from: from, text: text)
         case .retrySave: SharedSDK.SempProjectAgentActionRetrySave.shared
+        case .acceptProposal: SharedSDK.SempProjectAgentActionAcceptProposal.shared
+        case .discardProposal: SharedSDK.SempProjectAgentActionDiscardProposal.shared
         case .resolveDrift(let answer): SharedSDK.SempProjectAgentActionResolveDrift(answer: answer.shared)
         case .setTool(let registrationId, let granted):
             SharedSDK.SempProjectAgentActionSetTool(registrationId: registrationId, granted: granted)
         case .setTask(let taskId, let enabled):
             SharedSDK.SempProjectAgentActionSetTask(taskId: taskId, enabled: enabled)
+        case .setDatabase(let databaseId, let access):
+            SharedSDK.SempProjectAgentActionSetDatabase(databaseId: databaseId, access: access.shared)
+        case .task(let action): self.action(action)
+        case .server(let action): self.action(action)
         case .openTask(let taskId): SharedSDK.SempProjectAgentActionOpenTask(taskId: taskId)
         case .openRun(let rowId): SharedSDK.SempProjectAgentActionOpenRun(rowId: rowId)
         case .dismissFailure: SharedSDK.SempProjectAgentActionDismissFailure.shared
+        }
+    }
+
+    static func action(_ action: SempTaskAction) -> any SharedSDK.SempProjectAgentAction {
+        switch action {
+        case .run(let taskId): SharedSDK.SempProjectAgentActionRunTask(taskId: taskId)
+        case .openForm(let taskId): SharedSDK.SempProjectAgentActionOpenTaskForm(taskId: taskId)
+        case .closeForm: SharedSDK.SempProjectAgentActionCloseTaskForm.shared
+        case .saveForm(let name, let task, let rule):
+            SharedSDK.SempProjectAgentActionSaveTaskForm(name: name, task: task, rule: rule?.shared)
+        }
+    }
+
+    static func action(_ action: SempServerAction) -> any SharedSDK.SempProjectAgentAction {
+        switch action {
+        case .sync(let serverId): SharedSDK.SempProjectAgentActionSyncServer(serverId: serverId)
+        case .disconnect(let serverId): SharedSDK.SempProjectAgentActionDisconnectServer(serverId: serverId)
+        case .choose: SharedSDK.SempProjectAgentActionChooseServer.shared
+        case .closeChoice: SharedSDK.SempProjectAgentActionCloseServerChoice.shared
+        case .connect(let ownServerId): SharedSDK.SempProjectAgentActionConnectServer(ownServerId: ownServerId)
         }
     }
 
@@ -184,7 +219,8 @@ extension SempToolServer {
                     requiresApproval: $0.requiresApproval,
                     granted: $0.granted
                 )
-            }
+            },
+            connection: server.connection.map(SempServerConnection.init)
         )
     }
 }
@@ -202,7 +238,11 @@ extension SempTaskRow {
             lastAt: task.lastAt,
             lastFailed: task.lastFailed,
             lastWaiting: task.lastWaiting,
-            lastErrorSummary: task.lastErrorSummary
+            lastErrorSummary: task.lastErrorSummary,
+            task: task.task,
+            rule: task.rule.map(SempTaskRule.init),
+            canRun: task.canRun,
+            start: SempTaskStart(task.start)
         )
     }
 }
@@ -219,7 +259,7 @@ extension SempAgentRunRow {
             trigger: SempRunTriggerKind(row.trigger),
             startedAt: row.startedAt,
             durationMs: row.durationMs?.int64Value,
-            costUsd: row.costUsd,
+            costUsd: row.costUsd?.doubleValue,
             display: SempRunDisplay(row.display),
             errorSummary: row.errorSummary
         )

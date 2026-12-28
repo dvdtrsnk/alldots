@@ -1,3 +1,4 @@
+import MacKit
 import MacNotes
 import SwiftUI
 
@@ -9,12 +10,14 @@ extension ItemDetailsPage {
     var noteSection: some View {
         MacNoteView(
             source: .text(state.description),
-            models: models,
+            models: models.content(in: spaceId),
             placeholder: String(localized: "tasks.editor.notes", bundle: .module),
             minHeight: 90,
             showsHandles: margin >= MacNoteView.margin,
             text: state.description,
-            onTextChanged: { [session] in session.write(note: $0) }
+            // The editor reads the person's role itself; it does not know of a calendar that keeps the description.
+            readOnly: state.bindingReadOnly,
+            onTextChanged: { [session] in session.write(note: $0, shown: $1) }
         )
         .padding(.top, 20)
         .accessibilityElement(children: .contain)

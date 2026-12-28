@@ -12,7 +12,7 @@ final class CalendarAgendaMappingTests: XCTestCase {
     func testTheStateMapsItsDaysEntriesAndFurtherPage() {
         let entry = SharedSDK.CalendarAgendaEntry(
             id: "e1", kind: .event, title: "Meeting", timeFrom: "14:00", timeTo: "15:00",
-            allDay: false, done: false, place: "Praha", missed: true
+            allDay: false, done: false, place: "Praha", missed: true, spaceId: nil, key: "e1"
         )
         let state = SharedSDK.CalendarAgendaState(
             phase: .content,
@@ -23,7 +23,8 @@ final class CalendarAgendaMappingTests: XCTestCase {
             moreFailure: SharedSDK.Failed(kind: .unavailable),
             searchPhase: .results,
             searchFailure: nil,
-            matches: [SharedSDK.CalendarAgendaDay(day: "2026-10-01", entries: [entry])]
+            matches: [SharedSDK.CalendarAgendaDay(day: "2026-10-01", entries: [entry])],
+            unavailableSpaces: ["Family"]
         )
         XCTAssertEqual(
             Model.state(state),
@@ -48,9 +49,19 @@ final class CalendarAgendaMappingTests: XCTestCase {
                             allDay: false, done: false, place: "Praha", missed: true
                         )
                     ])
-                ]
+                ],
+                unavailableSpaces: ["Family"]
             )
         )
+    }
+
+    func testAnEntryOfASpaceKeepsItsSpaceAndKey() {
+        let entry = SharedSDK.CalendarAgendaEntry(
+            id: "e1", kind: .event, title: "Dinner", timeFrom: nil, timeTo: nil,
+            allDay: true, done: false, place: nil, missed: false, spaceId: "s1", key: "s1:e1"
+        )
+        XCTAssertEqual(Model.entry(entry).spaceId, "s1")
+        XCTAssertEqual(Model.entry(entry).key, "s1:e1")
     }
 
     func testEveryPhaseAndKindMaps() {
@@ -73,11 +84,15 @@ final class CalendarAgendaMappingTests: XCTestCase {
         XCTAssertTrue(Model.action(.loadMore) is SharedSDK.CalendarAgendaActionLoadMore)
         let search = try XCTUnwrap(Model.action(.search("k07")) as? SharedSDK.CalendarAgendaActionSearch)
         XCTAssertEqual(search.text, "k07")
-        let open = try XCTUnwrap(Model.action(.open(id: "e1")) as? SharedSDK.CalendarAgendaActionOpen)
-        XCTAssertEqual(open.id, "e1")
+        let open = try XCTUnwrap(Model.action(.open(key: "s1:e1")) as? SharedSDK.CalendarAgendaActionOpen)
+        XCTAssertEqual(open.key, "s1:e1")
         XCTAssertEqual(
-            Model.effect(SharedSDK.CalendarAgendaEffectOpenDetails(kind: .task, id: "t1")),
+            Model.effect(SharedSDK.CalendarAgendaEffectOpenDetails(kind: .task, id: "t1", spaceId: nil)),
             .openDetails(kind: .task, id: "t1")
+        )
+        XCTAssertEqual(
+            Model.effect(SharedSDK.CalendarAgendaEffectOpenDetails(kind: .event, id: "e1", spaceId: "s1")),
+            .openDetails(kind: .event, id: "e1", spaceId: "s1")
         )
     }
 

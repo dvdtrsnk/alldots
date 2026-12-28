@@ -124,6 +124,8 @@ public struct JournalEvent: Equatable, Sendable, Identifiable {
     /// The `#RRGGBB` of the event's project.
     public let projectColor: String?
     public let hasTranscript: Bool
+    /// The space of an event of a shared project.
+    public let spaceId: String?
 
     public init(
         id: String,
@@ -134,7 +136,8 @@ public struct JournalEvent: Equatable, Sendable, Identifiable {
         place: String? = nil,
         projectName: String? = nil,
         projectColor: String? = nil,
-        hasTranscript: Bool = false
+        hasTranscript: Bool = false,
+        spaceId: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -145,6 +148,7 @@ public struct JournalEvent: Equatable, Sendable, Identifiable {
         self.projectName = projectName
         self.projectColor = projectColor
         self.hasTranscript = hasTranscript
+        self.spaceId = spaceId
     }
 }
 
@@ -246,6 +250,8 @@ public struct JournalState: Equatable, Sendable {
     public var attachment: AttachmentPreview?
     /// Whether the Transcripts app module is switched on, which the "transcript ready" mark of an event depends on.
     public var transcriptsEnabled: Bool
+    /// The shared projects whose events of the day could not be read and are not listed.
+    public var unavailableProjects: [String]
 
     public init(
         phase: JournalPhase,
@@ -262,7 +268,8 @@ public struct JournalState: Equatable, Sendable {
         before: JournalPeriodContent? = nil,
         after: JournalPeriodContent? = nil,
         attachment: AttachmentPreview? = nil,
-        transcriptsEnabled: Bool = false
+        transcriptsEnabled: Bool = false,
+        unavailableProjects: [String] = []
     ) {
         self.phase = phase
         self.selection = selection
@@ -279,6 +286,7 @@ public struct JournalState: Equatable, Sendable {
         self.after = after
         self.attachment = attachment
         self.transcriptsEnabled = transcriptsEnabled
+        self.unavailableProjects = unavailableProjects
     }
 }
 
@@ -292,6 +300,7 @@ public struct JournalPeriodContent: Equatable, Sendable {
     public var events: [JournalEvent]
     public var birthdays: [JournalBirthday]
     public var inbox: [JournalInboxItem]
+    public var unavailableProjects: [String]
 
     public init(
         shown: JournalSelection,
@@ -300,7 +309,8 @@ public struct JournalPeriodContent: Equatable, Sendable {
         quarters: [JournalQuarter] = [],
         events: [JournalEvent] = [],
         birthdays: [JournalBirthday] = [],
-        inbox: [JournalInboxItem] = []
+        inbox: [JournalInboxItem] = [],
+        unavailableProjects: [String] = []
     ) {
         self.shown = shown
         self.page = page
@@ -309,6 +319,7 @@ public struct JournalPeriodContent: Equatable, Sendable {
         self.events = events
         self.birthdays = birthdays
         self.inbox = inbox
+        self.unavailableProjects = unavailableProjects
     }
 }
 
@@ -337,10 +348,10 @@ public enum JournalAction: Equatable, Sendable {
 
 public enum JournalEffect: Equatable, Sendable {
 
-    case openEvent(id: String)
+    case openEvent(id: String, spaceId: String? = nil)
     case openInbox
     /// Opens the item `itemId` of the database `databaseKey`.
-    case openItem(itemId: String, databaseKey: String?)
+    case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
 }
 
 public typealias JournalScreenModel = ScreenModel<JournalState, JournalAction, JournalEffect>

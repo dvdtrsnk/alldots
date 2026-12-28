@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxItemRefusal
 import cz.alldots.app.domain.ChangeKind
 import cz.alldots.app.domain.RefusedChange
 import io.ktor.http.HttpMethod
@@ -38,6 +39,59 @@ class QueueRefusedTest : QueueReplayFixture() {
             status.refused,
         )
         assertEquals(3, status.failed)
+    }
+
+    @Test fun `a change and a delete refused with 403 are listed as rejected and the replay goes on`() = runTest {
+        val layer = layer()
+        layer.write(patch)
+        layer.write(ApiRequest(HttpMethod.Delete, "/api/items/i9"))
+        val sender = FakeSender(account).apply { answer = { failure(403, FailureKind.UNAUTHORIZED) } }
+        layer.writes.attach(sender)
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                ChangeKind.CHANGED to FailureKind.REJECTED,
+                ChangeKind.DELETED to FailureKind.REJECTED,
+            ),
+            layer.status.first().refused.map { it.kind to it.reason },
+        )
+        assertTrue(layer.queued().writes.isEmpty())
+    }
+
+    @Test fun `a waiting change of an Inbox item refused over its card in a space is listed with that reason`() =
+        runTest {
+            val layer = layer()
+            layer.write(ApiRequest(HttpMethod.Patch, "/api/inbox/items/i1", body = """{"text":"New"}"""))
+            layer.write(ApiRequest(HttpMethod.Delete, "/api/inbox/items/i2"))
+            layer.write(ApiRequest(HttpMethod.Patch, "/api/inbox/items/i3", body = """{"text":"New"}"""))
+            val sender = FakeSender(account).apply {
+                answer = { request ->
+                    val code = if (request.path.endsWith("i3")) "version_conflict" else "inbox_card_in_space"
+                    ApiResponse.Failure(FailureKind.REJECTED, 409, """{"error":{"code":"$code","message":"No"}}""")
+                }
+            }
+            layer.writes.attach(sender)
+            runCurrent()
+
+            assertEquals(
+                listOf(InboxItemRefusal.CARD_IN_SPACE, InboxItemRefusal.CARD_ENTERING_SPACE, null),
+                layer.status.first().refused.map { it.inboxItem },
+            )
+            assertTrue(layer.queued().writes.isEmpty())
+        }
+
+    @Test fun `an ended session stops the replay and refuses nothing`() = runTest {
+        val layer = layer()
+        layer.write(patch)
+        layer.write(create)
+        val sender = FakeSender(account).apply { answer = { failure(401, FailureKind.UNAUTHORIZED) } }
+        layer.writes.attach(sender)
+        runCurrent()
+
+        assertEquals(1, sender.sent.size)
+        assertEquals(2, layer.queued().writes.size)
+        assertTrue(layer.queued().failures.isEmpty())
     }
 
     @Test fun `a retried change is sent once more and its failure is forgotten`() = runTest {

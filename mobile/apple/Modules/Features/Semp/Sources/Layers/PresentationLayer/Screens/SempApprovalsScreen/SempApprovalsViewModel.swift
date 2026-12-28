@@ -45,7 +45,7 @@ private extension SempApprovalsViewModel {
     func route(_ effect: SempApprovalsEffect) {
         switch effect {
         case .openThread(let threadId): router.showThread(threadId: threadId, title: nil)
-        case .openRun(let runId): router.showRun(runId: runId, messageId: nil)
+        case .openRun(let runId, let spaceId): router.showRun(runId: runId, messageId: nil, spaceId: spaceId)
         }
     }
 }

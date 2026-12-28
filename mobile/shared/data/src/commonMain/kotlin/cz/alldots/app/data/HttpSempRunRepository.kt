@@ -29,10 +29,11 @@ internal data class SempRunDto(
     val startedAt: String,
     val durationMs: Long? = null,
     val trigger: SempRunTriggerDto,
-    val approvals: SempRunApprovalsDto,
+    val approvals: SempRunApprovalsDto? = null,
     val errorSummary: String? = null,
+    val result: String? = null,
     val retriedByRunId: String? = null,
-    val usage: SempRunUsageDto,
+    val usage: SempRunUsageDto? = null,
 )
 
 @Serializable
@@ -89,12 +90,16 @@ internal data class SempProjectRunDto(
     val triggeredBy: String,
     val startedAt: String,
     val durationMs: Long? = null,
-    val costUsd: Double = 0.0,
+    val costUsd: Double? = null,
     val displayStatus: String,
     val errorSummary: String? = null,
 )
 
-/** The runs of the agent: `GET /api/agent-runs/:id` (and its steps), the project's list and the retry of a run. */
+/**
+ * The runs of the agent: `GET /api/agent-runs/:id` (and its steps), the project's list and the retry of a run. For a
+ * run in a space the server names no cost and no usage, and counts the approvals only for the owner. A failed run's
+ * `result` repeats its error code, so it is no result here.
+ */
 class HttpSempRunRepository(private val api: AuthenticatedApi) : SempRunRepository {
 
     override suspend fun run(runId: String, messageId: String?): RepositoryResult<SempRun> =
@@ -156,13 +161,14 @@ private fun SempRunDto.toDomain(): SempRun? {
         projectName = projectName,
         startedAt = startedAt,
         durationMs = durationMs,
-        approvalCount = approvals.count,
-        pendingApprovalCount = approvals.pending,
+        approvalCount = approvals?.count ?: 0,
+        pendingApprovalCount = approvals?.pending ?: 0,
         errorSummary = errorSummary,
+        result = result.takeIf { status != SempRunStatus.ERROR },
         retriedByRunId = retriedByRunId,
-        totalCostUsd = usage.totalCostUsd,
-        costIsEstimate = usage.estimated,
-        usage = usage.perModel.map {
+        totalCostUsd = usage?.totalCostUsd,
+        costIsEstimate = usage?.estimated == true,
+        usage = usage?.perModel.orEmpty().map {
             SempRunUsage(it.displayName, it.callCount, it.inputTokens, it.outputTokens, it.costUsd)
         },
     )

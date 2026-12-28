@@ -46,6 +46,7 @@ export function createPageChangesRoutes(service: GenericApplicationPort): RouteD
     {
       method: "GET",
       path: "/api/items/:id/page/changes",
+      space: "read",
       handler: async (ctx) => {
         const itemId = requireUuidParam(ctx.params, "id");
         const query = new URL(ctx.req.url ?? "/", "http://localhost").searchParams;

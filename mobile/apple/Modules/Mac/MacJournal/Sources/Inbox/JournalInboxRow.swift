@@ -15,8 +15,6 @@ struct JournalInboxRow: View {
     let item: JournalInboxItem
     @ObservedObject var diary: JournalStore
     @ObservedObject var capture: JournalCaptureStore
-    @Environment(\.macNavigator)
-    private var navigator
 
     // MARK: - State
     @State private var isHovering = false
@@ -165,8 +163,8 @@ private extension JournalInboxRow {
 
     @ViewBuilder
     func textView(_ text: String) -> some View {
-        if let target = item.target {
-            Button { navigator.follow(.item(id: target.itemId, databaseKey: target.databaseKey)) } label: {
+        if item.target != nil {
+            Button { diary.send(.openInboxTarget(entryId: item.id)) } label: {
                 Text(verbatim: text)
                     .underline(color: .secondary)
                     .font(MacTypography.body)
@@ -276,12 +274,12 @@ private extension JournalInboxRow {
     /// The typed text stays until the item has it: a refused change is there again when the text is edited next.
     func endEditing(with text: String?) {
         isEditing = false
-        guard let text, text != item.text else {
+        guard let text else {
             typed = nil
             return
         }
         typed = text
-        capture.write(.editText(itemId: item.id, text: text))
+        capture.write(.editText(itemId: item.id, text: text, stored: item.text))
     }
 
     func take(_ result: Result<CaptureFile, CaptureFileProblem>) {

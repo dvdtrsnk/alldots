@@ -113,10 +113,11 @@ Keep each step compiling before you start the next. `<Name>` is the feature
       `destinationView`.
 - [ ] `App<Name>Router` implementing `<Name>Routing` over `NavigationContext`,
       created in `AppComposition`.
-- [ ] For a new tab: an `AppTab` case, a `Tab(…, value: .<name>)` in
-      `AppScene`'s `TabView(selection:)` with its `ManagedNavigationStack` and
-      `composition.navigation.register(navigator, for: .<name>)` in its root's
-      `onAppear`, a constant in `AppIdentifiers`, and `tab.<name>` in
+- [ ] For a new tab: an `AppTab` case, a `Tab(value: SceneTab.area(.<name>))`
+      in `SceneTabs`' `TabView(selection:)` around
+      `Self.stack(.<name>, composition) { … }` with the tab's root (`TabStack`
+      makes the `ManagedNavigationStack` and registers its navigator), a
+      constant in `AppIdentifiers`, and `tab.<name>` in
       `Resources/Localizable.xcstrings`.
 - [ ] A router test in `Tests/NavigationTests.swift`, and a case in
       `Tests/AppSceneNavigationTests.swift` that shows the real `AppScene` and

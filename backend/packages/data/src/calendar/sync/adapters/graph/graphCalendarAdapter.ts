@@ -17,6 +17,7 @@ import { parseRecurrenceRule, recurrenceDatesInZone, shiftDays } from "../../../
 import {
   CalendarSyncEventConflictError,
   CalendarSyncProviderError,
+  reportedIcalUid,
   type AttendeeChange,
   type CalendarChanges,
   type CalendarSyncAdapter,
@@ -26,6 +27,7 @@ import {
   type InvitationResponse,
   type InvitedAttendee,
   type PutRemoteEventInput,
+  type PutRemoteEventResult,
   type RemoteCalendar,
   type RemoteEvent,
   type RemoteEventRef,
@@ -35,6 +37,7 @@ import { GRAPH_API_ROOT, GraphCalendarHttp, type GraphRequest } from "./graphCal
 import {
   GraphEventUnreadableError,
   graphEventBodyOf,
+  graphEventPatchOf,
   graphEventSchema,
   graphTransactionIdOf,
   localStartOf,
@@ -95,7 +98,10 @@ const calendarSchema = z.object({
   color: z.string().nullish(),
   hexColor: z.string().nullish(),
   canEdit: z.boolean().nullish(),
+  canViewPrivateItems: z.boolean().nullish(),
 });
+
+const privateItemsSchema = z.object({ canViewPrivateItems: z.boolean().nullish() });
 
 const cursorSchema = z.strictObject({
   v: z.literal(1),
@@ -141,8 +147,6 @@ interface DeltaRound {
   singles: GraphEvent[];
   /** Series seen through an occurrence or exception, or listed as a master. */
   seriesIds: Set<string>;
-  /** Ids of rule occurrences (instances of type `occurrence`). */
-  occurrenceIds: Set<string>;
   /** Single Events that are cancelled. */
   cancelledIds: Set<string>;
   removedIds: Set<string>;
@@ -151,10 +155,17 @@ interface DeltaRound {
   unreadable: number;
 }
 
+/** What a fetch reads: its days, the ids of the stored overrides, and whether private Events come without details. */
+interface FetchScope {
+  window: CalendarSyncWindow;
+  known: ReadonlySet<string>;
+  hidesPrivate: boolean;
+}
+
 /** A series as its master and instances describe it. */
 interface SeriesChanges {
   upserts: RemoteEvent[];
-  /** Ids to drop: cancelled exceptions, or the master when it is gone or cancelled. */
+  /** Ids to drop: cancelled overrides, or the master when it is gone or cancelled. */
   deletions: string[];
 }
 
@@ -177,7 +188,7 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
   async listCalendars(signal: AbortSignal): Promise<RemoteCalendar[]> {
     const calendars: RemoteCalendar[] = [];
     await this.eachPage(
-      `${GRAPH_API_ROOT}/me/calendars?$top=${PAGE_SIZE}&$select=id,name,color,hexColor,canEdit`,
+      `${GRAPH_API_ROOT}/me/calendars?$top=${PAGE_SIZE}&$select=id,name,color,hexColor,canEdit,canViewPrivateItems`,
       signal,
       { forbiddenMeansConsent: true },
       (item) => {
@@ -189,6 +200,7 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
           color: colorOf(calendar),
           readOnly: calendar.canEdit !== true,
           ctag: null,
+          ...(calendar.canViewPrivateItems == null ? {} : { canViewPrivateItems: calendar.canViewPrivateItems }),
         });
       },
     );
@@ -198,24 +210,37 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
   async fetchChanges(
     calendar: RemoteCalendar,
     syncState: CalendarSyncCursor | null,
-    options: { window: CalendarSyncWindow; signal: AbortSignal },
+    options: { window: CalendarSyncWindow; signal: AbortSignal; known?: readonly RemoteEventRef[] },
   ): Promise<CalendarChanges> {
     const { window, signal } = options;
+    const scope: FetchScope = {
+      window,
+      known: new Set((options.known ?? []).map((ref) => ref.remoteId)),
+      hidesPrivate: calendar.canViewPrivateItems === false,
+    };
     const stored = this.storedCursor(syncState);
     if (stored !== null && stored.start === window.start && stored.end === window.end) {
       const round = await this.deltaRound(stored.deltaLink, signal);
-      if (round !== null && round.removedIds.size === 0) return this.incrementalChanges(round, window, signal);
+      if (round !== null && round.removedIds.size === 0) return this.incrementalChanges(round, scope, signal);
     }
     const initial = `${GRAPH_API_ROOT}/me/calendars/${encodeURIComponent(calendar.remoteId)}/calendarView/delta?${windowRange(window)}`;
     const round = await this.deltaRound(initial, signal);
     // A new round has no sync state that could have expired.
     if (round === null) throw new CalendarSyncProviderError("providerUnavailable");
-    return this.fullChanges(round, window, signal);
+    return this.fullChanges(round, scope, signal);
   }
 
-  async putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<RemoteEventRef> {
+  async putEvent(
+    calendar: RemoteCalendar,
+    event: PutRemoteEventInput,
+    signal: AbortSignal,
+  ): Promise<PutRemoteEventResult> {
     const { ref, fields } = event;
-    const body = graphEventBodyOf(fields, this.tenantTimeZone);
+    const body =
+      event.base === undefined
+        ? graphEventBodyOf(fields, this.tenantTimeZone)
+        : graphEventPatchOf(fields, event.base, this.tenantTimeZone);
+    if (ref !== null && Object.keys(body).length === 0) return ref;
     let saved: GraphEvent;
     if (ref !== null) {
       const response = await this.http.send(
@@ -241,6 +266,10 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
         );
       }
       const occurrence = await this.occurrenceAt(event.seriesRef.remoteId, fields.recurrenceId, signal);
+      // The caller knows no change of the day, so the write would replace one made at Microsoft.
+      if (occurrence.type === "exception") {
+        throw new CalendarSyncEventConflictError("The occurrence was changed at Microsoft since it was last synced");
+      }
       const response = await this.http.send(
         {
           method: "PATCH",
@@ -269,25 +298,52 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
         saved = parseGraphEvent(reread.json);
       }
     }
-    return { remoteId: saved.id, href: null, etag: saved["@odata.etag"] ?? null };
+    return {
+      remoteId: saved.id,
+      href: null,
+      etag: saved["@odata.etag"] ?? null,
+      icalUid: reportedIcalUid(saved.iCalUId),
+    };
   }
 
-  /** A cancelled Event, or one Microsoft no longer has, is `null`; a series is read with its instances in `window`. */
+  /**
+   * A cancelled Event, or one Microsoft no longer has, is `null`. A series is read with its instances in `window`; an
+   * exception, or a stored one that is a plain occurrence again, is read by its id, whatever its day.
+   */
   async getEvent(
-    _calendar: RemoteCalendar,
+    calendar: RemoteCalendar,
     ref: RemoteEventRef,
     options: { window: CalendarSyncWindow; signal: AbortSignal },
   ): Promise<RemoteEvent | null> {
     const { window, signal } = options;
-    const response = await this.http.send({ method: "GET", url: eventPath(ref.remoteId), tolerate: [404] }, signal);
-    if (response.status === 404) return null;
-    const event = parseGraphEvent(response.json);
-    if (event.isCancelled) return null;
-    if (event.type === "seriesMaster" || event.type === "exception") {
-      const seriesId = event.type === "seriesMaster" ? event.id : event.seriesMasterId;
-      if (!seriesId) throw invalidResponse();
-      const series = await this.seriesChanges(seriesId, window, signal);
+    let event = await this.liveEvent(ref.remoteId, signal);
+    if (event === null) return null;
+    let hidesPrivate = calendar.canViewPrivateItems === false;
+    if (event.sensitivity === "private" && calendar.canViewPrivateItems === undefined) {
+      hidesPrivate = await this.hidesPrivateItems(calendar, signal);
+      // Read again after the right to see it, which may have been given since: the first read then has no details.
+      if (!hidesPrivate) event = await this.liveEvent(ref.remoteId, signal);
+      if (event === null) return null;
+    }
+    if (event.type === "seriesMaster") {
+      const series = await this.seriesChanges(event.id, { window, known: new Set(), hidesPrivate }, signal);
       return series.upserts.find((upsert) => upsert.remoteId === event.id) ?? null;
+    }
+    if (event.type === "exception" || event.type === "occurrence") {
+      if (!event.seriesMasterId) throw new GraphEventUnreadableError();
+      const master = await this.liveMaster(event.seriesMasterId, signal);
+      if (master === null) return null;
+      const original = originalStartOf(event);
+      if (original === null) throw new GraphEventUnreadableError();
+      const zone = zoneOfGraphEvent(master, this.tenantTimeZone);
+      return remoteEventOf(event, {
+        seriesRemoteId: event.seriesMasterId,
+        zone,
+        recurrenceRule: null,
+        exceptionDates: null,
+        recurrenceId: localStartOf(original, zone, master.isAllDay === true),
+        hidesPrivate,
+      });
     }
     return remoteEventOf(event, {
       seriesRemoteId: null,
@@ -295,7 +351,28 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
       recurrenceRule: null,
       exceptionDates: null,
       recurrenceId: null,
+      hidesPrivate,
     });
+  }
+
+  /** `null` for an Event that is cancelled or that Microsoft no longer has. */
+  private async liveEvent(id: string, signal: AbortSignal): Promise<GraphEvent | null> {
+    const response = await this.http.send({ method: "GET", url: eventPath(id), tolerate: [404] }, signal);
+    if (response.status === 404) return null;
+    const event = parseGraphEvent(response.json);
+    return event.isCancelled ? null : event;
+  }
+
+  /** Whether the calendar shows the account its private Events without their details. */
+  private async hidesPrivateItems(calendar: RemoteCalendar, signal: AbortSignal): Promise<boolean> {
+    const { json } = await this.http.send(
+      {
+        method: "GET",
+        url: `${GRAPH_API_ROOT}/me/calendars/${encodeURIComponent(calendar.remoteId)}?$select=id,canViewPrivateItems`,
+      },
+      signal,
+    );
+    return parseOrInvalid(privateItemsSchema, json).canViewPrivateItems === false;
   }
 
   /**
@@ -449,7 +526,6 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
     const round: DeltaRound = {
       singles: [],
       seriesIds: new Set(),
-      occurrenceIds: new Set(),
       cancelledIds: new Set(),
       removedIds: new Set(),
       deltaLink: "",
@@ -470,7 +546,6 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
           return;
         }
         round.seriesIds.add(event.seriesMasterId);
-        if (event.type === "occurrence") round.occurrenceIds.add(event.id);
       } else if (event.isCancelled) {
         round.cancelledIds.add(event.id);
       } else {
@@ -483,37 +558,29 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
     return round;
   }
 
-  private async fullChanges(
-    round: DeltaRound,
-    window: CalendarSyncWindow,
-    signal: AbortSignal,
-  ): Promise<CalendarChanges> {
-    const upserts = this.singleUpserts(round);
+  private async fullChanges(round: DeltaRound, scope: FetchScope, signal: AbortSignal): Promise<CalendarChanges> {
+    const upserts = this.singleUpserts(round, scope);
     for (const seriesId of round.seriesIds)
-      upserts.push(...(await this.fetchedSeries(round, seriesId, window, signal)).upserts);
+      upserts.push(...(await this.fetchedSeries(round, seriesId, scope, signal)).upserts);
     logUnreadable(round);
     return {
       full: true,
       upserts: unique(upserts),
       deletions: [],
-      nextSyncState: this.cursorOf(window, round.deltaLink),
+      nextSyncState: this.cursorOf(scope.window, round.deltaLink),
     };
   }
 
-  /**
-   * Changed series are sent whole: an unchanged master or override writes nothing in the apply. Occurrence ids are
-   * sent as deletions, so an override that became a plain occurrence again goes; ids the sync never stored are
-   * ignored there.
-   */
+  /** Changed series are sent whole: an unchanged master or override writes nothing in the apply. */
   private async incrementalChanges(
     round: DeltaRound,
-    window: CalendarSyncWindow,
+    scope: FetchScope,
     signal: AbortSignal,
   ): Promise<CalendarChanges> {
-    const upserts = this.singleUpserts(round);
-    const deletions = new Set([...round.cancelledIds, ...round.occurrenceIds]);
+    const upserts = this.singleUpserts(round, scope);
+    const deletions = new Set(round.cancelledIds);
     for (const seriesId of round.seriesIds) {
-      const series = await this.fetchedSeries(round, seriesId, window, signal);
+      const series = await this.fetchedSeries(round, seriesId, scope, signal);
       upserts.push(...series.upserts);
       for (const id of series.deletions) deletions.add(id);
     }
@@ -524,11 +591,11 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
       full: false,
       upserts: kept,
       deletions: [...deletions].filter((id) => !upserted.has(id)),
-      nextSyncState: this.cursorOf(window, round.deltaLink),
+      nextSyncState: this.cursorOf(scope.window, round.deltaLink),
     };
   }
 
-  private singleUpserts(round: DeltaRound): RemoteEvent[] {
+  private singleUpserts(round: DeltaRound, { hidesPrivate }: FetchScope): RemoteEvent[] {
     const upserts: RemoteEvent[] = [];
     for (const event of round.singles) {
       const mapped = readableOrNull(() =>
@@ -538,6 +605,7 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
           recurrenceRule: null,
           exceptionDates: null,
           recurrenceId: null,
+          hidesPrivate,
         }),
       );
       if (mapped === null) round.unreadable += 1;
@@ -553,11 +621,11 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
   private async fetchedSeries(
     round: DeltaRound,
     seriesId: string,
-    window: CalendarSyncWindow,
+    scope: FetchScope,
     signal: AbortSignal,
   ): Promise<SeriesChanges> {
     try {
-      return await this.seriesChanges(seriesId, window, signal);
+      return await this.seriesChanges(seriesId, scope, signal);
     } catch (error) {
       if (!(error instanceof GraphEventUnreadableError)) throw error;
       round.unreadable += 1;
@@ -565,15 +633,20 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
     }
   }
 
-  private async seriesChanges(
-    seriesId: string,
-    window: CalendarSyncWindow,
-    signal: AbortSignal,
-  ): Promise<SeriesChanges> {
-    const masterResponse = await this.http.send({ method: "GET", url: eventPath(seriesId), tolerate: [404] }, signal);
-    if (masterResponse.status === 404) return { upserts: [], deletions: [seriesId] };
-    const master = parseGraphEvent(masterResponse.json);
-    if (master.isCancelled || master.type !== "seriesMaster") return { upserts: [], deletions: [seriesId] };
+  /** The master of a series; `null` when it is gone, cancelled or no longer a series. */
+  private async liveMaster(seriesId: string, signal: AbortSignal): Promise<GraphEvent | null> {
+    const master = await this.liveEvent(seriesId, signal);
+    return master?.type === "seriesMaster" ? master : null;
+  }
+
+  /**
+   * The master and its overrides: the exceptions, and every plain occurrence whose id is in `known`. Microsoft resets
+   * an exception to a plain occurrence with its id unchanged, and the stored override then takes the series' content.
+   */
+  private async seriesChanges(seriesId: string, scope: FetchScope, signal: AbortSignal): Promise<SeriesChanges> {
+    const { window, known, hidesPrivate } = scope;
+    const master = await this.liveMaster(seriesId, signal);
+    if (master === null) return { upserts: [], deletions: [seriesId] };
     const zone = zoneOfGraphEvent(master, this.tenantTimeZone);
     const allDay = master.isAllDay === true;
     const rule = rruleOfGraphMaster(master, zone);
@@ -595,13 +668,14 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
       const original = originalStartOf(instance);
       if (original === null) continue;
       const recurrenceId = localStartOf(original, zone, allDay);
+      const isOverride = instance.type === "exception" || known.has(instance.id);
       if (instance.isCancelled) {
         excluded.add(recurrenceId);
-        if (instance.type === "exception") deletions.push(instance.id);
+        if (isOverride) deletions.push(instance.id);
         continue;
       }
       present.add(recurrenceId);
-      if (instance.type === "exception") {
+      if (isOverride) {
         overrides.push(
           remoteEventOf(instance, {
             seriesRemoteId: seriesId,
@@ -609,6 +683,7 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
             recurrenceRule: null,
             exceptionDates: null,
             recurrenceId,
+            hidesPrivate,
           }),
         );
       }
@@ -633,6 +708,7 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
       recurrenceRule: rule,
       exceptionDates: exceptionDates.length > 0 ? exceptionDates : null,
       recurrenceId: null,
+      hidesPrivate,
     });
     return { upserts: [masterEvent, ...overrides], deletions };
   }

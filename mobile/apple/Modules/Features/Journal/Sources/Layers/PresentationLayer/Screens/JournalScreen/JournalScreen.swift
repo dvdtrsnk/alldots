@@ -127,7 +127,7 @@ struct JournalScreen: View {
                     Text("journal.problem.dismiss", bundle: .module)
                 }
             } message: { failure in
-                Text(FailureKind.message(for: failure.kind))
+                Text(failure.message)
             }
             .task { await viewModel.observe() }
             // The Inbox of every day writes through the capture model: a capture, or a change of an item.

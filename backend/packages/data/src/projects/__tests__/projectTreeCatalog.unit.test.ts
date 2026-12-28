@@ -19,6 +19,7 @@ function relationRow(key: string): PropertyRow {
     ownerProcess: null,
     locked: false,
     migrationStatus: "stable",
+    personal: false,
   };
 }
 

@@ -50,6 +50,17 @@ final class NoteFocusHandoffTests: XCTestCase {
         XCTAssertFalse(handoff().lost(focus: focus))
     }
 
+    func testALossAfterTheEditorWentAwayIsNotAHandoff() async throws {
+        let handoff = handoff()
+        handoff.appeared(focus: focus)
+        handoff.cancel()
+
+        XCTAssertFalse(handoff.lost(focus: focus))
+        try await Task.sleep(for: .milliseconds(120))
+
+        XCTAssertEqual(focused, 0)
+    }
+
     func testAnEditorThatWentAwayTakesNoFocus() async throws {
         let handoff = handoff()
         handoff.appeared(focus: focus)

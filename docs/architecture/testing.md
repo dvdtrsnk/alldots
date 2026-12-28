@@ -94,12 +94,35 @@ except tenant zero, which keeps its id for the whole run.
 A file that changes other cluster-wide state (a role, `ALTER SYSTEM`) belongs on the exclusive
 list; scratch databases with unique names and terminating one's own backends do not.
 
+vitest reports a test that passes its limit but cannot stop its body. After a failed test, an `afterEach` of
+`testSupport/workerDatabase.ts` ends what the body still runs (`testSupport/leftoverWork.ts`) before the next
+`beforeEach` truncates the tables:
+
+- it looks at the client backends of the worker's own database that are not `idle`, cancels a running statement and
+  terminates a session that is idle in a transaction, until several looks in a row find nothing. Each ended statement is
+  printed to the console;
+- work that is still there after 10 s fails the hook with an error that names it;
+- a terminated session can add an unhandled "Connection terminated" error to the report of the failed run;
+- a session a file keeps across tests (a pool, a queue worker, a listener) must be `idle` between them. One that runs a
+  statement or holds a transaction open is ended with the leftover work of a failed test;
+- a passed test pays nothing;
+- a body that waits for a timer or a promise with no statement running and no transaction open is not found. What its
+  idle sessions hold, such as a session-level advisory lock, stays.
+
 CI splits the tier across `--shard` runners by measured duration, not by file count: the
 sequencer in `backend/vitest.integration.config.ts` packs files by the milliseconds in
 `testSupport/integrationFileDurations.json` and runs each shard's longest files first. A file
 missing from that list counts as a median one, so a new file needs no entry; when the shards
-drift apart, rewrite the list from a JSON report with
-`node backend/scripts/update-integration-durations.mjs <report.json>`.
+drift apart, save the integration-shard job logs from one completed CI run and run
+`node .github/scripts/integration-durations.mjs <log>…`.
+
+A file is never divided between shards, so one file that runs past a shard's test step limit fails the shard. An
+integration file measured over 600 s on CI is split into files that each run under it, and the new files get the
+durations CI reports for them. Two suites are split this way. The route isolation suite (see "Spaces in the isolation
+suites") grows by raising `SPACE_ROUTE_PARTS` in `tenantIsolationHarnessSpaceCases.ts` and adding the matching
+`tenantIsolationSpaceRoutes<k>.test.ts`. The app module leak matrix (`appModulesLeakMatrixHarness.ts` in
+`packages/data/src/__tests__/`) has one file per app module that owns a database, `appModulesLeakMatrix<Key>.test.ts`,
+each with the data of all of them; `appModulesLeakMatrixFiles.unit.test.ts` fails when an app module has no file.
 
 ### Tenant scope mode per file
 
@@ -159,6 +182,53 @@ header comment is the reference. No test builds its own tenant or role setup.
 - Work that bypasses row-level security (an owner-pool step) is tested with at least two
   tenants for every join it makes: a source row in one tenant must never reach a target row in
   another.
+
+### Spaces in the isolation suites
+
+A space is a tenant with members, so the suites above also cover the space dimension; the membership check is the one
+place that decides access to a space, and these cases are its gate. They run on the runtime role pool like every
+isolation case.
+
+- The route isolation suite is one harness (`tenantIsolationHarness*.ts`: the setup of the server, pools and two
+  tenants, the helpers and the case tables `ROUTE_CASES`, `MCP_CASES` and `SPACE_CASES`) and five files that each set
+  up that world in their own worker database. `tenantIsolationRoutes.test.ts` runs the personal form of every
+  `surface: "api"` entry and the completeness checks, which compare the whole tables and fail when
+  `tenantIsolationMcpOperations.test.ts` or a `tenantIsolationSpaceRoutes<k>.test.ts` is missing or does not register
+  its cases. `tenantIsolationMcpOperations.test.ts` runs the MCP generic operations.
+- `tenantIsolationSpaceRoutes1.test.ts` to `tenantIsolationSpaceRoutes3.test.ts` drive the `surface: "api"` entries of
+  `ROUTE_MATRIX` in their space form (`/api/spaces/<id>` before the path) with the owner, an editor and a viewer of
+  space A, a member of space B only and a user without spaces. Entry `i` of the api entries belongs to part
+  `i % SPACE_ROUTE_PARTS + 1`, and each part seeds a space world of its own. An entry without `space` answers every
+  one of them 404, like an unknown route. A `read` entry answers its success status to every member of A and the 404
+  of an unknown space to the others. A `write` entry succeeds for the owner and the editor, answers a viewer 403
+  `space_read_only` and the others that 404. An `owner` entry succeeds for the owner, answers an editor and a viewer
+  403 `space_owner_required` and the others that 404. A refused caller leaves A's rows as they were, compared in every
+  table with a `tenant_id` by a digest Postgres computes. Every entry that declares `space` needs a case in `SPACE_CASES`; a route whose declared
+  `space` differs from the entry fails these cases. For each id such a request names, an id that exists only in space
+  B or in the owner's personal tenant answers like a random id. The owner's and a member's own ids are the
+  exception: a request for an item, database, property or view that the asked tenant does not hold and another of theirs does, moved or not, is answered `410 item_moved` or followed.
+- A personal route can name a space too, in its path, its query, its body or a stored row: the space routes themselves,
+  the attach of an event, the copies of an MCP server and of a mail attachment, a task from a thread, an inbox proposal
+  for a space. When it reads or changes the space for its caller, its case in `ROUTE_CASES` answers a user who is no
+  member 404 `not_found` and every role that may not use it 403 `space_owner_required` or `space_read_only`, with the same
+  comparison over the space and the caller's personal tenant (`expectRefusedUnchanged`). Some answers differ on purpose.
+  The mail view of a space project is empty for whoever is no active member of the space. A proposal confirmed into a space that
+  its user no longer owns is reopened, and what it made in the space stays. The owner who leaves gets 409
+  `space_owner_cannot_leave`. A route that acts on the caller's own row alone answers whatever the space is: the merge
+  proposals of an event leave out one whose space the caller is not in, and such a one can still be dismissed. No
+  completeness check asks for the roles of a new personal route that names a space, so whoever adds one adds the case.
+- `tenantIsolationRealtime.test.ts` shows that a write in a space reaches the sockets of its members, a member's own
+  values only that member's, and nobody else's; that only members open its docs and a viewer's updates are not stored;
+  that both end with the membership, on an open socket too, and that the space's frames end with the space.
+  `tenantIsolationJobs.test.ts` runs the search, value link and
+  heartbeat-action jobs of a space against the space's own rows, with the owner's personal tenant, another space and
+  tenant zero as bystanders. It runs the pairing, reply and merge proposal jobs of the calendars with real work, a copy
+  to pair, an answer to send and a look-alike to propose, once in the tenant the work belongs to and once in another; it
+  compares `space_event_bindings` too, a global table that is in no tenant's fingerprint.
+- `spaceMemberScope.test.ts` in the data package shows that a member scope whose membership is removed or left, or whose
+  space is `deleting`, runs no statement through `pool.query`, `withTransaction` or `pool.connect`, and that a viewer's
+  scope writes through no entry of the choke point, whether the edge read a `viewer` or the row became one after it.
+  It lists every entry of the choke point as a write or a read, so a new entry has to be classified there.
 
 ## Fixtures
 

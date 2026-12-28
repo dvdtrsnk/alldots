@@ -10,7 +10,7 @@ import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { getDecryptedCredential } from "../credentials/externalCredentialsStore.js";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantKind, getTenantUserId } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { parseAddressListProperty } from "./addressListParsing.js";
 import {
@@ -40,6 +40,7 @@ import { logger } from "./logger.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
 import { resolveMailModuleIds } from "./mailModuleIds.js";
 import { lockMailboxSync, MailboxSyncBusyError } from "./mailboxSyncGuard.js";
+import { queueMailboxThreadSharing } from "./sharedMail/mailThreadSharing.js";
 import { raiseProblem, resolveProblem } from "../semp/sempProblemsStore.js";
 import { mailProblemKey } from "../semp/sourceProblemKeys.js";
 
@@ -121,12 +122,16 @@ function hasDrainableImapMove(moves: Awaited<ReturnType<typeof listPendingMoves>
 
 /** Safety-net sweep: enqueues a sync for every account whose `next_expected_activity_at` is due, whatever push does. */
 export async function handleMailAccountSyncSweepTask(pool: Pool): Promise<void> {
-  await forEachActiveTenant(pool, async () => {
-    const due = await withTransaction(pool, (client) => listAccountsDueForSync(client));
-    for (const account of due) {
-      await enqueueMailAccountSync(pool, account.itemId);
-    }
-  });
+  await forEachActiveTenant(
+    pool,
+    async () => {
+      const due = await withTransaction(pool, (client) => listAccountsDueForSync(client));
+      for (const account of due) {
+        await enqueueMailAccountSync(pool, account.itemId);
+      }
+    },
+    { personalOnly: true },
+  );
 }
 
 /**
@@ -136,6 +141,8 @@ export async function handleMailAccountSyncSweepTask(pool: Pool): Promise<void> 
 export async function handleMailSearchReindexSweepTask(pool: Pool): Promise<void> {
   await forEachActiveTenant(pool, () =>
     withTransaction(pool, async (client) => {
+      // A space has no mail databases, so its pass would only fail.
+      if ((await getTenantKind(client)) === "space") return;
       // Resolved per tenant pass: a tenant without mail databases fails only its own pass.
       const { emailsDatabaseId } = await resolveMailModuleIds(client);
       const missing = await findEmailsMissingSearchIndex(client, emailsDatabaseId);
@@ -333,6 +340,7 @@ export async function handleSyncMailAccountTask(
         // A completed pass, even one that ingested nothing, clears a prior 'error'/'needsReauthorization' and
         // resolves the Semp problem in the same transaction.
         await writeSyncStatus(client, "ok");
+        await queueMailboxThreadSharing(client, payload.mailboxItemId);
         await resolveMailboxProblem(client, payload.mailboxItemId);
       },
     };

@@ -23,7 +23,7 @@ final class TakeCenterTests: XCTestCase {
     // MARK: - Tests
     func testARecordingStaysWhilePagesComeAndGoAndEndsWhenItIsUploaded() async {
         let center = TakeCenter(openWork: MacOpenWork())
-        center.record(.event(id: "e", title: "Meeting"), models: models)
+        center.record(.event(id: "e", title: "Meeting", spaceId: nil), models: models)
         XCTAssertEqual(asked.ids, ["e"])
         XCTAssertEqual(recorder.actions, [.start])
         await until { self.recorder.observations == 1 }
@@ -148,7 +148,28 @@ final class TakeCenterTests: XCTestCase {
 
     func testARecordingIsShownOnThePageItIsFor() {
         XCTAssertEqual(TakePurpose.noEvent.page, .recordings)
-        XCTAssertEqual(TakePurpose.event(id: "e", title: "Meeting").page, .meeting(eventId: "e"))
+        XCTAssertEqual(TakePurpose.event(id: "e", title: "Meeting", spaceId: nil).page, .meeting(eventId: "e"))
+    }
+
+    func testARecordingForAnEventOfASharedProjectStaysInItsTenant() async {
+        let (recorder, asked) = (recorder, asked)
+        let models = ScriptedScreenModelFactory()
+        models.space = { spaceId in
+            let space = ScriptedSpaceScreenModelFactory(spaceId)
+            space.recorder = { eventId in
+                asked.ids.append("\(spaceId):\(eventId ?? "")")
+                return recorder
+            }
+            return space
+        }
+        let center = TakeCenter(openWork: MacOpenWork())
+        let purpose = TakePurpose.event(id: "e", title: "Meeting", spaceId: "s")
+        center.record(purpose, models: models)
+        XCTAssertEqual(asked.ids, ["s:e"])
+        XCTAssertEqual(purpose.page, .meeting(eventId: "e", spaceId: "s"))
+        XCTAssertFalse(purpose.isFor(.event(id: "e", title: nil, spaceId: nil)))
+        XCTAssertFalse(purpose.isFor(.event(id: "e", title: nil, spaceId: "other")))
+        XCTAssertTrue(purpose.isFor(.event(id: "e", title: nil, spaceId: "s")))
     }
 
     func testARetryThatStartsAMomentLaterIsNotAskedAboutAgain() async {

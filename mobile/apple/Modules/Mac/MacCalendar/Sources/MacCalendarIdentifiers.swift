@@ -68,6 +68,7 @@ enum MacCalendarIdentifiers {
     static let editorProject = "calendar.editor.project"
     static let editorDetails = "calendar.editor.details"
     static let editorMeeting = "calendar.editor.meeting"
+    static let editorLock = "calendar.editor.lock"
     static let editorDelete = "calendar.editor.delete"
     static let projectSearch = "calendar.editor.project.search"
     static let attendance = "calendar.editor.invited"
@@ -96,6 +97,11 @@ enum MacCalendarIdentifiers {
     static let newItemFailure = "calendar.newItem.failure"
     static let newItemAdd = "calendar.newItem.add"
     static let newItemCancel = "calendar.newItem.cancel"
+    static let newItemProject = "newItem.project"
+    static let newItemProjectNone = "newItem.project.none"
+    static let newItemProjectRowPrefix = "newItem.project."
+    static let newItemAssignees = "calendar.newItem.assignees"
+    static let unavailableProjects = "calendar.unavailableProjects"
 
     // MARK: - Invitations
     static let invitations = "calendar.invitations"

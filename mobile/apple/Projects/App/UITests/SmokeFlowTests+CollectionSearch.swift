@@ -141,7 +141,7 @@ extension SmokeFlowTests {
     /// Opens People, creates a person with a unique name, returns to the list and answers that name's token.
     @MainActor
     private static func openPeopleWithNewPerson(_ app: XCUIApplication) throws -> String {
-        app.launch()
+        app.launchSignedIn()
         try openPeople(app)
 
         let add = app.descendants(matching: .any)[CollectionsIdentifiers.addButton].firstMatch

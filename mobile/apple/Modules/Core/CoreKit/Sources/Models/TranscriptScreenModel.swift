@@ -22,17 +22,39 @@ public enum TranscriptActionState: Equatable, Sendable {
     case dismissed
 }
 
-/// A project, company or person of the transcript; `inherited` is true while it follows the event.
+/// A project, company or person of the transcript; `inherited` is true while it follows the event and `isShared`
+/// marks the root of a shared project.
 public struct TranscriptContextItem: Equatable, Sendable, Identifiable {
 
     public let id: String
     public let name: String
     public let inherited: Bool
+    public let isShared: Bool
 
-    public init(id: String, name: String, inherited: Bool) {
+    public init(id: String, name: String, inherited: Bool, isShared: Bool = false) {
         self.id = id
         self.name = name
         self.inherited = inherited
+        self.isShared = isShared
+    }
+}
+
+public enum TranscriptProjectsPhase: Equatable, Sendable {
+
+    case loading
+    case ready
+    case error
+}
+
+/// The choice of the project of a transcript: the projects the person may write to.
+public struct TranscriptProjectPicker: Equatable, Sendable {
+
+    public let projects: [ProjectRef]
+    public let phase: TranscriptProjectsPhase
+
+    public init(projects: [ProjectRef] = [], phase: TranscriptProjectsPhase = .loading) {
+        self.projects = projects
+        self.phase = phase
     }
 }
 
@@ -172,6 +194,19 @@ public struct TranscriptState: Equatable, Sendable {
     /// Whether there is something to read: the recording is done or some of its words are known, whatever the search
     /// keeps of them.
     public var readable: Bool
+    /// A transcript of a shared space, whose event has no page to open.
+    public var inSpace: Bool
+    /// A member of a space who can only read: no speaker is named and no action item is taken up.
+    public var readOnly: Bool
+    /// The open choice of a project, and the move it led to.
+    public var picker: TranscriptProjectPicker?
+    public var move: ItemMoveView
+    /// Whether the person can change the project.
+    public var canSetProject: Bool
+    /// In a shared project, the person's own people who have no copy there; they are listed after `candidates`.
+    public var ownCandidates: [TranscriptCandidateRow]
+    /// The question before a person of the person's own is brought into the shared project to speak there.
+    public var bring: BringQuestion?
 
     public init(
         phase: TranscriptPhase = .loading,
@@ -200,7 +235,14 @@ public struct TranscriptState: Equatable, Sendable {
         player: TranscriptPlayer = TranscriptPlayer(),
         working: Bool = false,
         writeFailure: Failed? = nil,
-        readable: Bool = false
+        readable: Bool = false,
+        inSpace: Bool = false,
+        readOnly: Bool = false,
+        picker: TranscriptProjectPicker? = nil,
+        move: ItemMoveView = ItemMoveView(),
+        canSetProject: Bool = false,
+        ownCandidates: [TranscriptCandidateRow] = [],
+        bring: BringQuestion? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -229,7 +271,27 @@ public struct TranscriptState: Equatable, Sendable {
         self.working = working
         self.writeFailure = writeFailure
         self.readable = readable
+        self.inSpace = inSpace
+        self.readOnly = readOnly
+        self.picker = picker
+        self.move = move
+        self.canSetProject = canSetProject
+        self.ownCandidates = ownCandidates
+        self.bring = bring
     }
+}
+
+/// What the person does with the project of the transcript.
+public enum TranscriptProjectAction: Equatable, Sendable {
+
+    case openPicker
+    /// Reads the projects of the open picker again.
+    case retry
+    /// Gives the transcript a project of the picker, or takes it out of any with nil.
+    case pick(projectId: String?)
+    case closePicker
+    case confirmMove
+    case dismissMove
 }
 
 public enum TranscriptAction: Equatable, Sendable {
@@ -243,10 +305,15 @@ public enum TranscriptAction: Equatable, Sendable {
     case cycleRate
     case openSpeakerMenu(speaker: String)
     case closeSpeakerMenu
+    case searchOwnPeople(String)
     case assignSpeaker(personId: String?)
+    /// Brings the person of `bring` into the shared project and names the voice with the copy.
+    case confirmBring
+    case dismissBring
     case addTask(itemId: Int)
     case follow(itemId: Int)
     case undo(itemId: Int)
+    case project(TranscriptProjectAction)
     case openEvent
     case dismissFailure
 }

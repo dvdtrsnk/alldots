@@ -4,7 +4,7 @@ The native Alldots apps. Kotlin Multiplatform shares everything from the screen
 ViewModels down (presentation, domain, data and core), and each platform renders
 those ViewModels with its own UI toolkit: Jetpack Compose on Android, and SwiftUI on
 Apple, where the iOS/iPadOS app and the native macOS app (not Mac Catalyst) are two
-targets with user interfaces of their own and one bundle identifier.
+targets with user interfaces of their own and the same bundle identifiers.
 
 The apps hold placeholder screens only. The Home tab lists the five items of
 `InMemoryPlaceholderRepository` and opens an item's detail; the Settings tab has an
@@ -178,6 +178,8 @@ open ~/Library/Caches/alldots/mac/Build/Products/Debug/Alldots.app
   app starts from an external volume, and the app waits for the answer.
 - Debug signs ad hoc and needs no team. The Mac app has its own container and Keychain
   items, so it starts signed out; it talks to production unless the build carries a preview.
+- `TUIST_ALLDOTS_VARIANT=dev tuist generate --no-open` makes the dev variant instead, as for the iPhone
+  app: "Alldots Dev", `app.alldots.dev`, on `api-dev.alldots.app`, beside the production app.
 - Release is signed by a team, because Associated Domains and Sign in with Apple need a
   provisioning profile. To build and try Release on one Mac without it, build with
   `-configuration Release CODE_SIGNING_ALLOWED=NO` and sign the result with the entitlements

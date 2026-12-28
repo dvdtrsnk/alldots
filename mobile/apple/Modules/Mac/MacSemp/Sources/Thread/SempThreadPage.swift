@@ -235,11 +235,13 @@ private extension SempThreadPage {
 
     func route(_ effect: SempThreadEffect) {
         switch effect {
-        case .openRun(let runId, let messageId):
+        case .openRun(let runId, let messageId, let spaceId):
             navigator.follow(
-                .semp(.run(id: runId, messageId: messageId)), plain: placement == .panel ? .current : .peek
+                .semp(.run(id: runId, messageId: messageId, spaceId: spaceId)),
+                plain: placement == .panel ? .current : .peek
             )
-        case .openItem(let itemId, let databaseKey): navigator.follow(.item(id: itemId, databaseKey: databaseKey))
+        case .openItem(let itemId, let databaseKey, let spaceId):
+            navigator.follow(.item(id: itemId, databaseKey: databaseKey, spaceId: spaceId))
         case .openApprovals: navigator.follow(.semp(.approvals))
         case .openStatus: navigator.follow(.semp(.status))
         case .openHistory: toggleChats()

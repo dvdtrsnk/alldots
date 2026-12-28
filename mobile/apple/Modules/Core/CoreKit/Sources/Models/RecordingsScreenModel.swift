@@ -37,6 +37,8 @@ public struct RecordingRow: Equatable, Sendable, Identifiable {
     public let eventName: String?
     public let shortSummary: String?
     public let processing: Bool
+    /// The space of a recording of a shared project.
+    public let spaceId: String?
 
     public init(
         id: String,
@@ -47,7 +49,8 @@ public struct RecordingRow: Equatable, Sendable, Identifiable {
         pairing: RecordingPairing,
         eventName: String?,
         shortSummary: String?,
-        processing: Bool
+        processing: Bool,
+        spaceId: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -58,6 +61,7 @@ public struct RecordingRow: Equatable, Sendable, Identifiable {
         self.eventName = eventName
         self.shortSummary = shortSummary
         self.processing = processing
+        self.spaceId = spaceId
     }
 }
 
@@ -67,17 +71,25 @@ public struct RecordingsState: Equatable, Sendable {
     public var failure: FailureKind?
     public var refreshing: Bool
     public var recordings: [RecordingRow]
+    /// A member of a space who can only read, which has no recorder.
+    public var readOnly: Bool
+    /// The shared projects whose recordings could not be read and are not in the list.
+    public var unavailableProjects: [String]
 
     public init(
         phase: RecordingsPhase = .loading,
         failure: FailureKind? = nil,
         refreshing: Bool = false,
-        recordings: [RecordingRow] = []
+        recordings: [RecordingRow] = [],
+        readOnly: Bool = false,
+        unavailableProjects: [String] = []
     ) {
         self.phase = phase
         self.failure = failure
         self.refreshing = refreshing
         self.recordings = recordings
+        self.readOnly = readOnly
+        self.unavailableProjects = unavailableProjects
     }
 }
 
@@ -90,7 +102,7 @@ public enum RecordingsAction: Equatable, Sendable {
 
 public enum RecordingsEffect: Equatable, Sendable {
 
-    case openTranscript(recordingId: String)
+    case openTranscript(recordingId: String, spaceId: String? = nil)
     /// Transcripts was switched off: the screen leaves the stack on its own, once no take is in hand.
     case close
 }

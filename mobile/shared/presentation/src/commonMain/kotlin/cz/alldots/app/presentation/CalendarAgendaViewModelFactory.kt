@@ -1,7 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.CalendarAgendaRepository
-import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SearchCalendar
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -15,10 +15,11 @@ import kotlin.native.HiddenFromObjC
 @HiddenFromObjC
 class CalendarAgendaViewModelFactory(
     private val repository: CalendarAgendaRepository,
-    private val search: SearchEverything,
+    private val search: SearchCalendar,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val lostSpaces: Flow<String> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it. [from] is the first day, `YYYY-MM-DD`. */
     fun calendarAgendaViewModel(from: String): CalendarAgendaViewModel =
-        CalendarAgendaViewModel(from, repository, search, changes)
+        CalendarAgendaViewModel(from, repository, search, changes, lostSpaces)
 }

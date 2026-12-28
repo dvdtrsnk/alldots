@@ -1,7 +1,15 @@
 package cz.alldots.app.domain
 
-/** The item an approved card created or changed, as the answer of the approval names it. */
-data class InboxOutcome(val label: String, val databaseKey: String?, val itemId: String?)
+/**
+ * The item an approved card created or changed, as the answer of the approval names it; [spaceId] is the space it is
+ * in, `null` for the person's own.
+ */
+data class InboxOutcome(
+    val label: String,
+    val databaseKey: String?,
+    val itemId: String?,
+    val spaceId: String? = null,
+)
 
 /**
  * The Inbox of the signed-in person: the cards Semp and the captures wait on, and the changes of their proposals.

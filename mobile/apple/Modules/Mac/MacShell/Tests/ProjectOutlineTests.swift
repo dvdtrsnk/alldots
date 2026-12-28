@@ -31,7 +31,44 @@ final class ProjectOutlineTests: XCTestCase {
         XCTAssertEqual(outline.roots, ["a"])
     }
 
+    func testARowKnowsItsTenantWhetherItIsTheRootOfASharedProjectAndWhatThePersonMayDo() {
+        let cases: [(access: Access, canEdit: Bool)] = [
+            (Access(), true),
+            (Access(spaceId: "s", isShared: true), true),
+            (Access(spaceId: "s"), true),
+            (Access(spaceId: "s", isShared: true, readOnly: true), false),
+            (Access(spaceId: "s", readOnly: true), false),
+            // The shared rows say who may be moved: the menu takes their answer whatever the role reads.
+            (Access(spaceId: "s", isShared: true, readOnly: true, takesNewParent: false), false),
+            (Access(spaceId: "s", readOnly: true, takesNewParent: true), false)
+        ]
+        for (access, canEdit) in cases {
+            let row = CollectionRow(
+                id: "a", title: "a", group: nil, date: nil, subtitle: [], fileType: nil,
+                spaceId: access.spaceId, isShared: access.isShared, readOnly: access.readOnly,
+                takesNewParent: access.takesNewParent
+            )
+            let outline = ProjectOutline(sections: [Self.section("home", [
+                ProjectTreeRow(row: row, depth: 0, childCount: 0, expanded: true, dimmed: false, hasParent: false)
+            ])])
+            let node = outline.nodes["a"]
+            XCTAssertEqual(node?.spaceId, access.spaceId)
+            XCTAssertEqual(node?.isShared, access.isShared)
+            XCTAssertEqual(node?.canEdit, canEdit, "\(access)")
+            XCTAssertEqual(node?.takesNewParent, access.takesNewParent, "\(access)")
+            XCTAssertEqual(node?.sempTarget(named: "Cottage").spaceId, access.spaceId)
+        }
+    }
+
     // MARK: - Values
+    private struct Access {
+
+        var spaceId: String?
+        var isShared = false
+        var readOnly = false
+        var takesNewParent = true
+    }
+
     private static func section(_ key: String, _ tree: [ProjectTreeRow]) -> CollectionSection {
         CollectionSection(kind: .option, key: key, label: key, color: nil, rows: tree.map(\.row), tree: tree)
     }

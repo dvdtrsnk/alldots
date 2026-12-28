@@ -36,6 +36,7 @@ import cz.alldots.app.domain.MailRemovalImpact
 import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.MailSearchResult
 import cz.alldots.app.domain.MailSentDraft
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailSummary
 import cz.alldots.app.domain.MailSyncStatus
 import cz.alldots.app.domain.MailThreadChanges
@@ -381,6 +382,8 @@ internal fun mailAttachment(id: String = "a1", fileItemId: String? = null) = Mai
 internal fun mailDetail(
     messages: List<MailMessage> = listOf(mailMessage("e1"), mailMessage("e2", own = true), mailMessage("e3")),
     unread: Boolean = false,
+    spaceProjects: List<MailSpaceProject> = emptyList(),
+    suggestedProject: MailSpaceProject? = null,
 ) = MailThreadDetail(
     threadId = "t1",
     subject = "Re: Nabídka",
@@ -397,6 +400,8 @@ internal fun mailDetail(
     companyLink = null,
     messages = messages,
     tasks = emptyList(),
+    spaceProjects = spaceProjects,
+    suggestedProject = suggestedProject,
 )
 
 internal fun mailDraft(

@@ -15,7 +15,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testAFreshLaunchShowsTheSessionGate() {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedOut()
         let gate = app.descendants(matching: .any)[AppIdentifiers.sessionGate].firstMatch
         XCTAssertTrue(gate.waitForExistence(timeout: 15), "The app must start behind the session gate")
     }
@@ -27,7 +27,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTheWakeSettingsOpenFromTheSleepSheet() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no sleep sheet")
         let calendarTab = app.tabBars.firstMatch.buttons.element(boundBy: 1)
@@ -65,7 +65,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTheDebugAlarmToolOpensFromTheProfileSheet() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
         profile.tap()
@@ -81,14 +81,16 @@ final class SmokeFlowTests: XCTestCase {
     }
 
     /// The profile sheet's debug menu offers the deployments the app signs in to, the choice the sign-in form's hidden
-    /// menu offers too: production, development and, in a build made for a thread's preview, that preview, exactly one
-    /// of them chosen. It needs a signed-in session, so it is skipped on a fresh simulator.
+    /// menu offers too: production, development and the preview, exactly one of them chosen. A session signed in to
+    /// the test server has that server's deployment, the preview, chosen. It needs the test server of the runner, so
+    /// it is skipped without one.
     @MainActor
     func testTheDebugMenuOfTheProfileSheetOffersTheDeployments() throws {
+        try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
-        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
+        XCTAssertTrue(profile.waitForExistence(timeout: 30), "The app must sign in to the test server")
         profile.tap()
         openDebugMenu(app)
 
@@ -97,10 +99,12 @@ final class SmokeFlowTests: XCTestCase {
         let production = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentProduction].firstMatch
         let development = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentDevelopment].firstMatch
         XCTAssertTrue(production.waitForExistence(timeout: 10), "The debug menu must offer production")
-        XCTAssertTrue(development.exists, "The debug menu must offer development")
         let preview = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentPreview].firstMatch
-        let chosen = [production, development, preview].filter { $0.exists && $0.isSelected }
-        XCTAssertEqual(chosen.count, 1, "Exactly one of the deployments must be the chosen one")
+        XCTAssertTrue(development.exists, "The debug menu must offer development")
+        XCTAssertTrue(preview.exists, "The debug menu must offer the preview the test server selects")
+        XCTAssertTrue(preview.isSelected, "The test server's deployment must be the chosen one")
+        XCTAssertFalse(production.isSelected, "Production must not be chosen")
+        XCTAssertFalse(development.isSelected, "Development must not be chosen")
     }
 
     /// Semp's button sits apart from the tabs at the trailing end of the tab bar, with the bubble docked over it: a
@@ -110,7 +114,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testSempsButtonInTheTabBarOpensTheChatAndTheBubbleReturnsToIt() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no tab bar")
         let tabBar = app.tabBars.firstMatch
@@ -145,7 +149,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTheJournalsEventsAndInboxOpenAndCloseFromTheirHeadings() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
@@ -177,7 +181,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTodayShowsOnlyAwayFromTodayInTheJournal() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
@@ -204,7 +208,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTheUnderlinedTextOfAProcessedInboxItemOpensWhatItMade() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
@@ -229,7 +233,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testAnInboxItemOfTodayIsEditedAndDeletedFromItsMenu() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)

@@ -123,7 +123,7 @@ function isLoopbackAddress(address: string): boolean {
 }
 
 export interface OutboundAddressPolicy {
-  /** True only for the test policy; a caller skips its stored-URL baseline re-check under it. */
+  /** True only for the test policy; a caller skips its stored-URL baseline check under it. */
   readonly isTestPolicy: boolean;
   readonly protocols: readonly string[];
   allowsResolvedAddress(address: string): boolean;

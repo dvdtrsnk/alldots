@@ -50,9 +50,13 @@ extension SempUsageRow {
 // MARK: - Trigger
 extension SempRunTriggerKind {
 
-    var title: String {
+    /// In a shared project a chat message can be anybody's of the project.
+    func title(inSpace: Bool) -> String {
         switch self {
-        case .user: String(localized: "semp.run.trigger.user", bundle: .module)
+        case .user:
+            inSpace
+                ? String(localized: "semp.run.trigger.member", bundle: .module)
+                : String(localized: "semp.run.trigger.user", bundle: .module)
         case .tick: String(localized: "semp.run.trigger.tick", bundle: .module)
         case .mcp: String(localized: "semp.run.trigger.mcp", bundle: .module)
         case .supervisor: String(localized: "semp.run.trigger.supervisor", bundle: .module)

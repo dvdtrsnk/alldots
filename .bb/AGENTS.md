@@ -63,6 +63,7 @@ decision and needs no document. Load `adr-conventions` for the details.
 | `testing` | writing or changing any test, or claiming a change is covered |
 | `fix-review-findings` | addressing review-bot findings on a pull request |
 | `preview` | the user wants to try the branch on the phone or in the simulator: the thread's backend on the Mac mini and a RoamRun build |
+| `ship-app` | the user asks to send the iOS or Mac app to TestFlight, or for a dev build of either |
 | `finish` | landing a finished branch: pull request, checks, review, merge |
 | `shared-viewmodel` | creating or changing a shared screen ViewModel, its state, actions or effects, or the code that hosts one on Android (`koinViewModel`, `CollectEffects`) or Apple (a CoreKit bridge, `SharedViewModelLease`, `@StateObject`) |
 | `kmp-shared` | anything under `mobile/shared/`, or what the `SharedSDK` framework exports to Swift |
@@ -107,7 +108,8 @@ errors (`error-handling`) follow.
 
 ## What this repository is strict about
 
-1. Every write to item/database state goes through the generic choke-point API.
+1. Every write to item/database state goes through the generic choke-point API;
+   `state-writes` §1 names the only exceptions.
 2. One owner, one writer — per the module contract's ownership model.
 3. The backend handles no versions and no migrations: it always assumes it is
    the first version. A schema change edits `0001_baseline.sql` and the seed
@@ -165,7 +167,7 @@ one:
   `JournalFeatureTests`, `AlldotsTests`, each from its target's `Tests/`), all
   hosted in the app and run by the `Alldots` scheme on a reserved iOS simulator; those
   of the Mac app (`Modules/Mac/*`, `AlldotsMacTests`) run on the Mac with
-  `mobile/scripts/mac-tests`, as `CoreKitTests` and `DesignSystemTests` also do;
+  `mobile/scripts/mac-tests`, as `CoreKitTests`, `DesignSystemTests` and `ItemMovesTests` also do;
   `NoteEditorTests` run only on the simulator. `CoreKitTests` drive the real Kotlin ViewModels and check
   every mapping branch of the bridges with Kotlin values; the feature tests
   use `ScriptedScreenModel`; `AlldotsTests` show the real `AppScene` in a

@@ -12,6 +12,7 @@ import cz.alldots.app.domain.PlanSleepAlarms
 import cz.alldots.app.domain.PlanTaskAlarms
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SleepRepository
+import cz.alldots.app.domain.SpaceReminderCalendars
 import cz.alldots.app.domain.TaskAlarmPlan
 import cz.alldots.app.domain.UpcomingReminder
 import kotlinx.coroutines.sync.withLock
@@ -125,9 +126,10 @@ class TaskAlarmSyncFactory(
     private val alarms: DeviceAlarms,
     private val ledger: SleepAlarmLedger,
     private val wake: WakeMissions,
+    private val spaces: SpaceReminderCalendars = SpaceReminderCalendars.None,
 ) {
     fun taskAlarmSync(): TaskAlarmSync = TaskAlarmSync(
-        LoadDeviceReminders(calendar, sleep, preferences),
+        LoadDeviceReminders(calendar, sleep, preferences, spaces),
         alarms,
         ledger,
         wake,

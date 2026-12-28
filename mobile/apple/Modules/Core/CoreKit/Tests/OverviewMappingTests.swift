@@ -53,7 +53,8 @@ final class OverviewMappingTests: XCTestCase {
             .content,
             refreshing: true,
             projects: [
-                SharedSDK.OverviewProjectItem(id: "p", name: "Alldots", color: nil, status: "done", closed: true)
+                SharedSDK.OverviewProjectItem(id: "p", name: "Alldots", color: nil, status: "done", closed: true,
+                    spaceId: nil, isShared: false)
             ],
             collections: [
                 SharedSDK.OverviewCollectionItem(
@@ -107,7 +108,8 @@ final class OverviewMappingTests: XCTestCase {
     func testEveryOverviewTargetMapsBothWays() {
         let targets: [CoreKit.OverviewTarget] = [
             .inbox, .mail, .recordings, .tasks, .finance, .appBlocking, .profile, .allProjects,
-            .project(id: "p"), .collection(ownerModuleId: "events", databaseId: "d")
+            .project(id: "p"), .project(id: "q",
+                spaceId: "s1"), .collection(ownerModuleId: "events", databaseId: "d"), .space(id: "s1")
         ]
         for target in targets {
             let shared = SharedOverviewScreenModel.sharedTarget(target)
@@ -128,6 +130,10 @@ final class OverviewMappingTests: XCTestCase {
                 SharedSDK.OverviewTargetCollection(ownerModuleId: "people", databaseId: "d2")
             ),
             .collection(ownerModuleId: "people", databaseId: "d2")
+        )
+        XCTAssertEqual(
+            SharedOverviewScreenModel.target(SharedSDK.OverviewTargetSpace(spaceId: "s2")),
+            .space(id: "s2")
         )
     }
 
@@ -156,7 +162,9 @@ final class OverviewMappingTests: XCTestCase {
             subtitle: [SharedSDK.SearchSubtitleItem(kind: .sender, value: "Petr", itemId: nil)],
             snippet: "fragment",
             journalType: "day",
-            journalPeriod: "2026-10-16"
+            journalPeriod: "2026-10-16",
+            spaceId: nil,
+            spaceName: nil, isShared: false
         )
         let state = SharedSearchScreenModel.state(
             searchState(
@@ -247,7 +255,8 @@ final class OverviewMappingTests: XCTestCase {
             itemId: "j1",
             threadId: nil,
             databaseKey: "journal",
-            journalPage: SharedSDK.JournalPageRef(kind: .day, period: "2026-10-16")
+            journalPage: SharedSDK.JournalPageRef(kind: .day, period: "2026-10-16"),
+            spaceId: nil
         )
         XCTAssertEqual(
             SharedSearchScreenModel.effect(effect),
@@ -259,52 +268,5 @@ final class OverviewMappingTests: XCTestCase {
                 journalPage: JournalPageRef(kind: .day, period: "2026-10-16")
             )
         )
-    }
-}
-
-// MARK: - Builders
-private extension OverviewMappingTests {
-
-    func overviewState(
-        _ phase: SharedSDK.OverviewPhase,
-        failure: SharedSDK.FailureKind? = nil,
-        refreshing: Bool = false,
-        accountName: String? = nil,
-        projects: [SharedSDK.OverviewProjectItem] = [],
-        collections: [SharedSDK.OverviewCollectionItem] = [],
-        transcriptsEnabled: Bool = false,
-        financeEnabled: Bool = false,
-        habitsEnabled: Bool = false,
-        appBlockingEnabled: Bool = false
-    ) -> SharedSDK.OverviewState {
-        SharedSDK.OverviewState(
-            phase: phase,
-            failure: failure,
-            refreshing: refreshing,
-            accountEmail: "a@b.cz",
-            accountName: accountName,
-            inboxPending: 9,
-            mailUnread: 5,
-            problemCount: 2,
-            habitCount: 3,
-            habitsScheduledToday: 2,
-            habitsDoneToday: 1,
-            projects: projects,
-            collections: collections,
-            transcriptsEnabled: transcriptsEnabled,
-            financeEnabled: financeEnabled,
-            habitsEnabled: habitsEnabled,
-            appBlockingEnabled: appBlockingEnabled
-        )
-    }
-
-    func searchState(
-        _ phase: SharedSDK.SearchPhase,
-        failure: SharedSDK.FailureKind? = nil,
-        scope: SharedSDK.SearchGroupType? = nil,
-        recents: [String] = [],
-        groups: [SharedSDK.SearchGroupItem] = []
-    ) -> SharedSDK.SearchState {
-        SharedSDK.SearchState(phase: phase, failure: failure, scope: scope, recents: recents, groups: groups)
     }
 }

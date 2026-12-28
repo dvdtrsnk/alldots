@@ -3,6 +3,8 @@ import type { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createChokePoint, type ChokePoint } from "../../chokePoint/chokePoint.js";
 import { prepareItemPreWriteTransforms } from "../../chokePoint/hooks.js";
+import { updateItemWithClient } from "../../chokePoint/itemWrites.js";
+import { CALENDAR_SYNC_WRITER } from "../../chokePoint/writerKind.js";
 import { withTransaction } from "../../db/pool.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { getSystemSettingsDatabaseId, getSystemSettingsItemId } from "../../systemSettings.js";
@@ -122,6 +124,25 @@ describe("Events nextOccurrenceDate on write (issue gh-1905)", () => {
     await patchEvent(series.id, { recurrence: { kind: "weekdays", days: ["mon", "tue"] } });
 
     expect(await stored(series.id)).toBe("2026-10-20");
+  });
+
+  it("recomputes when the calendar sync changes the exception dates", async () => {
+    const series = await createEvent({ name: "Standup", date: "2026-10-12", timeFrom: "09:00", recurrence: WEEKDAYS });
+    const exclude = (exceptionDates: string[] | null) =>
+      withTransaction(pool, (client) =>
+        updateItemWithClient(
+          client,
+          { databaseId: eventsId, itemId: series.id, propertiesPatch: { exceptionDates } },
+          { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: ["exceptionDates"] },
+        ),
+      );
+    expect(await stored(series.id)).toBe("2026-10-19");
+
+    await exclude(["2026-10-19T09:00", "2026-10-20"]);
+    expect(await stored(series.id)).toBe("2026-10-21");
+
+    await exclude(null);
+    expect(await stored(series.id)).toBe("2026-10-19");
   });
 
   it("names the day an occurrence was moved to when a stored series is recomputed", async () => {

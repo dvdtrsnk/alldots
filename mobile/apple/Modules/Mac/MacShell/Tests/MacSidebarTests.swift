@@ -43,9 +43,16 @@ final class MacSidebarTests: XCTestCase {
             (.tasks(), .tasks(TasksStart(tab: .all)), true),
             (.tasks(), .tasks(TasksStart(projectId: "p")), false),
             (.allProjects, .project(id: "p"), false),
-            (.inbox, .habits, false)
+            (.inbox, .habits, false),
+            (people(), people(), true),
+            (people(), people(spaceId: "s"), false),
+            (.allProjects, .collection(.whole(databaseKey: "projects", databaseId: nil), spaceId: "s"), false)
         ]
         for (row, page, isPlace) in expected { XCTAssertEqual(row.isPlace(of: page), isPlace, "\(row) \(page)") }
+    }
+
+    private func people(spaceId: String? = nil) -> MacDestination {
+        .collection(.whole(databaseKey: "people", databaseId: nil), spaceId: spaceId)
     }
 
     func testTheAvatarShowsTheInitialsOfTheNameOrOfTheAddress() {

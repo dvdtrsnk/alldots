@@ -1,6 +1,6 @@
 Check that the change builds and behaves correctly on the Apple platforms: the
 iPhone and iPad app and the native Mac app are two targets over core modules
-(CoreKit, DesignSystem, Dependencies) that build for both, and no CI job builds
+(CoreKit, DesignSystem, Dependencies, ItemMoves) that build for both, and no CI job builds
 either of them. A platform conditional
 used where shared code would do is item 2 of `tasks/architecture.md`, not a
 finding of this task.
@@ -65,8 +65,9 @@ finding of this task.
    trailing items of a pushed screen's navigation bar, written to its
    `navigationItem` before the push, which `.toolbar` does only after the layout), the Sleep feature's `ShortcutImporter.swift` (the
    share sheet offered when a failed open of a `.shortcut` file answers, which
-   `ShareLink` cannot present without a tap) and `TriggerCodePasteboard.swift`
-   (the pasteboard, which SwiftUI cannot write). Any other UIKit use, or one of these files grown beyond what its
+   `ShareLink` cannot present without a tap), `TriggerCodePasteboard.swift` and
+   the Spaces feature's `FeedLinkPasteboard.swift` (the pasteboard, which
+   SwiftUI cannot write). Any other UIKit use, or one of these files grown beyond what its
    comment names, is this finding.
 7. In the Mac app, a control that only the mouse reaches: an action shown on hover
    and nowhere else (no context menu, menu command or key), or a symbol-only

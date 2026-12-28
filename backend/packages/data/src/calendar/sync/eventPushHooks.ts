@@ -1,6 +1,7 @@
-// Records a change of an Event in, into or out of a writable account calendar, by any writer but the calendar sync, as
-// the state its provider should reach, in the transaction of the change, and queues the push (`eventPushJob.ts`). The
-// calendar sync's own writes record nothing: they bring the provider's state here.
+// Records a change of an Event in, into or out of a writable account calendar, by any writer but the calendar sync and
+// the calendar binding, as the state its provider should reach, in the transaction of the change, and queues the push
+// (`eventPushJob.ts`). The calendar sync's own writes record nothing: they bring the provider's state here. The
+// binding's writes record nothing either: the Event it removes is not deleted at the provider.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { getDatabase } from "../../chokePoint/databasesStore.js";
@@ -23,8 +24,9 @@ import {
   SUBSCRIBED_EVENT_KEY_PROPERTY_KEY,
 } from "../eventOccurrenceId.js";
 import { EVENT_RECURRENCE_PROPERTY_KEY } from "../eventRecurrenceRule.js";
+import { EVENT_RECURRENCE_ID_PROPERTY_KEY } from "../syncedEventFields.js";
 import { enqueueCalendarEventPush } from "./calendarAccountSyncEnqueue.js";
-import { readEventPushContext, recordEventPushIntent, type CalendarEventPushOperation } from "./calendarSyncStore.js";
+import { readEventPushContext, recordEventPushIntent, type CalendarEventPushOperation } from "./eventPushStore.js";
 
 /** The Event properties a provider stores; a change of any other (a task's placement, `nextOccurrenceDate`) is ours. */
 export const PUSHED_EVENT_PROPERTY_KEYS = [
@@ -44,8 +46,9 @@ function isEventsDatabase(database: DatabaseRow): boolean {
   return database.system && database.ownerModuleId === EVENTS_MODULE_ID;
 }
 
-function isCalendarSync(writer: { systemProcess?: SystemWriterProcess }): boolean {
-  return writer.systemProcess === "calendarSync";
+/** The calendar sync brings the provider's state here, and the calendar binding moves an Event out of the provider's reach. */
+function isProviderStateWriter(writer: { systemProcess?: SystemWriterProcess }): boolean {
+  return writer.systemProcess === "calendarSync" || writer.systemProcess === "calendarBinding";
 }
 
 /** The fields a provider stores of an occurrence, as its series gives them on the occurrence's day. */
@@ -75,7 +78,12 @@ async function isUnchangedOccurrence(client: PoolClient, eventsDatabaseId: strin
  * page of a subscribed event) never reaches a provider. An occurrence the provider never had is created there only
  * once it differs from its series, and its cancellation in an account calendar is sent even before that.
  */
-async function recordEventPush(client: PoolClient, database: DatabaseRow, event: ItemRow): Promise<void> {
+async function recordEventPush(
+  client: PoolClient,
+  database: DatabaseRow,
+  event: ItemRow,
+  { restored = false }: { restored?: boolean } = {},
+): Promise<void> {
   if (event.properties[SUBSCRIBED_EVENT_KEY_PROPERTY_KEY] !== undefined) return;
   const trashed = event.deletedAt !== null;
   const context = await readEventPushContext(client, event.id);
@@ -89,35 +97,39 @@ async function recordEventPush(client: PoolClient, database: DatabaseRow, event:
     if (context.remoteCalendarItemId === null && !context.hasPushState && !occurrence) return;
     operation = "delete";
   } else if (context.remoteCalendarItemId === null) {
-    if (!context.hasPushState && (await isUnchangedOccurrence(client, database.id, event))) return;
+    // A restored item that names a provider's start may be the provider's own exception, which a pass had trashed.
+    const isRestoredNamed = restored && typeof event.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY] === "string";
+    if (!context.hasPushState && !isRestoredNamed && (await isUnchangedOccurrence(client, database.id, event))) return;
     operation = "create";
   } else {
     operation = context.remoteCalendarItemId === target.calendarItemId ? "update" : "move";
   }
-  await recordEventPushIntent(client, event.id, operation);
+  const act = trashed ? "cancelled" : restored ? "restored" : null;
+  const isDay = event.properties[EVENT_SERIES_ID_PROPERTY_KEY] !== undefined;
+  await recordEventPushIntent(client, event.id, operation, isDay ? act : null);
   await enqueueCalendarEventPush(client, event.id);
 }
 
 /** After the calendar edge of a new Event is written (`defaultCalendarCreateHook` runs before it). */
 export const eventPushItemCreateHook: ItemCreateHook = async ({ client, database, item, writer }) => {
-  if (!isEventsDatabase(database) || isCalendarSync(writer)) return;
+  if (!isEventsDatabase(database) || isProviderStateWriter(writer)) return;
   await recordEventPush(client, database, item);
 };
 
 export const eventPushItemUpdateHook: ItemUpdateHook = async ({ client, database, item, propertiesPatch, writer }) => {
-  if (!isEventsDatabase(database) || isCalendarSync(writer)) return;
+  if (!isEventsDatabase(database) || isProviderStateWriter(writer)) return;
   if (!PUSHED_EVENT_PROPERTY_KEYS.some((key) => Object.hasOwn(propertiesPatch, key))) return;
   await recordEventPush(client, database, item);
 };
 
 export const eventPushItemDeleteHook: ItemDeleteHook = async ({ client, database, item, systemProcess }) => {
-  if (!isEventsDatabase(database) || isCalendarSync({ ...(systemProcess ? { systemProcess } : {}) })) return;
+  if (!isEventsDatabase(database) || isProviderStateWriter({ ...(systemProcess ? { systemProcess } : {}) })) return;
   await recordEventPush(client, database, item);
 };
 
 export const eventPushItemRestoreHook: ItemRestoreHook = async ({ client, database, item, systemProcess }) => {
-  if (!isEventsDatabase(database) || isCalendarSync({ ...(systemProcess ? { systemProcess } : {}) })) return;
-  await recordEventPush(client, database, item);
+  if (!isEventsDatabase(database) || isProviderStateWriter({ ...(systemProcess ? { systemProcess } : {}) })) return;
+  await recordEventPush(client, database, item, { restored: true });
 };
 
 /** A move between calendars: an edge of `Events.calendar` / `Calendars.events` added or removed. */
@@ -129,7 +141,7 @@ export const eventPushEdgeChangedHook: RelationEdgeChangedHook = async ({
   itemB,
   writer,
 }) => {
-  if (op === "update" || isCalendarSync(writer)) return;
+  if (op === "update" || isProviderStateWriter(writer)) return;
   const { rows } = await client.query<{ id: string; database_id: string }>(
     `SELECT i.id, i.database_id
        FROM items i JOIN databases d ON d.id = i.database_id AND d.tenant_id = i.tenant_id

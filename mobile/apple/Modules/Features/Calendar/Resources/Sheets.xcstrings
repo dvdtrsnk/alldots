@@ -561,6 +561,22 @@
         }
       }
     },
+    "calendars.detail.hint.space" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenhle kalendář patří sdílenému projektu. Tady volíš jen, zda se zobrazí a upozorňuje; název a barvu určuje projekt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This calendar belongs to a shared project. You choose here whether it shows and notifies you; its name and color are the project's."
+          }
+        }
+      }
+    },
     "calendars.detail.hint.subscription" : {
       "localizations" : {
         "cs" : {
@@ -1839,6 +1855,70 @@
         }
       }
     },
+    "newItem.project" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Project"
+          }
+        }
+      }
+    },
+    "newItem.project.noMatch" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Žádný projekt neodpovídá."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No project matches."
+          }
+        }
+      }
+    },
+    "newItem.project.none" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bez projektu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No project"
+          }
+        }
+      }
+    },
+    "newItem.project.search" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hledat projekt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search projects"
+          }
+        }
+      }
+    },
     "newItem.rejected" : {
       "localizations" : {
         "cs" : {
@@ -2037,6 +2117,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Date and Time"
+          }
+        }
+      }
+    },
+    "newItem.space" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prostor"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Space"
+          }
+        }
+      }
+    },
+    "newItem.space.own" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moje úkoly"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "My tasks"
           }
         }
       }

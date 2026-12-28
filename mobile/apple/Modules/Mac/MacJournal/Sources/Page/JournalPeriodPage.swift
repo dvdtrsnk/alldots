@@ -48,7 +48,7 @@ struct JournalPeriodPage: View {
         .contentMargins(.top, topInset, for: .scrollContent)
         .contentMargins(.top, topInset, for: .scrollIndicators)
         .paperScroll(scroll)
-        .macPageOrder(isInView ? content.events.map { .item(kind: .event, id: $0.id) } : nil)
+        .macPageOrder(isInView ? content.events.map(\.destination) : nil)
     }
 
     /// The room under the axis and under the page.
@@ -75,6 +75,7 @@ private extension JournalPeriodPage {
             transcriptsEnabled: diary.state.transcriptsEnabled,
             isOpen: $showsEvents
         )
+        if !content.unavailableProjects.isEmpty { unavailableLine }
         JournalInboxSection(
             content: content,
             diary: diary,
@@ -83,6 +84,22 @@ private extension JournalPeriodPage {
             isOpen: $showsInbox,
             isInView: isInView
         )
+    }
+
+    var unavailableLine: some View {
+        Label {
+            Text(verbatim: String(
+                format: String(localized: "journal.events.unavailable", bundle: .module),
+                locale: .current,
+                content.unavailableProjects.formatted(.list(type: .and))
+            ))
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+        }
+        .font(MacTypography.caption)
+        .foregroundStyle(.secondary)
+        .padding(.bottom, MacMetrics.Spacing.small)
+        .accessibilityIdentifier(MacJournalIdentifiers.eventsUnavailable)
     }
 
     // MARK: Month

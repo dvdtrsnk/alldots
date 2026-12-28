@@ -30,6 +30,7 @@ class MailBatchTest : MainDispatcherTest() {
         ScriptedMailboxRepository(),
         mail,
         mail,
+        mailSpaces(),
         changes,
         undo = undo,
     ).threadsViewModel(start)

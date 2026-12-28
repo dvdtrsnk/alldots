@@ -48,7 +48,7 @@ extension InboxDesk {
                     id: card.id,
                     title: card.title,
                     isApproved: approved,
-                    canOpen: content.result?.itemId != nil,
+                    canOpen: false,
                     canUndo: content.canUndo
                 )
                 if approved, card.type != .approval, content.result == nil {
@@ -59,7 +59,7 @@ extension InboxDesk {
             returning = decided.popLast()
         }
         if isUndoing, old.busy, !content.busy { isUndoing = false }
-        if content.result?.itemId != nil, outcome?.id == decided.last { outcome?.canOpen = true }
+        if let result = content.result, outcome?.id == decided.last { outcome?.take(result) }
     }
 
     /// Keeps a card selected: the one an undo brought back, else the one that took the place of a card that is gone.

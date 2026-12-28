@@ -5,8 +5,9 @@ import SwiftUI
 
 /// The layout of a project over the generic item, as the diary lays out a day: sections straight on the page. Its
 /// title is in the navigation bar and everything else the project has is in its settings. The page holds the entry to
-/// its tasks, the projects below it, the collections that can point at it, and its notes edited in place. The tasks,
-/// the mail and the agent are screens of other features, reached through the router.
+/// its tasks, on a project of a space the mail of the project, the projects below it, the collections that can
+/// point at it, and its notes edited in place. The tasks, the mail and the agent are screens of other features, reached
+/// through the router.
 struct ProjectContent: View {
 
     // MARK: - Dependencies
@@ -15,6 +16,8 @@ struct ProjectContent: View {
     let send: (ItemAction) -> Void
     let show: (ProjectDestination) -> Void
     let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    /// Opens the subpages linked from the notes.
+    let noteRouter: any NoteEditorRouting
     /// The screen's, which shows the check that ends the editing in its bar.
     let noteFocus: NoteEditorFocus
     /// The screen's, whose bar has the settings button.
@@ -25,10 +28,12 @@ struct ProjectContent: View {
     @State private var flipped: Set<PageSection> = []
     /// Counts the sections the person opened or closed, for their haptic.
     @State private var folds = 0
+    @Environment(\.spaceControls)
+    private var controls
 
     /// The sections that open and close.
     enum PageSection: Hashable {
-        case subprojects, related
+        case subprojects, related, personalLinks
 
         var isOpenByDefault: Bool { self != .related }
     }
@@ -37,16 +42,35 @@ struct ProjectContent: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.large) {
+                if header.isShared {
+                    SharedProjectLine { show(.sharing) }
+                }
                 if let parent = state.project?.parent {
-                    ProjectParentButton(parent: parent) { show(.project(parent.id)) }
+                    ProjectParentButton(parent: parent) { show(.project(parent)) }
                 }
                 ProjectLinkHeading(
                     title: "project.tasks",
                     identifier: CollectionsIdentifiers.projectTasks,
                     open: { show(.tasks) }
                 )
+                if state.inSpace {
+                    ProjectLinkHeading(
+                        title: "project.linkedMail",
+                        identifier: CollectionsIdentifiers.projectLinkedMail,
+                        open: { show(.linkedMail) }
+                    )
+                }
                 relatedSection
+                if !state.personalLinks.isEmpty {
+                    PersonalLinksSection(
+                        groups: state.personalLinks,
+                        related: state.related,
+                        isOpen: binding(.personalLinks),
+                        send: send
+                    )
+                }
                 contentSection
+                AttributionSection(state: state)
             }
             .padding(.horizontal, Theme.Spacing.medium)
             .padding(.vertical, Theme.Spacing.medium)
@@ -73,13 +97,24 @@ struct ProjectContent: View {
     }
 }
 
+// MARK: - Names
+extension ProjectContent {
+
+    /// The mail of a shared project below a personal one is named after that project, beside the person's own.
+    static func title(of collection: RelatedView) -> String {
+        collection.projectMail.map { "\(collection.name) \u{00B7} \($0.projectName)" } ?? collection.name
+    }
+}
+
 // MARK: - Sections
 private extension ProjectContent {
 
     /// The collections that can point at the project, each with the number of its items there; the tasks and the
     /// subprojects are in a group of their own.
     var collections: [RelatedView] {
-        state.related.filter { $0.databaseKey != DatabaseKey.tasks && $0.databaseKey != DatabaseKey.projects }
+        state.related.filter {
+            $0.databaseKey != DatabaseKey.tasks && $0.databaseKey != DatabaseKey.projects
+        }
     }
 
     var hasSubprojects: Bool { !(state.project?.subprojects.isEmpty ?? true) }
@@ -114,12 +149,16 @@ private extension ProjectContent {
     func relatedRow(_ collection: RelatedView) -> some View {
         ProjectLinkHeading(
             heading: ProjectHeading(
-                verbatim: collection.name,
+                verbatim: Self.title(of: collection),
                 count: Self.badge(of: collection.count),
                 level: .two
             ),
             identifier: CollectionsIdentifiers.relatedPrefix + collection.databaseId
-        ) { send(.navigate(.openRelated(databaseId: collection.databaseId))) }
+        ) { send(
+                .navigate(
+                    .openRelated(databaseId: collection.databaseId, projectId: collection.projectMail?.projectId)
+                )
+            ) }
     }
 
     /// The notes of the project, edited in place under a divider.
@@ -130,7 +169,7 @@ private extension ProjectContent {
                 variant: .light,
                 focus: noteFocus,
                 makeModel: { makeNote(.page(itemId: header.itemId, titleEditable: false)) },
-                router: NoSubpagesRouter()
+                router: noteRouter
             )
             .id(header.itemId)
         }
@@ -145,6 +184,31 @@ private extension ProjectContent {
                 folds += 1
                 if isOpen == section.isOpenByDefault { flipped.remove(section) } else { flipped.insert(section) }
             }
+        )
+    }
+}
+
+// MARK: - Preview
+#Preview("Project of an owned space") {
+    let header = ItemHeader(
+        itemId: "p1",
+        databaseId: "projects",
+        databaseKey: "projects",
+        databaseName: "Projects",
+        icon: nil,
+        color: nil,
+        title: "Garden"
+    )
+    NavigationStack {
+        ProjectContent(
+            state: ItemState(phase: .content, header: header, inSpace: true, ownsSpace: true),
+            header: header,
+            send: { _ in },
+            show: { _ in },
+            makeNote: { _ in ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .content, maxIndent: 6)) },
+            noteRouter: NoSubpagesRouter(),
+            noteFocus: NoteEditorFocus(),
+            isShowingSettings: .constant(false)
         )
     }
 }

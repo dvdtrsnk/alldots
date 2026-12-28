@@ -6,11 +6,17 @@ import { runOnce } from "@alldots/queue";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { setRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
+import { ConflictError } from "../errors.js";
+import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
+import { BOOKS_MODULE_ID } from "../seed/libraryModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import { PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { createCoreTaskList } from "../worker.js";
 import { createActionRegistry } from "../scheduler/actions.js";
 import { rollupRecomputeJobKey } from "../rollup/recompute.js";
 import { createRelationPropertyWithClient } from "../chokePoint/relationPropertyOps.js";
+import { raceForItem } from "../testSupport/heldTransaction.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 describe("relation.set", () => {
@@ -307,4 +313,234 @@ describe("relation.set", () => {
       expect(edges).toHaveLength(1);
       expect(edges?.[0]?.targetItemId).toBe(second.id);
     }));
+
+  describe("with an expected target", () => {
+    async function companyFixture() {
+      const { property, project, first, second } = await fixture();
+      const third = await cp.createItem({ databaseId: first.databaseId, properties: { name: "Third" } });
+      const set = (targetItemId: string | null, expectedTargetItemId?: string | null) =>
+        cp.setRelation(
+          { relationPropertyId: property.id, callerItemId: project.id, targetItemId, expectedTargetItemId },
+          { writerKind: "user" },
+        );
+      const edges = async () =>
+        (
+          await pool.query<{ id: string; item_a: string; item_b: string; xmin: string }>(
+            "SELECT id, item_a, item_b, xmin::text AS xmin FROM item_relations WHERE item_a = $1 OR item_b = $1 ORDER BY id",
+            [project.id],
+          )
+        ).rows;
+      const targets = async () =>
+        ((await cp.listItemRelations(project.id, property.id)) ?? []).map((edge) => edge.targetItemId);
+      return { project, companies: { first: first.id, second: second.id, third: third.id }, set, edges, targets };
+    }
+
+    type Company = "first" | "second" | "third";
+    interface ExpectationCase {
+      label: string;
+      stored: Company | null;
+      target: Company | null;
+      expected: Company | null;
+    }
+
+    it.each<ExpectationCase>([
+      { label: "another target", stored: "second", target: "third", expected: "first" },
+      { label: "a target where there is none", stored: null, target: "third", expected: "first" },
+      { label: "none where there is a target", stored: "second", target: "third", expected: null },
+      { label: "another target, to clear it", stored: "second", target: null, expected: "first" },
+    ])("refuses $label as a conflict with the current item and writes nothing", async ({ stored, target, expected }) =>
+      runInTenant(tenant, async () => {
+        const { project, companies, set, edges } = await companyFixture();
+        if (stored) await set(companies[stored]);
+        const before = await edges();
+        const events: InvalidationEvent[] = [];
+        setInvalidationHook((event) => events.push(event));
+        let error: unknown;
+        try {
+          error = await set(target && companies[target], expected && companies[expected]).catch(
+            (thrown: unknown) => thrown,
+          );
+        } finally {
+          setInvalidationHook(() => {});
+        }
+
+        expect(error).toBeInstanceOf(ConflictError);
+        expect(error).toMatchObject({
+          status: 409,
+          code: "version_conflict",
+          details: { current: { id: project.id, version: project.version, properties: project.properties } },
+        });
+        expect(await edges()).toEqual(before);
+        expect(events).toEqual([]);
+      }),
+    );
+
+    it.each<ExpectationCase>([
+      { label: "the stored target", stored: "first", target: "second", expected: "first" },
+      { label: "the stored target, to clear it", stored: "first", target: null, expected: "first" },
+      { label: "none where there is none", stored: null, target: "second", expected: null },
+      {
+        label: "another one while the stored target is the new one",
+        stored: "second",
+        target: "second",
+        expected: "first",
+      },
+      { label: "a target while there is none and none is set", stored: null, target: null, expected: "first" },
+    ])("writes expecting $label", async ({ stored, target, expected }) =>
+      runInTenant(tenant, async () => {
+        const { companies, set, targets } = await companyFixture();
+        if (stored) await set(companies[stored]);
+
+        await set(target && companies[target], expected && companies[expected]?.toUpperCase());
+
+        expect(await targets()).toEqual(target ? [companies[target]] : []);
+      }),
+    );
+
+    it("lets one of two concurrent sets on the same expectation win", async () =>
+      runInTenant(tenant, async () => {
+        const { project, companies, set, targets } = await companyFixture();
+        await set(companies.first);
+        const contenders = [companies.second, companies.third];
+
+        const outcomes = await raceForItem(
+          (fn) => fn(),
+          pool,
+          admin,
+          project.id,
+          contenders.map((target) => () => set(target, companies.first)),
+        );
+
+        const winner = contenders.filter((_target, index) => outcomes[index]?.status === "fulfilled");
+        expect(winner).toHaveLength(1);
+        expect(outcomes.filter((outcome) => outcome.status === "rejected")).toEqual([
+          { status: "rejected", reason: expect.objectContaining({ code: "version_conflict" }) },
+        ]);
+        expect(await targets()).toEqual(winner);
+      }));
+
+    it.each([
+      {
+        label: "that is archived",
+        ownerModuleId: null,
+        close: (databaseId: string) => cp.archiveDatabase(databaseId),
+        reopen: (databaseId: string) => cp.restoreDatabase(databaseId),
+        refusal: { status: 403, code: "database_archived" },
+      },
+      {
+        label: "of a switched-off app module",
+        ownerModuleId: BOOKS_MODULE_ID,
+        close: () => setAppModulesForTest(pool, { books: false }),
+        reopen: () => setAppModulesForTest(pool, { books: true }),
+        refusal: { status: 403, code: "app_module_disabled" },
+      },
+    ])("does not lift the refusal of a target database $label", async ({ ownerModuleId, close, reopen, refusal }) =>
+      runInTenant(tenant, async () => {
+        await setAppModulesForTest(pool, { books: true });
+        const source = await cp.createDatabase({ name: "Source" });
+        const target = ownerModuleId
+          ? (await cp.listDatabases()).find((database) => database.ownerModuleId === ownerModuleId)
+          : await cp.createDatabase({ name: "Target" });
+        if (!target) throw new Error("Missing seeded database");
+        // The schema of a seeded database is locked, and the relation adds its other side there.
+        await admin.query("UPDATE databases SET schema_locked = false WHERE id = $1", [target.id]);
+        const { property } = await cp.createRelationProperty({
+          sourceDatabaseId: source.id,
+          targetDatabaseId: target.id,
+          key: "target",
+          name: "Target",
+          cardinality: "one_to_one",
+        });
+        const caller = await cp.createItem({ databaseId: source.id, properties: {} });
+        const first = await cp.createItem({ databaseId: target.id, properties: {} });
+        const second = await cp.createItem({ databaseId: target.id, properties: {} });
+        const set = (targetItemId: string, expectedTargetItemId?: string | null) =>
+          cp.setRelation(
+            { relationPropertyId: property.id, callerItemId: caller.id, targetItemId, expectedTargetItemId },
+            { writerKind: "user" },
+          );
+        await set(first.id);
+        await close(target.id);
+
+        for (const expected of [null, first.id, second.id]) {
+          await expect(set(second.id, expected)).rejects.toMatchObject(refusal);
+        }
+
+        await reopen(target.id);
+        expect(await cp.listItemRelations(caller.id, property.id)).toMatchObject([{ targetItemId: first.id }]);
+        await set(second.id, first.id);
+        expect(await cp.listItemRelations(caller.id, property.id)).toMatchObject([{ targetItemId: second.id }]);
+      }),
+    );
+
+    describe("over an old target a read hides", () => {
+      const HIDDEN_TARGETS = [
+        {
+          label: "in the trash",
+          make: async (projectsId: string) => {
+            const { id } = await cp.createItem({ databaseId: projectsId, properties: { name: "Trashed" } });
+            return { id, hide: async () => void (await cp.softDeleteItem(projectsId, id)) };
+          },
+        },
+        {
+          label: "of a switched-off app module",
+          make: async () => {
+            const books = (await cp.listDatabases()).find((database) => database.ownerModuleId === BOOKS_MODULE_ID);
+            if (!books?.ownerProjectItemId) throw new Error("The Book database has no system project");
+            await setAppModulesForTest(pool, { books: true });
+            return { id: books.ownerProjectItemId, hide: () => setAppModulesForTest(pool, { books: false }) };
+          },
+        },
+      ];
+
+      async function taskWithHiddenProject(make: (typeof HIDDEN_TARGETS)[number]["make"]) {
+        const databases = await cp.listDatabases();
+        const tasks = databases.find((database) => database.ownerModuleId === TASKS_MODULE_ID);
+        const projects = databases.find((database) => database.ownerModuleId === PROJECTS_MODULE_ID);
+        if (!tasks || !projects) throw new Error("Missing seeded databases");
+        const property = await cp.getPropertyByKey(tasks.id, "project");
+        if (!property) throw new Error("Missing task project property");
+        const task = await cp.createItem({ databaseId: tasks.id, properties: { name: "Task" } });
+        const next = await cp.createItem({ databaseId: projects.id, properties: { name: "Next" } });
+        const old = await make(projects.id);
+        const set = (targetItemId: string | null, expectedTargetItemId?: string | null) =>
+          cp.setRelation(
+            { relationPropertyId: property.id, callerItemId: task.id, targetItemId, expectedTargetItemId },
+            { writerKind: "user" },
+          );
+        const storedTargets = async () =>
+          (
+            await pool.query<{ target: string }>(
+              "SELECT CASE WHEN item_a = $1 THEN item_b ELSE item_a END AS target FROM item_relations WHERE item_a = $1 OR item_b = $1",
+              [task.id],
+            )
+          ).rows.map((row) => row.target);
+        await set(old.id);
+        return { old, next, set, storedTargets };
+      }
+
+      it.each(HIDDEN_TARGETS)("takes another one expecting none when the old one is $label", async ({ make }) =>
+        runInTenant(tenant, async () => {
+          const { old, next, set, storedTargets } = await taskWithHiddenProject(make);
+          await expect(set(next.id, null)).rejects.toMatchObject({ code: "version_conflict" });
+          await old.hide();
+
+          await set(next.id, null);
+
+          expect(await storedTargets()).toEqual([next.id]);
+        }),
+      );
+
+      it.each(HIDDEN_TARGETS)("is a conflict expecting the old one when it is $label", async ({ make }) =>
+        runInTenant(tenant, async () => {
+          const { old, next, set, storedTargets } = await taskWithHiddenProject(make);
+          await old.hide();
+
+          await expect(set(next.id, old.id)).rejects.toMatchObject({ code: "version_conflict" });
+
+          expect(await storedTargets()).toEqual([old.id]);
+        }),
+      );
+    });
+  });
 });

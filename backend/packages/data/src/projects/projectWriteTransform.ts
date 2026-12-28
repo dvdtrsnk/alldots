@@ -6,6 +6,7 @@ import { ValidationError } from "../errors.js";
 import { today } from "../calendarTime.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { deleteItemMemberValuesByKeys } from "../personalValues/memberPropertyValuesStore.js";
 import { deleteKeptDate, getKeptDate, upsertKeptDate } from "./projectKeptDateStore.js";
 
 export const PROJECTS_OWNER_PROCESS = PROJECTS_MODULE_ID;
@@ -44,7 +45,17 @@ export const projectWriteTransform: ItemPreWriteTransform = async (context) => {
   const status = Object.hasOwn(context.patch, "status") ? context.patch.status : stored?.properties.status;
   const wasTerminal = stored?.properties.status === "done" || stored?.properties.status === "archived";
   const terminal = status === "done" || status === "archived";
-  if (terminal && !wasTerminal) patch = { ...patch, completedAt: today(await getSystemTimezone(context.client)) };
+  if (terminal && !wasTerminal) {
+    patch = { ...patch, completedAt: today(await getSystemTimezone(context.client)) };
+    // In a space every member's own pin goes with it; in a personal tenant the pin is a value of the item.
+    if (stored) {
+      await deleteItemMemberValuesByKeys(context.client, {
+        databaseId: context.database.id,
+        itemId: stored.id,
+        keys: ["pinned", "pinnedOrder"],
+      });
+    }
+  }
   if (wasTerminal && (status === "inProgress" || status === "longTerm")) patch = { ...patch, completedAt: null };
   if (
     stored &&

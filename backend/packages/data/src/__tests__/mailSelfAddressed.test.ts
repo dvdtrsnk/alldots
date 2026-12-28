@@ -395,7 +395,10 @@ describe("self-addressed mail of an IMAP account (Purelymail end-to-end findings
 
       expect(reply.body.threadId).toBe(original.threadId);
       const detail = await detailOf(original.threadId);
-      expect(detail.messages.map((message) => message.emailId)).toEqual([original.emailId, reply.body.emailId]);
+      // Both can carry the same time, and then their order is that of their random ids.
+      expect(detail.messages.map((message) => message.emailId).sort()).toEqual(
+        [original.emailId, reply.body.emailId].sort(),
+      );
       expect(await folderPathsOf(reply.body.emailId)).toEqual(["INBOX", "Sent"]);
       const inbox = await withTransaction(runtime, (client) =>
         listMailThreads(client, 50, null, { box: "inbox", folderId: null, mailboxId: null, unread: false }),

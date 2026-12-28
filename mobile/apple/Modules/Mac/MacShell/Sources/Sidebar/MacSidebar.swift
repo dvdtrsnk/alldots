@@ -36,6 +36,7 @@ struct MacSidebar: View {
             MacAccountRow(window: window, shell: shell)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 6)
+            MacSidebarInvitations(window: window, shell: shell)
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     MacSidebarSearchRow(window: window)

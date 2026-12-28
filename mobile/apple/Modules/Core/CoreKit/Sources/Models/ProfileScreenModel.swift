@@ -13,6 +13,8 @@ public enum AccountPage: Equatable, Hashable, Sendable, CaseIterable {
     case appearance
     /// The app modules the person switches on or off.
     case modules
+    /// The shared spaces the person belongs to and the invitations to them.
+    case spaces
 }
 
 public enum ProfilePhase: Equatable, Sendable {

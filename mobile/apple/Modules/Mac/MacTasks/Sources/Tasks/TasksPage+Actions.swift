@@ -7,6 +7,8 @@ extension TasksPage {
 
     /// Opens the card of a new task on the day the list presets, or on `day`, `.some(nil)` for none.
     func beginNew(on day: String?? = nil) {
+        // A member who only reads the shared project creates nothing in it.
+        guard !state.readOnly else { return }
         commit()
         // The card is not part of what a search found.
         if isSearching { closeSearch() }
@@ -19,6 +21,8 @@ extension TasksPage {
     }
 
     func beginEditing(_ row: TaskRow) {
+        // A card writes; a task the person only reads opens in its details.
+        guard row.mayChange else { return open(row.id) }
         commit()
         session = TaskEditSession(target: .existing(row), draft: TaskDraft(row: row))
         cardFocus = .title
@@ -33,7 +37,10 @@ extension TasksPage {
         case .new:
             if let add = open.draft.addAction() { create(add, from: open.draft) }
         case .existing(let row):
-            send(open.draft.actions(changing: row))
+            var draft = open.draft
+            // The people picked belong to the tenant the task was in; a task moved since is given by the move.
+            if let now = rows.first(where: { $0.id == row.id }), now.spaceId != row.spaceId { draft.assignees = nil }
+            if let change = draft.change(of: row) { write(change) }
         }
     }
 
@@ -121,13 +128,15 @@ extension TasksPage {
     /// While the details of a task are open at the side, they follow the selection, once it rests on a task.
     func showInPeek(_ cursor: MacListCursor<String>) {
         following?.cancel()
-        guard cursor.selected.count == 1, let id = cursor.current, rowIds.contains(id) else { return }
-        let destination = MacDestination.item(kind: .task, id: id)
-        guard case .item(.task, _)? = navigator.peeked, navigator.peeked != destination else { return }
+        guard cursor.selected.count == 1, let id = cursor.current, let row = rows.first(where: { $0.id == id }) else {
+            return
+        }
+        let destination = MacDestination.item(kind: .task, id: id, spaceId: row.spaceId)
+        guard case .item(.task, _, _)? = navigator.peeked, navigator.peeked != destination else { return }
         following = Task {
             guard (try? await Task.sleep(for: .milliseconds(120))) != nil else { return }
             // The details were closed or something else was opened there meanwhile.
-            guard case .item(.task, _)? = navigator.peeked else { return }
+            guard case .item(.task, _, _)? = navigator.peeked else { return }
             navigator.open(destination, .peek)
         }
     }
@@ -138,18 +147,24 @@ extension TasksPage {
         case .toggle: write(.toggleDone(taskId: row.id))
         case .skip: write(.skip(taskId: row.id))
         case .toggleFlag: write(.flag(taskId: row.id, flagged: !row.flagged))
-        case .pickDate: popover = TaskPopover(kind: .date, anchor: row.id, ids: targets(of: row))
-        case .pickProject: popover = TaskPopover(kind: .project, anchor: row.id, ids: targets(of: row))
+        case .pickDate: popover = TaskPopover(kind: .date, anchor: row.id, ids: writableTargets(of: row))
+        case .pickProject: popover = TaskPopover(kind: .project, anchor: row.id, ids: writableTargets(of: row))
         }
     }
 
+    private func writableTargets(of row: TaskRow) -> [String] {
+        rows(targets(of: row)).filter(\.mayChange).map(\.id)
+    }
+
     func perform(_ command: TaskCommand, on ids: [String]) {
-        let rows = rows(ids)
+        // The keys come here past the menu, which offers a command only for the tasks it can change.
+        let rows = command.targets(in: rows(ids))
         guard let first = rows.first else { return }
+        let ids = rows.map(\.id)
         let anchor = cursor.current.flatMap { ids.contains($0) ? $0 : nil } ?? first.id
         switch command {
         case .open: open(first.id)
-        case .openInTab: navigator.open(.item(kind: .task, id: first.id), .backgroundTab)
+        case .openInTab: navigator.open(.item(kind: .task, id: first.id, spaceId: first.spaceId), .backgroundTab)
         case .edit: beginEditing(first)
         case .toggleDone: send(TaskBulk.toggleDone(rows))
         case .skip: send(TaskBulk.skip(rows))
@@ -172,7 +187,7 @@ extension TasksPage {
 
     func deleteNow(_ ids: [String]) {
         deleting = []
-        if case .item(.task, let id)? = navigator.peeked, ids.contains(id) { navigator.closePeek() }
+        if case .item(.task, let id, _)? = navigator.peeked, ids.contains(id) { navigator.closePeek() }
         write(ids.count == 1 ? .delete(taskId: ids[0]) : .deleteAll(taskIds: ids))
     }
 
@@ -189,23 +204,29 @@ extension TasksPage {
 
     var commands: [MacCommand] {
         let isIdle = session == nil && !selection.isEmpty
+        let selected = rows(selection)
         func own(
             _ id: String,
             _ title: String.LocalizationValue,
             _ shortcut: MacShortcut?,
             _ command: TaskCommand
         ) -> MacCommand {
-            MacCommand(id, title: String(localized: title, bundle: .module), shortcut: shortcut, isEnabled: isIdle) {
+            MacCommand(
+                id,
+                title: String(localized: title, bundle: .module),
+                shortcut: shortcut,
+                isEnabled: isIdle && !command.targets(in: selected).isEmpty
+            ) {
                 performOnSelection(command)
             }
         }
-        return [
-            // The keys of the app's own "New task", which here writes the task into the list.
-            MacCommand(
-                "tasks.new", title: String(localized: "tasks.add", bundle: .module), shortcut: MacShortcut("n")
-            ) {
-                beginNew()
-            },
+        // The keys of the app's own "New task", which here writes the task into the list.
+        let new = MacCommand(
+            "tasks.new", title: String(localized: "tasks.add", bundle: .module), shortcut: MacShortcut("n")
+        ) {
+            beginNew()
+        }
+        return (state.readOnly ? [] : [new]) + [
             own("tasks.open", "tasks.menu.open", nil, .open),
             own("tasks.edit", "tasks.menu.edit", MacShortcut("e"), .edit),
             own(
@@ -221,7 +242,7 @@ extension TasksPage {
     }
 
     private var viewCommands: [MacCommand] {
-        TasksTab.allCases.enumerated().map { index, tab in
+        TasksTab.offered.enumerated().map { index, tab in
             MacCommand(
                 "tasks.tab.\(tab.identifier)",
                 title: tab.title,

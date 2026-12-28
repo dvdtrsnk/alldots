@@ -5,12 +5,12 @@ import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
 import { assertAgentDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 import { sensitiveSourceDatabaseIds } from "../agentGrants/inheritedSensitivity.js";
-import { getAgentRun } from "../agentRuns/agentRunsStore.js";
+import { getAgentRun, type AgentRunRow } from "../agentRuns/agentRunsStore.js";
 import { isDatabaseAppModuleClosed } from "../chokePoint/databaseGuards.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { ForbiddenError } from "../errors.js";
 import { TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { readTranscriptDetail } from "./transcriptDetail.js";
@@ -121,10 +121,13 @@ interface TranscriptRead {
  * The check is the one `item.get` makes, including the per-turn allowance for a user-attached transcript; a run
  * with no project holds no grant. No argument chooses the tenant.
  */
-async function readForRun(pool: Pool, runId: string, transcriptId: string) {
+/** A run of another tenant than the transcript's, read there already. */
+export type CarriedRun = Pick<AgentRunRow, "id" | "projectItemId">;
+
+async function readForRun(pool: Pool, runId: string, transcriptId: string, carried?: CarriedRun) {
   if (!z.uuid().safeParse(runId).success || currentTenantScope()?.kind !== "tenant") return null;
   return withTransaction(pool, async (client): Promise<TranscriptRead | "notFound" | "forbidden" | null> => {
-    const run = await getAgentRun(client, runId);
+    const run = carried ?? (await getAgentRun(client, runId));
     if (!run) return null;
     const transcripts = await getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID);
     if (!transcripts || (await isDatabaseAppModuleClosed(client, transcripts.id))) return "notFound";
@@ -147,7 +150,7 @@ async function readForRun(pool: Pool, runId: string, transcriptId: string) {
         throw err;
       }
     }
-    const locale = (await getTenantUserLocale(client)) ?? "cs";
+    const locale = (await getTenantLocale(client)) ?? "cs";
     return { detail: detailSchema.parse(await readTranscriptDetail(client, transcriptId, locale)), sensitive: linked };
   });
 }
@@ -156,7 +159,7 @@ async function readForRun(pool: Pool, runId: string, transcriptId: string) {
  * `transcript.get`: header, speakers with mapped names, meeting notes with names in place of speaker
  * keys, its Event and segment/speaker counts. Notes not stored yet give `summary: null`. Read-only.
  */
-export function createTranscriptGetTool(pool: Pool): TranscriptAgentTool {
+export function createTranscriptGetTool(pool: Pool, carried?: CarriedRun): TranscriptAgentTool {
   return async function transcriptGet(currentRunId, rawArgs) {
     const args = transcriptGetArgsSchema.safeParse(rawArgs);
     if (!args.success) {
@@ -166,7 +169,7 @@ export function createTranscriptGetTool(pool: Pool): TranscriptAgentTool {
         args.error.issues.map((issue) => issue.path.join(".")),
       );
     }
-    const read = await readForRun(pool, currentRunId, args.data.transcriptId);
+    const read = await readForRun(pool, currentRunId, args.data.transcriptId, carried);
     if (read === null) return RUN_NOT_FOUND;
     if (read === "notFound") return TRANSCRIPT_NOT_FOUND;
     if (read === "forbidden") return TRANSCRIPT_FORBIDDEN;
@@ -294,7 +297,7 @@ export function windowTranscriptSegments(
  * `transcript.segment.get`: one stretch of a recording with `context` segments on each side, ordered
  * by index. See `readTranscriptSegmentRange` for naming a range and the size limit. Read-only.
  */
-export function createTranscriptSegmentGetTool(pool: Pool): TranscriptAgentTool {
+export function createTranscriptSegmentGetTool(pool: Pool, carried?: CarriedRun): TranscriptAgentTool {
   return async function transcriptSegmentGet(currentRunId, rawArgs) {
     const args = transcriptSegmentGetArgsSchema.safeParse(rawArgs);
     if (!args.success) {
@@ -304,7 +307,7 @@ export function createTranscriptSegmentGetTool(pool: Pool): TranscriptAgentTool 
         args.error.issues.map((issue) => issue.path.join(".")),
       );
     }
-    const read = await readForRun(pool, currentRunId, args.data.transcriptId);
+    const read = await readForRun(pool, currentRunId, args.data.transcriptId, carried);
     if (read === null) return RUN_NOT_FOUND;
     if (read === "notFound") return TRANSCRIPT_NOT_FOUND;
     if (read === "forbidden") return TRANSCRIPT_FORBIDDEN;

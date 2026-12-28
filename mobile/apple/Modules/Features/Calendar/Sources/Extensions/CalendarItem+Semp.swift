@@ -6,11 +6,12 @@ import SwiftUI
 extension CalendarItem {
 
     /// What the Semp bubble receives when it is dropped on the item, or nil for what is not an object of its own
-    /// (holidays, birthdays, sleep and the traces of carried-over tasks). `meta` is the line under the title.
+    /// (holidays, birthdays, sleep and the traces of carried-over tasks). It names the item's tenant, where the chat
+    /// finds it. `meta` is the line under the title.
     func sempTarget(meta: String?) -> SempTarget? {
         switch kind {
-        case .task: SempTarget(kind: .task, title: title, meta: meta, itemId: id)
-        case .event: SempTarget(kind: .event, title: title, meta: meta, itemId: id)
+        case .task: SempTarget(kind: .task, title: title, meta: meta, itemId: id, spaceId: spaceId)
+        case .event: SempTarget(kind: .event, title: title, meta: meta, itemId: id, spaceId: spaceId)
         case .birthday, .holiday, .sleep, .trace: nil
         }
     }

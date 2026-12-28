@@ -81,7 +81,7 @@ describe("getAiUsageReport", () => {
       costUsd: 0.05,
     });
 
-    const report = await getAiUsageReport(pool, { from: "2026-01-01T00:00:00Z", to: "2026-12-30T00:00:00Z" });
+    const report = await getAiUsageReport(pool, rangeAround(new Date()));
 
     expect(report.rows).toHaveLength(3);
 
@@ -125,7 +125,7 @@ describe("getAiUsageReport", () => {
   it("does not treat a group's null tokens/audio as zero events", async () => {
     await recordAudio({ provider: "pyannote", model: "diarize", audioSeconds: 42, costUsd: 0.02 });
 
-    const report = await getAiUsageReport(pool, { from: "2026-01-01T00:00:00Z", to: "2026-12-30T00:00:00Z" });
+    const report = await getAiUsageReport(pool, rangeAround(new Date()));
 
     expect(report.rows).toHaveLength(1);
     expect(report.rows[0]!.inputTokens).toBeNull();
@@ -159,7 +159,7 @@ describe("getAiUsageReport", () => {
       costUsd: 3,
     });
 
-    const report = await getAiUsageReport(pool, { from: "2026-01-01T00:00:00Z", to: "2026-12-30T00:00:00Z" });
+    const report = await getAiUsageReport(pool, rangeAround(new Date()));
     const totalDaily = report.dailyCostUsd.reduce((sum, point) => sum + point.costUsd, 0);
     expect(totalDaily).toBeCloseTo(3);
 
@@ -177,7 +177,7 @@ describe("getAiUsageReport", () => {
       costUsd: 0.05,
     });
 
-    const report = await getAiUsageReport(pool, { from: "2026-01-01T00:00:00Z", to: "2026-12-30T00:00:00Z" });
+    const report = await getAiUsageReport(pool, rangeAround(new Date()));
     for (const point of report.dailyTokenUsage) {
       expect(point.inputTokens).toBe(0);
       expect(point.outputTokens).toBe(0);

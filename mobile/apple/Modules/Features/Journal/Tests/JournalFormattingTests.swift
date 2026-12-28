@@ -15,6 +15,16 @@ final class JournalFormattingTests: XCTestCase {
         XCTAssertNil(Color(hex: ""))
     }
 
+    // MARK: - Failures
+    func testAChangeOfACapturedItemSaysWhatItsCardDoes() {
+        let messages = [nil, InboxItemRefusal.cardInSpace, .cardEnteringSpace].map {
+            InboxItemChangeFailure(kind: .rejected, refusal: $0).message
+        }
+        XCTAssertEqual(messages.first, FailureKind.message(for: .rejected))
+        XCTAssertEqual(Set(messages).count, 3)
+        XCTAssertFalse(messages.contains { $0.hasPrefix("journal.") }, "Every text is in the catalog")
+    }
+
     // MARK: - Dates
     // MARK: - Page turns
     func testTheFingerTurnsThePagePastAThirdOfTheWidthOrWithAFlickTheWayItMoved() {
@@ -117,6 +127,24 @@ final class JournalFormattingTests: XCTestCase {
         XCTAssertEqual(message("journal.events.none"), "Žádné události")
         XCTAssertEqual(message("journal.week"), "Týden %lld")
         XCTAssertEqual(message("journal.quarter"), "%lld. kvartál")
+    }
+
+    func testTheNoticeOfUnreadEventsNamesEveryProjectAndIsNoneWithoutOne() throws {
+        let czech = try czechBundle()
+        let english = Locale(identifier: "en_US")
+        let cases: [(names: [String], bundle: Bundle, locale: Locale, text: String?)] = [
+            ([], .module, english, nil),
+            (["Home"], .module, english, "Could not load the events of: Home. The rest is shown."),
+            (["Home", "Camp"], .module, english, "Could not load the events of: Home and Camp. The rest is shown."),
+            ([], czech, Locale(identifier: "cs_CZ"), nil),
+            (["Home"], czech, Locale(identifier: "cs_CZ"),
+             "Nepodařilo se načíst události projektů: Home. Zbytek vidíš."),
+            (["Home", "Camp"], czech, Locale(identifier: "cs_CZ"),
+             "Nepodařilo se načíst události projektů: Home a Camp. Zbytek vidíš.")
+        ]
+        for (names, bundle, locale, text) in cases {
+            XCTAssertEqual(JournalUnavailableEvents.text(names, bundle: bundle, locale: locale), text)
+        }
     }
 
     // MARK: - Helpers

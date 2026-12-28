@@ -8,6 +8,7 @@ import cz.alldots.app.data.HttpMailRepository
 import cz.alldots.app.data.HttpMailboxRepository
 import cz.alldots.app.data.ImapMailHistorySource
 import cz.alldots.app.domain.IndexMailHistory
+import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadListCache
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.presentation.InternetAccountViewModel
@@ -33,8 +34,10 @@ class MailSDK internal constructor(
         sync: SyncChanges,
         threadLists: MailThreadListCache,
         undo: UndoCenter,
-    ) : this(HttpMailboxRepository(api), HttpMailRepository(api), api, sync, threadLists, undo)
+        sharing: MailSpaceSharing,
+    ) : this(HttpMailboxRepository(api), HttpMailRepository(api), api, sync, threadLists, undo, sharing)
 
+    @Suppress("LongParameterList") // One repository can be several ports of the mail screens.
     private constructor(
         mailboxes: HttpMailboxRepository,
         mail: HttpMailRepository,
@@ -42,6 +45,7 @@ class MailSDK internal constructor(
         sync: SyncChanges,
         threadLists: MailThreadListCache,
         undo: UndoCenter,
+        sharing: MailSpaceSharing,
     ) : this(
         MailViewModelFactory(
             mail,
@@ -50,10 +54,12 @@ class MailSDK internal constructor(
             mailboxes,
             HttpMailContentRepository(api),
             mail,
+            sharing,
             api.changes.events,
             sync,
             threadLists,
             undo,
+            api.lostSpaces,
         ),
         InternetAccountViewModelFactory(
             mailboxes,

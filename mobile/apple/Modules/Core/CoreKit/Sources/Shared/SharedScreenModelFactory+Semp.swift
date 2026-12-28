@@ -33,8 +33,8 @@ extension SharedScreenModelFactory {
         SharedSempRunScreenModel(semp.runViewModel(runId: runId, messageId: messageId))
     }
 
-    public func makeSempApprovals() -> any SempApprovalsScreenModel {
-        SharedSempApprovalsScreenModel(semp.approvalsViewModel())
+    public func makeSempApprovals(approvalId: String?, spaceId: String?) -> any SempApprovalsScreenModel {
+        SharedSempApprovalsScreenModel(semp.approvalsViewModel(approvalId: approvalId, spaceId: spaceId))
     }
 
     public func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel {

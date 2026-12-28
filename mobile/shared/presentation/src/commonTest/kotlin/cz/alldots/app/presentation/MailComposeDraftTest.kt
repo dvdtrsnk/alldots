@@ -26,7 +26,9 @@ private val FILE = MailComposeFile("plan.pdf", "application/pdf", "b2JzYWg=")
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailComposeDraftTest : MainDispatcherTest() {
     private fun viewModel(drafts: ScriptedMailDraftRepository, start: MailComposeStart = MailComposeStart.New) =
-        ScriptedMailRepository().let { MailViewModelFactory(it, it, drafts, mailboxes, it, it) }.composeViewModel(start)
+        ScriptedMailRepository()
+            .let { MailViewModelFactory(it, it, drafts, mailboxes, it, it, mailSpaces()) }
+            .composeViewModel(start)
 
     private val mailboxes =
         ScriptedMailboxRepository(list = MailCall(mailContent(listOf(mailAccount("m1"), mailAccount("m2")))))

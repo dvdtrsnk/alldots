@@ -18,12 +18,13 @@ const UNPAIRED_SURROGATE = /\p{Cs}/u;
 /** Postgres refuses U+0000 in `text` and `jsonb`, and `jsonb` refuses an unpaired surrogate. */
 const isStorable = (value: string): boolean => !value.includes("\u0000") && !UNPAIRED_SURROGATE.test(value);
 
-const bodySchema = z
-  .object({
-    name: z.string().trim().min(1).max(THREAD_TASK_NAME_MAX_LENGTH).refine(isStorable).optional(),
-    date: z.iso.date().optional(),
-  })
-  .strict();
+/** The name and the day a person gives a task made from a mail thread. */
+export const threadTaskBodyFields = {
+  name: z.string().trim().min(1).max(THREAD_TASK_NAME_MAX_LENGTH).refine(isStorable),
+  date: z.iso.date().optional(),
+};
+
+const bodySchema = z.strictObject({ ...threadTaskBodyFields, name: threadTaskBodyFields.name.optional() });
 
 export interface MailThreadTaskRouteDependencies {
   /** The route has no model client of its own to fall back on. */

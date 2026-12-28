@@ -28,7 +28,7 @@ final class InboxWriting: ObservableObject {
     /// The captured items whose new files are being read.
     @Published private var readings: [String] = []
     /// Why a change was refused, until the person read it.
-    @Published var changeFailure: Failed?
+    @Published var changeFailure: InboxItemChangeFailure?
     /// Why a file could not be attached to a captured item, until the person read it.
     @Published var fileProblem: CaptureFileProblem?
 
@@ -68,9 +68,9 @@ final class InboxWriting: ObservableObject {
     }
 
     // MARK: - Changing
-    /// Saves `text` as the one of the captured item. A text the server refuses is a draft again.
-    func save(_ text: String, of itemId: String) {
-        change(itemId, with: .editText(itemId: itemId, text: text), restoring: text)
+    /// Saves `text` instead of `stored`, the one the captured item has. A text the server refuses is a draft again.
+    func save(_ text: String, of itemId: String, stored: String) {
+        change(itemId, with: .editText(itemId: itemId, text: text, stored: stored), restoring: text)
     }
 
     /// Deletes the captured item. What was typed for it and not saved goes with it, unless the server refuses.

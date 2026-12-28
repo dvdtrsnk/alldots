@@ -2,6 +2,7 @@ import {
   getItemDeleteApprovalGuard,
   getItemPatchApprovalContribution,
   readItemDeleteImpact,
+  readRelationEdgeDeleteApprovalRefusal,
   runItemDeletePreLockHooks,
 } from "./hooks.js";
 // The single authorize-and-project call for approved destructive operations: the read-only projection
@@ -486,6 +487,15 @@ export async function computeDestructiveResourceProjection(
           locked: property.locked,
         },
       };
+      // What an edge delete hook would refuse the agent, asked before the endpoint rows are locked: a guard's own
+      // locks come before an item's.
+      const refusal = await readRelationEdgeDeleteApprovalRefusal({
+        client,
+        edgeContext,
+        callerItemId: check.input.callerItemId,
+        targetItemId: check.input.targetItemId,
+      });
+      if (refusal !== null) throw new ForbiddenError(refusal.message, { currentResource: projected }, refusal.code);
       // Endpoint rows before links, as in the `relation.put`/`relation.set` check: the following write waits
       // on the rule's target row, and a held link lock before that wait could close a cycle.
       await lockEdgeEndpointRowsNowait(client, [

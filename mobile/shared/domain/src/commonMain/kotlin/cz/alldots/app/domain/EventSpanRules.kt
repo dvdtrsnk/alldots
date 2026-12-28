@@ -66,6 +66,26 @@ object EventSpanRules {
         }
     }
 
+    /**
+     * A new day [date] from a sheet that shows no end day. An event of one night, which runs past midnight and lasts less
+     * than a day, takes its end along; any other keeps it as [ScheduleRules.withDate] says.
+     */
+    fun withDayAlone(schedule: Schedule, date: String): Schedule =
+        if (schedule.lastsOneNight) withStart(schedule, date, null) else ScheduleRules.withDate(schedule, date)
+
+    /** A new start time from a sheet that shows no end day; the end of an event of one night moves with it over midnight. */
+    fun withStartAlone(schedule: Schedule, from: String): Schedule {
+        val day = schedule.date?.takeIf { schedule.lastsOneNight }
+        return if (day == null) ScheduleRules.withTimeFrom(schedule, from) else withStart(schedule, day, from)
+    }
+
+    /** A new end time from a sheet that shows no end day: for an event of one night the first such time after its start. */
+    fun withEndAlone(schedule: Schedule, to: String): Schedule =
+        if (schedule.lastsOneNight) withEndTime(schedule, to) else ScheduleRules.withTimeTo(schedule, to)
+
+    private val Schedule.lastsOneNight: Boolean
+        get() = daysLong() > 0 && ScheduleRules.lengthMinutes(this)?.let { it < DAY } == true
+
     /** This schedule, which starts on [first], ending [end] minutes after the midnight that begins [first]. */
     private fun Schedule.endingAt(first: CalendarDay, end: Int): Schedule {
         val days = (end - 1).floorDiv(DAY)

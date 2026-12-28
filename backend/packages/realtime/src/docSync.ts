@@ -4,7 +4,7 @@ import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import * as Y from "yjs";
 import * as syncProtocol from "y-protocols/sync.js";
-import { runInTenant } from "@alldots/shared";
+import { runInSpace, runInTenant, type SpaceMember } from "@alldots/shared";
 import {
   getDocById,
   getDocUpdateById,
@@ -12,9 +12,13 @@ import {
   isPageOpenToPerson,
   loadYDoc,
   loadYDocWithClient,
+  locateMovedDocument,
   mutateYDocWithClient,
+  ForbiddenError,
+  NotFoundError,
   withTransaction,
   type CreatedBy,
+  type MovedItemUser,
 } from "@alldots/data";
 import { buildBinaryFrame, readClientUpdateId, type OutboundFrame } from "./protocolV1.js";
 import { sendWithBackpressure } from "./backpressure.js";
@@ -43,12 +47,43 @@ const MAX_OPEN_DOCS_PER_CONNECTION = 32;
  * the only source of truth and correctness never depends on which API process a socket landed on.
  */
 export interface DocSyncRegistry {
-  handleOpen(ws: WebSocket, tenantId: string, docId: string): Promise<void>;
+  /**
+   * Without `member`, `tenantId` is the socket's personal tenant. With one, it is a space the member holds an active
+   * membership in. `null` is a space the user is no member of: the open is dropped like an unknown document.
+   */
+  handleOpen(
+    ws: WebSocket,
+    tenantId: string,
+    docId: string,
+    member?: SpaceMember | null,
+    user?: MovedItemUser,
+  ): Promise<void>;
   handleClose(ws: WebSocket, docId: string): void;
   handleSocketClosed(ws: WebSocket): void;
-  handleBinaryFrame(ws: WebSocket, tenantId: string, docId: string, payload: Buffer): Promise<void>;
+  /**
+   * Closes the socket's documents of one space, as when its user's membership ends, and tells `user` where a page whose
+   * item left the space is now.
+   */
+  closeSpaceDocs(ws: WebSocket, spaceId: string, user: MovedItemUser | undefined): Promise<void>;
+  /**
+   * `tenantId` is the socket's personal tenant and `actingUserId` its verified user; the document writes of the frame
+   * are attributed to it. A document the socket opened in a space is used as the member `memberOf` names, or not at
+   * all when it names none.
+   */
+  handleBinaryFrame(
+    ws: WebSocket,
+    tenantId: string,
+    docId: string,
+    payload: Buffer,
+    actingUserId?: string,
+    memberOf?: (spaceId: string) => SpaceMember | null,
+  ): Promise<void>;
   fanOutDocUpdate(tenantId: string, docId: string, updateId: string): Promise<void>;
 }
+
+/** Where a socket's user uses a document, and as whom. */
+type DocScope =
+  { kind: "personal"; tenantId: string; userId?: string } | { kind: "space"; tenantId: string; member: SpaceMember };
 
 /** Subscriptions are keyed by tenant as well as document, so one tenant's reference never reaches another's sockets. */
 function subscriptionKey(tenantId: string, docId: string): string {
@@ -57,6 +92,17 @@ function subscriptionKey(tenantId: string, docId: string): string {
 
 function sendFrame(ws: WebSocket, docId: string, payload: Uint8Array): void {
   sendWithBackpressure(ws, buildBinaryFrame(docId, payload));
+}
+
+function runInDocScope<T>(scope: DocScope, fn: () => T): T {
+  return scope.kind === "space"
+    ? runInSpace(scope.tenantId, scope.member, fn)
+    : runInTenant(scope.tenantId, fn, scope.userId);
+}
+
+/** A space's membership re-read found the member gone, or its transaction found the document gone. */
+function isGoneInSpace(scope: DocScope, err: unknown): boolean {
+  return scope.kind === "space" && err instanceof NotFoundError;
 }
 
 /**
@@ -84,15 +130,15 @@ async function isDocAccessible(client: PoolClient, docId: string): Promise<boole
  * Runs `use` in one transaction with the check of `isDocAccessible`, which holds the switch, and returns what it
  * returned, or `null` without running it when the document is closed. Whatever reads or writes the document's content
  * goes through it, so a `PATCH` that closes the database cannot commit between the check and the read or write that it
- * allowed.
+ * allowed. `run` enters the tenant, in a space as the member.
  */
-function withAccessibleDoc<T>(
+async function withAccessibleDoc<T>(
   pool: Pool,
-  tenantId: string,
+  run: <R>(fn: () => R) => R,
   docId: string,
   use: (client: PoolClient) => Promise<T>,
 ): Promise<{ value: T } | null> {
-  return runInTenant(tenantId, () =>
+  return run(() =>
     withTransaction(pool, async (client) => {
       if (!(await isDocAccessible(client, docId))) return null;
       return { value: await use(client) };
@@ -102,10 +148,11 @@ function withAccessibleDoc<T>(
 
 export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
   const subscribersByDoc = new Map<string, Set<WebSocket>>();
-  const openDocsByClient = new WeakMap<WebSocket, Set<string>>();
-  // A socket stays in one tenant for life; recorded on first open so `handleClose`/`handleSocketClosed` can find the
-  // key.
-  const tenantByClient = new WeakMap<WebSocket, string>();
+  // The tenant of each document the socket has subscribed to, and `null` for one whose open is still being checked.
+  const openDocsByClient = new WeakMap<WebSocket, Map<string, string | null>>();
+  // The space of each document in a space whose open is still being checked. `closeSpaceDocs` removes the entries of a
+  // space the socket lost, so an open that finishes afterwards does not subscribe.
+  const openingSpaceDocsByClient = new WeakMap<WebSocket, Map<string, string>>();
   const updateRateByClient = new WeakMap<WebSocket, { count: number; windowStart: number }>();
 
   function isRateLimited(ws: WebSocket): boolean {
@@ -133,21 +180,30 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
 
     let openDocs = openDocsByClient.get(ws);
     if (!openDocs) {
-      openDocs = new Set();
+      openDocs = new Map();
       openDocsByClient.set(ws, openDocs);
     }
-    openDocs.add(docId);
+    openDocs.set(docId, tenantId);
   }
 
   function unsubscribe(ws: WebSocket, docId: string): void {
-    const tenantId = tenantByClient.get(ws);
-    const key = tenantId === undefined ? undefined : subscriptionKey(tenantId, docId);
-    const subscribers = key === undefined ? undefined : subscribersByDoc.get(key);
-    if (key !== undefined && subscribers) {
-      subscribers.delete(ws);
-      if (subscribers.size === 0) subscribersByDoc.delete(key);
+    const openDocs = openDocsByClient.get(ws);
+    const tenantId = openDocs?.get(docId);
+    if (tenantId !== undefined && tenantId !== null) {
+      const key = subscriptionKey(tenantId, docId);
+      const subscribers = subscribersByDoc.get(key);
+      if (subscribers) {
+        subscribers.delete(ws);
+        if (subscribers.size === 0) subscribersByDoc.delete(key);
+      }
     }
-    openDocsByClient.get(ws)?.delete(docId);
+    openDocs?.delete(docId);
+    openingSpaceDocsByClient.get(ws)?.delete(docId);
+  }
+
+  /** The tenant of a document the socket has subscribed to, not merely reserved. */
+  function subscribedTenant(ws: WebSocket, docId: string): string | undefined {
+    return openDocsByClient.get(ws)?.get(docId) ?? undefined;
   }
 
   /**
@@ -161,29 +217,80 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
     if (openDocs?.has(docId)) return true;
     if ((openDocs?.size ?? 0) >= MAX_OPEN_DOCS_PER_CONNECTION) return false;
     if (!openDocs) {
-      openDocs = new Set();
+      openDocs = new Map();
       openDocsByClient.set(ws, openDocs);
     }
-    openDocs.add(docId);
+    openDocs.set(docId, null);
     return true;
   }
 
+  /** `withAccessibleDoc` in the socket's scope; a space member who is gone finds the document closed. */
+  async function readWhileAccessible<T>(
+    scope: DocScope,
+    docId: string,
+    use: (client: PoolClient) => Promise<T>,
+  ): Promise<{ value: T } | null> {
+    try {
+      return await withAccessibleDoc(pool, (fn) => runInDocScope(scope, fn), docId, use);
+    } catch (err) {
+      if (isGoneInSpace(scope, err)) return null;
+      throw err;
+    }
+  }
+
+  /** Tells a socket that asks for a page whose item left the tenant where it is now. */
+  async function tellMoved(
+    ws: WebSocket,
+    user: MovedItemUser | undefined,
+    tenantId: string,
+    docId: string,
+  ): Promise<void> {
+    if (user === undefined) return;
+    const spaceId = tenantId === user.personalTenantId ? null : tenantId;
+    const moved = await locateMovedDocument(pool, user, spaceId, docId);
+    if (!moved) return;
+    const frame: OutboundFrame = { type: "doc:moved", docId, ...moved, ...(spaceId === null ? {} : { spaceId }) };
+    sendWithBackpressure(ws, JSON.stringify(frame));
+  }
+
   return {
-    async handleOpen(ws, tenantId, docId) {
+    async handleOpen(ws, tenantId, docId, member, user) {
       // Enforced before any `await`; see `reserveOpenSlot`.
       if (!reserveOpenSlot(ws, docId)) {
         logger.warn("Sync server rejected doc:open: socket exceeded the per-connection subscription limit");
         return;
       }
 
-      // An unknown docId, another tenant's (invisible under RLS) and one that an app module that is off closes are
-      // dropped alike. The socket ends up without the document, also when it already had it open: a re-sent `doc:open` of a
-      // document that has closed since ends that subscription.
-      const accessible = await runInTenant(tenantId, () =>
-        withTransaction(pool, (client) => isDocAccessible(client, docId)),
-      );
+      // An unknown docId, another tenant's (invisible under RLS), a space the user is no member of and one that an app
+      // module that is off closes are dropped alike. The socket ends up without the document, also when it already had
+      // it open: a re-sent `doc:open` of a document that has closed since ends that subscription.
+      if (member === null) {
+        unsubscribe(ws, docId);
+        await tellMoved(ws, user, tenantId, docId);
+        return;
+      }
+      const scope: DocScope =
+        member === undefined ? { kind: "personal", tenantId } : { kind: "space", tenantId, member };
+      if (scope.kind === "space") {
+        let opening = openingSpaceDocsByClient.get(ws);
+        if (!opening) {
+          opening = new Map();
+          openingSpaceDocsByClient.set(ws, opening);
+        }
+        opening.set(docId, scope.tenantId);
+      }
+      let accessible: boolean;
+      try {
+        accessible = await runInDocScope(scope, () =>
+          withTransaction(pool, (client) => isDocAccessible(client, docId)),
+        );
+      } catch (err) {
+        if (!isGoneInSpace(scope, err)) throw err;
+        accessible = false;
+      }
       if (!accessible) {
         unsubscribe(ws, docId);
+        await tellMoved(ws, user, tenantId, docId);
         return;
       }
 
@@ -194,12 +301,26 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
         return;
       }
 
-      tenantByClient.set(ws, tenantId);
-      subscribe(ws, tenantId, docId);
+      // The socket lost the space while the check ran: its reservation is released without a subscription.
+      if (scope.kind === "space" && openingSpaceDocsByClient.get(ws)?.get(docId) !== scope.tenantId) {
+        const openDocs = openDocsByClient.get(ws);
+        if (openDocs?.get(docId) === null) openDocs.delete(docId);
+        return;
+      }
+
+      subscribe(ws, scope.tenantId, docId);
 
       // As y-websocket's reference server: send our SyncStep1 immediately on open, so a client with offline edits
       // replies with a SyncStep2 carrying only what the server is missing.
-      const ydoc = await runInTenant(tenantId, () => loadYDoc(pool, docId));
+      let ydoc: Y.Doc;
+      try {
+        ydoc = await runInDocScope(scope, () => loadYDoc(pool, docId));
+      } catch (err) {
+        if (!isGoneInSpace(scope, err)) throw err;
+        unsubscribe(ws, docId);
+        return;
+      }
+      if (subscribedTenant(ws, docId) !== scope.tenantId) return;
       const encoder = encoding.createEncoder();
       syncProtocol.writeSyncStep1(encoder, ydoc);
       sendFrame(ws, docId, encoding.toUint8Array(encoder));
@@ -212,19 +333,43 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
     handleSocketClosed(ws) {
       const openDocs = openDocsByClient.get(ws);
       if (!openDocs) return;
-      // `unsubscribe` drops emptied `subscribersByDoc` entries; copy `openDocs` first because it mutates the set.
-      for (const docId of [...openDocs]) {
+      // `unsubscribe` drops emptied `subscribersByDoc` entries; copy the ids first because it mutates the map.
+      for (const docId of [...openDocs.keys()]) {
         unsubscribe(ws, docId);
       }
       openDocsByClient.delete(ws);
     },
 
-    async handleBinaryFrame(ws, tenantId, docId, payload) {
-      // Binary frames are accepted only for a document subscribed under `tenantId`, not merely reserved: a reservation
-      // is taken before the tenant-scoped `getDocById` resolves, so a frame sent meanwhile could target a doc the
-      // tenant cannot see. The dropped frame's content reaches the server through the client's reply to the later
-      // SyncStep1.
-      if (!subscribersByDoc.get(subscriptionKey(tenantId, docId))?.has(ws)) return;
+    async closeSpaceDocs(ws, spaceId, user) {
+      for (const [docId, tenantId] of [...(openingSpaceDocsByClient.get(ws) ?? [])]) {
+        if (tenantId === spaceId) openingSpaceDocsByClient.get(ws)?.delete(docId);
+      }
+      const closed = [...(openDocsByClient.get(ws) ?? [])].filter(([, tenantId]) => tenantId === spaceId);
+      for (const [docId] of closed) unsubscribe(ws, docId);
+      for (const [docId] of closed) await tellMoved(ws, user, spaceId, docId);
+    },
+
+    async handleBinaryFrame(ws, tenantId, docId, payload, actingUserId, memberOf) {
+      // Binary frames are accepted only for a document the socket has subscribed to, not merely reserved: a
+      // reservation is taken before the tenant-scoped `getDocById` resolves, so a frame sent meanwhile could target a
+      // doc the socket's user cannot see. The dropped frame's content reaches the server through the client's reply to
+      // the later SyncStep1.
+      const subscribed = subscribedTenant(ws, docId);
+      if (subscribed === undefined) return;
+      let scope: DocScope;
+      if (subscribed === tenantId) {
+        scope = { kind: "personal", tenantId, userId: actingUserId };
+      } else {
+        const member = memberOf?.(subscribed);
+        if (member === undefined) return;
+        if (member === null) {
+          unsubscribe(ws, docId);
+          const user = actingUserId === undefined ? undefined : { userId: actingUserId, personalTenantId: tenantId };
+          await tellMoved(ws, user, subscribed, docId);
+          return;
+        }
+        scope = { kind: "space", tenantId: subscribed, member };
+      }
 
       let decoder: decoding.Decoder;
       let messageType: number;
@@ -247,7 +392,7 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
           // an unknown document. The check and the read of the content are one transaction that holds the switch.
           // Compaction only merges content forward, so any client state vector yields a correct diff against the full
           // doc.
-          const answer = await withAccessibleDoc(pool, tenantId, docId, async (client) => {
+          const answer = await readWhileAccessible(scope, docId, async (client) => {
             const ydoc = await loadYDocWithClient(client, docId);
             const encoder = encoding.createEncoder();
             syncProtocol.writeSyncStep2(encoder, ydoc, clientStateVector);
@@ -255,6 +400,8 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
           });
           if (!answer) {
             unsubscribe(ws, docId);
+            const user = actingUserId === undefined ? undefined : { userId: actingUserId, personalTenantId: tenantId };
+            await tellMoved(ws, user, subscribed, docId);
             return;
           }
           sendFrame(ws, docId, answer.value);
@@ -262,6 +409,9 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
         }
         case syncProtocol.messageYjsSyncStep2:
         case syncProtocol.messageYjsUpdate: {
+          // A viewer reads the page and writes nothing: the update is refused without a write or a fan-out, and the
+          // socket keeps receiving the other members' updates.
+          if (scope.kind === "space" && scope.member.role === "viewer") return;
           if (isRateLimited(ws)) return;
           let update: Uint8Array;
           try {
@@ -275,19 +425,39 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
           // `fanOutDocUpdate` reacts to. A known or no-op update writes no row and no NOTIFY, so duplicates are
           // idempotent. The update is a write the person requested, so it is refused, unacknowledged, when its
           // database is closed, and a write that passed the check holds the app module's switch until it commits.
-          const written = await withAccessibleDoc(pool, tenantId, docId, (client) =>
-            mutateYDocWithClient(client, docId, DOC_SYNC_CREATED_BY, (ydoc) => {
-              Y.applyUpdate(ydoc, update, DOC_SYNC_CREATED_BY);
-            }),
-          );
+          let written: { value: unknown } | null;
+          try {
+            written = await readWhileAccessible(scope, docId, (client) =>
+              mutateYDocWithClient(client, docId, DOC_SYNC_CREATED_BY, (ydoc) => {
+                Y.applyUpdate(ydoc, update, DOC_SYNC_CREATED_BY);
+              }),
+            );
+          } catch (err) {
+            // Unacknowledged, as a viewer's: the member's role changed to viewer since the socket last read it, or the
+            // page belongs to a copy of a health record.
+            if (
+              scope.kind === "space" &&
+              err instanceof ForbiddenError &&
+              (err.code === "space_read_only" || err.code === "health_record_locked")
+            )
+              return;
+            throw err;
+          }
           if (!written) {
             unsubscribe(ws, docId);
+            const user = actingUserId === undefined ? undefined : { userId: actingUserId, personalTenantId: tenantId };
+            await tellMoved(ws, user, subscribed, docId);
             return;
           }
           // Reached only after the transaction committed; a replay that added nothing is durable too, so it is
           // acknowledged.
           if (clientUpdateId !== null) {
-            const ack: OutboundFrame = { type: "doc:ack", docId, clientUpdateId };
+            const ack: OutboundFrame = {
+              type: "doc:ack",
+              docId,
+              clientUpdateId,
+              ...(scope.kind === "space" ? { spaceId: scope.tenantId } : {}),
+            };
             sendWithBackpressure(ws, JSON.stringify(ack));
           }
           return;
@@ -305,19 +475,24 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
       // The bytes are the page's content. A document that closed since its subscribers opened it is sent to none of
       // them, and they lose the subscription. The check and the read of the bytes are one transaction that holds the
       // switch.
-      const read = await withAccessibleDoc(pool, tenantId, docId, async (client) => {
-        const updateBytes = await getDocUpdateById(client, docId, updateId);
-        const encoder = encoding.createEncoder();
-        if (updateBytes) {
-          syncProtocol.writeUpdate(encoder, updateBytes);
-        } else {
-          // A concurrent compaction already merged and deleted the row. `doc_snapshots` still holds its content, so
-          // send a full resync instead; applying it is a no-op for a subscriber that already had it.
-          const ydoc = await loadYDocWithClient(client, docId);
-          syncProtocol.writeSyncStep2(encoder, ydoc);
-        }
-        return buildBinaryFrame(docId, encoding.toUint8Array(encoder));
-      });
+      const read = await withAccessibleDoc(
+        pool,
+        (fn) => runInTenant(tenantId, fn),
+        docId,
+        async (client) => {
+          const updateBytes = await getDocUpdateById(client, docId, updateId);
+          const encoder = encoding.createEncoder();
+          if (updateBytes) {
+            syncProtocol.writeUpdate(encoder, updateBytes);
+          } else {
+            // A concurrent compaction already merged and deleted the row. `doc_snapshots` still holds its content, so
+            // send a full resync instead; applying it is a no-op for a subscriber that already had it.
+            const ydoc = await loadYDocWithClient(client, docId);
+            syncProtocol.writeSyncStep2(encoder, ydoc);
+          }
+          return buildBinaryFrame(docId, encoding.toUint8Array(encoder));
+        },
+      );
       if (!read) {
         for (const client of [...subscribers]) unsubscribe(client, docId);
         return;

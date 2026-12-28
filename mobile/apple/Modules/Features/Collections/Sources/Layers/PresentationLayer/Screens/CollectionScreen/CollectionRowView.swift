@@ -22,7 +22,10 @@ struct CollectionRowView: View {
                     label: appearance.badgeLabel(of: row)
                 )
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title).font(.body).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(row.title).font(.body).lineLimit(1)
+                        if row.isShared { SharedProjectMark() }
+                    }
                     if !subtitle.isEmpty {
                         Text(subtitle).font(.footnote).foregroundStyle(Theme.Colors.secondaryText).lineLimit(1)
                     }
@@ -41,7 +44,7 @@ struct CollectionRowView: View {
         .listRowButton()
         .foregroundStyle(.primary)
         .accessibilityIdentifier(CollectionsIdentifiers.rowPrefix + row.id)
-        .dropTarget(appearance.sempTarget(of: row))
+        .sempDropTarget(of: row, appearance)
     }
 }
 
@@ -49,7 +52,7 @@ struct CollectionRowView: View {
 private extension CollectionRowView {
 
     var subtitle: String {
-        appearance.format.subtitle(row.subtitle)
+        appearance.subtitle(of: row)
     }
 
     /// The name of the subproject an item of a project's list comes from, in the subproject's color.

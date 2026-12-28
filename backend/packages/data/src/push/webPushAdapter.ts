@@ -48,6 +48,7 @@ export async function sendWebPushNotification(
       linkHref: payload.linkHref,
       notificationId: payload.notificationId,
       tag: payload.notificationId,
+      ...(payload.space === undefined ? {} : { spaceId: payload.space.id, spaceName: payload.space.name }),
     },
     config,
   );

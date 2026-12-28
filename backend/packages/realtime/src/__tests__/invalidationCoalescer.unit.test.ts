@@ -48,6 +48,20 @@ describe("createInvalidationCoalescer (issue #242)", () => {
     expect(frames).toContainEqual({ ...relation, op: "delete" });
     expect(frames).toContainEqual({ ...relation, propertyKey: null });
   });
+  it("drops the queued frames of one space and sends the others once the socket drains", async () => {
+    const coalescer = createInvalidationCoalescer(10);
+    const client = fakeSocket();
+    client.bufferedAmount = 100;
+    const inSpace = { ...itemFrame("item-1", "2026-01-01T00:00:00.000Z"), spaceId: "space-1" };
+    const inOtherSpace = { ...itemFrame("item-2", "2026-01-01T00:00:00.000Z"), spaceId: "space-2" };
+    const personal = itemFrame("item-3", "2026-01-01T00:00:00.000Z");
+    for (const frame of [inSpace, inOtherSpace, personal]) coalescer.enqueue(client, frame);
+    coalescer.discardSpace(client, "space-1");
+    client.bufferedAmount = 0;
+    await vi.waitFor(() => expect(client.sent).toHaveLength(2));
+    expect(client.sent.map((payload): unknown => JSON.parse(payload))).toEqual([inOtherSpace, personal]);
+  });
+
   it("sends immediately when the socket has nothing queued and is fully drained", () => {
     const coalescer = createInvalidationCoalescer();
     const client = fakeSocket();

@@ -367,7 +367,7 @@ describe("a sleepNight reference in the agent turn (issue #1853)", () => {
       const task = createSempMessageTask(runtime, registry, gatewayOf(faux), createInFlightAgentRuns());
       const turn = await runTurn(main, task, "about last night", [nightRef(NIGHT)]);
       expect(turn.status).toBe("done");
-      const reconstruct = createSempHistoryReconstruction();
+      const reconstruct = createSempHistoryReconstruction(undefined, () => {});
       const rebuild = async () => {
         const history = await inTenant(main, () =>
           reconstruct(runtime, { threadId: turn.threadId, projectItemId: main.projectItemId }),

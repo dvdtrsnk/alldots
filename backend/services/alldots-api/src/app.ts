@@ -16,6 +16,7 @@ import type {
   BlobStorageWriter,
   ExternalIdentityProviderRegistry,
   InviteMailer,
+  SpaceInvitationMailer,
   PasswordResetMailer,
   ExternalIdentityNoticeMailer,
   EmailChangeMailer,
@@ -28,6 +29,7 @@ import {
   type CustomRouteDependencies,
 } from "./adapter/customRouteMount.js";
 import { mountRoutes, type RouteDefinition } from "./adapter/routeTable.js";
+import { parseSpaceScopedTarget } from "./adapter/spacePath.js";
 import { createSempThreadRoutes } from "./sempThreadsHandler.js";
 import { createSempSpeechRequestListener, isMessageSpeechPath } from "./sempSpeechHandler.js";
 import type { HttpAiGatewayClientConfig } from "@alldots/ai-gateway-client";
@@ -37,6 +39,7 @@ import {
   createEmailChangeRequestListener,
   EMAIL_CHANGE_CONFIRM_PATH,
   EMAIL_CHANGE_REQUEST_PATH,
+  isAccountExportDownloadPath,
 } from "./accountHandler.js";
 import { createAdminRoutes } from "./adminHandler.js";
 import { createDatabaseRoutes } from "./databasesHandler.js";
@@ -45,11 +48,20 @@ import { createPageChangesRoutes } from "./pageChangesHandler.js";
 import { createSearchRoutes } from "./searchHandler.js";
 import { createPropertyRoutes } from "./propertiesHandler.js";
 import { createViewRoutes } from "./viewsHandler.js";
-import { createMcpAgentPageRequestListener } from "./mcpAgentPageHandler.js";
-import { createApprovalRequestsRequestListener } from "./approvalRequestsHandler.js";
-import { createAgentRunRequestListener } from "./agentRunHandler.js";
+import {
+  createMcpAgentPageRequestListener,
+  isMcpToolPatchPath,
+  isMcpGrantListPath,
+  isMcpServerSyncPath,
+} from "./mcpAgentPageHandler.js";
+import {
+  createApprovalRequestsRequestListener,
+  isApprovalRequestDecisionPath,
+  isApprovalRequestReadPath,
+} from "./approvalRequestsHandler.js";
+import { createAgentRunRequestListener, isAgentRunReadPath, isAgentRunRetryPath } from "./agentRunHandler.js";
 import { createAuthRequestListener } from "./authHandler.js";
-import { createNotificationsRequestListener } from "./notificationsHandler.js";
+import { createNotificationsRequestListener, isNotificationVisitPath } from "./notificationsHandler.js";
 import { createSetupRequestListener } from "./setupHandler.js";
 import { createInvitationRequestListener } from "./invitationHandler.js";
 import { createHealthzRequestListener } from "./healthzHandler.js";
@@ -72,12 +84,29 @@ import {
   GOOGLE_CALENDAR_WEBHOOK_PATH,
   GRAPH_CALENDAR_WEBHOOK_PATH,
 } from "./calendarWebhookHandlers.js";
+import { createCalendarFeedRequestListener, isCalendarFeedPath, loggablePath } from "./calendarFeedHandler.js";
 import { createMailOauthCallbackRequestListener, MAIL_OAUTH_CALLBACK_PATH } from "./mailOauthCallbackHandler.js";
 import { sendJson } from "./adapter/http.js";
-import { createClientIpThrottle } from "./clientIpThrottle.js";
+import { createClientIpThrottle, type ClientIpThrottle } from "./clientIpThrottle.js";
+import { createSharedProjectRoutes } from "./sharedProjectsHandler.js";
+import { createSpaceRoutes } from "./spacesHandler.js";
+import { createSyncConnectRoutes } from "./syncConnectHandler.js";
+import { createBatchReadRoutes, type Dispatch } from "./batchReadHandler.js";
+import { createProjectSharingRoutes } from "./projectSharingHandler.js";
+import { createMoveItemRoutes } from "./moveItemHandler.js";
+import { createSpaceMembersRoutes } from "./spaceMembersHandler.js";
 import { createMailContentProviders } from "./mailSyncAdapters.js";
 import { isAllowedOrigin, isAppleSignInFormPost } from "./originCheck.js";
 import { logger } from "./logger.js";
+
+/** A listener that streams its own body or answers non-JSON; with `spaceId` it serves that space's form. */
+type ContentListener = (req: IncomingMessage, res: ServerResponse, spaceId?: string) => void;
+
+interface ContentListenerRoute {
+  method: string;
+  matches: (pathname: string) => boolean;
+  listener: ContentListener;
+}
 
 /** Methods a browser sends without a same-origin check: they cannot change state. */
 const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -96,6 +125,8 @@ export interface AppOptions {
   emailChangeMailer?: EmailChangeMailer;
   /** Absent when SMTP is not configured: invitations are still issued, but no mail is sent. */
   inviteMailer?: InviteMailer;
+  /** Absent when SMTP is not configured: space invitations are recorded, but no mail is sent. */
+  spaceInvitationMailer?: SpaceInvitationMailer;
   appBaseUrl: string;
   setupToken: string;
   /** Every active module's manifest, loaded once at startup. */
@@ -128,17 +159,27 @@ export function createResourceRouteDefinitions(
   heartbeatRuleKinds: () => Promise<HeartbeatRuleKindRegistry>,
   genericApplicationService: GenericApplicationPort,
   collectionMetadataResolver: CollectionMetadataResolver,
+  /** Serves each entry of `POST /api/batch-read`. */
+  dispatchEntry: Dispatch,
+  throttle: ClientIpThrottle = createClientIpThrottle(),
 ): RouteDefinition[] {
   return [
     ...createAccountRoutes(pool, options),
+    ...createSpaceRoutes(pool, throttle),
+    ...createSharedProjectRoutes(pool),
+    ...createSpaceMembersRoutes(pool, options, throttle),
+    ...createProjectSharingRoutes(pool, throttle),
     ...createSempThreadRoutes(pool, heartbeatRuleKinds),
     ...createAdminRoutes(pool, options),
     ...createDatabaseRoutes(genericApplicationService, options.moduleRegistry, pool),
     ...createPropertyRoutes(genericApplicationService, options.moduleRegistry),
     ...createViewRoutes(genericApplicationService, pool),
     ...createItemRoutes(genericApplicationService, pool, collectionMetadataResolver),
+    ...createMoveItemRoutes(genericApplicationService, pool),
     ...createPageChangesRoutes(genericApplicationService),
     ...createSearchRoutes(genericApplicationService),
+    ...createSyncConnectRoutes(pool, options.moduleRegistry),
+    ...createBatchReadRoutes(dispatchEntry),
   ];
 }
 
@@ -147,7 +188,10 @@ export function createResourceRouteDefinitions(
  * in-process.
  *
  * Module custom routes are tried first, then the generic resource routes through `mountRoutes`;
- * `mcpAgentPageListener` answers 404 for anything left unmatched.
+ * `mcpAgentPageListener` answers 404 for anything left unmatched. A request in the form
+ * `/api/spaces/<id>/api/<rest>` is `/api/<rest>` in that space: only a custom or resource route that declares `space`,
+ * and the content listeners (page Markdown, files, recordings, blobs, schema, notification visits, approval requests,
+ * agent runs, the MCP tool routes and the download of an export), serve it; anything else answers 404.
  */
 export async function createDispatcher(
   pool: Pool,
@@ -177,6 +221,7 @@ export async function createDispatcher(
         oauth: callerDependencies.oauth ?? {},
         ...(callerDependencies.outboundHttp ? { fetchImpl: callerDependencies.outboundHttp } : {}),
         attachmentStorage: options.mailAttachmentStorage ?? options.blobStorage,
+        filesStorage: options.blobStorage,
       }),
     // Transports of the mailbox's sync mode, built from the container's OAuth clients. A caller's
     // own `send` is kept.
@@ -211,6 +256,8 @@ export async function createDispatcher(
       heartbeatRuleKinds,
       genericApplicationService,
       collectionMetadataResolver,
+      dispatch,
+      routeDependencies.throttle,
     ),
   );
   // A separate `GenericOperationGateway` for MCP over the same pool, sharing no state with the REST
@@ -291,6 +338,7 @@ export async function createDispatcher(
     trustProxy: options.trustProxy ?? false,
     clientIpThrottle: createClientIpThrottle(),
   };
+  const calendarFeedListener = createCalendarFeedRequestListener(pool);
   const googleCalendarWebhookListener = createGoogleCalendarWebhookRequestListener(pool, calendarWebhookOptions);
   const graphCalendarWebhookListener = createGraphCalendarWebhookRequestListener(pool, calendarWebhookOptions);
   const mailOauthCallbackListener = createMailOauthCallbackRequestListener(pool, {
@@ -316,14 +364,62 @@ export async function createDispatcher(
     // every such request is checked before routing. Apple's form post is the one exemption.
     if (!SAFE_METHODS.has(req.method ?? "") && !isAllowedOrigin(req) && !isAppleSignInFormPost(req)) {
       const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-      logger.warn({ method: req.method, path: pathname }, "origin_not_allowed");
+      logger.warn({ method: req.method, path: loggablePath(pathname) }, "origin_not_allowed");
       sendJson(res, 403, { error: { code: "origin_not_allowed" } });
       return;
     }
     withTraceContext({}, () => dispatchTraced(req, res));
   }
 
+  // Each listener chooses `read`, `write` or `owner` for its own space form, so the table carries no access of its own.
+  const contentListenerRoutes: readonly ContentListenerRoute[] = [
+    { method: "GET", matches: isPageMarkdownPath, listener: pageMarkdownListener },
+    { method: "PUT", matches: isPageMarkdownPath, listener: pageReplaceListener },
+    { method: "POST", matches: isPageInsertPath, listener: pageInsertListener },
+    { method: "GET", matches: (pathname) => pathname === "/api/schema", listener: schemaListener },
+    { method: "POST", matches: (pathname) => pathname === "/api/files", listener: filesListener },
+    { method: "POST", matches: (pathname) => pathname === "/api/recordings", listener: recordingsListener },
+    { method: "POST", matches: (pathname) => pathname === "/api/blobs", listener: blobUploadListener },
+    { method: "GET", matches: (pathname) => pathname.startsWith("/api/blobs/"), listener: blobsListener },
+    { method: "POST", matches: isNotificationVisitPath, listener: notificationsListener },
+    { method: "GET", matches: isApprovalRequestReadPath, listener: approvalRequestsListener },
+    { method: "PATCH", matches: isApprovalRequestDecisionPath, listener: approvalRequestsListener },
+    { method: "GET", matches: isAgentRunReadPath, listener: agentRunListener },
+    { method: "POST", matches: isAgentRunRetryPath, listener: agentRunListener },
+    { method: "GET", matches: isMcpGrantListPath, listener: mcpAgentPageListener },
+    { method: "PATCH", matches: isMcpToolPatchPath, listener: mcpAgentPageListener },
+    { method: "POST", matches: isMcpServerSyncPath, listener: mcpAgentPageListener },
+    { method: "GET", matches: isAccountExportDownloadPath, listener: accountExportDownloadListener },
+  ];
+
+  function dispatchContentListener(req: IncomingMessage, res: ServerResponse, spaceId?: string): boolean {
+    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    const route = contentListenerRoutes.find(
+      (candidate) => candidate.method === req.method && candidate.matches(pathname),
+    );
+    if (!route) return false;
+    route.listener(req, res, spaceId);
+    return true;
+  }
+
+  // Only the custom and resource routes that declare `space` and the content listeners serve a space; every other
+  // path, bespoke listeners included, is a 404 in its space form.
+  function dispatchInSpace(req: IncomingMessage, res: ServerResponse, spaceId: string | null, target: string): void {
+    if (spaceId !== null) {
+      req.url = target;
+      if (dispatchCustomRoute(req, res, spaceId)) return;
+      if (dispatchResourceRoute(req, res, spaceId)) return;
+      if (dispatchContentListener(req, res, spaceId)) return;
+    }
+    sendJson(res, 404, { error: { code: "not_found" } });
+  }
+
   function dispatchTraced(req: IncomingMessage, res: ServerResponse): void {
+    const spaceScoped = parseSpaceScopedTarget(req);
+    if (spaceScoped !== null) {
+      dispatchInSpace(req, res, spaceScoped.spaceId, spaceScoped.target);
+      return;
+    }
     if (dispatchCustomRoute(req, res)) return;
     if (dispatchResourceRoute(req, res)) return;
 
@@ -332,18 +428,7 @@ export async function createDispatcher(
       speechListener(req, res);
       return;
     }
-    if (req.method === "GET" && isPageMarkdownPath(pathname)) {
-      pageMarkdownListener(req, res);
-      return;
-    }
-    if (req.method === "PUT" && isPageMarkdownPath(pathname)) {
-      pageReplaceListener(req, res);
-      return;
-    }
-    if (req.method === "POST" && isPageInsertPath(pathname)) {
-      pageInsertListener(req, res);
-      return;
-    }
+    if (dispatchContentListener(req, res)) return;
     if (pathname === "/healthz") {
       void healthzListener(req, res);
       return;
@@ -352,8 +437,9 @@ export async function createDispatcher(
       serverInfoListener(req, res);
       return;
     }
+    // A method other than `GET` is the listener's 405.
     if (pathname === "/api/schema") {
-      void schemaListener(req, res);
+      schemaListener(req, res);
       return;
     }
     if (pathname === "/mcp") {
@@ -384,32 +470,16 @@ export async function createDispatcher(
       void invitationListener(req, res);
       return;
     }
-    if (pathname === "/api/recordings" && req.method === "POST") {
-      recordingsListener(req, res);
-      return;
-    }
-    if (pathname === "/api/files" && req.method === "POST") {
-      void filesListener(req, res);
-      return;
-    }
-    if (pathname === "/api/blobs" && req.method === "POST") {
-      void blobUploadListener(req, res);
-      return;
-    }
-    if (pathname.startsWith("/api/blobs/") && req.method === "GET") {
-      void blobsListener(req, res);
-      return;
-    }
     if (pathname === EMAIL_CHANGE_REQUEST_PATH || pathname === EMAIL_CHANGE_CONFIRM_PATH) {
       void emailChangeListener(req, res);
       return;
     }
-    if (pathname.startsWith("/api/account/exports/") && pathname.endsWith("/download") && req.method === "GET") {
-      void accountExportDownloadListener(req, res);
-      return;
-    }
     if (pathname === "/api/mail/graph/webhook") {
       void graphWebhookListener(req, res);
+      return;
+    }
+    if (isCalendarFeedPath(pathname)) {
+      calendarFeedListener(req, res);
       return;
     }
     if (pathname === GOOGLE_CALENDAR_WEBHOOK_PATH) {

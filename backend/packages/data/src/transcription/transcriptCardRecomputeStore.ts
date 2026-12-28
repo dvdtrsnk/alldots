@@ -7,7 +7,7 @@ import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import * as relationsStore from "../chokePoint/relationsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { formatOccurrenceId } from "../calendar/eventOccurrenceId.js";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { publishInboxCardChange } from "../inbox/inboxCardsRealtime.js";
 import { isFinalInvalid } from "../inbox/inboxTickAction.js";
@@ -230,14 +230,16 @@ function editedFieldsOf(properties: Record<string, unknown>): string[] {
 /**
  * The task runs it at repeatable read, without locks. `null` when there is nothing to do: the card is
  * gone, trashed, not a `transcript` card, settled, invalid because its source was deleted, or already
- * answers this instruction (so a retried job makes no second call). Throws `NotFoundError` for an
- * instruction entry the card does not hold.
+ * answers this instruction (so a retried job makes no second call), or the tenant has no Processing proposals
+ * database (a space has no cards). Throws `NotFoundError` for an instruction entry the card does not hold.
  */
 export async function readTranscriptCardRecomputeSnapshot(
   client: PoolClient,
   input: TranscriptCardRecomputePayload,
 ): Promise<TranscriptCardRecomputeSnapshot | null> {
-  const proposalsDatabaseId = await requireDatabaseId(client, PROCESSING_PROPOSALS_MODULE_ID);
+  const proposals = await databasesStore.getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+  if (!proposals) return null;
+  const proposalsDatabaseId = proposals.id;
   const card = await itemsStore.getItemById(client, proposalsDatabaseId, input.proposalId);
   if (!card || card.deletedAt || card.properties.kind !== "transcript") return null;
   const status = card.properties.status;
@@ -259,7 +261,7 @@ export async function readTranscriptCardRecomputeSnapshot(
   const transcriptsDatabaseId = await requireDatabaseId(client, TRANSCRIPTS_MODULE_ID);
   const transcript = await itemsStore.getItemById(client, transcriptsDatabaseId, transcriptId);
   if (!transcript || transcript.deletedAt) throw new NotFoundError(`Transcripts item '${transcriptId}' not found`);
-  const locale = (await getTenantUserLocale(client)) ?? "cs";
+  const locale = (await getTenantLocale(client)) ?? "cs";
   const notes = parseStoredMeetingNotes(transcript.computed[TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY]);
   const rendered = notes
     ? await renderMeetingNotes(notes, await listTranscriptSpeakers(client, transcriptId, transcript), locale)
@@ -344,7 +346,9 @@ async function lockOpenTranscriptCard(
   client: PoolClient,
   input: TranscriptCardRecomputePayload,
 ): Promise<LockedCard | null> {
-  const config = { processingProposalsDatabaseId: await requireDatabaseId(client, PROCESSING_PROPOSALS_MODULE_ID) };
+  const proposals = await databasesStore.getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+  if (!proposals) return null;
+  const config = { processingProposalsDatabaseId: proposals.id };
   const card = await itemsStore.lockItemById(client, config.processingProposalsDatabaseId, input.proposalId);
   if (!card || card.deletedAt || card.properties.kind !== "transcript") return null;
   const status = card.properties.status;

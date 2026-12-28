@@ -11,8 +11,9 @@ import {
   withTransaction,
   executeMcpInvocation,
   getApprovalRequestSourceKind,
-  getTenantUserId,
+  getTenantOwnerUserId,
   writeNotification,
+  runHoldsSharedText,
   type McpToolInvocationTarget,
   type McpInvokeResult,
   type McpInvokeArgs,
@@ -186,7 +187,8 @@ function pendingApprovalResult(requestId: string, toolName: string): McpInvokeTo
 }
 
 /**
- * Resolves and validates like `createMcpInvokeTool`; when the target `requiresApproval`, inserts one `pending`
+ * Resolves and validates like `createMcpInvokeTool`; when the target `requiresApproval`, or text of other people has
+ * reached the run's model (`runHoldsSharedText`), inserts one `pending`
  * `approval_requests` row snapshotting the tool name, risk class and exact resolved invocation, and returns a synthetic
  * success carrying the request id instead of executing.
  *
@@ -228,7 +230,7 @@ export function createApprovalGatedMcpInvokeTool(
     }
 
     const { target } = resolution;
-    if (target.requiresApproval) {
+    if (target.requiresApproval || (await runHoldsSharedText(pool, agentRunId))) {
       const request = await withTransaction(pool, async (client) => {
         const created = await createPendingApprovalRequestAndPublish(client, {
           agentRunId,
@@ -248,7 +250,7 @@ export function createApprovalGatedMcpInvokeTool(
             target.toolName,
           ),
         });
-        const userId = await getTenantUserId(client);
+        const userId = await getTenantOwnerUserId(client);
         if (userId) {
           await writeNotification(client, {
             userId,

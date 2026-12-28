@@ -1,6 +1,22 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "project.shared" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared project"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílený projekt"
+          }
+        }
+      }
+    },
     "semp.action.dismiss" : {
       "localizations" : {
         "cs" : {
@@ -161,6 +177,22 @@
         }
       }
     },
+    "semp.agent.instructions.unsaved" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can only read this project now, so your changes to the instructions were not saved. Copy your text if you want to keep it."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenhle projekt teď můžeš jen číst, tvoje úpravy instrukcí se proto neuložily. Jestli si text chceš nechat, zkopíruj si ho."
+          }
+        }
+      }
+    },
     "semp.agent.partial" : {
       "localizations" : {
         "cs" : {
@@ -237,6 +269,118 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "What Semp is for in this project…"
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.accept" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accept"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přijmout"
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.blocked" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First finish the text you are writing below."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nejdřív dokonči text, který píšeš níže."
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.by" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ changed the instructions while the project was shared. They apply only when you accept them."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instrukce během sdílení změnil někdo jiný: %@. Začnou platit, až je přijmeš."
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.byUnknown" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somebody else changed the instructions while the project was shared. They apply only when you accept them."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instrukce během sdílení změnil někdo jiný. Začnou platit, až je přijmeš."
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.discard" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zahodit"
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.footer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accepting replaces the instructions below."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přijetím nahradíš instrukce níže."
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proposed instructions"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navržené instrukce"
           }
         }
       }
@@ -625,6 +769,22 @@
         }
       }
     },
+    "semp.agent.tasks.footer.space" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The tasks run for everybody in the project. You find the result on the page of the run."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Úlohy běží pro všechny v projektu. Výsledek najdeš na stránce běhu."
+          }
+        }
+      }
+    },
     "semp.agent.tasks.none" : {
       "localizations" : {
         "cs" : {
@@ -717,6 +877,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "In this project Semp may use only the tools that are on. For tools that ask first, you get a request to approve in the Semp tab."
+          }
+        }
+      }
+    },
+    "semp.agent.tools.footer.space" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In this project Semp may use only the tools that are on. The servers belong to the whole shared project."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Semp v tomhle projektu smí použít jen zapnuté nástroje. Servery patří celému sdílenému projektu."
           }
         }
       }
@@ -1638,13 +1814,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Žádosti, které k provedení potřebují tvůj souhlas: z chatů, automatických úloh i aplikací přes MCP."
+            "value" : "Žádosti, které k provedení potřebují tvůj souhlas: z chatů, automatických úloh, aplikací přes MCP i sdílených projektů, které vlastníš."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Requests Semp needs your approval for: from your chats, automatic tasks and apps over MCP."
+            "value" : "Requests Semp needs your approval for: from your chats, automatic tasks, apps over MCP and the shared projects you own."
           }
         }
       }
@@ -1741,6 +1917,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open the run"
+          }
+        }
+      }
+    },
+    "semp.approvals.spaces.unavailable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load: %@. Their requests are left out for now."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se načíst: %@. Jejich žádosti zatím chybí."
           }
         }
       }
@@ -2813,6 +3005,134 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Something went wrong."
+          }
+        }
+      }
+    },
+    "semp.handoff.done" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Práce ve sdíleném projektu je hotová"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Work in a shared project is done"
+          }
+        }
+      }
+    },
+    "semp.handoff.error.budgetExceeded" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozpočet na AI je vyčerpaný."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The AI budget is used up."
+          }
+        }
+      }
+    },
+    "semp.handoff.error.cancelled" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Běh byl zrušen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The run was cancelled."
+          }
+        }
+      }
+    },
+    "semp.handoff.error.interrupted" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Běh byl přerušen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The run was interrupted."
+          }
+        }
+      }
+    },
+    "semp.handoff.error.modelError" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model AI neodpověděl."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The AI model did not answer."
+          }
+        }
+      }
+    },
+    "semp.handoff.failed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Práce ve sdíleném projektu selhala"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Work in a shared project failed"
+          }
+        }
+      }
+    },
+    "semp.handoff.openRun" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open run"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otevřít běh"
+          }
+        }
+      }
+    },
+    "semp.handoff.spaceGone" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You no longer have this project, so its run cannot be opened."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenhle projekt už nemáš, jeho běh proto nejde otevřít."
           }
         }
       }
@@ -3965,6 +4285,22 @@
         }
       }
     },
+    "semp.run.result" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Result"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Výsledek"
+          }
+        }
+      }
+    },
     "semp.run.retry" : {
       "localizations" : {
         "cs" : {
@@ -4173,6 +4509,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "An app over MCP"
+          }
+        }
+      }
+    },
+    "semp.run.trigger.member" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somebody in the project – a chat message"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Někdo z projektu – zpráva v chatu"
           }
         }
       }

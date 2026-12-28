@@ -13,6 +13,7 @@ import {
   readMaxFileSizeBytes,
   resolveBlobStorageDir,
   NodemailerInviteMailer,
+  NodemailerSpaceInvitationMailer,
   NodemailerPasswordResetMailer,
   noopPasswordResetMailer,
   resolveDocHistoryRetentionDays,
@@ -24,6 +25,7 @@ import {
   verifyMailCredentials,
   type AppleSignInClient,
   type InviteMailer,
+  type SpaceInvitationMailer,
   type EmailChangeMailer,
   type ExternalIdentityNoticeMailer,
   type PasswordResetMailer,
@@ -31,6 +33,7 @@ import {
 import { createTransport, type Transporter } from "nodemailer";
 import { wireRealtimeHooks } from "@alldots/realtime";
 import { installFatalHandlers, withTraceContext } from "@alldots/shared";
+import { readApiPoolSize } from "./apiPoolSize.js";
 import { createDispatcher } from "./app.js";
 import type { CustomRouteDependencies, CustomRouteOAuthClient } from "./adapter/customRouteMount.js";
 import { createMailLiveSyncControl } from "./mailLiveSyncControl.js";
@@ -177,6 +180,10 @@ const passwordResetMailer: PasswordResetMailer & ExternalIdentityNoticeMailer & 
 const inviteMailer: InviteMailer | undefined = smtp
   ? new NodemailerInviteMailer(smtp.transporter, smtp.from)
   : undefined;
+// Absent means no space invitation mail is sent; the invitation is still recorded.
+const spaceInvitationMailer: SpaceInvitationMailer | undefined = smtp
+  ? new NodemailerSpaceInvitationMailer(smtp.transporter, smtp.from)
+  : undefined;
 
 // Required outside tests. The agent mail forward reads the same limit through
 // `readMaxFileSizeBytes`.
@@ -191,7 +198,7 @@ const speechGatewayPort = resolveAiGatewayPort();
 // `X-Forwarded-For`.
 const trustProxy = process.env.TRUST_PROXY === "1";
 
-const pool = createPool(connectionString);
+const pool = createPool(connectionString, { max: readApiPoolSize(process.env.ALLDOTS_API_POOL_SIZE) });
 await assertRuntimeRole(pool);
 // Read-aloud fills hold an advisory-lock session for their whole run; this pool bounds how many fills run at once,
 // so they cannot take the connections the requests and the queue worker use.
@@ -220,6 +227,7 @@ const dispatch = await createDispatcher(pool, {
   externalIdentityNoticeMailer: passwordResetMailer,
   emailChangeMailer: passwordResetMailer,
   inviteMailer,
+  spaceInvitationMailer,
   appBaseUrl,
   setupToken,
   moduleRegistry,
@@ -243,6 +251,7 @@ const voiceServer = createVoiceChannel(pool, {
 // The tenant purge revokes Apple refresh tokens through the same Apple clients the sign-in uses.
 const queueRuntime = await createApiQueueRuntime(pool, moduleRegistry, {
   appleTokenRevoker: createAppleTokenRevoker(externalIdentityProviders),
+  ...(spaceInvitationMailer && { shareInvitationDelivery: { mailer: spaceInvitationMailer, appBaseUrl } }),
 });
 
 // This process hosts the one mail live-sync root, which discovers each active tenant's Mailboxes

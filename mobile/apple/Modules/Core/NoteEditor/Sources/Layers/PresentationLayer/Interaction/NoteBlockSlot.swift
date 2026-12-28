@@ -26,6 +26,8 @@ struct NoteBlockSlot<Row: View>: View {
     /// Whether a sideways swipe on the block steps through its styles; when not, the swipe is left to the screen
     /// around the note.
     let swipes: Bool
+    /// Whether a hold selects or moves the block; false for a note that cannot be changed.
+    let isInteractive: Bool
     let onDragged: @MainActor (CGSize, CGPoint) -> Void
     let onReleased: @MainActor () -> Void
     let onHold: @MainActor () -> Void
@@ -62,7 +64,7 @@ struct NoteBlockSlot<Row: View>: View {
             )
             .holdAndDrag(
                 in: NoteEditorMetrics.space,
-                isEnabled: !isEditing,
+                isEnabled: !isEditing && isInteractive,
                 began: onHold,
                 RowGestureActions(changed: { onHoldMoved($0.location) }, ended: onHoldEnded, cancelled: onCancelled)
             )

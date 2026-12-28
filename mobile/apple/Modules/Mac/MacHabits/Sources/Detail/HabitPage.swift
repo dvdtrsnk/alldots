@@ -38,7 +38,8 @@ struct HabitPage: View {
             .habitStop($stopping, store: store)
             .observing(store) { effect in
                 switch effect {
-                case .showTask(let itemId): navigator.follow(.item(kind: .task, id: itemId))
+                case .showTask(let itemId, let spaceId):
+                    navigator.follow(.item(kind: .task, id: itemId, spaceId: spaceId))
                 case .close: navigator.leave()
                 }
             }
@@ -55,7 +56,9 @@ private extension HabitPage {
     /// Semp takes the task the habit is, which it has as long as it goes on.
     var subject: SempTarget? {
         habit.flatMap { habit in
-            habit.currentItemId.map { SempTarget(kind: .task, title: habit.title, itemId: $0) }
+            habit.currentItemId.map {
+                SempTarget(kind: .task, title: habit.title, itemId: $0, spaceId: habit.spaceId)
+            }
         }
     }
 

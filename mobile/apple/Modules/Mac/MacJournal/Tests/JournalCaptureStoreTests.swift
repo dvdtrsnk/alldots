@@ -59,6 +59,16 @@ final class JournalCaptureStoreTests: XCTestCase {
         XCTAssertEqual(draft.text, "milk\nbread", "It comes back once")
     }
 
+    // MARK: - Refusal
+    func testAChangeOfACapturedItemSaysWhatItsCardDoes() {
+        let messages = [nil, InboxItemRefusal.cardInSpace, .cardEnteringSpace].map {
+            InboxItemChangeFailure(kind: .rejected, refusal: $0).message
+        }
+        XCTAssertEqual(messages.first, FailureKind?.some(.rejected).macMessage)
+        XCTAssertEqual(Set(messages).count, 3)
+        XCTAssertFalse(messages.contains { $0.hasPrefix("journal.") }, "Every text is in the catalog")
+    }
+
     // MARK: - Writing
     func testAChangeKeepsTheStoreOfAClosedPageUntilItIsWritten() async throws {
         for writing in [InboxCaptureState(sending: true), InboxCaptureState(changing: ["1"])] {

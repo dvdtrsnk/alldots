@@ -69,6 +69,16 @@ async function createMcpServerItem(name: string, active: boolean) {
   );
 }
 
+/** A grant is written only to a live project. */
+async function createProject(): Promise<string> {
+  return withTransaction(pool, async (client) => {
+    const { rows } = await client.query<{ id: string }>(`SELECT id FROM databases WHERE owner_module_id = 'projects'`);
+    if (!rows[0]) throw new Error("The Projects database was not seeded");
+    const item = await createItemWithClient(client, { databaseId: rows[0].id, properties: { name: "Garden" } });
+    return item.id;
+  });
+}
+
 describe("createMcpAgentPageRequestListener", () => {
   let server: Server;
   let baseUrl: string;
@@ -148,7 +158,7 @@ describe("createMcpAgentPageRequestListener", () => {
       toolName: "tool",
       toolSchema: {},
     });
-    const projectItemId = randomUUID();
+    const projectItemId = await createProject();
 
     const patchRes = await fetch(`${baseUrl}/api/projects/${projectItemId}/mcp-grants/${registration.id}`, {
       method: "PATCH",
@@ -170,7 +180,7 @@ describe("createMcpAgentPageRequestListener", () => {
     const active = await createMcpServerItem("Active", true);
     const inactive = await createMcpServerItem("Inactive", false);
     const neverCalled = await createMcpServerItem("Never called", true);
-    const projectId = randomUUID();
+    const projectId = await createProject();
     const headers = await authHeader();
     const registrations = [];
     for (const [serverId, name, granted] of [

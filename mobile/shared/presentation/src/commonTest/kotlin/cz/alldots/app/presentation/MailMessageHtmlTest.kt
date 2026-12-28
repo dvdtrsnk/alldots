@@ -22,7 +22,7 @@ class MailMessageHtmlTest : MainDispatcherTest() {
         mail: ScriptedMailRepository,
         drafts: ScriptedMailDraftRepository = ScriptedMailDraftRepository(),
         showsHtml: Boolean = true,
-    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail)
+    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail, mailSpaces())
         .threadViewModel("t1", showsHtml)
 
     private fun repository(

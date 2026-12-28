@@ -1,6 +1,7 @@
 // People's derived `lastContact`: the tenant-zone date of the latest past Event, Email or Transcript a person
 // took part in. A source in a database a disabled app module owns (Transcripts while it is off) counts for nothing.
-// Only `recomputePersonLastContact` writes it (as the `people` owner process); the hooks, the daily sweep and the
+// `recomputePersonLastContact` writes it (as the `people` owner process), and for a shared project's copy of a person so
+// does `projectTransfer/copyRecord.ts`, with the date of the original. The hooks, the daily sweep and the
 // switch of an app module only queue that recompute. The recompute a write queues leaves a trashed person alone; the
 // one the switch of an app module queues writes it too, so the Trash never shows the date of a hidden recording.
 import type { Pool, PoolClient } from "pg";
@@ -19,10 +20,12 @@ import { getSystemTimezone } from "../systemSettings.js";
 import { assertValidTimezone } from "../timezone.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
+import { LAST_CONTACT_FLOOR_KEY, LAST_CONTACT_PROPERTY_KEY } from "./lastContactKeys.js";
+import { getTenantKind } from "../auth/usersStore.js";
 import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 
-export const LAST_CONTACT_PROPERTY_KEY = "lastContact";
+export { LAST_CONTACT_PROPERTY_KEY };
 
 const LAST_CONTACT_LANE = "people-last-contact";
 
@@ -276,8 +279,18 @@ export interface RecomputeLastContactOptions extends LastContactClockOptions {
   includeTrashedPerson?: boolean;
 }
 
+async function hasSharedCopy(client: PoolClient, personId: string): Promise<boolean> {
+  const { rows } = await client.query(
+    `SELECT 1 FROM project_transfer_copies
+      WHERE tenant_id = app_tenant_default() AND kind = 'person' AND original_id = $1 LIMIT 1`,
+    [personId],
+  );
+  return rows.length > 0;
+}
+
 /**
- * One transaction under the person row lock; writes only when the value changes. A missing person is a no-op, and so
+ * One transaction under the person row lock; writes only when the value changes, and leaves the person's `version` and
+ * `updated_at` as they are, since a derived value is no edit. A missing person is a no-op, and so
  * is a trashed one unless `includeTrashedPerson`; a People database without the property is an error.
  */
 export async function recomputePersonLastContact(
@@ -296,12 +309,21 @@ export async function recomputePersonLastContact(
     }
     const zone = await readTenantZone(client);
     const latest = await latestContact(client, sources, personId, zone, nowMs);
-    const next = latest?.date ?? null;
+    const floor = person.computed[LAST_CONTACT_FLOOR_KEY];
+    // Only a copy in a space has a floor that counts: in a personal tenant the person is nobody's copy.
+    const least = typeof floor === "string" && (await getTenantKind(client)) === "space" ? floor : null;
     const stored = person.properties[LAST_CONTACT_PROPERTY_KEY];
     const current = typeof stored === "string" ? stored : null;
+    // A person copied into a shared project may have their latest Event or Transcript there, so their date does not go
+    // back. The recompute an app module's switch queues is not held, as it takes away a hidden recording's date.
+    const held = !options.includeTrashedPerson && (await hasSharedCopy(client, personId)) ? current : null;
+    const derived = [latest?.date, held, least].filter((date) => typeof date === "string").sort();
+    const next = derived.at(-1) ?? null;
     if (next === current) return;
     if (person.deletedAt) {
-      await setTrashedItemProperty(client, sources.peopleDatabaseId, personId, LAST_CONTACT_PROPERTY_KEY, next);
+      await setTrashedItemProperty(client, sources.peopleDatabaseId, personId, LAST_CONTACT_PROPERTY_KEY, next, {
+        keepVersion: true,
+      });
       return;
     }
     await updateItemWithClient(
@@ -311,7 +333,7 @@ export async function recomputePersonLastContact(
         itemId: personId,
         propertiesPatch: { [LAST_CONTACT_PROPERTY_KEY]: next },
       },
-      { allowedSystemKeys: [LAST_CONTACT_PROPERTY_KEY], systemOwnerProcess: PEOPLE_MODULE_ID },
+      { allowedSystemKeys: [LAST_CONTACT_PROPERTY_KEY], systemOwnerProcess: PEOPLE_MODULE_ID, keepVersion: true },
     );
   });
 }

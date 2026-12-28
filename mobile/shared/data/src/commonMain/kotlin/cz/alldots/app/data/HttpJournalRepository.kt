@@ -35,7 +35,7 @@ class HttpJournalRepository(private val api: AuthenticatedApi) : JournalReposito
     private suspend fun withKeptPage(period: JournalPeriod, page: JournalPeriodPage): JournalPeriodPage {
         val pages = pages ?: return page
         val itemId = page.itemId ?: pages.periodItemId(periodPath(period))
-        val local = itemId?.let { pages.localText(it) }
+        val local = itemId?.let { pages.localText(it, api.spaceId) }
         return page.copy(itemId = itemId, markdown = local ?: page.markdown)
     }
 
@@ -46,7 +46,7 @@ class HttpJournalRepository(private val api: AuthenticatedApi) : JournalReposito
         }
 
     override suspend fun page(itemId: String): RepositoryResult<PageDocument> =
-        pages?.read(itemId) ?: when (val response = api.send(HttpMethod.Get, pagePath(itemId))) {
+        pages?.read(itemId, api.spaceId) ?: when (val response = api.send(HttpMethod.Get, pagePath(itemId))) {
             is ApiResponse.Failure -> RepositoryResult.Failure(response.kind)
             is ApiResponse.Success -> {
                 val etag = response.etag
@@ -64,7 +64,7 @@ class HttpJournalRepository(private val api: AuthenticatedApi) : JournalReposito
         etag: String,
         base: String,
     ): RepositoryResult<PageWrite> =
-        pages?.write(itemId, markdown, etag, base) ?: when (
+        pages?.write(itemId, markdown, etag, base, api.spaceId) ?: when (
             val response = api.send(
                 HttpMethod.Put,
                 pagePath(itemId),

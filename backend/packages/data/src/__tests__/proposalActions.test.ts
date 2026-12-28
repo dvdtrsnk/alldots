@@ -40,6 +40,7 @@ import { createInboxItemWithClient } from "../inbox/inboxStore.js";
 import { prepareComputedUpdates } from "../inbox/proposalComputedUpdates.js";
 import { createInboxTypeWithClient } from "../inbox/inboxTypesStore.js";
 import { referencedItemIdsOf } from "../inbox/proposalReferences.js";
+import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { createMarkdownPageContentProposal } from "../testSupport/pageProposalFixtures.js";
 import {
   appendHistoryEntry,
@@ -1651,11 +1652,110 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       expect(await edgeExists(project, newPerson)).toBe(true);
     });
 
-    describe("a primary update that changes nothing, for an existing record (issue gh-1992)", () => {
-      const reopen = (cardId: string) =>
-        runInTenant(getTenantZeroId(), () =>
-          withTransaction(pool, (client) => reopenProposalWithClient(client, config(), cardId, {})),
+    const linkProjects = async (company: string, projects: string[]) => {
+      const companiesId = await databaseIdFor("companies");
+      await scoped(async (client) => {
+        const property = await propertiesStore.getPropertyByKey(client, companiesId, "projects");
+        for (const targetItemId of projects)
+          await createRelationWithClient(client, {
+            relationPropertyId: property!.id,
+            callerItemId: company,
+            targetItemId,
+          });
+      });
+    };
+    const reopen = (cardId: string) => scoped((client) => reopenProposalWithClient(client, config(), cardId, {}));
+
+    describe("a company a card created in a project", () => {
+      const companyOf = async (project: string): Promise<string[]> => {
+        const { rows } = await pool.query<{ id: string }>(
+          `SELECT c.id FROM items c JOIN item_relations r ON r.item_a = c.id OR r.item_b = c.id
+            WHERE c.database_id = $1 AND $2 IN (r.item_a, r.item_b)`,
+          [await databaseIdFor("companies"), project],
         );
+        return rows.map((row) => row.id);
+      };
+      const companyStep = (rest: Partial<Step> & Pick<Step, "role">): Step => ({
+        ref: "company",
+        op: "create",
+        databaseKey: "companies",
+        properties: { name: "Acme" },
+        ...rest,
+      });
+      const eventStep: Step = {
+        ref: "event",
+        op: "create",
+        databaseKey: "events",
+        role: "primary",
+        properties: { name: "Kick-off", date: "2030-05-04" },
+      };
+
+      it.each([
+        [
+          "a company card",
+          "companies",
+          (project: string) => [companyStep({ role: "primary", relations: { projects: [project] } })],
+        ],
+        [
+          "an event card",
+          "events",
+          (project: string) => [
+            { ...eventStep, relations: { project: [project] } },
+            companyStep({ role: "secondary", relations: { projects: [project] } }),
+          ],
+        ],
+      ])("frees the project when %s is reopened, so it is confirmed into it again", async (_name, primary, stepsOf) => {
+        const project = await createIn("projects", { name: "Garden" });
+        const card = await cardWithSteps(primary, stepsOf(project));
+        await confirm(card);
+        const [first] = await companyOf(project);
+
+        await reopen(card);
+
+        expect(await companyOf(project)).toEqual([]);
+        expect(await readItem(first!)).toBeUndefined();
+        expect((await readItem(project))?.properties.name).toBe("Garden");
+        await confirm(card);
+        const [second, ...others] = await companyOf(project);
+        expect(others).toEqual([]);
+        expect(second).not.toBe(first);
+        expect(await readItem(second!)).toBeDefined();
+      });
+
+      it("frees projects it was given later too, one of a switched-off app module among them", async () => {
+        await setAppModulesForTest(pool, getTenantZeroId(), { recipes: true });
+        const { rows } = await pool.query<{ id: string }>(
+          "SELECT owner_project_item_id AS id FROM databases WHERE owner_module_id = 'recipes'",
+        );
+        const given = [await createIn("projects", { name: "Orchard" }), rows[0]!.id];
+        const card = await cardWithSteps("companies", [companyStep({ role: "primary" })]);
+        const company = z.string().parse((await confirm(card)).properties.resultItemId);
+        await linkProjects(company, given);
+        await setAppModulesForTest(pool, getTenantZeroId(), { recipes: false });
+
+        await reopen(card);
+
+        for (const project of given) expect(await companyOf(project)).toEqual([]);
+        expect((await readCard(card)).properties.status).toBe("proposed");
+      });
+
+      it("keeps its relation to a project the same card created, which is trashed with it", async () => {
+        const card = await cardWithSteps("projects", [
+          { ref: "project", op: "create", databaseKey: "projects", role: "primary", properties: { name: "Garden" } },
+          companyStep({ role: "secondary", relations: { projects: [{ ref: "project" }] } }),
+        ]);
+        const project = z.string().parse((await confirm(card)).properties.resultItemId);
+        const linked = await companyOf(project);
+        expect(linked).toHaveLength(1);
+
+        await reopen(card);
+
+        expect(await readItem(project)).toBeUndefined();
+        expect(await companyOf(project)).toEqual(linked);
+      });
+    });
+
+    describe("a primary update that changes nothing, for an existing record (issue gh-1992)", () => {
       async function confirmedForExistingCompany() {
         const companyId = await createIn("companies", { name: "Bakery", ico: "07654321" });
         const before = await readItem(companyId);
@@ -1681,8 +1781,12 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
 
       it("is undone without touching the existing item while it is unchanged", async () => {
         const { companyId, card } = await confirmedForExistingCompany();
+        const project = await createIn("projects", { name: "Garden" });
+        await linkProjects(companyId, [project]);
 
         const reopened = await reopen(card);
+
+        expect(await edgeExists(companyId, project)).toBe(true);
 
         expect(reopened.item.properties.status).toBe("proposed");
         expect((await readItem(companyId))?.properties).toMatchObject({ name: "Bakery", ico: "07654321" });
@@ -4209,27 +4313,27 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
           "a task",
           "stores empty times when the card is all-day, though the envelope carried them",
           "tasks",
-          { date: "2027-12-01", ...TIMES },
+          { date: "2099-12-01", ...TIMES },
           true,
-          { date: "2027-12-01" },
+          { date: "2099-12-01" },
           NO_TIMES,
         ],
         [
           "a task",
           "stores the calendar date when the card is all-day and its date carries a time of day",
           "tasks",
-          { date: "2027-12-01T10:00" },
+          { date: "2099-12-01T10:00" },
           true,
-          { date: "2027-12-01" },
+          { date: "2099-12-01" },
           ["timeFrom", "timeTo"],
         ],
         [
           "a task",
           "stores the times when the card is not all-day",
           "tasks",
-          { date: "2027-12-01", ...TIMES },
+          { date: "2099-12-01", ...TIMES },
           false,
-          { ...TIMES, date: "2027-12-01" },
+          { ...TIMES, date: "2099-12-01" },
           [],
         ],
         [
@@ -5820,7 +5924,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
 
     it("confirm creates the task with the card's name and date, its Threads.tasks edge and the thread's project and people as inherited values", async () => {
       const { thread, project, people } = await newConversation();
-      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2027-11-20" });
+      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2099-11-20" });
 
       const confirmed = await confirm(card.id);
 
@@ -5833,7 +5937,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       const history = confirmed.properties.history as Array<Record<string, unknown>>;
       expect(history[history.length - 1]).toMatchObject({ author: "user", message: "Confirmed by user." });
       const task = await scoped((client) => itemsStore.getItemById(client, tasksId, taskId));
-      expect(task?.properties).toMatchObject({ name: "Pay the invoice", date: "2027-11-20" });
+      expect(task?.properties).toMatchObject({ name: "Pay the invoice", date: "2099-11-20" });
       expect((await writtenState()).tasks).toEqual([taskId]);
       expect(await relatedIds("threads", "tasks", thread.itemId)).toEqual([taskId]);
       expect(await relatedIds("tasks", "project", taskId)).toEqual([project]);
@@ -5886,7 +5990,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       const revised = await revise(card.id, {
         entityKind: "database",
         target: tasksId,
-        properties: { name: "Pay the November invoice", date: "2027-12-01" },
+        properties: { name: "Pay the November invoice", date: "2099-12-01" },
       });
       expect(revised.properties.proposal).toMatchObject({ properties: { name: "Pay the November invoice" } });
       const confirmed = await confirm(card.id);
@@ -5895,7 +5999,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       const task = await scoped((client) =>
         itemsStore.getItemById(client, tasksId, z.string().parse(confirmed.properties.resultItemId)),
       );
-      expect(task?.properties).toMatchObject({ name: "Pay the November invoice", date: "2027-12-01" });
+      expect(task?.properties).toMatchObject({ name: "Pay the November invoice", date: "2099-12-01" });
     });
 
     const longName = "n".repeat(501);

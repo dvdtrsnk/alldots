@@ -33,6 +33,9 @@ enum CalendarSheetIdentifiers {
     /// The header of an internet account's calendars, by the account's id.
     static func calendarAccount(_ id: String) -> String { "calendars.account.\(id)" }
 
+    /// The header of a shared space's calendars, by the space's id.
+    static func calendarSpace(_ id: String) -> String { "calendars.space.\(id)" }
+
     // MARK: - Invitations
     static let invitationsScreen = "invitations.screen"
     static let invitationsDone = "invitations.done"
@@ -70,10 +73,17 @@ enum CalendarSheetIdentifiers {
     static let newItemNotes = "newItem.notes"
     static let newItemUrl = "newItem.url"
     static let newItemFlag = "newItem.flag"
+    static let newItemSpace = "newItem.space"
+    static let newItemProject = "newItem.project"
+    static let newItemProjectNone = "newItem.project.none"
+    /// Followed by the project's id.
+    static let newItemProjectRowPrefix = "newItem.project."
+    static let newItemAssignees = "newItem.assignees"
 
     /// A calendar of the new item's calendar chooser, by the calendar's id.
     static func newItemCalendarOption(_ id: String) -> String { "newItem.calendar.option.\(id)" }
 
-    /// A section header of the calendar chooser: `own`, or `account.<id>` for an internet account's calendars.
+    /// A section header of the calendar chooser: `own`, `account.<id>` for an internet account's calendars, or
+    /// `space.<id>` for a space's calendar.
     static func newItemCalendarSection(_ id: String) -> String { "newItem.calendar.section.\(id)" }
 }

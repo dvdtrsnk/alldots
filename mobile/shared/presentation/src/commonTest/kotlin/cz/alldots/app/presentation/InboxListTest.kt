@@ -103,7 +103,7 @@ class InboxListTest : MainDispatcherTest() {
             vm.onAction(InboxAction.FindResult("b"))
             gate.complete(Unit)
             runCurrent()
-            assertEquals(InboxResultState("Task", "tasks", "item-b"), vm.state.value.result)
+            assertEquals(InboxResultState("Task", "tasks", "item-b", null, null), vm.state.value.result)
 
             vm.onAction(InboxAction.Decide("c", approve = false))
             runCurrent()

@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { Ajv } from "ajv";
 import {
   createRuntimeRolePool,
+  createTestProjectItem,
   createTestTenant,
   getOrCreateTickThread,
   getTenantZeroId,
@@ -33,6 +34,8 @@ import {
   createHeartbeat,
   createSempChatThread,
   getApprovalRequest,
+  markRunReadSharedText,
+  reclassifyMcpTool,
   setInvalidationHook,
   setSempThreadInvalidationHook,
   createUser,
@@ -75,7 +78,7 @@ async function createGrantedTool(connectionConfig: McpConnectionConfig, tool: Co
     toolSchema: tool.inputSchema,
     description: tool.description ?? null,
   });
-  const projectItemId = randomUUID();
+  const projectItemId = await createTestProjectItem(pool);
   await withTransaction(pool, (client) =>
     setProjectMcpGrantForAgentPage(client, { projectItemId, mcpToolRegistrationId: registration.id, granted: true }),
   );
@@ -238,6 +241,37 @@ describe("MCP invoke adapter (issue #128)", () => {
   });
 
   describe("createApprovalGatedMcpInvokeTool (issue #130)", () => {
+    it.each([
+      ["this run read", "run", true],
+      ["an earlier run of the thread read", "thread", true],
+      ["no run of the thread read", null, false],
+    ] as const)("holds a tool that needs no approval when %s text of others", async (_name, readBy, held) => {
+      const contractServer = await startHttpContractServer([SEARCH_TOOL]);
+      servers.push(contractServer);
+      const { registration, projectItemId } = await createGrantedTool(contractServer.connectionConfig);
+      await withTransaction(pool, (client) =>
+        reclassifyMcpTool(client, {
+          mcpToolRegistrationId: registration.id,
+          riskClass: "read",
+          requiresApproval: false,
+        }),
+      );
+      const threadId = await withTransaction(pool, createSempChatThread);
+      const earlier = await createAgentRun(pool, { triggeredBy: "user", task: "test", threadId });
+      const run = await createAgentRun(pool, { triggeredBy: "user", task: "test", threadId });
+      if (readBy !== null) await markRunReadSharedText(pool, readBy === "run" ? run.id : earlier.id);
+
+      const result = await createApprovalGatedMcpInvokeTool(
+        pool,
+        run.id,
+        projectItemId,
+        registration.id,
+      )({ query: "test" });
+
+      expect(result.approvalRequestId !== undefined).toBe(held);
+      expect(contractServer.getLastToolCall() === null).toBe(held);
+    });
+
     it.each([true, 123])("rejects non-string MCP reason %s reaching the wrapper", async (reason) => {
       const contractServer = startStdioContractServer([SEARCH_TOOL]);
       servers.push(contractServer);
@@ -560,7 +594,7 @@ describe("MCP invoke adapter (issue #128)", () => {
             toolSchema: SEARCH_TOOL.inputSchema,
             description: SEARCH_TOOL.description ?? null,
           });
-          const projectItemId = randomUUID();
+          const projectItemId = await createTestProjectItem(runtimePool);
           await withTransaction(runtimePool, (client) =>
             setProjectMcpGrantForAgentPage(client, {
               projectItemId,
@@ -838,13 +872,13 @@ describe("MCP invoke adapter (issue #128)", () => {
           return { own, serverId, projectItemId };
         });
         const { own: ownRegistration, serverId: ownServerId, projectItemId } = ownFixture;
+        // A row the grant writer refuses, as the project is not of this tenant.
         await runInTenant(getTenantZeroId(), () =>
           withTransaction(runtimePool, (client) =>
-            setProjectMcpGrantForAgentPage(client, {
+            client.query("INSERT INTO project_mcp_grants (project_item_id, mcp_tool_registration_id) VALUES ($1, $2)", [
               projectItemId,
-              mcpToolRegistrationId: registration.id,
-              granted: true,
-            }),
+              registration.id,
+            ]),
           ),
         );
         const run = await runInTenant(tenantB, () =>

@@ -10,6 +10,8 @@ struct TasksScreen: View {
 
     // MARK: - Dependencies
     @StateObject var viewModel: TasksViewModel
+    /// The model of the member picker of a shared project's tenant, with the people picked now.
+    let makeMembers: @MainActor (_ spaceId: String, _ chosen: [String]) -> any MemberPickerScreenModel
 
     // MARK: - State
     @State var query = ""
@@ -23,17 +25,24 @@ struct TasksScreen: View {
     @Environment(\.accessibilityReduceMotion)
     var reduceMotion
     @State var session: EditSession?
+    /// The member picker over the screen, opened from the open card.
+    @State var memberPick: MemberPick?
     /// The tab the person just chose, kept until the shared state says it too, so the switch does not jump back.
     @State private var pendingTab: TasksTab?
     @State var creations = TaskCreations()
-    /// Where the open card is in the list and how tall the list is, to scroll the card above the keyboard.
+    /// Where the open card and the edges that can cover it stand on the screen, to scroll the card above the keyboard.
     @State var cardFrame = CGRect.zero
-    @State var listHeight: CGFloat = 0
+    @State var edges = CardReveal.Edges()
+    /// Whether the last change of the open card was made at the end of its notes.
+    @State var isNotesEndWritten = false
+    /// How the person moves the list; a scroll the screen makes itself is no phase of a `List`.
+    @State var scrollPhase = ScrollPhase.idle
+    /// Whether the person scrolled the open card under the keyboard and has not written in it since.
+    @State var isCardLeft = false
     @StateObject var reorder = ReorderSession<TaskSectionKind, String>()
     @FocusState var focus: EditorField?
 
-    static let cardId = "tasks.card"
-    static let listSpace = "tasks.list"
+    static let newCardId = "tasks.card"
 
     /// The fields of a card that can hold the keyboard.
     enum EditorField: Hashable {
@@ -41,21 +50,13 @@ struct TasksScreen: View {
         case notes
     }
 
-    /// The card that is open: a new task, or an existing one, with what the person has written in it so far.
-    struct EditSession: Equatable {
-
-        enum Target: Equatable {
-            case new
-            case existing(TaskRow)
-        }
-
-        let target: Target
-        var draft: TaskDraft
-    }
-
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> TasksViewModel) {
+    init(
+        viewModel: @autoclosure @escaping () -> TasksViewModel,
+        makeMembers: @escaping @MainActor (_ spaceId: String, _ chosen: [String]) -> any MemberPickerScreenModel
+    ) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.makeMembers = makeMembers
     }
 
     // MARK: - Body
@@ -63,7 +64,10 @@ struct TasksScreen: View {
         content
             .navigationTitle(Text("tasks.title", bundle: .module))
             .navigationSubtitle(subtitle)
+            .environment(\.spaceControls, controls)
             .trailingBarItems(barItems)
+            .background { moveQuestion }
+            .sheet(item: $memberPick) { pick in memberPicker(pick) }
             .alert(
                 Text("tasks.notice.title", bundle: .module),
                 isPresented: noticeShown,
@@ -73,6 +77,11 @@ struct TasksScreen: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(TasksIdentifiers.screen)
             .task { await viewModel.observe() }
+            .onChange(of: viewModel.unsaved) { _, _ in reopenUnsaved() }
+            .onChange(of: session == nil) { _, closed in
+                if closed { reopenUnsaved() } else { viewModel.dropAwaitedDetails() }
+            }
+            .onChange(of: searching || isSearching) { _, _ in reopenUnsaved() }
             .onDisappear {
                 commit()
                 creations.settle()
@@ -98,22 +107,10 @@ extension TasksScreen {
     var list: some View {
         ScrollViewReader { proxy in
             reorderable(
-                List {
-                    tabRow
-                    Section { groups }
-                    if !pinnedRows.isEmpty {
-                        Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
-                    }
-                    if showsNothingMatches { nothingMatches }
-                    if !searching && !isSearching { addRows }
-                }
-                .listStyle(.plain)
-                .environment(\.defaultMinListRowHeight, 1)
-                .contentMargins(.bottom, keyboardLift, for: .scrollContent)
-                .coordinateSpace(.named(Self.listSpace))
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+                endingAboveKeyboard(proxy, rows)
             )
             .scrollDismissesKeyboard(.interactively)
+            .readOnlyNotice(controls)
             .animation(.default, value: viewModel.state.groups)
             .animation(.default, value: session?.target)
             .refreshesInBackground {
@@ -129,6 +126,7 @@ extension TasksScreen {
             }
             .safeAreaInset(edge: .bottom) { bottomBar }
             .ignoresSafeArea(.keyboard, edges: .bottom)
+            .background { keyboardEdge }
             .onCollectionKeyboardLift { lift, duration in
                 withAnimation(reduceMotion ? nil : .timingCurve(0.17, 0.84, 0.44, 1, duration: duration)) {
                     keyboardLift = lift
@@ -144,17 +142,31 @@ extension TasksScreen {
             .onChange(of: viewModel.state.groups) { _, groups in creations.observe(groups) }
             .onChange(of: viewModel.state.projectId) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
+            .onChange(of: viewModel.state.assignedToMeOnly) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.habitsOnly) { _, _ in creations.settle() }
             .animation(.default, value: viewModel.state.deleted)
-            .onChange(of: cardFrame.maxY) { _, _ in revealCard(proxy) }
-            .onChange(of: keyboardLift) { _, _ in revealCard(proxy) }
         }
+    }
+
+    var rows: some View {
+        List {
+            tabRow
+            Section { groups }
+            if !pinnedRows.isEmpty {
+                Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
+            }
+            if showsNothingMatches { nothingMatches }
+            if !searching && !isSearching && controls.canEdit { addRows }
+            spaceSections
+        }
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 1)
     }
 
     var tabRow: some View {
         Section {
             Picker(selection: tab) {
-                ForEach(TasksTab.allCases, id: \.self) { tab in
+                ForEach(TasksTab.offered(inSpace: viewModel.state.inSpace), id: \.self) { tab in
                     Text(tab.title).tag(tab).accessibilityIdentifier(TasksIdentifiers.tabPrefix + tab.identifier)
                 }
             } label: {
@@ -166,8 +178,14 @@ extension TasksScreen {
         .listRowSeparator(.hidden)
     }
 
-    @ViewBuilder
+    /// A row with the controls of its own project, which the merged list gives each one.
     func rowView(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
+        rowContent(row, in: kind)
+            .environment(\.spaceControls, SpaceControls(row, in: viewModel.state))
+    }
+
+    @ViewBuilder
+    func rowContent(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
         if let card = card(for: row) {
             tracked(card)
         } else {
@@ -192,13 +210,6 @@ extension TasksScreen {
         return editorCard
     }
 
-    /// The card, with its place in the list kept so that it can be scrolled above the keyboard.
-    func tracked(_ card: TaskEditorCard) -> some View {
-        card
-            .id(Self.cardId)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.listSpace)) } action: { cardFrame = $0 }
-    }
-
     var editorCard: TaskEditorCard {
         TaskEditorCard(
             draft: draft,
@@ -208,7 +219,9 @@ extension TasksScreen {
             focus: $focus,
             submit: submit,
             finish: commit,
-            openDetails: openDetails
+            openDetails: openDetails,
+            assignees: assigneesChip,
+            pickAssignees: pickAssignees
         )
     }
 
@@ -238,7 +251,7 @@ extension TasksScreen {
     /// The end of the list: the card of a new task, or the row with the dashed circle, and the empty area under it.
     @ViewBuilder var addRows: some View {
         if case .new? = session?.target {
-            tracked(editorCard).transition(.identity)
+            tracked(editorCard).id(Self.newCardId).transition(.identity)
         } else {
             Button(action: beginNew) {
                 Circle()
@@ -338,6 +351,8 @@ extension TasksScreen {
         )
     }
 
+    var controls: SpaceControls { SpaceControls(viewModel.state) }
+
     var searching: Bool { !viewModel.state.search.isEmpty }
 
     var pinnedIds: Set<String> { searching ? [] : Set(creations.pinned) }
@@ -372,6 +387,7 @@ extension TasksScreen {
             parts.append(String(format: format, locale: .current, name))
         }
         if state.flaggedOnly { parts.append(String(localized: "tasks.chip.flagged", bundle: .module)) }
+        if state.assignedToMeOnly { parts.append(String(localized: "tasks.chip.assignedToMe", bundle: .module)) }
         if state.habitsOnly { parts.append(String(localized: "tasks.chip.habits", bundle: .module)) }
         return parts.joined(separator: " · ")
     }

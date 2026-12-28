@@ -37,9 +37,10 @@ private struct ShownPopover<Shown: View>: ViewModifier {
     let shown: () -> Shown
 
     func body(content: Content) -> some View {
-        content.popover(isPresented: isPresented, arrowEdge: edge) {
-            shown().macShownContent(width: width)
-        }
+        content.holdsScreen(isPresented.wrappedValue)
+            .popover(isPresented: isPresented, arrowEdge: edge) {
+                shown().macShownContent(width: width)
+            }
     }
 }
 
@@ -51,9 +52,10 @@ private struct ItemPopover<Item: Identifiable, Shown: View>: ViewModifier {
     let shown: (Item) -> Shown
 
     func body(content: Content) -> some View {
-        content.popover(item: item, arrowEdge: edge) { item in
-            shown(item).macShownContent(width: width)
-        }
+        content.holdsScreen(item.wrappedValue != nil)
+            .popover(item: item, arrowEdge: edge) { item in
+                shown(item).macShownContent(width: width)
+            }
     }
 }
 

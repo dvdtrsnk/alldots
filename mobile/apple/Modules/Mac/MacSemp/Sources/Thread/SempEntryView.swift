@@ -14,6 +14,7 @@ struct SempEntryView: View {
     /// Whether the conversation asks for a reply that is not there yet.
     let isAsking: Bool
     let databaseKeys: [String: String]
+    let spaceIds: [String: String]
     let send: (SempThreadAction) -> Void
     @State private var isHovering = false
 
@@ -107,7 +108,8 @@ private extension SempEntryView {
             }
             if let text = entry.text, !text.isEmpty {
                 SempMessageText(
-                    text: text, isMarkdown: true, actions: replyActions(text), databaseKeys: databaseKeys
+                    text: text, isMarkdown: true, actions: replyActions(text), databaseKeys: databaseKeys,
+                    spaceIds: spaceIds
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -171,7 +173,15 @@ private extension SempEntryView {
         .accessibilityElement(children: .combine)
     }
 
-    var systemMessage: some View {
+    @ViewBuilder var systemMessage: some View {
+        if let card = entry.handoff {
+            SempHandoffView(card: card) { send(.open(.handoffRun(messageId: entry.id))) }.padding(.bottom, 20)
+        } else {
+            systemLine
+        }
+    }
+
+    var systemLine: some View {
         Text(verbatim: SempSystemMessage.text(entry.systemKey) ?? entry.text ?? SempSystemMessage.other)
             .font(MacTypography.caption)
             .foregroundStyle(.secondary)
@@ -256,6 +266,8 @@ enum SempSystemMessage {
         case "approval.outcome.executed": String(localized: "semp.system.executed", bundle: .module)
         case "approval.outcome.rejected": String(localized: "semp.system.rejected", bundle: .module)
         case "approval.outcome.conflict": String(localized: "semp.system.conflict", bundle: .module)
+        case "handoff.outcome.done": String(localized: "semp.handoff.done", bundle: .module)
+        case "handoff.outcome.error": String(localized: "semp.handoff.failed", bundle: .module)
         default: nil
         }
     }

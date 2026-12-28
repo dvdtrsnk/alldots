@@ -38,6 +38,7 @@ struct InboxOutcomeView: View {
     }
 
     private var text: String {
+        if let savedInSpace = outcome.savedInSpace { return savedInSpace }
         // A decided request of Semp is the one decision that cannot be taken back.
         guard outcome.isApproved else {
             return inboxText(outcome.canUndo ? "inbox.toast.discarded" : "inbox.toast.denied", outcome.title)

@@ -30,7 +30,8 @@ struct HabitsPage: View {
             .habitStop($stopping, store: store)
             .observing(store) { effect in
                 switch effect {
-                case .showTask(let itemId): navigator.follow(.item(kind: .task, id: itemId))
+                case .showTask(let itemId, let spaceId):
+                    navigator.follow(.item(kind: .task, id: itemId, spaceId: spaceId))
                 case .close: navigator.leave()
                 }
             }

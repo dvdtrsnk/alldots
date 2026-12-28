@@ -1,9 +1,12 @@
 import { Client, DatabaseError, Pool, type ClientConfig, type PoolClient } from "pg";
 import {
+  currentTenantScope,
   enforceTenantScope,
   runDetachedAsSystem,
+  runInTenant,
   type TenantScope,
   type TransactionIsolationLevel,
+  isMemberlessContentWork,
 } from "@alldots/shared";
 import {
   addPreparedJob,
@@ -11,6 +14,8 @@ import {
   SEARCH_TASK_IDENTIFIERS,
   type PreparedJob,
 } from "@alldots/queue";
+import { ForbiddenError, NotFoundError } from "../errors.js";
+import { assertOwnerRole, lockActiveMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { logger } from "./logger.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -23,8 +28,12 @@ interface TransactionOwner {
   keyedCallbacks: Map<symbol, Map<string, { callback: () => void }>>;
   /** `null` for a system or unscoped invocation. */
   tenantId: string | null;
+  /** The acting member's role as this transaction's `FOR SHARE` read found it; `null` outside a member scope. */
+  memberRole: MembershipRole | null;
   /** Search-lane enqueues registered while the body ran, in registration order. */
   searchJobs: PreparedJob[];
+  /** `runAtBodyEndOnce` work, one per key, in registration order. */
+  bodyEndWork: Map<symbol, (client: PoolClient) => Promise<void>>;
   /** `runBeforeCommitOnce` flushes, one per key, in registration order. */
   preCommitFlushes: Map<symbol, (client: PoolClient) => Promise<void>>;
 }
@@ -113,6 +122,71 @@ function scopeGucValue(scope: TenantScope): string {
 
 const SET_TENANT_SQL = "SELECT set_config('app.tenant_id', $1, $2)";
 
+/** A space the caller may not write in; also the refusal of a viewer's write at the choke point. */
+export function spaceReadOnlyError(): ForbiddenError {
+  return new ForbiddenError("This space is read-only for the caller", undefined, "space_read_only");
+}
+
+const HEALTH_COPY_SQLSTATE = "SH001";
+
+/** A write of a shared project's copy of a health record, which only follows its original. */
+export function healthRecordLockedError(): ForbiddenError {
+  return new ForbiddenError("A copy of a health record is read-only", undefined, "health_record_locked");
+}
+
+/**
+ * Holds the space's tenant row for work no member asked for, so a move of the space waits for it and no new one starts
+ * on a space that is not `active`. A role that may not lock the row writes no content of a space.
+ */
+async function lockSpaceForMemberlessWork(client: PoolClient, tenantId: string): Promise<void> {
+  const { rows } = await client.query<{ lockable: boolean }>(
+    `SELECT has_any_column_privilege('tenants', 'UPDATE') AS lockable FROM tenants WHERE id = $1 AND kind = 'space'`,
+    [tenantId],
+  );
+  if (!rows[0]?.lockable) return;
+  const { rows: locked } = await client.query<{ status: string }>(
+    "SELECT status FROM tenants WHERE id = $1 FOR SHARE",
+    [tenantId],
+  );
+  if (locked[0]?.status !== "active") throw new NotFoundError("Not found");
+}
+
+/**
+ * Re-reads the acting member's membership right after the tenant is set. A membership that is no longer `active`
+ * is the same 404 as an unknown space, and a member of an owner-only request whose role is no longer `owner` is refused
+ * `space_owner_required`. `null` when the scope carries no member.
+ */
+async function lockScopeMember(client: PoolClient, scope: TenantScope): Promise<MembershipRole | null> {
+  if (scope.kind !== "tenant") return null;
+  if (!scope.member) {
+    if (isMemberlessContentWork()) await lockSpaceForMemberlessWork(client, scope.tenantId);
+    return null;
+  }
+  const membership = await lockActiveMembership(client, scope.tenantId, scope.member.userId);
+  if (!membership) throw new NotFoundError("Not found");
+  if (scope.member.ownerOnly) assertOwnerRole(membership.role);
+  return membership.role;
+}
+
+/**
+ * Throws `space_read_only` when the work runs for a viewer: the role the request's edge read, or the role the
+ * enclosing transaction found when it re-read the membership. A scope without a member is never refused.
+ */
+export function assertMemberMayWrite(): void {
+  const scope = currentTenantScope();
+  const scopeRole = scope?.kind === "tenant" ? scope.member?.role : undefined;
+  if (scopeRole === "viewer" || transactionOwner.getStore()?.memberRole === "viewer") throw spaceReadOnlyError();
+}
+
+/**
+ * The acting member's role as the managed transaction of `client` read and holds it; `null` for work without a member
+ * and for any other client.
+ */
+export function transactionMemberRole(client: Queryable): MembershipRole | null {
+  const owner = transactionOwner.getStore();
+  return owner?.active && owner.client === client ? owner.memberRole : null;
+}
+
 function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
@@ -187,6 +261,8 @@ function installTenantScope(pool: Pool): void {
     const client = (await rawConnect()) as PoolClient;
     try {
       await client.query(SET_TENANT_SQL, [scopeGucValue(scope), false]);
+      // Outside a transaction the lock lasts one statement; the check still refuses a session for a gone membership.
+      await lockScopeMember(client, scope);
     } catch (err) {
       client.release(toError(err));
       throw err;
@@ -218,6 +294,7 @@ function installTenantScope(pool: Pool): void {
     try {
       await client.query("BEGIN");
       await client.query(SET_TENANT_SQL, [scopeGucValue(scope), true]);
+      await lockScopeMember(client, scope);
       const result = await (client.query as (...a: unknown[]) => Promise<unknown>).apply(client, args);
       await client.query("COMMIT");
       return result;
@@ -343,6 +420,19 @@ export function runBeforeCommitOnce(
   if (!owner.preCommitFlushes.has(key)) owner.preCommitFlushes.set(key, flush);
 }
 
+/**
+ * Runs `work` once in the active managed transaction of `client`, when its body has returned and before anything of the
+ * commit; a later registration under the same `key` is ignored. The transaction is still the managed one, so the work
+ * may write like the body, hooks, invalidations and search jobs included. A body that throws runs none of it, a
+ * savepoint rollback does not withdraw it, and work that throws rolls the whole transaction back.
+ */
+export function runAtBodyEndOnce(client: PoolClient, key: symbol, work: (client: PoolClient) => Promise<void>): void {
+  const owner = transactionOwner.getStore();
+  if (!owner?.active || owner.client !== client)
+    throw new Error("Work at the end of a transaction's body requires the active managed transaction of its client");
+  if (!owner.bodyEndWork.has(key)) owner.bodyEndWork.set(key, work);
+}
+
 function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -398,6 +488,26 @@ export function retryingTransientConflicts<T>(fn: () => Promise<T>): Promise<T> 
   return transientConflictRetry.run(true, fn);
 }
 
+const commitErrors = new WeakSet<object>();
+
+/**
+ * `true` for the error a `withTransaction` rejected with because its `COMMIT` failed, whether the connection or the
+ * database reported it: the transaction may be committed all the same, so a cleanup after it must leave what a
+ * committed row could name.
+ */
+export function isCommitOutcomeUnknown(error: unknown): boolean {
+  return typeof error === "object" && error !== null && commitErrors.has(error);
+}
+
+async function commitTransaction(client: PoolClient): Promise<void> {
+  try {
+    await client.query("COMMIT");
+  } catch (error) {
+    if (typeof error === "object" && error !== null) commitErrors.add(error);
+    throw error;
+  }
+}
+
 /**
  * The only sanctioned way to open a transaction: `runAfterCommit` callbacks are keyed on the client and only
  * this fires or discards them. Sets `app.tenant_id` locally after `BEGIN` and flushes search jobs before
@@ -422,6 +532,85 @@ export async function withTransaction<T>(
   }
 }
 
+function newTransactionOwner(
+  client: PoolClient,
+  tenantId: string | null,
+  memberRole: MembershipRole | null,
+): TransactionOwner {
+  return {
+    client,
+    active: true,
+    keyedCallbacks: new Map(),
+    tenantId,
+    memberRole,
+    searchJobs: [],
+    bodyEndWork: new Map(),
+    preCommitFlushes: new Map(),
+  };
+}
+
+function clearTransactionOwner(owner: TransactionOwner): void {
+  owner.keyedCallbacks.clear();
+  owner.searchJobs.splice(0);
+  owner.bodyEndWork.clear();
+  owner.preCommitFlushes.clear();
+}
+
+/** Runs `fn` as the body of `owner`, then everything it left for the end of the transaction, up to the `COMMIT`. */
+async function runOwnedBody<T>(owner: TransactionOwner, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const { client } = owner;
+  let result: T;
+  try {
+    result = await transactionOwner.run(owner, async () => {
+      const value = await fn(client);
+      if (owner.failure) throw owner.failure.error;
+      for (const work of owner.bodyEndWork.values()) await work(client);
+      return value;
+    });
+    if (owner.failure) throw owner.failure.error;
+  } finally {
+    // Closes registration before the flush: nothing can register or mark the owner from here on.
+    owner.active = false;
+  }
+  await flushSearchJobs(client, owner);
+  for (const flush of owner.preCommitFlushes.values()) await flush(client);
+  return result;
+}
+
+/** Whether the caller is inside the body of a `withTransaction` or a savepoint of one. */
+export function insideManagedTransaction(): boolean {
+  return transactionOwner.getStore()?.active === true;
+}
+
+/**
+ * One tenant's half of the transaction over two tenants of `projectTransfer/moveBetweenOwnTenants.ts`, its only caller,
+ * which sets `app.tenant_id` to `tenantId` before it. `fn` runs in the tenant's scope as a managed transaction of its
+ * own: a job, search work, body-end or pre-commit work and a callback it registers belong to `tenantId`. All of it but
+ * the callbacks, which wait for the commit, has run when this returns.
+ */
+export async function runTenantHalf<T>(
+  client: PoolClient,
+  tenantId: string,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const outer = transactionOwner.getStore();
+  if (!outer?.active || outer.client !== client || outer.tenantId !== null) {
+    throw new Error("A tenant's half requires the active managed transaction of its client in a system scope");
+  }
+  const owner = newTransactionOwner(client, tenantId, null);
+  const callbacks = afterCommitCallbacks.get(client) ?? [];
+  afterCommitCallbacks.set(client, callbacks);
+  const earlier = callbacks.length;
+  try {
+    const result = await runInTenant(tenantId, () => runOwnedBody(owner, fn));
+    const registered = callbacks.splice(earlier);
+    callbacks.push(...registered.map((callback) => () => runInTenant(tenantId, callback)));
+    return result;
+  } finally {
+    clearTransactionOwner(owner);
+  }
+}
+
 async function runTransaction<T>(
   pool: Pool,
   fn: (client: PoolClient) => Promise<T>,
@@ -442,25 +631,10 @@ async function runTransaction<T>(
     let owner: TransactionOwner | undefined;
     try {
       if (scope) await client.query(SET_TENANT_SQL, [scopeGucValue(scope), true]);
-      owner = {
-        client,
-        active: true,
-        keyedCallbacks: new Map(),
-        tenantId: scope?.kind === "tenant" ? scope.tenantId : null,
-        searchJobs: [],
-        preCommitFlushes: new Map(),
-      };
-      let result: T;
-      try {
-        result = await transactionOwner.run(owner, () => fn(client));
-        if (owner.failure) throw owner.failure.error;
-      } finally {
-        // Closes registration before the flush: nothing can register or mark the owner from here on.
-        owner.active = false;
-      }
-      await flushSearchJobs(client, owner);
-      for (const flush of owner.preCommitFlushes.values()) await flush(client);
-      await client.query("COMMIT");
+      const memberRole = scope ? await lockScopeMember(client, scope) : null;
+      owner = newTransactionOwner(client, scope?.kind === "tenant" ? scope.tenantId : null, memberRole);
+      const result = await runOwnedBody(owner, fn);
+      await commitTransaction(client);
       const callbacks = afterCommitCallbacks.get(client);
       afterCommitCallbacks.delete(client);
       if (callbacks) {
@@ -482,11 +656,11 @@ async function runTransaction<T>(
         releaseError = rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr));
         logger.error({ err: rollbackErr }, "withTransaction: ROLLBACK failed; discarding the connection");
       }
+      // Raised by the triggers that keep a shared project's copy of a health record read-only.
+      if (err instanceof DatabaseError && err.code === HEALTH_COPY_SQLSTATE) throw healthRecordLockedError();
       throw err;
     } finally {
-      owner?.keyedCallbacks.clear();
-      owner?.searchJobs.splice(0);
-      owner?.preCommitFlushes.clear();
+      if (owner) clearTransactionOwner(owner);
     }
   } catch (error) {
     primaryFailure = { error };

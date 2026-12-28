@@ -50,6 +50,7 @@ extension SharedCalendarListScreenModel {
             phase: CalendarListPhase(state.phase, failure: state.failure),
             calendars: state.calendars.map(CalendarRow.init),
             accounts: state.accounts.map(CalendarAccountSection.init),
+            spaces: state.spaces.map(CalendarSpaceSection.init),
             swatches: state.swatches.map(CalendarSwatch.init),
             detailId: state.detailId,
             impact: state.impact.map(CalendarImpact.init),

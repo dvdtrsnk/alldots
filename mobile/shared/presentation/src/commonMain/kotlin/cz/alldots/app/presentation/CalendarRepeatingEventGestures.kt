@@ -1,7 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.CalendarSchedule
-import cz.alldots.app.domain.isEditable
+import cz.alldots.app.domain.isMovable
 
 /**
  * Ends the series of a repeating event before the occurrence's day and closes the item's menu. The occurrence and the
@@ -11,7 +11,7 @@ import cz.alldots.app.domain.isEditable
 internal fun CalendarGestureViewModel.deleteFollowing(itemId: String) {
     val entry = entryOf(itemId)
     deselect()
-    if (entry != null && entry.isEditable && entry.isRepeatingEvent) {
+    if (entry != null && entry.isMovable && entry.isRepeatingEvent) {
         queued(entry.id, null, CalendarPlacing(entry.id, schedule = null, following = true)) { current, _ ->
             edit.delete(current, following = true)
         }

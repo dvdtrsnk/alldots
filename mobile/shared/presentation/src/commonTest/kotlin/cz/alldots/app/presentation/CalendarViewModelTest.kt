@@ -5,6 +5,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarKind
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -97,6 +98,24 @@ class CalendarViewModelTest : MainDispatcherTest() {
         assertEquals("#34C759", vm.item("project-task").color)
         vm.close()
     }
+
+    @Test fun `an event of a shared project has its colour and a personal one that of its calendar`() =
+        runTest(dispatcher) {
+            val space = Tenant.Space("s1")
+            serve(
+                entry("shared", projectColor = "#34C759", tenant = space),
+                entry("plain", tenant = space),
+                entry("mine", projectColor = "#34C759"),
+                entry("task", CalendarEntryKind.TASK, schedule("15:00", null), tenant = space),
+            )
+            val vm = loaded()
+
+            assertEquals(
+                listOf("#34C759", "#FF9500", "#007AFF", "#8E8E93"),
+                listOf("shared", "plain", "mine", "task").map { vm.item(it).color },
+            )
+            vm.close()
+        }
 
     @Test fun `items are laid out beside the ones they overlap and coloured by their calendar`() = runTest(dispatcher) {
         serve(MEETING, LUNCH, INVOICE)

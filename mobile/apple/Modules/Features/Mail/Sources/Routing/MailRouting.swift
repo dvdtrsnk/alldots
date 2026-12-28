@@ -10,6 +10,9 @@ public protocol MailRouting: AnyObject {
 
     func showThread(threadId: String)
 
+    /// A conversation of the mail of a shared project of the space `spaceId`.
+    func showProjectThread(threadId: String, spaceId: String)
+
     /// The mailboxes with their folders.
     func showFolders()
 
@@ -27,6 +30,9 @@ public protocol MailRouting: AnyObject {
 
     /// The Files item of a saved attachment, which previews the file and hands it to other apps.
     func showFile(fileItemId: String)
+
+    /// A project, a task or a file of a space, opened in that space.
+    func showInSpace(_ item: MailSpaceItem)
 }
 
 /// A router for previews: it goes nowhere.
@@ -37,6 +43,8 @@ final class PreviewMailRouter: MailRouting {
     func showList(_ start: MailListStart, title: String?) {}
 
     func showThread(threadId: String) {}
+
+    func showProjectThread(threadId: String, spaceId: String) {}
 
     func showFolders() {}
 
@@ -49,4 +57,6 @@ final class PreviewMailRouter: MailRouting {
     func showTask(taskId: String) {}
 
     func showFile(fileItemId: String) {}
+
+    func showInSpace(_ item: MailSpaceItem) {}
 }

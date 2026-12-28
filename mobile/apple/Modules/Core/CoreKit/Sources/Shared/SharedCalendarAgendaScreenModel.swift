@@ -58,7 +58,8 @@ extension SharedCalendarAgendaScreenModel {
             searchPhase: searchPhase(state.searchPhase, failure: state.searchFailure),
             matches: state.matches.map { day in
                 CalendarAgendaDay(day: day.day, entries: day.entries.map(entry))
-            }
+            },
+            unavailableSpaces: state.unavailableSpaces
         )
     }
 
@@ -93,7 +94,9 @@ extension SharedCalendarAgendaScreenModel {
             allDay: entry.allDay,
             done: entry.done,
             place: entry.place,
-            missed: entry.missed
+            missed: entry.missed,
+            spaceId: entry.spaceId,
+            key: entry.key
         )
     }
 
@@ -109,13 +112,13 @@ extension SharedCalendarAgendaScreenModel {
         case .retry: SharedSDK.CalendarAgendaActionRetry.shared
         case .loadMore: SharedSDK.CalendarAgendaActionLoadMore.shared
         case .search(let text): SharedSDK.CalendarAgendaActionSearch(text: text)
-        case .open(let id): SharedSDK.CalendarAgendaActionOpen(id: id)
+        case .open(let key): SharedSDK.CalendarAgendaActionOpen(key: key)
         }
     }
 
     static func effect(_ effect: any SharedSDK.CalendarAgendaEffect) -> CalendarAgendaEffect {
         switch onEnum(of: effect) {
-        case .openDetails(let open): .openDetails(kind: kind(open.kind), id: open.id)
+        case .openDetails(let open): .openDetails(kind: kind(open.kind), id: open.id, spaceId: open.spaceId)
         }
     }
 }

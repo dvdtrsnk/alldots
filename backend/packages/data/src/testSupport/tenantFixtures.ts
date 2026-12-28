@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { runInTenant } from "@alldots/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createUser } from "../auth/usersStore.js";
 import type { UserRow } from "../auth/types.js";
 import { createPool, withTransaction, type CreatePoolOptions } from "../db/pool.js";
+import { transitionTenantStatus } from "../tenancy/tenantsStore.js";
 
 /**
  * Harness for multi-tenant tests.
@@ -16,6 +17,7 @@ import { createPool, withTransaction, type CreatePoolOptions } from "../db/pool.
  */
 
 type TenantStatus = "provisioning" | "active" | "suspended" | "deleting";
+type TenantKind = "personal" | "space";
 type RuntimeRole = "alldots_data" | "alldots_side";
 
 /**
@@ -73,8 +75,12 @@ export function bindToTenantZero<T extends object>(target: T): T {
   });
 }
 
-export async function createTestTenant(pool: Pool, options: { status?: TenantStatus } = {}): Promise<string> {
-  const { rows } = await pool.query<{ id: string }>("INSERT INTO tenants (status) VALUES ($1) RETURNING id", [
+export async function createTestTenant(
+  pool: Pool,
+  options: { status?: TenantStatus; kind?: TenantKind } = {},
+): Promise<string> {
+  const { rows } = await pool.query<{ id: string }>("INSERT INTO tenants (kind, status) VALUES ($1, $2) RETURNING id", [
+    options.kind ?? "personal",
     options.status ?? "active",
   ]);
   const row = rows[0];
@@ -82,6 +88,43 @@ export async function createTestTenant(pool: Pool, options: { status?: TenantSta
     throw new Error("createTestTenant: INSERT INTO tenants returned no row");
   }
   return row.id;
+}
+
+/** Suspends an active tenant, or makes a suspended one active again. */
+export async function setTestTenantStatus(pool: Pool, tenantId: string, to: "active" | "suspended"): Promise<void> {
+  const from = to === "active" ? "suspended" : "active";
+  await runAsSystem("test", () =>
+    withTransaction(pool, (client) => transitionTenantStatus(client, tenantId, [from], to)),
+  );
+}
+
+/**
+ * An `active` space with a profile and an active owner, an existing user of a personal tenant unless `ownerUserId`
+ * names one. Raw SQL on the admin pool, and not seeded: it holds only the rows named here, unlike `createSpace`'s.
+ */
+export async function createTestSpace(
+  pool: Pool,
+  options: { locale?: "cs" | "en"; ownerUserId?: string } = {},
+): Promise<{ tenantId: string; ownerUserId: string }> {
+  const tenantId = await createTestTenant(pool, { kind: "space" });
+  const ownerUserId =
+    options.ownerUserId ??
+    (
+      await createUser(pool, {
+        email: `${randomUUID()}@example.test`,
+        passwordHash: "unused",
+        tenantId: await createTestTenant(pool),
+      })
+    ).id;
+  await pool.query("INSERT INTO space_profiles (tenant_id, name, locale) VALUES ($1, 'Space', $2)", [
+    tenantId,
+    options.locale ?? "cs",
+  ]);
+  await pool.query(
+    "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'owner', 'active')",
+    [tenantId, ownerUserId],
+  );
+  return { tenantId, ownerUserId };
 }
 
 /**

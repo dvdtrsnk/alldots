@@ -24,8 +24,17 @@ class MailFoldersViewModelTest : MainDispatcherTest() {
         mailboxes: ScriptedMailboxRepository = ScriptedMailboxRepository(),
     ): MailFoldersViewModel {
         val drafts = ScriptedMailDraftRepository()
-        return MailViewModelFactory(mail, mail, drafts, mailboxes, mail, mail, changes = told, sync = sync)
-            .foldersViewModel()
+        return MailViewModelFactory(
+            mail,
+            mail,
+            drafts,
+            mailboxes,
+            mail,
+            mail,
+            mailSpaces(),
+            changes = told,
+            sync = sync,
+        ).foldersViewModel()
     }
 
     private val sync = SyncChanges()

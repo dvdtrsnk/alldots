@@ -5,6 +5,7 @@ import { deriveRunDisplayStatus } from "../agentRuns/agentRunDisplayStatus.js";
 import { replyOutcomeOfStoredSteps, type ReplyOutcome } from "../agentRuns/replyOutcome.js";
 import { requireSingleRow } from "../db/pool.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
+import { listCarriedOutcomes } from "../scheduler/carriedOutcomes.js";
 import { listHeartbeatsByProject, listLastFinishedOccurrenceRuns } from "../scheduler/schedulerStore.js";
 import { countEffectiveMcpGrants, listMcpToolGrantsForProject } from "./mcpAgentPageGrants.js";
 
@@ -77,18 +78,23 @@ async function readReplyOutcomes(client: PoolClient, runs: readonly AgentRunRow[
  */
 async function countFailingHeartbeats(client: PoolClient, heartbeatIds: readonly string[]): Promise<number> {
   const lastRuns = await listLastFinishedOccurrenceRuns(client, heartbeatIds);
-  if (lastRuns.length === 0) return 0;
-  const runIds = lastRuns.map((last) => last.runId);
+  const carried = await listCarriedOutcomes(client, heartbeatIds, lastRuns);
+  const carriedFailures = [...carried.values()].filter((outcome) => outcome.status === "failed").length;
+  const runIds = lastRuns.filter((last) => !carried.has(last.heartbeatId)).map((last) => last.runId);
+  if (runIds.length === 0) return carriedFailures;
   const runs = await getAgentRunsByIds(client, runIds);
   const pending = await readPendingApprovalCounts(client, runIds);
   const replyOutcomes = await readReplyOutcomes(client, runs);
-  return runs.filter(
-    (run) =>
-      deriveRunDisplayStatus(
-        { status: run.status, replyOutcome: replyOutcomes.get(run.id)?.outcome ?? null },
-        { pending: pending.get(run.id) ?? 0 },
-      ) === "error",
-  ).length;
+  return (
+    carriedFailures +
+    runs.filter(
+      (run) =>
+        deriveRunDisplayStatus(
+          { status: run.status, replyOutcome: replyOutcomes.get(run.id)?.outcome ?? null },
+          { pending: pending.get(run.id) ?? 0 },
+        ) === "error",
+    ).length
+  );
 }
 
 /**

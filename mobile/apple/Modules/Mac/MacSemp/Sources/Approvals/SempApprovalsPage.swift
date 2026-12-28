@@ -19,7 +19,7 @@ struct SempApprovalsPage: View {
 
     // MARK: - Init
     init(models: any ScreenModelFactory) {
-        _store = StateObject(wrappedValue: ScreenStore(models.makeSempApprovals()))
+        _store = StateObject(wrappedValue: ScreenStore(models.makeSempApprovals(approvalId: nil, spaceId: nil)))
     }
 
     // MARK: - Body
@@ -37,9 +37,10 @@ struct SempApprovalsPage: View {
         .observing(store) { effect in
             switch effect {
             case .openThread(let threadId): navigator.follow(.semp(.thread(id: threadId)))
-            case .openRun(let runId):
+            case .openRun(let runId, let spaceId):
                 navigator.follow(
-                    .semp(.run(id: runId, messageId: nil)), plain: placement == .tab ? .peek : .current
+                    .semp(.run(id: runId, messageId: nil, spaceId: spaceId)),
+                    plain: placement == .tab ? .peek : .current
                 )
             }
         }
@@ -93,6 +94,7 @@ private extension SempApprovalsPage {
         case .failure(let failure):
             SempFailureView(failure: failure) { store.send(.retry) }.frame(minHeight: 240)
         case .ready:
+            if !state.unavailableSpaces.isEmpty { unavailableLine }
             if state.items.isEmpty { empty }
             ForEach(state.items) { item in card(item) }
             if state.hasMore {
@@ -108,6 +110,21 @@ private extension SempApprovalsPage {
                 .accessibilityIdentifier(MacSempIdentifiers.approvalsMore)
             }
         }
+    }
+
+    var unavailableLine: some View {
+        Label {
+            Text(verbatim: String(
+                format: String(localized: "semp.approvals.spaces.unavailable", bundle: .module),
+                locale: .current,
+                state.unavailableSpaces.formatted(.list(type: .and))
+            ))
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+        }
+        .font(MacTypography.caption)
+        .foregroundStyle(.secondary)
+        .accessibilityIdentifier(MacSempIdentifiers.spacesUnavailable)
     }
 
     var empty: some View {
@@ -216,7 +233,7 @@ private extension SempApprovalsPage {
     let models = ScriptedScreenModelFactory()
     models.sempApprovals = {
         ScriptedSempApprovalsScreenModel(state: SempApprovalsState(
-            phase: .ready, items: [.preview], pendingCount: 1, expanded: ["a1"]
+            phase: .ready, items: [.preview, .sharedPreview], pendingCount: 2, expanded: ["a1"]
         ))
     }
     return SempApprovalsPage(models: models).frame(width: 720, height: 520)
@@ -230,5 +247,12 @@ extension SempApprovalItem {
         descriptionParams: ["itemName": "Old plan", "databaseName": "tasks"], argumentKeys: ["itemId"],
         risk: .irreversible, threadId: "t1", threadTitle: "Plan for today", requestedAt: "2026-12-21T08:00:09Z",
         runId: "r1"
+    )
+
+    static let sharedPreview = SempApprovalItem(
+        id: "a2", descriptionKey: "approval.itemDelete",
+        descriptionParams: ["itemName": "Old quote", "databaseName": "tasks"], argumentKeys: ["itemId"],
+        risk: .irreversible, threadId: "t2", threadTitle: "Roof", requestedAt: "2026-12-21T08:00:09Z",
+        runId: "r2", spaceId: "s1", spaceName: "Cottage"
     )
 }

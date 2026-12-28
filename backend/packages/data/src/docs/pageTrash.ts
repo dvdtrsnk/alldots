@@ -6,18 +6,20 @@ import type * as Y from "yjs";
 import { z } from "zod";
 import { MAX_INDENT, MIN_INDENT, deleteBlocks, getBlocksMap, insertBlocks, readPageBlocks } from "@alldots/block-model";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import type { ItemDeleteHook, ItemRestoreHook } from "../chokePoint/hooks.js";
+import type { ItemDeleteHook, ItemPurgePreLockHook, ItemRestoreHook } from "../chokePoint/hooks.js";
 import { lockItemTrashEpoch } from "../chokePoint/itemsStore.js";
 import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import type { WriterIdentity, WriterKind } from "../chokePoint/writerKind.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import type { CreatedBy, ItemRow } from "../types.js";
+import { isReturnedPage } from "../projectTransfer/returnedPagesStore.js";
+import { assertParentNotShared } from "./detachedParent.js";
 import { mutateDocWithClient } from "./docPersistence.js";
 import { getDocByItemId } from "./docsStore.js";
 import { PAGES_MODULE_ID } from "./pagesDatabase.js";
 
 /** Per trashed subpage id, where its `page` block stood. */
-const TRASHED_PAGES_MAP_NAME = "trashedPages";
+export const TRASHED_PAGES_MAP_NAME = "trashedPages";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -117,9 +119,11 @@ export async function collectSubpageTree(client: PoolClient, rootItemId: string)
   return tree;
 }
 
+/** The document that holds the page's block; `null` for one without, as a page a sharing left. */
 async function parentPageDocId(client: PoolClient, page: ItemRow): Promise<string | null> {
   const parentItemId: unknown = page.properties.parentItemId;
   if (typeof parentItemId !== "string" || !UUID_RE.test(parentItemId)) return null;
+  if (await isReturnedPage(client, page.id)) return null;
   const doc = await getDocByItemId(client, parentItemId);
   return doc?.kind === "page" ? doc.id : null;
 }
@@ -221,6 +225,7 @@ export const pageItemDeleteHook: ItemDeleteHook = async (context) => {
 export const pageItemRestoreHook: ItemRestoreHook = async (context) => {
   const { client, database, item } = context;
   if (!database.system || database.ownerModuleId !== PAGES_MODULE_ID) return;
+  await assertParentNotShared(client, item.id);
   const epochChildIds = await lockChildPageIdsOfEpoch(client, database.id, item.id, context.deletedAtExact);
   for (const childId of [...epochChildIds].reverse()) {
     await restoreItemWithClient(
@@ -261,6 +266,11 @@ export const hostItemDeleteHook: ItemDeleteHook = async (context) => {
       deletedAtExact,
     });
   }
+};
+
+/** A trashed subpage of a shared project is not purged either. */
+export const pageItemPurgePreLockHook: ItemPurgePreLockHook = async ({ client, database, itemId }) => {
+  if (database.system) await assertParentNotShared(client, itemId);
 };
 
 /** Restores the host's subpages of exactly its epoch, in reverse trash order (see `pageItemRestoreHook`). */

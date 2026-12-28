@@ -42,4 +42,42 @@ final class MacRecordingsPagesTests: XCTestCase {
         store.skip(-15)
         XCTAssertEqual(model.actions, [.seek(seconds: 60), .seek(seconds: 0), .seek(seconds: 35)])
     }
+
+    func testAPageOfATenantAsksThatTenantAndAPageOfTheOwnAsksTheApp() async throws {
+        let models = ScriptedScreenModelFactory()
+        var asked: [String] = []
+        models.transcript = { _ in
+            asked.append("personal transcript")
+            return ScriptedTranscriptScreenModel(state: TranscriptState())
+        }
+        models.meeting = { _ in
+            asked.append("personal meeting")
+            return ScriptedMeetingScreenModel(state: MeetingState())
+        }
+        models.space = { spaceId in
+            let space = ScriptedSpaceScreenModelFactory(spaceId)
+            space.transcript = { _ in
+                asked.append("\(spaceId) transcript")
+                return ScriptedTranscriptScreenModel(state: TranscriptState())
+            }
+            space.meeting = { _ in
+                asked.append("\(spaceId) meeting")
+                return ScriptedMeetingScreenModel(state: MeetingState())
+            }
+            return space
+        }
+        for destination in [
+            MacDestination.transcript(recordingId: "r", spaceId: "s"), .meeting(eventId: "e", spaceId: "s"),
+            .transcript(recordingId: "r"), .meeting(eventId: "e")
+        ] {
+            let page = try ShownPage(MacRecordingsPages.view(for: destination, models: models))
+            let before = asked.count
+            await page.until { asked.count > before }
+            page.close()
+        }
+        await Task.yield()
+        XCTAssertEqual(
+            asked, ["s transcript", "s meeting", "personal transcript", "personal meeting"]
+        )
+    }
 }

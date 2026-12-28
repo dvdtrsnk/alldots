@@ -1,7 +1,7 @@
 - Two apps over one core: the iPhone and iPad app (`Projects/App`,
   `Modules/Features/*`, `Modules/Core/NoteEditor`) and the Mac app
-  (`Projects/MacApp`, `Modules/Mac/*`) share CoreKit, DesignSystem and
-  Dependencies, which build for both. In those three a platform check used where
+  (`Projects/MacApp`, `Modules/Mac/*`) share CoreKit, DesignSystem,
+  Dependencies and ItemMoves, which build for both. In those four a platform check used where
   a shared abstraction would do is a finding, not a style nitpick; a new
   `#if os(macOS)` branch in an iPhone module is one too, because the module does
   not build for the Mac. The files of `Projects/App` that
@@ -46,7 +46,8 @@
 - Only CoreKit's sources import `SharedSDK`, besides `CoreKitTests`, which
   builds Kotlin values to test the bridges' mappings; features, `DesignSystem`,
   `Dependencies` and the app, and their tests, see CoreKit's Swift value types
-  and `ScreenModel` protocols, never a Kotlin type. A feature depends on CoreKit and `DesignSystem` only —
+  and `ScreenModel` protocols, never a Kotlin type. A feature depends only on core modules (CoreKit,
+  `DesignSystem`, `ItemMoves`, `NoteEditor`, as `mobile/scripts/architecture-policy.json` allows each),
   never on another feature or the app. Business outcomes come from the shared
   ViewModels: Swift code formats, renders and handles platform UX, and does not
   re-derive validation, ordering or what a failure means.
@@ -74,12 +75,15 @@
   scene's `NavigationContext` and its NavigatorUI stacks; a feature never
   imports NavigatorUI, owns a navigation path or presents another feature's
   screen. Navigation state belongs to one scene, so two windows never share it.
-  The scene view holds the root navigator in its `@State`; no closure handed to
-  NavigatorUI captures the scene view, and the destination provider captures
+  `SceneTabs`, the view of the tabs of a signed-in session, holds the root
+  navigator in its `@State`, so that the navigator lives as long as the tabs of
+  one session and one destination provider is registered with it; no closure
+  handed to NavigatorUI captures that view, and the destination provider captures
   the composition weakly, because NavigatorUI keeps it in the root navigation
   state and a strong path back would keep a closed window's composition and
   Kotlin SDK alive.
-  (`docs/adr/2026-10-24-app-owned-mobile-navigation-through-feature-routers.md`)
+  (`docs/adr/2026-10-24-app-owned-mobile-navigation-through-feature-routers.md`,
+  `docs/adr/2026-12-25-mobile-the-root-navigator-lives-as-long-as-the-tabs-of-one-session.md`)
 - Every user-visible string, accessibility labels included, comes from the
   module's `Resources/Localizable.xcstrings` (`Text("key", bundle: .module)`,
   `String(localized:bundle:)`), with a translated Czech value and the dotted

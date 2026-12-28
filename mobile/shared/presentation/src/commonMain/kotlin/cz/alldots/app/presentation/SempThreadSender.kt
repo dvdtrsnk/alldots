@@ -1,11 +1,12 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.domain.EditSempProjectAgent
 import cz.alldots.app.domain.RegenerateSempReply
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RetrySempReply
+import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempSendRequest
+import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SendSempMessage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -109,9 +110,9 @@ internal class SempThreadSender(
         if (!tick.canTrigger || store.data.tickRunning) return
         store.change { copy(triggerFailed = false, tickRunning = true) }
         store.scope.launch {
-            val result = guarded { cases.agent.runTask(tick.heartbeatId) }
+            val result = guarded { cases.tasks.runTask(tick.heartbeatId) }
             currentCoroutineContext().ensureActive()
-            if (result is RepositoryResult.Content) {
+            if ((result as? RepositoryResult.Content)?.value == SempTaskTrigger.STARTED) {
                 loader.ensurePolling()
             } else {
                 store.change { copy(tickRunning = false, triggerFailed = true) }
@@ -125,5 +126,5 @@ internal class SempSendCases(
     val send: SendSempMessage,
     val retry: RetrySempReply,
     val regenerate: RegenerateSempReply,
-    val agent: EditSempProjectAgent,
+    val tasks: SempProjectTaskRepository,
 )

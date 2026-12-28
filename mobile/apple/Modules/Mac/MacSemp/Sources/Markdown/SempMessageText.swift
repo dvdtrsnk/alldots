@@ -11,6 +11,10 @@ struct SempMessageText: View {
     var actions: [SempTextAction] = []
     /// What the conversation knows of the items it links to: the database of each.
     var databaseKeys: [String: String] = [:]
+    /// The tenant of each item of a shared project it knows.
+    var spaceIds: [String: String] = [:]
+    /// For a text an agent wrote in a space, whose members it works for: a link opens a web page and nothing else.
+    var opensOnlyWeb = false
     @Environment(\.macNavigator)
     private var navigator
     @Environment(\.macTextScale)
@@ -32,9 +36,16 @@ struct SempMessageText: View {
         return isMarkdown ? SempRenderedText.markdown(text, size: size) : SempRenderedText.plain(text, size: size)
     }
 
+    /// The page a link to an item opens, in the tenant of the card that knows it.
+    func destination(of link: SempLink) -> MacDestination {
+        .item(id: link.itemId, databaseKey: databaseKeys[link.itemId], spaceId: spaceIds[link.itemId])
+    }
+
     private func open(_ url: URL) {
-        if let link = SempLink(url) {
-            navigator.follow(.item(id: link.itemId, databaseKey: databaseKeys[link.itemId]))
+        if opensOnlyWeb {
+            if url.scheme?.lowercased() == "https" { openURL(url) }
+        } else if let link = SempLink(url) {
+            navigator.follow(destination(of: link))
         } else if url.isOpenable || url.scheme?.lowercased() == "tel" {
             // An answer can quote a mail or a page of anybody, so no other scheme opens an app or a file.
             openURL(url)

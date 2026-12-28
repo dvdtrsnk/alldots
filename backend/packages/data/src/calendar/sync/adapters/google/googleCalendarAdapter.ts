@@ -12,6 +12,7 @@ import {
   CalendarSyncEventConflictError,
   CalendarSyncProviderError,
   CalendarSyncWriteUnsupportedError,
+  reportedIcalUid,
   type AttendeeChange,
   type CalendarChanges,
   type CalendarSyncAccount,
@@ -20,6 +21,7 @@ import {
   type CalendarSyncWindow,
   type InvitationResponse,
   type PutRemoteEventInput,
+  type PutRemoteEventResult,
   type RemoteCalendar,
   type RemoteEvent,
   type RemoteEventRef,
@@ -34,11 +36,14 @@ import {
   googleReminderSchema,
   googleRemoteEvent,
   googleSchedule,
+  hasSeriesContent,
   isCancelled,
+  keptRecurrenceLines,
   seriesOf,
   validZone,
   type GoogleCalendarContext,
   type GoogleEvent,
+  type GoogleEventBody,
   type GoogleSeries,
 } from "./googleCalendarMapping.js";
 
@@ -85,6 +90,7 @@ const eventsPageSchema = z.object({
   nextSyncToken: z.string().optional(),
   timeZone: z.string().optional(),
   defaultReminders: z.array(googleReminderSchema).optional(),
+  accessRole: z.string().optional(),
 });
 
 const calendarSchema = z.object({ timeZone: z.string().optional() });
@@ -92,6 +98,7 @@ const calendarSchema = z.object({ timeZone: z.string().optional() });
 const calendarListEntrySchema = z.object({
   timeZone: z.string().optional(),
   defaultReminders: z.array(googleReminderSchema).optional(),
+  accessRole: z.string().optional(),
 });
 
 /** Roles that see the calendar's events but cannot change them. */
@@ -143,13 +150,28 @@ export function googleEventIdOf(calendarRemoteId: string, createKey: string, gen
   return id;
 }
 
-function refOfWritten(body: unknown): RemoteEventRef {
+function refOfWritten(body: unknown): PutRemoteEventResult {
   const written = parseGoogleBody(googleEventSchema, body);
-  return { remoteId: written.id, href: null, etag: written.etag ?? null };
+  return {
+    remoteId: written.id,
+    href: null,
+    etag: written.etag ?? null,
+    icalUid: reportedIcalUid(written.iCalUID),
+  };
+}
+
+function goneConflict(): CalendarSyncEventConflictError {
+  return new CalendarSyncEventConflictError("Google Calendar no longer has the Event to update");
 }
 
 function invalidResponse(message: string): CalendarSyncProviderError {
   return new CalendarSyncProviderError("invalidResponse", message);
+}
+
+/** What a read of one event mapped; `null`, for an event a fetch leaves out as unreadable, is thrown. */
+function readable<T>(mapped: T | null): T {
+  if (mapped === null) throw invalidResponse("Google Calendar sent an event with unreadable times");
+  return mapped;
 }
 
 function normalizedColor(value: string | undefined): string | null {
@@ -188,6 +210,14 @@ function accessTokenSource(runtime: GoogleCalendarSyncRuntime, accountItemId: st
     invalidate() {
       kept = null;
     },
+  };
+}
+
+function contextOf(answer: z.infer<typeof calendarListEntrySchema>): GoogleCalendarContext {
+  return {
+    zone: validZone(answer.timeZone),
+    defaultReminders: answer.defaultReminders ?? [],
+    accessRole: answer.accessRole,
   };
 }
 
@@ -269,18 +299,28 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     };
   }
 
-  async putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<RemoteEventRef> {
+  async putEvent(
+    calendar: RemoteCalendar,
+    event: PutRemoteEventInput,
+    signal: AbortSignal,
+  ): Promise<PutRemoteEventResult> {
     const { fields } = event;
     let ref = event.ref;
     if (ref === null && fields.recurrenceId !== null) {
       // A new override changes an instance Google already has: the series' instance at the original start.
       if (!event.seriesRef) throw new Error("An override can only be written to an instance Google already has");
-      ref = await this.instanceAt(calendar, event.seriesRef.remoteId, fields, signal);
+      const instance = await this.instanceAt(calendar, event.seriesRef.remoteId, fields, signal);
+      const master = await this.readEvent(calendar, event.seriesRef.remoteId, signal);
+      // The caller knows no change of the day, so the write would replace one made at Google.
+      if (master === null || !hasSeriesContent(instance, master)) {
+        throw new CalendarSyncEventConflictError("The occurrence was changed at Google since it was last synced");
+      }
+      ref = { remoteId: instance.id, href: null, etag: instance.etag ?? null };
     }
     // An all-day body names days only, so its zone is never read. A timed Event without a zone of its own is written
     // in its Google calendar's zone, as the adapter does not know the tenant's.
     const zone = fields.timeFrom === null ? "UTC" : (fields.timeZone ?? (await this.calendarZone(calendar, signal)));
-    const body = googleEventBody(fields, zone);
+    const body = googleEventBody(fields, zone, event.base);
     if (ref === null) {
       // Google refuses an insert naming both an id and an iCalUID; it derives the id from the iCalUID itself.
       if (event.icalUid) return this.createWithIcalUid(calendar, event.icalUid, event.createKey ?? null, body, signal);
@@ -288,7 +328,33 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
         ? this.createNamed(calendar, event.createKey, body, body, signal)
         : this.writeEvent(calendar, { method: "POST", body }, signal);
     }
-    return this.writeEvent(calendar, { method: "PATCH", eventId: ref.remoteId, body, ifMatch: ref.etag }, signal);
+    if (Object.keys(body).length === 0) return ref;
+    if (body.recurrence === undefined) {
+      return this.writeEvent(calendar, { method: "PATCH", eventId: ref.remoteId, body, ifMatch: ref.etag }, signal);
+    }
+    const existing = await this.readEvent(calendar, ref.remoteId, signal);
+    if (existing === null || isCancelled(existing)) throw goneConflict();
+    return this.writeOnto(calendar, existing, body, ref.etag ?? existing.etag ?? null, signal);
+  }
+
+  /**
+   * Writes `body` onto `existing`, as just read. A `recurrence` in it replaces the event's whole list, so it gets the
+   * lines of the event that the Events model does not hold (`keptRecurrenceLines`). `ifMatch` makes sure that these are
+   * the lines Google has when it replaces them.
+   */
+  private writeOnto(
+    calendar: RemoteCalendar,
+    existing: GoogleEvent,
+    body: GoogleEventBody,
+    ifMatch: string | null,
+    signal: AbortSignal,
+  ): Promise<PutRemoteEventResult> {
+    const { recurrence } = body;
+    const written =
+      recurrence === undefined
+        ? body
+        : { ...body, recurrence: [...recurrence, ...keptRecurrenceLines(existing, recurrence, body.start)] };
+    return this.writeEvent(calendar, { method: "PATCH", eventId: existing.id, body: written, ifMatch }, signal);
   }
 
   /**
@@ -298,10 +364,10 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
   private async createNamed(
     calendar: RemoteCalendar,
     createKey: string,
-    created: Record<string, unknown>,
-    body: Record<string, unknown>,
+    created: GoogleEventBody,
+    body: GoogleEventBody,
     signal: AbortSignal,
-  ): Promise<RemoteEventRef> {
+  ): Promise<PutRemoteEventResult> {
     for (let generation = 0; generation < MAX_CREATE_ID_GENERATIONS; generation += 1) {
       const id = googleEventIdOf(calendar.remoteId, createKey, generation);
       const answer = await this.http.request(
@@ -318,13 +384,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
       const existing = await this.readEvent(calendar, id, signal);
       // A 409 for an id Google does not have is a clash of the iCalendar UID with another event.
       if (existing === null) throw new Error("Google Calendar refused the request with status 409");
-      if (!isCancelled(existing)) {
-        return this.writeEvent(
-          calendar,
-          { method: "PATCH", eventId: id, body, ifMatch: existing.etag ?? null },
-          signal,
-        );
-      }
+      if (!isCancelled(existing)) return this.writeOnto(calendar, existing, body, existing.etag ?? null, signal);
     }
     // Every id of the Event was used and deleted in this calendar; Google names this one.
     return this.writeEvent(calendar, { method: "POST", body: created }, signal);
@@ -340,9 +400,9 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     calendar: RemoteCalendar,
     icalUid: string,
     createKey: string | null,
-    body: Record<string, unknown>,
+    body: GoogleEventBody,
     signal: AbortSignal,
-  ): Promise<RemoteEventRef> {
+  ): Promise<PutRemoteEventResult> {
     const marked =
       createKey === null ? body : { ...body, extendedProperties: { private: { [CREATE_KEY_PROPERTY]: createKey } } };
     const answer = await this.http.request(
@@ -373,16 +433,8 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
         candidate.extendedProperties?.private?.[CREATE_KEY_PROPERTY] === createKey,
     );
     if (existing === undefined) throw clash;
-    return this.writeEvent(
-      calendar,
-      {
-        method: "PATCH",
-        eventId: existing.id,
-        body: isCancelled(existing) ? { ...body, status: "confirmed" } : body,
-        ifMatch: existing.etag ?? null,
-      },
-      signal,
-    );
+    const restored = isCancelled(existing) ? { ...body, status: "confirmed" } : body;
+    return this.writeOnto(calendar, existing, restored, existing.etag ?? null, signal);
   }
 
   private async writeEvent(
@@ -391,7 +443,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
       | { method: "POST"; body: Record<string, unknown> }
       | { method: "PATCH"; eventId: string; body: Record<string, unknown>; ifMatch: string | null },
     signal: AbortSignal,
-  ): Promise<RemoteEventRef> {
+  ): Promise<PutRemoteEventResult> {
     const query = new URLSearchParams({ sendUpdates: "none" });
     const patch = write.method === "PATCH";
     const { status, body } = await this.http.request(
@@ -408,30 +460,36 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
       patch ? [404, 410] : [],
     );
     // Deleted at Google since the last sync: the caller reads it again and lets the deletion win.
-    if (status === 404 || status === 410) {
-      throw new CalendarSyncEventConflictError("Google Calendar no longer has the Event the update was written to");
-    }
+    if (status === 404 || status === 410) throw goneConflict();
     return refOfWritten(body);
   }
 
-  /** A cancelled event, or one Google no longer has, is `null`; an override is read with its series' zone. */
+  /**
+   * A cancelled event, or one Google no longer has, is `null`; one whose times cannot be read is `invalidResponse`. An
+   * override is read with its series' zone. Its own status decides, not its master's: a guest invited to one occurrence
+   * has it without the series.
+   */
   async getEvent(
     calendar: RemoteCalendar,
     ref: RemoteEventRef,
     options: { window: CalendarSyncWindow; signal: AbortSignal },
   ): Promise<RemoteEvent | null> {
     const { window, signal } = options;
-    const event = await this.readEvent(calendar, ref.remoteId, signal);
-    if (event === null || isCancelled(event)) return null;
+    // The role comes first: when it is raised between the two reads, the event counts as hidden once more, while an event
+    // read before its role would pass for one without details.
     const context = await this.calendarContext(calendar, signal);
+    const read = await this.readEvent(calendar, ref.remoteId, signal);
+    if (read === null || isCancelled(read)) return null;
+    if (context === null) throw new Error("Google Calendar refused the request with status 404");
+    const event = { ...read, accessRole: context.accessRole };
     if (event.recurringEventId === undefined) {
       const cancelled =
         event.recurrence === undefined ? [] : await this.cancelledInstances(calendar, event.id, window, signal);
-      return this.masterEvent(event, context, cancelled, window)?.event ?? null;
+      return readable(this.masterEvent(event, context, cancelled, window)).event;
     }
     const master = await this.readEvent(calendar, event.recurringEventId, signal);
     const series = master === null ? null : this.masterEvent(master, context, [], window)?.series;
-    return this.overrideEvent(event, context, series ?? null);
+    return readable(this.overrideEvent(event, context, series ?? null));
   }
 
   /**
@@ -448,7 +506,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     const eventId =
       answer.occurrence === undefined
         ? ref.remoteId
-        : (await this.instanceAt(calendar, ref.remoteId, answer.occurrence, signal)).remoteId;
+        : (await this.instanceAt(calendar, ref.remoteId, answer.occurrence, signal)).id;
     const event = await this.readEvent(calendar, eventId, signal);
     if (event === null || isCancelled(event)) return "gone";
     const emails = new Set(answer.attendeeEmails.map((email) => email.toLowerCase()));
@@ -490,7 +548,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     const eventId =
       change.occurrence === undefined
         ? ref.remoteId
-        : (await this.instanceAt(calendar, ref.remoteId, change.occurrence, signal)).remoteId;
+        : (await this.instanceAt(calendar, ref.remoteId, change.occurrence, signal)).id;
     const read = await this.readEventBody(calendar, eventId, signal);
     if (!read.found) return "gone";
     const event = parseGoogleBody(attendeeListSchema, read.body);
@@ -552,7 +610,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     seriesId: string,
     occurrence: { recurrenceId: string | null; timeZone: string | null },
     signal: AbortSignal,
-  ): Promise<RemoteEventRef> {
+  ): Promise<GoogleEvent> {
     const recurrenceId = occurrence.recurrenceId ?? "";
     const day = recurrenceId.slice(0, 10);
     const series = { zone: occurrence.timeZone, allDay: !recurrenceId.includes("T") };
@@ -574,20 +632,23 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     if (instance === undefined) {
       throw new CalendarSyncWriteUnsupportedError("The Google series has no occurrence at that start");
     }
-    return { remoteId: instance.id, href: null, etag: instance.etag ?? null };
+    return instance;
   }
 
-  /** The calendar's zone and the signed-in user's default reminders, as an events listing reports them. */
-  private async calendarContext(calendar: RemoteCalendar, signal: AbortSignal): Promise<GoogleCalendarContext> {
-    const { body } = await this.http.request(
+  /**
+   * The calendar's zone and the signed-in user's default reminders and role, as an events listing reports them; `null`
+   * when the account does not list the calendar.
+   */
+  private async calendarContext(calendar: RemoteCalendar, signal: AbortSignal): Promise<GoogleCalendarContext | null> {
+    const { status, body } = await this.http.request(
       {
         method: "GET",
         path: `/users/me/calendarList/${encodeURIComponent(calendar.remoteId)}`,
       },
       signal,
+      [404],
     );
-    const entry = parseGoogleBody(calendarListEntrySchema, body);
-    return { zone: validZone(entry.timeZone), defaultReminders: entry.defaultReminders ?? [] };
+    return status === 404 ? null : contextOf(parseGoogleBody(calendarListEntrySchema, body));
   }
 
   /** An event Google no longer has (404, or 410 for one already deleted) counts as deleted. */
@@ -638,8 +699,9 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
       );
       if (status === 410) return null;
       const page = parseGoogleBody(eventsPageSchema, body);
-      context = { zone: validZone(page.timeZone), defaultReminders: page.defaultReminders ?? [] };
-      for (const event of this.readableEvents(page.items)) events.set(event.id, event);
+      context = contextOf(page);
+      const { accessRole } = context;
+      for (const event of this.readableEvents(page.items)) events.set(event.id, { ...event, accessRole });
       read += page.items?.length ?? 0;
       if (read > MAX_EVENTS_PER_CALENDAR) throw invalidResponse("The Google calendar has too many events to sync");
       pageToken = page.nextPageToken;
@@ -698,7 +760,9 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     for (const masterId of touchedSeries) {
       const listed = listing.events.get(masterId);
       const master =
-        listed !== undefined && !isCancelled(listed) ? listed : await this.readListedMaster(calendar, masterId, signal);
+        listed !== undefined && !isCancelled(listed)
+          ? listed
+          : await this.readListedMaster(calendar, masterId, listing.context, signal);
       if (master === null || isCancelled(master) || master.recurringEventId !== undefined) continue;
       const cancelled = await this.cancelledInstances(calendar, masterId, window, signal);
       const mapped = this.masterEvent(master, listing.context, cancelled, window);
@@ -726,10 +790,12 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
   private async readListedMaster(
     calendar: RemoteCalendar,
     eventId: string,
+    { accessRole }: GoogleCalendarContext,
     signal: AbortSignal,
   ): Promise<GoogleEvent | null> {
     const read = await this.readEventBody(calendar, eventId, signal);
-    return read.found ? (this.readableEvents([read.body])[0] ?? null) : null;
+    const [event] = read.found ? this.readableEvents([read.body]) : [];
+    return event === undefined ? null : { ...event, accessRole };
   }
 
   /** The event's body; not `found` when Google no longer has it (404, 410). */

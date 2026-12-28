@@ -14,6 +14,8 @@ data class RelatedDetail(
     val count: Int,
     val filter: FilterTree?,
     val relationKey: String? = null,
+    /** The row of the mail of a shared project below; [RelatedCollection.projectMail]. */
+    val projectMail: ProjectMailRef? = null,
 )
 
 /**
@@ -26,6 +28,8 @@ data class ItemDetail(
     val related: List<RelatedDetail>,
     val today: String,
     val projects: ProjectContext? = null,
+    /** The shared projects whose part of [related] is missing. */
+    val unavailableProjects: List<String> = emptyList(),
 )
 
 /**
@@ -54,22 +58,26 @@ class LoadItemDetail(private val reads: CollectionReads) {
         }
         val hinted = databaseKeyHint?.let(schema::database)
         return coroutineScope {
-            val relatedCall = async { reads.related(itemId, includeSubprojects) }
+            val relatedCall = async { reads.relatedAnswer(itemId, includeSubprojects) }
             val itemResult = readItem(itemId, hinted, schema)
             val relatedResult = relatedCall.await()
-            val related = (relatedResult as? RepositoryResult.Content)?.value.orEmpty()
+            val answer = (relatedResult as? RepositoryResult.Content)?.value
+            val related = answer?.collections.orEmpty()
             val relatedRead = relatedResult is RepositoryResult.Content
             when (itemResult) {
                 is RepositoryResult.Failure -> itemResult
                 is RepositoryResult.Content -> {
-                    val database = schema.databaseById(itemResult.value.databaseId)
+                    // Reading the item may have noted options the schema taken before it lacks.
+                    val database = schema.databaseById(itemResult.value.databaseId)?.let(reads.withNotedOptions)
                     if (database == null) RepositoryResult.Failure(FailureKind.INVALID_DATA)
                     else RepositoryResult.Content(
                         ItemDetail(
                             itemResult.value,
                             database,
                             related.mapNotNull { row ->
-                                schema.databaseById(row.databaseId)?.let { RelatedDetail(it, row.count, row.filter) }
+                                schema.databaseById(row.databaseId)?.let {
+                                    RelatedDetail(it, row.count, row.filter, projectMail = row.projectMail)
+                                }
                             }.withEmptyProjectCollections(database, schema, relatedRead),
                             schema.today,
                             if (database.nestsProjects) {
@@ -77,6 +85,7 @@ class LoadItemDetail(private val reads: CollectionReads) {
                             } else {
                                 null
                             },
+                            answer?.unavailableProjects.orEmpty(),
                         ),
                     )
                 }
@@ -96,7 +105,7 @@ class LoadItemDetail(private val reads: CollectionReads) {
     ): List<RelatedDetail> {
         val projects = schema.database(PROJECTS_DATABASE_KEY)
         if (!relatedRead || projects == null || database.id != projects.id) return this
-        val listed = map { it.database.id }.toSet()
+        val listed = filter { it.projectMail == null }.map { it.database.id }.toSet()
         val empty = schema.databases.mapNotNull { other ->
             if (other.id == projects.id || other.id in listed) return@mapNotNull null
             other.properties.firstOrNull { it.kind == PropertyKind.RELATION && it.targetDatabaseId == projects.id }

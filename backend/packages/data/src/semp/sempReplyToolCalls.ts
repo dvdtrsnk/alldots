@@ -6,6 +6,7 @@ import {
 } from "@alldots/shared";
 import type { AgentRunEventRow } from "../agentRuns/agentRunEventsStore.js";
 import { isRedactedResult, toolResultFailed } from "../agentRuns/agentRunStepPages.js";
+import { unmarkedJson } from "./untrustedShared.js";
 
 /**
  * One tool call of a Semp turn: its `tool_use` and `tool_result` events matched on `toolCallId`. Arguments and
@@ -125,7 +126,7 @@ export function sempToolCallResultItem(call: SempToolCall): { id: string; databa
   if (text === null) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(unmarkedJson(text));
   } catch {
     return null;
   }

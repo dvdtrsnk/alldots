@@ -28,6 +28,8 @@ enum MacInboxIdentifiers {
     static let back = "inbox.back"
     static let reset = "inbox.reset"
     static let recompute = "inbox.recompute"
+    static let destinationShared = "inbox.destination.shared"
+    static let destinationRefusal = "inbox.destination.refusal"
     static let showInSemp = "inbox.approval.show"
     static let editSource = "inbox.source.edit"
     static let toast = "inbox.toast"
@@ -35,6 +37,8 @@ enum MacInboxIdentifiers {
     static let toastUndo = "inbox.toast.undo"
     static let problem = "inbox.problem"
     static let problemDismiss = "inbox.problem.dismiss"
+    static let kept = "inbox.kept"
+    static let keptDismiss = "inbox.kept.dismiss"
     /// Followed by the attachment id.
     static let attachmentPrefix = "inbox.attachment."
 

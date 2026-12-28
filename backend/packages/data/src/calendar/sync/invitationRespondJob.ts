@@ -13,7 +13,7 @@ import { getItemById, lockItemById } from "../../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../../chokePoint/relationsStore.js";
-import { withTransaction, type Queryable } from "../../db/pool.js";
+import { requireSingleRow, withTransaction, type Queryable } from "../../db/pool.js";
 import { getCalendarClock } from "../../calendarTime.js";
 import { INVITATIONS_MODULE_ID } from "../../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
@@ -31,7 +31,7 @@ import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { failureRecordOf, openCalendarSyncAdapter, recordCalendarAccountFailure } from "./calendarAccountSyncJob.js";
 import { getEventRemoteState, resolveCalendarSyncIds } from "./calendarSyncStore.js";
-import { endpointOf, type Endpoint } from "./eventPushJob.js";
+import { endpointOf, type Endpoint } from "./eventPushEndpoint.js";
 import { accountOwnAddresses } from "./syncedInvitations.js";
 
 /** The deadline of the provider call. */
@@ -68,6 +68,23 @@ export async function enqueueCalendarInvitationRespond(
     jobKey: calendarInvitationRespondJobKey(payload.invitationId, payload.recurrenceId),
     maxAttempts: MAX_INVITATION_RESPOND_ATTEMPTS,
   });
+}
+
+/**
+ * Whether an answer to the invitation, or to one occurrence of it, waits, is being retried or runs. A job whose
+ * attempts are used up keeps its row until it is pruned and is not on its way. Reads graphile-worker 0.17.3's `jobs`
+ * view.
+ */
+export async function hasWaitingInvitationRespond(client: Queryable, invitationId: string): Promise<boolean> {
+  const key = calendarInvitationRespondJobKey(invitationId);
+  const { rows } = await client.query<{ waiting: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM graphile_worker.jobs
+        WHERE (key = $1 OR starts_with(key, $2)) AND (locked_at IS NOT NULL OR attempts < max_attempts)
+     ) AS waiting`,
+    [key, `${key}:`],
+  );
+  return requireSingleRow(rows, "invitation answer job lookup").waiting;
 }
 
 const storedAnswerSchema = z.object({ status: z.string(), respondedAt: z.string().nullish() });
@@ -160,7 +177,17 @@ export async function occurrenceOf(
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   const series = events === null ? null : await getItemById(client, events.id, seriesItemId);
   const own = series?.properties.timeZone;
-  return { recurrenceId, timeZone: typeof own === "string" ? own : (await getCalendarClock(client)).zone };
+  return seriesOccurrence(client, recurrenceId, typeof own === "string" ? own : null);
+}
+
+/** The occurrence in its series' own zone, else the current tenant's; none for an all-day series. */
+export async function seriesOccurrence(
+  client: PoolClient,
+  recurrenceId: string,
+  seriesTimeZone: string | null,
+): Promise<SeriesOccurrence> {
+  if (!recurrenceId.includes("T")) return { recurrenceId, timeZone: null };
+  return { recurrenceId, timeZone: seriesTimeZone ?? (await getCalendarClock(client)).zone };
 }
 
 /**

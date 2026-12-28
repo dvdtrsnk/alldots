@@ -18,6 +18,7 @@ struct CollectionSectionedListView: View {
     let sections: [CollectionSection]
     let appearance: CollectionAppearance
     let hasMore: Bool
+    let unavailableProjects: [String]
     @Binding var collapsed: Set<String>
     let open: (CollectionRow) -> Void
     /// Opens the sheet of the area a section stands for; a section that is no area is not offered.
@@ -26,6 +27,8 @@ struct CollectionSectionedListView: View {
 
     // MARK: - State
     @State private var dragged = DraggedProject()
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
@@ -40,13 +43,17 @@ struct CollectionSectionedListView: View {
                         .onAppear { send(.loadMore) }
                         .accessibilityIdentifier(CollectionsIdentifiers.loadMore)
                 }
+                if !unavailableProjects.isEmpty {
+                    UnavailableProjectsRow(names: unavailableProjects)
+                        .padding(.horizontal, Theme.Spacing.medium)
+                }
             }
             .padding(.horizontal, Theme.Spacing.medium)
             .padding(.vertical, Theme.Spacing.small)
         }
         .background(Theme.Colors.groupedBackground)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if sections.hasNestedProjects {
+            if sections.hasNestedProjects && controls.canEdit {
                 ProjectTopLevelZone(sections: sections, dragged: dragged, send: dropped)
             }
         }
@@ -58,7 +65,7 @@ private extension CollectionSectionedListView {
 
     /// A drop is over, so the project dragged is no longer known to be the one being dragged.
     func dropped(_ action: CollectionAction) {
-        dragged.projectId = nil
+        dragged.forget()
         send(action)
     }
 }
@@ -73,7 +80,7 @@ private extension CollectionSectionedListView {
                 section: section,
                 format: appearance.format,
                 isExpanded: isExpanded,
-                edit: section.kind == .option ? { edit(section) } : nil
+                edit: section.kind == .option && controls.canEdit ? { edit(section) } : nil
             ) {
                 withAnimation { collapsed.formSymmetricDifference([section.id]) }
             }
@@ -106,7 +113,7 @@ private extension CollectionSectionedListView {
                     .padding(.horizontal, Theme.Spacing.medium)
                     .frame(minHeight: Theme.Layout.rowHeight)
                     .background(Theme.Colors.card)
-                    .sectionDraggable(row, in: section)
+                    .sectionDraggable(row, in: section, isEnabled: row.takesNewSection)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
@@ -173,6 +180,7 @@ private extension CollectionSectionedListView {
             ],
             appearance: CollectionAppearance(databaseKey: "projects", color: "#AF52DE"),
             hasMore: false,
+            unavailableProjects: [],
             collapsed: .constant([]),
             open: { _ in },
             edit: { _ in },

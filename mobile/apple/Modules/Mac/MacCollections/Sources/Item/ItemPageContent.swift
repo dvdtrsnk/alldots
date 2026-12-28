@@ -10,19 +10,22 @@ struct ItemPageContent: View {
     // MARK: - Dependencies
     let state: ItemState
     let header: ItemHeader
+    /// The tenant of the page, `nil` for the person's own.
+    let spaceId: String?
     @ObservedObject var store: ItemStore
     let isNarrow: Bool
     let commit: (ItemAction.Edit) -> Void
     let openRelated: (RelatedView) -> Void
     let openAgent: () -> Void
-    @Environment(\.screenModels)
+    let openReturned: (ReturnedPage) -> Void
+    @Environment(\.contentModels)
     private var models
 
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             if DatabaseKey.isMedia(header.databaseKey) {
-                MediaHead(state: state, header: header, isNarrow: isNarrow, commit: commit)
+                MediaHead(state: state, header: header, spaceId: spaceId, isNarrow: isNarrow, commit: commit)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     if let photo {
@@ -33,19 +36,26 @@ struct ItemPageContent: View {
                     } else {
                         mark
                     }
-                    ItemTitleField(title: header.title, isNarrow: isNarrow, commit: commit)
+                    ItemTitle(
+                        header: header, isNarrow: isNarrow, saysReadOnly: state.sharedRecord == nil, commit: commit
+                    )
                 }
             }
+            if let record = state.sharedRecord, !record.mine { SharedRecordLine(record: record) }
             if header.databaseKey == DatabaseKey.files { FilePanel(store: store) }
             PropertyList(
                 fields: PropertyLayout(state.fields, databaseKey: header.databaseKey),
                 all: state.fields,
                 store: store,
                 isNarrow: isNarrow,
+                spaceId: spaceId,
+                readOnly: header.readOnly,
                 commit: commit
             )
             if let project = state.project {
-                SubprojectsSection(projectId: header.itemId, project: project) { store.write(.project($0)) }
+                SubprojectsSection(
+                    projectId: header.itemId, spaceId: spaceId, readOnly: header.readOnly, project: project
+                ) { store.write(.project($0)) }
             }
             if !related.isEmpty {
                 RelatedCollections(
@@ -55,8 +65,16 @@ struct ItemPageContent: View {
                     open: openRelated
                 )
             }
+            if !state.personalLinks.isEmpty {
+                PersonalLinksSection(groups: state.personalLinks) { id, databaseKey in
+                    store.send(.navigate(.openPersonalLink(itemId: id, databaseKey: databaseKey)))
+                }
+            }
             Divider()
             notes
+            if !state.returnedPages.isEmpty {
+                ReturnedPagesSection(pages: state.returnedPages, open: openReturned)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -82,7 +100,7 @@ private extension ItemPageContent {
     /// The photo of an item that has one, such as a recipe, in place of its mark.
     var photo: HeldPicture? {
         guard header.databaseKey != DatabaseKey.files else { return nil }
-        return HeldPicture(itemId: header.itemId, picture: state.picture)
+        return HeldPicture(itemId: header.itemId, spaceId: spaceId, picture: state.picture)
     }
 
     var fileType: String? {
@@ -103,7 +121,10 @@ private extension ItemPageContent {
     /// A film keeps its notes in a property; every other item has a page of notes.
     @ViewBuilder var notes: some View {
         if let field = state.fields.first(where: { $0.propertyKey == PropertyLayout.notes }) {
-            NotesField(field: field, commit: commit)
+            NotesField(
+                field: field,
+                commit: commit
+            )
         } else if let models {
             MacNoteView(
                 source: .page(itemId: header.itemId, titleEditable: false),

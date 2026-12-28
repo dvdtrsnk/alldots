@@ -1,9 +1,47 @@
 import Foundation
 
-/// Creates one new screen model per call. The caller (a screen's ViewModel) owns the result; releasing
-/// it closes the shared ViewModel behind it.
+/// Creates the screen models whose content a person's own space and a shared space have in common: one new model per
+/// call, owned by the caller (a screen's ViewModel); releasing it closes the shared ViewModel behind it.
 @MainActor
-public protocol ScreenModelFactory: AnyObject, Sendable {
+public protocol ContentScreenModelFactory: AnyObject, Sendable {
+
+    func makeOverview() -> any OverviewScreenModel
+    func makeTasks(start: TasksStart) -> any TasksScreenModel
+    func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel
+    func makeCollection(target: CollectionTarget) -> any CollectionScreenModel
+    func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel
+    func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel
+    /// The agent of a project and one run of it; `messageId` narrows the run to one answer of a chat.
+    func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel
+    func makeSempRun(runId: String, messageId: String?) -> any SempRunScreenModel
+}
+
+/// The screen models of one shared space: the ones its content has in common with a person's own data, and the member
+/// picker of its member properties, which a person's own data has no use for.
+@MainActor
+public protocol SpaceScreenModelFactory: ContentScreenModelFactory {
+
+    /// Picks members of the space; `chosen` are the user ids that start marked.
+    func makeMemberPicker(chosen: [String]) -> any MemberPickerScreenModel
+
+    /// The space's recordings, the recorder of a recording that belongs to the event `eventId` of the space, or to
+    /// none, the transcript of one, and the page of an event of the space.
+    func makeRecordings() -> any RecordingsScreenModel
+    func makeRecorder(eventId: String?) -> any RecorderScreenModel
+    func makeTranscript(transcriptId: String) -> any TranscriptScreenModel
+    func makeMeeting(eventId: String) -> any MeetingScreenModel
+
+    /// The conversations in the mail of the space's project `projectId`, and one of them by its thread or its Threads
+    /// item.
+    func makeProjectMail(projectId: String) -> any ProjectMailScreenModel
+    func makeProjectMailThread(threadId: String) -> any ProjectMailThreadScreenModel
+}
+
+/// Creates one new screen model per call. The caller (a screen's ViewModel) owns the result; releasing
+/// it closes the shared ViewModel behind it. The factory itself creates the models of the person's own data; a shared
+/// space has its own `makeSpace(spaceId:)`.
+@MainActor
+public protocol ScreenModelFactory: ContentScreenModelFactory {
 
     // MARK: - Windows
     /// The same screen models over the same data for one of several windows of an app that shares one factory: the
@@ -31,21 +69,13 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     /// The "Set a new password" form of a reset link: `token` is set at `serverUrl` (`https://host`), the server the
     /// link came from.
     func makePasswordReset(serverUrl: String, token: String) -> any PasswordResetScreenModel
-    func makeOverview() -> any OverviewScreenModel
     func makeSearch() -> any SearchScreenModel
-    func makeTasks(start: TasksStart) -> any TasksScreenModel
-    func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel
     /// The picker of whom to invite to an event; `invitesByMail` is the event's `ItemAttendance.invitesByMail`.
     func makeInviteePicker(invitesByMail: Bool) -> any InviteePickerScreenModel
-
-    // MARK: - Collections
-    func makeCollection(target: CollectionTarget) -> any CollectionScreenModel
-    func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel
 
     // Journal slice
     /// `initialDay` is the device's current day, `YYYY-MM-DD`; the server's answer names today.
     func makeJournal(initialDay: String) -> any JournalScreenModel
-    func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel
     /// The capture row of the diary's Inbox.
     func makeInboxCapture() -> any InboxCaptureScreenModel
     /// The calendar as a list from `day` (`YYYY-MM-DD`) on.
@@ -80,6 +110,23 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     func makeInternetAccounts() -> any InternetAccountsScreenModel
     func makeInternetAccount(accountId: String) -> any InternetAccountScreenModel
 
+    // MARK: - Spaces
+    /// The shared spaces of the person and the invitations waiting for an answer.
+    func makeSpaces() -> any SpacesScreenModel
+    /// One space: its profile, members and invitations; `spaceId` is the id of the space.
+    func makeSpaceSettings(spaceId: String) -> any SpaceSettingsScreenModel
+    /// The screens of the shared space `spaceId`: its overview, tasks, collections, items and pages, over the space's
+    /// data only. `makeLostSpaces()` says when the person is no member of the space any more.
+    func makeSpace(spaceId: String) -> any SpaceScreenModelFactory
+    /// The ids of the spaces the person lost, each once, after the device deleted what it kept of the space.
+    func makeLostSpaces() -> any LostSpacesModel
+
+    // MARK: - Sharing
+    /// The sharing of one project: who it is shared with, what sharing it would do, and its end.
+    func makeProjectSharing(projectId: String) -> any ProjectSharingScreenModel
+    /// The invitations to projects that wait for the person's answer.
+    func makeProjectInvitations() -> any ProjectInvitationsScreenModel
+
     // MARK: - Inbox
     func makeInbox() -> any InboxScreenModel
     // MARK: - Mail
@@ -104,9 +151,9 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     ) -> any SempThreadScreenModel
     func makeSempChats() -> any SempChatsScreenModel
     func makeSempStatus() -> any SempStatusScreenModel
-    func makeSempRun(runId: String, messageId: String?) -> any SempRunScreenModel
-    func makeSempApprovals() -> any SempApprovalsScreenModel
-    func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel
+    /// The approval requests, with the request `approvalId` of the space `spaceId` (nil for a personal one) on top when
+    /// one is given.
+    func makeSempApprovals(approvalId: String?, spaceId: String?) -> any SempApprovalsScreenModel
     func makeSempBubble() -> any SempBubbleScreenModel
 
     // MARK: - Habits

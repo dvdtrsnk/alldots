@@ -79,6 +79,8 @@ final class CalendarBoard: ObservableObject {
     private var lastSelected: (item: CalendarItem, ids: Set<String>)?
     /// An item that is to be shown on its day once the day is read.
     var wanted: CalendarWanted?
+    /// The editor whose move the page asks about.
+    @Published private(set) var asking: CalendarEditor?
     var lastToggle: (id: String, time: Date)?
     var scout: CalendarScout?
     private var refreshAhead: Task<Void, Never>?
@@ -327,6 +329,12 @@ extension CalendarBoard {
     }
 }
 
+// MARK: - Moves
+extension CalendarBoard {
+
+    func findAsking() { asking = desk.asking(in: self) }
+}
+
 // MARK: - An item from elsewhere
 extension CalendarBoard {
 
@@ -343,7 +351,7 @@ extension CalendarBoard {
         let selection = Selection(key: wanted.id, id: wanted.id, day: wanted.day)
         guard let item = days[wanted.day]?.items.first(where: selection.matches) else {
             // On a calendar that is hidden it has no place in the grid.
-            if let kind = wanted.kind { open(.item(kind: kind, id: wanted.id), .peek) }
+            if let kind = wanted.kind { open(.item(kind: kind, id: wanted.id, spaceId: wanted.spaceId), .peek) }
             return
         }
         self.selection = Selection(key: item.key, id: item.id, day: wanted.day)
@@ -366,4 +374,5 @@ struct CalendarWanted {
     let kind: ItemKind?
     let id: String
     let day: CalDay
+    var spaceId: String?
 }

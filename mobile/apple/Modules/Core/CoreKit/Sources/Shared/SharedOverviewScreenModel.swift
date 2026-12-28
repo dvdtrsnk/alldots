@@ -65,7 +65,15 @@ extension SharedOverviewScreenModel {
             habitsScheduledToday: Int(state.habitsScheduledToday),
             habitsDoneToday: Int(state.habitsDoneToday),
             projects: state.projects.map {
-                OverviewProject(id: $0.id, name: $0.name, color: $0.color, status: $0.status, closed: $0.closed)
+                OverviewProject(
+                    id: $0.id,
+                    name: $0.name,
+                    color: $0.color,
+                    status: $0.status,
+                    closed: $0.closed,
+                    spaceId: $0.spaceId,
+                    isShared: $0.isShared
+                )
             },
             collections: state.collections.map {
                 OverviewCollection(
@@ -79,7 +87,10 @@ extension SharedOverviewScreenModel {
             transcriptsEnabled: state.transcriptsEnabled,
             financeEnabled: state.financeEnabled,
             habitsEnabled: state.habitsEnabled,
-            appBlockingEnabled: state.appBlockingEnabled
+            appBlockingEnabled: state.appBlockingEnabled,
+            spaces: state.spaces.map { OverviewSpace(id: $0.id, name: $0.name) },
+            inSpace: state.inSpace,
+            unavailableProjects: state.unavailableProjects
         )
     }
 
@@ -102,7 +113,8 @@ extension SharedOverviewScreenModel {
         case .appBlocking: .appBlocking
         case .profile: .profile
         case .allProjects: .allProjects
-        case .project(let project): .project(id: project.id)
+        case .space(let space): .space(id: space.spaceId)
+        case .project(let project): .project(id: project.id, spaceId: project.spaceId)
         case .collection(let collection):
             .collection(ownerModuleId: collection.ownerModuleId, databaseId: collection.databaseId)
         }
@@ -119,7 +131,8 @@ extension SharedOverviewScreenModel {
         case .appBlocking: SharedSDK.OverviewTargetAppBlocking.shared
         case .profile: SharedSDK.OverviewTargetProfile.shared
         case .allProjects: SharedSDK.OverviewTargetAllProjects.shared
-        case .project(let id): SharedSDK.OverviewTargetProject(id: id)
+        case .space(let id): SharedSDK.OverviewTargetSpace(spaceId: id)
+        case .project(let id, let spaceId): SharedSDK.OverviewTargetProject(id: id, spaceId: spaceId)
         case .collection(let ownerModuleId, let databaseId):
             SharedSDK.OverviewTargetCollection(ownerModuleId: ownerModuleId, databaseId: databaseId)
         }

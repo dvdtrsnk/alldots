@@ -12,13 +12,20 @@ struct ProjectParentButton: View {
     // MARK: - Body
     var body: some View {
         Button(action: open) {
-            Label { Text(parent.title) } icon: { Image(systemName: "arrow.turn.up.left") }
+            Label {
+                HStack(spacing: 4) {
+                    Text(parent.title)
+                    if parent.isShared { SharedProjectMark() }
+                }
+            } icon: {
+                Image(systemName: "arrow.turn.up.left")
+            }
                 .font(.subheadline)
                 .foregroundStyle(Theme.Colors.accent)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(label))
+        .accessibilityLabel(SharedProjectLabel.text(label, isShared: parent.isShared))
         .accessibilityIdentifier(CollectionsIdentifiers.projectParent)
     }
 }

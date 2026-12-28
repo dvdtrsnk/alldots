@@ -32,6 +32,7 @@ final class MacWindowContent: ObservableObject {
     }
 
     func empty() {
+        model?.retire()
         model = nil
         snapshot = nil
         waiting = nil

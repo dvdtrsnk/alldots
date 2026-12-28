@@ -175,7 +175,8 @@ final class AppBlockingMappingTests: XCTestCase {
             sleepAlarms: nil,
             debugAlarms: nil,
             serverEnvironments: SharedSDK.InMemoryServerEnvironmentStorage(),
-            previewServerUrl: nil
+            previewServerUrl: nil,
+            offersSpaces: true
         )
     }
 

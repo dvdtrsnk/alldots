@@ -1,8 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { readInBothHeapOrders, type ReorderableTable } from "../testSupport/heapOrder.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { type Actor } from "../chokePoint/authorization.js";
+import { listAllDatabases } from "../chokePoint/databasesStore.js";
 import * as viewsStore from "../chokePoint/viewsStore.js";
 import { viewDeleteWithClient } from "../chokePoint/viewOps.js";
 import { withTransaction } from "../db/pool.js";
@@ -92,6 +95,61 @@ describe("views", () => {
     await chokePoint.createProperty({ databaseId: db.id, key: "due", name: "Due", type: "date" });
     return db;
   }
+
+  describe("the order of rows with one name", () => {
+    const five = async (create: () => Promise<{ id: string }>): Promise<string[]> => {
+      const ids: string[] = [];
+      for (let index = 0; index < 5; index += 1) ids.push((await create()).id);
+      return ids;
+    };
+
+    interface Listing {
+      name: string;
+      table: ReorderableTable;
+      seed: () => Promise<{ ids: string[]; list: (client: PoolClient) => Promise<{ id: string }[]> }>;
+    }
+
+    it.each<Listing>([
+      {
+        name: "databases",
+        table: "databases",
+        seed: async () => ({
+          ids: await five(() => chokePoint.createDatabase({ name: "Same" })),
+          list: listAllDatabases,
+        }),
+      },
+      {
+        name: "the views of a database",
+        table: "views",
+        seed: async () => {
+          const { id: databaseId } = await makeTasksDb();
+          return {
+            ids: await five(() => chokePoint.createView({ databaseId, type: "table", name: "Same" })),
+            list: (client: PoolClient) => viewsStore.listViewsByDatabase(client, databaseId),
+          };
+        },
+      },
+      {
+        name: "curated views",
+        table: "views",
+        seed: async () => ({
+          ids: await five(() =>
+            chokePoint.createView({ type: "list", name: "Same", config: { membership: "manual" } }),
+          ),
+          list: viewsStore.listCuratedViews,
+        }),
+      },
+    ])("lists $name by their id, however the rows are stored", async ({ table, seed }) => {
+      const { ids, list } = await seed();
+
+      const { ascending, descending } = await readInBothHeapOrders(pool, [table], async () =>
+        (await withTransaction(pool, (client) => list(client))).map((row) => row.id),
+      );
+
+      expect(ascending.filter((id) => ids.includes(id))).toEqual([...ids].sort());
+      expect(descending).toEqual(ascending);
+    });
+  });
 
   describe("creation", () => {
     it("creates a linked (filtered) view against an existing database", async () => {
@@ -728,6 +786,38 @@ describe("views", () => {
       expect(patched.config.membership).toBe("manual");
       expect(patched.config.widths).toEqual({ title: 200 });
       expect(patched.databaseId).toBeNull();
+    });
+  });
+
+  describe("a filter that names an item", () => {
+    const names = (id: string) => ({ type: "relation_contains", property: "title", value: id });
+
+    it("is refused for an item that is not there, on create and on patch", async () => {
+      const db = await makeTasksDb();
+      const config = { filter: { type: "and", nodes: [names(agentA), names(randomUUID())] } };
+      const input = { databaseId: db.id, type: "table", name: "Named" };
+      await expect(chokePoint.createView({ ...input, config })).rejects.toBeInstanceOf(ValidationError);
+      const view = await chokePoint.createView({ ...input, config: { filter: names(agentA) } });
+      await expect(chokePoint.patchView({ id: view.id, actor: userActor, config })).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+    });
+
+    it("can still be patched when the item it names is gone", async () => {
+      const db = await makeTasksDb();
+      const gone = await chokePoint.createItem({ databaseId: db.id, properties: {} });
+      const view = await chokePoint.createView({
+        databaseId: db.id,
+        type: "table",
+        name: "Named",
+        config: { filter: names(gone.id) },
+      });
+      const deleted = await pool.query("DELETE FROM items WHERE id = $1", [gone.id]);
+      expect(deleted.rowCount).toBe(1);
+
+      const filter = { type: "and", nodes: [names(gone.id), names(agentA)] };
+      const patched = await chokePoint.patchView({ id: view.id, actor: userActor, config: { filter } });
+      expect(patched.config.filter).toEqual(filter);
     });
   });
 

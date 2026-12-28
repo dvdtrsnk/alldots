@@ -44,6 +44,8 @@ export interface ResolvedProperty {
   name: string;
   owner: PropertyRow["owner"];
   locked: boolean;
+  /** In a space each member keeps their own value; in a personal tenant it is an ordinary value. */
+  personal: boolean;
   /** select/multi_select only. */
   options?: ResolvedOption[];
   config: ResolvedPropertyConfig;
@@ -247,6 +249,7 @@ export function resolveProperty(
     name: propName,
     owner: p.owner,
     locked: p.locked,
+    personal: p.personal,
     config,
   };
 

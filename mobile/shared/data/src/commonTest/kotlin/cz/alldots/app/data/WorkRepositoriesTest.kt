@@ -653,18 +653,18 @@ class WorkRepositoriesTest {
 
         val written = assertIs<RepositoryResult.Content<WorkItem>>(result).value
         assertEquals(
-            listOf("POST /api/events/series/s1/split", "PATCH /api/items/s2", "GET /api/items/s2"),
+            listOf("GET /api/items/s1", "POST /api/events/series/s1/split", "PATCH /api/items/s2", "GET /api/items/s2"),
             requests.map(::routes),
         )
         assertEquals(
             Json.parseToJsonElement("""{"from":"2026-12-16","to":"2026-12-17"}"""),
-            Json.parseToJsonElement(bodies[0]),
+            Json.parseToJsonElement(bodies[1]),
         )
         assertEquals(
             Json.parseToJsonElement(
                 """{"properties":{"timeFrom":"10:00","timeTo":"11:30","endDate":"2026-12-18"},"ifVersion":"1"}""",
             ),
-            Json.parseToJsonElement(bodies[1]),
+            Json.parseToJsonElement(bodies[2]),
         )
         assertEquals("s2@2026-12-17", written.id, "The occurrence is now one of the new series")
     }

@@ -18,7 +18,7 @@ public enum DeviceReminderKind: Equatable, Sendable {
 
 /// A reminder the device shows itself. `identifier` names its local notification and is the same for the same reminder
 /// at the same moment on every read; `itemId` and `title` are empty for a bedtime reminder, whose `startsAt` is the
-/// bedtime.
+/// bedtime. `spaceId` is the shared space of an event or task that is one of a space, `nil` for a personal one.
 public struct DeviceReminder: Equatable, Sendable {
 
     public let identifier: String
@@ -27,6 +27,7 @@ public struct DeviceReminder: Equatable, Sendable {
     public let title: String
     public let fireAt: Date
     public let startsAt: Date
+    public let spaceId: String?
 
     public init(
         identifier: String,
@@ -34,7 +35,8 @@ public struct DeviceReminder: Equatable, Sendable {
         itemId: String,
         title: String,
         fireAt: Date,
-        startsAt: Date
+        startsAt: Date,
+        spaceId: String? = nil
     ) {
         self.identifier = identifier
         self.kind = kind
@@ -42,6 +44,7 @@ public struct DeviceReminder: Equatable, Sendable {
         self.title = title
         self.fireAt = fireAt
         self.startsAt = startsAt
+        self.spaceId = spaceId
     }
 }
 
@@ -85,7 +88,21 @@ public struct TaskAlarmOutcome: Equatable, Sendable {
 /// Where a tapped notification leads.
 public enum NotificationTarget: Equatable, Sendable {
 
-    case event(id: String)
-    case task(id: String)
+    /// A personal event; with a `spaceId`, the event of that space a reminder of the space names.
+    case event(id: String, spaceId: String? = nil)
+    /// A personal task; with a `spaceId`, the task of that space a notification of the space names.
+    case task(id: String, spaceId: String? = nil)
     case invitations
+    /// The spaces page of the profile: an invitation to a space or another change of one.
+    case spaces
+    /// The invitations to projects that wait for an answer.
+    case projectInvitations
+    /// A shared project; `spaceId` is where its content lives.
+    case project(id: String, spaceId: String)
+    /// The list of projects.
+    case projects
+    /// An item a move that failed left where it was, with a `spaceId` in that space.
+    case item(id: String, databaseKey: String, spaceId: String? = nil)
+    /// A request of Semp that waits for approval: a personal one, or with a `spaceId` one of that space.
+    case approval(id: String, spaceId: String? = nil)
 }

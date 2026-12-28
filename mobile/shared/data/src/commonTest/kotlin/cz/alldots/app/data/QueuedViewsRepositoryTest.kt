@@ -14,8 +14,11 @@ import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.NewTask
+import cz.alldots.app.domain.PlanDeviceReminders
+import cz.alldots.app.domain.ReminderSources
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskScope
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -26,6 +29,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.Instant
+import kotlinx.datetime.TimeZone
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
@@ -48,6 +53,19 @@ private const val VIEW_TIMELINE = """{"timezone":"Europe/Prague","today":"$VIEW_
     "now":{"date":"$VIEW_TODAY","time":"08:00"},"from":"2026-11-01","to":"2026-11-30","items":[{"kind":"event","id":"e1","title":"Standup","date":"$VIEW_TODAY",
     "timeFrom":"09:00","timeTo":"09:30","version":"v1"}]}"""
 
+private fun personalProperty(key: String, type: String) =
+    """{"id":"p-$key","key":"$key","type":"$type","name":"$key","owner":"user","filterable":false,"personal":true,
+        "config":{}}"""
+
+private val SPACE_VIEW_SCHEMA = """{"tenant":{"timezone":"Europe/Prague","today":"$VIEW_TODAY"},
+    "databases":[{"databaseId":"db-events","key":"events","name":"Events","properties":[${personalProperty("alertMinutes", "number")}]},{"databaseId":"db-tasks","key":"tasks",
+    "name":"Tasks","properties":[${personalProperty("notifications", "checkbox")}]},
+    {"databaseId":"db-cal","key":"calendars","name":"Calendars","properties":[]}]}"""
+private const val SPACE_VIEW_TIMELINE = """{"timezone":"Europe/Prague","today":"$VIEW_TODAY",
+    "now":{"date":"$VIEW_TODAY","time":"08:00"},"from":"2026-11-01","to":"2026-11-30","items":[{"kind":"task",
+    "id":"t1","title":"Pills","date":"$VIEW_TODAY","timeFrom":"10:00","status":"notDone","notifications":true,
+    "version":"v1"}]}"""
+
 /** A write made without a connection is what the next read of the repositories shows. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class QueuedViewsRepositoryTest {
@@ -66,6 +84,9 @@ class QueuedViewsRepositoryTest {
                 "/api/databases/db-cal/query" -> """{"items":[]}"""
                 "/api/items/t1" -> VIEW_TASK
                 "/api/calendar/timeline" -> VIEW_TIMELINE
+                "/api/spaces/$SPACE_A/api/schema" -> SPACE_VIEW_SCHEMA
+                "/api/spaces/$SPACE_A/api/calendar/timeline" -> SPACE_VIEW_TIMELINE
+                "/api/spaces/$SPACE_A/api/databases/db-cal/query" -> """{"items":[]}"""
                 else -> "{}"
             }
             respond(body, HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
@@ -167,5 +188,48 @@ class QueuedViewsRepositoryTest {
 
         calendar.delete(moved).content()
         assertEquals(listOf(lunch), calendar.month().timeline.entries.map(CalendarEntry::id))
+    }
+
+    @Test fun `the reminders of a space are planned from the member's own values that wait in the queue`() = runTest {
+        val api = api()
+        api.connected()
+        val space = api.inSpace(SPACE_A)
+        val calendar = HttpCalendarRepository(space, CalendarChanges())
+        val personal = HttpCalendarRepository(api, CalendarChanges())
+        personal.month()
+        assertEquals(listOf("t1" to "2026-11-23T09:00:00Z"), calendar.month().reminders())
+        val writes = ItemWrites(space)
+        reachable = false
+
+        val noon = CalendarSchedule(VIEW_DAY, null, ClockTime(720), ClockTime(780))
+        val draft = NewCalendarItem(
+            CalendarEntryKind.EVENT,
+            "Lunch",
+            noon,
+            null,
+            null,
+            alertMinutes = 30,
+            submissionKey = "k1",
+            tenant = Tenant.Space(SPACE_A),
+        )
+        val lunch = calendar.create(draft).content()
+
+        val queued = checkNotNull(api.offline).store.queue.state(accountKey(checkNotNull(api.session())))
+        val made = listOf("/api/databases/db-events/items", "/api/items/$lunch/personal")
+        assertEquals(made, queued?.writes?.map { it.path })
+        assertEquals(30, calendar.month().timeline.entries.single { it.id == lunch }.alertMinutes)
+        val both = listOf("t1" to "2026-11-23T09:00:00Z", lunch to "2026-11-23T10:30:00Z")
+        assertEquals(both, calendar.month().reminders())
+
+        writes.setPersonal("t1", buildJsonObject { put("notifications", false) }).content()
+
+        assertEquals(listOf(lunch to "2026-11-23T10:30:00Z"), calendar.month().reminders())
+        assertEquals(listOf("e1"), personal.month().timeline.entries.map(CalendarEntry::id))
+    }
+
+    /** What [PlanDeviceReminders] plans from [this] window alone: the item and the moment of each reminder. */
+    private fun CalendarWindow.reminders(): List<Pair<String, String>> {
+        val sources = ReminderSources(TimeZone.of(timeline.timezone), timeline.entries, emptySet(), true, null)
+        return PlanDeviceReminders(sources, Instant.parse("2026-11-23T06:00:00Z")).map { it.itemId to "${it.fireAt}" }
     }
 }

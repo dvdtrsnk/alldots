@@ -382,6 +382,19 @@ describe("Graph bulk-mail headers (issue #1502)", () => {
   });
 });
 
+describe("the date of a Graph message", () => {
+  const SENT = "2026-01-05T09:59:53Z";
+  const RECEIVED = "2026-01-05T10:00:00Z";
+
+  it.each([
+    ["is when it was sent", { sentDateTime: SENT, receivedDateTime: RECEIVED }, SENT],
+    ["is when it arrived without a send time", { receivedDateTime: RECEIVED }, RECEIVED],
+  ])("%s", (_name, times, date) => {
+    const message = toGraphMessageEnvelope({ id: "message-1", ...times });
+    expect([message.date, message.receivedAt]).toEqual([new Date(date), new Date(RECEIVED)]);
+  });
+});
+
 describe("Graph non-file attachments (issue #203)", () => {
   it("streams file attachments while appending item/reference annotations in deterministic safe order", async () => {
     const message = await toGraphMessageContent(
@@ -927,7 +940,9 @@ describe("Graph immutable ids and the paged delta", () => {
     if (!input) throw new Error("Expected a delta request");
     const selected = new URL(hrefOf(input)).searchParams.get("$select")?.split(",") ?? [];
     expect(selected).not.toContain("body");
-    expect(selected).toEqual(expect.arrayContaining(["bodyPreview", "hasAttachments", "receivedDateTime"]));
+    expect(selected).toEqual(
+      expect.arrayContaining(["bodyPreview", "hasAttachments", "receivedDateTime", "sentDateTime"]),
+    );
     expect(preferOf(init)).toBe('IdType="ImmutableId", odata.maxpagesize=50');
     expect(page).toEqual({
       changes: [

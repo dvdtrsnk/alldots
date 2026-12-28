@@ -76,6 +76,7 @@ struct LinkPill: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(LinkTexts.title(subject, link))
+        .holdsScreen(open)
         .glassPopover(isPresented: $open) {
             LinkExplanation(
                 subject: subject,

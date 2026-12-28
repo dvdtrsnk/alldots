@@ -1,3 +1,4 @@
+import { upsertMailThreadLink } from "../projectTransfer/personalSpaceLinksStore.js";
 import { registerGmailMovePreparer, registerGraphMovePreparer } from "../mail/mailMoveProviderAdapters.js";
 import { drainGmailMoves, drainGraphMoves, drainImapMoves } from "../mail/mailMessageMoveSync.js";
 import { GmailRestClient } from "../mail/gmailRestClient.js";
@@ -88,6 +89,7 @@ import {
   claimMailSyncPass,
   clearMailSyncFailure,
 } from "../mail/mailAccountSyncStateStore.js";
+import { ingestUploadedFile } from "../blobs/fileUploadStore.js";
 import { LocalFsBlobStorageWriter, type BlobStorageWriter } from "../mail/blobStorage.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -107,10 +109,12 @@ import { IMAP_FLAGGED_FLAG, IMAP_SEEN_FLAG, messageFlagProperties } from "../mai
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from "imapflow";
 import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { createUser } from "../auth/usersStore.js";
 import { hashPassword } from "../auth/passwordHash.js";
 import { listPendingImapFlagWrites, recordConfirmedMailMessageFlag } from "../mail/mailMessageFlagSyncStore.js";
 import { UNGUARDED_MAIL_SYNC_PASS } from "../testSupport/mailSyncPass.js";
+import { losingAnswerOfCommitAfter } from "../testSupport/lostConnection.js";
 import { elapseMailSyncBackoff } from "../testSupport/mailSyncBackoff.js";
 import { gmailHistory, recentGmailListing } from "../testSupport/gmailListing.js";
 import {
@@ -2095,6 +2099,24 @@ describe("Graph reconcile core", () => {
     },
   );
 
+  tenantIt("goes by when Graph received a message, not by when it was sent, and stores it once", async () => {
+    const params = await reconcileParams();
+    const sent = new Date(Date.now() - 200 * 24 * 60 * 60 * 1000);
+    const graph = fakeGraphClient({
+      fetchDeltaPage: async () => lastPage("link-1", [change("late", { date: sent, receivedAt: new Date() })]),
+    });
+
+    await reconcile(graph, params);
+    await reconcile(graph, params);
+
+    const { rows } = await pool.query<{ content_state: string; date: string }>(
+      `SELECT m.content_state, i.properties ->> 'date' AS date FROM mail_message_meta m
+         JOIN items i ON i.id = m.item_id WHERE i.database_id = $1`,
+      [params.emailsDatabaseId],
+    );
+    expect(rows.map((row) => [row.content_state, new Date(row.date)])).toEqual([["full", sent]]);
+  });
+
   tenantIt(
     "keeps Graph item/reference annotations in the message body without creating placeholder Files rows on repeat reconcile",
     async () => {
@@ -3082,6 +3104,86 @@ describe("mail sync job error handling", () => {
       expect(rows).toEqual([{ name: "Has attachment" }]);
     },
   );
+
+  tenantIt("a batch whose answer to COMMIT is lost keeps the attachment bytes its rows name", async () => {
+    const mailbox = await createSyncMailbox();
+    const root = await mkdtemp(join(tmpdir(), "alldots-mail-sync-"));
+    try {
+      const storage = new LocalFsBlobStorageWriter(root);
+      const adapters = {
+        createImapClient: async () =>
+          fakeImap({
+            listFolders: async () => [{ path: "INBOX", specialUse: "\\Inbox" }],
+            selectFolder: async () => ({ uidvalidity: 1, uidnext: 2, highestModSeq: null, messages: 1 }),
+            fetchMessagesSince: fakeImapSince(() => [withAttachment(1, "<kept@x>", "kept.txt")]),
+          }),
+      };
+      const syncOn = async (on: Pool) =>
+        handleSyncMailAccountTask(on, { mailboxItemId: mailbox }, adapters, await moduleIds(), storage);
+
+      await expect(syncOn(losingAnswerOfCommitAfter(pool, "INSERT INTO blobs"))).rejects.toThrow(
+        "The connection was lost",
+      );
+
+      const bytes = Buffer.from("kept.txt-bytes");
+      const { rows } = await pool.query<{ id: string; storage_key: string }>("SELECT id, storage_key FROM blobs");
+      expect(rows).toHaveLength(1);
+      const opens = async () => (await buffer(storage.readStream(rows[0]!.storage_key))).equals(bytes);
+      expect(await opens()).toBe(true);
+
+      const uploaded = await ingestUploadedFile(pool, {
+        filesDatabaseId: await databaseIdFor("files"),
+        filename: "again.txt",
+        contentType: "text/plain",
+        source: Readable.from([bytes]),
+        storageKeyPrefix: "files",
+        maxBytes: bytes.length,
+        storage,
+      });
+      expect(uploaded).toMatchObject({ created: false, blob: { id: rows[0]!.id } });
+      expect(await opens()).toBe(true);
+
+      // The repeated pass finds the message it had stored.
+      await backoffElapsed(mailbox);
+      await syncOn(pool);
+      expect(await countRows("items WHERE database_id = $1", [await databaseIdFor("emails")])).toBe(1);
+      expect(await opens()).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  tenantIt("queues the copy of a linked thread with a text still at the provider after a sync", async () => {
+    const [mailbox, other] = [await createSyncMailbox(), await createSyncMailbox()];
+    const build = await ingestFixture();
+    const spaceId = randomUUID();
+    const threadIds: string[] = [];
+    for (const [messageId, mailboxItemId] of [
+      ["<linked@x>", mailbox],
+      ["<elsewhere@x>", other],
+    ] as const) {
+      const input = build(messageId, { mailboxItemId });
+      const emailId = await withTransaction(pool, (client) =>
+        ingestEmailMessage(client, { ...input, contentState: "index", snippet: "snippet", attachments: [] }),
+      );
+      const { threadId } = (await messageMeta(emailId.itemId))!;
+      await withTransaction(pool, async (client) => {
+        const { rows } = await client.query<{ item_id: string }>("SELECT item_id FROM mail_threads WHERE id = $1", [
+          threadId,
+        ]);
+        await upsertMailThreadLink(client, { threadItemId: rows[0]!.item_id, spaceId, projectId: randomUUID() });
+      });
+      threadIds.push(threadId!);
+    }
+
+    await runSync(mailbox, { createImapClient: async () => fakeImap() });
+
+    const { rows } = await pool.query<{ payload: { payload?: unknown } }>(
+      `SELECT j.payload FROM graphile_worker._private_jobs j JOIN graphile_worker._private_tasks t ON t.id = j.task_id
+        WHERE t.identifier = 'shareMailThread'`,
+    );
+    expect(rows.map((row) => row.payload.payload)).toEqual([{ spaceId, threadId: threadIds[0] }]);
+  });
 
   tenantIt("sets Mailbox.syncStatus to 'ok' after a completed sync pass", async () => {
     const mailbox = await createSyncMailbox();

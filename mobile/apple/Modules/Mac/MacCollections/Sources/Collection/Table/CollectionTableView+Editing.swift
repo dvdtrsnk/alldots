@@ -5,6 +5,16 @@ import SwiftUI
 // MARK: - Editing
 extension CollectionTableView {
 
+    /// The session of the row's item, in the row's tenant.
+    func session(of row: TableRow) -> ItemSessions.Session? {
+        sessions.session(
+            row.ref.id,
+            databaseKey: databaseKey,
+            spaceId: itemTenant(row.row.spaceId, databaseKey: databaseKey, in: page.spaceId),
+            models: models
+        )
+    }
+
     var actions: TableRowActions {
         TableRowActions(
             open: { row, disposition in open(row, disposition) },
@@ -60,14 +70,20 @@ extension CollectionTableView {
             commit(.setFlag(propertyKey: column.propertyKey, isOn: !isOn), row: row)
         case .number where column.propertyKey == RatingStars.propertyKey: break
         case .text, .longText, .number, .select, .multiSelect, .date, .time, .checkbox, .relation, .url:
-            if cell.isEditable || (cell.origin != nil && !column.kind.isTextual) { startEditing(target) }
+            // A link to the source is restored or cut in the editor, which one who can only read has no use for.
+            let hasOrigin = !row.row.readOnly && cell.origin != nil && !column.kind.isTextual
+            if cell.isEditable || hasOrigin { startEditing(target) }
+        // Members are of a space, which the Mac has no pages of.
+        case .member: break
         }
     }
 
     func startEditing(_ cell: TableCursor.Cell) {
+        let row = shown.rows.first { $0.ref == cell.row }
+        if cell.column == TableCursor.title, row?.row.mayRename(lock: table.locks[cell.row.id]) == false { return }
         if editing.cell?.row != cell.row {
             // The relation, the tags and the origin of a value are changed through the item itself.
-            _ = sessions.session(cell.row.id, databaseKey: databaseKey, models: models)
+            _ = row.flatMap(session)
         }
         cursor.place(at: cell)
         editing.begin(at: cell)
@@ -79,7 +95,8 @@ extension CollectionTableView {
         let keys = [TableCursor.title] + shown.columns.map(\.id)
         guard let index = keys.firstIndex(of: cell.column) else { return }
         let next = keys[(index + 1)...].first { key in
-            table.columns.contains { $0.propertyKey == key && $0.isEditable && $0.kind != .checkbox }
+            table.cells[row.ref.id]?[key]?.isEditable != false
+                && table.columns.contains { $0.propertyKey == key && $0.isEditable && $0.kind != .checkbox }
         }
         guard let next else { return }
         edit(TableCursor.Cell(row: cell.row, column: next), row: row)
@@ -87,8 +104,10 @@ extension CollectionTableView {
 
     func commit(_ edit: ItemAction.Edit, row: TableRow) {
         let ids = cursor.targets(of: row.ref, in: shown.refs)
-        if case .rename(let title) = edit {
-            page.send(.table(.setText(itemIds: [row.ref.id], propertyKey: table.titleKey, text: title)))
+        if case .rename(let title, let shown) = edit {
+            let id = row.ref.id
+            let typedOver = shown.map { [id: $0] } ?? [:]
+            page.send(.table(.setText(itemIds: [id], propertyKey: table.titleKey, text: title, shown: typedOver)))
         } else {
             page.edit(edit, of: ids, on: row.ref.id)
         }
@@ -98,7 +117,7 @@ extension CollectionTableView {
     func editor(of row: TableRow, _ column: TableColumn) -> some View {
         if
             let cell = table.cells[row.ref.id]?[column.id],
-            let session = sessions.session(row.ref.id, databaseKey: databaseKey, models: models) {
+            let session = session(of: row) {
             FieldEditor(
                 field: FieldView(cell, of: column.column),
                 fields: table.columns.compactMap { other in
@@ -107,6 +126,7 @@ extension CollectionTableView {
                 store: session.store,
                 save: session.save,
                 commit: { commit($0, row: row) },
+                tenant: itemTenant(row.row.spaceId, databaseKey: databaseKey, in: page.spaceId),
                 close: { endEditing(of: TableCursor.Cell(row: row.ref, column: column.id), goingOn: false) }
             )
         }

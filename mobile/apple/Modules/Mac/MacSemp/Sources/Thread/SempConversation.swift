@@ -245,12 +245,13 @@ private extension SempConversation {
     var entries: some View {
         let days = SempDays.starts(of: state.entries)
         let keys = databaseKeys
+        let spaces = state.entries.flatMap(\.changes).spaceIds
         return ForEach(state.entries) { entry in
             VStack(spacing: 0) {
                 if let day = days[entry.id] { dayLine(day) }
                 SempEntryView(
                     entry: entry, isLast: entry.id == state.entries.last?.id, isAsking: state.isAsking,
-                    databaseKeys: keys, send: send
+                    databaseKeys: keys, spaceIds: spaces, send: send
                 )
             }
             .id(entry.id)

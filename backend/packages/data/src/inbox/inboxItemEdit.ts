@@ -38,6 +38,7 @@ import {
 import { invalidReasonLabel } from "./invalidReason.js";
 import { recomputeJournalInboxDayWithClient } from "./journalInboxCompute.js";
 import { reverseConfirmationWithClient } from "./proposalReopen.js";
+import { inboxCardInSpaceError, readSpaceConfirmMark, SPACE_CONFIRM_PROPERTY_KEY } from "./spaceConfirmMark.js";
 
 /** The person's edit or deletion of their own Inbox item. */
 const EDITING_USER_WRITER: WriterIdentity = { writerKind: "user" };
@@ -175,12 +176,13 @@ async function typeChanges(
  * the input is decided before the first write; a later failure, such as the reversal's 409 for a result edited since,
  * rolls the whole edit back.
  *
- * A `confirmed` card's confirmation is reversed first, as reopening does: the edit means its result no longer
- * stands. Then the item's values are written as the user; a new `date` moves its `journalDay` edge to that day, and a
- * changed `typeId` replaces the `type` edge, keeping only the card's manual values that fit the new destination. The
- * removed attachments go with their blobs when nothing else references them. The card, whatever its status, becomes
- * `computing` with a `sourceEdited` entry, and the Inbox `update` heartbeats queue the tick; without a card the tick
- * creates one. Both the day the item left and the day it is on are recomputed.
+ * A `confirmed` card's confirmation is reversed first, as reopening does: the edit means its result no longer stands;
+ * a card confirmed into a space refuses the edit with 409 `inbox_card_in_space` instead. Then the item's values are
+ * written as the user; a new `date` moves its `journalDay` edge to that day, and a changed `typeId` replaces the
+ * `type` edge, keeping only the card's manual values that fit the new destination. The removed attachments go with
+ * their blobs when nothing else references them. The card, whatever its status, becomes `computing` with a
+ * `sourceEdited` entry, and the Inbox `update` heartbeats queue the tick; without a card the tick creates one. Both
+ * the day the item left and the day it is on are recomputed.
  */
 export async function editInboxItemWithClient(
   client: PoolClient,
@@ -194,6 +196,7 @@ export async function editInboxItemWithClient(
       : null;
   const cardConfiguration = await resolveInboxTypeCardConfiguration(client, config.processingProposalsDatabaseId);
   const card = primaryCardOf(await reserveInboxTypeCards(client, item.id, cardConfiguration));
+  if (card?.properties.status === "confirmed" && readSpaceConfirmMark(card) !== null) throw inboxCardInSpaceError();
 
   const blobIdOf = await assertAttachmentChanges(client, item, input);
   await requireAttachableBlobs(client, input.addAttachments, "addAttachments");
@@ -272,10 +275,11 @@ export async function editInboxItemWithClient(
 
 /**
  * `DELETE /api/inbox/items/:id`, in the caller's transaction, with the edit's lock order. Each live card of the item
- * leaves the Inbox stack: a `confirmed` card's confirmation is reversed first, then every card that is not already
- * `rejected` is discarded as `rejected` with a `sourceDeleted` reason, as a user's discard of the invalid card the
- * tick would otherwise write. Reopening it while the item is in Trash makes it `invalid`; restoring the item lets
- * reopening revalidate it. The item then goes to Trash as the user, and its day is recomputed.
+ * leaves the Inbox stack: a `confirmed` card's confirmation is reversed first, except that the items of a card
+ * confirmed into a space stay there (409 `inbox_card_in_space` while they are being created), then every card that is
+ * not already `rejected` is discarded as `rejected` with a `sourceDeleted` reason, as a user's discard of the invalid
+ * card the tick would otherwise write. Reopening it while the item is in Trash makes it `invalid`; restoring the item
+ * lets reopening revalidate it. The item then goes to Trash as the user, and its day is recomputed.
  */
 export async function deleteInboxItemWithClient(
   client: PoolClient,
@@ -285,6 +289,9 @@ export async function deleteInboxItemWithClient(
   const item = await lockLiveInboxItem(client, config.inboxDatabaseId, input.itemId);
   const cardConfiguration = await resolveInboxTypeCardConfiguration(client, config.processingProposalsDatabaseId);
   const cards = await reserveInboxTypeCards(client, item.id, cardConfiguration);
+  if (cards.some((card) => card.properties.status === "confirmed" && readSpaceConfirmMark(card)?.state === "writing")) {
+    throw inboxCardInSpaceError();
+  }
   const invalidReason: InvalidReason = {
     code: "sourceDeleted",
     field: "",
@@ -293,10 +300,13 @@ export async function deleteInboxItemWithClient(
   };
   for (const card of cards) {
     if (card.properties.status === "rejected") continue;
+    const inSpace = readSpaceConfirmMark(card) !== null;
     const reversal =
-      card.properties.status === "confirmed"
-        ? await reverseConfirmationWithClient(client, card, input.actingUserId)
-        : null;
+      card.properties.status !== "confirmed"
+        ? null
+        : inSpace
+          ? { cardPatch: { resultItemId: null, resultLabel: null, results: null, [SPACE_CONFIRM_PROPERTY_KEY]: null } }
+          : await reverseConfirmationWithClient(client, card, input.actingUserId);
     const cardPatch: Record<string, unknown> = {
       status: "rejected",
       invalidReason,

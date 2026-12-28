@@ -4,8 +4,8 @@ import cz.alldots.app.core.FailureKind
 
 enum class CalendarListPhase { LOADING, CONTENT, ERROR }
 
-/** Where a calendar comes from, which decides what can be done with it. */
-enum class CalendarGroup { OWN, SYSTEM, SUBSCRIPTION, ACCOUNT }
+/** Where a calendar comes from, which decides what can be done with it; [SPACE] is the calendar of a shared space. */
+enum class CalendarGroup { OWN, SYSTEM, SUBSCRIPTION, ACCOUNT, SPACE }
 
 /** A colour a calendar can take; [key] names it for the copy, [hex] is `#RRGGBB`. */
 data class CalendarSwatch(val key: String, val hex: String)
@@ -15,7 +15,9 @@ data class CalendarSwatch(val key: String, val hex: String)
  * A calendar of the [CalendarGroup.ACCOUNT] group belongs to the section [accountId] (empty when the server did not
  * say which account; `null` for every other group) and carries the provider's [remoteName] and [remoteColor];
  * [usesRemoteColor] says its colour is the provider's. [readOnly] is a calendar the account only lets the person read;
- * [takesNewEvents] is whether a new event can be put on the calendar.
+ * [takesNewEvents] is whether a new event can be put on the calendar. A calendar of a space ([CalendarGroup.SPACE])
+ * belongs to the section [spaceId]: the member shows, hides and mutes it for themselves, and it is neither renamed
+ * ([canRename]), recoloured ([canRecolor]) nor deleted ([canDelete]).
  */
 data class CalendarRow(
     val id: String,
@@ -34,7 +36,12 @@ data class CalendarRow(
     val remoteColor: String?,
     val usesRemoteColor: Boolean,
     val takesNewEvents: Boolean,
+    val spaceId: String? = null,
+    val canRecolor: Boolean = true,
 )
+
+/** A shared space whose calendar the list shows in a section of its own, named by the space. */
+data class CalendarSpaceSection(val id: String, val name: String)
 
 /**
  * An internet account whose calendars the list shows, in the order of the sections. [name], [provider] (`gmail`,
@@ -59,7 +66,8 @@ data class CalendarImpact(
 
 /**
  * The calendars sheet. [accounts] are the internet accounts of the [CalendarGroup.ACCOUNT] calendars, one section
- * each. [detailId] is the calendar whose settings are open, or `null` for the list. [impact] is the delete waiting for
+ * each, and [spaces] the shared spaces whose calendars follow them, one section each. [detailId] is the calendar whose
+ * settings are open, or `null` for the list. [impact] is the delete waiting for
  * a confirmation once its consequences are known.
  */
 data class CalendarListState(
@@ -67,6 +75,7 @@ data class CalendarListState(
     val failure: FailureKind?,
     val calendars: List<CalendarRow>,
     val accounts: List<CalendarAccountSection>,
+    val spaces: List<CalendarSpaceSection> = emptyList(),
     val swatches: List<CalendarSwatch>,
     val detailId: String?,
     val impact: CalendarImpact?,

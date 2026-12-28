@@ -8,6 +8,15 @@ import { NEXT_OCCURRENCE_REFRESH_ACTION_ID } from "./nextOccurrenceRefreshAction
 
 export { createCalendarTimelineRouteHandler } from "./timelineRouteHandler.js";
 export { createCalendarAgendaRouteHandler } from "./agendaRouteHandler.js";
+export {
+  createCalendarFeedLinkReplaceRouteHandler,
+  createCalendarFeedLinkRevokeRouteHandler,
+  createCalendarFeedLinkStatusRouteHandler,
+} from "./spaceCalendarFeedLinkRouteHandlers.js";
+export {
+  createCalendarWriteThroughSetRouteHandler,
+  createCalendarWriteThroughStatusRouteHandler,
+} from "./calendarWriteThroughRouteHandlers.js";
 export { calendarSendEventInvitationPayloadSchema, handleCalendarSendEventInvitation } from "./eventInvitationJob.js";
 export { calendarSendInvitationReplyPayloadSchema, handleCalendarSendInvitationReply } from "./invitationReplyJob.js";
 export { createCalendarCancellationImpactRouteHandler } from "./cancellationImpactRouteHandler.js";
@@ -124,6 +133,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/calendar/timeline",
       handlerExport: "createCalendarTimelineRouteHandler",
+      space: "read",
       // One call merges Events and Tasks of a range with calendar, project and people; the generic query reads one
       // database at a time without relations.
       justification: "single-consumer-read",
@@ -133,6 +143,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/calendar/agenda",
       handlerExport: "createCalendarAgendaRouteHandler",
+      space: "read",
       // One list continuing from a day in either direction, cursor-paged across Events and Tasks.
       justification: "single-consumer-read",
     },
@@ -141,8 +152,54 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/calendar/calendars/:id/cancellation-impact",
       handlerExport: "createCalendarCancellationImpactRouteHandler",
+      space: "read",
       // Counts what a calendar deletion affects for the confirmation dialog.
       justification: "single-consumer-read",
+    },
+    {
+      name: "calendarFeedLinkStatus",
+      method: "GET",
+      path: "/api/calendar/feed-link",
+      handlerExport: "createCalendarFeedLinkStatusRouteHandler",
+      space: "read",
+      // Reports whether the member's own feed link exists; the link's row is in no database.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "calendarFeedLinkReplace",
+      method: "POST",
+      path: "/api/calendar/feed-link",
+      handlerExport: "createCalendarFeedLinkReplaceRouteHandler",
+      space: "read",
+      // Stores the new token's hash in place of the old one and shows the token once.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "calendarFeedLinkRevoke",
+      method: "DELETE",
+      path: "/api/calendar/feed-link",
+      handlerExport: "createCalendarFeedLinkRevokeRouteHandler",
+      space: "read",
+      // Deletes the member's own link row.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "calendarWriteThroughStatus",
+      method: "GET",
+      path: "/api/calendar/write-through",
+      handlerExport: "createCalendarWriteThroughStatusRouteHandler",
+      space: "read",
+      // Reports the member's own switch, which is a column of their membership row.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "calendarWriteThroughSet",
+      method: "PUT",
+      path: "/api/calendar/write-through",
+      handlerExport: "createCalendarWriteThroughSetRouteHandler",
+      space: "write",
+      // Sets the member's own switch, which is a column of their membership row.
+      justification: "transactional-semantics",
     },
     {
       name: "respondToInvitation",
@@ -157,6 +214,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/calendar/events/:id/attendance",
       handlerExport: "createEventAttendanceRouteHandler",
+      space: "read",
       // A synced Event's organizer and attendees live in its provider snapshot, which no item endpoint exposes.
       justification: "single-consumer-read",
     },
@@ -165,6 +223,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/calendar/events/:id/attendance/respond",
       handlerExport: "createRespondToEventAttendanceRouteHandler",
+      space: "read",
       // The invitation found or created for the meeting, its answer and the provider job commit together.
       justification: "transactional-semantics",
     },
@@ -173,6 +232,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/calendar/events/:id/attendance/invitees",
       handlerExport: "createChangeEventInviteesRouteHandler",
+      space: "write",
       // The change's checks and its provider job, or the edges and the iMIP jobs of a local Event, commit together.
       justification: "transactional-semantics",
     },

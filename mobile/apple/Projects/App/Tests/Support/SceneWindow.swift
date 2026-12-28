@@ -16,13 +16,16 @@ final class SceneWindow {
     #endif
 
     // MARK: - Init
-    init() throws {
+    /// The window is closed when `test` ends, whatever its outcome, so a test that fails before it closes the window
+    /// itself leaves none behind for the next ones.
+    init(closedAfter test: XCTestCase) throws {
         #if !os(macOS)
             windowScene = try XCTUnwrap(
                 UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
                 "The test host must have a window scene"
             )
         #endif
+        test.addTeardownBlock { @MainActor [self] in close() }
     }
 
     // MARK: - Methods
@@ -48,7 +51,7 @@ final class SceneWindow {
         #else
             let window = UIWindow(windowScene: windowScene)
             window.rootViewController = UIHostingController(rootView: root)
-            window.isHidden = false
+            window.makeKeyAndVisible()
         #endif
         self.window = window
         let deadline = ContinuousClock.now + .seconds(5)
@@ -227,6 +230,20 @@ extension SceneWindow {
             for child in children + ((object as? NSView)?.subviews ?? []) {
                 collect(child, into: &found, depth: depth + 1)
             }
+        }
+    }
+#endif
+
+#if !os(macOS)
+    extension SceneWindow {
+        /// The text field of the window whose text is `text`, however deep it lies.
+        func textField(reading text: String) -> UITextField? {
+            var views: [UIView] = window.map { [$0] } ?? []
+            while let view = views.popLast() {
+                if let field = view as? UITextField, field.text == text { return field }
+                views += view.subviews
+            }
+            return nil
         }
     }
 #endif

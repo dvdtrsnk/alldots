@@ -34,7 +34,8 @@ internal fun TasksAction.MoveTask.writes(
 
 /**
  * The writes of the new place of the tasks dragged together: those of each one as [TasksAction.MoveTask] writes them,
- * read against the tasks as the moves before it left them, so that the tasks follow each other.
+ * read against the tasks as the moves before it left them, so that the tasks follow each other. An id that is not among
+ * [loaded], such as a task a space shows, is passed over.
  */
 internal fun TasksAction.MoveTasks.writes(
     loaded: List<WorkItem>,
@@ -42,7 +43,7 @@ internal fun TasksAction.MoveTasks.writes(
     today: IsoDate,
 ): List<TaskWrite> {
     val below = taskIds.flatMapTo(mutableSetOf()) { id -> loaded.withDescendantsOf(id).drop(1).map { it.id } }
-    val moving = taskIds.filterNot { it in below }
+    val moving = taskIds.filter { it !in below && loaded.named(it) != null }
     val written = mutableListOf<TaskWrite>()
     var items = loaded
     var after = afterTaskId
@@ -58,9 +59,13 @@ internal fun TasksAction.MoveTasks.writes(
     return written
 }
 
-/** Whether [this] may become a subtask of [parent]: not below itself ([moving]), and both may be in a task tree. */
+/**
+ * Whether [this] may become a subtask of [parent]: not below itself ([moving]), both may be in a task tree and both are
+ * of one tenant.
+ */
 private fun WorkItem.canGoUnder(parent: EntityRef, moving: Set<String>, loaded: List<WorkItem>): Boolean =
-    parent.id !in moving && canJoinTaskTree && loaded.named(parent.id)?.canJoinTaskTree != false
+    parent.id !in moving && canJoinTaskTree &&
+        loaded.named(parent.id)?.let { it.canJoinTaskTree && it.tenant == tenant } != false
 
 /** The writes that put a task where [drop] says among the tasks of its day. */
 private fun placementWrites(loaded: List<WorkItem>, today: IsoDate, drop: TaskDrop): List<TaskWrite> =
@@ -117,3 +122,5 @@ internal fun WorkItem.parentWrite(parent: EntityRef?): TaskWrite? = when {
         undoKind = UndoKind.MOVE_TASK,
     ) { it.copy(parent = parent) }
 }
+
+internal fun List<WorkItem>.named(taskId: String): WorkItem? = firstOrNull { it.id == taskId }

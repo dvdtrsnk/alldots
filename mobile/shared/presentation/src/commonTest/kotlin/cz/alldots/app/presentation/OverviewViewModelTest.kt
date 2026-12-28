@@ -3,9 +3,14 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.LoadOverview
+import cz.alldots.app.domain.OverviewProject
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SessionStatus
+import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceProject
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -343,5 +348,53 @@ class OverviewViewModelTest : MainDispatcherTest() {
             assertEquals(app.shownOn(loaded), vm.state.value, "${app.key} after a refresh")
             vm.close()
         }
+    }
+}
+
+/** The overview over projects of several tenants. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class OverviewSharedProjectsTest : MainDispatcherTest() {
+    private val overview = overviewData.copy(
+        projects = listOf(
+            OverviewProject("s1", "Garden", null, null, true, 1.0, Tenant.Space("space-a"), shared = true),
+            OverviewProject("p1", "Own", null, null, true, 2.0),
+        ),
+        unavailableProjects = listOf("Club"),
+    )
+
+    private fun viewModel(spaces: List<Space> = emptyList()) = overviewFactory(
+        overview = ScriptedOverviewRepository({ RepositoryResult.Content(overview) }),
+        auth = FakeAuthRepository(SessionStatus.SignedIn(testSession)),
+        spaces = FakeSpaces(spaces),
+    ).overviewViewModel()
+
+    @Test fun `a shared project is marked, opens in its tenant and an unread one is named`() = runTest(dispatcher) {
+        val vm = viewModel()
+        val opened = mutableListOf<OverviewTarget>()
+        val collecting = launch { vm.effects.collect { opened += it } }
+        runCurrent()
+
+        assertEquals(listOf("s1" to true, "p1" to false), vm.state.value.projects.map { it.id to it.isShared })
+        assertEquals(listOf("Club"), vm.state.value.unavailableProjects)
+
+        listOf("s1", "p1", "gone").forEach { vm.onAction(OverviewAction.Open(OverviewTarget.Project(it))) }
+        runCurrent()
+
+        assertEquals(
+            listOf("space-a", null, null),
+            opened.map { (it as OverviewTarget.Project).spaceId },
+        )
+        collecting.cancel()
+        vm.close()
+    }
+
+    @Test fun `a space that shares a project is not listed as a space`() = runTest(dispatcher) {
+        val shared = Space("s2", SpaceRole.EDITOR, "Europe/Prague", "Garden", "en", SpaceProject("p", "Garden"))
+        val plain = Space("s3", SpaceRole.EDITOR, "Europe/Prague", "Family", "en")
+        val vm = viewModel(listOf(shared, plain))
+        runCurrent()
+
+        assertEquals(listOf("s3"), vm.state.value.spaces.map { it.id })
+        vm.close()
     }
 }

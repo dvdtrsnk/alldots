@@ -63,6 +63,10 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
     public var recorder: (@MainActor (String?) -> any RecorderScreenModel)?
     public var transcript: (@MainActor (String) -> any TranscriptScreenModel)?
     public var meeting: (@MainActor (String) -> any MeetingScreenModel)?
+    public var projectSharing: (@MainActor (String) -> any ProjectSharingScreenModel)?
+    public var projectInvitations: (@MainActor () -> any ProjectInvitationsScreenModel)?
+    public var space: (@MainActor (String) -> any SpaceScreenModelFactory)?
+    public var lostSpaces: (@MainActor () -> any LostSpacesModel)?
 
     // MARK: - Properties
     /// Every call of `startLiveUpdates()` (`true`) and `stopLiveUpdates()` (`false`), in order.
@@ -263,8 +267,8 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
         sempRun?(runId, messageId) ?? real.makeSempRun(runId: runId, messageId: messageId)
     }
 
-    public func makeSempApprovals() -> any SempApprovalsScreenModel {
-        sempApprovals?() ?? real.makeSempApprovals()
+    public func makeSempApprovals(approvalId: String?, spaceId: String?) -> any SempApprovalsScreenModel {
+        sempApprovals?() ?? real.makeSempApprovals(approvalId: approvalId, spaceId: spaceId)
     }
 
     public func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel {
@@ -297,5 +301,33 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
 
     public func makeMeeting(eventId: String) -> any MeetingScreenModel {
         meeting?(eventId) ?? real.makeMeeting(eventId: eventId)
+    }
+}
+
+// MARK: - Shared spaces
+extension ScriptedScreenModelFactory {
+
+    public func makeSpaces() -> any SpacesScreenModel { real.makeSpaces() }
+
+    public func makeSpaceSettings(spaceId: String) -> any SpaceSettingsScreenModel {
+        real.makeSpaceSettings(spaceId: spaceId)
+    }
+
+    public func makeSpace(spaceId: String) -> any SpaceScreenModelFactory {
+        space?(spaceId) ?? real.makeSpace(spaceId: spaceId)
+    }
+
+    public func makeLostSpaces() -> any LostSpacesModel { lostSpaces?() ?? real.makeLostSpaces() }
+}
+
+// MARK: - Sharing
+extension ScriptedScreenModelFactory {
+
+    public func makeProjectSharing(projectId: String) -> any ProjectSharingScreenModel {
+        projectSharing?(projectId) ?? real.makeProjectSharing(projectId: projectId)
+    }
+
+    public func makeProjectInvitations() -> any ProjectInvitationsScreenModel {
+        projectInvitations?() ?? real.makeProjectInvitations()
     }
 }

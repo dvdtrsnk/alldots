@@ -35,22 +35,30 @@ struct PropertyButton<Label: View>: View {
 
     // MARK: - Dependencies
     var isEmpty = false
+    /// The value is only shown: nothing opens.
+    var isReadOnly = false
     let identifier: String
     let action: () -> Void
     @ViewBuilder let label: Label
 
     // MARK: - Body
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) { label }
-                .foregroundStyle(isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-                .multilineTextAlignment(.leading)
-                .padding(.horizontal, 7)
-                .frame(minHeight: 26)
-                .macRow()
+        Group {
+            if isReadOnly {
+                value.accessibilityElement(children: .combine)
+            } else {
+                Button(action: action) { value.macRow() }.buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
+    }
+
+    private var value: some View {
+        HStack(spacing: 6) { label }
+            .foregroundStyle(isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 7)
+            .frame(minHeight: 26)
     }
 }
 

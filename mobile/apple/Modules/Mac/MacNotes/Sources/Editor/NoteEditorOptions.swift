@@ -13,6 +13,8 @@ struct NoteEditorOptions {
     var offersSubpages = false
     /// The identity of the note, by which copied subpages know the note they came from.
     var noteId = ""
+    /// The tenant of the page the note is on, which its links and subpages are opened in.
+    var spaceId: String?
     /// Whether the note is kept as text by its owner, who saves it.
     var keepsText = false
     /// Whether the note is a part of a page, which stays when the note is gone.
@@ -22,8 +24,8 @@ struct NoteEditorOptions {
     /// The names of the pages above it, outermost first.
     var trail: [String] = []
     var onFocus: @MainActor (Bool) -> Void = { _ in }
-    /// Gets the Markdown of a note kept as text.
-    var onTextChanged: @MainActor (String) -> Void = { _ in }
+    /// Gets the Markdown of a note kept as text, and the owner's text it was typed over when the owner has another one.
+    var onTextChanged: @MainActor (String, String?) -> Void = { _, _ in }
     /// The caret leaves the first line of the note upward; `false` when nothing is there to take it.
     var onLeaveUp: @MainActor () -> Bool = { false }
 }

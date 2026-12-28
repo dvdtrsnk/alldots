@@ -118,7 +118,7 @@ private enum TableDefaults {
         case .date: 122
         case .select: 134
         case .multiSelect: 168
-        case .relation: 190
+        case .relation, .member: 190
         case .text, .url: 180
         case .longText: 210
         case .file: 220

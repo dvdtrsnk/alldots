@@ -23,6 +23,14 @@ class ScheduleRulesTest {
         assertNull(ScheduleRules.lengthMinutes(timed.copy(timeFrom = null)))
     }
 
+    @Test fun `the length counts the days between the start and the end`() {
+        val night = Schedule("2026-12-31", "22:00", "02:00", endDate = "2027-01-01")
+        assertEquals(240, ScheduleRules.lengthMinutes(night))
+        assertEquals(240 + 24 * 60, ScheduleRules.lengthMinutes(night.copy(endDate = "2027-01-02")))
+        assertEquals(90, ScheduleRules.lengthMinutes(timed.copy(endDate = timed.date)))
+        assertEquals(night.copy(timeFrom = "23:00", timeTo = "03:00"), ScheduleRules.withTimeFrom(night, "23:00"))
+    }
+
     @Test fun `removing the date removes every time`() {
         assertEquals(Schedule(null, null, null), ScheduleRules.withDate(timed, null))
     }

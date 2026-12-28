@@ -60,7 +60,8 @@ private struct RelatedButton: View {
 
     /// The threads of an item are its mail to the person; the database's own name is the server's word for it.
     private var name: String {
-        collection.databaseKey == DatabaseKey.threads
+        if let mail = collection.projectMail { return mail.projectName }
+        return collection.databaseKey == DatabaseKey.threads
             ? String(localized: "item.related.mail", bundle: .module)
             : collection.name
     }

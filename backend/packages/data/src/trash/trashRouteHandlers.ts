@@ -3,11 +3,13 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import type { ModuleCatalogs } from "@alldots/module-registry";
 import { getCalendarClock, type CalendarClock } from "../calendarTime.js";
+import { withCalendarLocks } from "../calendar/calendarLockRead.js";
 import { requireSingleRow, withSavepoint, withTransaction, type Queryable } from "../db/pool.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import { databaseRestoreWithClient } from "../chokePoint/databaseOps.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import { restoreItemWithClient } from "../chokePoint/itemTrash.js";
+import { withoutWithheldProperties } from "../tenancy/withheldProperties.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { MAX_SUBPAGE_CHAIN } from "../docs/pageOwnerDatabase.js";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
@@ -149,7 +151,7 @@ interface PageRowInfo {
 }
 
 interface TrashRootsPage {
-  /** At most `limit` rows, with the rollups over a closed database hidden. */
+  /** At most `limit` rows, without the rollups over a closed database and the values withheld from the reader. */
   roots: TrashRootRow[];
   /** Whether a root follows `roots`. */
   hasMore: boolean;
@@ -254,6 +256,16 @@ async function hideClosedRollups(
   return shown.map(({ row, computed }) => ({ ...row, computed }));
 }
 
+/** Without the values a space tells its owner alone, which every other read of the item leaves out for the reader. */
+async function hideWithheldProperties(client: PoolClient, rows: readonly TrashRootRow[]): Promise<TrashRootRow[]> {
+  const shown = await withoutWithheldProperties(
+    client,
+    rows.map((row) => ({ row, databaseId: row.database_id, properties: row.properties })),
+    new Map(rows.map((row) => [row.database_id, row.owner_module_id])),
+  );
+  return shown.map(({ row, properties }) => ({ ...row, properties }));
+}
+
 /** One REPEATABLE READ transaction, so the page, `totalCount` and referenced databases and ancestors share a snapshot. */
 async function readTrashRootsPage(
   client: PoolClient,
@@ -273,7 +285,10 @@ async function readTrashRootsPage(
     params,
   );
   const totalCount = await countRoots(client, rootParams);
-  const roots = await hideClosedRollups(client, rows.slice(0, limit), databaseIds.closed);
+  const roots = await hideWithheldProperties(
+    client,
+    await hideClosedRollups(client, rows.slice(0, limit), databaseIds.closed),
+  );
   const pages = await readPageRowInfo(client, roots, databaseIds.all);
   return { roots, hasMore: rows.length > limit, pages, totalCount, clock: await getCalendarClock(client) };
 }
@@ -393,7 +408,7 @@ function daysUntil(clock: CalendarClock, purgeAt: Date, now: Date): number {
  * System databases are named in the caller's `users.locale`.
  */
 export function createTrashItemsRouteHandler(pool: Pool) {
-  return async (ctx: RouteLocale & RouteUrl): Promise<CustomRouteResult> => {
+  return async (ctx: RouteLocale & RouteUser & RouteUrl): Promise<CustomRouteResult> => {
     const url = requestUrl(ctx.req);
     const limit = readLimit(url.searchParams.get("limit"));
     const cursor = readCursor(url.searchParams.get("cursor"));
@@ -427,7 +442,19 @@ export function createTrashItemsRouteHandler(pool: Pool) {
       };
     });
     const nextCursor = page.hasMore && last ? encodeCursor({ at: last.deleted_at_exact, id: last.id }) : null;
-    return { status: 200, body: { items, totalCount: page.totalCount, nextCursor } };
+    const locked = await withCalendarLocks(
+      pool,
+      ctx.identity.user.id,
+      items.map((entry) => entry.item),
+    );
+    return {
+      status: 200,
+      body: {
+        items: items.map((entry, index) => ({ ...entry, item: locked[index] })),
+        totalCount: page.totalCount,
+        nextCursor,
+      },
+    };
   };
 }
 
@@ -523,8 +550,9 @@ function parseRestoreBody(body: unknown): { itemIds: string[]; databaseIds: stri
 }
 
 /**
- * `database_archived` or a restore hook's `409` (a Journal day whose period has a live entry). Anything else is a
- * defect or outage and is not mapped.
+ * `database_archived` or a restore hook's `409` (a Journal day whose period has a live entry). Anything else is not
+ * mapped and aborts the request, a hook's 403 included (a space's MCP server restored by a member who is not the
+ * owner).
  */
 function refusalOfItemRestore(error: unknown): "database_archived" | "conflict" | undefined {
   if (error instanceof ForbiddenError && error.code === "database_archived") return "database_archived";

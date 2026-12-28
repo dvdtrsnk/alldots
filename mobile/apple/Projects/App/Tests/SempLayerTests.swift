@@ -9,7 +9,7 @@ final class SempLayerTests: XCTestCase {
     // MARK: - Tests
     @MainActor
     func testTheBubbleIsAwayWhileTheChatIsOnScreenAndBackOnceItClosed() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         let region = SempLayerHitRegion()
         try await window.show(

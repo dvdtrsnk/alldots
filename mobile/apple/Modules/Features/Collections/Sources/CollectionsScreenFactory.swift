@@ -50,17 +50,23 @@ public enum CollectionsScreenFactory {
     /// The detail of any item: its properties, its page and the collections connected to it. A project has the
     /// layout of a project, with its tasks, its subprojects, the collections that can point at it and its notes, which
     /// `makeNote` makes the model of.
+    ///
+    /// `memberPicker` builds the screen that picks members of a space for a member property: it receives the user ids
+    /// chosen now and calls `confirmed` with the ones the person chose. A personal item has no member property.
     public static func item(
         itemId: String,
         databaseKey: String? = nil,
         makeModel: @escaping @MainActor () -> any ItemScreenModel,
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
+        memberPicker: @escaping @MainActor (_ chosen: [String], _ confirmed: @escaping @MainActor ([String]) -> Void)
+            -> AnyView,
         router: any CollectionsRouting
     ) -> some View {
         ItemScreen(
             viewModel: ItemViewModel(itemId: itemId, model: makeModel(), router: router),
             databaseKey: databaseKey,
-            makeNote: makeNote
+            makeNote: makeNote,
+            memberPicker: memberPicker
         )
     }
 
@@ -70,10 +76,16 @@ public enum CollectionsScreenFactory {
         itemId: String,
         makeModel: @escaping @MainActor () -> any ItemScreenModel,
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
+        memberPicker: @escaping @MainActor (_ chosen: [String], _ confirmed: @escaping @MainActor ([String]) -> Void)
+            -> AnyView,
         router: any CollectionsRouting
     ) -> some View {
         ItemSheet {
-            ItemScreen(viewModel: ItemViewModel(itemId: itemId, model: makeModel(), router: router), makeNote: makeNote)
+            ItemScreen(
+                viewModel: ItemViewModel(itemId: itemId, model: makeModel(), router: router),
+                makeNote: makeNote,
+                memberPicker: memberPicker
+            )
         }
     }
 }

@@ -2,7 +2,8 @@ import CoreKit
 import Foundation
 
 /// Turns the typed values of an item into the short text a cell or a property shows. Dates near today go by name,
-/// any other as weekday, day and month.
+/// any other as weekday, day and month. The calendar is that of the ISO days, whatever the region of this Mac uses: a
+/// year of another one would be stored as a Gregorian year.
 struct FieldFormat {
 
     // MARK: - Dependencies
@@ -11,7 +12,7 @@ struct FieldFormat {
     private let now: Date
 
     // MARK: - Init
-    init(calendar: Calendar = .current, locale: Locale = .current, now: Date = Date()) {
+    init(calendar: Calendar = IsoDay.calendar, locale: Locale = .current, now: Date = Date()) {
         self.calendar = calendar
         self.locale = locale
         self.now = now
@@ -84,6 +85,7 @@ struct FieldFormat {
         case .clock(let time): self.time(time)
         case .choices(let options): options.map(\.label).joined(separator: ", ")
         case .targets(let targets): targets.map(\.title).joined(separator: ", ")
+        case .members(let members): members.isEmpty ? nil : members.map(\.name).joined(separator: ", ")
         case .blob(_, let filename, let mimeType, _): filename ?? mimeType
         }
     }

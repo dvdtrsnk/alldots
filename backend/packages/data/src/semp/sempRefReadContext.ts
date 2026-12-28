@@ -51,6 +51,13 @@ async function itemTitle(client: PoolClient, item: ItemRow): Promise<string> {
   return typeof value === "string" ? Array.from(value).slice(0, 500).join("") : "";
 }
 
+/** The live items among `itemIds`, once each, in the order of their first mention. */
+async function itemsInOrder(client: PoolClient, itemIds: readonly string[]): Promise<ItemRow[]> {
+  const ids = [...new Set(itemIds)];
+  const byId = new Map((await getItemsByIds(client, ids)).map((item) => [item.id, item]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
 async function splitHiddenTargets(
   client: PoolClient,
   targets: ItemRow[],
@@ -98,7 +105,7 @@ async function relatedNames(
       .map((edge) => (edge.item_a === item.id ? edge.item_b : edge.item_a));
     // A hidden target is dropped before anything of it is read.
     const hiddenTargetIds = await listAppModuleHiddenItemIds(client, edgeTargetIds, { lock: "" });
-    const targets = await getItemsByIds(
+    const targets = await itemsInOrder(
       client,
       edgeTargetIds.filter((id) => !hiddenTargetIds.has(id)),
     );
@@ -139,11 +146,7 @@ async function inboxRelatedItems(
   // A related Inbox item or card that a disabled app module hides is left out, as in `relatedNames`.
   const hiddenIds = await listAppModuleHiddenItemIds(client, edgeIds, { lock: "" });
   const ids = edgeIds.filter((id) => !hiddenIds.has(id));
-  const { readable, hidden } = await splitHiddenTargets(
-    client,
-    await getItemsByIds(client, ids),
-    unreadableDatabaseIds,
-  );
+  const { readable, hidden } = await splitHiddenTargets(client, await itemsInOrder(client, ids), unreadableDatabaseIds);
   const related = await projectItemsForRead(client, readable);
   return {
     items: [...related.map((entry) => ({ id: entry.id, properties: entry.properties })), ...hidden],

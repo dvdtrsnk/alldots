@@ -26,6 +26,12 @@ final class FieldFormatTests: XCTestCase {
         XCTAssertFalse(format.isToday("2026-12-24"))
     }
 
+    func testADayIsStoredInTheGregorianCalendarByDefault() throws {
+        let now = try XCTUnwrap(IsoDay.date(from: "2026-12-23"))
+        XCTAssertEqual(FieldFormat().iso(from: now), "2026-12-23")
+        XCTAssertEqual(FieldDraft.day("24. 12. 2026", locale: Locale(identifier: "cs_CZ")), "2026-12-24")
+    }
+
     func testADayReadFromItsISOTextIsWrittenBackTheSame() throws {
         let format = try format()
         XCTAssertEqual(try format.iso(from: XCTUnwrap(format.date(fromISO: "2026-03-09"))), "2026-03-09")

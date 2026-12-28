@@ -4,10 +4,14 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { getTenantUserId } from "../../auth/usersStore.js";
+import { getTenantKind, getTenantUserId } from "../../auth/usersStore.js";
+import { getItemById } from "../../chokePoint/itemsStore.js";
 import { normalizeEmailAddress } from "../../mail/personEmailIndexStore.js";
 import { writeNotification } from "../../notifications/notify.js";
 import { logger } from "../logger.js";
+import type { RemoteEvent } from "./adapter.js";
+import type { CalendarSyncIds } from "./calendarSyncStore.js";
+import { textOf } from "./remoteEventPatch.js";
 
 /** A pass with more changes than this in one calendar writes one summary instead. */
 const SUMMARY_THRESHOLD = 3;
@@ -113,6 +117,52 @@ async function writeEventNotice(
   });
 }
 
+/** The calendar's name for a notification: its own, else the provider's, else the account's. */
+export async function accountCalendarName(
+  client: PoolClient,
+  { ids, calendarItemId, accountItemId }: { ids: CalendarSyncIds; calendarItemId: string; accountItemId: string },
+): Promise<string> {
+  const calendar = await getItemById(client, ids.calendarsDatabaseId, calendarItemId);
+  const account = await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
+  return (
+    textOf(calendar?.properties.name) ??
+    textOf(calendar?.properties.remoteName) ??
+    textOf(account?.properties.name) ??
+    ""
+  );
+}
+
+/**
+ * Tells the tenant's user that a series of theirs which a space has as an Event ends earlier, and that the series which
+ * goes on after it, the personal Event `eventItemId`, is in their own calendar only.
+ */
+export async function notifySeriesSplit(
+  client: PoolClient,
+  calendar: { ids: CalendarSyncIds; calendarItemId: string; accountItemId: string },
+  eventItemId: string,
+  { fields }: Pick<RemoteEvent, "fields">,
+): Promise<void> {
+  const userId = await getTenantUserId(client);
+  if (userId === null) {
+    logger.warn({ eventItemId, reason: "no_tenant_user" }, "split series not notified");
+    return;
+  }
+  await writeNotification(client, {
+    userId,
+    kind: "calendar_event_changed",
+    titleParams: { calendar: await accountCalendarName(client, calendar) },
+    bodyKey: "calendarChange.seriesSplit",
+    bodyParams: {
+      event: fields.name === null ? null : Array.from(fields.name).slice(0, EVENT_NAME_MAX_CHARACTERS).join(""),
+    },
+    linkHref: `?page=event&id=${eventItemId}`,
+    sourceTable: "items",
+    sourceId: eventItemId,
+    transitionInstance: "seriesSplit",
+    payload: { eventId: eventItemId, calendarId: calendar.calendarItemId },
+  });
+}
+
 /**
  * Runs in the apply's transaction, so the notifications commit or roll back with the changes they announce. A replay
  * of the same provider versions writes nothing new (`writeNotification`'s dedupe). `calendars` are the notify-on
@@ -133,6 +183,8 @@ export async function notifyCalendarChanges(
   );
   for (const notice of input.notices) byCalendar.get(notice.calendarItemId)?.push(notice);
   if (![...byCalendar.values()].some((notices) => notices.length > 0)) return;
+  // A space notifies no one of calendar changes.
+  if ((await getTenantKind(client)) === "space") return;
   const userId = await getTenantUserId(client);
   if (userId === null) {
     logger.warn({ accountItemId: input.accountItemId, reason: "no_tenant_user" }, "calendar changes not notified");

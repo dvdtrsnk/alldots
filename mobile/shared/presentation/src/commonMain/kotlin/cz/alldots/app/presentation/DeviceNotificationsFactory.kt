@@ -9,6 +9,7 @@ import cz.alldots.app.domain.LoadSleepSchedule
 import cz.alldots.app.domain.PushRepository
 import cz.alldots.app.domain.RegisterPushSubscription
 import cz.alldots.app.domain.SleepRepository
+import cz.alldots.app.domain.SpaceReminderCalendars
 import kotlinx.coroutines.flow.Flow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -27,10 +28,11 @@ class DeviceNotificationsFactory(
     private val sleep: SleepRepository,
     private val subscriptions: PushSubscriptionStorage,
     private val changes: Flow<Unit>,
+    private val spaces: SpaceReminderCalendars = SpaceReminderCalendars.None,
 ) {
     fun deviceNotifications(): DeviceNotifications = DeviceNotifications(
         RegisterPushSubscription(push, subscriptions),
-        LoadDeviceReminders(calendar, sleep, preferences),
+        LoadDeviceReminders(calendar, sleep, preferences, spaces),
         LoadAppBadge(push, preferences),
         changes,
         loadSleepSchedule = LoadSleepSchedule(sleep),

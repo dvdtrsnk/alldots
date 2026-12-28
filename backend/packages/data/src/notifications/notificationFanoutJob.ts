@@ -26,6 +26,10 @@ import type {
 import { apnsTarget, webPushTarget } from "../push/pushTargets.js";
 import type { PushSubscriptionRow } from "../push/types.js";
 import { findSleepMuteUntil } from "../sleep/sleepMuteWindow.js";
+import { getTenantKind } from "../auth/usersStore.js";
+import { currentTenantScope } from "@alldots/shared";
+import { getSpaceProfile } from "../tenancy/spaceProfilesStore.js";
+import { belongsToCurrentTenant, inPersonalTenantOf } from "../tenancy/userTenants.js";
 import { computeBadgeForUser } from "./badgeCount.js";
 import { logger } from "./logger.js";
 import { policyForKind, type NotificationKindPolicy, type NotificationSeverity } from "./notificationKinds.js";
@@ -34,6 +38,12 @@ import {
   type NotificationPreferences,
   type NotificationProblemsLevel,
 } from "./notificationPreferencesStore.js";
+
+/** A device message carries no more of a body; the notification has it whole. */
+const DEVICE_BODY_MAX_CHARACTERS = 500;
+
+/** By code points, so that no character is cut in half. */
+const firstCharacters = (text: string, max: number): string => Array.from(text).slice(0, max).join("");
 
 export function notificationFanoutJobKey(notificationId: string): string {
   return `notification-fanout:${notificationId}`;
@@ -71,10 +81,18 @@ async function enqueueDeferredNotificationFanout(
   );
 }
 
-/** `null` sends now. A failed sleep-data read also answers `null`, so it can never hold a push back. */
-async function sleepMuteUntilOrNull(pool: Pool, notificationId: string, now: Date): Promise<Date | null> {
+/**
+ * `null` sends now. A failed sleep-data read also answers `null`, so it can never hold a push back. The recipient's
+ * sleep data is read in their personal tenant, whichever tenant the notification lives in.
+ */
+async function sleepMuteUntilOrNull(
+  pool: Pool,
+  notificationId: string,
+  userId: string,
+  now: Date,
+): Promise<Date | null> {
   try {
-    return await withTransaction(pool, (client) => findSleepMuteUntil(client, now));
+    return await inPersonalTenantOf(pool, userId, (client) => findSleepMuteUntil(client, now));
   } catch (error) {
     logger.error(
       { notificationId, errorName: error instanceof Error ? error.name : typeof error },
@@ -163,12 +181,14 @@ function apnsFieldsFor(notification: NotificationRow): NotificationApnsFields | 
     return { category: CALENDAR_INVITATION_PUSH_CATEGORY, data: { invitation_id: notification.sourceId } };
   }
   if (policyForKind(notification.kind).category === "calendarChanges") {
-    // A summary of several changes names only its calendar, so the app opens no single Event for it.
-    const { eventId, calendarId } = notification.payload;
+    // A summary of several changes names only its calendar, so the app opens no single Event for it. A space's Event
+    // names its space, because the notification itself is in the member's personal tenant, where the Event is not.
+    const { eventId, calendarId, spaceId } = notification.payload;
     return {
       data: {
         ...(typeof calendarId === "string" ? { calendar_id: calendarId } : {}),
         ...(typeof eventId === "string" ? { event_id: eventId } : {}),
+        ...(typeof spaceId === "string" ? { space_id: spaceId } : {}),
       },
     };
   }
@@ -186,10 +206,14 @@ export interface NotificationFanoutDependencies extends PushSenders {
 
 /**
  * Preferences are read when the job runs, so later changes are honored; a filtered notification
- * stays in the in-app list. Non-approval pushes inside the sleep window are re-enqueued for the
- * wake time, which re-checks (a wake time moved earlier does not send earlier). A notification of a
- * disabled app module (`getNotificationById` answers `null`) sends nothing when the job handles it,
- * whether first or re-checked after a hold; enabling the app module later queues no new job for it.
+ * stays in the in-app list. The policy is the recipient's own whichever tenant the notification lives in: preferences
+ * and sleep data come from their personal tenant, and the badge sums their personal tenant and their spaces. A push of
+ * a space's notification names the space, and goes to a recipient who is still an active member of it. Non-approval
+ * pushes inside the sleep window are re-enqueued for the wake time, which re-checks (a wake time moved earlier does
+ * not send earlier). A notification of a disabled app module (`getNotificationById` answers `null`) sends nothing when the job handles it,
+ * whether first or re-checked after a hold; enabling the app module later queues no new job for it. A notification
+ * resolved by the time a run reads it is not sent either, on a first, a held or a retried run: its dismissal is already
+ * queued, and a push sent after that dismissal would stay on the device. One resolved after that read may still be sent.
  *
  * `push_deliveries` is the durable per-(notification, registration) dedup key, so a retried job
  * never sends a pair twice. Transient failures are collected and rethrown after every pending
@@ -203,17 +227,31 @@ export async function handleNotificationFanoutTask(
   dependencies: NotificationFanoutDependencies = defaultPushSenders,
 ): Promise<void> {
   const notification = await withTransaction(pool, (client) => getNotificationById(client, input.notificationId));
-  // Unknown, or hidden because its app module is disabled: nothing is sent and no delivery row is claimed.
-  if (!notification) return;
+  // Unknown, hidden because its app module is disabled, or resolved: nothing is sent and no delivery row is claimed.
+  if (!notification || notification.resolvedAt !== null) return;
 
-  const preferences = await withTransaction(pool, (client) => getNotificationPreferences(client, notification.userId));
+  // A recipient who is no longer an active member of the space gets no push.
+  const space = await withTransaction(pool, async (client) => {
+    if ((await getTenantKind(client)) !== "space") return null;
+    if (!(await belongsToCurrentTenant(client, notification.userId))) return undefined;
+    const profile = await getSpaceProfile(client);
+    const scope = currentTenantScope();
+    if (scope?.kind !== "tenant" || !profile) throw new Error("A space notification has no space in scope");
+    return { id: scope.tenantId, name: profile.name };
+  });
+  if (space === undefined) return;
+
+  // The recipient's own policy, read in their personal tenant.
+  const preferences = await inPersonalTenantOf(pool, notification.userId, (client) =>
+    getNotificationPreferences(client, notification.userId),
+  );
   const policy = policyForNotification(notification);
   const interruptionLevel = pushInterruptionLevelFor(policy, preferences);
   if (interruptionLevel === null) return;
 
   if (policy.category !== "approvals") {
     const now = dependencies.now ?? (() => new Date());
-    const muteUntil = await sleepMuteUntilOrNull(pool, notification.id, now());
+    const muteUntil = await sleepMuteUntilOrNull(pool, notification.id, notification.userId, now());
     if (muteUntil !== null) {
       await withTransaction(pool, (client) => enqueueDeferredNotificationFanout(client, notification.id, muteUntil));
       return;
@@ -237,18 +275,19 @@ export async function handleNotificationFanoutTask(
   const statusByRegistrationId = new Map(statuses.map((status) => [status.pushSubscriptionId, status]));
 
   // Computed after the filters so a held or filtered notification costs no badge query.
-  const badge = await withTransaction(pool, (client) => computeBadgeForUser(client, notification.userId));
+  const badge = await computeBadgeForUser(pool, notification.userId);
   const apns = apnsFieldsFor(notification);
   const payload: NotificationPushPayload = {
     notificationId: notification.id,
     title: notification.title,
-    body: notification.body,
+    body: notification.body === null ? null : firstCharacters(notification.body, DEVICE_BODY_MAX_CHARACTERS),
     linkHref: notification.linkHref,
     interruptionLevel,
     sourceTable: notification.sourceTable,
     sourceId: notification.sourceId,
     kind: notification.kind,
     badge,
+    ...(space === null ? {} : { space }),
     ...(apns === undefined ? {} : { apns }),
   };
   const transientFailures: unknown[] = [];

@@ -34,6 +34,14 @@ final class InboxDesk: ObservableObject {
         var canOpen: Bool
         /// A decided request of Semp cannot be taken back.
         let canUndo: Bool
+        /// Where an item that was created in a shared project was saved.
+        var savedInSpace: String?
+
+        /// Takes note of what the decision created.
+        mutating func take(_ result: InboxResult) {
+            if result.spaceId != nil { savedInSpace = result.savedInSpaceText }
+            if result.itemId != nil { canOpen = true }
+        }
     }
 
     // MARK: - Dependencies
@@ -315,8 +323,7 @@ extension InboxDesk {
     func end(_ edit: SourceEdit, saving text: String?) {
         writing.sourceDrafts[edit.itemId] = nil
         editing = nil
-        guard let text, text != edit.original else { return }
-        writing.save(text, of: edit.itemId)
+        if let text { writing.save(text, of: edit.itemId, stored: edit.original) }
     }
 
     func delete(_ item: JournalInboxItem) { writing.delete(item.id) }

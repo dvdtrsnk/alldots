@@ -12,6 +12,7 @@ import { createPropertyOps } from "./propertyOps.js";
 import { createRelationPropertyOps } from "./relationPropertyOps.js";
 import { createRelationOps } from "./relationOps.js";
 import { createItemWriteOps } from "./itemWrites.js";
+import { createPersonalValueOps } from "./personalValueOps.js";
 import { createItemWithRelationsOps } from "./itemCreateWithRelations.js";
 import { createPropertyOptionRemovalOps } from "./propertyOptionRemoval.js";
 import { createValueLinkOps } from "./valueLinkOps.js";
@@ -70,6 +71,7 @@ export function createChokePoint(
     createRelationPropertyOps(deps),
     createRelationOps(deps),
     createItemWriteOps(deps),
+    createPersonalValueOps(deps),
     createItemWithRelationsOps(deps),
     createPropertyOptionRemovalOps(deps),
     createItemReadOps(deps),

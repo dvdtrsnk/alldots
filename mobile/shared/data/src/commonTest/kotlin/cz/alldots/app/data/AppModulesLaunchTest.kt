@@ -15,12 +15,14 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -226,7 +228,7 @@ private class Launch(
     suspend fun keptPage(itemId: String): String? {
         val before = server.reachable
         server.reachable = false
-        val read = layer.pages.read(itemId)
+        val read = layer.pages.read(itemId, null)
         server.reachable = before
         return (read as? RepositoryResult.Content)?.value?.markdown
     }
@@ -264,7 +266,7 @@ class AppModulesLaunchTest {
     private suspend fun TestScope.firstLaunch(load: Boolean = true) {
         val first = launch()
         (BOOKS_READS + OTHER_READS).forEach { first.api.send(it.method, it.path, it.query, it.body) }
-        listOf("b1", "t1").forEach { first.layer.pages.read(it) }
+        listOf("b1", "t1").forEach { first.layer.pages.read(it, null) }
         if (load) first.api.loadedAppModules.refresh()
     }
 
@@ -329,6 +331,25 @@ class AppModulesLaunchTest {
 
             assertTrue(launch.isKept(BOOKS_READS.first()))
             assertEquals("Page of b1", launch.keptPage("b1"))
+        }
+
+    @Test fun `a note page read that adopts the kept list tells the windows`() =
+        runTest {
+            firstLaunch()
+            val launch = launch()
+            var told = 0
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+                launch.layer.changes.collect { told += 1 }
+            }
+            server.reachable = false
+            launch.api.send(HttpMethod.Get, "/api/mail/threads")
+            runCurrent()
+            assertEquals(0, told)
+
+            assertEquals("Page of t1", launch.keptPage("t1"))
+            runCurrent()
+
+            assertEquals(1, told)
         }
 
     @Test fun `a read of an app module's database before the list is loaded goes to the server alone`() =
@@ -472,10 +493,10 @@ class AppModulesLaunchTest {
         runTest {
             firstLaunch()
             val first = launch()
-            first.layer.pages.read("zz")
+            first.layer.pages.read("zz", null)
             // The person wrote on the page of a book while the server could not be reached.
             server.reachable = false
-            first.layer.pages.write("b1", "my text", "\"v1\"", "Page of b1")
+            first.layer.pages.write("b1", "my text", "\"v1\"", "Page of b1", null)
             server.reachable = true
             val launch = launch()
 

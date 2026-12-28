@@ -126,6 +126,11 @@ class ItemEditsWaitTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(ItemPhase.ERROR, vm.state.value.phase)
         assertFalse(vm.state.value.saving)
+        // Another read that fails too does not drop it.
+        vm.onAction(ItemAction.Refresh)
+        runCurrent()
+        assertEquals(ItemPhase.ERROR, vm.state.value.phase)
+        assertNull(vm.state.value.writeFailure)
 
         fake.itemAnswer = { RepositoryResult.Content(stored) }
         vm.onAction(ItemAction.Retry)
@@ -208,6 +213,7 @@ class ItemEditsWaitTest : MainDispatcherTest() {
         vm.onAction(ItemAction.Edit.ToggleChoice("tags", "a"))
         assertTrue(vm.state.value.saving)
         runCurrent()
+        assertNull(vm.state.value.writeFailure, "The next edit clears the failure although it waits")
         assertEquals("v1", written.last().first, "The item is read again first")
         assertEquals(FieldValue.Choices(listOf("b")), stored.values["tags"])
         assertFalse(vm.state.value.saving)

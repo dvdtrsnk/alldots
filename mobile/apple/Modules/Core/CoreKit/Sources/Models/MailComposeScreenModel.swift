@@ -119,7 +119,8 @@ public enum MailComposePhase: Equatable, Sendable {
 
 /// A message being written. The subject and the text belong to the screen's fields: `initialSubject` and
 /// `initialBody` seed them once when the draft is ready, and the fields come back with `send`. `refusal` and
-/// `sendRefusal` name the reason the server gave for refusing the reply's draft or the send.
+/// `sendRefusal` name the reason the server gave for refusing the reply's draft or the send. `seenIn` names the shared
+/// projects whose members will read what is sent; a send that finds more of them shows them and waits to be asked again.
 public struct MailComposeState: Equatable, Sendable {
 
     public var phase: MailComposePhase
@@ -142,6 +143,7 @@ public struct MailComposeState: Equatable, Sendable {
     public var savePhase: MailDraftSavePhase
     public var saveFailure: FailureKind?
     public var saveRefusal: MailRefusal?
+    public var seenIn: [String]
 
     public init(
         phase: MailComposePhase = .loading,
@@ -163,7 +165,8 @@ public struct MailComposeState: Equatable, Sendable {
         attachments: [MailComposeAttachment] = [],
         savePhase: MailDraftSavePhase = .idle,
         saveFailure: FailureKind? = nil,
-        saveRefusal: MailRefusal? = nil
+        saveRefusal: MailRefusal? = nil,
+        seenIn: [String] = []
     ) {
         self.phase = phase
         self.refusal = refusal
@@ -185,6 +188,7 @@ public struct MailComposeState: Equatable, Sendable {
         self.savePhase = savePhase
         self.saveFailure = saveFailure
         self.saveRefusal = saveRefusal
+        self.seenIn = seenIn
     }
 }
 

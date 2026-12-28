@@ -5,9 +5,10 @@ import SwiftUI
 @MainActor
 public protocol HabitsRouting: AnyObject {
 
-    /// The Podrobnosti sheet of the task `taskId`, the open occurrence of a habit. The detail of the habit presents it
-    /// over itself, so that the habit stays under it and closing the task returns to the habit.
-    func taskDetails(taskId: String) -> AnyView
+    /// The Podrobnosti sheet of the task `taskId` of the tenant `spaceId`, the open occurrence of a habit. The detail
+    /// of the habit presents it over itself, so that the habit stays under it and closing the task returns to the
+    /// habit.
+    func taskDetails(taskId: String, spaceId: String?) -> AnyView
 }
 
 /// A router for previews: it opens nothing.
@@ -15,5 +16,5 @@ public protocol HabitsRouting: AnyObject {
 final class PreviewHabitsRouter: HabitsRouting {
 
     // MARK: - Protocol conformance
-    func taskDetails(taskId: String) -> AnyView { AnyView(EmptyView()) }
+    func taskDetails(taskId: String, spaceId: String?) -> AnyView { AnyView(EmptyView()) }
 }

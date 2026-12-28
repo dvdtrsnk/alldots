@@ -64,7 +64,8 @@ private extension RecordingsViewModel {
 
     func route(_ effect: RecordingsEffect) {
         switch effect {
-        case .openTranscript(let recordingId): router.showTranscript(recordingId: recordingId)
+        case .openTranscript(let recordingId, let spaceId):
+            router.showTranscript(recordingId: recordingId, spaceId: spaceId)
         case .close: isClosing = true
         }
     }

@@ -13,6 +13,10 @@ import kotlinx.serialization.json.intOrNull
 /** Longer than any interval the server stores, and short enough to count its periods with. */
 private const val LONGEST_INTERVAL = 1000
 private const val LONGEST_MONTH = 31
+private const val MOST_WEEKDAYS_IN_MONTH = 5
+
+/** The last day, or the last such weekday or workday, of a month. */
+private const val LAST = -1
 
 /**
  * A stored rule missing a field its kind needs, or holding one of the wrong type or outside the calendar; read as no
@@ -42,6 +46,8 @@ private val RepeatRule.isInCalendar: Boolean
     get() = interval in 1..LONGEST_INTERVAL &&
         (month ?: 1) in 1..MONTHS_IN_YEAR &&
         (day ?: 1) in 1..LONGEST_MONTH &&
+        monthDays.all { it == LAST || it in 1..LONGEST_MONTH } &&
+        (ordinal ?: 1).let { it == LAST || it in 1..MOST_WEEKDAYS_IN_MONTH } &&
         (count ?: 1) >= 1
 
 private fun JsonObject.floatingRepeatRule(): RepeatRule {

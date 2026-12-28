@@ -5,7 +5,7 @@ import MacKit
 
 /// The files dropped or picked at once, uploaded one after the other, because the shared ViewModel takes one at a
 /// time and drops what comes while it saves another. The queue holds the store, so a batch is finished also when its
-/// page went away.
+/// page went away, but not once the session ended: the rest would go to whoever signs in next.
 @MainActor
 final class UploadQueue: ObservableObject {
 
@@ -25,14 +25,15 @@ final class UploadQueue: ObservableObject {
         let isRunning = progress != nil
         progress = (progress?.current ?? 0, (progress?.total ?? 0) + urls.count)
         guard !isRunning else { return }
-        Task { await run(store) }
+        let session = MacPageWork.shared.endedSessions
+        Task { await run(store, session: session) }
         MacPageWork.shared.keep(while: { self.progress != nil }, isRefused: { !self.failures.isEmpty })
     }
 
     func dismissFailures() { failures = [] }
 
     // MARK: - Private
-    private func run(_ store: CollectionStore) async {
+    private func run(_ store: CollectionStore, session: Int) async {
         while !waiting.isEmpty {
             let url = waiting.removeFirst()
             progress = progress.map { ($0.current + 1, $0.total) }
@@ -42,18 +43,22 @@ final class UploadQueue: ObservableObject {
             }
             // An item the person names meanwhile is saved first.
             await saved(store)
+            guard MacPageWork.shared.endedSessions == session else { break }
             store.write(.write(.upload(filename: file.filename, mimeType: file.mimeType, base64: file.base64)))
             await saved(store)
             if let failure = store.currentState.uploadFailure {
                 failures.append(Self.sentence("collection.upload.refused", file.filename, failure.kind.macMessage))
             }
         }
+        waiting = []
         progress = nil
     }
 
-    /// Waits until the collection saves nothing; every request of the shared layer ends by a time limit.
+    /// Waits until the collection is read and saves nothing; every request of the shared layer ends by a time limit.
     private func saved(_ store: CollectionStore) async {
-        while store.currentState.creating { try? await Task.sleep(for: .milliseconds(50)) }
+        while store.currentState.creating || store.currentState.phase == .loading {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     private static func sentence(_ key: String.LocalizationValue, _ arguments: String...) -> String {

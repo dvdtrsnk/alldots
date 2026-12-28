@@ -95,7 +95,10 @@ let project = Project(
             ]),
             sources: ["Sources/**"],
             resources: ["Resources/**"],
-            scripts: [AlldotsProject.kotlinFrameworkScript(.embed)],
+            scripts: [
+                AlldotsProject.kotlinFrameworkScript(.embed),
+                AlldotsProject.localNetworkingInDebugScript,
+            ],
             dependencies: [
                 .project(target: "CoreKit", path: "../../Modules/Core/CoreKit"),
                 .project(target: "Dependencies", path: "../../Modules/Core/Dependencies"),
@@ -112,6 +115,8 @@ let project = Project(
                 .project(target: "HabitsFeature", path: "../../Modules/Features/Habits"),
                 .project(target: "RecordingsFeature", path: "../../Modules/Features/Recordings"),
                 .project(target: "SleepFeature", path: "../../Modules/Features/Sleep"),
+                .project(target: "SharingFeature", path: "../../Modules/Features/Sharing"),
+                .project(target: "SpacesFeature", path: "../../Modules/Features/Spaces"),
                 .project(target: "InboxFeature", path: "../../Modules/Features/Inbox"),
                 .project(target: "TasksFeature", path: "../../Modules/Features/Tasks"),
                 .external(name: "NavigatorUI"),
@@ -151,6 +156,7 @@ let project = Project(
                 .project(target: "AccountFeature", path: "../../Modules/Features/Account"),
                 .project(target: "OverviewFeature", path: "../../Modules/Features/Overview"),
                 .project(target: "SempFeature", path: "../../Modules/Features/Semp"),
+                .project(target: "SharingFeature", path: "../../Modules/Features/Sharing"),
                 .external(name: "NavigatorUI"),
             ],
             resources: [.folderReference(path: "Entitlements")]
@@ -172,6 +178,7 @@ let project = Project(
             sources: [
                 "UITests/**",
                 "Sources/AppIdentifiers.swift",
+                "../../Modules/Core/NoteEditor/Sources/NoteEditorIdentifiers.swift",
                 "../../Modules/Features/Account/Sources/AccountIdentifiers.swift",
                 "../../Modules/Features/Auth/Sources/AuthIdentifiers.swift",
                 "../../Modules/Features/Collections/Sources/CollectionsIdentifiers.swift",
@@ -182,6 +189,7 @@ let project = Project(
                 "../../Modules/Features/Recordings/Sources/RecordingsIdentifiers.swift",
                 "../../Modules/Features/Semp/Sources/SempIdentifiers.swift",
                 "../../Modules/Features/Sleep/Sources/SleepIdentifiers.swift",
+                "../../Modules/Features/Spaces/Sources/SpacesIdentifiers.swift",
                 "../../Modules/Features/Tasks/Sources/TasksIdentifiers.swift",
             ],
             dependencies: [.target(name: app)]

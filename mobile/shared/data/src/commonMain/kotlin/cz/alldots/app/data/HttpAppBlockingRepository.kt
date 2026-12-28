@@ -17,6 +17,7 @@ import kotlinx.serialization.json.put
 private const val SETTINGS_KEY = "appBlockingSettings"
 private const val PAUSES_KEY = "appBlockingPauses"
 private const val PAGE_SIZE = 200
+private const val MAX_PAGES = 50
 private const val RECENT_OPENINGS = 5
 
 /**
@@ -138,10 +139,14 @@ class HttpAppBlockingRepository(private val api: AuthenticatedApi) : AppBlocking
             }
         }
 
-    /** Every row of the database, following the pages of the query until the server names no next one. */
+    /**
+     * Every row of the database, following the pages of the query until the server names no next one. A database that
+     * would take more than [MAX_PAGES] pages is invalid data: the statistics are not computed from part of the rows.
+     */
     private suspend fun queryAll(databaseId: String): RepositoryResult<List<AppBlockingStoredItem>> {
         val items = mutableListOf<AppBlockingStoredItem>()
         var cursor: String? = null
+        var pages = 0
         do {
             val body = buildJsonObject {
                 put("limit", PAGE_SIZE)
@@ -154,8 +159,12 @@ class HttpAppBlockingRepository(private val api: AuthenticatedApi) : AppBlocking
             }
             items += page.items
             cursor = page.nextCursor
-        } while (cursor != null)
-        return RepositoryResult.Content(items)
+        } while (cursor != null && ++pages < MAX_PAGES)
+        return if (cursor == null) {
+            RepositoryResult.Content(items)
+        } else {
+            RepositoryResult.Failure(FailureKind.INVALID_DATA)
+        }
     }
 
     private suspend fun patch(item: AppBlockingStoredItem, properties: JsonObject): RepositoryResult<Unit> {

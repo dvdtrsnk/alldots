@@ -5,7 +5,11 @@ import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.PageBlockType
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.note.NotePageRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -35,7 +39,18 @@ class NoteEditorViewModel internal constructor(
     itemChanges: Flow<Unit> = emptyFlow(),
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
     undo: NoteUndo? = null,
-) : ScreenViewModel<NoteEditorState, NoteEditorAction, NoteEditorEffect>(NoteEditorState()) {
+    access: SpaceAccess? = null,
+    private val sharedRecord: (suspend (String) -> RepositoryResult<Boolean>)? = null,
+) : ScreenViewModel<NoteEditorState, NoteEditorAction, NoteEditorEffect>(
+    NoteEditorState(
+        readOnly = access?.readOnly?.value == true || (source is NoteEditorSource.Page && sharedRecord != null),
+    ),
+) {
+    private val pageId = (source as? NoteEditorSource.Page)?.itemId
+    private var roleReadOnly = access?.readOnly?.value == true
+    private var recordReadOnly = pageId != null && sharedRecord != null
+    private val readOnly get() = roleReadOnly || recordReadOnly
+    private var recordJob: Job? = null
     private var lastId = 0
     private val newId: () -> String = { "note-${++lastId}" }
     private val host = FlowHost<NoteEditorState, NoteEditorEffect>(
@@ -62,34 +77,77 @@ class NoteEditorViewModel internal constructor(
     private val subpages = NoteSubpageFlow(host, store, pages, newId, undo)
 
     init {
+        followReadOnly(access) { only ->
+            roleReadOnly = only
+            update { it }
+        }
         followSwitchedOff(switchedOff)
+        checkRecord()
         store.load()
         // A page the server holds a newer version of is read again in place, unless a change waits to be written.
-        viewModelScope.launch { pageChanges.collect { itemId -> if (itemId == store.itemId) store.reread() } }
+        viewModelScope.launch {
+            pageChanges.collect { itemId ->
+                if (itemId == store.itemId) {
+                    checkRecord()
+                    store.reread()
+                }
+            }
+        }
         // Also after a reconnect (which raises every topic) and for a Journal period whose page another device made.
         // A page that could not be reached when the note opened is read as if it opened now.
         viewModelScope.launch {
             itemChanges.collect {
+                checkRecord()
                 if (state.value.failure == FailureKind.UNAVAILABLE) store.load() else store.reread()
             }
         }
     }
 
+    override val lifelong: (NoteEditorState) -> NoteEditorState
+        get() = { state -> state.copy(readOnly = readOnly) }
+
+    @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: NoteEditorAction) {
         if (isClosed) return
+        if (readOnly && !action.reads()) return
         when (action) {
-            NoteEditorAction.Retry -> store.load()
-            NoteEditorAction.Refresh -> store.reread()
+            NoteEditorAction.Retry -> {
+                checkRecord()
+                store.load()
+            }
+            NoteEditorAction.Refresh -> {
+                checkRecord()
+                store.reread()
+            }
             NoteEditorAction.DismissProblem -> update { it.copy(problem = null, problemFailure = null) }
             NoteEditorAction.Flush -> store.flush()
             is NoteEditorAction.ShowText -> store.reread(action.markdown)
             is NoteEditorAction.MakeSubpage -> subpages.makeSubpage(action.blockId)
             is NoteEditorAction.OpenPage -> subpages.open(action.blockId)
-            is NoteEditorAction.SetTitle -> subpages.rename(action.title)
+            is NoteEditorAction.SetTitle -> subpages.rename(action.title, action.shown)
             is NoteEditorAction.Duplicate -> duplicate(action)
             NoteEditorAction.Undo -> replay(back = true)
             NoteEditorAction.Redo -> replay(back = false)
             is NoteEditorAction.Edit -> edit(action)
+        }
+    }
+
+    private fun checkRecord() {
+        val id = pageId ?: return
+        val read = sharedRecord ?: return
+        recordJob?.cancel()
+        recordJob = viewModelScope.launch {
+            val result = answer { read(id) }
+            ensureActive()
+            when (result) {
+                is Answer.Done -> {
+                    recordReadOnly = result.value
+                    update { it }
+                }
+                is Answer.Rejected -> update {
+                    it.copy(problem = NoteEditorProblem.FAILED, problemFailure = result.kind)
+                }
+            }
         }
     }
 
@@ -136,3 +194,8 @@ class NoteEditorViewModel internal constructor(
 
     private fun isEditable(): Boolean = state.value.phase == NoteEditorPhase.CONTENT && !state.value.working
 }
+
+/** What a member who can only read may still do with the page: look at it, read it again and open a subpage. */
+private fun NoteEditorAction.reads(): Boolean =
+    this == NoteEditorAction.Retry || this == NoteEditorAction.Refresh || this == NoteEditorAction.DismissProblem ||
+        this == NoteEditorAction.Flush || this is NoteEditorAction.ShowText || this is NoteEditorAction.OpenPage

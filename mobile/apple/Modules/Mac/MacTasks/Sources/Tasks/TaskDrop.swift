@@ -45,32 +45,46 @@ enum TaskDropRule {
     /// The part of a row, from its top and its bottom, that means "between" rather than "onto".
     private static let edge = 0.28
 
+    /// Whether the `dragged` tasks may be below `row` in the tree, which their keys tell.
+    static func canBeBelow(_ dragged: [TaskRow], _ row: TaskRow) -> Bool {
+        row.treeKey != nil && dragged.allSatisfy { $0.treeKey == row.treeKey }
+    }
+
     /// `lines` are the shown ones from top to bottom, `moving` the dragged tasks with the ones shown below them, and
-    /// `areLate` whether all of them are in the late group, and `canNest` whether every one may go under the task with
-    /// the id.
+    /// `areLate` whether all of them are in the late group, `canNest` whether every one may go under the task with
+    /// the id, and `canIndent` whether they may stand on the level of the subtask with the id.
     static func place(
         at height: CGFloat,
         in lines: [TaskDropLine],
         moving: Set<String>,
         areLate: Bool,
-        canNest: (String) -> Bool
+        canNest: (String) -> Bool,
+        canIndent: (String) -> Bool = { _ in true }
     ) -> TaskDropPlace? {
         guard let line = lines.last(where: { $0.minY <= height }) ?? lines.first else { return nil }
         let rows = lines.filter { $0.section == line.section && $0.rowId != nil }
         guard line.section != .late || areLate else { return nil }
         guard let id = line.rowId, let index = rows.firstIndex(of: line) else {
-            return between(rows, before: 0, in: line, moving: moving)
+            return levelled(between(rows, before: 0, in: line, moving: moving), canIndent: canIndent)
         }
         let share = (height - line.minY) / max(line.maxY - line.minY, 1)
         if share > edge, share < 1 - edge, !moving.contains(id), canNest(id) {
             return TaskDropPlace(section: line.section, onto: id)
         }
-        return between(rows, before: share < 0.5 ? index : index + 1, in: line, moving: moving)
+        let place = between(rows, before: share < 0.5 ? index : index + 1, in: line, moving: moving)
+        return levelled(place, canIndent: canIndent)
     }
 }
 
 // MARK: - Private
 private extension TaskDropRule {
+
+    /// The line of a place where the dragged tasks do not become subtasks starts at the top level.
+    static func levelled(_ place: TaskDropPlace?, canIndent: (String) -> Bool) -> TaskDropPlace? {
+        guard var place, place.depth > 0, let below = place.before, !canIndent(below) else { return place }
+        place.depth = 0
+        return place
+    }
 
     static func isMoving(_ line: TaskDropLine, _ moving: Set<String>) -> Bool {
         line.rowId.map(moving.contains) ?? false

@@ -10,5 +10,7 @@ sealed interface SearchEffect {
         val threadId: String?,
         val databaseKey: String?,
         val journalPage: JournalPageRef?,
+        /** The space the match is in; `null` for a personal match. */
+        val spaceId: String? = null,
     ) : SearchEffect
 }

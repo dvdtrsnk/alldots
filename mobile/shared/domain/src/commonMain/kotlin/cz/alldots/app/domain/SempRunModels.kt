@@ -15,7 +15,11 @@ data class SempRunUsage(
     val costUsd: Double,
 )
 
-/** One run of the agent. [durationMs] is `null` while it runs and for runs whose two instants do not bound the work. */
+/**
+ * One run of the agent. [durationMs] is `null` while it runs and for runs whose two instants do not bound the work.
+ * [result] is the text it ended with, `null` for a run that has none. [totalCostUsd] is `null` for a run in a space,
+ * whose cost the server does not tell.
+ */
 data class SempRun(
     val id: String,
     val title: String,
@@ -28,8 +32,9 @@ data class SempRun(
     val approvalCount: Int,
     val pendingApprovalCount: Int,
     val errorSummary: String?,
+    val result: String?,
     val retriedByRunId: String?,
-    val totalCostUsd: Double,
+    val totalCostUsd: Double?,
     val costIsEstimate: Boolean,
     val usage: List<SempRunUsage>,
 )
@@ -53,7 +58,10 @@ data class SempRunStep(
 
 data class SempRunStepsPage(val steps: List<SempRunStep>, val nextCursor: String?, val truncatedHistory: Boolean)
 
-/** One row of the runs a project's agent made: a run, an occurrence of an automatic task, or an answer of a chat. */
+/**
+ * One row of the runs a project's agent made: a run, an occurrence of an automatic task, or an answer of a chat.
+ * [costUsd] is `null` for a run in a space.
+ */
 data class SempProjectRun(
     val id: String,
     val runId: String,
@@ -62,7 +70,7 @@ data class SempProjectRun(
     val trigger: SempRunTrigger,
     val startedAt: String,
     val durationMs: Long?,
-    val costUsd: Double,
+    val costUsd: Double?,
     val status: SempRunStatus,
     val errorSummary: String?,
 )

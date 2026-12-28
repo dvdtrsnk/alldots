@@ -6,9 +6,21 @@ import SwiftUI
 /// waits for the person; the Journal has its own tab.
 enum OverviewRows {
 
+    // MARK: - Sections
+    /// The cards of the overview in the order they are shown: each with the key of its title and its rows, none for a
+    /// card without a row. The overview of a space has the Tasks and Recordings rows, the projects and the
+    /// collections.
+    static func sections(_ content: OverviewContent) -> [OverviewSection] {
+        [
+            OverviewSection(titleKey: "overview.section.main", rows: main(content)),
+            OverviewSection(titleKey: "overview.section.projects", rows: projects(content)),
+            OverviewSection(titleKey: "overview.section.collections", rows: collections(content))
+        ].filter { !$0.rows.isEmpty }
+    }
+
     // MARK: - Main
     static func main(_ content: OverviewContent) -> [OverviewRow] {
-        communication(content) + planning(content)
+        content.inSpace ? [tasks, recordingsRow] : communication(content) + planning(content)
     }
 
     private static func communication(_ content: OverviewContent) -> [OverviewRow] {
@@ -34,32 +46,37 @@ enum OverviewRows {
         ] + recordings(content)
     }
 
-    /// The Recordings row, which belongs to the Transcripts app module.
+    /// The Recordings row of the person's own overview, which belongs to the Transcripts app module.
     private static func recordings(_ content: OverviewContent) -> [OverviewRow] {
-        guard content.transcriptsEnabled else { return [] }
-        return [
-            OverviewRow(
-                id: "recordings",
-                symbol: "mic",
-                tile: .tile("#1C1C1E"),
-                title: Text("overview.row.recordings", bundle: .module),
-                target: .recordings,
-                identifier: OverviewIdentifiers.rowPrefix + "recordings"
-            )
-        ]
+        content.transcriptsEnabled ? [recordingsRow] : []
+    }
+
+    /// The Recordings row. A space's overview always has it: its Transcripts app module is on from the space's
+    /// provisioning and nothing switches it.
+    private static var recordingsRow: OverviewRow {
+        OverviewRow(
+            id: "recordings",
+            symbol: "mic",
+            tile: .tile("#1C1C1E"),
+            title: Text("overview.row.recordings", bundle: .module),
+            target: .recordings,
+            identifier: OverviewIdentifiers.rowPrefix + "recordings"
+        )
     }
 
     private static func planning(_ content: OverviewContent) -> [OverviewRow] {
-        [
-            OverviewRow(
-                id: "tasks",
-                symbol: "checkmark.circle",
-                tile: .tile("#007AFF"),
-                title: Text("overview.row.tasks", bundle: .module),
-                target: .tasks,
-                identifier: OverviewIdentifiers.rowPrefix + "tasks"
-            )
-        ] + habits(content) + finance(content) + appBlocking(content)
+        [tasks] + habits(content) + finance(content) + appBlocking(content)
+    }
+
+    private static var tasks: OverviewRow {
+        OverviewRow(
+            id: "tasks",
+            symbol: "checkmark.circle",
+            tile: .tile("#007AFF"),
+            title: Text("overview.row.tasks", bundle: .module),
+            target: .tasks,
+            identifier: OverviewIdentifiers.rowPrefix + "tasks"
+        )
     }
 
     /// The Habits row, which belongs to the Habits app module and is shown once the person tracks a habit, running or
@@ -136,6 +153,7 @@ enum OverviewRows {
                 tile: .tile(project.color, fallback: .purple),
                 title: Text(verbatim: project.name),
                 subtitle: status(project.status).map { Text(verbatim: $0) },
+                isShared: project.isShared,
                 target: .project(id: project.id),
                 identifier: OverviewIdentifiers.projectPrefix + project.id
             )
@@ -154,6 +172,12 @@ enum OverviewRows {
                 identifier: OverviewIdentifiers.collectionPrefix + collection.ownerModuleId
             )
         }
+    }
+
+    // MARK: - Unavailable projects
+    /// The shared projects that could not be loaded, named as one list, or nil when each of them loaded.
+    static func unavailableProjects(_ content: OverviewContent) -> String? {
+        content.unavailableProjects.isEmpty ? nil : content.unavailableProjects.formatted(.list(type: .and))
     }
 
     // MARK: - Words
@@ -176,4 +200,13 @@ extension Color {
     static func tile(_ hex: String?, fallback: Color = .gray) -> Color {
         Color(hex: hex) ?? fallback
     }
+}
+
+/// A card of the overview: the key of its title in the module's catalog and its rows.
+struct OverviewSection: Identifiable {
+
+    let titleKey: String
+    let rows: [OverviewRow]
+
+    var id: String { titleKey }
 }

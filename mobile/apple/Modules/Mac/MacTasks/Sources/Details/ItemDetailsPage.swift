@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import MacKit
 import SwiftUI
 
@@ -17,6 +18,8 @@ struct ItemDetailsPage: View {
     // MARK: - Dependencies
     let kind: ItemKind
     let itemId: String
+    /// The tenant the item is in; `nil` for the person's own.
+    let spaceId: String?
     let models: any ScreenModelFactory
     @StateObject var session: ItemDetailsSession
     @Environment(\.macNavigator)
@@ -31,6 +34,7 @@ struct ItemDetailsPage: View {
     // MARK: - State
     @State var titleHasFocus = false
     @State var placeHasFocus = false
+    @State var noteHasFocus = false
     @State var isConfirmingDelete = false
     /// The change of the invitees that waits for the choice between this event and all events.
     @State var pendingInvitees: InviteeChange?
@@ -40,6 +44,8 @@ struct ItemDetailsPage: View {
     @State var showsAllInvited = false
     @State var showsHistory = false
     @State var openEditor: Editor?
+    /// Whom the item had when the choice of its assignees opened, which the change names.
+    @State var assigneesShown: [String] = []
     @State private var side = Side.details
     @State private var gutter: CGFloat = 0
     /// The sides shown so far; each is made when it is first shown and then stays as it was.
@@ -48,15 +54,18 @@ struct ItemDetailsPage: View {
     /// The popover of a property.
     enum Editor: Hashable {
 
-        case date, lastDay, repeats, seriesEnd, project, people
+        case date, lastDay, repeats, seriesEnd, project, people, assignees
     }
 
     // MARK: - Init
-    init(kind: ItemKind, itemId: String, models: any ScreenModelFactory) {
+    init(kind: ItemKind, itemId: String, spaceId: String? = nil, models: any ScreenModelFactory) {
         self.kind = kind
         self.itemId = itemId
+        self.spaceId = spaceId
         self.models = models
-        _session = StateObject(wrappedValue: ItemDetailsSession(models.makeItemDetails(kind: kind, itemId: itemId)))
+        _session = StateObject(wrappedValue: ItemDetailsSession(
+            models.content(in: spaceId).makeItemDetails(kind: kind, itemId: itemId)
+        ))
     }
 
     // MARK: - Body
@@ -78,18 +87,39 @@ struct ItemDetailsPage: View {
                 message: { Text(verbatim: ItemDeletion.impact(of: state)) }
             )
             .inviteeChangeScope($pendingInvitees, send: send)
-            .observing(session.store) { effect in
-                switch effect {
-                case .deleted:
-                    session.discard()
-                    navigator.leave()
-                case .showPerson(let id):
-                    navigator.follow(.collectionItem(id: id, databaseKey: "people"), plain: .current)
-                }
+            // On a view of its own: of two dialogs on one view only one would show.
+            .background {
+                Color.clear.itemMoveQuestion(
+                    state.move,
+                    isReady: openEditor == nil && !isConfirmingDelete && pendingInvitees == nil,
+                    confirm: {
+                        // What was typed is written first; the details take no change once the item moves.
+                        ItemDetailsSession.Field.allCases.forEach(session.leave)
+                        send(.confirmMove)
+                    },
+                    dismiss: { send(.dismissMove) }
+                )
             }
+            .background {
+                Color.clear.bringQuestion(
+                    state.bring,
+                    isReady: openEditor == nil && !isConfirmingDelete && pendingInvitees == nil,
+                    confirm: { send(.confirmBring) },
+                    onlyMe: { send(.linkOnlyForMe) },
+                    cancel: { send(.dismissBring) }
+                )
+            }
+            // The page asks, so the picker the choice was made in closes.
+            .onChange(of: state.bring != nil) { _, asks in if asks { openEditor = nil } }
+            .observing(session.store) { handle($0) }
             // A field is left by Return, by a click beside it and by the keyboard moving on; each ends its focus.
             .onChange(of: titleHasFocus) { _, focused in if !focused { session.leave(.title) } }
             .onChange(of: placeHasFocus) { _, focused in if !focused { session.leave(.place) } }
+            .onChange(of: noteHasFocus) { _, focused in if !focused { session.leave(.privateNote) } }
+            .holdsScreen(
+                titleHasFocus || placeHasFocus || noteHasFocus || !session.drafts.isEmpty || state.askingScope
+                    || isConfirmingDelete
+            )
             .background { WindowReader { session.window = $0 }.accessibilityHidden(true) }
             .onAppear { session.resume() }
             .macSavesBeforeEnd { session.save() }
@@ -110,7 +140,7 @@ private extension ItemDetailsPage {
             ZStack {
                 if made.contains(.details) { layer(.details) { details } }
                 if made.contains(.page) {
-                    layer(.page) { MacEmbeddedPage(.meeting(eventId: itemId)) }
+                    layer(.page) { MacEmbeddedPage(.meeting(eventId: itemId, spaceId: spaceId)) }
                 }
             }
             .overlay(alignment: .bottom) { notice }
@@ -122,7 +152,7 @@ private extension ItemDetailsPage {
 
     /// Whether the event has its page beside its details, which another area shows.
     var hasPage: Bool {
-        isEvent && placement != .embedded && pages?.view(for: .meeting(eventId: itemId)) != nil
+        isEvent && placement != .embedded && pages?.view(for: .meeting(eventId: itemId, spaceId: spaceId)) != nil
     }
 
     /// `content`, in front while `shown` is the side, and hidden from the pointer and accessibility while it is not.
@@ -166,19 +196,30 @@ private extension ItemDetailsPage {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 titleRow
+                sharedNotices
                 if state.missed { missedNote }
                 VStack(alignment: .leading, spacing: 0) {
                     if isEvent { eventRows } else { taskRows }
+                    zoneLine
                     relationRows
+                    assigneesRow
+                    ownRows
                 }
                 .padding(.top, 10)
                 if let attendance = state.attendance { invitedSection(attendance) }
-                if !isEvent, state.canHaveSubtasks || !state.subtasks.isEmpty {
-                    SubtasksSection(subtasks: state.subtasks, canAdd: state.canHaveSubtasks, send: send)
+                if !isEvent, (mayEdit && state.canHaveSubtasks) || !state.subtasks.isEmpty {
+                    SubtasksSection(
+                        subtasks: state.subtasks,
+                        canAdd: mayEdit && state.canHaveSubtasks,
+                        mayEdit: mayEdit,
+                        spaceId: spaceId,
+                        send: send
+                    )
                 }
                 noteSection
                 if !state.files.isEmpty { filesSection }
                 if !isEvent, !state.history.isEmpty { historySection }
+                attributionLines
             }
             .frame(maxWidth: columnWidth, alignment: .leading)
             .padding(.horizontal, margin)
@@ -190,6 +231,7 @@ private extension ItemDetailsPage {
             .onTapGesture {
                 titleHasFocus = false
                 placeHasFocus = false
+                noteHasFocus = false
             }
         }
         .macEdgeOnceScrolled()
@@ -197,16 +239,18 @@ private extension ItemDetailsPage {
     }
 
     @ViewBuilder var notice: some View {
-        if let notice = state.notice {
+        if state.notice != nil || state.bindingRefused {
             NoticeBar(
                 symbol: "exclamationmark.triangle.fill",
-                text: noticeText(notice),
+                text: state.notice.map(noticeText)
+                    ?? String(localized: "details.binding.refused", bundle: .module),
                 action: Text("tasks.notice.ok", bundle: .module),
                 textIdentifier: MacTasksIdentifiers.notice,
                 actionIdentifier: MacTasksIdentifiers.noticeDismiss
             ) { send(.dismissNotice) }
             .padding(16)
             .animation(reduceMotion ? nil : MacMetrics.animation, value: state.notice)
+            .animation(reduceMotion ? nil : MacMetrics.animation, value: state.bindingRefused)
         }
     }
 
@@ -225,7 +269,22 @@ private extension ItemDetailsPage {
     var titleRow: some View {
         HStack(alignment: .top, spacing: 8) {
             if !isEvent { mark }
-            WritingField(
+            if mayEditFields { titleField } else { readTitle }
+        }
+    }
+
+    var readTitle: some View {
+        Text(verbatim: state.title)
+            .font(.system(size: titleSize, weight: .bold))
+            .foregroundStyle(isClosed ? Color.secondary : Color.primary)
+            .strikethrough(isClosed)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier(MacTasksIdentifiers.detailsTitle)
+    }
+
+    var titleField: some View {
+        WritingField(
                 text: typed(.title),
                 placeholder: String(localized: "details.titlePlaceholder", bundle: .module),
                 style: .init(
@@ -244,7 +303,6 @@ private extension ItemDetailsPage {
                 ),
                 identifier: MacTasksIdentifiers.detailsTitle
             )
-        }
     }
 
     var mark: some View {
@@ -252,15 +310,18 @@ private extension ItemDetailsPage {
             status: TaskMark.Status(done: state.done, skipped: state.skipped, missed: state.missed),
             tint: Color(macHex: state.project?.color) ?? Theme.Colors.appAccent,
             size: 20,
-            label: Text(isClosed ? "details.markOpen" : "details.markDone", bundle: .module),
+            label: mayEdit
+                ? Text(isClosed ? "details.markOpen" : "details.markDone", bundle: .module)
+                : Text(verbatim: state.title),
             identifier: MacTasksIdentifiers.detailsDone,
             toggle: { send(.toggleDone) },
-            skip: { send(.skip) }
+            skip: { send(.skip) },
+            isReadOnly: !mayEdit
         )
         // The ring stands in the middle of the title's first line.
         .padding(.top, (titleSize * 1.2 - 28) / 2)
         .padding(.leading, -4)
-        .accessibilityAction(named: Text("tasks.row.skip", bundle: .module)) { send(.skip) }
+        .modifier(SkipAction(isOffered: mayEdit) { send(.skip) })
     }
 
     /// An occurrence not done on its day says so in orange, as the calendar outlines it; it can still be ticked.
@@ -286,6 +347,12 @@ extension ItemDetailsPage {
 
     var isEvent: Bool { kind == .event }
 
+    /// The person's role in the project lets them change the item.
+    var mayEdit: Bool { !state.readOnly }
+
+    /// Neither their role nor the event's calendar keeps the fields that calendar holds from the person.
+    var mayEditFields: Bool { mayEdit && !state.bindingReadOnly }
+
     /// Done, or a task the person decided not to do.
     var isClosed: Bool { state.done || state.skipped }
 
@@ -300,10 +367,30 @@ extension ItemDetailsPage {
     }
 
     var sempTarget: SempTarget {
-        SempTarget(kind: isEvent ? .event : .task, title: state.title, itemId: itemId)
+        SempTarget(kind: isEvent ? .event : .task, title: state.title, itemId: itemId, spaceId: spaceId)
     }
 
     func send(_ action: ItemDetailsAction) { session.send(action) }
+
+    func handle(_ effect: ItemDetailsEffect) {
+        switch effect {
+        // An event that went into a space through a merge has another id there.
+        case .deleted, .sharedToSpace:
+            session.discard()
+            navigator.leave()
+        case .moved(let movedId, let tenant):
+            // The shell replaces the page of an item moved under its own id. A stored occurrence gets a new one, and a
+            // moved series is told by its own, which this page does not have.
+            guard movedId != itemId else { return }
+            session.save()
+            navigator.follow(
+                .item(kind: kind, id: isEvent ? itemId : movedId, spaceId: tenant),
+                plain: .current
+            )
+        case .showPerson(let id):
+            navigator.follow(.collectionItem(id: id, databaseKey: "people", spaceId: spaceId), plain: .current)
+        }
+    }
 
     /// A field's text: what the person typed until it is written, then what the shared model holds.
     func typed(_ field: ItemDetailsSession.Field) -> Binding<String> {
@@ -326,7 +413,22 @@ extension ItemDetailsPage {
         return project.ancestors.map { MacCrumb($0) } + [MacCrumb(
             project.title,
             icon: MacPageIcon(symbol: "folder", hex: project.color),
-            destination: .project(id: project.id)
+            destination: .project(id: project.id, spaceId: project.spaceId)
         )]
+    }
+}
+
+/// The second click on a ring, for those who cannot click twice.
+private struct SkipAction: ViewModifier {
+
+    let isOffered: Bool
+    let skip: () -> Void
+
+    func body(content: Content) -> some View {
+        if isOffered {
+            content.accessibilityAction(named: Text("tasks.row.skip", bundle: .module), skip)
+        } else {
+            content
+        }
     }
 }

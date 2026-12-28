@@ -283,6 +283,63 @@ final class PreviewSupportTests: XCTestCase {
     }
 }
 
+// MARK: - Unreachable session
+extension PreviewSupportTests {
+
+    func testASessionThatCannotBeReachedIsSignedOutOnTheFirstLaunchOfABuildAndChecksOnce() async throws {
+        let (models, _) = models(selected: .preview)
+        let session = ScriptedSessionScreenModel(state: .restoring)
+        models.scriptedSession = session
+        let defaults = isolatedDefaults()
+        let launch = support(defaults: defaults) { _ in true }
+
+        let starting = Task { await launch.start(models: models) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(session.actions, [], "Nothing is signed out while the stored session is still being read")
+        session.publish(.unreachable)
+        try await eventually { session.actions == [.signOut] }
+        session.publish(.signedOut)
+        await starting.value
+        XCTAssertEqual(session.actions, [.signOut])
+
+        session.publish(.unreachable)
+        await support(defaults: defaults) { _ in true }.start(models: models)
+        XCTAssertEqual(session.actions, [.signOut], "The same build checks once")
+    }
+
+    func testASignOutOfAnUnreachableSessionThatDoesNotEndInTimeIsTriedAgainOnTheNextLaunch() async throws {
+        let (models, _) = models(selected: .preview)
+        let session = ScriptedSessionScreenModel(state: .unreachable)
+        models.scriptedSession = session
+        let defaults = isolatedDefaults()
+
+        await support(defaults: defaults, sessionTimeout: .milliseconds(50)) { _ in true }.start(models: models)
+        XCTAssertEqual(session.actions, [.signOut])
+
+        let again = Task { await support(defaults: defaults) { _ in true }.start(models: models) }
+        try await eventually { session.actions == [.signOut, .signOut] }
+        XCTAssertEqual(session.actions, [.signOut, .signOut])
+        session.publish(.signedOut)
+        await again.value
+    }
+
+    func testTheCheckSignsNoUnreachableSessionOutWhenAnotherDeploymentIsChosenOrThePreviewDoesNotAnswer() async throws {
+        let session = ScriptedSessionScreenModel(state: .unreachable)
+        let (models, _) = models(selected: .development)
+        models.scriptedSession = session
+        await support { _ in true }.start(models: models)
+        XCTAssertEqual(session.actions, [])
+
+        let (down, environment) = self.models(selected: .preview)
+        down.scriptedSession = session
+        let starting = Task { await support { _ in false }.start(models: down) }
+        try await eventually { environment.actions == [.select(.production)] }
+        environment.publish(.init(selected: .production, isSwitching: false))
+        await starting.value
+        XCTAssertEqual(session.actions, [])
+    }
+}
+
 // MARK: - Helpers
 private actor Asked {
 

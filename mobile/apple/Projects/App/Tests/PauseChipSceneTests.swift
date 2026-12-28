@@ -22,10 +22,10 @@ final class PauseChipSceneTests: XCTestCase {
             sleep: { _ in try await Task.sleep(for: .seconds(3600)) },
             keepRunning: { _ in }
         )
-        let firstWindow = try SceneWindow()
+        let firstWindow = try SceneWindow(closedAfter: self)
         let first = AppComposition(models: SignedInModels(), pause: presenter)
         try await firstWindow.show(AppScene(composition: first).environment(\.scenePhase, .active))
-        let secondWindow = try SceneWindow()
+        let secondWindow = try SceneWindow(closedAfter: self)
         let second = AppComposition(models: SignedInModels(), pause: presenter)
         try await secondWindow.show(AppScene(composition: second).environment(\.scenePhase, .active))
         try await eventually {
@@ -79,7 +79,7 @@ final class PauseChipSceneTests: XCTestCase {
             sleep: { _ in try await Task.sleep(for: .seconds(3600)) },
             keepRunning: { _ in }
         )
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let composition = AppComposition(models: SignedInModels(), pause: presenter)
         try await window.show(AppScene(composition: composition).environment(\.scenePhase, .active))
         await presenter.begin(appName: "Wallet", appKey: "key.wallet", opening: .nothing)

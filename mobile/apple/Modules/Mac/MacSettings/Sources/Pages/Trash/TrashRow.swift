@@ -31,7 +31,10 @@ extension TrashEntry {
             id: item.id,
             title: item.title.isEmpty ? String(localized: "trash.untitled", bundle: .module) : item.title,
             symbol: item.databaseKey == "emails" ? "envelope" : MacSymbols.database(item.databaseKey),
-            detail: [item.databaseName, deleted].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+            detail: [item.databaseName, item.projectName, deleted]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · "),
             daysLeft: item.daysLeft
         )
     }
@@ -39,7 +42,9 @@ extension TrashEntry {
     init(_ database: TrashDatabaseRow) {
         self.init(
             id: database.id, title: database.name, symbol: MacSymbols.database(nil),
-            detail: SettingsWords.text("trash.database.items", database.itemCount), daysLeft: database.daysLeft
+            detail: [SettingsWords.text("trash.database.items", database.itemCount), database.projectName]
+                .compactMap { $0 }.joined(separator: " · "),
+            daysLeft: database.daysLeft
         )
     }
 }

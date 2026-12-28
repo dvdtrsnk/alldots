@@ -24,8 +24,11 @@ public extension CalendarScreenFactory {
     static func newItem(
         day: String,
         startMinutes: Int? = nil,
+        people: NewItemPeople,
         makeModel: @escaping @MainActor (_ day: String) -> any NewItemScreenModel
     ) -> some View {
-        NewItemScreen(day: day, startMinutes: startMinutes, viewModel: NewItemViewModel(model: makeModel(day)))
+        NewItemScreen(
+            day: day, startMinutes: startMinutes, people: people, viewModel: NewItemViewModel(model: makeModel(day))
+        )
     }
 }

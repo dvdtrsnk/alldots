@@ -5,6 +5,7 @@ import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RecordingEntry
 import cz.alldots.app.domain.RecordingsRepository
+import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -19,17 +20,31 @@ internal const val RECORDINGS_POLL_MILLIS = 5_000L
  * The recordings that belong to no event or to any, newest first. A recording the server is still processing makes the
  * list read again on its own, until none is. A newer read supersedes the one before it. The screen finishes when the
  * window reports Transcripts as switched off ([switchedOff]), so it shows nothing of the app module and reads nothing
- * more.
+ * more. In a space ([access]) the state says whether the member can only read, who then has no recorder.
  */
 class RecordingsViewModel internal constructor(
     private val recordings: RecordingsRepository,
     changes: Flow<Unit> = emptyFlow(),
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
-) : ScreenViewModel<RecordingsState, RecordingsAction, RecordingsEffect>(RecordingsState()) {
+    access: SpaceAccess? = null,
+) : ScreenViewModel<RecordingsState, RecordingsAction, RecordingsEffect>(
+    RecordingsState(readOnly = access?.readOnly?.value == true),
+) {
+    private var readOnly = access?.readOnly?.value == true
     private var loadJob: Job? = null
     private var pollJob: Job? = null
 
+    /** What the list on screen was made of, so a poll asks only for what can have changed. */
+    private var entries: List<RecordingEntry> = emptyList()
+
+    override val lifelong: (RecordingsState) -> RecordingsState
+        get() = { state -> state.copy(readOnly = readOnly) }
+
     init {
+        followReadOnly(access) { only ->
+            readOnly = only
+            update { it }
+        }
         reloadOnChanges(changes) { onAction(RecordingsAction.Refresh) }
         finishWhenSwitchedOff(
             switchedOff,
@@ -48,22 +63,33 @@ class RecordingsViewModel internal constructor(
                 val showWait = state.value.phase != RecordingsPhase.CONTENT
                 read(showWait = showWait, refreshing = !showWait)
             }
-            is RecordingsAction.Open -> emit(RecordingsEffect.OpenTranscript(action.recordingId))
+            is RecordingsAction.Open -> emit(
+                RecordingsEffect.OpenTranscript(
+                    action.recordingId,
+                    state.value.recordings.firstOrNull { it.id == action.recordingId }?.spaceId,
+                ),
+            )
         }
     }
 
-    private fun read(showWait: Boolean, refreshing: Boolean = false) {
+    private fun read(showWait: Boolean, refreshing: Boolean = false, poll: Boolean = false) {
         loadJob?.cancel()
         pollJob?.cancel()
         update { if (showWait) RecordingsState() else it.copy(refreshing = refreshing) }
         loadJob = viewModelScope.launch {
-            val result = answer { recordings.list(eventId = null) }
+            val result = answer { if (poll) recordings.refreshProcessing(entries) else recordings.list(eventId = null) }
             ensureActive()
             if (finishedBySwitch(result)) return@launch
+            if (result is Answer.Done) entries = result.value
+            val unavailable = recordings.unavailableProjects
             update {
                 when (result) {
-                    is Answer.Done ->
-                        RecordingsState(RecordingsPhase.CONTENT, null, recordings = result.value.map { it.toRow() })
+                    is Answer.Done -> RecordingsState(
+                        RecordingsPhase.CONTENT,
+                        null,
+                        recordings = result.value.map { it.toRow() },
+                        unavailableProjects = unavailable,
+                    )
                     is Answer.Rejected -> if (it.phase == RecordingsPhase.CONTENT) {
                         it.copy(refreshing = false)
                     } else {
@@ -85,7 +111,7 @@ class RecordingsViewModel internal constructor(
     private fun schedulePoll() {
         pollJob = viewModelScope.launch {
             delay(RECORDINGS_POLL_MILLIS)
-            read(showWait = false)
+            read(showWait = false, poll = true)
         }
     }
 }

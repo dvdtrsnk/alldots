@@ -1,19 +1,25 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.InboxAttachment
 import cz.alldots.app.domain.InboxAttachmentLocation
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxCardKind
 import cz.alldots.app.domain.InboxCardStatus
+import cz.alldots.app.domain.InboxChoice
 import cz.alldots.app.domain.InboxContext
 import cz.alldots.app.domain.InboxControl
+import cz.alldots.app.domain.InboxCreatedItem
+import cz.alldots.app.domain.InboxCreatedValue
 import cz.alldots.app.domain.InboxEdit
 import cz.alldots.app.domain.InboxEntityKind
 import cz.alldots.app.domain.InboxOrigin
+import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxPropertyType
 import cz.alldots.app.domain.InboxRevision
 import cz.alldots.app.domain.InboxRisk
+import cz.alldots.app.domain.InboxSpaceFit
 import cz.alldots.app.domain.InboxStack
 import cz.alldots.app.domain.InboxValue
 import cz.alldots.app.domain.RepositoryResult
@@ -27,6 +33,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -42,6 +49,7 @@ private const val TASKS_SCHEMA = """{"tenant":{"timezone":"Europe/Prague","today
    {"id":"t1","type":"title","key":"name","name":"Name","owner":"user","config":{}},
    {"id":"t2","type":"select","key":"status","name":"Status","owner":"user","config":{},
     "options":[{"key":"todo","label":"To do","color":"#007AFF"},{"key":"done","label":"Done"}]},
+   {"id":"t4","type":"json","key":"repeats","name":"Repeats","owner":"user","config":{}},
    {"id":"t3","type":"relation","key":"project","name":"Project","owner":"user",
     "config":{"targetDatabaseId":"x"}}]}]}"""
 
@@ -87,6 +95,59 @@ class HttpInboxRepositoryTest {
         val (repository, recorder) = fixture(handler)
         val stack = assertIs<RepositoryResult.Content<InboxStack>>(repository.stack()).value
         return Triple(repository, recorder, stack.cards.first())
+    }
+
+    @Test
+    fun aCardThatMayGoIntoASpaceNamesTheValuesThatStayBehind() = runTest {
+        val omitted = """["name","people","status","unknown"]"""
+        val fits = TASK_CARD.replaceFirst("{", """{"space":{"omitted":$omitted},""")
+            .replace(""""label":"Status"""", """"label":""""")
+        val card = loaded { json(cards(fits)) }.third
+
+        assertEquals(
+            InboxSpaceFit(listOf("Name", null, "Status", null)),
+            card.space,
+        )
+        // A value of a step into another database than the card's own is named by that database.
+        val step = """"operations":[{"ref":"s1","op":"create","role":"primary","databaseKey":"tasks"}],"""
+        val stepped = fits
+            .replace(""""target":"$TASKS_DB",""", """"target":"gone",$step""")
+            .replace(""""key":"status","control"""", """"key":"state","control"""")
+        assertEquals(
+            InboxSpaceFit(listOf("Name", null, "Status", null)),
+            loaded { json(cards(stepped)) }.third.space,
+        )
+        assertNull(loaded { json(cards(TASK_CARD.replaceFirst("{", """{"space":null,"""))) }.third.space)
+        assertNull(loaded().third.space)
+    }
+
+    @Test
+    fun aCardThatMayGoIntoASpaceNamesWhatItsMembersWillRead() = runTest {
+        val own = """{"databaseKey":"tasks","primary":true,
+            "values":{"name":"Send the invoice","status":"done","repeats":{"every":1},"mystery":"x"}}"""
+        val other = """{"databaseKey":"unknown","primary":false,"values":{"name":"Jana","phones":"123"}}"""
+        val fits = TASK_CARD.replaceFirst("{", """{"space":{"omitted":[],"created":[$own,$other]},""")
+        val (first, second) = assertNotNull(loaded { json(cards(fits)) }.third.space).created
+
+        assertEquals(listOf(true, "Tasks", "Send the invoice"), listOf(first.primary, first.databaseName, first.name))
+        assertEquals(
+            listOf(
+                Triple("name", "Name", FieldValue.Text("Send the invoice")),
+                Triple("status", "Status", FieldValue.Choices(listOf("done"))),
+                Triple("repeats", "Repeats", null),
+                Triple("mystery", null, null),
+            ),
+            first.values.map { Triple(it.key, it.property?.name, it.value) },
+        )
+        assertEquals(
+            InboxCreatedItem(
+                primary = false,
+                databaseName = null,
+                name = "Jana",
+                values = listOf(InboxCreatedValue("name", null, null), InboxCreatedValue("phones", null, null)),
+            ),
+            second,
+        )
     }
 
     @Test
@@ -331,7 +392,7 @@ class HttpInboxRepositoryTest {
         assertEquals("tasks", outcome.databaseKey)
         assertEquals("t9", outcome.itemId)
         repository.confirm(card, null)
-        assertNull(recorder.bodyJson(recorder.bodies.lastIndex)["credential"])
+        assertEquals(setOf("ifVersion"), recorder.bodyJson(recorder.bodies.lastIndex).keys)
     }
 
     @Test
@@ -339,7 +400,9 @@ class HttpInboxRepositoryTest {
         val results = """[{"itemId":"x","databaseKey":"files","label":"Side","role":"secondary"},
             {"itemId":"t9","databaseKey":"tasks","label":"Send the invoice","role":"primary"}]"""
         val malformed = listOf("\"soon\"", "[1]", """[{"itemId":{}}]""")
-        val answers = mutableListOf("""{"results":$results}""", """{"status":"proposed"}""", """{"results":null}""")
+        val inSpace = """[{"itemId":"t9","databaseKey":"tasks","label":"Plant","role":"primary","spaceId":"s1"}]"""
+        val answers = mutableListOf("""{"results":$results}""", """{"results":$inSpace}""")
+        answers += listOf("""{"status":"proposed"}""", """{"results":null}""")
         answers += malformed.map { """{"results":$it}""" }
         val (repository, recorder, card) = loaded { request ->
             if (request.url.encodedPath == "/api/items/$CARD") {
@@ -354,6 +417,11 @@ class HttpInboxRepositoryTest {
         assertEquals("Send the invoice", written?.label)
         assertEquals("tasks", written?.databaseKey)
         assertEquals("t9", written?.itemId)
+        assertEquals(null, written?.spaceId)
+        assertEquals(
+            RepositoryResult.Content(InboxOutcome("Plant", "tasks", "t9", "s1")),
+            repository.outcome(card.id),
+        )
         repeat(2) { assertEquals(RepositoryResult.Content(null), repository.outcome(card.id)) }
         for (results in malformed) {
             assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), repository.outcome(card.id), results)
@@ -397,6 +465,19 @@ class HttpInboxRepositoryTest {
         assertEquals("ty2", recorder.bodyJson(7).getValue("typeId").jsonPrimitive.content)
         assertEquals(VERSION, recorder.bodyJson(2).getValue("ifVersion").jsonPrimitive.content)
         assertNull(recorder.bodyJson(3)["ifVersion"])
+    }
+
+    @Test
+    fun anOptionSaysTheSpaceOfASharedProjectAndNothingForAPersonalOne() = runTest {
+        val options = """{"options":[{"id":"g1","label":"Garden","spaceId":"s1"},
+            {"id":"p1","label":"Home","spaceId":null},{"id":"p2","label":"Work"}]}"""
+        val (repository, _, card) = loaded { request ->
+            json(if (request.url.encodedPath.endsWith("/options")) options else cards(TASK_CARD))
+        }
+
+        val answer = assertIs<RepositoryResult.Content<List<InboxChoice>>>(repository.options(card, "project"))
+
+        assertEquals(listOf("s1", null, null), answer.value.map { it.spaceId })
     }
 
     @Test

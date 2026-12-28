@@ -51,8 +51,8 @@ struct InboxPage: View {
             .macPage(title: MacDestination.inbox.kindTitle, actions: { actions })
             .observing(desk.inbox) { effect in
                 switch effect {
-                case .openItem(let databaseKey, let itemId):
-                    navigator.follow(.item(id: itemId, databaseKey: databaseKey), plain: .peek)
+                case .openItem(let databaseKey, let itemId, let spaceId):
+                    navigator.follow(.item(id: itemId, databaseKey: databaseKey, spaceId: spaceId), plain: .peek)
                 }
             }
             .observing(desk.capture) { effect in
@@ -64,8 +64,8 @@ struct InboxPage: View {
             }
             .observing(desk.day) { effect in
                 switch effect {
-                case .openItem(let itemId, let databaseKey):
-                    navigator.follow(.item(id: itemId, databaseKey: databaseKey), plain: .peek)
+                case .openItem(let itemId, let databaseKey, let spaceId):
+                    navigator.follow(.item(id: itemId, databaseKey: databaseKey, spaceId: spaceId), plain: .peek)
                 case .openEvent, .openInbox: break
                 }
             }
@@ -127,7 +127,7 @@ struct InboxPage: View {
             ) { _ in
                 Button(role: .cancel) {} label: { Text("inbox.dismiss", bundle: .module) }
             } message: {
-                Text(verbatim: $0.kind.macMessage)
+                Text(verbatim: $0.message)
             }
             .alert(
                 Text("inbox.item.changeFailed", bundle: .module),
@@ -259,10 +259,15 @@ private extension InboxPage {
     func notes(_ content: InboxContent) -> some View {
         VStack(spacing: 8) {
             if let problem = content.problem {
-                InboxProblemView(problem: problem, failure: content.problemFailure) {
+                InboxProblemView(
+                    problem: problem, failure: content.problemFailure, changedItem: content.changedItem
+                ) {
                     desk.inbox.send(.dismissProblem)
                 }
                 .frame(maxWidth: 440)
+            }
+            if !content.kept.isEmpty {
+                InboxKeptView(names: content.kept) { desk.inbox.send(.dismissKept) }.frame(maxWidth: 440)
             }
             if desk.isUndoing {
                 InboxUndoingView()
@@ -275,6 +280,7 @@ private extension InboxPage {
         .animation(reduceMotion ? nil : MacMetrics.animation, value: desk.outcome)
         .animation(reduceMotion ? nil : MacMetrics.animation, value: desk.isUndoing)
         .animation(reduceMotion ? nil : MacMetrics.animation, value: content.problem)
+        .animation(reduceMotion ? nil : MacMetrics.animation, value: content.kept)
     }
 
     static var noteMargin: CGFloat { 16 }

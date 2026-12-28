@@ -119,6 +119,19 @@ extension SharedSDK.SempTargetKind {
 // MARK: - SempTarget
 extension SempTarget {
 
+    init(_ target: SharedSDK.SempTarget) {
+        self.init(
+            kind: SempTargetKind(target.kind),
+            title: target.title,
+            meta: target.meta,
+            itemId: target.itemId,
+            databaseId: target.databaseId,
+            mailThreadId: target.mailThreadId,
+            runId: target.runId,
+            spaceId: target.spaceId
+        )
+    }
+
     var shared: SharedSDK.SempTarget {
         SharedSDK.SempTarget(
             kind: kind.shared,
@@ -127,7 +140,8 @@ extension SempTarget {
             itemId: itemId,
             databaseId: databaseId,
             mailThreadId: mailThreadId,
-            runId: runId
+            runId: runId,
+            spaceId: spaceId
         )
     }
 
@@ -170,7 +184,9 @@ extension SempApprovalItem {
             decision: SempDecisionState(item.decision),
             conflictKey: item.conflictKey,
             decisionFailed: item.decisionFailed,
-            decisionFailure: item.decisionFailure.map(FailureKind.init)
+            decisionFailure: item.decisionFailure.map(FailureKind.init),
+            spaceId: item.spaceId,
+            spaceName: item.spaceName
         )
     }
 }

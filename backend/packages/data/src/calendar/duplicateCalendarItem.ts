@@ -18,7 +18,7 @@ import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createTaskRecurrence, getTaskRecurrenceBySeriesId } from "../tasks/taskRecurrenceStore.js";
-import { templateOf } from "../tasks/taskRecurrenceOwner.js";
+import { seriesTemplateOf } from "../tasks/taskRecurrenceOwner.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 import { withChosenCalendar } from "./defaultCalendarCreateHook.js";
 import { isCalendarDate } from "./eventValidationHook.js";
@@ -231,7 +231,7 @@ async function startCopySeries(
     mode: series.mode,
     rule: series.rule,
     anchorDate: write.date,
-    template: templateOf(write.copy.properties),
+    template: await seriesTemplateOf(client, write.databaseId, write.copy.properties),
   });
   if (created.seriesId === null) throw new Error("createTaskRecurrence returned no series");
   // The stored preset label is kept when it still stands for the series' rule.

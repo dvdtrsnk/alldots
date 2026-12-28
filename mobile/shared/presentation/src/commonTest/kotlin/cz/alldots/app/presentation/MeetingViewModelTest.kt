@@ -10,6 +10,11 @@ import cz.alldots.app.core.PlaybackSource
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.RecordingPairing
 import cz.alldots.app.core.RecordingStatus
+import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.AttendanceStatus
+import cz.alldots.app.domain.EventAttendance
+import cz.alldots.app.domain.EventAttendanceRepository
+import cz.alldots.app.domain.EventAttendee
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.MeetingRepository
@@ -19,6 +24,7 @@ import cz.alldots.app.domain.RecordingEntry
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.TranscriptCandidate
 import cz.alldots.app.domain.TranscriptDetail
 import cz.alldots.app.domain.TranscriptRepository
@@ -28,6 +34,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -109,7 +116,7 @@ private class ScriptedMeeting(
 private class ScriptedEvents(private val loads: CallScript<WorkItem>) : ItemRepository {
     override suspend fun load(kind: ItemKind, id: String) = loads.next()
 
-    override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> =
+    override suspend fun update(item: WorkItem, change: ItemChange, over: ItemChange?): RepositoryResult<WorkItem> =
         error("the page never edits the event itself")
 
     override suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit> =
@@ -123,7 +130,7 @@ private class ScriptedEventRecordings(private val lists: CallScript<List<Recordi
         error("the page never uploads")
 }
 
-private class SuggestionTasks : TranscriptRepository {
+private class SuggestionTasks(private val write: ScriptedStep<Unit>) : TranscriptRepository {
     val writes = mutableListOf<String>()
 
     override suspend fun detail(transcriptId: String): RepositoryResult<TranscriptDetail> = error("not read")
@@ -137,7 +144,7 @@ private class SuggestionTasks : TranscriptRepository {
 
     override suspend fun addTask(transcriptId: String, actionItemId: Int): RepositoryResult<Unit> {
         writes += "task:$transcriptId:$actionItemId"
-        return RepositoryResult.Content(Unit)
+        return write()
     }
 
     override suspend fun removeTask(transcriptId: String, actionItemId: Int) = error("not used")
@@ -145,34 +152,42 @@ private class SuggestionTasks : TranscriptRepository {
     override suspend fun playback(blobId: String): RepositoryResult<PlaybackSource> = error("not used")
 }
 
+private class Setup(
+    val meeting: ScriptedMeeting,
+    val events: CallScript<WorkItem>,
+    val recordings: CallScript<List<RecordingEntry>>,
+    val tasks: SuggestionTasks,
+    val vm: MeetingViewModel,
+)
+
+private fun setup(
+    meeting: ScriptedMeeting = ScriptedMeeting(),
+    ref: String = "ev-1",
+    events: List<ScriptedStep<WorkItem>> = listOf({ RepositoryResult.Content(EVENT) }),
+    recordings: List<ScriptedStep<List<RecordingEntry>>> =
+        listOf({ RepositoryResult.Content(listOf(recording())) }),
+    enabledAppModules: Flow<Set<AppModuleKey>> = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS)),
+    access: SpaceAccess? = null,
+    suggestionWrite: ScriptedStep<Unit> = { RepositoryResult.Content(Unit) },
+    changes: Flow<Unit> = emptyFlow(),
+    attendance: EventAttendanceRepository? = null,
+): Setup {
+    val eventCalls = CallScript(events)
+    val recordingCalls = CallScript(recordings)
+    val tasks = SuggestionTasks(suggestionWrite)
+    val vm =
+        MeetingViewModel(
+            ref, ScriptedEvents(eventCalls), meeting, ScriptedEventRecordings(recordingCalls), tasks,
+            changes = changes,
+            enabledAppModules = enabledAppModules,
+            access = access,
+            attendance = attendance,
+        )
+    return Setup(meeting, eventCalls, recordingCalls, tasks, vm)
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class MeetingViewModelTest : MainDispatcherTest() {
-    private class Setup(
-        val meeting: ScriptedMeeting,
-        val events: CallScript<WorkItem>,
-        val recordings: CallScript<List<RecordingEntry>>,
-        val tasks: SuggestionTasks,
-        val vm: MeetingViewModel,
-    )
-
-    private fun setup(
-        meeting: ScriptedMeeting = ScriptedMeeting(),
-        ref: String = "ev-1",
-        events: List<ScriptedStep<WorkItem>> = listOf({ RepositoryResult.Content(EVENT) }),
-        recordings: List<ScriptedStep<List<RecordingEntry>>> =
-            listOf({ RepositoryResult.Content(listOf(recording())) }),
-        enabledAppModules: Flow<Set<AppModuleKey>> = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS)),
-    ): Setup {
-        val eventCalls = CallScript(events)
-        val recordingCalls = CallScript(recordings)
-        val tasks = SuggestionTasks()
-        val vm =
-            MeetingViewModel(
-                ref, ScriptedEvents(eventCalls), meeting, ScriptedEventRecordings(recordingCalls), tasks,
-                enabledAppModules = enabledAppModules,
-            )
-        return Setup(meeting, eventCalls, recordingCalls, tasks, vm)
-    }
 
     @Test fun `loads the event with its tasks suggestions recordings people and context`() = runTest(dispatcher) {
         val s = setup()
@@ -608,31 +623,202 @@ class MeetingViewModelTest : MainDispatcherTest() {
 
     @Test fun `a write elsewhere in the window reads the event again`() = runTest(dispatcher) {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-        val events = CallScript<WorkItem>(
-            listOf<ScriptedStep<WorkItem>>(
+        val s = setup(
+            events = listOf(
                 { RepositoryResult.Content(EVENT) },
                 { RepositoryResult.Content(EVENT.copy(title = "Moved meeting")) },
             ),
-        )
-        val vm = MeetingViewModel(
-            "ev-1",
-            ScriptedEvents(events),
-            ScriptedMeeting(),
-            ScriptedEventRecordings(
-                CallScript(
-                    listOf<ScriptedStep<List<RecordingEntry>>>({ RepositoryResult.Content(listOf(recording())) }),
-                ),
-            ),
-            SuggestionTasks(),
-            changes,
+            changes = changes,
         )
         runCurrent()
         changes.emit(Unit)
         runCurrent()
-        assertEquals(2, events.calls)
-        assertEquals("Moved meeting", vm.state.value.title)
-        vm.close()
+        assertEquals(2, s.events.calls)
+        assertEquals("Moved meeting", s.vm.state.value.title)
+        s.vm.close()
     }
+
+    @Test fun `the page of a space's event treats transcripts as on and says it is of a space`() = runTest(dispatcher) {
+        val s = setup(enabledAppModules = emptyFlow(), access = SpaceAccess { SpaceRole.EDITOR })
+        assertTrue(s.vm.state.value.inSpace)
+        runCurrent()
+
+        val state = s.vm.state.value
+        assertEquals(MeetingPhase.CONTENT, state.phase)
+        assertTrue(state.transcriptsEnabled)
+        assertTrue(state.inSpace)
+        assertFalse(state.readOnly)
+        assertEquals(listOf("ev-1"), s.meeting.pageRefs)
+        assertEquals(listOf("Prepare wireframes"), state.suggestions.map { it.text })
+        assertEquals(listOf("tr-1"), state.recordings.map { it.id })
+
+        s.vm.onAction(MeetingAction.AddTask("Call back"))
+        runCurrent()
+        assertEquals(listOf("add:ev-1:Call back"), s.meeting.writes)
+        s.vm.close()
+    }
+
+    @Test fun `a space's page lists people only for an event with a meeting or linked people`() = runTest(dispatcher) {
+        val work = FakeWork()
+        val alone = listOf<ScriptedStep<WorkItem>>({ RepositoryResult.Content(EVENT.copy(people = emptyList())) })
+        fun page() = setup(
+            events = alone,
+            access = SpaceAccess { SpaceRole.EDITOR },
+            attendance = work.attendanceRepository,
+        ).vm.also { runCurrent() }
+
+        val nobody = page()
+        assertNull(nobody.state.value.attendance)
+        assertFalse(nobody.state.value.showsPeople)
+        nobody.close()
+
+        val guest = EventAttendee("Eva", "eva@alma.cz", AttendanceStatus.ACCEPTED, isSelf = false, personId = "p1")
+        work.onAttendance = {
+            RepositoryResult.Content(EventAttendance(null, listOf(guest), canRespond = false, recurring = false))
+        }
+        val invited = page()
+        assertEquals(listOf("p1"), invited.state.value.attendance?.attendees?.map { it.personId })
+        assertTrue(invited.state.value.showsPeople)
+        invited.close()
+    }
+
+    @Test fun `the page of an event outside a space is not of one`() = runTest(dispatcher) {
+        val s = setup()
+        runCurrent()
+        assertFalse(s.vm.state.value.inSpace)
+        assertFalse(s.vm.state.value.readOnly)
+        s.vm.close()
+    }
+
+    @Test fun `a viewer reads the page of a space's event and adds and changes nothing`() = runTest(dispatcher) {
+        val s = setup(access = SpaceAccess { SpaceRole.VIEWER })
+        runCurrent()
+        assertTrue(s.vm.state.value.readOnly)
+        assertEquals(listOf("t1", "t2", "t3", "t4"), s.vm.state.value.tasks.map { it.id })
+
+        s.vm.onAction(MeetingAction.AddTask("Call back"))
+        s.vm.onAction(MeetingAction.ToggleTask("t1"))
+        s.vm.onAction(MeetingAction.AddSuggestion("tr-1", 0))
+        runCurrent()
+
+        assertEquals(emptyList(), s.meeting.writes)
+        assertEquals(emptyList(), s.tasks.writes)
+        assertEquals(1, s.events.calls)
+        s.vm.close()
+    }
+
+    @Test fun `a page the server refuses a viewer stays refused while an editor's failure is only retried`() =
+        runTest(dispatcher) {
+            val viewer = SpaceAccess { SpaceRole.VIEWER }
+            val refused = setup(
+                meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Failure(FailureKind.UNAUTHORIZED) })),
+                access = viewer,
+            )
+            runCurrent()
+            assertEquals(MeetingPhase.ERROR, refused.vm.state.value.phase)
+            assertTrue(refused.vm.state.value.pageRefused)
+            refused.vm.close()
+
+            val editor = setup(
+                meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Failure(FailureKind.UNAUTHORIZED) })),
+                access = SpaceAccess { SpaceRole.EDITOR },
+            )
+            runCurrent()
+            assertEquals(MeetingPhase.ERROR, editor.vm.state.value.phase)
+            assertFalse(editor.vm.state.value.pageRefused)
+            editor.vm.close()
+
+            val unreadable = setup(
+                meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Failure(UNREADABLE) })),
+                access = viewer,
+            )
+            runCurrent()
+            assertFalse(unreadable.vm.state.value.pageRefused)
+            unreadable.vm.close()
+        }
+
+    /** The page of an event whose window announces on [changes]; each write is announced there as it is answered. */
+    private inner class Announcing(private val gate: CompletableDeferred<Unit>? = null, failing: Boolean = false) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        private val answer: ScriptedStep<Unit> = {
+            gate?.await()
+            changes.emit(Unit)
+            if (failing) RepositoryResult.Failure(FailureKind.REJECTED) else RepositoryResult.Content(Unit)
+        }
+        val s = setup(
+            meeting = ScriptedMeeting(write = answer),
+            suggestionWrite = answer,
+            changes = changes,
+        )
+    }
+
+    @Test fun `a change of the page is sent after one that was announced on the page's own flow`() =
+        runTest(dispatcher) {
+            val firsts = listOf(
+                MeetingAction.ToggleTask("t1"),
+                MeetingAction.AddTask("Book room"),
+                MeetingAction.AddSuggestion("tr-1", 0),
+            )
+            firsts.forEach { first ->
+                val s = Announcing().s
+                runCurrent()
+                s.vm.onAction(first)
+                runCurrent()
+                assertFalse(s.vm.state.value.working, "$first")
+
+                s.vm.onAction(MeetingAction.ToggleTask("t4"))
+                runCurrent()
+
+                assertEquals("done:t4:true", s.meeting.writes.last(), "$first")
+                assertFalse(s.vm.state.value.working, "$first")
+                s.vm.close()
+            }
+        }
+
+    @Test fun `a change reported during a write leaves it running and one read follows`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val page = Announcing(gate)
+        val s = page.s
+        runCurrent()
+        s.vm.onAction(MeetingAction.ToggleTask("t1"))
+        runCurrent()
+        repeat(2) {
+            page.changes.emit(Unit)
+            runCurrent()
+        }
+        assertTrue(s.vm.state.value.working)
+        assertEquals(1, s.events.calls)
+
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("done:t1:true"), s.meeting.writes)
+        assertFalse(s.vm.state.value.working)
+        // The page as it opened, as the change left it, and once more for everything reported meanwhile.
+        assertEquals(3, s.events.calls)
+        s.vm.close()
+    }
+
+    @Test fun `a change reported during a write that fails is read once and the failure stays shown`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val page = Announcing(gate, failing = true)
+            val s = page.s
+            runCurrent()
+            s.vm.onAction(MeetingAction.ToggleTask("t1"))
+            runCurrent()
+            page.changes.emit(Unit)
+            runCurrent()
+            assertEquals(1, s.events.calls)
+
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(2, s.events.calls)
+            assertEquals(Failed(FailureKind.REJECTED), s.vm.state.value.writeFailure)
+            assertFalse(s.vm.state.value.working)
+            s.vm.close()
+        }
 
     @Test fun `a write told of while a change still runs neither cuts it short nor is forgotten`() =
         runTest(dispatcher) {
@@ -652,7 +838,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
                     },
                 ),
                 ScriptedEventRecordings(CallScript(lists)),
-                SuggestionTasks(),
+                SuggestionTasks { RepositoryResult.Content(Unit) },
                 changes,
             )
             runCurrent()

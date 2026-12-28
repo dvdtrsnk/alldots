@@ -238,6 +238,7 @@ extension FieldKind {
         case .relation: "arrow.up.right"
         case .file: "paperclip"
         case .url: "link"
+        case .member: "person.2"
         }
     }
 }

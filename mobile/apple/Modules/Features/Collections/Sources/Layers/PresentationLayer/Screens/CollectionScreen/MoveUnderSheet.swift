@@ -65,14 +65,20 @@ private extension MoveUnderSheet {
                 Button { send(.tree(.move(projectId: picker.projectId, parentId: candidate.id))) } label: {
                     HStack(spacing: Theme.Spacing.medium) {
                         CollectionBadge(title: candidate.title, tint: Theme.Colors.accent, isRound: true, size: 30)
-                        Text(ProjectPath.text(candidate.path)).lineLimit(2)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(ProjectPath.text(candidate.path)).lineLimit(2)
+                            if candidate.isShared { SharedProjectMark() }
+                        }
                         Spacer(minLength: 0)
                     }
                     .contentShape(Rectangle())
                 }
                 .listRowButton()
                 .foregroundStyle(.primary)
-                .accessibilityLabel(Text(candidate.path.joined(separator: ", ")))
+                .accessibilityLabel(SharedProjectLabel.text(
+                    candidate.path.joined(separator: ", "),
+                    isShared: candidate.isShared
+                ))
                 .accessibilityIdentifier(CollectionsIdentifiers.movePickerCandidatePrefix + candidate.id)
             }
         }

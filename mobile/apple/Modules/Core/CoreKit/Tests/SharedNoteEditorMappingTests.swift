@@ -15,11 +15,25 @@ final class SharedNoteEditorMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testATitleTypedOverAnotherOneNamesTheOneTheTypingBeganWith() throws {
+        for shown in [nil, "Plan"] {
+            let action = SharedNoteEditorScreenModel.action(.setTitle("Mine", shown: shown))
+            let rename = try XCTUnwrap(action as? SharedSDK.NoteEditorActionSetTitle)
+            XCTAssertEqual(rename.title, "Mine")
+            XCTAssertEqual(rename.shown, shown)
+        }
+    }
+
+    @MainActor
     func testTheEffectsMapToTheirSwiftCounterparts() {
         XCTAssertEqual(SharedNoteEditorScreenModel.effect(SharedSDK.NoteEditorEffectClose.shared), .close)
         XCTAssertEqual(
-            SharedNoteEditorScreenModel.effect(SharedSDK.NoteEditorEffectTextChanged(markdown: "Note")),
+            SharedNoteEditorScreenModel.effect(SharedSDK.NoteEditorEffectTextChanged(markdown: "Note", shown: nil)),
             .textChanged("Note")
+        )
+        XCTAssertEqual(
+            SharedNoteEditorScreenModel.effect(SharedSDK.NoteEditorEffectTextChanged(markdown: "Note", shown: "Old")),
+            .textChanged("Note", shown: "Old")
         )
         XCTAssertEqual(
             SharedNoteEditorScreenModel.effect(
@@ -27,6 +41,13 @@ final class SharedNoteEditorMappingTests: XCTestCase {
             ),
             .openPage(pageId: "p2", title: "Sub", focusTitle: true)
         )
+    }
+
+    @MainActor
+    func testWhetherTheMemberCanOnlyReadTheNoteReachesTheState() {
+        for readOnly in [false, true] {
+            XCTAssertEqual(SharedNoteEditorScreenModel.state(noteState(readOnly: readOnly)).readOnly, readOnly)
+        }
     }
 
     @MainActor
@@ -47,6 +68,7 @@ final class SharedNoteEditorMappingTests: XCTestCase {
             caretRequest: 0,
             caretMark: .code,
             maxIndent: 3,
+            readOnly: false,
             canUndo: true,
             canRedo: false,
             path: [
@@ -173,5 +195,29 @@ final class SharedNoteEditorMappingTests: XCTestCase {
         XCTAssertEqual(outline.shiftable(["d"], by: -1), ["d"])
         XCTAssertEqual(outline.revealing("d", folded: ["t", "h"]), ["h"])
         XCTAssertEqual(outline.dropLevels(before: 1, moving: ["h"], folded: []), 1...1)
+    }
+
+    private func noteState(readOnly: Bool) -> SharedSDK.NoteEditorState {
+        SharedSDK.NoteEditorState(
+            phase: .content,
+            failure: nil,
+            title: "Note",
+            titleEditable: false,
+            blocks: [],
+            wordCount: 0,
+            lastEditedAt: nil,
+            saving: false,
+            working: false,
+            problem: nil,
+            problemFailure: nil,
+            caret: nil,
+            caretRequest: 0,
+            caretMark: nil,
+            maxIndent: 3,
+            readOnly: readOnly,
+            canUndo: false,
+            canRedo: false,
+            path: []
+        )
     }
 }

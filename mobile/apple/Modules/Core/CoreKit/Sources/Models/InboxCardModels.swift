@@ -67,6 +67,10 @@ public struct InboxChoice: Equatable, Sendable, Identifiable {
     public let suggested: Bool
     public let none: Bool
     public let isNew: Bool
+    /// The space of a shared project offered as a choice.
+    public let spaceId: String?
+    /// The root of a shared project, which carries the mark.
+    public let isShared: Bool
 
     /// Unique within one control, which lists a choice once.
     public var identity: String { id ?? "none" }
@@ -84,7 +88,9 @@ public struct InboxChoice: Equatable, Sendable, Identifiable {
         disabled: Bool = false,
         suggested: Bool = false,
         none: Bool = false,
-        isNew: Bool = false
+        isNew: Bool = false,
+        spaceId: String? = nil,
+        isShared: Bool = false
     ) {
         self.id = id
         self.label = label
@@ -99,6 +105,8 @@ public struct InboxChoice: Equatable, Sendable, Identifiable {
         self.suggested = suggested
         self.none = none
         self.isNew = isNew
+        self.spaceId = spaceId
+        self.isShared = isShared
     }
 }
 
@@ -259,6 +267,12 @@ public struct InboxCard: Equatable, Sendable, Identifiable {
     public let reason: String?
     public let edited: Bool
     public let saving: Bool
+    /// `nil` for a card that cannot go into a space and for a person who owns none.
+    public let destination: InboxDestination?
+    /// Why the last confirmation of the card into a space was refused.
+    public let refusal: InboxSpaceRefusal?
+    /// `true` while a decision on the card waits for the server's own answer; the card cannot be changed then.
+    public let confirming: Bool
 
     public init(
         id: String,
@@ -275,7 +289,10 @@ public struct InboxCard: Equatable, Sendable, Identifiable {
         quotes: [String] = [],
         reason: String? = nil,
         edited: Bool = false,
-        saving: Bool = false
+        saving: Bool = false,
+        destination: InboxDestination? = nil,
+        refusal: InboxSpaceRefusal? = nil,
+        confirming: Bool = false
     ) {
         self.id = id
         self.type = type
@@ -292,5 +309,8 @@ public struct InboxCard: Equatable, Sendable, Identifiable {
         self.reason = reason
         self.edited = edited
         self.saving = saving
+        self.destination = destination
+        self.refusal = refusal
+        self.confirming = confirming
     }
 }

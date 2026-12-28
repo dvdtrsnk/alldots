@@ -44,7 +44,7 @@ object TaskSections {
             TaskSectionKind.WEEK,
             TaskSectionKind.LATER,
         )
-        TasksTab.ALL -> TaskSectionKind.entries
+        TasksTab.ALL, TasksTab.ASSIGNED_TO_ME -> TaskSectionKind.entries
     }
 
     /**

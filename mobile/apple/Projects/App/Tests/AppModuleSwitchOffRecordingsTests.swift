@@ -16,7 +16,7 @@ final class AppModuleSwitchOffRecordingsTests: XCTestCase {
         let models = SignedInModels()
         models.scriptedRecordings = recordings
         models.scriptedRecorder = ScriptedRecorderScreenModel(state: RecorderState())
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -40,7 +40,7 @@ final class AppModuleSwitchOffRecordingsTests: XCTestCase {
         let models = SignedInModels()
         models.scriptedRecordings = recordings
         models.scriptedRecorder = recorder
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -71,7 +71,7 @@ final class AppModuleSwitchOffRecordingsTests: XCTestCase {
         models.scriptedRecordings = recordings
         models.scriptedRecorder = ScriptedRecorderScreenModel(state: RecorderState())
         models.scriptedTranscripts = ["r1": transcript]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -101,7 +101,7 @@ final class AppModuleSwitchOffRecordingsTests: XCTestCase {
         let transcript = ScriptedTranscriptScreenModel(state: TranscriptState(phase: .content, title: "Client meeting"))
         let models = SignedInModels()
         models.scriptedTranscripts = ["r1": transcript]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)

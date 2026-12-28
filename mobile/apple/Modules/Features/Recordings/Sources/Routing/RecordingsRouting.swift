@@ -4,8 +4,9 @@ import CoreKit
 @MainActor
 public protocol RecordingsRouting: AnyObject {
 
-    /// The transcript of the recording `recordingId`.
-    func showTranscript(recordingId: String)
+    /// The transcript of the recording `recordingId` of the space `spaceId`; without one, of the tenant the screen
+    /// shows.
+    func showTranscript(recordingId: String, spaceId: String?)
 
     /// The page of the event `eventId`.
     func showEvent(eventId: String)
@@ -25,7 +26,7 @@ public protocol RecordingsRouting: AnyObject {
 final class PreviewRecordingsRouter: RecordingsRouting {
 
     // MARK: - Protocol conformance
-    func showTranscript(recordingId: String) {}
+    func showTranscript(recordingId: String, spaceId: String?) {}
 
     func showEvent(eventId: String) {}
 

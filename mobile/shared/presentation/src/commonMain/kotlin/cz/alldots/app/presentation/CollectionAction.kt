@@ -25,6 +25,19 @@ sealed interface CollectionAction {
     /** Clears the last failed write, the last failed upload and, in the project tree, the last refused move. */
     data object DismissWriteFailure : CollectionAction
 
+    /** Sends the move offered in [CollectionState.move]. */
+    data object ConfirmMove : CollectionAction
+
+    data object DismissMove : CollectionAction
+
+    /** Brings the new record [CollectionState.bring] asks about into the shared project. */
+    data object ConfirmBring : CollectionAction
+
+    /** Writes the person's own link of the new record to the project instead, which only they see. */
+    data object LinkOnlyForMe : CollectionAction
+
+    data object DismissBring : CollectionAction
+
     /**
      * Moves the item from the section keyed [from] to the section keyed [to], both sections of the property the list
      * is sectioned by ([CollectionState.sectionsMovable]): the item loses the value [from] and gains the value [to],
@@ -94,9 +107,15 @@ sealed interface CollectionAction {
         /**
          * Writes what the person typed into a text, long text, link, date, time or number property, read by the
          * property's kind: an empty text clears it, and one that is no such value changes nothing. Of the title, a
-         * blank text changes nothing.
+         * blank text changes nothing. [shown] is the text the person began to type over, by the id of each item that
+         * shows another one by now.
          */
-        data class SetText(override val itemIds: List<String>, val propertyKey: String, val text: String) : Edit
+        data class SetText(
+            override val itemIds: List<String>,
+            val propertyKey: String,
+            val text: String,
+            val shown: Map<String, String> = emptyMap(),
+        ) : Edit
 
         /** Writes a number property; `null` clears it. */
         data class SetNumber(override val itemIds: List<String>, val propertyKey: String, val number: Double?) : Edit

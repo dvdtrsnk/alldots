@@ -17,8 +17,8 @@ import {
   type BlobRow,
   type BlobStorageWriter,
 } from "@alldots/data";
-import { runInTenant } from "@alldots/shared";
-import { authenticateRequest } from "./authHandler.js";
+import { openRequestScope } from "./adapter/requestScope.js";
+import { runFromEndedSpace } from "./adapter/movedPages.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { NO_STORE, sendJson } from "./adapter/http.js";
 import { assertUuid } from "./adapter/requestValidation.js";
@@ -127,19 +127,17 @@ export interface BlobsRequestListenerOptions {
  * an unknown one.
  */
 export function createBlobsRequestListener(pool: Pool, options: BlobsRequestListenerOptions) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
-      const identity = await authenticateRequest(pool, req);
-
-      await runInTenant(identity.tenantId, async () => {
+      const serve = async (translate: (id: string) => Promise<string>) => {
         const match = BLOB_PATH.exec(url.pathname);
         if (!match) {
           sendJson(res, 404, { error: { code: "not_found" } });
           return;
         }
         // Group 1 of BLOB_PATH is not optional.
-        const blobId = assertUuid(match[1]!, "id");
+        const blobId = await translate(assertUuid(match[1]!, "id"));
 
         // A blob this tenant cannot see never reaches the 304 or 416 answers.
         const download = await resolveDownload(pool, blobId);
@@ -207,7 +205,15 @@ export function createBlobsRequestListener(pool: Pool, options: BlobsRequestList
           logger.error({ ...describeModuleToolFailure(err), blobId }, "Error streaming blob");
           res.destroy();
         });
-      });
+      };
+      let scope: Awaited<ReturnType<typeof openRequestScope>>;
+      try {
+        scope = await openRequestScope(pool, req, spaceId, "read");
+      } catch (error) {
+        await runFromEndedSpace(pool, { req, res, spaceId }, error, (_session, translate) => serve(translate));
+        return;
+      }
+      await scope.run(() => serve((id) => Promise.resolve(id)));
     } catch (err) {
       if (err instanceof ChokePointError) {
         sendJson(res, statusForError(err), toErrorResponseBody(err));
@@ -221,8 +227,8 @@ export function createBlobsRequestListener(pool: Pool, options: BlobsRequestList
     }
   }
 
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();

@@ -15,6 +15,16 @@ final class SettingsPagesLogicTests: XCTestCase {
         XCTAssertEqual(MacSettingsPage.trash.row, .trash)
     }
 
+    // MARK: - Calendars
+    func testTheCalendarOfASharedProjectSaysWhatCanBeSetThere() {
+        let shared = CalendarRow(
+            id: "c", name: "Chata", color: "#FF9500", group: .space, canRename: false, canDelete: false,
+            spaceId: "s", canRecolor: false
+        )
+        XCTAssertNotEqual(shared.hint, CalendarRow(id: "o", name: "Own", color: "#FF9500").hint)
+        XCTAssertNil(shared.providerName)
+    }
+
     // MARK: - Trash
     func testSeveralRowsAreRestoredThroughAFreshSelectionOfTheModel() {
         let toggles: [TrashAction] = [.toggle(id: "a"), .toggle(id: "b"), .restoreSelected]
@@ -43,6 +53,19 @@ final class SettingsPagesLogicTests: XCTestCase {
         XCTAssertEqual(TrashEntry.entries(of: state).map(\.detail), ["Tasks"])
         state.tab = .databases
         XCTAssertEqual(TrashEntry.entries(of: state).map(\.id), ["d"])
+
+        state.items = [TrashItemRow(
+            id: "i", title: "", databaseKey: "tasks", databaseName: "Tasks", deletedAt: "never", daysLeft: 3,
+            projectName: "Chata"
+        )]
+        state.databases = [TrashDatabaseRow(
+            id: "d", name: "Wines", itemCount: 4, archivedAt: "", daysLeft: nil, projectName: "Chata"
+        )]
+        state.tab = .items
+        XCTAssertEqual(TrashEntry.entries(of: state).map(\.detail), ["Tasks · Chata"])
+        state.tab = .databases
+        XCTAssertTrue(TrashEntry.entries(of: state).allSatisfy { $0.detail.hasSuffix(" · Chata") })
+        XCTAssertEqual(TrashEntry.entries(of: state).count, 1)
     }
 
     func testTheArrowsGoIntoTheTrashOfTheSettingsWindowAndBack() {

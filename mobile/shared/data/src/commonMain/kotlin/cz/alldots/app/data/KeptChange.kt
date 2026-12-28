@@ -1,8 +1,6 @@
 package cz.alldots.app.data
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * What a change on the server may have made stale of the answers the device keeps
@@ -18,6 +16,13 @@ internal sealed interface KeptChange {
      * ids only those others turn stale.
      */
     data class Naming(val ids: Set<String>) : KeptChange
+
+    /**
+     * [change] as it concerns the shared space [spaceId]: it affects the answers kept for that space only
+     * ([keptSpaceOf]), and [Everything] in it every one of them. A [Naming] without it concerns the answers the personal
+     * tenant gave only.
+     */
+    data class InSpace(val spaceId: String, val change: KeptChange) : KeptChange
 }
 
 /** The reads that show one item or one database, which a change makes stale only when it names what they show. */
@@ -25,35 +30,56 @@ private val NAMED_READS = listOf(
     "/api/items/[^/]+",
     "/api/items/[^/]+/related",
     "/api/items/[^/]+/page",
+    "/api/items/[^/]+/page\\.md",
     "/api/databases/[^/]+/query",
     "/api/databases/[^/]+/facets",
 ).map(::Regex)
 
 /**
  * Whether [change] may have made stale the answer kept for [key] ([ApiRequest.key]); [body] reads that answer's body,
- * `null` when nothing is kept.
+ * `null` when nothing is kept. A key that cannot be read is taken as affected, whatever the tenant of the change.
  */
-internal suspend fun KeptChange.affects(key: String, body: suspend () -> String?): Boolean = when {
-    this !is KeptChange.Naming -> true
-    !namesWhatItShows(key) || ids.any(key::contains) -> true
-    else -> body()?.let { kept -> ids.any(kept::contains) } ?: false
+internal suspend fun KeptChange.affects(key: String, body: suspend () -> String?): Boolean {
+    val path = requestPathOf(key) ?: return true
+    return when (this) {
+        KeptChange.Everything -> true
+        is KeptChange.InSpace -> keptSpaceOf(key) == spaceId && change.affectsInTenant(key, path, body)
+        is KeptChange.Naming -> requestSpaceOf(key) == null && namedAffects(key, path, body)
+    }
 }
 
-/** Whether [key] is a kept page or a read that shows one item or one database. */
-private fun namesWhatItShows(key: String): Boolean {
-    if (key.startsWith(KEPT_PAGE_KEY)) return true
-    val path = ((ApiJson.parseToJsonElement(key) as? JsonArray)?.getOrNull(1) as? JsonPrimitive)?.content
-    return path != null && NAMED_READS.any { it.matches(path) }
+private suspend fun KeptChange.affectsInTenant(key: String, path: String, body: suspend () -> String?): Boolean =
+    when (this) {
+        is KeptChange.Naming -> namedAffects(key, path, body)
+        KeptChange.Everything, is KeptChange.InSpace -> true
+    }
+
+private suspend fun KeptChange.Naming.namedAffects(key: String, path: String, body: suspend () -> String?): Boolean =
+    when {
+        NAMED_READS.none { it.matches(path) } || ids.any(key::contains) -> true
+        else -> body()?.let { kept -> ids.any(kept::contains) } ?: false
+    }
+
+/**
+ * The change a frame announces; a frame this client does not read may have changed anything. A frame of the space
+ * [spaceId] changes that space's answers only, but for a `spaces` frame, which may change those of every tenant.
+ */
+internal fun SyncFrame?.keptChange(spaceId: String? = null): KeptChange {
+    val change = when (this) {
+        null, SyncFrame.AppModulesChanged, SyncFrame.ApprovalsChanged, SyncFrame.SpacesChanged -> KeptChange.Everything
+        is SyncFrame.DocMoved -> KeptChange.Naming(setOf(itemId))
+        is SyncFrame.DatabaseChanged ->
+            itemId?.let { KeptChange.Naming(setOf(databaseId, it)) } ?: KeptChange.Everything
+        is SyncFrame.PageChanged -> KeptChange.Naming(setOf(itemId))
+        is SyncFrame.MailThreadChanged -> KeptChange.Naming(setOf(threadId))
+        is SyncFrame.Notified, SyncFrame.SummaryChanged -> KeptChange.Naming(emptySet())
+    }
+    return if (this == SyncFrame.SpacesChanged) change else change.inSpace(spaceId)
 }
 
-/** The change a frame announces; a frame this client does not read may have changed anything. */
-internal fun SyncFrame?.keptChange(): KeptChange = when (this) {
-    null, SyncFrame.AppModulesChanged, SyncFrame.ApprovalsChanged -> KeptChange.Everything
-    is SyncFrame.DatabaseChanged -> itemId?.let { KeptChange.Naming(setOf(databaseId, it)) } ?: KeptChange.Everything
-    is SyncFrame.PageChanged -> KeptChange.Naming(setOf(itemId))
-    is SyncFrame.MailThreadChanged -> KeptChange.Naming(setOf(threadId))
-    is SyncFrame.Notified, SyncFrame.SummaryChanged -> KeptChange.Naming(emptySet())
-}
+/** [this] as a change of the space [spaceId], or as it is for the personal tenant without one. */
+internal fun KeptChange.inSpace(spaceId: String?): KeptChange =
+    if (spaceId == null) this else KeptChange.InSpace(spaceId, this)
 
 /** The answer of `GET /api/sync/changes`. */
 @Serializable
@@ -95,12 +121,12 @@ private val NAMED_SCOPES = setOf(
     "mcpServers",
 )
 
-/** What the changes a catch-up answered may have made stale, together. */
-internal fun keptChangeOf(changes: List<SyncChangeDto>): KeptChange {
+/** What the changes a catch-up answered for [spaceId] (the personal tenant without one) may have made stale. */
+internal fun keptChangeOf(changes: List<SyncChangeDto>, spaceId: String? = null): KeptChange {
     val ids = HashSet<String>()
     for (change in changes) {
         if (change.scope !in NAMED_SCOPES || (change.scope == "item" && change.itemId == null)) {
-            return KeptChange.Everything
+            return KeptChange.Everything.inSpace(spaceId)
         }
         ids += listOfNotNull(
             change.databaseId,
@@ -112,5 +138,5 @@ internal fun keptChangeOf(changes: List<SyncChangeDto>): KeptChange {
             change.agentRunId,
         )
     }
-    return KeptChange.Naming(ids)
+    return KeptChange.Naming(ids).inSpace(spaceId)
 }

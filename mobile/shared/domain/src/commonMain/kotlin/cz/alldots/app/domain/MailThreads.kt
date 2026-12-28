@@ -10,9 +10,11 @@ data class MailNamedRef(val id: String, val name: String)
 enum class MailBox { INBOX, FLAGGED, SEMP_DRAFTS }
 
 /**
- * What the thread list is asked for; [cursor] continues a list after the last thread of the page before. The threads
- * of a project include those of the projects below it unless [includeSubprojects] is `false`; the list, its changes and
- * its cached copy all follow it, so a list of one scope never takes the changes of the other.
+ * What the thread list is asked for; [cursor] continues a list after the last thread of the page before. The threads of
+ * a project include those of the projects below it unless [includeSubprojects] is `false`; the list, its changes and
+ * its cached copy all follow it, so a list of one scope never takes the changes of the other. [spaceProject] narrows
+ * the list to the threads linked to one project of a space, without those of the projects below it; the server takes it
+ * or [projectId], never both.
  */
 data class MailThreadQuery(
     val box: MailBox = MailBox.INBOX,
@@ -23,6 +25,7 @@ data class MailThreadQuery(
     val search: String = "",
     val cursor: String? = null,
     val includeSubprojects: Boolean = true,
+    val spaceProject: MailSpaceProject? = null,
 )
 
 /** Who ended a value link that a value had taken over from its source. */
@@ -166,6 +169,10 @@ data class MailThreadTask(
     val peopleLink: MailLink?,
 )
 
+/**
+ * One thread with its messages; [spaceProjects] are the shared projects it is linked to, in the order of the server,
+ * and [suggestedProject] one the server suggests linking.
+ */
 data class MailThreadDetail(
     val threadId: String,
     val subject: String,
@@ -182,6 +189,8 @@ data class MailThreadDetail(
     val companyLink: MailLink?,
     val messages: List<MailMessage>,
     val tasks: List<MailThreadTask>,
+    val spaceProjects: List<MailSpaceProject>,
+    val suggestedProject: MailSpaceProject? = null,
 )
 
 /**
@@ -195,3 +204,10 @@ data class MailRemoteSearch(val searched: List<String>, val failed: List<String>
 
 /** A person suggested as a recipient. */
 data class MailContact(val name: String, val address: String, val relationship: String?)
+
+/**
+ * The message of a conversation a reply answers: the last one that is not the person's own, else the last one. Drafts
+ * are not among [messages].
+ */
+fun <T> replySourceOf(messages: List<T>, own: (T) -> Boolean): T? =
+    messages.lastOrNull { !own(it) } ?: messages.lastOrNull()

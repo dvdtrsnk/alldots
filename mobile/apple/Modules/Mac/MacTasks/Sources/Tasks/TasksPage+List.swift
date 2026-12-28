@@ -16,6 +16,7 @@ extension TasksPage {
                     if !searching { newTask }
                     groupList
                     if state.matchesNothing { nothingMatches }
+                    if !state.unavailableProjects.isEmpty { unavailable }
                     // The empty rest of the page ends what is open; a double click there starts a new task.
                     Color.clear
                         .frame(height: 160)
@@ -54,6 +55,25 @@ extension TasksPage {
         }
     }
 
+    /// The shared projects whose tasks are missing from the list, as its last line.
+    private var unavailable: some View {
+        Label {
+            Text(verbatim: String(
+                format: String(localized: "tasks.unavailableProjects", bundle: .module),
+                locale: .current,
+                state.unavailableProjects.formatted(.list(type: .and))
+            ))
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+        }
+        .font(MacTypography.caption)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.top, 14)
+        .accessibilityIdentifier(MacTasksIdentifiers.unavailableProjects)
+    }
+
     private var groupList: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             // One flat list: a task that moves to another group keeps its view, which a lazy stack with a section per
@@ -87,7 +107,7 @@ extension TasksPage {
     /// The day a task added from the header of a group starts on, `.some(nil)` for none; nil for a group of several
     /// days, which has no such button.
     private func addDay(of kind: TaskSectionKind) -> String?? {
-        guard !searching else { return nil }
+        guard !searching, !state.readOnly else { return nil }
         switch kind {
         case .today: return TaskDateChoice.today.day(on: .now)
         case .tomorrow: return TaskDateChoice.tomorrow.day(on: .now)
@@ -168,7 +188,7 @@ extension TasksPage {
             if session?.target == .new {
                 // Its edge stands as far from the tabs as the words of the closed row.
                 card.padding(.top, 4)
-            } else {
+            } else if !state.readOnly {
                 NewTaskRow { beginNew() }
             }
         }
@@ -184,6 +204,9 @@ extension TasksPage {
             isNew: session?.target == .new,
             allowsNoDate: session?.editedRow.map { $0.repeats == .never } ?? true,
             projects: state.projectOptions,
+            row: session?.editedRow,
+            me: state.me,
+            models: models,
             focus: $cardFocus,
             submit: submit,
             finish: commit,

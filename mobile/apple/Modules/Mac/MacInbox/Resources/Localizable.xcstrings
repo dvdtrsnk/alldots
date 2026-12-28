@@ -561,6 +561,198 @@
         }
       }
     },
+    "inbox.destination.confirming" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for the server"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čeká na odpověď serveru"
+          }
+        }
+      }
+    },
+    "inbox.destination.flag.on" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yes"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ano"
+          }
+        }
+      }
+    },
+    "inbox.destination.omitted" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Does not go into the project: %@."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Do projektu nepůjde: %@."
+          }
+        }
+      }
+    },
+    "inbox.destination.omitted.others" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "other values"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "další hodnoty"
+          }
+        }
+      }
+    },
+    "inbox.destination.refusal.cardChanged" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The card changed meanwhile. Check it and approve it again."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta se mezitím změnila. Zkontroluj ji a potvrď znovu."
+          }
+        }
+      }
+    },
+    "inbox.destination.refusal.moduleOff" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The shared project has an app module switched off that the card needs."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílený projekt má vypnutý modul, který karta potřebuje."
+          }
+        }
+      }
+    },
+    "inbox.destination.refusal.notForSpace" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This card cannot go into a shared project any more."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tahle karta už do sdíleného projektu jít nemůže."
+          }
+        }
+      }
+    },
+    "inbox.destination.refusal.notFound" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The card or the project is no longer available."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta nebo projekt už nejsou dostupné."
+          }
+        }
+      }
+    },
+    "inbox.destination.refusal.notOwner" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You do not own this project any more."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenhle projekt už nevlastníš."
+          }
+        }
+      }
+    },
+    "inbox.destination.refusal.projectHasCompany" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project already has another company."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt už má jinou firmu."
+          }
+        }
+      }
+    },
+    "inbox.destination.refusal.projectUnavailable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project can no longer be used. Choose another one."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt už nejde použít. Vyber jiný."
+          }
+        }
+      }
+    },
+    "inbox.destination.shared" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The people in “%@” will see what the card creates."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lidé v projektu „%@“ uvidí, co z karty vznikne."
+          }
+        }
+      }
+    },
     "inbox.discard" : {
       "localizations" : {
         "cs" : {
@@ -701,6 +893,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Name"
+          }
+        }
+      }
+    },
+    "inbox.field.project" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Project"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt"
           }
         }
       }
@@ -886,13 +1094,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Smaže se i vše, co z ní zpracování vytvořilo."
+            "value" : "Smaže se i vše, co z ní zpracování vytvořilo. Co vzniklo ve sdíleném projektu, tam zůstane."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Whatever its processing made is deleted with it."
+            "value" : "Whatever its processing made is deleted with it. What it made in a shared project stays there."
           }
         }
       }
@@ -973,6 +1181,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show what it became"
+          }
+        }
+      }
+    },
+    "inbox.item.refusal.cardEnteringSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky se ještě ukládá do sdíleného projektu. Zkus to za chvíli znovu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card is still being saved to a shared project. Try again in a moment."
+          }
+        }
+      }
+    },
+    "inbox.item.refusal.cardInSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky je potvrzená do sdíleného projektu, takže položku nejde změnit. Uprav to, co z karty v projektu vzniklo."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card is confirmed into a shared project, so the item can't be changed. Change what the card made in the project instead."
           }
         }
       }
@@ -1181,6 +1421,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "It is kept on this Mac and goes to the server once it can be reached."
+          }
+        }
+      }
+    },
+    "inbox.kept.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta je zpátky, ale v projektu zůstává"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The card is back, but this stays in the project"
           }
         }
       }
@@ -2113,6 +2369,38 @@
         }
       }
     },
+    "inbox.toast.doneInSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ uloženo do projektu „%2$@“"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ saved in “%2$@”"
+          }
+        }
+      }
+    },
+    "inbox.toast.doneInUnnamedSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ uloženo do sdíleného projektu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ saved in a shared project"
+          }
+        }
+      }
+    },
     "inbox.toast.processed" : {
       "localizations" : {
         "cs" : {
@@ -2497,6 +2785,38 @@
         }
       }
     },
+    "inbox.undo.changed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tohle v projektu mezitím někdo změnil: %@. Karta zůstává potvrzená."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Someone changed this in the project: %@. The card stays confirmed."
+          }
+        }
+      }
+    },
+    "inbox.undo.unnamed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "položka bez názvu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "an item without a name"
+          }
+        }
+      }
+    },
     "inbox.undoing" : {
       "localizations" : {
         "cs" : {
@@ -2541,6 +2861,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "yesterday"
+          }
+        }
+      }
+    },
+    "project.shared" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared project"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílený projekt"
           }
         }
       }

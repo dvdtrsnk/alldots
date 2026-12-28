@@ -58,6 +58,7 @@
   "property.subscribedEvents.calendar.name": "Calendar",
   "seed.calendars.project.name": "Calendar",
   "seed.calendars.personal.name": "Personal",
+  "seed.calendars.space.name": "Shared",
   "seed.calendars.work.name": "Work",
   "seed.calendars.family.name": "Family",
   "seed.calendars.health.name": "Health",

@@ -24,6 +24,8 @@ import type { SetupOperations } from "./api/setupOperations.js";
 import type { AccountOperations } from "./api/accountOperations.js";
 import { AccountPage } from "./views/account/AccountPage.js";
 import type { InvitationOperations } from "./api/invitationOperations.js";
+import type { SharedProjectOperations } from "./api/sharedProjectOperations.js";
+import { ProjectInvitationsPage } from "./views/sharedProjects/ProjectInvitationsPage.js";
 import { InvitationAcceptPage } from "./views/invite/InvitationAcceptPage.js";
 import "./styles/tokens.css";
 import "./styles/app.css";
@@ -48,9 +50,15 @@ export interface AdminRoute {
   operations: AdminOperations;
 }
 
-/** Present only when the composition root routed to the caller's account page (issue #1083). */
+/** Present only when the composition root routed to the caller's account page. `sharedProjectOperations` serves the shared projects listed there. */
 export interface AccountRoute {
   operations: AccountOperations;
+  sharedProjectOperations: SharedProjectOperations;
+}
+
+/** Present only when the composition root routed to `?page=project-invitations`. */
+export interface ProjectInvitationsRoute {
+  operations: SharedProjectOperations;
 }
 
 export interface SetupRoute {
@@ -89,6 +97,7 @@ export function App({
   passwordReset,
   admin,
   account,
+  projectInvitations,
   invite,
   auth,
   sessionEvents,
@@ -117,6 +126,8 @@ export function App({
   admin?: AdminRoute;
   /** Present only when the composition root routed to the caller's account page (issue #1083). */
   account?: AccountRoute;
+  /** Present only when the composition root routed to the page of invitations to shared projects. */
+  projectInvitations?: ProjectInvitationsRoute;
   /** Present only when the composition root routed to the invitation acceptance page (issue #1088). */
   invite?: InviteRoute;
   auth: AuthOperations;
@@ -155,6 +166,7 @@ export function App({
             agentRun={agentRun}
             admin={admin}
             account={account}
+            projectInvitations={projectInvitations}
             onAccountDeleted={() => setSession({ status: "ending" })}
             user={session.status === "authenticated" ? session.user : null}
           />
@@ -301,6 +313,7 @@ function RoutedContent({
   agentRun,
   admin,
   account,
+  projectInvitations,
   onAccountDeleted,
   user,
 }: {
@@ -314,6 +327,7 @@ function RoutedContent({
   agentRun?: AgentRunRoute;
   admin?: AdminRoute;
   account?: AccountRoute;
+  projectInvitations?: ProjectInvitationsRoute;
   /** Ends the session after the account is deleted; the App's session state owns the reload. */
   onAccountDeleted: () => void;
   user: SessionUser | null;
@@ -349,7 +363,15 @@ function RoutedContent({
         <EmptyState message={t("admin.notAvailable")} />
       );
   } else if (account) {
-    content = <AccountPage operations={account.operations} onAccountDeleted={onAccountDeleted} />;
+    content = (
+      <AccountPage
+        operations={account.operations}
+        sharedProjectOperations={account.sharedProjectOperations}
+        onAccountDeleted={onAccountDeleted}
+      />
+    );
+  } else if (projectInvitations) {
+    content = <ProjectInvitationsPage operations={projectInvitations.operations} />;
   } else {
     content = <ViewHost viewId={viewId} operations={operations} registry={registry} />;
   }

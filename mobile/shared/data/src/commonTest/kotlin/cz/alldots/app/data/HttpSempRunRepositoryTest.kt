@@ -127,6 +127,7 @@ class HttpSempRunRepositoryTest {
         assertEquals("proj", requests.single().url.parameters["projectItemId"])
         assertEquals("20", requests.single().url.parameters["limit"])
         assertEquals(SempRunTrigger.TICK, rows[0].trigger)
+        assertEquals(0.04, rows[0].costUsd)
         assertEquals("m1", rows[0].messageId)
         assertEquals(SempRunStatus.ERROR, rows[1].status)
         assertEquals("Timed out", rows[1].errorSummary)
@@ -141,5 +142,50 @@ class HttpSempRunRepositoryTest {
 
         val gone = repository { json("{}", HttpStatusCode.NotFound) }
         assertEquals(RepositoryResult.Failure(FailureKind.NOT_FOUND), gone.retry("r9"))
+    }
+
+    @Test
+    fun `a run of a space tells its result and neither its cost nor its approvals to a member`() = runTest {
+        val repository = repository {
+            json(
+                """{"id":"r1","title":"Move the invoice","displayStatus":"done","projectName":"Semp",""" +
+                    """"startedAt":"t","durationMs":4100,"trigger":{"kind":"heartbeat","threadId":null},""" +
+                    """"result":"It is moved.","errorCode":null,"errorSummary":null,"usage":null}""",
+            )
+        }
+
+        val run = (repository.run("r1", null) as RepositoryResult.Content).value
+
+        assertEquals("It is moved.", run.result)
+        assertNull(run.totalCostUsd)
+        assertTrue(run.usage.isEmpty() && !run.costIsEstimate)
+        assertEquals(0, run.approvalCount)
+        assertEquals(0, run.pendingApprovalCount)
+        assertNull(run.threadId)
+    }
+
+    @Test
+    fun `a failed run has no result because the server repeats its error code there`() = runTest {
+        val failed = RUN.replace("waiting_approval", "error").replace(
+            """"errorCode":null,"errorSummary":null""",
+            """"result":"timeout","errorCode":"timeout","errorSummary":"Timed out"""",
+        )
+
+        val run = (repository { json(failed) }.run("r1", null) as RepositoryResult.Content).value
+
+        assertNull(run.result)
+        assertEquals("Timed out", run.errorSummary)
+    }
+
+    @Test
+    fun `a row of a run in a space names no cost`() = runTest {
+        val repository = repository {
+            json(
+                """{"rows":[{"id":"r1","agentRunId":"r1","title":"Morning","triggeredBy":"heartbeat",""" +
+                    """"startedAt":"t","durationMs":12000,"costUsd":null,"displayStatus":"done"}]}""",
+            )
+        }
+
+        assertNull((repository.projectRuns("p1") as RepositoryResult.Content).value.single().costUsd)
     }
 }

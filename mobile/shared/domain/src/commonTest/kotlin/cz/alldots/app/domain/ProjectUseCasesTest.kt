@@ -17,6 +17,13 @@ class MoveProjectTest {
         assertEquals<List<Pair<String, String?>>>(listOf("a1" to "b"), writes.moves)
     }
 
+    @Test fun `a move names the parent the person saw the project under`() = runTest {
+        val writes = RecordingWrites()
+        MoveProject(writes)(tree, "a1", "b")
+        MoveProject(writes)(tree, "b", "a")
+        assertEquals<List<ShownTarget?>>(listOf(ShownTarget("a"), ShownTarget(null)), writes.movedOver)
+    }
+
     @Test fun `clearing the parent writes null`() = runTest {
         val writes = RecordingWrites()
         MoveProject(writes)(tree, "a1", null)
@@ -109,5 +116,31 @@ class CloseSubprojectsTest {
         val closed = CloseSubprojects(writes)(context, "p", "done")
         assertEquals(failure(FailureKind.REJECTED), closed)
         assertEquals(listOf("c1", "c1x"), writes.updates.map { it.first })
+    }
+
+    @Test fun `a project the person only reads is not closed`() = runTest {
+        val writes = RecordingWrites()
+        val below = listOf(
+            treeItem("p", status = "done"),
+            treeItem("open", parent = "p"),
+            treeItem("over", parent = "p", status = "done"),
+            treeItem("read", parent = "p").copy(readOnly = true),
+        )
+
+        val closed = CloseSubprojects(writes)(ProjectContext(nestedProjectsDatabase, below), "p", "done")
+
+        assertEquals(RepositoryResult.Content(1), closed)
+        assertEquals(listOf("open"), writes.updates.map { it.first })
+    }
+
+    @Test fun `closing where a shared project could not be read does not answer that all was closed`() = runTest {
+        val writes = RecordingWrites()
+        val below = listOf(treeItem("p", status = "done"), treeItem("open", parent = "p"))
+        val context = ProjectContext(nestedProjectsDatabase, below, unavailableProjects = listOf("Shared"))
+
+        val closed = CloseSubprojects(writes)(context, "p", "done")
+
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), closed)
+        assertEquals(listOf("open"), writes.updates.map { it.first })
     }
 }

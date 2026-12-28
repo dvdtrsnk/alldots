@@ -10,7 +10,7 @@ extension SmokeFlowTests {
     func testAPageTypedAndSavedAtOnceIsSavedWhole() throws {
         let typed = "abcdefghijklmnop"
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         try Self.openPeople(app)
 
         let add = app.descendants(matching: .any)[CollectionsIdentifiers.addButton].firstMatch
@@ -50,7 +50,7 @@ extension SmokeFlowTests {
     @MainActor
     func testCollectionSearchOpensSubmitsClosesAndReopens() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         try Self.openPeople(app)
         let search = app.buttons[CollectionsIdentifiers.searchButton].firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 15))

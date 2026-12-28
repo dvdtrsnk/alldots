@@ -1,6 +1,7 @@
 // "This and all future events" of a local Event series with a `recurrence` rule: ending the series before a day, or
 // splitting it there into a new series that the client then edits. Both run in the caller's transaction and lock the
 // series row before any of its occurrence items, the order an occurrence's own writes take.
+import { moveDaysElsewhere } from "./eventDaysElsewhereStore.js";
 import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -12,14 +13,18 @@ import {
 } from "../chokePoint/itemWrites.js";
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
-import type { WriterIdentity } from "../chokePoint/writerKind.js";
+import { CALENDAR_BINDING_WRITER, type WriterIdentity } from "../chokePoint/writerKind.js";
+import { assertMemberMayWrite } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
+import { copyItemMemberValues, lockMembersWithValues } from "../personalValues/memberPropertyValuesStore.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { firstOccurrenceAfter } from "../tasks/nextDueDate.js";
 import type { Weekday } from "../tasks/taskRecurrenceRule.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
+import { readActiveBinding } from "./boundEventWriteGuard.js";
 import { CALENDAR_MODULE_ID } from "./calendarModuleId.js";
+import { exceptionDatesWithStarts, occurrenceDayOf, readCancelledStarts } from "./cancelledOccurrences.js";
 import { createEventInCalendar } from "./defaultCalendarCreateHook.js";
 import {
   copiedEndDate,
@@ -33,6 +38,7 @@ import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from
 import {
   EVENT_RECURRENCE_END_PROPERTY_KEY,
   EVENT_RECURRENCE_PROPERTY_KEY,
+  eventRecurrenceOccursOn,
   type EventRecurrenceRule,
 } from "./eventRecurrenceRule.js";
 import { readEventSeries, type EventSeriesDefinition } from "./eventSeries.js";
@@ -40,6 +46,18 @@ import { isCalendarDate } from "./eventValidationHook.js";
 import { isInAccountCalendar } from "./materializeEventOccurrence.js";
 import { refreshSeriesNextOccurrenceDate } from "./nextOccurrenceSeriesHooks.js";
 import { shiftDays } from "./recurrenceExpansion.js";
+import { listPersonFields, removePersonFields } from "./sync/boundEventPushStore.js";
+import {
+  dayOfStart,
+  EVENT_CANCELLED_PROPERTY_KEY,
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
+  EVENT_RECURRENCE_ID_PROPERTY_KEY,
+  EVENT_TIME_ZONE_PROPERTY_KEY,
+  SPLIT_COPIED_KEYS,
+  withKeysCopiedFromSeries,
+  type LocalStart,
+} from "./syncedEventFields.js";
+import { withTimesInEventZone } from "./zonedEventEdit.js";
 
 const seriesIdSchema = z.uuid();
 
@@ -78,7 +96,7 @@ interface LockedSeries {
   definition: EventSeriesDefinition;
   /** `undefined` when the series has no live calendar edge. */
   calendarId: string | undefined;
-  /** The first rule day on or after the series' `date`; `null` when the rule yields no day at all. */
+  /** The first day of the series (`firstDayOf`); `null` when it has none. */
   firstDay: string | null;
 }
 
@@ -105,10 +123,30 @@ function notFound(seriesId: string): NotFoundError {
 }
 
 /**
+ * The first rule day on or after the series' `date` that its `exceptionDates` do not name, or that they name and a live
+ * occurrence item stands in for. Its `recurrenceEnd` and its cancelled days, of which it shows none, are not judged.
+ */
+async function firstDayOf(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  seriesId: string,
+  { rule, startDate, excludedDays }: EventSeriesDefinition,
+): Promise<string | null> {
+  const after = (day: string): string | null => firstOccurrenceAfter(rule, day, day, day, startDate);
+  let first = eventRecurrenceOccursOn(rule, startDate, startDate) ? startDate : after(startDate);
+  if (first === null || !excludedDays.has(first)) return first;
+  const occurrences = await lockOccurrencesFrom(client, eventsDatabaseId, seriesId, startDate);
+  const stoodInFor = new Set(occurrences.map(({ properties }) => occurrenceDayOf(properties)));
+  while (first !== null && excludedDays.has(first) && !stoodInFor.has(first)) first = after(first);
+  return first;
+}
+
+/**
  * The series row is locked first. `null` for a trashed series with a `recurrence` rule. Unknown ids, other tenants'
  * ids (RLS) and rows of other databases are not found alike; a live Event that is no local series with a
  * `recurrence` rule (a plain Event, an occurrence item, a series with a raw `recurrenceRule`, a series in an account
- * calendar) answers 409 `conflict`.
+ * calendar, a space series that follows a member's calendar) answers 409 `conflict`, whoever asks. The binding is read
+ * without its lock: the bound sync locks the binding before the series row, which is already locked here.
  */
 async function lockLocalSeries(client: PoolClient, seriesId: string): Promise<LockedSeries | null> {
   const events = await databasesStore.getDatabaseByModuleId(client, EVENTS_MODULE_ID);
@@ -125,11 +163,15 @@ async function lockLocalSeries(client: PoolClient, seriesId: string): Promise<Lo
   const calendarId = (await liveEdgesOf(client, events.id, series.id, EVENT_CALENDAR_RELATION_KEY))?.edges[0]
     ?.counterpartId;
   if (calendarId !== undefined && (await isInAccountCalendar(client, calendarId))) throw conflict();
-  const firstDay = firstOccurrenceAfter(definition.rule, shiftDays(definition.startDate, -1), definition.startDate);
+  if ((await readActiveBinding(client, series.id)) !== null) throw conflict();
+  const firstDay = await firstDayOf(client, events.id, series.id, definition);
   return { events, series, definition, calendarId, firstDay };
 }
 
-/** The live occurrence items of the series for `from` and later, locked after the series row, in id order. */
+/**
+ * The live occurrence items of the series that stand for `from` or a later day, locked after the series row, in id
+ * order. One a provider made names its day by `recurrenceId` alone.
+ */
 async function lockOccurrencesFrom(
   client: PoolClient,
   eventsDatabaseId: string,
@@ -139,7 +181,7 @@ async function lockOccurrencesFrom(
   const { rows } = await client.query<OccurrenceRow>(
     `SELECT id, properties FROM items
       WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'seriesId' = $2
-        AND properties->>'occurrenceDate' COLLATE "C" >= $3
+        AND coalesce(properties->>'occurrenceDate', left(properties->>'recurrenceId', 10)) COLLATE "C" >= $3
       ORDER BY id
       FOR NO KEY UPDATE`,
     [eventsDatabaseId, seriesId, from],
@@ -172,11 +214,12 @@ async function endBefore(client: PoolClient, locked: LockedSeries, from: string,
 }
 
 /**
- * Deletes the occurrences of a series from `from` on. A `from` on or before the series' first rule day trashes the
+ * Deletes the occurrences of a series from `from` on. A `from` on or before the series' first day trashes the
  * series row as a delete of it does; otherwise the series ends the day before `from` and its live occurrence items
  * for `from` and later are trashed. A repeated call changes nothing, including one for a series already trashed.
  */
 export async function endEventSeries(client: PoolClient, input: EndEventSeriesInput): Promise<void> {
+  assertMemberMayWrite();
   const seriesId = requireSeriesId(input.seriesId);
   const from = requireDate(input.from, "from");
   const locked = await lockLocalSeries(client, seriesId);
@@ -218,33 +261,45 @@ function shiftEventRecurrenceRule(rule: EventRecurrenceRule, delta: number): Eve
   }
 }
 
-/** The series' user fields as an occurrence copies them, as a series starting on `date` with `rule`. */
+function shiftStart(start: LocalStart, delta: number): LocalStart {
+  const day = dayOfStart(start);
+  return `${shiftDays(day, delta)}${start.slice(day.length)}`;
+}
+
+/**
+ * The series' user fields and zone as an occurrence copies them, as a series that starts `delta` days after `from`,
+ * with the rule, the end and the exception dates from `from` on moved by as many days. The `cancelledStarts`, which the
+ * trashed occurrence items of the old series keep, are exception dates of the new one.
+ */
 function newSeriesProperties(
   locked: LockedSeries,
-  date: string,
-  rule: EventRecurrenceRule,
+  from: string,
   delta: number,
+  cancelledStarts: readonly string[],
 ): Record<string, unknown> {
   const { properties } = locked.series;
+  const date = shiftDays(from, delta);
   const endDate = copiedEndDate(properties, date, undefined);
-  const { recurrenceEnd } = locked.definition;
+  const { rule, recurrenceEnd } = locked.definition;
+  const exceptionDates = exceptionDatesWithStarts(properties, cancelledStarts)
+    .filter((start) => dayOfStart(start) >= from)
+    .map((start) => shiftStart(start, delta));
   return {
     ...copiedProperties(properties, EVENT_PROPERTY_KEYS),
-    ...copiedProperties(properties, ["timeFrom", "timeTo"]),
+    ...copiedProperties(properties, ["timeFrom", "timeTo", EVENT_TIME_ZONE_PROPERTY_KEY]),
     date,
     ...(endDate === undefined ? {} : { endDate }),
-    [EVENT_RECURRENCE_PROPERTY_KEY]: rule,
+    [EVENT_RECURRENCE_PROPERTY_KEY]: shiftEventRecurrenceRule(rule, delta),
     ...(recurrenceEnd === null ? {} : { [EVENT_RECURRENCE_END_PROPERTY_KEY]: shiftDays(recurrenceEnd, delta) }),
+    ...(exceptionDates.length === 0 ? {} : { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDates }),
   };
 }
 
 /** The occurrence stands for the new series' day `delta` days later and moves with it. */
-function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: number): Record<string, unknown> {
+export function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: number): Record<string, unknown> {
   const patch: Record<string, unknown> = { [EVENT_SERIES_ID_PROPERTY_KEY]: newSeriesId };
-  const day = occurrence.properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
-  if (delta === 0 || !isCalendarDate(day)) return patch;
-  patch[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] = shiftDays(day, delta);
-  for (const key of ["date", "endDate"] as const) {
+  if (delta === 0) return patch;
+  for (const key of [EVENT_OCCURRENCE_DATE_PROPERTY_KEY, "date", "endDate"] as const) {
     const value = occurrence.properties[key];
     if (isCalendarDate(value)) patch[key] = shiftDays(value, delta);
   }
@@ -252,23 +307,39 @@ function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: num
 }
 
 /**
- * Prepares an edit of a series from `from` on. A `from` on or before the series' first rule day with no move (`to`
- * absent or `from`) splits nothing and returns the series row. Otherwise a new series copies the series' user fields
- * and edges as an occurrence materialization does, starts on `to`, and has the rule and `recurrenceEnd` moved by
- * `to - from` days; the live occurrence items for `from` and later move to it by as many days; the old series ends
- * the day before `from`, or is trashed when the new one replaces all of it. Refused with 400 on `from` when the series
- * has no rule day from `from` on because its `recurrenceEnd` passed.
+ * The original start an occurrence names, moved to the day it now stands for; `null` when there is nothing to move. Only
+ * an occurrence stored while its series followed a member's calendar names one.
+ */
+export function movedOriginalStart(occurrence: OccurrenceRow, delta: number): string | null {
+  const start = occurrence.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY];
+  return delta === 0 || typeof start !== "string" ? null : shiftStart(start, delta);
+}
+
+/**
+ * Prepares an edit of a series from `from` on. A `from` on or before the series' first day with no move (`to`
+ * absent or `from`) splits nothing and returns the series row. Otherwise a new series copies the series' user fields,
+ * zone and edges as an occurrence materialization does, and in a space each member's own values, starts on `to`, and
+ * has the rule, `recurrenceEnd` and the exception dates from `from` on moved by `to - from` days, the days of trashed
+ * occurrence items among them; the live occurrence items for `from` and later move to it by as many days, and the
+ * trashed ones stay with the old series; the old series ends the day before `from`, or is trashed when
+ * the new one replaces all of it. Refused with 400 on `from` when the series has no rule day from `from` on because its
+ * `recurrenceEnd` passed, and with 409 `conflict` when the series is `cancelled`: its rest would become a live series.
  */
 export async function splitEventSeries(
   client: PoolClient,
   input: SplitEventSeriesInput,
 ): Promise<SplitEventSeriesResult> {
+  assertMemberMayWrite();
   const seriesId = requireSeriesId(input.seriesId);
   const from = requireDate(input.from, "from");
   const to = input.to === undefined ? from : requireDate(input.to, "to");
+  await lockMembersWithValues(client, seriesId);
   const locked = await lockLocalSeries(client, seriesId);
   if (locked === null) throw notFound(seriesId);
   const { events, series, definition } = locked;
+  if (series.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) {
+    throw new ConflictError("The series is cancelled", { field: "seriesId" }, "conflict");
+  }
   const delta = daysBetween(from, to);
   const replacesAll = reachesFirstDay(locked, from);
   if (replacesAll && delta === 0) return { item: series, created: false };
@@ -278,11 +349,15 @@ export async function splitEventSeries(
 
   const { userId } = input;
   const options: CreateItemWithClientOptions = { writer: USER_WRITER, actingUserId: userId, humanWriterUserId: userId };
-  const properties = newSeriesProperties(locked, to, shiftEventRecurrenceRule(definition.rule, delta), delta);
-  const created =
-    locked.calendarId === undefined
-      ? await createItemWithClient(client, { databaseId: events.id, properties }, options)
-      : await createEventInCalendar(client, { properties }, locked.calendarId, options);
+  const cancelledStarts = await readCancelledStarts(client, events.id, series);
+  const properties = newSeriesProperties(locked, from, delta, cancelledStarts);
+  const { calendarId } = locked;
+  const createOptions = { ...options, allowedSystemKeys: SPLIT_COPIED_KEYS };
+  const created = await withKeysCopiedFromSeries(SPLIT_COPIED_KEYS, () =>
+    calendarId === undefined
+      ? createItemWithClient(client, { databaseId: events.id, properties }, createOptions)
+      : createEventInCalendar(client, { properties }, calendarId, createOptions),
+  );
   await copyEventEdges(client, {
     databaseId: events.id,
     fromItemId: series.id,
@@ -290,12 +365,36 @@ export async function splitEventSeries(
     writer: USER_WRITER,
     userId,
   });
+  await copyItemMemberValues(client, { fromItemId: series.id, toItemId: created.id });
+  await moveDaysElsewhere(client, series.id, created.id, from, delta);
 
   for (const occurrence of await lockOccurrencesFrom(client, events.id, seriesId, from)) {
+    const propertiesPatch = repointPatch(occurrence, created.id, delta);
+    const chosen = await listPersonFields(client, occurrence.id);
+    await withTimesInEventZone(() =>
+      updateItemWithClient(
+        client,
+        { databaseId: events.id, itemId: occurrence.id, propertiesPatch },
+        { ...options, allowedSystemKeys: OCCURRENCE_PROPERTY_KEYS, systemOwnerProcess: CALENDAR_MODULE_ID },
+      ),
+    );
+    // The day moved with its series, which is no choice of a person for that day.
+    if (!chosen.has("schedule")) await removePersonFields(client, occurrence.id, ["schedule"]);
+    const originalStart = movedOriginalStart(occurrence, delta);
+    if (originalStart === null) continue;
+    // `updateItemWithClient` takes a provider field only from the calendar sync and the calendar binding.
     await updateItemWithClient(
       client,
-      { databaseId: events.id, itemId: occurrence.id, propertiesPatch: repointPatch(occurrence, created.id, delta) },
-      { ...options, allowedSystemKeys: OCCURRENCE_PROPERTY_KEYS, systemOwnerProcess: CALENDAR_MODULE_ID },
+      {
+        databaseId: events.id,
+        itemId: occurrence.id,
+        propertiesPatch: { [EVENT_RECURRENCE_ID_PROPERTY_KEY]: originalStart },
+      },
+      {
+        writer: CALENDAR_BINDING_WRITER,
+        actingUserId: userId,
+        allowedSystemKeys: [EVENT_RECURRENCE_ID_PROPERTY_KEY],
+      },
     );
   }
   await refreshSeriesNextOccurrenceDate(client, events.id, created.id);

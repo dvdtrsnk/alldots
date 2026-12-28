@@ -47,7 +47,10 @@ import kotlinx.serialization.encodeToString
  * person kept for it before the server answers, so the app opens at once and without a connection; the answer then
  * signs the device out (a refused session) or confirms the person. Without a kept person the restore waits for the
  * answer, and one that does not come reports [SessionStatus.Unreachable].
+ * An answer counts only while the session it was asked for is still the stored one: after a sign-out it neither
+ * changes the status, nor keeps a person, nor ends the session of the next sign-in.
  */
+@Suppress("TooManyFunctions") // The one owner of the device's session: each way into and out of it is a function.
 class HttpAuthRepository(
     private val client: ApiClient,
     private val storage: SessionStorage,
@@ -72,21 +75,39 @@ class HttpAuthRepository(
         // With a person kept for the stored session the app opens at once, signed in as that person; the server's
         // answer follows and decides as before.
         val kept = keptSession(stored)
-        if (kept is SessionStatus.SignedIn) mutableStatus.value = kept
+        if (kept is SessionStatus.SignedIn) publish(stored, kept)
+        val asking = mutableStatus.value
         val response = client.send(stored.serverUrl, HttpMethod.Get, AuthenticatedApi.SESSION_PATH, stored.token)
+        if (isStored(stored)) settle(stored, kept, response)
+        // A sign-out of this window has changed the status already. One of another window, which has a status of its
+        // own over the same storage, has not: this window then reads what is stored now, or it would go on waiting,
+        // or showing the person of the session that ended.
+        if (!isStored(stored) && mutableStatus.value == asking) restore()
+    }
+
+    /** Applies the server's [response] about [stored]; [kept] is what [keptSession] answered before. */
+    private suspend fun settle(stored: StoredSession, kept: SessionStatus, response: ApiResponse) {
         offline?.observed(response)
         when (response) {
             is ApiResponse.Success -> {
                 val restored = response.readSession(stored.serverUrl)
                 if (restored is SessionStatus.SignedIn) keepPerson(stored, restored.session)
                 // An answer that does not read as a session leaves an app already open as it is.
-                mutableStatus.value = if (restored is SessionStatus.SignedIn) restored else kept
+                publish(stored, if (restored is SessionStatus.SignedIn) restored else kept)
             }
             is ApiResponse.Failure -> when (response.kind) {
-                FailureKind.UNAVAILABLE -> mutableStatus.value = keptSession(stored)
-                else -> forget()
+                FailureKind.UNAVAILABLE -> publish(stored, keptSession(stored))
+                FailureKind.UNAUTHORIZED, FailureKind.NOT_FOUND, FailureKind.REJECTED, FailureKind.INVALID_DATA ->
+                    if (isStored(stored)) forget()
             }
         }
+    }
+
+    private fun isStored(session: StoredSession): Boolean = storage.load() == session
+
+    /** Publishes [status], which was learned for [session], unless that session ended meanwhile. */
+    private fun publish(session: StoredSession, status: SessionStatus) {
+        if (isStored(session)) mutableStatus.value = status
     }
 
     override suspend fun signIn(serverUrl: String, email: String, password: String): RepositoryResult<Session> {

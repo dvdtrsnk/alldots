@@ -27,6 +27,11 @@ struct CalendarAgendaScreen: View {
             .searchable(text: $query, isPresented: $searching, prompt: Text("calendar.agenda.search", bundle: .module))
             .onChange(of: query) { _, text in viewModel.search(text) }
             .accessibilityIdentifier(CalendarIdentifiers.agendaList)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !viewModel.state.unavailableSpaces.isEmpty {
+                    CalendarSpacesNotice(spaces: viewModel.state.unavailableSpaces)
+                }
+            }
             .task { await viewModel.observe() }
     }
 }
@@ -84,7 +89,7 @@ private extension CalendarAgendaScreen {
                         Button { viewModel.open(entry) } label: { CalendarAgendaRow(entry: entry) }
                             .listRowButton()
                             .tint(.primary)
-                            .accessibilityIdentifier(CalendarIdentifiers.agendaEntryPrefix + entry.id)
+                            .accessibilityIdentifier(CalendarIdentifiers.agendaEntryPrefix + entry.key)
                     }
                 } header: {
                     Text(CalendarDates.dayTitle(day.day))

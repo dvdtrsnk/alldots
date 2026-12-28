@@ -207,3 +207,59 @@ class ProjectTreeTest {
         assertEquals(listOf("other"), tree.moveTargetsOf("plain"))
     }
 }
+
+class ProjectTreeTenantTest {
+    @Test fun `a reference says where the project lives, whether it is the shared root and whether it is read-only`() {
+        val tree = ProjectTree.of(
+            listOf(
+                ProjectNode("root", "Root", null, tenant = Tenant.Space("s"), shared = true, readOnly = true),
+                ProjectNode("sub", "Sub", "root", tenant = Tenant.Space("s"), readOnly = true),
+                ProjectNode("own", "Own", null),
+            ),
+        )
+
+        assertEquals(
+            ProjectRef(
+                "root",
+                "Root",
+                spaceId = "s",
+                isShared = true,
+                readOnly = true,
+                eventColor = SHARED_EVENT_COLOR,
+            ),
+            tree.refOf("root"),
+        )
+        assertEquals(
+            ProjectRef(
+                "sub",
+                "Sub",
+                parentId = "root",
+                ancestors = listOf("Root"),
+                spaceId = "s",
+                readOnly = true,
+                eventColor = SHARED_EVENT_COLOR,
+            ),
+            tree.refOf("sub"),
+        )
+        assertEquals(ProjectRef("own", "Own"), tree.refOf("own"))
+        assertEquals(Tenant.Space("s"), tree.refOf("sub")?.tenant)
+        assertEquals(Tenant.Personal, tree.refOf("own")?.tenant)
+    }
+
+    @Test fun `the event color of a shared project is that of its area, else its own, else the shared one`() {
+        val cases = listOf(
+            Triple("#111111", "#222222", "#111111"),
+            Triple("#111111", null, "#111111"),
+            Triple(null, "#222222", "#222222"),
+            Triple(null, null, SHARED_EVENT_COLOR),
+        )
+        for ((area, own, drawn) in cases) {
+            val tree = ProjectTree.of(
+                listOf(ProjectNode("p", "P", null, color = own, tenant = Tenant.Space("s"), areaColor = area)),
+            )
+            assertEquals(drawn, tree.refOf("p")?.eventColor, "area $area, own $own")
+        }
+        val personal = ProjectTree.of(listOf(ProjectNode("p", "P", null, color = "#222222")))
+        assertNull(personal.refOf("p")?.eventColor)
+    }
+}

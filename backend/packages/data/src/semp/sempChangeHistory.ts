@@ -1,4 +1,4 @@
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import type { SempThreadChange } from "@alldots/shared";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
@@ -7,6 +7,9 @@ import { sensitiveSourceDatabaseIdsByItem } from "../agentGrants/inheritedSensit
 import { listDatabaseLabelsByIds } from "../chokePoint/databasesStore.js";
 import { projectItemsForRead } from "../chokePoint/itemReadProjection.js";
 import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
+import { withTransaction } from "../db/pool.js";
+import { ForbiddenError, NotFoundError } from "../errors.js";
+import { inProjectTenant, listProjectTenants } from "./chatReach.js";
 import type { SempReplyChange } from "./sempReplyChanges.js";
 import { resolveSempItemRefs } from "./sempRefHistory.js";
 
@@ -16,6 +19,7 @@ import { resolveSempItemRefs } from "./sempRefHistory.js";
 const storedChangeSchema = z.object({
   itemId: z.uuid(),
   databaseId: z.uuid(),
+  spaceId: z.uuid().optional(),
   change: z.enum(["created", "updated", "deleted", "restored", "revised"]),
   changedKeys: z.array(z.string()),
   before: z.record(z.string(), z.unknown()).optional(),
@@ -63,7 +67,8 @@ async function relationKeysByDatabase(client: PoolClient, databaseIds: string[])
  *
  * A fixed number of batched statements per page, however many cards; none for a page without entries.
  * An item in, or inheriting from, a sensitive database resolves with label, database key and state only and
- * carries no `before`. An item outside the tenant scope or the named database is purged and has no values.
+ * carries no `before`. An item outside the tenant scope or the named database is purged and has no values; one of a
+ * shared project has no `before` either, until `resolveSharedHistoryChanges` reads it there.
  */
 export async function resolveSempHistoryChanges(
   client: PoolClient,
@@ -117,9 +122,12 @@ export async function resolveSempHistoryChanges(
               .map((key) => [key, Object.hasOwn(item.properties, key) ? boundValue(item.properties[key]) : null]),
           );
     const { before, ...stored } = entry;
+    // Outside its project a shared item's earlier values would tell a former member what the project held.
+    const hidden = sensitive || (entry.spaceId !== undefined && item === undefined);
     return {
       ...stored,
-      ...(before === undefined || sensitive ? {} : { before }),
+      spaceId: entry.spaceId ?? null,
+      ...(before === undefined || hidden ? {} : { before }),
       resolved: { ...resolved, ...(values === undefined ? {} : { values }) },
     };
   });
@@ -129,4 +137,45 @@ export async function resolveSempHistoryChanges(
     offset += messageEntries.length;
     return messageCards.length === 0 ? undefined : messageCards;
   });
+}
+
+/**
+ * The cards of one page with those of shared projects read there, as the member the person is now. A card of a project
+ * they are no member of stays as `resolveSempHistoryChanges` answers it outside: purged, with no values.
+ */
+export async function resolveSharedHistoryChanges(
+  pool: Pool,
+  userId: string,
+  storedChanges: readonly unknown[],
+  cards: readonly (SempThreadChange[] | undefined)[],
+): Promise<(SempThreadChange[] | undefined)[]> {
+  const stored = storedChanges.map(parseStoredChanges);
+  const spaceIds = new Set(stored.flat().flatMap((entry) => entry.spaceId ?? []));
+  const resolved = [...cards];
+  if (spaceIds.size === 0) return resolved;
+  for (const project of await listProjectTenants(pool, userId)) {
+    if (!spaceIds.has(project.spaceId)) continue;
+    const there = stored.map((entries) => entries.filter((entry) => entry.spaceId === project.spaceId));
+    let shared: (SempThreadChange[] | undefined)[];
+    try {
+      shared = await inProjectTenant(userId, project, () =>
+        withTransaction(pool, (client) => resolveSempHistoryChanges(client, there)),
+      );
+    } catch (error) {
+      // The membership ended after the list was read.
+      if (!(error instanceof NotFoundError) && !(error instanceof ForbiddenError)) throw error;
+      continue;
+    }
+    there.forEach((entries, index) => {
+      if (entries.length === 0) return;
+      const read = new Map((shared[index] ?? []).map((card) => [card.itemId, card]));
+      const ids = new Set(entries.map((entry) => entry.itemId));
+      // A card a disabled app module hides in the project is left out.
+      const merged = (resolved[index] ?? []).flatMap((card) =>
+        ids.has(card.itemId) ? (read.get(card.itemId) ?? []) : card,
+      );
+      resolved[index] = merged.length === 0 ? undefined : merged;
+    });
+  }
+  return resolved;
 }

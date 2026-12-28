@@ -129,6 +129,22 @@
         }
       }
     },
+    "common.ok" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        }
+      }
+    },
     "create.capture" : {
       "localizations" : {
         "cs" : {
@@ -369,6 +385,22 @@
         }
       }
     },
+    "invitation.failed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na pozvánku se nepodařilo odpovědět"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The invitation could not be answered"
+          }
+        }
+      }
+    },
     "open.newTab" : {
       "localizations" : {
         "cs" : {
@@ -529,6 +561,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The project was not changed"
+          }
+        }
+      }
+    },
+    "project.lost.message %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ někdo smazal, nebo už s tebou není sdílený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” was deleted or is no longer shared with you."
+          }
+        }
+      }
+    },
+    "project.lost.several.message" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Někdo je smazal, nebo už s tebou nejsou sdílené."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "They were deleted or are no longer shared with you."
+          }
+        }
+      }
+    },
+    "project.lost.several.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Některé projekty už nejsou dostupné"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some projects are no longer available"
+          }
+        }
+      }
+    },
+    "project.lost.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt už není dostupný"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project is no longer available"
+          }
+        }
+      }
+    },
+    "project.lost.unnamed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Někdo ho smazal, nebo už s tebou není sdílený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It was deleted or is no longer shared with you."
           }
         }
       }
@@ -769,6 +881,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rename…"
+          }
+        }
+      }
+    },
+    "project.share" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílet…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share…"
           }
         }
       }
@@ -1817,6 +1945,22 @@
         }
       }
     },
+    "search.unavailable %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se prohledat: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not be searched: %@"
+          }
+        }
+      }
+    },
     "sidebar.appBlocking" : {
       "localizations" : {
         "cs" : {
@@ -1929,6 +2073,58 @@
         }
       }
     },
+    "sidebar.invitations.more %lld" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more invitation"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more invitations"
+                }
+              }
+            }
+          }
+        },
+        "cs" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ještě %lld pozvánka"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ještě %lld pozvánky"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ještě %lld pozvánky"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ještě %lld pozvánek"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "sidebar.new" : {
       "localizations" : {
         "cs" : {
@@ -1989,6 +2185,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Projects could not be loaded. Try again"
+          }
+        }
+      }
+    },
+    "sidebar.projects.unavailable %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se načíst: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not be loaded: %@"
           }
         }
       }
@@ -2337,6 +2549,38 @@
         }
       }
     },
+    "sync.reason.inboxCardEnteringSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky se ještě ukládala do sdíleného projektu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card was still being saved to a shared project."
+          }
+        }
+      }
+    },
+    "sync.reason.inboxCardInSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky je potvrzená do sdíleného projektu, takže položku nejde změnit. Uprav to, co z karty v projektu vzniklo."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card is confirmed into a shared project, so the item can't be changed. Change what the card made in the project instead."
+          }
+        }
+      }
+    },
     "sync.reason.invalidData" : {
       "localizations" : {
         "cs" : {
@@ -2433,6 +2677,38 @@
         }
       }
     },
+    "sync.refused.mine" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tvoje změna: %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your change: %1$@"
+          }
+        }
+      }
+    },
+    "sync.refused.nothing" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "prázdné"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "empty"
+          }
+        }
+      }
+    },
     "sync.refused.retry" : {
       "localizations" : {
         "cs" : {
@@ -2445,6 +2721,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Try again"
+          }
+        }
+      }
+    },
+    "sync.refused.theirs" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teď: %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Now: %1$@"
           }
         }
       }

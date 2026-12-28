@@ -11,6 +11,10 @@ struct MailTasksSection: View {
     let creating: Bool
     let open: (String) -> Void
     let add: () -> Void
+    /// Whether the person may make a task from the conversation.
+    var canAdd = true
+    /// Whether the line about what a task takes from a thread of one's own is shown.
+    var showsFooter = true
 
     // MARK: - Body
     var body: some View {
@@ -22,15 +26,17 @@ struct MailTasksSection: View {
             VStack(spacing: 0) {
                 ForEach(tasks) { task in
                     row(task)
-                    Divider().padding(.leading, 50)
+                    if task.id != tasks.last?.id || canAdd { Divider().padding(.leading, 50) }
                 }
-                addButton
+                if canAdd { addButton }
             }
             .background(Theme.Colors.card, in: RoundedRectangle(cornerRadius: Theme.Radius.card))
-            Text("mail.tasks.footer", bundle: .module)
-                .font(.footnote)
-                .foregroundStyle(Theme.Colors.secondaryText)
-                .padding(.horizontal, Theme.Spacing.small)
+            if showsFooter {
+                Text("mail.tasks.footer", bundle: .module)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Colors.secondaryText)
+                    .padding(.horizontal, Theme.Spacing.small)
+            }
         }
     }
 }

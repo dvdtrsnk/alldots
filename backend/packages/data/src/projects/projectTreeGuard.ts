@@ -45,7 +45,7 @@ async function lockForParentEdge(client: PoolClient, definitionId: string): Prom
 }
 
 /** The ids among `projectIds` that carry `systemActive` (true or false): the projects of system modules. */
-async function listSystemProjectIds(client: PoolClient, projectIds: readonly string[]): Promise<string[]> {
+export async function listSystemProjectIds(client: PoolClient, projectIds: readonly string[]): Promise<string[]> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM items
       WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND properties ->> 'systemActive' IS NOT NULL`,

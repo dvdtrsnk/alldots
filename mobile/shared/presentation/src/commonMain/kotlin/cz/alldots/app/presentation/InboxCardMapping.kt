@@ -5,11 +5,37 @@ import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxCardKind
 import cz.alldots.app.domain.InboxCardStatus
 import cz.alldots.app.domain.InboxContext
+import cz.alldots.app.domain.InboxControl
+import cz.alldots.app.domain.InboxField
+import cz.alldots.app.domain.InboxFieldKeys
+import cz.alldots.app.domain.InboxGroup
 import cz.alldots.app.domain.InboxOrigin
 import cz.alldots.app.domain.InboxReadiness
 import cz.alldots.app.domain.InboxRisk
 import cz.alldots.app.domain.readiness
+import cz.alldots.app.domain.visibleFields
 import cz.alldots.app.domain.visibleGroups
+
+/**
+ * The field of the project of a card whose editor has none: it lists the shared projects alone, so that the card can
+ * still go into one. Its empty label is the screen's to name.
+ */
+private val ADDED_PROJECT_FIELD =
+    InboxField(InboxFieldKeys.PROJECT, InboxControl.SELECT, optionsSource = InboxFieldKeys.PROJECT)
+
+/** Whether the editor of the card shows a project field of its own. */
+internal fun InboxCard.hasProjectField(): Boolean = visibleFields().any { it.key == InboxFieldKeys.PROJECT }
+
+/**
+ * The groups of fields the card shows: those of its editor, and last the [ADDED_PROJECT_FIELD] for a card that may go
+ * into a space, has no project field and is not a recording, when the person owns a shared project.
+ */
+internal fun InboxModel.groupsOf(card: InboxCard): List<InboxGroup> {
+    val groups = card.visibleGroups()
+    val adds = card.space != null && owned.isNotEmpty() && card.kind != InboxCardKind.RECORDING &&
+        !card.hasProjectField()
+    return if (adds) groups + InboxGroup("sharedProject", listOf(ADDED_PROJECT_FIELD)) else groups
+}
 
 /** Every card of the stack as the screen shows it, the top one first. */
 internal fun InboxModel.cardStates(): List<InboxCardState> = cards.map { cardState(it) }
@@ -17,6 +43,8 @@ internal fun InboxModel.cardStates(): List<InboxCardState> = cards.map { cardSta
 internal fun InboxModel.cardState(card: InboxCard): InboxCardState {
     val speaker = card.context as? InboxContext.Speaker
     val meeting = card.context as? InboxContext.Meeting
+    val target = destinationTarget(card)
+    val groups = groupStates(card, groupsOf(card))
     return InboxCardState(
         id = card.id,
         type = card.kind.toType(),
@@ -28,11 +56,29 @@ internal fun InboxModel.cardState(card: InboxCard): InboxCardState {
         invalidText = card.invalid?.text,
         invalidField = card.invalid?.field,
         approval = card.approval?.toState(),
-        groups = groupStates(card, card.visibleGroups()),
+        groups = groups,
         quotes = speaker?.quotes.orEmpty(),
         reason = speaker?.reason ?: meeting?.reason,
         edited = card.editedKeys.isNotEmpty(),
         saving = (writing[card.id] ?: 0) > 0,
+        destination = destinationState(card, target, groups),
+        refusal = refusals[card.id],
+        confirming = card.id == confirming?.cardId,
+    )
+}
+
+private fun InboxModel.destinationState(
+    card: InboxCard,
+    target: InboxSpaceTarget?,
+    groups: List<InboxGroupState>,
+): InboxDestinationState? {
+    val fit = card.space
+    if (fit == null || target == null) return null
+    return InboxDestinationState(
+        target = target,
+        omitted = fit.omitted.filterNotNull(),
+        omitsUnnamed = null in fit.omitted,
+        shared = fit.sharedBeside(groups),
     )
 }
 

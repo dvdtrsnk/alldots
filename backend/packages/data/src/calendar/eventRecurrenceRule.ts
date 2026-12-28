@@ -34,3 +34,13 @@ export function parseEventRecurrenceRule(raw: unknown): EventRecurrenceRule {
 export function eventRecurrenceOccursOn(rule: EventRecurrenceRule, seriesStartDate: string, date: string): boolean {
   return occurrenceDatesInRange(rule, seriesStartDate, date, date).length > 0;
 }
+
+const RRULE_DAYS = { mon: "MO", tue: "TU", wed: "WE", thu: "TH", fri: "FR", sat: "SA", sun: "SU" } as const;
+
+/** The RRULE text of a stored `recurrence` value; throws as `parseEventRecurrenceRule` does. */
+export function rruleOfEventRecurrence(raw: unknown): string {
+  const rule = parseEventRecurrenceRule(raw);
+  if (rule.kind === "weekdays") return `FREQ=WEEKLY;BYDAY=${rule.days.map((day) => RRULE_DAYS[day]).join(",")}`;
+  if (rule.kind === "monthDates") return `FREQ=MONTHLY;BYMONTHDAY=${rule.dates.join(",")}`;
+  return `FREQ=MONTHLY;BYDAY=${rule.n}${RRULE_DAYS[rule.weekday]}`;
+}

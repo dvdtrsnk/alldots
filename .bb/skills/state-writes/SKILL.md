@@ -24,8 +24,19 @@ against item tables from a service, worker, or script.
 Why: idempotency, `ifVersion` checks, `owner`/`locked` enforcement, event
 emission and audit history all live there; a bypassing write is invisible to them.
 
-The one exception: an issue whose explicit Task is to build or extend the
-choke-point itself.
+Four exceptions: an issue whose explicit Task is to build or extend the
+choke-point itself, the purge of a whole tenant (`tenancy-and-security.md`,
+*Account deletion and purge*), the move of a project between its owner's
+personal tenant and the project's space (`data/projectTransfer/`) and of a single
+item through the same module, only inside `moveBetweenOwnTenants`, and the writer
+of a shared project's copies of health records
+(`data/projectTransfer/sharedHealthRecords/`). The rules of the last two are in
+`docs/architecture/data-model-and-writes.md` (*One write path*). The writer of the
+copies follows the store rule of §2 for the tables of other modules. The purge
+and the move are exceptions to the store rule of §2 too: the purge erases every
+tenant table itself, because the whole tenant goes, and the parts of the move read,
+delete and insert the rows of other modules, because rows cross unchanged in one
+transaction.
 
 A domain's transactional side effect on an item or relation-edge write — one
 that must share the write's own open transaction, per §4 below — is never
@@ -173,12 +184,12 @@ Related checks worth doing in the same pass:
 Each user's data lives in that user's own tenant; a write must never reach
 another's.
 
-- The tenant comes only from a trusted source (the list is in
-  `tenancy-and-security.md`, "Trusted tenant sources": the session, the job
-  envelope stamped by `enqueueJob`, a Postgres-computed NOTIFY tenant, a
-  verified internal caller, an MCP run credential, a router function). Never
+- The tenant comes only from a source listed in `tenancy-and-security.md`, "Trusted tenant sources"; read that list,
+  it is not restated here. Never
   from a request body, query string, path segment, caller-settable header, job
   payload field or model output, and never derived from a row you happened to read.
+  That list says what a request may claim, what has to be read before the claim counts, and which sources come from
+  no claim.
 - Run the write inside `runInTenant(tenantId, fn)` or, for work that belongs to
   no tenant, `runAsSystem(reason, fn)` (`backend/packages/shared/src/tenantScope.ts`).
   Wrap the entry point itself: every handler branch, a `start()` that installs
@@ -188,8 +199,10 @@ another's.
   security unless it filters by the tenant itself. Check each helper you reuse.
 - Let the `tenant_id` column default stamp the row; do not pass it. RLS
   `WITH CHECK` refuses a row for another tenant anyway.
-- Existence and uniqueness checks are per tenant, and another tenant's id is
-  handled exactly like a missing id.
+- Existence and uniqueness checks are per tenant, and stores and routes handle
+  another tenant's id exactly like a missing id. The only exception is a session user naming an item, database,
+  property or view that another tenant of their own holds, moved or not, which is answered as
+  `docs/architecture/edges-io-and-errors.md` describes ("Request handling", and `doc:moved` among the frames).
 - Cross-tenant system work runs tenant by tenant, each tenant's work inside
   that tenant — never as one query over every tenant.
 
@@ -212,7 +225,8 @@ injection without the invariant written down.
 
 ## Before committing, check
 
-- [ ] No raw SQL mutation of item tables outside the data layer's write path.
+- [ ] No raw SQL mutation of item tables outside the data layer's write path
+      (§1 names the exceptions).
 - [ ] Every field written is owned by the process this code runs in.
 - [ ] No agent/LLM-driven code path reaches a write without approval/`confirm`.
 - [ ] New write behavior is tested through the choke point, not the internals.
@@ -224,10 +238,11 @@ injection without the invariant written down.
 - [ ] Every guard the "add"/"create"/"lock" side of a pair enforces is enforced
       by its "remove"/"delete"/"unlock" counterpart too.
 - [ ] The tenant of every write comes from a trusted source, never from caller
-      input, a job payload field, model output or a row you happened to read.
+      input, a job payload field, model output or a row you happened to read;
+      only a source on the "Trusted tenant sources" list supplies it.
 - [ ] No write sets `tenant_id` explicitly; the column default stamps it.
 - [ ] Existence and uniqueness checks are per tenant, and another tenant's id
-      gets the same outcome as a missing id.
+      gets the same outcome as a missing id, except as §5 says.
 - [ ] Cross-tenant system work runs inside each tenant in turn, not as one
       query over all tenants.
 - [ ] Every read that decides a write runs in the write's transaction with a
@@ -236,7 +251,8 @@ injection without the invariant written down.
       transaction spans a slow external call.
 - [ ] Success events depend on what this call actually wrote, and payloads
       come from `RETURNING`.
-- [ ] Another module's tables are written only through that module's store.
+- [ ] Another module's tables are written only through that module's store
+      (§1 names the exceptions).
 - [ ] Every entry point, timer and callback of new code runs under
       `runInTenant`/`runAsSystem`.
 - [ ] No value is interpolated into SQL text, tests included; any unavoidable

@@ -83,8 +83,14 @@ abstract class ScreenViewModel<State : Any, Action : Any, Effect : Any>(initialS
     }
 
     protected fun update(transform: (State) -> State) {
-        mutableState.update(transform)
+        mutableState.update { lifelong(transform(it)) }
     }
+
+    /**
+     * Applied to every state [update] publishes, for what a screen keeps for its whole life (the space it shows, what
+     * its member may do there), which a state replaced wholesale would otherwise lose.
+     */
+    protected open val lifelong: (State) -> State get() = { it }
 
     /**
      * Sends a one-time request to the native owner, dropped once this ViewModel is closed. Call it only on the

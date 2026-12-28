@@ -19,7 +19,10 @@ import kotlinx.coroutines.launch
 /** What the bubble tells the person after an object was dropped on it. */
 enum class SempBubbleToast { ADDED, ALREADY_ADDED, CANNOT_ADD, NEW_THREAD, CONTINUE_THREAD }
 
-/** [badge] is the number of requests waiting for the person's decision; [attachments] counts what is staged. */
+/**
+ * [badge] is the number of requests waiting for the person's decision, their own and those of the spaces they own;
+ * [attachments] counts what is staged.
+ */
 data class SempBubbleState(
     val badge: Int = 0,
     val attachments: Int = 0,
@@ -44,19 +47,23 @@ private const val TOAST_MILLIS = 2_600L
 /**
  * The floating bubble of Semp: how many requests wait for a decision, what is staged for the next message, and what
  * happens to an object dropped on it. An Inbox item opens its own thread; any other object that Semp can read is
- * staged for the next message of the main chat. The requests are counted again after each of [approvalChanges].
+ * staged for the next message of the main chat. The requests are counted again after each of [approvalChanges], and
+ * when [lostSpaces] names a space, whose requests no longer count.
  */
 class SempBubbleViewModel internal constructor(
     private val session: SempSession,
     count: CountSempApprovals,
     private val threads: ListSempThreads,
+    lostSpaces: Flow<String> = emptyFlow(),
     approvalChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SempBubbleState, SempBubbleAction, SempBubbleEffect>(SempBubbleState()) {
     private val counts = SempApprovalCounts(count)
     private var toastJob: Job? = null
+    private var countJob: Job? = null
 
     init {
         session.attachments.onEach { staged -> update { it.copy(attachments = staged.size) } }.launchIn(viewModelScope)
+        lostSpaces.onEach { refresh() }.launchIn(viewModelScope)
         approvalChanges.onEach { refresh() }.launchIn(viewModelScope)
         refresh()
     }
@@ -70,7 +77,8 @@ class SempBubbleViewModel internal constructor(
     }
 
     private fun refresh() {
-        viewModelScope.launch {
+        countJob?.cancel()
+        countJob = viewModelScope.launch {
             val read = counts.read()
             currentCoroutineContext().ensureActive()
             counts.take(read)?.let { waiting -> update { it.copy(badge = waiting) } }

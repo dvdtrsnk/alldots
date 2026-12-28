@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -50,7 +51,10 @@ private extension CollectionGalleryView {
     var isMedia: Bool { DatabaseKey.isMedia(state.header?.key) }
 
     var appearance: CollectionAppearance {
-        CollectionAppearance(databaseKey: state.header?.key, color: state.header?.color)
+        CollectionAppearance(
+            databaseKey: state.header?.key, color: state.header?.color, spaceId: page.spaceId,
+            sharedRecords: state.table?.sharedRecords ?? [:]
+        )
     }
 
     var isIllustrated: Bool {
@@ -72,7 +76,11 @@ private extension CollectionGalleryView {
     func tile(_ row: TableRow, rows: [TableRow]) -> some View {
         GalleryTile(
             row: row.row,
-            picture: HeldPicture(itemId: row.ref.id, picture: state.table?.pictures[row.ref.id]),
+            picture: HeldPicture(
+                itemId: row.ref.id,
+                spaceId: itemTenant(row.row.spaceId, databaseKey: state.header?.key, in: page.spaceId),
+                picture: state.table?.pictures[row.ref.id]
+            ),
             isIllustrated: isIllustrated,
             appearance: appearance,
             isMedia: isMedia,
@@ -151,7 +159,7 @@ private extension GalleryTile {
                 .offset(y: isHovering ? -2 : 0)
                 .animation(MacMetrics.animation, value: isHovering)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: row.title).font(MacTypography.bodyStrong).lineLimit(1)
+                name(lineLimit: 1)
                 HStack(spacing: 6) {
                     if let status = row.group {
                         Circle().fill(Color(macHex: status.color) ?? .secondary).frame(width: 6, height: 6)
@@ -181,7 +189,7 @@ private extension GalleryTile {
                 Spacer(minLength: 10)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: row.title).font(MacTypography.bodyStrong).lineLimit(2)
+                name(lineLimit: 2)
                 if let subtitle {
                     Text(verbatim: subtitle).font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -197,8 +205,15 @@ private extension GalleryTile {
         .keyboardRing(isShown: isCurrent, radius: MacMetrics.Radius.medium)
     }
 
+    func name(lineLimit: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(verbatim: row.title).font(MacTypography.bodyStrong).lineLimit(lineLimit)
+            if row.isShared { SharedProjectMark().fixedSize() }
+        }
+    }
+
     var subtitle: String? {
-        let text = FieldFormat().subtitle(row.subtitle)
+        let text = appearance.subtitle(of: row)
         return text.isEmpty ? nil : text
     }
 }

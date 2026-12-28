@@ -16,6 +16,7 @@ import cz.alldots.app.domain.SempStepStatus
 import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempTimeline
+import cz.alldots.app.domain.spaceId
 import kotlinx.datetime.Instant
 import kotlin.time.Duration.Companion.seconds
 
@@ -39,6 +40,8 @@ internal data class SempOpenedRun(val phase: SempStepsPhase, val steps: List<Sem
  * Everything a chat screen is made of, as the ViewModel holds it: the server's answers, the messages that are still
  * on their way, and what the person opened. [render] turns it into the state the screen shows; keeping the two apart
  * makes every change a plain copy of this value.
+ *
+ * [spaces] says of the spaces of the hand-offs whether the person has them; one that is not there is not known.
  */
 internal data class SempThreadData(
     val phase: SempThreadPhase = SempThreadPhase.LOADING,
@@ -62,6 +65,7 @@ internal data class SempThreadData(
     val closedNotices: Set<String> = emptySet(),
     val actionFailed: Boolean = false,
     val actionFailure: FailureKind? = null,
+    val spaces: Map<String, Boolean> = emptyMap(),
     val asking: Boolean = false,
     /** When the server last told about the thread, on the clock of the device. */
     val askedAt: Instant? = null,
@@ -156,6 +160,7 @@ private fun SempMessage.toEntry(data: SempThreadData, isLastAssistant: Boolean):
     failure = error?.let { SempReplyFailure(it.code, it.message) },
     incomplete = incomplete,
     canRegenerate = role == SempRole.ASSISTANT && status == SempMessageStatus.DONE && isLastAssistant,
+    handoff = handoff?.toCard(data.spaces),
     createdAt = createdAt,
     notTaken = data.isNotTaken(this),
 )
@@ -211,6 +216,7 @@ private fun SempChange.toCard() = SempChangeCard(
     },
     label = label,
     active = active,
+    spaceId = tenant?.spaceId,
 )
 
 private fun SempContextRef.toChip() = SempChip(

@@ -139,7 +139,7 @@ function patchPreferences(tenant: BadgeTenant, body: unknown) {
 }
 
 function badgeOf(tenant: BadgeTenant, userId = tenant.userId): Promise<number> {
-  return inTenant(tenant.tenantId, (client) => computeBadgeForUser(client, userId));
+  return computeBadgeForUser(dataPool, userId);
 }
 
 interface PendingJob {
@@ -310,7 +310,7 @@ describe("computeBadgeForUser (issue #1891)", () => {
     expect(kept.status).toBe("pending");
   });
 
-  it("never includes another user's counts, which the runtime role cannot even see", async () => {
+  it("counts only the asked user's own tenants", async () => {
     const a = await newTenant();
     const b = await newTenant();
     await createRequest(a);
@@ -319,8 +319,20 @@ describe("computeBadgeForUser (issue #1891)", () => {
 
     expect(await badgeOf(a)).toBe(1);
     expect(await badgeOf(b)).toBe(2);
-    // Asking in A's scope for B's user reads B's preferences and counts through row-level security: nothing.
-    expect(await badgeOf(a, b.userId)).toBe(0);
+  });
+
+  it("counts the tenants of the asked user whichever tenant scope the call runs in", async () => {
+    const a = await newTenant();
+    const b = await newTenant();
+    await createRequest(a);
+    await createRequest(b);
+    await createRequest(b);
+
+    const askedInA = await inTenant(a.tenantId, () => computeBadgeForUser(dataPool, b.userId));
+    const askedForAInB = await inTenant(b.tenantId, () => computeBadgeForUser(dataPool, a.userId));
+
+    expect(askedInA).toBe(2);
+    expect(askedForAInB).toBe(1);
   });
 });
 

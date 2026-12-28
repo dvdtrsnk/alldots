@@ -1,4 +1,5 @@
 import CoreKit
+import MacKit
 @testable import MacRecordings
 import XCTest
 
@@ -85,5 +86,21 @@ final class RecordingEditsTests: XCTestCase {
         XCTAssertEqual(RecordingFormatting.due("2026-10-16", locale: english), "10/16")
         XCTAssertEqual(RecordingFormatting.day("2026-10-16T23:30:00Z", locale: english, timeZone: prague), "10/17/2026")
         XCTAssertEqual(RecordingFormatting.eventDay("2026-10-16", locale: english), "Friday, October 16, 2026")
+    }
+
+    // MARK: - Bringing in
+    func testBringingASpeakerInIsAWriteThatIsWaitedFor() {
+        var state = TranscriptState(phase: .content, status: .done)
+        state.bring = BringQuestion(
+            name: "Eva", kind: .person, hasNotes: false, companies: 0, files: 0, phase: .bringing
+        )
+        let model = ScriptedTranscriptScreenModel(state: state)
+        let store = TranscriptStore(model)
+
+        store.write(.confirmBring)
+
+        XCTAssertEqual(model.actions, [.confirmBring])
+        XCTAssertTrue(MacPageWork.shared.isWriting)
+        model.publish(TranscriptState(phase: .content, status: .done))
     }
 }

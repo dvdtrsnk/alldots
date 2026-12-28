@@ -321,6 +321,38 @@
         }
       }
     },
+    "notes.gone.message" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Někdo to smazal, nebo už s tebou projekt není sdílený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It was deleted, or its project is no longer shared with you."
+          }
+        }
+      }
+    },
+    "notes.gone.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tohle už není dostupné"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This is no longer available"
+          }
+        }
+      }
+    },
     "notes.handle.add" : {
       "localizations" : {
         "cs" : {

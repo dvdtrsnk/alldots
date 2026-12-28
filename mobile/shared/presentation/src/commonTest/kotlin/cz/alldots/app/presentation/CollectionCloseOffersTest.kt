@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.RepositoryResult
@@ -64,6 +65,27 @@ class CollectionCloseOffersTest : ProjectSectionsTestBase() {
             assertTrue(vm.rowOf(SECTION_A, "p1").closed, "The collection is read again")
             vm.close()
         }
+    }
+
+    @Test fun `a member who can only read any more closes nothing below`() = runTest(dispatcher) {
+        serve()
+        val access = accessAs(SpaceRole.EDITOR)
+        val vm = CollectionViewModelFactory(fake, fake, access = access)
+            .collectionViewModel(CollectionTarget.Whole("projects", null))
+        runCurrent()
+        fake.updateAnswer = { RepositoryResult.Content(write()) }
+        vm.setStatus("done", "p1")
+        runCurrent()
+        assertEquals(CloseOffer("done", 1), vm.state.value.closeOffer)
+
+        fake.updates.clear()
+        access.writeRefused()
+        runCurrent()
+        vm.onAction(CollectionAction.Table.Subprojects.Close)
+        runCurrent()
+
+        assertTrue(fake.updates.isEmpty())
+        vm.close()
     }
 
     @Test fun `the offer counts projects the collection does not hold`() = runTest(dispatcher) {
@@ -140,6 +162,31 @@ class CollectionCloseOffersTest : ProjectSectionsTestBase() {
         vm.close()
     }
 
+    @Test fun `a read that fails ends neither the offer nor a write on its way`() = runTest(dispatcher) {
+        val vm = openWritable()
+        vm.setStatus("done", "p1")
+        runCurrent()
+        val sent = CompletableDeferred<Unit>()
+        fake.updateAnswer = {
+            sent.await()
+            RepositoryResult.Content(write())
+        }
+        vm.onAction(CollectionAction.Table.SetFlag(listOf("p1"), "pinned", true))
+        runCurrent()
+
+        fake.queryAnswer = { _, _ -> failure(FailureKind.UNAVAILABLE) }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+        assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+        assertEquals(CloseOffer("done", 1), vm.state.value.closeOffer)
+        assertTrue(vm.state.value.saving)
+
+        sent.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
+
     @Test fun `a closing that fails says so and is offered again for the projects still active`() =
         runTest(dispatcher) {
             all = everyone + treeProject("p6", "Second child", parentId = "p1", tags = listOf("a"))
@@ -194,5 +241,20 @@ class CollectionCloseOffersTest : ProjectSectionsTestBase() {
         assertEquals(CloseOffer("archived", 1), vm.state.value.closeOffer)
         assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
         vm.close()
+    }
+
+    @Test fun `the offer leaves out the projects the person only reads`() = runTest(dispatcher) {
+        val read = treeProject("p5", "Read", parentId = "p1").copy(readOnly = true)
+        for ((below, offer) in listOf(listOf(childProject, read) to CloseOffer("done", 1), listOf(read) to null)) {
+            all = listOf(parentProject) + below
+            matching = all
+            val vm = openWritable()
+
+            vm.setStatus("done", "p1")
+            runCurrent()
+
+            assertEquals(offer, vm.state.value.closeOffer)
+            vm.close()
+        }
     }
 }

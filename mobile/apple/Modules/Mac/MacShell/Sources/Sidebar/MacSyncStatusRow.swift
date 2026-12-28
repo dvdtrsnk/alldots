@@ -3,7 +3,8 @@ import MacKit
 import SwiftUI
 
 /// Whether the app is offline and the changes that are not on the server: how many wait, and the ones the server
-/// refused, each to send once more or to discard. It shows nothing while everything is in order.
+/// refused, each with what it did not replace, to send once more or to discard. It shows nothing while everything is
+/// in order.
 struct MacSyncStatusRow: View {
 
     // MARK: - Dependencies
@@ -83,9 +84,20 @@ private extension MacSyncStatusRow {
     func row(_ change: RefusedChange) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: Self.title(of: change)).fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: Self.reason(of: change.reason)).font(MacTypography.caption).foregroundStyle(.secondary)
+            Text(verbatim: Self.reason(of: change)).font(MacTypography.caption).foregroundStyle(.secondary)
+            if let text = change.text {
+                Text(verbatim: Self.written(text))
+                    .font(MacTypography.caption)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(change.values.indices, id: \.self) { index in
+                values(change.values[index])
+            }
             HStack(spacing: 8) {
-                Button { store.send(.retry(change.id)) } label: { Text("sync.refused.retry", bundle: .module) }
+                if change.canRetry {
+                    Button { store.send(.retry(change.id)) } label: { Text("sync.refused.retry", bundle: .module) }
+                }
                 Button(role: .destructive) { store.send(.discard(change.id)) } label: {
                     Text("sync.refused.discard", bundle: .module)
                 }
@@ -94,6 +106,19 @@ private extension MacSyncStatusRow {
             .padding(.top, 2)
         }
         .padding(12)
+    }
+
+    func values(_ value: RefusedValue) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(verbatim: value.property)
+            if let words = Self.words(of: value) {
+                Text(verbatim: words.mine).lineLimit(3).help(words.mine)
+                Text(verbatim: words.theirs).lineLimit(3).help(words.theirs)
+            }
+        }
+        .font(MacTypography.caption)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -122,8 +147,37 @@ extension MacSyncStatusRow {
         )
     }
 
-    static func reason(of failure: FailureKind) -> String {
-        switch failure {
+    /// A text the person wrote, whole, as their change.
+    static func written(_ text: String, bundle: Bundle = .module) -> String {
+        String(format: String(localized: "sync.refused.mine", bundle: bundle), locale: .current, text)
+    }
+
+    /// What the change set and what is there instead; `nil` when the values have no words.
+    static func words(of value: RefusedValue) -> (mine: String, theirs: String)? {
+        guard let mine = value.mine, let theirs = value.theirs else { return nil }
+        let nothing = String(localized: "sync.refused.nothing", bundle: .module)
+        return (
+            String(
+                format: String(localized: "sync.refused.mine", bundle: .module),
+                locale: .current,
+                mine.isEmpty ? nothing : mine
+            ),
+            String(
+                format: String(localized: "sync.refused.theirs", bundle: .module),
+                locale: .current,
+                theirs.isEmpty ? nothing : theirs
+            )
+        )
+    }
+
+    /// Why the server refused the change; for a captured item, what its card in a space keeps from happening.
+    static func reason(of change: RefusedChange) -> String {
+        switch change.inboxItem {
+        case .cardInSpace: return String(localized: "sync.reason.inboxCardInSpace", bundle: .module)
+        case .cardEnteringSpace: return String(localized: "sync.reason.inboxCardEnteringSpace", bundle: .module)
+        case nil: break
+        }
+        return switch change.reason {
         case .unavailable: String(localized: "sync.reason.unavailable", bundle: .module)
         case .invalidData: String(localized: "sync.reason.invalidData", bundle: .module)
         case .unauthorized: String(localized: "sync.reason.unauthorized", bundle: .module)

@@ -10,6 +10,17 @@ final class NewItemViewModelTests: XCTestCase {
 
     // MARK: - Tests
     @MainActor
+    func testTheCreatedEffectOfASharedItemClosesTheSheetOnce() async throws {
+        let model = ScriptedNewItemScreenModel(state: editing)
+        let viewModel = NewItemViewModel(model: model)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        model.emit(.created(itemId: "i1", spaceId: "s1"))
+        try await eventually { viewModel.createdItemId == "i1" }
+        XCTAssertEqual(viewModel.createdItemId, "i1")
+    }
+
+    @MainActor
     func testStartsFromTheCurrentStateAndRepublishesChanges() async throws {
         let model = ScriptedNewItemScreenModel(state: NewItemState(phase: .loading, defaultDay: "2026-10-16"))
         let viewModel = NewItemViewModel(model: model)

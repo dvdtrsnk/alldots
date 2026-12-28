@@ -5,7 +5,7 @@ import { DateTime } from "luxon";
 import { z } from "zod";
 import { enqueueJob } from "@alldots/queue";
 import { loadModuleCatalogs, resolveCatalogLabel, type ModuleCatalogs } from "@alldots/module-registry";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantUserId, getTenantUserLocale } from "../auth/usersStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemById, lockItemById } from "../chokePoint/itemsStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
@@ -13,7 +13,7 @@ import { updateRelationWithClient } from "../chokePoint/relationOps.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../chokePoint/relationsStore.js";
 import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
 import { wallClockToInstant } from "../calendarTime.js";
-import { withTransaction } from "../db/pool.js";
+import { requireSingleRow, withTransaction, type Queryable } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { parseAddressListProperty } from "../mail/addressListParsing.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
@@ -34,6 +34,8 @@ import type { ItemRow } from "../types.js";
 import { buildItipCancel, buildItipRequest, type ItipEventInput } from "./icalendarWriter.js";
 import { EVENT_PEOPLE_PROPERTY_KEY, readEventParticipantMetadata } from "./eventParticipantEdgeHook.js";
 import { logger } from "./logger.js";
+import { inSharedSpace } from "./sharedEventMailSpace.js";
+import { getSharedEventMail, updateSharedGuests } from "./sharedEventMailStore.js";
 
 export const CALENDAR_SEND_EVENT_INVITATION_TASK = "calendarSendEventInvitation";
 
@@ -41,7 +43,7 @@ export const CALENDAR_SEND_EVENT_INVITATION_TASK = "calendarSendEventInvitation"
  * Taken at enqueue because the Event or edge may be gone when the job runs. `start`/`end` are days for an all-day
  * Event (`end` the day after its last day), UTC instants otherwise.
  */
-const eventInvitationSnapshotSchema = z
+export const eventInvitationSnapshotSchema = z
   .object({
     uid: z.string().min(1),
     sequence: z.number().int().nonnegative(),
@@ -60,6 +62,8 @@ const invitationTarget = {
   personId: z.uuid(),
   mailboxId: z.uuid(),
   attendeeEmail: z.string().min(1),
+  /** The space the Event of this meeting moved into; its guests and mailbox stay here, in `shared_event_mail`. */
+  spaceId: z.uuid().optional(),
 };
 
 /** A `REQUEST` reads the live Event; a `CANCEL` carries its snapshot. */
@@ -75,6 +79,7 @@ interface InvitationTarget {
   personId: string;
   mailboxId: string;
   attendeeEmail: string;
+  spaceId?: string;
 }
 
 export type EnqueueEventInvitationInput =
@@ -99,13 +104,32 @@ export async function enqueueEventInvitation(client: PoolClient, input: EnqueueE
   if (input.method === "REQUEST" && (!Number.isSafeInteger(input.sequence) || input.sequence < 0)) {
     throw new ValidationError("'sequence' must be a non-negative integer", { field: "sequence" });
   }
-  const { method, eventId, personId, mailboxId, attendeeEmail } = input;
+  const { method, eventId, personId, mailboxId, attendeeEmail, spaceId } = input;
+  const target = { method, eventId, personId, mailboxId, attendeeEmail, ...(spaceId === undefined ? {} : { spaceId }) };
   const payload = calendarSendEventInvitationPayloadSchema.parse(
-    input.method === "REQUEST"
-      ? { method, eventId, personId, mailboxId, attendeeEmail }
-      : { method, eventId, personId, mailboxId, attendeeEmail, snapshot: input.snapshot },
+    input.method === "REQUEST" ? target : { ...target, snapshot: input.snapshot },
   );
   await enqueueJob(client, CALENDAR_SEND_EVENT_INVITATION_TASK, payload, { jobKey: eventInvitationJobKey(input) });
+}
+
+/**
+ * Whether a message about the Event waits to be sent, is being retried or runs. `requestsOnly` leaves out the
+ * cancellations, which carry what they say and need no Event.
+ */
+export async function hasWaitingEventInvitation(
+  client: Queryable,
+  eventId: string,
+  { requestsOnly = false }: { requestsOnly?: boolean } = {},
+): Promise<boolean> {
+  const { rows } = await client.query<{ waiting: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM graphile_worker.jobs
+        WHERE starts_with(key, $1) AND (NOT $2::boolean OR position(':REQUEST:' IN key) > 0)
+          AND (locked_at IS NOT NULL OR attempts < max_attempts)
+     ) AS waiting`,
+    [`event-invitation:${eventId}:`, requestsOnly],
+  );
+  return requireSingleRow(rows, "event invitation job lookup").waiting;
 }
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -218,6 +242,7 @@ async function renderInvitationText(
 
 type PermanentReason =
   | "eventMissing"
+  | "sharedMeetingGone"
   | "eventTrashed"
   | "mailboxMissing"
   | "noMailboxAddress"
@@ -248,33 +273,36 @@ function endWithoutSending(payload: EventInvitationPayload, reason: PermanentRea
   );
 }
 
-/**
- * One short transaction before any network call. A missing or trashed Event or mailbox, or a mailbox without an
- * address, ends the job.
- */
-async function planMessage(client: PoolClient, payload: EventInvitationPayload): Promise<Planned> {
-  let snapshot: EventInvitationSnapshot;
-  if (payload.method === "CANCEL") {
-    snapshot = payload.snapshot;
-  } else {
-    const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
-    const event = events === null ? null : await getItemById(client, events.id, payload.eventId);
-    if (event === null) return { kind: "end", reason: "eventMissing" };
-    if (event.deletedAt !== null) return { kind: "end", reason: "eventTrashed" };
-    try {
-      snapshot = await readEventInvitationSnapshot(client, event);
-    } catch (error) {
-      if (error instanceof ValidationError) return { kind: "end", reason: "invalidMessage" };
-      throw error;
-    }
+/** The Event's own fields, or the reason no message about it can be built. */
+async function readLiveSnapshot(
+  client: PoolClient,
+  eventId: string,
+): Promise<EventInvitationSnapshot | PermanentReason> {
+  const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+  const event = events === null ? null : await getItemById(client, events.id, eventId);
+  if (event === null) return "eventMissing";
+  if (event.deletedAt !== null) return "eventTrashed";
+  try {
+    return await readEventInvitationSnapshot(client, event);
+  } catch (error) {
+    if (error instanceof ValidationError) return "invalidMessage";
+    throw error;
   }
+}
+
+/** What the mailbox of the message gives it. */
+async function planFromMailbox(
+  client: PoolClient,
+  mailboxId: string,
+  snapshot: EventInvitationSnapshot,
+): Promise<Planned> {
   const mailboxes = await getDatabaseByModuleId(client, MAILBOXES_MODULE_ID);
-  const mailbox = mailboxes === null ? null : await getItemById(client, mailboxes.id, payload.mailboxId);
+  const mailbox = mailboxes === null ? null : await getItemById(client, mailboxes.id, mailboxId);
   if (mailbox === null || mailbox.deletedAt !== null) return { kind: "end", reason: "mailboxMissing" };
   const organizerEmail = parseAddressListProperty(mailbox.properties.addresses)[0];
   if (organizerEmail === undefined) return { kind: "end", reason: "noMailboxAddress" };
   // A never-synced mailbox has no sync-state row; it takes its provider's default mode, as a send does.
-  const syncState = await getMailAccountSyncState(client, payload.mailboxId);
+  const syncState = await getMailAccountSyncState(client, mailboxId);
   const provider = typeof mailbox.properties.provider === "string" ? mailbox.properties.provider : "generic";
   return {
     kind: "send",
@@ -285,6 +313,88 @@ async function planMessage(client: PoolClient, payload: EventInvitationPayload):
       snapshot,
     },
   };
+}
+
+/**
+ * One short transaction before any network call. A missing or trashed Event or mailbox, or a mailbox without an
+ * address, ends the job.
+ */
+async function planMessage(client: PoolClient, payload: EventInvitationPayload): Promise<Planned> {
+  const snapshot = payload.method === "CANCEL" ? payload.snapshot : await readLiveSnapshot(client, payload.eventId);
+  if (typeof snapshot === "string") return { kind: "end", reason: snapshot };
+  return planFromMailbox(client, payload.mailboxId, snapshot);
+}
+
+/**
+ * `planMessage` for an Event that moved into a space: the owner's row still names the meeting (and for a `REQUEST` the
+ * guest), the owner is still a member, and the Event's fields are read in the space as them.
+ */
+async function planSharedMessage(pool: Pool, payload: EventInvitationPayload, spaceId: string): Promise<Planned> {
+  const gone: Planned = { kind: "end", reason: "sharedMeetingGone" };
+  const userId = await withTransaction(pool, async (client) => {
+    const row = await getSharedEventMail(client, spaceId, payload.eventId);
+    const guest = row?.guests.find(
+      (candidate) => candidate.personId === payload.personId && candidate.invitation.email === payload.attendeeEmail,
+    );
+    if (row === null || (payload.method === "REQUEST" && guest === undefined)) return null;
+    return getTenantUserId(client);
+  });
+  if (userId === null) return gone;
+  const read = await inSharedSpace(pool, spaceId, userId, async (client) =>
+    payload.method === "CANCEL" ? payload.snapshot : readLiveSnapshot(client, payload.eventId),
+  );
+  if (read === null) return gone;
+  if (typeof read === "string") return { kind: "end", reason: read };
+  return withTransaction(pool, (client) => planFromMailbox(client, payload.mailboxId, read));
+}
+
+/**
+ * `sentAt` on the guest of the owner's row, and then the updated `REQUEST` a change during the send asks for. `sentAt`
+ * is committed before the space is read: a later change sees it and queues its own message, and an earlier one is in
+ * what is read. A retry with the same `sentAt` still asks, and the job key drops a message that already waits.
+ */
+async function recordSharedInvitationSent(
+  pool: Pool,
+  payload: EventInvitationPayload,
+  spaceId: string,
+  sentSequence: number,
+  sentAt: Date,
+): Promise<boolean> {
+  const written = await withTransaction(pool, async (client) => {
+    const row = await getSharedEventMail(client, spaceId, payload.eventId, { lock: "update" });
+    const guest = row?.guests.find(
+      (candidate) => candidate.personId === payload.personId && candidate.invitation.email === payload.attendeeEmail,
+    );
+    if (row === null || guest === undefined) return null;
+    const { invitation } = guest;
+    const first = invitation.sentAt === undefined || invitation.sentAt === sentAt.toISOString();
+    await updateSharedGuests(
+      client,
+      spaceId,
+      payload.eventId,
+      row.guests.map((candidate) =>
+        candidate === guest ? { ...candidate, invitation: { ...invitation, sentAt: sentAt.toISOString() } } : candidate,
+      ),
+    );
+    return { invitation, first, userId: await getTenantUserId(client) };
+  });
+  if (written === null) return false;
+  const { invitation, first, userId } = written;
+  if (!first || invitation.status === "declined" || userId === null) return true;
+  const live = await inSharedSpace(pool, spaceId, userId, (client) => readLiveSnapshot(client, payload.eventId));
+  if (live === null || typeof live === "string" || live.sequence <= sentSequence) return true;
+  await withTransaction(pool, (client) =>
+    enqueueEventInvitation(client, {
+      method: "REQUEST",
+      eventId: payload.eventId,
+      personId: payload.personId,
+      mailboxId: invitation.mailboxId,
+      attendeeEmail: invitation.email,
+      sequence: live.sequence,
+      spaceId,
+    }),
+  );
+  return true;
 }
 
 /**
@@ -360,9 +470,13 @@ async function recordInvitationSentWithRetries(
   now: () => Date,
 ): Promise<boolean> {
   const delays = deps.sentAtRetryDelaysMs ?? SENT_AT_RETRY_DELAYS_MS;
+  // One time for every attempt: a repeat after the commit of `sentAt` still knows the send as the first one.
+  const sentAt = now();
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await recordInvitationSent(deps.pool, payload, sentSequence, now());
+      return payload.spaceId === undefined
+        ? await recordInvitationSent(deps.pool, payload, sentSequence, sentAt)
+        : await recordSharedInvitationSent(deps.pool, payload, payload.spaceId, sentSequence, sentAt);
     } catch (error) {
       if (error instanceof ValidationError || error instanceof NotFoundError) {
         logger.warn(
@@ -411,7 +525,10 @@ export async function sendEventInvitation(
   payload: EventInvitationPayload,
   now: () => Date = () => new Date(),
 ): Promise<void> {
-  const planned = await withTransaction(deps.pool, (client) => planMessage(client, payload));
+  const planned =
+    payload.spaceId === undefined
+      ? await withTransaction(deps.pool, (client) => planMessage(client, payload))
+      : await planSharedMessage(deps.pool, payload, payload.spaceId);
   if (planned.kind === "end") return endWithoutSending(payload, planned.reason);
   const { organizerEmail, syncMode, locale, snapshot } = planned.plan;
 

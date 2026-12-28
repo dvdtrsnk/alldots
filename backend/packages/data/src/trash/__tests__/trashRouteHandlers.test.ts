@@ -57,7 +57,7 @@ async function list(query = "", options: { tenant?: string; locale?: string } = 
   const result = await runInTenant(options.tenant ?? tenantId, () =>
     createTrashItemsRouteHandler(dataPool)({
       req: { url: `/api/trash/items${query}` },
-      identity: { user: { locale: options.locale ?? "en" } },
+      identity: { user: { id: "reader", locale: options.locale ?? "en" } },
     }),
   );
   expect(result.status).toBe(200);
@@ -597,6 +597,8 @@ describe("GET /api/trash/databases (issue gh-1873)", () => {
   });
 
   it("stamps a deadline of RETENTION_DAYS days when a database is archived, and drops it from the list again on a restore", async () => {
+    // Across a daylight saving change the stored 720 hours can end one calendar day off; UTC has none.
+    await setZone("UTC");
     const databaseId = await createUserDatabase("Stamped");
     await runInTenant(tenantId, () => chokePoint.archiveDatabase(databaseId));
 

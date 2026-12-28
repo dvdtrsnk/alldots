@@ -46,7 +46,7 @@ struct NoteEditorScreen: View {
             .modifier(NoteOwnFormatBar(focus: givenFocus == nil ? ownFocus : nil))
             .sheet(isPresented: styledBinding) { styleList }
             .modifier(NoteLinkDialog(draft: $link) { address in saveLink(address) })
-            .modifier(NotePageTitle(title: viewModel.variant == .full ? state.title : nil))
+            .modifier(NotePageTitle(title: viewModel.variant == .full ? state.ownTitle : nil))
             .sensoryFeedback(.success, trigger: confirmations)
             .sensoryFeedback(.selection, trigger: interaction.swipe?.step)
             .sensoryFeedback(.selection, trigger: interaction.menu?.highlighted)
@@ -55,10 +55,9 @@ struct NoteEditorScreen: View {
             .foldFeedback(folds)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(NoteEditorIdentifiers.editor)
+            .holdsScreen(viewModel.editingBlockId != nil || styledIds != nil || link != nil)
             .observing(leavingWhen: viewModel.isClosing) { await viewModel.observe() }
-            .onChange(of: text) { _, text in
-                if let text { viewModel.send(.showText(text)) }
-            }
+            .onChange(of: text) { _, text in if let text { viewModel.send(.showText(text)) } }
             .onAppear {
                 // A page shown again takes its shared ViewModel's state and reads what its subpages changed in it.
                 viewModel.takeCurrentState()
@@ -80,6 +79,7 @@ struct NoteEditorScreen: View {
                 // Selecting blocks ends typing: the note is either written in or worked on as blocks.
                 if selecting { viewModel.endEditing() }
             }
+            .onChange(of: viewModel.canEdit) { _, canEdit in if !canEdit { stopWorking() } }
             .onChange(of: selectionKey, initial: true) { focus.selection = selectionActions }
             .onDisappear { focus.selection = nil; focus.formatting = nil }
             .onChange(of: formattable) { _, selection in
@@ -142,9 +142,7 @@ private extension NoteEditorScreen {
                 interaction.visible = CGRect(origin: .zero, size: size)
             }
             .overlay(alignment: .topLeading) { overlays }
-            .background { NoteKeyboardHoldField(hold: keyboardHold) }
-            .environment(\.noteKeyboardHold, keyboardHold)
-            .onAppear { viewModel.willMoveEditing = { [keyboardHold] in keyboardHold.holdForMove() } }
+            .noteKeyboardHeld(by: keyboardHold, for: viewModel)
         }
     }
 
@@ -153,13 +151,15 @@ private extension NoteEditorScreen {
             if viewModel.variant == .full {
                 NoteEditorHeader(
                     state: state,
+                    isEditable: viewModel.canEdit,
                     trail: viewModel.trail,
                     hint: hint,
                     focusTitle: viewModel.focusTitle,
-                    onRename: { viewModel.send(.setTitle($0)) },
+                    onRename: { viewModel.send(.setTitle($0, shown: $1)) },
                     onFirstBlock: { if let first = state.blocks.first { viewModel.beginEditing(first.id, at: 0) } }
                 )
             }
+            if state.readOnly && viewModel.variant == .full { NoteReadOnlyNotice() }
             if let problem = state.problem { NoteProblemBanner(problem: problem) { viewModel.send(.dismissProblem) } }
             ForEach(NoteFolding.visible(state.blocks, folded: folded)) { block in
                 slot(block)
@@ -169,7 +169,7 @@ private extension NoteEditorScreen {
             }
                 .animation(.snappy(duration: 0.3), value: state.blocks.map(\.id))
                 .animation(.snappy(duration: 0.25), value: folded)
-            if !interaction.selecting { tapBelow }
+            if !interaction.selecting && viewModel.canEdit { tapBelow }
         }
         .padding(.horizontal, viewModel.variant == .full ? Theme.Spacing.medium : 0)
     }
@@ -190,7 +190,8 @@ private extension NoteEditorScreen {
             block: block,
             presentation: presentation(of: block),
             isEditing: viewModel.editingBlockId == block.id,
-            swipes: viewModel.variant.stylesBySwipe(block),
+            swipes: viewModel.canEdit && viewModel.variant.stylesBySwipe(block),
+            isInteractive: viewModel.canEdit,
             onDragged: {
                 interaction.dragged(
                     block,
@@ -276,9 +277,7 @@ private extension NoteEditorScreen {
     }
 
     /// What the selection panel shows changes with these.
-    var selectionKey: [Int] {
-        [interaction.selecting ? 1 : 0, interaction.selected.count, state.blocks.count]
-    }
+    var selectionKey: [Int] { [interaction.selecting ? 1 : 0, interaction.selected.count, state.blocks.count] }
 
     var selectionActions: NoteSelectionActions? {
         guard interaction.selecting else { return nil }
@@ -291,9 +290,7 @@ private extension NoteEditorScreen {
         )
     }
 
-    var styledBinding: Binding<Bool> {
-        Binding(get: { styledIds != nil }, set: { if !$0 { styledIds = nil } })
-    }
+    var styledBinding: Binding<Bool> { Binding(get: { styledIds != nil }, set: { if !$0 { styledIds = nil } }) }
 
     var styleList: some View {
         let blocks = state.blocks.filter { styledIds?.contains($0.id) == true }
@@ -309,12 +306,21 @@ private extension NoteEditorScreen {
 // MARK: - Private
 private extension NoteEditorScreen {
 
+    /// The note can only be read from now on: nothing that would change it stays open.
+    func stopWorking() {
+        interaction.cancelled()
+        interaction.closeMenu()
+        interaction.stopSelecting()
+        styledIds = nil
+        link = nil
+    }
+
     func edit(_ edit: NoteEditorBlockEdit) {
         if case .makeSubpage = edit, !viewModel.variant.offersSubpages { return }
+        guard viewModel.takes(edit), let edit = NoteFolding.applying(edit, in: state.blocks) else { return }
         if case .toggleDone(let blockId) = edit, state.blocks.first(where: { $0.id == blockId })?.done == false {
             confirmations += 1
         }
-        guard let edit = NoteFolding.applying(edit, in: state.blocks) else { return }
         viewModel.edit(edit)
         switch edit {
         case .duplicate, .delete, .makeSubpage, .move: confirmations += 1
@@ -322,9 +328,7 @@ private extension NoteEditorScreen {
         }
     }
 
-    func perform(_ edits: [NoteEditorBlockEdit]) {
-        edits.forEach(edit)
-    }
+    func perform(_ edits: [NoteEditorBlockEdit]) { edits.forEach(edit) }
 
     func bulkEdit(_ bulk: NoteBulkEdit) {
         let ids = interaction.selectedIds(in: state.blocks)
@@ -384,16 +388,13 @@ private extension NoteEditorScreen {
 
     func saveLink(_ address: String?) {
         guard let selection else { return }
-        viewModel.typing(
-            .setLink(blockId: selection.blockId, start: selection.start, end: selection.end, address: address)
-        )
+        let (blockId, start, end) = (selection.blockId, selection.start, selection.end)
+        viewModel.typing(.setLink(blockId: blockId, start: start, end: end, address: address))
     }
 
     /// Editing ends when the edited block loses focus, unless the style list or the link dialog took it.
     func blurred(_ blockId: String) {
-        guard viewModel.editingBlockId == blockId, styledIds == nil, link == nil, !keyboardHold.isHolding else {
-            return
-        }
-        viewModel.endEditing()
+        guard viewModel.editingBlockId == blockId, styledIds == nil, link == nil else { return }
+        if !keyboardHold.isHolding { viewModel.endEditing() }
     }
 }

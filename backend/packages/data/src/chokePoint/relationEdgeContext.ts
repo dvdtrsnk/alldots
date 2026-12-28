@@ -147,3 +147,11 @@ export async function assertRelationValueLinkHandoff(
   if (property.owner !== "user" || context?.ownerProcess !== VALUE_LINKS_OWNER_PROCESS) return;
   await assertValueLinkHandoff(client, { itemId: callerItemId, propertyKey: property.key, lockMode: "none" });
 }
+
+export interface SetRelationInput {
+  relationPropertyId: string;
+  callerItemId: string;
+  targetItemId: string | null;
+  /** The target the caller last saw, `null` for none; another one is a conflict, unless it is `targetItemId` already. */
+  expectedTargetItemId?: string | null;
+}

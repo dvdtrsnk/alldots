@@ -14,7 +14,13 @@ extension SharedCollectionScreenModel {
             pictures: Dictionary(uniqueKeysWithValues: table.rows.compactMap { row in
                 row.picture.map { (row.itemId, ItemPicture($0)) }
             }),
-            sort: table.sort.map { ColumnSort(propertyKey: $0.propertyKey, isDescending: $0.descending) }
+            sort: table.sort.map { ColumnSort(propertyKey: $0.propertyKey, isDescending: $0.descending) },
+            locks: Dictionary(uniqueKeysWithValues: table.rows.compactMap { row in
+                row.calendarLock.map { (row.itemId, EventLock($0)) }
+            }),
+            sharedRecords: Dictionary(uniqueKeysWithValues: table.rows.compactMap { row in
+                row.sharedRecord.map { (row.itemId, CoreKit.SharedRecord($0)) }
+            })
         )
     }
 
@@ -48,8 +54,8 @@ extension SharedCollectionScreenModel {
                 propertyKey: sort?.propertyKey,
                 descending: sort?.isDescending ?? false
             )
-        case .setText(let ids, let key, let text):
-            SharedSDK.CollectionActionTableSetText(itemIds: ids, propertyKey: key, text: text)
+        case .setText(let ids, let key, let text, let shown):
+            SharedSDK.CollectionActionTableSetText(itemIds: ids, propertyKey: key, text: text, shown: shown)
         case .setNumber(let ids, let key, let number):
             SharedSDK.CollectionActionTableSetNumber(
                 itemIds: ids,

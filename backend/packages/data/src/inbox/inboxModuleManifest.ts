@@ -36,8 +36,8 @@ export {
 
 /**
  * Declares the Inbox, Inbox item types and Processing proposals databases, the `journal-inbox` view type and the
- * `alldots.tick` `onItemEvent` heartbeat action. The `journalInboxRecompute` job is core-registered, so no
- * `taskNames` are declared; `onItemEvent` is a core rule kind, so no `heartbeatRuleKinds` either.
+ * `alldots.tick` `onItemEvent` heartbeat action. The `journalInboxRecompute` and `inboxSpaceConfirmSettle` jobs are
+ * core-registered, so no `taskNames` are declared; `onItemEvent` is a core rule kind, so no `heartbeatRuleKinds` either.
  *
  * `proposal`, `status` and `history` are system-owned: confirm, reject and revise go through `proposalActions.ts`. The
  * agent tools are limited to the run's own item-thread card and keep it a proposal, so they need no approval.

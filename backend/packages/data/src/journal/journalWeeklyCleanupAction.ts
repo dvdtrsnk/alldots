@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { loadModuleCatalogs, resolveCatalogLabel, type ModuleCatalogs } from "@alldots/module-registry";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale, getTenantUserLocale } from "../auth/usersStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
@@ -53,9 +53,9 @@ async function catalogText(locale: string, key: CatalogKey): Promise<string> {
   return resolveCatalogLabel(null, catalogs[toManifestLocale(locale)], catalogs.en, key);
 }
 
-/** `cs` while the tenant has no user, as the other seeds do. */
+/** `cs` while the tenant has no locale, as the other seeds do. */
 async function weeklyCleanupTaskText(client: PoolClient): Promise<string> {
-  return catalogText((await getTenantUserLocale(client)) ?? "cs", "journalWeeklyCleanup.task");
+  return catalogText((await getTenantLocale(client)) ?? "cs", "journalWeeklyCleanup.task");
 }
 
 export async function createJournalWeeklyCleanupHeartbeat(client: PoolClient, projectItemId: string): Promise<void> {

@@ -3,6 +3,10 @@ import XCTest
 
 @testable import CoreKit
 
+private func noMove() -> SharedSDK.ItemMoveView {
+    SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil, events: [])
+}
+
 /// Checks every branch of the collection bridge's state mapping with Kotlin values built here: the real ViewModel
 /// needs a server, which a test does not have. Both modules declare most of these type names, so each is qualified
 /// with its module.
@@ -63,6 +67,14 @@ final class SharedCollectionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testCollectionMapsTheProjectsThatWereNotReadAndTheMove() {
+        let state = SharedCollectionScreenModel.state(fullState(unavailableProjects: ["Garden"], working: true))
+
+        XCTAssertEqual(state.unavailableProjects, ["Garden"])
+        XCTAssertTrue(state.move.working)
+    }
+
+    @MainActor
     func testCollectionMapsTheRowsAndTheFlags() {
         let mapped = SharedCollectionScreenModel.state(fullState())
         let row = CollectionRow(
@@ -89,6 +101,7 @@ final class SharedCollectionMappingTests: XCTestCase {
         XCTAssertEqual(mapped.closeOffer, CloseOffer(count: 2))
         XCTAssertTrue(mapped.saving)
         XCTAssertEqual(mapped.sectionPropertyKey, "status")
+        XCTAssertEqual(mapped.bring, mappedBringQuestion)
     }
 
     @MainActor
@@ -156,7 +169,8 @@ final class SharedCollectionMappingTests: XCTestCase {
             title: "Child project",
             canClearParent: true,
             search: "par",
-            candidates: [SharedSDK.MoveCandidate(id: "a", title: "Parent project", path: ["Parent project"])]
+            candidates: [SharedSDK.MoveCandidate(id: "a", title: "Parent project", path: ["Parent project"],
+                spaceId: nil, isShared: false)]
         )
         let tree = try XCTUnwrap(SharedCollectionScreenModel.state(treeState(picker: picker, refusal: nil)).tree)
         XCTAssertEqual(
@@ -182,6 +196,25 @@ final class SharedCollectionMappingTests: XCTestCase {
             let tree = try XCTUnwrap(SharedCollectionScreenModel.state(treeState(picker: nil, refusal: kotlin)).tree)
             XCTAssertEqual(tree.refusal, native)
         }
+    }
+
+    @MainActor
+    func testCollectionMapsWhetherItIsInASpaceAndWhetherTheMemberCanOnlyRead() {
+        let flags = [(false, false), (true, false), (true, true)]
+        for (inSpace, readOnly) in flags {
+            let state = SharedCollectionScreenModel.state(
+                treeState(picker: nil, refusal: nil, inSpace: inSpace, readOnly: readOnly)
+            )
+            XCTAssertEqual(state.inSpace, inSpace)
+            XCTAssertEqual(state.readOnly, readOnly)
+        }
+    }
+
+    @MainActor
+    func testCollectionMapsWhyChosenItemsWereNotDeleted() {
+        XCTAssertNil(SharedCollectionScreenModel.state(treeState(picker: nil, refusal: nil)).refusal)
+        let refused = SharedCollectionScreenModel.state(treeState(picker: nil, refusal: nil, lockRefusal: .eventLocked))
+        XCTAssertEqual(refused.refusal, .eventLocked)
     }
 
     @MainActor
@@ -213,8 +246,11 @@ final class SharedCollectionMappingTests: XCTestCase {
             writeFailure: nil,
             uploadFailure: nil,
             tree: nil,
+            inSpace: false,
+            readOnly: false,
             table: nil,
-            closeOffer: nil
+            closeOffer: nil,
+            unavailableProjects: [], move: noMove(), refusal: nil, bring: nil
         )
         let mapped = SharedCollectionScreenModel.state(failed)
         XCTAssertEqual(mapped, CollectionState(phase: .error, failure: .unauthorized))
@@ -224,7 +260,7 @@ final class SharedCollectionMappingTests: XCTestCase {
 // MARK: - Helpers
 private extension SharedCollectionMappingTests {
 
-    func fullState() -> SharedSDK.CollectionState {
+    func fullState(unavailableProjects: [String] = [], working: Bool = false) -> SharedSDK.CollectionState {
         let option = SharedSDK.OptionView(key: "inProgress", label: "In progress", color: "#007AFF", icon: nil)
         let row = SharedSDK.CollectionRow(
             id: "p1",
@@ -235,8 +271,8 @@ private extension SharedCollectionMappingTests {
             fileType: "PDF",
             rating: KotlinInt(int: 4),
             subproject: "Child project",
-            subprojectColor: "#AF52DE",
-            color: "#30B0C7"
+            subprojectColor: "#AF52DE", color: "#30B0C7",
+            spaceId: nil, isShared: false, readOnly: false, takesNewParent: true, takesNewSection: true
         )
         return SharedSDK.CollectionState(
             phase: .content,
@@ -265,15 +301,17 @@ private extension SharedCollectionMappingTests {
             sectionsMovable: true,
             sectionPropertyKey: "status",
             activeFilterCount: 2,
-            hasMore: true,
-            loadingMore: true,
-            refreshing: true,
-            canCreate: true, canUpload: true,
-            creating: true, saving: true,
+            hasMore: true, loadingMore: true, refreshing: true,
+            canCreate: true, canUpload: true, creating: true, saving: true,
             writeFailure: SharedSDK.Failed(kind: nil), uploadFailure: SharedSDK.Failed(kind: .invalidData),
-            tree: nil,
+            tree: nil, inSpace: false, readOnly: false,
             table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil),
-            closeOffer: SharedSDK.CloseOffer(status: "done", count: 2)
+            closeOffer: SharedSDK.CloseOffer(status: "done", count: 2),
+            unavailableProjects: unavailableProjects,
+            move: SharedSDK.ItemMoveView(
+                offer: nil, working: working, preparing: false, refusal: nil, failure: nil, events: []
+            ),
+            refusal: nil, bring: kotlinBringQuestion
         )
     }
 
@@ -281,7 +319,8 @@ private extension SharedCollectionMappingTests {
     func treeRow(_ id: String, _ title: String) -> SharedSDK.CollectionRow {
         SharedSDK.CollectionRow(
             id: id, title: title, group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
-            subproject: nil, subprojectColor: nil, color: nil
+            subproject: nil, subprojectColor: nil, color: nil, spaceId: nil, isShared: false, readOnly: false,
+            takesNewParent: true, takesNewSection: true
         )
     }
 
@@ -320,7 +359,10 @@ private extension SharedCollectionMappingTests {
     /// The Projects database's state with that section and the given picker and refusal.
     func treeState(
         picker: SharedSDK.MovePicker?,
-        refusal: SharedSDK.ProjectTreeRefusal?
+        refusal: SharedSDK.ProjectTreeRefusal?,
+        inSpace: Bool = false,
+        readOnly: Bool = false,
+        lockRefusal: SharedSDK.LockRefusal? = nil
     ) -> SharedSDK.CollectionState {
         let section = treeSection()
         let tree = SharedSDK.ProjectTreeView(picker: picker, refusal: refusal)
@@ -341,18 +383,16 @@ private extension SharedCollectionMappingTests {
             sectionsMovable: false,
             sectionPropertyKey: nil,
             activeFilterCount: 0,
-            hasMore: false,
-            loadingMore: false,
-            refreshing: false,
-            canCreate: false,
-            canUpload: false,
-            creating: false,
-            saving: false,
+            hasMore: false, loadingMore: false, refreshing: false,
+            canCreate: false, canUpload: false, creating: false, saving: false,
             writeFailure: nil,
             uploadFailure: nil,
             tree: tree,
+            inSpace: inSpace,
+            readOnly: readOnly,
             table: nil,
-            closeOffer: nil
+            closeOffer: nil,
+            unavailableProjects: [], move: noMove(), refusal: lockRefusal, bring: nil
         )
     }
 

@@ -1,16 +1,27 @@
 import Foundation
 
-/// The item a decision created or changed, which the toast offers to show.
+/// The item a decision created or changed, which the toast offers to show. `spaceId` is set for an item in a space, and
+/// `spaceName` with it while the person still owns that space.
 public struct InboxResult: Equatable, Sendable {
 
     public let label: String
     public let databaseKey: String?
     public let itemId: String?
+    public let spaceId: String?
+    public let spaceName: String?
 
-    public init(label: String, databaseKey: String?, itemId: String?) {
+    public init(
+        label: String,
+        databaseKey: String?,
+        itemId: String?,
+        spaceId: String? = nil,
+        spaceName: String? = nil
+    ) {
         self.label = label
         self.databaseKey = databaseKey
         self.itemId = itemId
+        self.spaceId = spaceId
+        self.spaceName = spaceName
     }
 }
 
@@ -47,6 +58,10 @@ public struct InboxContent: Equatable, Sendable {
     public var picker: InboxPicker?
     /// The attachment of a card's source the person opened, while it is made ready, shown or failed.
     public var attachment: AttachmentPreview?
+    /// The names of the items that the last Undo of a confirmation into a space left in the space.
+    public var kept: [String]
+    /// Next to the problem `.undo`: the item of a space whose change by a member refused the Undo.
+    public var changedItem: String?
 
     public init(
         cards: [InboxCard] = [],
@@ -59,7 +74,9 @@ public struct InboxContent: Equatable, Sendable {
         problem: InboxProblem? = nil,
         problemFailure: FailureKind? = nil,
         picker: InboxPicker? = nil,
-        attachment: AttachmentPreview? = nil
+        attachment: AttachmentPreview? = nil,
+        kept: [String] = [],
+        changedItem: String? = nil
     ) {
         self.cards = cards
         self.handled = handled
@@ -72,6 +89,8 @@ public struct InboxContent: Equatable, Sendable {
         self.problemFailure = problemFailure
         self.picker = picker
         self.attachment = attachment
+        self.kept = kept
+        self.changedItem = changedItem
     }
 }
 
@@ -111,6 +130,7 @@ public enum InboxAction: Equatable, Sendable {
     case openResult
     case dismissResult
     case dismissProblem
+    case dismissKept
     /// Makes the attachment `attachmentId` of the card's source ready to preview, in `InboxContent.attachment`.
     case openAttachment(cardId: String, attachmentId: String)
     /// Ends the preview of an attachment, or its failure, and stops one being opened.
@@ -120,8 +140,8 @@ public enum InboxAction: Equatable, Sendable {
 /// One-time requests of the Inbox to the app.
 public enum InboxEffect: Equatable, Sendable {
 
-    /// Show the item a decision created.
-    case openItem(databaseKey: String?, itemId: String)
+    /// Show the item a decision created, in the space `spaceId` or in the personal tenant when that is nil.
+    case openItem(databaseKey: String?, itemId: String, spaceId: String?)
 }
 
 public typealias InboxScreenModel = ScreenModel<InboxState, InboxAction, InboxEffect>

@@ -26,7 +26,7 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
     private fun factory(
         drafts: ScriptedMailDraftRepository,
         mail: ScriptedMailRepository = ScriptedMailRepository(),
-    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail, changes, sync)
+    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail, mailSpaces(), changes, sync)
 
     @Test fun `the drafts are listed with their recipients and their text without the quote`() = runTest(dispatcher) {
         val draft = mailDraft(agent = false, body = "Dobrý den,\nděkuji.\n\n> citace", files = listOf("f1"))

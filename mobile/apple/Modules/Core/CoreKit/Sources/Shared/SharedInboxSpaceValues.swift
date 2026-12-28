@@ -1,0 +1,72 @@
+@preconcurrency internal import SharedSDK
+
+// MARK: - Destination
+extension CoreKit.InboxDestination {
+
+    init(_ destination: SharedSDK.InboxDestinationState) {
+        self.init(
+            target: CoreKit.InboxSpaceTarget(
+                spaceId: destination.target.spaceId,
+                spaceName: destination.target.spaceName,
+                project: CoreKit.ProjectRef(destination.target.project)
+            ),
+            omitted: destination.omitted,
+            omitsUnnamed: destination.omitsUnnamed,
+            shared: destination.shared.map(CoreKit.InboxSharedContent.init)
+        )
+    }
+}
+
+// MARK: - Shared content
+extension CoreKit.InboxSharedContent {
+
+    init(_ content: SharedSDK.InboxSharedContent) {
+        self.init(
+            values: content.values.map(CoreKit.InboxSharedValue.init),
+            items: content.items.map {
+                CoreKit.InboxSharedItem(
+                    name: $0.name,
+                    database: $0.database,
+                    values: $0.values.map(CoreKit.InboxSharedValue.init)
+                )
+            },
+            hasUnnamed: content.hasUnnamed
+        )
+    }
+}
+
+// MARK: - Shared values
+extension CoreKit.InboxSharedValue {
+
+    init(_ value: SharedSDK.InboxSharedValue) {
+        self.init(key: value.key, label: value.label, content: CoreKit.FieldContent(value.content))
+    }
+}
+
+// MARK: - Refusals
+extension SharedSDK.InboxSpaceRefusal {
+
+    /// The Swift value of the reason the server gave, case by case, so that a new Kotlin case fails the build here.
+    var refusal: CoreKit.InboxSpaceRefusal {
+        switch self {
+        case .notFound: .notFound
+        case .notOwner: .notOwner
+        case .projectUnavailable: .projectUnavailable
+        case .moduleOff: .moduleOff
+        case .notForSpace: .notForSpace
+        case .projectHasCompany: .projectHasCompany
+        case .cardChanged: .cardChanged
+        }
+    }
+}
+
+// MARK: - Captured items
+extension SharedSDK.InboxItemRefusal {
+
+    var refusal: CoreKit.InboxItemRefusal {
+        switch self {
+        case .cardInSpace: .cardInSpace
+        case .cardEnteringSpace: .cardEnteringSpace
+        }
+    }
+}

@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempProblem
 import cz.alldots.app.domain.SempProblemAction
@@ -9,6 +10,7 @@ import cz.alldots.app.domain.SempProblemSeverity
 import cz.alldots.app.domain.SempResolvedProblem
 import cz.alldots.app.domain.SempService
 import cz.alldots.app.domain.SempStatusReport
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -99,6 +101,7 @@ class SempStatusViewModelTest : MainDispatcherTest() {
         agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
         enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
         changes: Flow<Unit> = emptyFlow(),
+        tenants: ItemTenants = ItemTenants(),
     ) = sempFactory(
         chats = chats,
         status = fake,
@@ -106,6 +109,7 @@ class SempStatusViewModelTest : MainDispatcherTest() {
         agent = agent,
         enabledAppModules = enabledAppModules,
         changes = changes,
+        tenants = tenants,
     ).statusViewModel()
 
     private fun TestScope.effectsOf(vm: SempStatusViewModel): List<SempStatusEffect> {
@@ -264,6 +268,36 @@ class SempStatusViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `an opened project names the space of the action else the one the window knows`() = runTest(dispatcher) {
+        val tenants = ItemTenants().apply { learn(listOf("known", "both"), Tenant.Space("s2")) }
+        val problems = listOf(
+            "p1" to SempProblemAction.OpenProject("both", Tenant.Space("s1")),
+            "p2" to SempProblemAction.OpenProject("known"),
+            "p3" to SempProblemAction.OpenProject("own"),
+        )
+        val fake = FakeSempStatusRepository(
+            reportAnswer = RepositoryResult.Content(
+                report(*problems.map { problem(it.first, it.second) }.toTypedArray()),
+            ),
+        )
+        val vm = status(fake, tenants = tenants)
+        val effects = effectsOf(vm)
+        runCurrent()
+
+        problems.forEach { vm.onAction(SempStatusAction.Open(it.first)) }
+        runCurrent()
+
+        assertEquals(
+            listOf<SempStatusEffect>(
+                SempStatusEffect.OpenProject("both", "s1"),
+                SempStatusEffect.OpenProject("known", "s2"),
+                SempStatusEffect.OpenProject("own"),
+            ),
+            effects,
+        )
+        vm.close()
+    }
+
     @Test fun `the link of a problem opens its chat its thread its project or its mailbox`() = runTest(dispatcher) {
         val fake = FakeSempStatusRepository(
             reportAnswer = RepositoryResult.Content(
@@ -324,7 +358,7 @@ class SempStatusViewModelTest : MainDispatcherTest() {
             SempStatusFixes(
                 cz.alldots.app.domain.RetrySempRun(FakeSempRunRepository()),
                 cz.alldots.app.domain.RetrySempReply(FakeSempRepository()),
-                cz.alldots.app.domain.EditSempProjectAgent(FakeSempProjectAgentRepository()),
+                FakeSempProjectAgentRepository(),
             ),
         )
         runCurrent()

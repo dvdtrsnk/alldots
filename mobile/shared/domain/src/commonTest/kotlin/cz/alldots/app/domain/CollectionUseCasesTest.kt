@@ -43,6 +43,7 @@ private class StubReads(
     var itemAnswer: RepositoryResult<CollectionItem> = RepositoryResult.Content(item("p1", "db-projects")),
     var relatedAnswer: RepositoryResult<List<RelatedCollection>> = RepositoryResult.Content(emptyList()),
     var queryAnswer: RepositoryResult<CollectionPage> = RepositoryResult.Content(CollectionPage(emptyList(), null)),
+    var missingProjects: List<String> = emptyList(),
 ) : CollectionReads {
     val expansions = mutableListOf<List<String>>()
     val queries = mutableListOf<Pair<CollectionDatabase, CollectionQuery>>()
@@ -63,6 +64,8 @@ private class StubReads(
     }
 
     override suspend fun related(itemId: String, includeSubprojects: Boolean) = relatedAnswer
+    override suspend fun relatedAnswer(itemId: String, includeSubprojects: Boolean) =
+        relatedAnswer.map { RelatedAnswer(it, missingProjects) }
     override suspend fun deleteImpact(
         itemId: String
     ) = RepositoryResult.Content(DeleteImpact(emptyList(), 0, 0, 0, 0, 0, 0))
@@ -117,6 +120,15 @@ class LoadItemDetailTest {
         assertEquals("2026-10-16", detail.today)
     }
 
+    @Test fun `the detail names the shared projects missing from the related collections`() = runTest {
+        val reads = StubReads(relatedAnswer = RepositoryResult.Content(related), missingProjects = listOf("Garden"))
+
+        val detail = assertIs<RepositoryResult.Content<ItemDetail>>(LoadItemDetail(reads)("p1", "projects")).value
+
+        assertEquals(listOf("Garden"), detail.unavailableProjects)
+        assertEquals(listOf("companies"), detail.related.map { it.database.key })
+    }
+
     @Test fun `an item of another database than the hint is read again with its own relations`() = runTest {
         val reads = StubReads(itemAnswer = RepositoryResult.Content(item("c1", "db-companies")))
         val detail = assertIs<RepositoryResult.Content<ItemDetail>>(LoadItemDetail(reads)("c1", "projects")).value
@@ -154,6 +166,18 @@ class LoadItemDetailTest {
         assertEquals(0, empty.count)
         assertEquals(null, empty.filter)
         assertEquals("projects", empty.relationKey)
+    }
+
+    @Test fun `an item that is not a project lists no empty collections that can point at projects`() = runTest {
+        val files = database("db-files", "files", property("projects", PropertyKind.RELATION, "db-projects"))
+        val withFiles = CollectionSchema("2026-10-16", listOf(companies, projects, files))
+        val reads = StubReads(
+            schemaAnswer = RepositoryResult.Content(withFiles),
+            itemAnswer = RepositoryResult.Content(item("c1", "db-companies")),
+        )
+        val detail = assertIs<RepositoryResult.Content<ItemDetail>>(LoadItemDetail(reads)("c1", "companies")).value
+        assertEquals(companies, detail.database)
+        assertEquals(emptyList(), detail.related)
     }
 
     @Test fun `a failed related read leaves the item`() = runTest {

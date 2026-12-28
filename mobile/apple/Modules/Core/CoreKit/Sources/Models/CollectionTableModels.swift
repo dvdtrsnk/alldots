@@ -72,6 +72,12 @@ public struct CollectionTable: Equatable, Sendable {
     public let cells: [String: [String: CollectionCell]]
     public let pictures: [String: ItemPicture]
     public let sort: ColumnSort?
+    /// The rows whose event a calendar keeps, by item id: they are not deleted, and the cells the calendar holds are
+    /// not editable.
+    public let locks: [String: EventLock]
+    /// The rows that are copies of health records, by item id: they are not deleted and no cell of them but the tasks
+    /// is edited.
+    public let sharedRecords: [String: SharedRecord]
 
     public init(
         titleKey: String,
@@ -79,7 +85,9 @@ public struct CollectionTable: Equatable, Sendable {
         columns: [CollectionColumn],
         cells: [String: [String: CollectionCell]],
         pictures: [String: ItemPicture] = [:],
-        sort: ColumnSort? = nil
+        sort: ColumnSort? = nil,
+        locks: [String: EventLock] = [:],
+        sharedRecords: [String: SharedRecord] = [:]
     ) {
         self.titleKey = titleKey
         self.titleName = titleName
@@ -87,6 +95,8 @@ public struct CollectionTable: Equatable, Sendable {
         self.cells = cells
         self.pictures = pictures
         self.sort = sort
+        self.locks = locks
+        self.sharedRecords = sharedRecords
     }
 }
 
@@ -102,8 +112,9 @@ extension CollectionAction {
         case sort(ColumnSort?)
         /// Writes what the person typed into a text, link, date, time or number property of every item, read by the
         /// property's kind: an empty text clears it, and one that is no such value changes nothing. Of the title, a
-        /// blank text changes nothing.
-        case setText(itemIds: [String], propertyKey: String, text: String)
+        /// blank text changes nothing. `shown` is the text the person began to type over, by the id of each item that
+        /// shows another one by now.
+        case setText(itemIds: [String], propertyKey: String, text: String, shown: [String: String] = [:])
         case setNumber(itemIds: [String], propertyKey: String, number: Double?)
         case setFlag(itemIds: [String], propertyKey: String, isOn: Bool)
         case setChoices(itemIds: [String], propertyKey: String, keys: [String])

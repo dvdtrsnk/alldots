@@ -1,6 +1,7 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxItemRefusal
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -8,11 +9,29 @@ import kotlinx.coroutines.flow.flowOf
 enum class ChangeKind { CREATED, CHANGED, DELETED, OTHER }
 
 /**
+ * One property that a refused change of a space did not write, since another member wrote it: what the [property] is
+ * called, what the change set ([mine]) and what the other member has there ([theirs]). A text is empty for no value;
+ * both are `null` for values the device has no words for.
+ */
+data class RefusedValue(val property: String, val mine: String?, val theirs: String?)
+
+/**
  * A change the device made that the server refused: [id] names it for [OfflineStatusSource.retry] and
  * [OfflineStatusSource.discard], [title] is what the item it was made to is called when the device knew it, [kind]
- * what it did and [reason] why the server refused it.
+ * what it did and [reason] why the server refused it; [inboxItem] says more for a captured Inbox item whose card is in
+ * a space, and [values] what it did not write over another member's. [text] is what the person wrote in a page that
+ * the server never took. A change with no [canRetry] cannot be sent again.
  */
-data class RefusedChange(val id: String, val title: String?, val kind: ChangeKind, val reason: FailureKind)
+data class RefusedChange(
+    val id: String,
+    val title: String?,
+    val kind: ChangeKind,
+    val reason: FailureKind,
+    val inboxItem: InboxItemRefusal? = null,
+    val values: List<RefusedValue> = emptyList(),
+    val text: String? = null,
+    val canRetry: Boolean = true,
+)
 
 /**
  * What the device has not brought to the server yet

@@ -24,7 +24,7 @@ struct JournalFailureAlerts: ViewModifier {
                 isPresented: isShown(capture.state.changeFailure) { capture.send(.dismissFailure) },
                 presenting: capture.state.changeFailure,
                 actions: { _ in dismiss },
-                message: { Text(verbatim: $0.kind.macMessage) }
+                message: { Text(verbatim: $0.message) }
             )
             .alert(
                 Text("journal.attachment.failed", bundle: .module),
@@ -40,7 +40,20 @@ struct JournalFailureAlerts: ViewModifier {
     }
 
     /// Whether the alert of `failure` shows; closing it calls `close`.
-    private func isShown(_ failure: Failed?, close: @escaping @MainActor () -> Void) -> Binding<Bool> {
+    private func isShown<Failure>(_ failure: Failure?, close: @escaping @MainActor () -> Void) -> Binding<Bool> {
         Binding(get: { failure != nil }, set: { if !$0 { close() } })
+    }
+}
+
+// MARK: - Copy
+extension InboxItemChangeFailure {
+
+    /// Why the change was not written: over the item's card in a space, else the text of the failure.
+    var message: String {
+        switch refusal {
+        case .cardInSpace: String(localized: "journal.inbox.refusal.cardInSpace", bundle: .module)
+        case .cardEnteringSpace: String(localized: "journal.inbox.refusal.cardEnteringSpace", bundle: .module)
+        case nil: kind.macMessage
+        }
     }
 }

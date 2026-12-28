@@ -12,6 +12,7 @@ let workspace = Workspace(
         "Modules/Core/CoreKit",
         "Modules/Core/Dependencies",
         "Modules/Core/DesignSystem",
+        "Modules/Core/ItemMoves",
         "Modules/Core/NoteEditor",
         "Modules/Features/Account",
         "Modules/Features/Auth",
@@ -26,6 +27,8 @@ let workspace = Workspace(
         "Modules/Features/Habits",
         "Modules/Features/Recordings",
         "Modules/Features/Sleep",
+        "Modules/Features/Sharing",
+        "Modules/Features/Spaces",
         "Modules/Features/Tasks",
         "Modules/Mac/MacKit",
         "Modules/Mac/MacShell",
@@ -41,6 +44,7 @@ let workspace = Workspace(
         "Modules/Mac/MacSleep",
         "Modules/Mac/MacRecordings",
         "Modules/Mac/MacSettings",
+        "Modules/Mac/MacSharing",
     ],
     schemes: [
         .scheme(
@@ -51,6 +55,7 @@ let workspace = Workspace(
                 [
                     .testableTarget(target: .project(path: "Modules/Core/CoreKit", target: "CoreKitTests")),
                     .testableTarget(target: .project(path: "Modules/Core/DesignSystem", target: "DesignSystemTests")),
+                    .testableTarget(target: .project(path: "Modules/Core/ItemMoves", target: "ItemMovesTests")),
                     .testableTarget(target: .project(path: "Modules/Core/NoteEditor", target: "NoteEditorTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Account", target: "AccountFeatureTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Auth", target: "AuthFeatureTests")),
@@ -65,9 +70,14 @@ let workspace = Workspace(
                     .testableTarget(target: .project(path: "Modules/Features/Habits", target: "HabitsFeatureTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Recordings", target: "RecordingsFeatureTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Sleep", target: "SleepFeatureTests")),
+                    .testableTarget(target: .project(path: "Modules/Features/Sharing", target: "SharingFeatureTests")),
+                    .testableTarget(target: .project(path: "Modules/Features/Spaces", target: "SpacesFeatureTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Tasks", target: "TasksFeatureTests")),
                     .testableTarget(target: .project(path: "Projects/App", target: "\(app)Tests")),
                 ],
+                // The tests run inside the app, which keeps its session, server choice and offline data in memory here
+                // (`UITestLaunch`) instead of restoring what a build on the same device or Mac stored.
+                arguments: .arguments(environmentVariables: ["ALLDOTS_UNIT_TEST_HOST": "1"]),
                 options: .options(language: "en", region: "US")
             ),
             runAction: .runAction(configuration: .debug),
@@ -82,6 +92,7 @@ let workspace = Workspace(
                 [
                     .testableTarget(target: .project(path: "Modules/Core/CoreKit", target: "CoreKitTests")),
                     .testableTarget(target: .project(path: "Modules/Core/DesignSystem", target: "DesignSystemTests")),
+                    .testableTarget(target: .project(path: "Modules/Core/ItemMoves", target: "ItemMovesTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacKit", target: "MacKitTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacShell", target: "MacShellTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacNotes", target: "MacNotesTests")),
@@ -96,6 +107,7 @@ let workspace = Workspace(
                     .testableTarget(target: .project(path: "Modules/Mac/MacSleep", target: "MacSleepTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacRecordings", target: "MacRecordingsTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacSettings", target: "MacSettingsTests")),
+                    .testableTarget(target: .project(path: "Modules/Mac/MacSharing", target: "MacSharingTests")),
                     .testableTarget(target: .project(path: "Projects/MacApp", target: "\(macApp)Tests")),
                 ],
                 options: .options(language: "en", region: "US")

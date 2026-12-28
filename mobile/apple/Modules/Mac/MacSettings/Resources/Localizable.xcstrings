@@ -849,6 +849,22 @@
         }
       }
     },
+    "calendars.detail.hint.space" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This calendar belongs to a shared project. You choose here whether it shows and notifies you; its name and color are the project's."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenhle kalendář patří sdílenému projektu. Tady volíš jen, zda se zobrazí a upozorňuje; název a barvu určuje projekt."
+          }
+        }
+      }
+    },
     "calendars.detail.hint.subscription" : {
       "localizations" : {
         "cs" : {
@@ -4857,6 +4873,86 @@
         }
       }
     },
+    "project.shared" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared project"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílený projekt"
+          }
+        }
+      }
+    },
+    "projectInvitations.failed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na pozvánku se nepodařilo odpovědět"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The invitation could not be answered"
+          }
+        }
+      }
+    },
+    "projectInvitations.none" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Žádná pozvánka nečeká"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No invitation is waiting"
+          }
+        }
+      }
+    },
+    "projectInvitations.none.detail" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozvánka do projektu se ukáže tady a nahoře v postranním panelu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An invitation to a project shows here and on top of the sidebar."
+          }
+        }
+      }
+    },
+    "projectInvitations.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozvánky do projektů"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Project invitations"
+          }
+        }
+      }
+    },
     "serverEnvironment.confirm" : {
       "localizations" : {
         "cs" : {
@@ -5397,6 +5493,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Trash"
+          }
+        }
+      }
+    },
+    "trash.unavailableProjects %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se načíst: %@. Zbytek vidíš."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load: %@. The rest is shown."
           }
         }
       }

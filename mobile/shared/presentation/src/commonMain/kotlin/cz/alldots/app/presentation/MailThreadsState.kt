@@ -69,7 +69,8 @@ data class MailFacetsState(
 /**
  * The thread list. [search] is what the server was asked for, [projectName] names the chosen context.
  * [includeSubprojects] says whether the list of a project, and the counts of the filter sheet, include the threads of
- * its subprojects.
+ * its subprojects. [spaceProject] is the project of a space the list holds the linked threads of, which a list of a
+ * [projectId] never has.
  * A failed first load is [MailThreadsPhase.ERROR]; a failed refresh or "more" keeps the list and raises
  * [actionFailed]. [hasMore] says another page follows; [loadingMore] is `true` while it is fetched. [actionRefusal]
  * names the reason the server gave for refusing a read mark.
@@ -97,6 +98,7 @@ data class MailThreadsState(
     val projectId: String? = null,
     val projectName: String? = null,
     val includeSubprojects: Boolean = true,
+    val spaceProject: MailSpaceProjectView? = null,
     val mailboxes: List<MailMailboxChip> = emptyList(),
     val reauthorization: List<MailAccountNotice> = emptyList(),
     val facets: MailFacetsState = MailFacetsState(),

@@ -14,6 +14,8 @@ function row(id: string, properties: Record<string, unknown>): ItemRow {
     updatedAt: "2026-10-16T08:12:00Z",
     deletedAt: null,
     version: "1",
+    createdBy: null,
+    lastEditedBy: null,
   };
 }
 

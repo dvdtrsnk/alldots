@@ -11,6 +11,8 @@ final class ItemViewModel: ObservableObject {
     private let model: any ItemScreenModel
     private let router: any CollectionsRouting
     let itemId: String
+    /// Opens the subpages linked from the notes a project shows on its page.
+    private(set) lazy var noteRouter = ProjectNoteRouter(router: router) { [weak self] in self?.state.header?.title }
 
     // MARK: - Published Properties
     @Published private(set) var state: ItemState
@@ -50,8 +52,10 @@ final class ItemViewModel: ObservableObject {
         switch destination {
         case .tasks: router.showProjectTasks(projectId: itemId, includeSubprojects: includesSubprojects)
         case .mail: router.showProjectMail(projectId: itemId, includeSubprojects: includesSubprojects)
+        case .linkedMail: router.showLinkedMail(projectId: itemId, spaceId: nil)
         case .mailSignals: router.showProjectMailSignals(projectId: itemId)
         case .agent: router.showProjectAgent(projectId: itemId)
+        case .sharing: router.showProjectSharing(projectId: itemId)
         case .files:
             router.showCollection(
                 .ofItem(
@@ -61,7 +65,8 @@ final class ItemViewModel: ObservableObject {
                     includeSubprojects: includesSubprojects
                 )
             )
-        case .project(let id): router.showItem(itemId: id, databaseKey: DatabaseKey.projects)
+        case .project(let line):
+            router.showItem(itemId: line.id, databaseKey: DatabaseKey.projects, spaceId: line.spaceId)
         }
     }
 }
@@ -70,8 +75,11 @@ final class ItemViewModel: ObservableObject {
 enum ProjectDestination: Equatable {
 
     case tasks, mail, mailSignals, agent, files
+    case sharing
+    /// The mail of the shared project.
+    case linkedMail
     /// The parent of the project, or one of its subprojects.
-    case project(String)
+    case project(ProjectLine)
 }
 
 // MARK: - Private
@@ -89,10 +97,10 @@ private extension ItemViewModel {
 
     func route(_ effect: ItemEffect) {
         switch effect {
-        case .openItem(let id, let databaseKey):
+        case .openItem(let id, let databaseKey, let spaceId):
             switch databaseKey {
-            case DatabaseKey.events: router.showEvent(itemId: id)
-            default: router.showItem(itemId: id, databaseKey: databaseKey)
+            case DatabaseKey.events: router.showEvent(itemId: id, spaceId: spaceId)
+            default: router.showItem(itemId: id, databaseKey: databaseKey, spaceId: spaceId)
             }
         case .openCollection(let databaseId, let databaseKey, let filterJson, let relationKey):
             openCollection(
@@ -101,6 +109,10 @@ private extension ItemViewModel {
                 filterJson: filterJson,
                 relationKey: relationKey
             )
+        case .openProjectMail(let projectId, let spaceId):
+            router.showLinkedMail(projectId: projectId, spaceId: spaceId)
+        case .openPage(let pageId, _):
+            router.showPage(itemId: pageId, trail: [state.header?.title ?? ""], focusTitle: false)
         case .close:
             break
         }

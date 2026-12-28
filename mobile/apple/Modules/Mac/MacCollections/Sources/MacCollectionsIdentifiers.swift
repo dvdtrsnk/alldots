@@ -22,6 +22,10 @@ enum MacCollectionsIdentifiers {
     static let selectionDelete = "collections.selection.delete"
     static let topLevelZone = "collections.topLevel"
     static let deleteConfirm = "collections.delete.confirm"
+    static let unavailable = "collections.unavailable"
+    static let personal = "collections.personal"
+    /// Followed by the database key, or the database id of one without a key.
+    static let personalPrefix = "collections.personal."
     static let closeOfferConfirm = "collections.closeOffer.confirm"
     static let areaPanel = "collections.area"
     static let areaName = "collections.area.name"
@@ -48,6 +52,7 @@ enum MacCollectionsIdentifiers {
     static let fileEnlarge = "collections.item.file.enlarge"
     static let fileSave = "collections.item.file.save"
     static let projectPin = "collections.project.pin"
+    static let projectShare = "collections.project.share"
     static let projectAgent = "collections.project.agent"
     static let subprojects = "collections.project.subprojects"
     static let subprojectAdd = "collections.project.subprojects.add"
@@ -113,4 +118,9 @@ enum MacCollectionsIdentifiers {
     static let relatedPrefix = "collections.item.related."
     /// Followed by the project id.
     static let subprojectPrefix = "collections.project.subproject."
+    static let returnedPagePrefix = "people.returned."
+    static let sharedRecordLine = "record.shared"
+    /// Followed by the project id.
+    static let recordTakeOutPrefix = "record.takeOut."
+    static let recordTakeOutConfirm = "record.takeOut.confirm"
 }

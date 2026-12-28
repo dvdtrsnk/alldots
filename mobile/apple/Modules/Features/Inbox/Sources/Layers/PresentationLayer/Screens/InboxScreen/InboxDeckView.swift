@@ -37,7 +37,6 @@ struct InboxDeckView: View {
                 .frame(maxWidth: Self.maxCardWidth)
         }
         .padding([.horizontal, .bottom], Theme.Spacing.medium)
-        .overlay(alignment: .top) { notices }
         .sheet(isPresented: pickerShown) {
             if let picker = content.picker { InboxPickerSheet(picker: picker, card: content.cards.first, send: send) }
         }
@@ -67,18 +66,6 @@ private extension InboxDeckView {
             .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
             .offset(offset)
             .rotationEffect(.degrees(angle))
-    }
-
-    var notices: some View {
-        VStack(spacing: Theme.Spacing.small) {
-            if let result = content.result {
-                InboxToastView(result: result, send: send)
-            }
-            if let problem = content.problem {
-                InboxProblemView(problem: problem, failure: content.problemFailure, send: send)
-            }
-        }
-        .padding(.top, Theme.Spacing.small)
     }
 
     var pickerShown: Binding<Bool> {

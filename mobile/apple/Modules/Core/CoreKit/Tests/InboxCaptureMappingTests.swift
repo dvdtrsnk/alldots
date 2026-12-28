@@ -21,7 +21,7 @@ final class InboxCaptureMappingTests: XCTestCase {
             sending: true,
             failure: SharedSDK.Failed(kind: .rejected),
             changing: ["i1"],
-            changeFailure: SharedSDK.Failed(kind: .unavailable)
+            changeFailure: SharedSDK.InboxItemChangeFailure(kind: .unavailable, refusal: nil)
         )
         XCTAssertEqual(
             SharedInboxCaptureScreenModel.state(state),
@@ -33,7 +33,7 @@ final class InboxCaptureMappingTests: XCTestCase {
                 sending: true,
                 failure: CoreKit.Failed(kind: .rejected),
                 changing: ["i1"],
-                changeFailure: CoreKit.Failed(kind: .unavailable)
+                changeFailure: CoreKit.InboxItemChangeFailure(kind: .unavailable)
             )
         )
         let empty = SharedSDK.InboxCaptureState(
@@ -41,6 +41,23 @@ final class InboxCaptureMappingTests: XCTestCase {
             changeFailure: nil
         )
         XCTAssertEqual(SharedInboxCaptureScreenModel.state(empty), CoreKit.InboxCaptureState())
+    }
+
+    func testAChangeFailureKeepsWhyItWasRefused() {
+        let refusals: [(SharedSDK.InboxItemRefusal, CoreKit.InboxItemRefusal)] = [
+            (.cardInSpace, .cardInSpace), (.cardEnteringSpace, .cardEnteringSpace)
+        ]
+        XCTAssertEqual(refusals.count, SharedSDK.InboxItemRefusal.allCases.count)
+        for (kotlin, swift) in refusals {
+            let state = SharedSDK.InboxCaptureState(
+                types: [], typesPhase: .idle, typeId: nil, attachment: nil, sending: false, failure: nil, changing: [],
+                changeFailure: SharedSDK.InboxItemChangeFailure(kind: .rejected, refusal: kotlin)
+            )
+            XCTAssertEqual(
+                SharedInboxCaptureScreenModel.state(state).changeFailure,
+                CoreKit.InboxItemChangeFailure(kind: .rejected, refusal: swift)
+            )
+        }
     }
 
     func testEveryPhaseMaps() {
@@ -91,10 +108,10 @@ final class InboxCaptureMappingTests: XCTestCase {
 
     func testChangesOfACapturedItemCarryTheirArguments() throws {
         let text = try XCTUnwrap(
-            SharedInboxCaptureScreenModel.action(.editText(itemId: "i1", text: "New"))
+            SharedInboxCaptureScreenModel.action(.editText(itemId: "i1", text: "New", stored: "Old"))
                 as? SharedSDK.InboxCaptureActionEditText
         )
-        XCTAssertEqual([text.itemId, text.text], ["i1", "New"])
+        XCTAssertEqual([text.itemId, text.text, text.stored], ["i1", "New", "Old"])
         let type = try XCTUnwrap(
             SharedInboxCaptureScreenModel.action(.changeType(itemId: "i1", typeId: "t2"))
                 as? SharedSDK.InboxCaptureActionChangeType
