@@ -1508,7 +1508,7 @@ describe("confirming an Inbox card into a space", () => {
   });
 
   describe("the readers of a confirmed card", () => {
-    it("give the Journal nothing to open", async () => {
+    it("give the Journal the item in its space to open", async () => {
       const { cardId, sourceId } = await taskCard();
       const openTarget = async (): Promise<unknown> => {
         const { rows } = await admin.query<{ day: string }>(
@@ -1525,7 +1525,7 @@ describe("confirming an Inbox card into a space", () => {
       };
 
       await confirm(cardId);
-      expect(await openTarget()).toBeNull();
+      expect(await openTarget()).toMatchObject({ databaseKey: "tasks", spaceId });
 
       await reopen(cardId);
       await confirm(cardId, { space: undefined });
