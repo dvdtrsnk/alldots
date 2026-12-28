@@ -113,6 +113,7 @@ Every send by an agent run or a run credential creates an `outbound` approval re
 (`requestMailSendApproval`, `backend/packages/data/src/mail/mailSendApproval.ts`); no project property, including
 `emailSendAutonomous`, lets mail leave without approval. A human session (REST or `/mcp` human token) sends directly.
 The project set on a mail thread never takes part in a send decision.
+The updated invitation of an Event is no such send (_Text of others_).
 
 ## Approval requests
 
@@ -705,11 +706,12 @@ reference; the project notes of a space run. So does a draft that quotes mail of
 A run that such text has reached is flagged (`agent_runs.read_shared_text`): by the answer of a tool, which every generic
 operation and module tool of a space run gives, by a reference, and by project notes in the prompt of a space run. A run on a thread on which any
 run is flagged counts too, for the history carries the text on. A run of a thread whose rebuilt history holds such a reference is flagged when its turn starts. From then on an MCP tool
-that needs no approval of its own is held for one (`createApprovalGatedMcpInvokeTool`). No tool of an agent's run sends a mail of
-the person without their approval, and an agent's trash of an Event waits for one as every trash of an agent does. A
-known limit: an agent's change of an Event of the person whose guests they invited tells those guests without an
-approval, as a change by hand does (_Event participants and invitations_ in `domain-calendar-tasks-and-media.md`), so
-text a model wrote into the Event reaches them, also in a run that text of others has reached.
+that needs no approval of its own is held for one (`createApprovalGatedMcpInvokeTool`). No mail-send tool of an agent's
+run sends without the person's approval, and an agent's trash of an Event waits for one as every trash of an agent does.
+A known limit: an agent's change of the date, times or place of an Event of the person whose guests they invited mails
+those guests without an approval, as a change by hand does (_Event participants and invitations_ in
+`domain-calendar-tasks-and-media.md`), so text a model wrote into the Event reaches them, also in a run that text of
+others has reached.
 
 A run that a hand-off starts from a run holding such text is flagged too.
 
