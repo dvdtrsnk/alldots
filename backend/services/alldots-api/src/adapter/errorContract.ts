@@ -235,10 +235,30 @@ export function publicErrorDetails(details: unknown): Record<string, string | nu
     : undefined;
 }
 
+const isText = (value: unknown): value is string | null => value === null || typeof value === "string";
+
+/** `item_not_shareable`: the reason and the events that stand in the way, each field by field. */
+function toNotShareableDetails(details: unknown): { reason: string | null; events: unknown[] } | undefined {
+  if (typeof details !== "object" || details === null || !("reason" in details) || !("events" in details)) {
+    return undefined;
+  }
+  const { reason, events } = details;
+  if (!isText(reason) || !Array.isArray(events)) return undefined;
+  const shown = events.flatMap((event: unknown) => {
+    if (typeof event !== "object" || event === null) return [];
+    if (!("id" in event && "name" in event && "date" in event && "account" in event)) return [];
+    const { id, name, date, account } = event;
+    return typeof id === "string" && isText(name) && isText(date) && isText(account)
+      ? [{ id, name, date, account }]
+      : [];
+  });
+  return { reason, events: shown };
+}
+
 /**
  * `version_conflict` projects its `{ current }` row onto the public item envelope, and
  * `heartbeat_running` projects its nested `activeRun` field by field (`publicErrorDetails` would
- * drop it), and `space_ownership_pending` serves its `spaceIds` list. Every other code's `details` passes through
+ * drop it), `space_ownership_pending` serves its `spaceIds` list and `item_not_shareable` its `events`. Every other code's `details` passes through
  * `publicErrorDetails`.
  */
 export function toErrorResponseBody(err: ChokePointError): ErrorResponseBody {
@@ -264,6 +284,9 @@ export function toErrorResponseBody(err: ChokePointError): ErrorResponseBody {
   }
   if (err.code === "space_ownership_pending" && isSpaceIdsDetails(err.details)) {
     return { error: { code: err.code, details: { spaceIds: [...err.details.spaceIds] } } };
+  }
+  if (err.code === "item_not_shareable") {
+    return { error: { code: err.code, details: toNotShareableDetails(err.details) } };
   }
   return { error: { code: err.code, details: publicErrorDetails(err.details) } };
 }

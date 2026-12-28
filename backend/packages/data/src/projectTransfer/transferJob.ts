@@ -9,8 +9,10 @@ import { deleteSpaceInvitations } from "../tenancy/spaceInvitations.js";
 import { abandonProvisioningSpace, getTenantStatus, getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { publishTenantDeactivated } from "../tenancy/tenantStatusSignal.js";
 import { logger } from "./logger.js";
+import { tellItemMoveFailed } from "./itemMoveNotice.js";
+import { deleteDoc } from "./pageDocs.js";
 import { discardBlobs } from "./prepareBlobs.js";
-import { deletePreparedPages } from "./transferPagesStore.js";
+import { deletePreparedPages, readPreparedPages } from "./transferPagesStore.js";
 import { TransferLeaseLostError, transferStorages, type TransferStorages } from "./transferStorage.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import {
@@ -86,10 +88,31 @@ async function endTransfer(
   );
 }
 
-/** Deletes what the preparation of a transfer that ended without its move left. */
+/** The pages prepared for an item lie in a space that goes on, unlike the one of a share that did not happen. */
+async function discardPreparedPagesOfItem(pool: Pool, transfer: ProjectTransfer): Promise<void> {
+  const prepared = await runInTenant(transfer.personalTenantId, () =>
+    withTransaction(pool, (client) => readPreparedPages(client, transfer.id)),
+  );
+  if (prepared.size === 0) return;
+  if ((await getTenantStatus(pool, transfer.spaceTenantId)) !== "active") return;
+  await runInTenant(transfer.spaceTenantId, () =>
+    withTransaction(pool, async (client) => {
+      for (const page of prepared.values()) await deleteDoc(client, page.preparedDocId);
+    }),
+  );
+}
+
+/**
+ * Tells the person of an item that was not moved, and deletes what the preparation of a transfer that ended without its
+ * move left.
+ */
 async function discardPrepared(pool: Pool, transferId: string, storage: () => TransferStorages): Promise<void> {
   const transfer = await getTransfer(pool, transferId);
   if (!transfer || transfer.finishedAt === null || transfer.state === "done") return;
+  if (transfer.direction === "item") {
+    await tellItemMoveFailed(pool, transfer);
+    await discardPreparedPagesOfItem(pool, transfer);
+  }
   await discardBlobs(pool, transfer, storage());
   await runInTenant(transfer.personalTenantId, () =>
     withTransaction(pool, (client) => deletePreparedPages(client, transfer.id)),

@@ -5308,6 +5308,14 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
   },
   // A's space is the name B's answers must lack: B lists only the space it created, and B's creation adds no member
   // to A's.
+  "move item to project": () =>
+    leavesAUnchanged(async () => {
+      const move = (itemId: string | undefined, projectId: string | null | undefined): Request =>
+        POST(`/api/items/${itemId}/move-to-project`, { projectId });
+      await sendOk(b.member, move(b.projectItemId, null));
+      await expectForeign404(b.member, [a.projectItemId], ([id]) => move(id, null));
+      await expectForeign404(b.member, [a.projectItemId], ([id]) => move(b.projectItemId, id));
+    }),
   "read project sharing": () =>
     leavesAUnchanged(async () => {
       const own = await sendOk(b.member, GET(`/api/projects/${b.projectItemId}/sharing`));

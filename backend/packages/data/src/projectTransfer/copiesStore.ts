@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { requireAffectedRows } from "../db/pool.js";
 import { requireRowCount } from "./movedRows.js";
+import { logger } from "./logger.js";
 
 const baseSchema = z.record(z.string(), z.unknown());
 
@@ -72,6 +73,25 @@ export async function listCopies(
     [spaceTenantId, kind, confirmed],
   );
   return new Map(rows.map((row) => [row.original_id, row.copy_id]));
+}
+
+/**
+ * Forgets the copies of `kinds` a space no longer has, so that they are made anew. One with an offer and no base is still
+ * being made and stays. Other kinds belong to their own writers.
+ */
+export async function forgetGoneCopies(
+  client: PoolClient,
+  spaceTenantId: string,
+  presentCopyIds: ReadonlySet<string>,
+  kinds: readonly CopyKind[],
+): Promise<void> {
+  const { rowCount } = await client.query(
+    `DELETE FROM project_transfer_copies
+      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND kind = ANY($3::text[])
+        AND NOT (base IS NULL AND offer IS NOT NULL) AND copy_id <> ALL($2::uuid[])`,
+    [spaceTenantId, [...presentCopyIds], kinds],
+  );
+  if (rowCount) logger.info({ spaceTenantId, copies: rowCount }, "Forgot the copies the space no longer has");
 }
 
 /** Forgets the copies of a space, once its project has come back. */

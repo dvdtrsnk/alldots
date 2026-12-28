@@ -5,7 +5,7 @@ import { runInTenant } from "@alldots/shared";
 import { enqueueRemindersResync } from "../calendar/remindersResync.js";
 import { lockTrashPurge } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
-import { ConflictError } from "../errors.js";
+import { ConflictError, ValidationError } from "../errors.js";
 import {
   listProposalsNamingItems,
   lockProposalsNamingItems,
@@ -18,13 +18,22 @@ import { lockTaskTreeShared } from "../tasks/taskTree.js";
 import { publishSpaceActivated } from "../tenancy/membershipSignal.js";
 import { setSpaceProject } from "../tenancy/spaceProfilesStore.js";
 import { transitionTenantStatus } from "../tenancy/tenantsStore.js";
-import { listCopies } from "./copiesStore.js";
+import { forgetGoneCopies, listCopies } from "./copiesStore.js";
 import { logger } from "./logger.js";
 import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenants.js";
 import { readEventsInTheWay } from "./parts/eventKinds.js";
 import type { PartInsert } from "./parts/part.js";
+import {
+  attachToProject,
+  COPY_KINDS,
+  detachFromFormerProjects,
+  readTransferFacts,
+  readTransferSet,
+  type ItemSet,
+  type SpaceFacts,
+} from "./itemSet.js";
 import { listOwnEndsOfSpaceLinks } from "./personalSpaceLinksStore.js";
-import { isSameSet, readProjectSet, type ProjectSet } from "./projectSet.js";
+import { isSameSet, type ProjectSet } from "./projectSet.js";
 import { planSharedHealthRecords } from "./sharedHealthRecords/lifecycle.js";
 import { readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { assignMovedTasks } from "./assignMovedTasks.js";
@@ -49,9 +58,9 @@ class ProjectSetChangedError extends Error {
 }
 
 /**
- * Moves the project, makes its space `active` and the transfer `settling`, all in one transaction. A project with
- * content no part can move ends the transfer, and so does one in the trash; an owner whose account is not active leaves
- * the transfer `preparing`.
+ * Moves the project and makes its space `active`, or moves an item into a project of a space, and makes the transfer
+ * `settling`, all in one transaction. Content no part can move ends the transfer, and so does a moved thing in the
+ * trash; a person whose account is not active leaves it `preparing`.
  */
 export const moveIntoSpace: TransferStep = {
   name: "moveIntoSpace",
@@ -86,36 +95,88 @@ async function readTargetSchema(client: PoolClient): Promise<SystemSchema> {
 }
 
 async function moveOnce({ pool, transfer, hold }: TransferRun, target: SystemSchema): Promise<void> {
+  const facts = await readTransferFacts(pool, transfer);
   await moveBetweenOwnTenants(pool, transfer.id, {
     readHalf: async (half) => {
       await hold(half.client);
-      const { set, cardIds } = await lockProject(half);
+      const { moving, cardIds } = await lockProject(half, facts);
+      const { set } = moving;
+      if (facts) await refreshCopyMap(half, facts);
       // Reads the items' names, so before they are gone.
       await settleProposalsOfSharedProject(half.client, cardIds, set.itemIds, half.transfer.spaceTenantId);
       // Reads the edges to the projects, so before a part turns them into the owner's pointers.
       const source = await readSystemSchema(half.client);
       await planSharedHealthRecords(half.client, source, half.transfer.spaceTenantId, set.itemIds);
+      // After the health records are read off the projects' edges, before the parts make pointers of what is left.
+      const detached = await detachFromFormerProjects(half.client, moving);
+      const attached = moving.members.filter(
+        (member) => moving.headIds.includes(member.id) || detached.includes(member.id),
+      );
       const inserts: PartInsert[] = [];
       for (const part of [...TRANSFER_PARTS].reverse()) inserts.unshift(await part.take(half, set, target));
       for (const part of TRANSFER_PARTS) await part.release?.(half);
       const copies = await readAllCopies(half);
       await publishSyncReset(half.client);
       await enqueueRemindersResync(half.client, half.transfer.personalTenantId);
-      return { inserts, copies, itemIds: set.itemIds };
+      return { inserts, copies, itemIds: set.itemIds, attached, reused: [...set.reusedCopies.values()] };
     },
-    writeHalf: async (half, { inserts, copies, itemIds }) => {
+    writeHalf: async (half, { inserts, copies, itemIds, attached, reused }) => {
       const { client, transfer: moving } = half;
+      await requireCopies(client, reused);
+      const targetId = moving.targetProjectId;
+      if (targetId !== null) await requireTargetProject(client, targetId);
       for (const insert of inserts) await insert(half, copies);
       await assignMovedTasks(client, itemIds, moving.ownerUserId);
-      await setSpaceProject(client, moving.projectItemId);
-      await transitionTenantStatus(client, moving.spaceTenantId, ["provisioning"], "active");
-      await publishSpaceActivated(client, moving.spaceTenantId);
+      if (targetId !== null) {
+        try {
+          await attachToProject(client, targetId, attached);
+        } catch (error) {
+          // The tree guard's refusal stands however often the move is tried.
+          if (!(error instanceof ValidationError)) throw error;
+          throw new TransferFailedError("project_not_shareable", { cause: error });
+        }
+      } else {
+        await setSpaceProject(client, moving.projectItemId);
+        await transitionTenantStatus(client, moving.spaceTenantId, ["provisioning"], "active");
+        await publishSpaceActivated(client, moving.spaceTenantId);
+      }
       await publishSyncReset(client);
       await enqueueRemindersResync(client, moving.spaceTenantId);
       // This run goes on with what is left; the job takes over at the end of its lease if it dies.
       await enqueueProjectTransfer(client, moving.id, { runAt: await settleTransfer(client, moving.id) });
     },
   });
+}
+
+/**
+ * Fails the move when a copy was made since the facts were read, and forgets those the space no longer has. The set is
+ * locked, so no other move of these originals is under way.
+ */
+async function refreshCopyMap({ client, transfer }: TransferHalf, facts: SpaceFacts): Promise<void> {
+  for (const kind of COPY_KINDS) {
+    for (const copy of (await listCopies(client, transfer.spaceTenantId, kind)).values()) {
+      if (!facts.knownCopyIds.has(copy)) throw new ProjectSetChangedError();
+    }
+  }
+  await forgetGoneCopies(client, transfer.spaceTenantId, facts.presentCopyIds, COPY_KINDS);
+}
+
+/** The copies the move links to are held in the space; one that went since the facts were read fails the move. */
+async function requireCopies(client: PoolClient, copyIds: readonly string[]): Promise<void> {
+  const { rowCount } = await client.query(
+    "SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) FOR KEY SHARE",
+    [copyIds],
+  );
+  if (rowCount !== new Set(copyIds).size) throw new ProjectSetChangedError();
+}
+
+/** Holds the project the item is put into, which stays live until the move commits. */
+async function requireTargetProject(client: PoolClient, projectId: string): Promise<void> {
+  const { rowCount } = await client.query(
+    "SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = $1 AND deleted_at IS NULL FOR SHARE",
+    [projectId],
+  );
+  if (rowCount === 0) throw new TransferFailedError("space_closed");
 }
 
 /** Every copy of the space, by original, as the owner's tenant keeps it. */
@@ -131,10 +192,14 @@ async function readAllCopies({ client, transfer }: TransferHalf): Promise<Map<st
  * Locks everything the project consists of, then reads it again: nothing can join or leave it until the commit. The
  * edges are locked too, because one is removed without a lock on either item; the second read then misses it.
  */
-async function lockProject({ client, transfer }: TransferHalf): Promise<{ set: ProjectSet; cardIds: string[] }> {
+async function lockProject(
+  { client, transfer }: TransferHalf,
+  facts: SpaceFacts | null,
+): Promise<{ moving: ItemSet; cardIds: string[] }> {
   await lockTrashPurge(client);
-  const seen = await readProjectSet(client, transfer.projectItemId, TRANSFER_PARTS);
-  if (!seen) throw new TransferFailedError("project_unavailable");
+  const first = await readTransferSet(client, transfer, facts, TRANSFER_PARTS);
+  if (!first) throw new TransferFailedError("project_unavailable");
+  const seen: ProjectSet = first.set;
   for (const part of TRANSFER_PARTS) await part.guard?.(client, seen);
   const cardIds = await lockProposalsNamingItems(client, seen.itemIds);
   // Before the items, as a write of a select value locks its column.
@@ -153,14 +218,15 @@ async function lockProject({ client, transfer }: TransferHalf): Promise<{ set: P
       ORDER BY id FOR UPDATE`,
     [seen.itemIds],
   );
-  const set = await readProjectSet(client, transfer.projectItemId, TRANSFER_PARTS);
-  if (!set || !isSameSet(seen, set)) throw new ProjectSetChangedError();
+  const moving = await readTransferSet(client, transfer, facts, TRANSFER_PARTS);
+  if (!moving || !isSameSet(seen, moving.set)) throw new ProjectSetChangedError();
+  const { set } = moving;
   const blocked = await readEventsInTheWay(client, set.schema, set.itemIds);
   if (blocked) throw new TransferFailedError(blockedCode(blocked));
   const locked = new Set(cardIds);
   const named = await listProposalsNamingItems(client, set.itemIds);
   if (named.some((id) => !locked.has(id))) throw new ProjectSetChangedError();
-  return { set, cardIds };
+  return { moving, cardIds };
 }
 
 async function lockRows(client: PoolClient, table: "items" | "databases", ids: readonly string[]): Promise<void> {

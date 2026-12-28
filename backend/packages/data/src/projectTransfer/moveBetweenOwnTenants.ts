@@ -1,4 +1,4 @@
-// The one transaction that works in two tenants: it moves rows between the personal tenant of a transfer's owner and
+// The one transaction that works in two tenants: it moves rows between the personal tenant of a transfer's person and
 // the space of the transfer. See docs/architecture/tenancy-and-security.md#tenant-kinds-and-memberships.
 import type { Pool, PoolClient } from "pg";
 import { currentTenantScope } from "@alldots/shared";
@@ -8,14 +8,25 @@ import {
   lockSpaceForMembershipChange,
   lockSpaceOwnership,
 } from "../tenancy/membershipsStore.js";
+import { lockSharing } from "./sharedHealthRecords/follow.js";
 import { getTenantStatus, lockUserTenantBinding, type TenantStatus } from "../tenancy/tenantsStore.js";
-import { lockTransfer, type ProjectTransfer, type TransferDirection } from "./transferStore.js";
+import {
+  hasUnfinishedTransfer,
+  lockTransfer,
+  TransferFailedError,
+  type ProjectTransfer,
+  type TransferDirection,
+} from "./transferStore.js";
 
 /** How long a statement of the move waits for a lock before the whole move rolls back. */
 const LOCK_TIMEOUT = "5s";
 
 /** What the space of a transfer must be before the project moves. */
-const SPACE_STATUS: Readonly<Record<TransferDirection, TenantStatus>> = { share: "provisioning", return: "active" };
+const SPACE_STATUS: Readonly<Record<TransferDirection, TenantStatus>> = {
+  share: "provisioning",
+  return: "active",
+  item: "active",
+};
 
 /** What a half works with: `client` sees the rows of its own tenant only. */
 export interface TransferHalf {
@@ -54,10 +65,7 @@ export async function moveBetweenOwnTenants<Moved, Result>(
     await client.query("SELECT set_config('lock_timeout', $1, true)", [LOCK_TIMEOUT]);
     const transfer = await lockMovableTransfer(client, transferId);
     if (!transfer) return null;
-    const [source, target] =
-      transfer.direction === "share"
-        ? [transfer.personalTenantId, transfer.spaceTenantId]
-        : [transfer.spaceTenantId, transfer.personalTenantId];
+    const [source, target] = tenantsOf(transfer);
     const half: TransferHalf = { client, transfer };
     await enterTenant(client, source);
     const moved = await runTenantHalf(client, source, () => halves.readHalf(half));
@@ -67,6 +75,17 @@ export async function moveBetweenOwnTenants<Moved, Result>(
     await client.query("SET CONSTRAINTS ALL IMMEDIATE");
     return { result };
   });
+}
+
+/** The tenant the rows leave and the one they come to. */
+export function tenantsOf(transfer: ProjectTransfer): readonly [string, string] {
+  if (transfer.direction === "share") return [transfer.personalTenantId, transfer.spaceTenantId];
+  if (transfer.direction === "return") return [transfer.spaceTenantId, transfer.personalTenantId];
+  const { sourceTenantId, targetTenantId } = transfer;
+  if (sourceTenantId !== transfer.personalTenantId || targetTenantId !== transfer.spaceTenantId) {
+    throw new Error("An item moves from its person's personal tenant into the space alone");
+  }
+  return [sourceTenantId, targetTenantId];
 }
 
 async function enterTenant(client: PoolClient, tenantId: string): Promise<void> {
@@ -89,6 +108,16 @@ async function lockMovableTransfer(client: PoolClient, transferId: string): Prom
     throw new Error("The personal tenant of the transfer is not its owner's");
   }
   if (owner.status !== "active") return null;
+  if (transfer.direction === "item") {
+    // Held to the end, so the sharing neither ends nor takes the role back while the item crosses.
+    const role = await lockSharing(client, transfer.spaceTenantId, transfer.ownerUserId);
+    if (role !== "owner" && role !== "editor") throw new TransferFailedError("space_closed");
+    // A return starts under the space's row, so one that began first is seen here; it would take the item back.
+    if (await hasUnfinishedTransfer(client, transfer.spaceTenantId, { returnInPreparationOnly: true })) {
+      throw new TransferFailedError("space_closed");
+    }
+    return transfer;
+  }
   if (late) {
     if ((await getTenantStatus(client, transfer.spaceTenantId)) !== "deleting") {
       throw new Error("The space of the transfer is not ready for the move");

@@ -93,6 +93,7 @@ import { createSpaceRoutes } from "./spacesHandler.js";
 import { createSyncConnectRoutes } from "./syncConnectHandler.js";
 import { createBatchReadRoutes, type Dispatch } from "./batchReadHandler.js";
 import { createProjectSharingRoutes } from "./projectSharingHandler.js";
+import { createMoveItemRoutes } from "./moveItemHandler.js";
 import { createSpaceMembersRoutes } from "./spaceMembersHandler.js";
 import { createMailContentProviders } from "./mailSyncAdapters.js";
 import { isAllowedOrigin, isAppleSignInFormPost } from "./originCheck.js";
@@ -174,6 +175,7 @@ export function createResourceRouteDefinitions(
     ...createPropertyRoutes(genericApplicationService, options.moduleRegistry),
     ...createViewRoutes(genericApplicationService, pool),
     ...createItemRoutes(genericApplicationService, pool, collectionMetadataResolver),
+    ...createMoveItemRoutes(genericApplicationService, pool),
     ...createPageChangesRoutes(genericApplicationService),
     ...createSearchRoutes(genericApplicationService),
     ...createSyncConnectRoutes(pool, options.moduleRegistry),

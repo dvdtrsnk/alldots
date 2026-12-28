@@ -44,11 +44,11 @@ async function linkKeptEdge(
 /** Gives the kept thread of each of the adder's threads its edges; a thread or a target that is gone is left out. */
 export async function linkKeptContentEdges(
   pool: Pool,
-  input: { spaceId: string; userId: string; edges: readonly KeptContentEdge[] },
+  input: { spaceId: string; userId: string; role: "owner" | "editor"; edges: readonly KeptContentEdge[] },
 ): Promise<void> {
-  const { spaceId, userId, edges } = input;
+  const { spaceId, userId, role, edges } = input;
   if (edges.length === 0) return;
-  await inKeptSpace(spaceId, userId, "owner", () =>
+  await inKeptSpace(spaceId, userId, role, () =>
     withTransaction(pool, (client) =>
       asSharedMailWriter(async () => {
         await lockKeptMail(client);
