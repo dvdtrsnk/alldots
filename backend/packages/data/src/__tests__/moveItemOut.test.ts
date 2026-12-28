@@ -25,6 +25,7 @@ import { addMailAccount, copyConversations, receiveMail } from "../testSupport/p
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { afterEachStatement, stoppingAfterCommit } from "../testSupport/lostConnection.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
+import { openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import {
   asEditor,
   endShare,
@@ -462,6 +463,29 @@ describe("what came about in the shared project", () => {
     expect(await count("items WHERE tenant_id = $1 AND database_id = $2", [shared.spaceId, filled.database])).toBe(0);
     await runTransferStrictly(pool, (await endShare(pool, owner, project)).id);
     expect(await count("databases WHERE tenant_id = $1 AND name = 'Log'", [owner.tenantId])).toBe(1);
+  });
+
+  it("keeps a day cancelled in the project out of the series that leaves", async () => {
+    const { owner, shared, filled } = await sharedWith(async (person, root) =>
+      person.world.newLinkedItem("events", "project", root, {
+        name: "Standup",
+        date: "2027-01-06",
+        timeFrom: "08:00",
+        recurrence: { kind: "weekdays", days: ["wed"] },
+      }),
+    );
+    const world = await spaceWorld(pool, shared);
+    const [day, live] = await asOwner(owner, shared.spaceId, async () => {
+      const cancelled = await openSeriesDay(pool, filled, "2027-01-13", owner.userId);
+      await world.cp.softDeleteItem(world.databaseId("events"), cancelled);
+      return [cancelled, await openSeriesDay(pool, filled, "2027-01-20", owner.userId)];
+    });
+
+    await moveOut(owner, filled, null);
+
+    expect(await tenantsOf(day)).toEqual([owner.tenantId]);
+    expect(await count("items WHERE id = $1 AND deleted_at IS NOT NULL", [day])).toBe(1);
+    expect(await tenantsOf(live)).toEqual([owner.tenantId]);
   });
 
   it("assigns an action item to nobody when its person stays", async () => {
