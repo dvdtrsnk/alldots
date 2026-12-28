@@ -23,6 +23,14 @@ final class SharedRecordPageTests: XCTestCase {
         XCTAssertEqual(state.header?.locked(false).readOnly, false)
     }
 
+    func testASessionOfARowAsksItsTakeOutAndStaysWhileItDoes() {
+        var state = content()
+        state.question = RecordTakeOut(projectName: "Cottage", others: false)
+        let store = ItemStore(ScriptedItemScreenModel(state: state))
+        let session = ItemSessions.Session(id: "r", store: store)
+        XCTAssertTrue(session.isBusy)
+    }
+
     func testTheAnswersToTheQuestions() async throws {
         var bring = content()
         bring.bring = BringQuestion(

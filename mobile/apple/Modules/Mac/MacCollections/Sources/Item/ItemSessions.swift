@@ -61,7 +61,7 @@ final class ItemSessions: ObservableObject {
         var isBusy: Bool {
             let state = store.state
             return savesUnread || !waiting.isEmpty || state.isWriting || state.deletion != nil || state.preview != nil
-                || state.bring != nil
+                || state.bring != nil || state.question != nil
         }
     }
 

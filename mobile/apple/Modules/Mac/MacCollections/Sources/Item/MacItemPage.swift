@@ -48,7 +48,6 @@ struct MacItemPage: View {
             .macCommands(commands)
             .macSempSubject(subject)
             .itemAlerts(store)
-            .recordTakeOutAlert(store)
             .filePreview(store, isInline: isFile)
             .observing(store) { route($0) }
             .refreshesInBackground { if isActive { store.send(.refresh) } }

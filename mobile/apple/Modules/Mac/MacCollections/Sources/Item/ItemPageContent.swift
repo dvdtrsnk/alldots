@@ -36,7 +36,9 @@ struct ItemPageContent: View {
                     } else {
                         mark
                     }
-                    ItemTitle(header: header, isNarrow: isNarrow, commit: commit)
+                    ItemTitle(
+                        header: header, isNarrow: isNarrow, saysReadOnly: state.sharedRecord == nil, commit: commit
+                    )
                 }
             }
             if let record = state.sharedRecord, !record.mine { SharedRecordLine(record: record) }

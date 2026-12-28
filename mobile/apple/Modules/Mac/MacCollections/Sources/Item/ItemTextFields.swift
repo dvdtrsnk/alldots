@@ -8,6 +8,8 @@ struct ItemTitle: View {
 
     let header: ItemHeader
     let isNarrow: Bool
+    /// False where something else says why the item is only read.
+    var saysReadOnly = true
     let commit: (ItemAction.Edit) -> Void
 
     var body: some View {
@@ -33,7 +35,7 @@ struct ItemTitle: View {
                 }
                 if header.isShared { SharedProjectMark() }
             }
-            if header.readOnly {
+            if header.readOnly, saysReadOnly {
                 Text("item.readOnly", bundle: .module).font(MacTypography.caption).foregroundStyle(.secondary)
             }
         }

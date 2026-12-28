@@ -19,6 +19,7 @@ extension View {
             .modifier(WriteFailureAlert(store: store))
             .modifier(MoveQuestion(store: store))
             .modifier(BringAlert(store: store))
+            .recordTakeOutAlert(store)
     }
 }
 
