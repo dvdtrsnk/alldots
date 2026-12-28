@@ -146,8 +146,10 @@ class SearchSpacesTest : MainDispatcherTest() {
 
         val results = assertIs<RepositoryResult.Content<SearchAnswer>>(answer).value.groups.flatMap { it.results }
         assertEquals<Map<String?, Boolean>>(
-            mapOf("root" to true, "sub" to false, "task" to false, "event" to false, "thread" to false,
-                "by-hand" to false),
+            mapOf(
+                "root" to true, "sub" to false, "task" to false, "event" to false, "thread" to false,
+                "by-hand" to false
+            ),
             results.associate { (it.itemId ?: it.threadId) to it.shared },
         )
     }
