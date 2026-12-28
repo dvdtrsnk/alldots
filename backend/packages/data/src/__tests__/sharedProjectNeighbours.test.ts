@@ -117,6 +117,23 @@ describe("mail of a company with a shared project", () => {
     expect(after).toMatchObject({ outcome: "assignedFromSignals", projects: [staying] });
   });
 
+  it("that gets the company later gets neither a project nor a suggestion", async () => {
+    const staying = await mail.project("Kitchen");
+    const shared = await mail.project("Garden");
+    const company = await mail.newCompany("Acme", "acme.test");
+    await mail.addProjectToCompany(staying, company);
+    await mail.addProjectToCompany(shared, company);
+    await shareWithEditor(admin, pool, owner, shared);
+    const thread = await mail.receive({ from: "jana@elsewhere.test" });
+    await mail.runPropagation();
+
+    await mail.setThreadCompany(thread.threadItemId, company);
+    await mail.runPropagation();
+
+    expect(await mail.threadProjects(thread.threadItemId)).toEqual([]);
+    expect(await suggestionOf(thread.threadId)).toBeNull();
+  });
+
   it("that was added to the shared one gets no personal project, and is at it once the sharing ended", async () => {
     const shared = await mail.project("Garden");
     const personal = await mail.project("Website");

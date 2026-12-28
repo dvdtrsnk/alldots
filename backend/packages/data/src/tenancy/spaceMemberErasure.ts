@@ -13,6 +13,7 @@ import { deleteUserMemberValues } from "../personalValues/memberPropertyValuesSt
 import { deleteUserProblems } from "../semp/sempProblemsStore.js";
 import { eraseSharedMailOfUsers } from "../mail/sharedMail/eraseSharedMail.js";
 import { deleteUserSyncChanges } from "../sync/syncChangeLog.js";
+import { deleteMemberTaskHabits } from "../tasks/taskHabitStore.js";
 import { logger } from "./logger.js";
 import { eraseHealthOfDeletedAccount } from "../projectTransfer/sharedHealthRecords/lifecycle.js";
 import { listSpacesOfUsers } from "./membershipsStore.js";
@@ -63,7 +64,7 @@ async function deleteAssignedNotifications(
  * Frees every key a user's membership of a space holds, so that the purge of the user's own tenant can delete the
  * membership rows, and keeps the content the user wrote:
  * - rows that exist for the user alone (notifications with their push deliveries, notification and app preferences,
- *   personal property values, problems, stored responses of repeated requests, the user's part of the change log) are
+ *   personal property values, habits, problems, stored responses of repeated requests, the user's part of the change log) are
  *   deleted;
  * - the `task_assigned` notifications of other members that name the user as the assigner are deleted with their push
  *   deliveries; the assignment stays, and nobody is told;
@@ -117,6 +118,7 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
             ]),
             appPreferences: await affected(client, "DELETE FROM app_preferences WHERE user_id = $1", [userId]),
             memberPropertyValues: await deleteUserMemberValues(client, userId),
+            taskHabits: await deleteMemberTaskHabits(client, spaceId, userId),
             problems: await deleteUserProblems(client, userId),
             exports: await detachExportRequester(client, userId, ownerUserId),
             idempotentResponses: await deleteUserIdempotentResponses(client, userId),
