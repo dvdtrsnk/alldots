@@ -260,19 +260,22 @@ describe("a shared project in a person's own list", () => {
     expect(await otherMember(editor, project.id, read)).toEqual(others);
   });
 
-  it.each(["place", "link"] as const)("keeps a member's parent set by a %s when areas alone are written", async (by) => {
-    const { owner, editor, project, read, area, second, put, rootOf, link } = await placedByEditor();
-    const others = await otherMember(owner, project.id, read);
-    if (by === "place") await put({ parentProjectId: second });
-    else await link("PUT", "parent");
-    const kept = await keptParents(editor, project.id);
+  it.each(["place", "link"] as const)(
+    "keeps a member's parent set by a %s when areas alone are written",
+    async (by) => {
+      const { owner, editor, project, read, area, second, put, rootOf, link } = await placedByEditor();
+      const others = await otherMember(owner, project.id, read);
+      if (by === "place") await put({ parentProjectId: second });
+      else await link("PUT", "parent");
+      const kept = await keptParents(editor, project.id);
 
-    await put({ areas: [area] });
+      await put({ areas: [area] });
 
-    expect(await rootOf(editor)).toMatchObject({ areas: [area], parentProjectId: second });
-    expect(await keptParents(editor, project.id)).toEqual(kept);
-    expect(await otherMember(owner, project.id, read)).toEqual(others);
-  });
+      expect(await rootOf(editor)).toMatchObject({ areas: [area], parentProjectId: second });
+      expect(await keptParents(editor, project.id)).toEqual(kept);
+      expect(await otherMember(owner, project.id, read)).toEqual(others);
+    },
+  );
 
   /** Runs `second` while `first` is inside its transaction, held there after the statement the trigger names. */
   async function atOnce(after: string, first: () => Promise<void>, second: () => Promise<void>) {

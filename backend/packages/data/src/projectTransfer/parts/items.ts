@@ -19,12 +19,7 @@ import { parkTakenRows, takePrivateNotes } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
 import { readPreparedBlobs } from "../transferBlobsStore.js";
 import { readWithheldValues, withoutWithheld } from "../returnedValuesStore.js";
-import {
-  DATABASE_KEY_SQL,
-  mapSystemIds,
-  requireDatabaseId,
-  type SystemSchema,
-} from "../systemSchema.js";
+import { DATABASE_KEY_SQL, mapSystemIds, requireDatabaseId, type SystemSchema } from "../systemSchema.js";
 import { saveSharedProjectPlaces } from "../../projects/sharedProjectPlacesStore.js";
 import { insertEdges, placeTasks, readEdgesOfCopies, takeEdges } from "./edges.js";
 import { insertInlineSchema, insertViews, readInlineSchema, takeInlineSchema, takeViews } from "./inlineDatabases.js";
