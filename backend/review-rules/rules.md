@@ -8,8 +8,8 @@
   late relation write is stored as, `projectTransfer/pointerEdges.ts` and, for a task closed in a moved Event,
   `tasks/completeInMovedEvent.ts`; of the pointers of a diary page's links, `journal/`; of the pointer to a shared
   project's parent, `projects/sharedProjectViews.ts`; of the removal of pointers a relation write replaces,
-  `chokePoint/relationPointerValues.ts`; of the removal of a task's completion pointer, that file,
-  `tasks/taskCompletedInEventHook.ts` and `tasks/taskHostEventRouteHandlers.ts`; and of the links of mail threads added
+  `chokePoint/relationPointerValues.ts`; of the removal of a task's completion pointer,
+  `tasks/completeInMovedEvent.ts`, `tasks/taskCompletedInEventHook.ts` and `tasks/taskHostEventRouteHandlers.ts`; and of the links of mail threads added
   to a shared project, `mail/`. All go through that table's store. The read-only copies of health records a shared
   project shows are written past the choke point by `projectTransfer/sharedHealthRecords/` alone, and those writes are no event
   of anybody. A member's link of a copy to a task, and the removal of its link to a task or a project, are ordinary

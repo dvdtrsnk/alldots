@@ -1,12 +1,16 @@
-// Gives the projects of a returned shared project the areas the owner's places held.
+// Gives the projects of a returned shared project the areas, and a new owner the parent, the owner's places held.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
+import { randomUUID } from "node:crypto";
 import { requireAffectedRows } from "../db/pool.js";
 import { PROJECT_TREE_MAX_DEPTH } from "../projects/projectTree.js";
 import type { SharedProjectPlace } from "../projects/sharedProjectPlacesStore.js";
 import { requireDatabaseId, requireDefinition, type SystemSchema } from "./systemSchema.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { readPointerParent } from "./personalSpaceLinksStore.js";
+import type { Unrestored } from "./restoreParked.js";
+import { insertEdgeWithRoom, treeAllows } from "./returnEdges.js";
 
 const chainRow = z.object({ start_id: z.uuid(), id: z.uuid(), tags: z.array(z.string()).nullable() });
 
@@ -21,7 +25,7 @@ export interface PlacesToRestore {
 
 /**
  * A project takes the areas of its own place, else those of the nearest project above it up to the root that has one;
- * one with no such place keeps what it came with. The parent of the root comes back with the pointer to it.
+ * one with no such place keeps what it came with. The parent of the root is not written here.
  */
 export async function restorePlaces(client: PoolClient, target: SystemSchema, restore: PlacesToRestore): Promise<void> {
   // Each arriving project with itself and what is above it up to the root, nearest first.
@@ -36,7 +40,8 @@ export async function restorePlaces(client: PoolClient, target: SystemSchema, re
            AND edge.relation_definition_id = $3 AND edge.item_b = chain.id
         WHERE chain.id <> $4 AND chain.depth < ${PROJECT_TREE_MAX_DEPTH}
      )
-     SELECT chain.start_id, chain.id, above.properties -> 'tags' AS tags
+     SELECT chain.start_id, chain.id,
+            CASE WHEN jsonb_typeof(above.properties -> 'tags') = 'array' THEN above.properties -> 'tags' END AS tags
        FROM chain JOIN items above ON above.tenant_id = app_tenant_default() AND above.id = chain.id
       ORDER BY chain.start_id, chain.depth`,
     [
@@ -69,5 +74,32 @@ export async function restorePlaces(client: PoolClient, target: SystemSchema, re
       ),
       "the areas of a returned project",
     );
+  }
+}
+
+/**
+ * For an owner who did not share the project: makes the parent their place of the root holds an edge, unless a pointer
+ * or an edge already puts a project above the root. Counted when the edge cannot be made.
+ */
+export async function restoreNewOwnersParent(
+  client: PoolClient,
+  target: SystemSchema,
+  restore: { rootItemId: string; personalTenantId: string; places: readonly SharedProjectPlace[] },
+  unrestored: Unrestored,
+): Promise<void> {
+  const parentId = restore.places.find((place) => place.projectId === restore.rootItemId)?.parentProjectId;
+  if (!parentId) return;
+  const root = { spaceId: restore.personalTenantId, itemId: restore.rootItemId };
+  if ((await readPointerParent(client, root)) !== null) return;
+  const definitionId = requireDefinition(target, "projects.subprojects").id;
+  const above = await client.query(
+    `SELECT 1 FROM item_relations
+      WHERE tenant_id = app_tenant_default() AND relation_definition_id = $1 AND item_b = $2`,
+    [definitionId, restore.rootItemId],
+  );
+  if (above.rows.length > 0) return;
+  const edge = { id: randomUUID(), definitionId, itemA: parentId, itemB: restore.rootItemId, metadata: "{}" };
+  if (!(await treeAllows(client, edge)) || (await insertEdgeWithRoom(client, edge)) === "refused") {
+    unrestored.add("item_relations");
   }
 }

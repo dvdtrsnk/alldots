@@ -589,4 +589,64 @@ describe("a shared project in a person's own list", () => {
 
     expect(await groupCounts(owner, project.id)).not.toHaveProperty("healthRecords");
   });
+
+  const parentsOf = async (who: Person, projectId: string) =>
+    (
+      await harness.adminPool.query<{ item_a: string }>(
+        `SELECT edge.item_a FROM item_relations edge
+           JOIN relation_definitions rd ON rd.tenant_id = edge.tenant_id AND rd.id = edge.relation_definition_id
+           JOIN properties p ON p.tenant_id = rd.tenant_id AND p.id = rd.property_id_a AND p.key = 'subprojects'
+          WHERE edge.tenant_id = $1 AND edge.item_b = $2`,
+        [who.tenantId, projectId],
+      )
+    ).rows.map((row) => row.item_a);
+
+  it.each([
+    ["the place they set as a member", "member"],
+    ["nothing, once they unlinked the parent they set as the owner", "unlinked"],
+  ])("returns a project to a new owner below the parent of %s", async (_label, mode) => {
+    const { owner, editor, project, spaceId } = await shared();
+    const mine = await make(editor, "projects", { name: "Editor's" });
+    const place = () =>
+      harness.call(editor, "PUT", `/api/shared-projects/${project.id}/place`, { parentProjectId: mine });
+    if (mode === "member") expect((await place()).status).toBe(200);
+    const handover = await harness.call(owner, "POST", `/api/spaces/${spaceId}/ownership`, { userId: editor.userId });
+    expect(handover.status).toBe(200);
+    if (mode === "unlinked") {
+      expect((await place()).status).toBe(200);
+      const path = `/api/items/${mine}/relations/subprojects/${project.id}`;
+      expect((await harness.call(editor, "DELETE", path)).status).toBe(200);
+    }
+
+    const transfer = await endShare(harness.runtimePool, editor, project.id);
+    await runTransferStrictly(harness.runtimePool, transfer.id);
+
+    expect(await parentsOf(editor, project.id)).toEqual(mode === "member" ? [mine] : []);
+  });
+
+  it("leaves the records of a switched-off app module out of the own links and copies", async () => {
+    const { owner, project, spaceId } = await shared();
+    const modules = (on: boolean) => harness.call(owner, "PATCH", "/api/app-modules", { modules: { transcripts: on } });
+    expect((await modules(true)).status).toBe(200);
+    const recording = await make(owner, "transcripts", { name: "Call" });
+    const put = await harness.call(owner, "PUT", `/api/items/${recording}/relations/project/${project.id}`, {});
+    expect(put.status).toBe(200);
+    // Raw SQL: no route copies a record of an app module, only what such a record can be attached to.
+    await harness.adminPool.query(
+      `INSERT INTO project_transfer_copies (tenant_id, space_tenant_id, kind, original_id, copy_id, base)
+       VALUES ($1, $2, 'file', $3, gen_random_uuid(), '{}')`,
+      [owner.tenantId, spaceId, recording],
+    );
+    const copied = async () =>
+      copies
+        .parse((await harness.call(owner, "GET", "/api/shared-projects/copies")).body)
+        .copies.map((copy) => copy.originalId);
+    expect(await groupCounts(owner, project.id)).toMatchObject({ transcripts: 1 });
+    expect(await copied()).toContain(recording);
+
+    expect((await modules(false)).status).toBe(200);
+
+    expect(await groupCounts(owner, project.id)).not.toHaveProperty("transcripts");
+    expect(await copied()).not.toContain(recording);
+  });
 });

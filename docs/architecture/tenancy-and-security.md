@@ -431,8 +431,10 @@ The move makes the space `deleting`, which answers them as a space that does not
   under the original, named after the project, except a last contact, of which the later date holds. That page also gets
   what was written on the copy's page and subpages; the original's own document is not written. A pointer becomes an edge again, or stays when its other end is in
   another space, its relation has no room or the guard of the task or project tree refuses the edge. Where the pointer
-  set another place for an item the space keeps under its root, the pointer's edge takes the place of the root's. The
-  areas and parent of returned projects come from the owner's places, deleted in the same commit. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
+  set another place for an item the space keeps under its root, the pointer's edge takes the place of the root's. The areas of
+  returned projects come from the owner's places, deleted in the same commit. The shared project's parent comes back
+  with the owner's pointer, which becomes an edge; for an owner who did not share the project and has neither a pointer
+  nor an edge above it, it comes from their place. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
   its project waits for the owner), a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
   The mail the space keeps comes back with them (_Mail of a shared project_ in `domain-mail-and-inbox.md`).

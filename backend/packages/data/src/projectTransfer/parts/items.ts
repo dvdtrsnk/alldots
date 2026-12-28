@@ -327,7 +327,8 @@ async function insertPersonalValues(
 /** The owner's own place of each moved project: its areas, and for the root the project it was below. */
 async function savePlaces({ client, transfer }: TransferHalf, set: ProjectSet): Promise<void> {
   const { rows } = await client.query<{ id: string; areas: unknown; parent_id: string | null }>(
-    `SELECT project.id, project.properties -> $3 AS areas,
+    `SELECT project.id,
+            CASE WHEN jsonb_typeof(project.properties -> $3) = 'array' THEN project.properties -> $3 END AS areas,
             (SELECT edge.item_a FROM item_relations edge
               WHERE edge.tenant_id = app_tenant_default() AND edge.relation_definition_id = $4
                 AND edge.item_b = project.id AND project.id = $5 AND edge.item_a <> ALL($1::uuid[])

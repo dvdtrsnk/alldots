@@ -256,7 +256,8 @@ export async function setSharedProjectPlace(
       projectId,
       areas,
       inheritedAreas: inherited,
-      parentProjectId: parent,
+      // The owner's parent is kept as the pointer alone, so unlinking it by a relation route leaves nothing behind.
+      parentProjectId: membership.role === "owner" && parent !== undefined ? null : parent,
     });
     const root = { spaceId: found.spaceId, itemId: projectId, role: membership.role };
     // The owner's project keeps the link to the shared one below it, which the sharing of that project names and the

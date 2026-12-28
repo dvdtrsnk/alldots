@@ -179,8 +179,8 @@ export async function insertReturnedEdges(
   return linked;
 }
 
-/** Whether the guards of the task and project trees let the edge of a pointer in: they run for every writer of one. */
-async function treeAllows(client: PoolClient, edge: ReturnedEdge): Promise<boolean> {
+/** Whether the guards of the task and project trees let an edge in: they run for every writer of one. */
+export async function treeAllows(client: PoolClient, edge: ReturnedEdge): Promise<boolean> {
   const definition = await getRelationDefinition(client, edge.definitionId);
   if (!definition) return false;
   const write = {

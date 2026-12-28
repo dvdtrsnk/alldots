@@ -44,7 +44,7 @@ import { enqueueRollups } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
 import { restoreParked, Unrestored } from "./restoreParked.js";
-import { restorePlaces } from "./restorePlaces.js";
+import { restoreNewOwnersParent, restorePlaces } from "./restorePlaces.js";
 import {
   deleteSharedProjectPlacesOfSpace,
   listSharedProjectPlaces,
@@ -82,7 +82,13 @@ import { readPreparedPages, takeSharedPageItems } from "./transferPagesStore.js"
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import { NotPreparedError } from "./transferStorage.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
-import { recordRemovedMembers, recordUnrestored, settleTransfer, TransferFailedError } from "./transferStore.js";
+import {
+  recordRemovedMembers,
+  recordUnrestored,
+  settleTransfer,
+  TransferFailedError,
+  hasSharedSpace,
+} from "./transferStore.js";
 import { listUnclassified, listUnclassifiedTasks } from "./transferTables.js";
 
 /** What only a space has; an item of a personal tenant carries none of it. */
@@ -268,6 +274,10 @@ async function bringContent(
   );
   await rememberLinkedCompanies(client, target, linked, persons, transfer.projectItemId);
   await restorePlaces(client, target, { rootItemId: transfer.projectItemId, arrivingIds, places, first });
+  if (first && !(await hasSharedSpace(client, ownerUserId, spaceTenantId))) {
+    const restore = { rootItemId: transfer.projectItemId, personalTenantId: transfer.personalTenantId, places };
+    await restoreNewOwnersParent(client, target, restore, unrestored);
+  }
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
