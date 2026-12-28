@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Builds the Alldots iOS app in one of its two variants, or the Mac app, from a committed git ref and ships it.
+# Builds the Alldots iOS app or the Mac app in one of the two variants from a committed git ref and ships it.
 #   prod  app.alldots          "Alldots"      api.alldots.app      debug menu behind a secret tap  -> TestFlight
 #   dev   app.alldots.dev  "Alldots Dev"  api-dev.alldots.app  debug menu always visible      -> RoamRun OTA
-#   mac   app.alldots          the Mac app, always the production variant                      -> TestFlight
+#   mac       the Mac app, production variant  -> TestFlight
+#   mac-dev   the Mac app, dev variant         -> a signed .zip in the thread storage, or the work dir without a thread
 # Every step either prints PASS or stops the run with the tail of its log. Nothing in the source worktree changes.
 #
-# Usage: ship-app.sh <prod|dev|mac> [--ref <git-ref>] [--build <number>] [--repo <path>] [--no-upload] [--dry-run]
+# Usage: ship-app.sh <prod|dev|mac|mac-dev> [--ref <git-ref>] [--build <number>] [--repo <path>] [--no-upload] [--dry-run]
 #   --ref        the commit to build (default HEAD); uncommitted changes are NOT included
-#   --build      CFBundleVersion (default: prod and mac = minutes since 2026-01-01 UTC, always above the previous upload and within the Gradle Int range;
+#   --build      CFBundleVersion (default: prod, mac and mac-dev = minutes since 2026-01-01 UTC, always above the previous upload and within the Gradle Int range;
 #                dev = highest build already on RoamRun for the dev bundle + 1)
 #   --no-upload  prod and mac only: export the .ipa or .pkg and stop, without sending it to App Store Connect
 #   --dry-run    stop after the project is generated (no archive, no upload)
@@ -18,14 +19,15 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 
 target="${1:-}"
 variant="prod"; bundle_id="app.alldots"; display="Alldots"
-scheme="Alldots"; destination="generic/platform=iOS"; package="ipa"
+platform="ios"; scheme="Alldots"; destination="generic/platform=iOS"; package="ipa"
 case "$target" in
   prod) ;;
-  dev) variant="dev"; bundle_id="app.alldots.dev"; display="Alldots Dev" ;;
-  mac) scheme="AlldotsMac"; destination="generic/platform=macOS"; package="pkg" ;;
-  -h|--help) sed -n 2,14p "$0"; exit 0 ;;
-  *) echo "usage: ship-app.sh <prod|dev|mac> [options]; see --help" >&2; exit 2 ;;
+  dev) ;;
+  mac|mac-dev) platform="mac"; scheme="AlldotsMac"; destination="generic/platform=macOS"; package="pkg" ;;
+  -h|--help) sed -n 2,15p "$0"; exit 0 ;;
+  *) echo "usage: ship-app.sh <prod|dev|mac|mac-dev> [options]; see --help" >&2; exit 2 ;;
 esac
+[[ "$target" == *dev ]] && { variant="dev"; bundle_id="app.alldots.dev"; display="Alldots Dev"; }
 shift
 
 repo=""; ref="HEAD"; build=""; dry_run=0; upload=1
@@ -36,7 +38,7 @@ while [[ $# -gt 0 ]]; do
     --build) build="$2"; shift 2 ;;
     --no-upload) upload=0; shift ;;
     --dry-run) dry_run=1; shift ;;
-    -h|--help) sed -n 2,14p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,15p "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -61,7 +63,7 @@ trap cleanup EXIT
 
 step "prerequisites"
 tools=(xcodebuild python3 git)
-[[ "$variant" == "dev" ]] && tools+=(roamrun)
+[[ "$target" == "dev" ]] && tools+=(roamrun)
 for tool in "${tools[@]}"; do command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; exit 1; }; done
 [[ -d "$DEVELOPER_DIR" ]] || { echo "Xcode not found at $DEVELOPER_DIR" >&2; exit 1; }
 sha="$(git -C "$repo" rev-parse --verify "$ref^{commit}")"
@@ -70,7 +72,7 @@ if [[ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]]; then
 fi
 
 if [[ -z "$build" ]]; then
-  if [[ "$variant" == "prod" ]]; then
+  if [[ "$target" != "dev" ]]; then
     build="$(( ($(date -u +%s) - 1767225600) / 60 ))"
   else
     ota_dir="$HOME/Library/Application Support/RoamRun/ota/$bundle_id"
@@ -91,7 +93,7 @@ run worktree git -C "$repo" worktree add --detach "$wt" "$sha"
 
 step "version and signing"
 python3 - "$wt/mobile" "$build" "$TEAM_ID" "$target" <<'PY'
-import re, sys, pathlib
+import plistlib, re, sys, pathlib
 root, build, team, target = pathlib.Path(sys.argv[1]), *sys.argv[2:]
 def sub(path, pattern, repl):
     p = root / path
@@ -103,10 +105,21 @@ def sub(path, pattern, repl):
 sub("gradle/project.properties", r"^versionCode=\d+$", f"versionCode={build}")
 sub("apple/Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift",
     r'public static let versionCode = "\d+"', f'public static let versionCode = "{build}"')
-project, anchor = ("MacApp", r'"PRODUCT_MODULE_NAME": ') if target == "mac" \
-    else ("App", r'"CODE_SIGN_ENTITLEMENTS\[sdk=iphone\*\]": ')
-sub(f"apple/Projects/{project}/Project.swift", rf'(\n(\s*){anchor}[^\n]*\n)',
-    rf'\1\2"CODE_SIGN_STYLE": "Automatic",\n\2"DEVELOPMENT_TEAM": "{team}",\n')
+if target == "mac-dev":
+    # Associated Domains and Sign in with Apple need a provisioning profile that names each Mac; without them the app
+    # starts on any Mac.
+    entitlements = root / "apple/Projects/MacApp/Entitlements/AlldotsMac-Release.entitlements"
+    claims = plistlib.loads(entitlements.read_bytes())
+    for key in ("com.apple.developer.applesignin", "com.apple.developer.associated-domains"):
+        del claims[key]
+    entitlements.write_bytes(plistlib.dumps(claims))
+elif target == "mac":
+    # On macOS the default identity is ad hoc, which a provisioning profile refuses.
+    sub("apple/Projects/MacApp/Project.swift", r'(\n(\s*)"PRODUCT_MODULE_NAME": [^\n]*\n)',
+        rf'\1\2"CODE_SIGN_STYLE": "Automatic",\n\2"CODE_SIGN_IDENTITY": "Apple Development",\n\2"DEVELOPMENT_TEAM": "{team}",\n')
+else:
+    sub("apple/Projects/App/Project.swift", r'(\n(\s*)"CODE_SIGN_ENTITLEMENTS\[sdk=iphone\*\]": [^\n]*\n)',
+        rf'\1\2"CODE_SIGN_STYLE": "Automatic",\n\2"DEVELOPMENT_TEAM": "{team}",\n')
 print("PASS settings")
 PY
 
@@ -121,26 +134,28 @@ run tuist-generate "$tuist_bin" generate --no-open
 [[ $dry_run -eq 1 ]] && { echo "dry run: stopping before the archive"; exit 0; }
 
 step "archive"
+signing=(-allowProvisioningUpdates)
+[[ "$target" == "mac-dev" ]] && signing=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Development" "DEVELOPMENT_TEAM=$TEAM_ID"
+  PROVISIONING_PROFILE_SPECIFIER= CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO)
 run archive xcodebuild archive -workspace Alldots.xcworkspace -scheme "$scheme" -configuration Release \
-  -destination "$destination" -archivePath "$work/Alldots.xcarchive" -allowProvisioningUpdates
+  -destination "$destination" -archivePath "$work/Alldots.xcarchive" "${signing[@]}"
 
 step "verify archive"
 app="$(ls -d "$work"/Alldots.xcarchive/Products/Applications/*.app)"
-info="$app/Info.plist"; [[ "$target" == "mac" ]] && info="$app/Contents/Info.plist"
+info="$app/Info.plist"; [[ "$platform" == "mac" ]] && info="$app/Contents/Info.plist"
 plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$2"; }
 got_id="$(plist CFBundleIdentifier "$info")"
 got_build="$(plist CFBundleVersion "$info")"
 got_name="$(plist CFBundleDisplayName "$info")"
-# The Mac app has no variant keys: without a default deployment it signs in to production.
-got_variant="$(plist AlldotsVariant "$info" 2>/dev/null || echo prod)"
-got_env="$(plist AlldotsDefaultServerEnvironment "$info" 2>/dev/null || true)"
+got_variant="$(plist AlldotsVariant "$info")"
+got_env="$(plist AlldotsDefaultServerEnvironment "$info")"
 codesign -d --entitlements :- "$app" > "$work/entitlements.plist" 2>/dev/null
 echo "bundle $got_id, build $got_build, variant $got_variant, name '$got_name', default backend '${got_env:-production}'"
 want_env=""; [[ "$variant" == "dev" ]] && want_env="development"
 [[ "$got_id" == "$bundle_id" && "$got_build" == "$build" && "$got_variant" == "$variant" && "$got_name" == "$display" \
    && "$got_env" == "$want_env" ]] \
   || { echo "FAIL verify archive: unexpected bundle, build, variant, name or backend" >&2; exit 1; }
-if [[ "$target" == "mac" ]]; then
+if [[ "$platform" == "mac" ]]; then
   got_sandbox="$(plist com.apple.security.app-sandbox "$work/entitlements.plist")"
   got_encryption="$(plist ITSAppUsesNonExemptEncryption "$info")"
   got_microphone="$(plist NSMicrophoneUsageDescription "$info")"
@@ -154,6 +169,17 @@ else
   echo "archive aps $(plist aps-environment "$work/entitlements.plist") (export re-signs it)"
 fi
 echo "PASS verify archive"
+
+if [[ "$target" == "mac-dev" ]]; then
+  step "zip"
+  run codesign-verify codesign --verify --deep --strict --verbose=2 "$app"
+  named="$work/$display.app"
+  ditto "$app" "$named"
+  zip="${BB_THREAD_STORAGE:-$work}/Alldots-mac-dev-$build.zip"
+  run zip ditto -c -k --keepParent "$named" "$zip"
+  echo "DONE Alldots (mac-dev) build $build from $sha kept at $zip"
+  exit 0
+fi
 
 if [[ "$target" != "dev" ]]; then
   step "export to App Store Connect"

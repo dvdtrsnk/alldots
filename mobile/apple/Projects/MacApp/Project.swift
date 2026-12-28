@@ -3,30 +3,31 @@ import ProjectDescriptionHelpers
 
 let app = ProjectConfiguration.appName
 let macApp = ProjectConfiguration.macAppTarget
+let variant = ProjectConfiguration.variant
 
 let project = Project(
     name: "MacApp",
     options: .options(automaticSchemesOptions: .disabled),
     settings: AlldotsProject.appSettings,
     targets: [
-        // The Mac app: the same name and bundle id as the iPhone app, its own UI over the same core modules.
+        // The Mac app: the same names, bundle ids and variants as the iPhone app, its own UI over the same core modules.
         .target(
             name: macApp,
             destinations: AlldotsProject.Platform.mac.destinations,
             product: .app,
             productName: app,
-            bundleId: ProjectConfiguration.appleBundleId,
+            bundleId: variant.bundleId,
             deploymentTargets: AlldotsProject.Platform.mac.deploymentTargets,
             infoPlist: .dictionary([
                 "CFBundleDevelopmentRegion": "en",
-                "CFBundleDisplayName": .string(app),
+                "CFBundleDisplayName": .string(variant.displayName),
                 "CFBundleExecutable": "$(EXECUTABLE_NAME)",
-                "CFBundleIconFile": "AppIcon",
-                "CFBundleIconName": "AppIcon",
+                "CFBundleIconFile": .string(variant.iconName),
+                "CFBundleIconName": .string(variant.iconName),
                 "CFBundleIdentifier": "$(PRODUCT_BUNDLE_IDENTIFIER)",
                 "CFBundleInfoDictionaryVersion": "6.0",
                 "CFBundleLocalizations": ["en", "cs"],
-                "CFBundleName": "$(PRODUCT_NAME)",
+                "CFBundleName": .string(variant.displayName),
                 "CFBundlePackageType": "$(PRODUCT_BUNDLE_PACKAGE_TYPE)",
                 "CFBundleShortVersionString": "$(MARKETING_VERSION)",
                 // The scheme a browser sign-in returns to (`alldots://oauth`, `alldots://sign-in`), caught by the
@@ -38,6 +39,10 @@ let project = Project(
                     ],
                 ],
                 "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+                // The build the app is, read as in the iPhone app: whether the debug menu is always there
+                // (`DebugMenuAccess`) and which backend a fresh install signs in to.
+                "AlldotsVariant": .string(variant.key),
+                "AlldotsDefaultServerEnvironment": .string(variant.defaultServerEnvironment),
                 // The app talks HTTPS only, which is exempt from the export compliance questions of App Store Connect.
                 "ITSAppUsesNonExemptEncryption": false,
                 "LSApplicationCategoryType": "public.app-category.productivity",
@@ -73,7 +78,8 @@ let project = Project(
                 "../App/Sources/Preview/PreviewSupport.swift",
                 "../App/Sources/UndoBridge.swift",
             ],
-            // The icon is the iPhone app's.
+            // The production icon is the iPhone app's; the dev icon is its mark as an Icon Composer file, which macOS
+            // needs to give it the shape of an app icon.
             resources: ["Resources/**", "../App/Resources/AppIcon.icon"],
             scripts: [AlldotsProject.kotlinFrameworkScript(.embed), AlldotsProject.localNetworkingInDebugScript],
             dependencies: [
@@ -103,7 +109,7 @@ let project = Project(
                 base: AlldotsProject.kotlinFrameworkScriptSettings
                     .merging([
                         "PRODUCT_MODULE_NAME": .string(macApp),
-                        "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+                        "ASSETCATALOG_COMPILER_APPICON_NAME": .string(variant.iconName),
                     ]) { _, new in new },
                 configurations: [
                     .debug(name: .debug, settings: ["CODE_SIGN_ENTITLEMENTS": "Entitlements/\(macApp).entitlements"]),

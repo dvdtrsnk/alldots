@@ -4,12 +4,16 @@ import MacKit
 import SwiftUI
 
 /// Which version of the app this is and which server it talks to, with the choice of the deployment that the iPhone
-/// app has in its debug menu.
+/// app has in its debug menu: the dev build always shows it, the production build after the version is clicked seven
+/// times (`DebugMenuAccess`).
 struct AboutPage: View {
 
     // MARK: - Dependencies
     let models: any ScreenModelFactory
     let profile: ProfileState
+
+    // MARK: - State
+    @StateObject private var debugAccess = DebugMenuAccess()
 
     // MARK: - Body
     var body: some View {
@@ -20,7 +24,11 @@ struct AboutPage: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: "Alldots").font(.title.weight(.semibold))
                         if let version = Self.version(Bundle.main.infoDictionary ?? [:]) {
-                            Text(verbatim: version).foregroundStyle(.secondary).textSelection(.enabled)
+                            Text(verbatim: version)
+                                .foregroundStyle(.secondary)
+                                .contentShape(Rectangle())
+                                .onTapGesture { debugAccess.registerVersionTap() }
+                                .accessibilityIdentifier(MacSettingsIdentifiers.aboutVersion)
                         }
                     }
                 }
@@ -33,17 +41,21 @@ struct AboutPage: View {
                     }
                 }
             }
-            ServerEnvironmentSection(models: models, signsOut: true)
+            if debugAccess.isAvailable {
+                ServerEnvironmentSection(models: models, signsOut: true)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacSettingsIdentifiers.about)
     }
 
     // MARK: - Version
+    /// The version and build; the dev build says so.
     static func version(_ info: [String: Any]) -> String? {
         guard let version = info["CFBundleShortVersionString"] as? String,
               let build = info["CFBundleVersion"] as? String else { return nil }
-        return SettingsWords.text("settings.version", version, build)
+        let words = SettingsWords.text("settings.version", version, build)
+        return BuildVariant(infoDictionary: info) == .dev ? words + " dev" : words
     }
 }
 
