@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-28T00:40:36.118Z"
-updatedAt: "2026-12-28T03:59:20.270Z"
+updatedAt: "2026-12-28T04:12:46.219Z"
 closedAt: null
 source: null
-approval: {"specSha256":"5620f9db98cb93ea973c3115cc3da1ef1355a4fb277bbb4461c03d79fc3275b3","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T03:59:20.270Z"}
+approval: {"specSha256":"2d1085af0967e8ab344d824aa1d6ab9dcf5edae92f5ca41718f608b5c70b791c","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T04:12:46.219Z"}
 resolution: null
 ---
 **Blocked by:** sp-c3dd6585-716f-478e-a47c-313d4b248808
@@ -50,7 +50,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
   - The agent of a moved subproject goes as the agent part of the share does it. A's own agent, views and grants stay.
 - **Nothing taken stays unwritten.** A test compares the tables the take of a set reads or deletes with those B's step writes, on the classes of the parts (`transferTables.ts`). A table that is taken and not written fails it, unless it is listed there with a reason. A second one lists every table of the personal tenant that names a space (`space_tenant_id`, read from the catalog) with what P's step does with it; a table that is not in the list fails it.
 - **People and companies.** The item takes B's copy of the same original, or a new one made from the original with what sp-77fa143c-90d1-4e73-83ee-31b64361ebe4 withholds, never from the copy of A. A copy that B has keeps its `base`. A person or company of A that has no original does not go along; the link stays with the person who moves the item as a pointer.
-- **Files and pages** are prepared before the transaction, read in A and written for B; those of a copy made from an original are read in P, where nothing is written. The request is answered with 202, and the item stays in A for everybody while it waits. A copy of a file in A that stays there, because something that stays uses it, is treated as a person is: B takes its copy of the same original, or a new one made from the original. A file that stays and has no original does not go along; the link stays with the person who moves the item as a pointer. The way out has the same two cases: there the item is linked to the original, or gets the pointer.
+- **Files and pages** are prepared before the transaction, read in A and written for B. For a new copy that B gets from an original, the bytes of the file's original, and the page of the person's or company's original, are read in P; nothing is written there. The request is answered with 202, and the item stays in A for everybody while it waits. A copy of a file in A that stays there, because something that stays uses it, is treated as a person is: B takes its copy of the same original, or a new one made from the original. A file that stays and has no original does not go along; the link stays with the person who moves the item as a pointer. sp-c3dd6585-716f-478e-a47c-313d4b248808 has the same two cases on the way out.
 - **An event that stands in the way** refuses the move and the dry run as sp-929bcb78-87d6-4d43-9da6-a271f6aca09d does, by the calendars of the person who moves.
 - **Health records** (functions of sp-09838d58-02a7-4449-ae5b-3ebc3f79698d). A project that is moved leaves none in A, as sp-c3dd6585-716f-478e-a47c-313d4b248808 does it. The live records of the person that were shown at it are shown in B, as sp-929bcb78-87d6-4d43-9da6-a271f6aca09d does for a project that is moved in; a link of anybody else goes. A moved task or file leaves no record behind, and its link to one of the person's own becomes the person's own.
 - **Late requests.** `readRequestTranslation` already goes from one living space through the words of the personal tenant into another; this issue proves it for B. The way between writes no row of `moved_ids` that translates an id or a key: its key holds one new id for each old one, so a later return of A would keep the one that B has. The pages of the set are the exception, as on the way out: a row of the kind `document` names the item, which keeps its id, and the later return of A does not know the page.
