@@ -64,6 +64,30 @@ class MergedCollectionWritesTest {
         val body: String? = null,
     )
 
+    @Test fun `the answer of a write names its projects as a list does`() = runTest {
+        val space = Tenant.Space("s1") as Tenant
+        val root = Ref("root", "projects", space = "s1")
+        val cases = listOf(
+            "theirs" to listOf(Triple("root", space, true), Triple("child", space, false)),
+            "linked" to listOf(Triple("root", space, true)),
+        )
+        val world = world()
+        val held = listOf(Ref("root", "projects"), Ref("child", "projects"))
+        world.server.add("s1", Scripted("theirs", "events", mapOf("name" to "theirs"), mapOf("project" to held)))
+        val linked = mapOf("project" to listOf(root))
+        world.server.add(MINE, Scripted("linked", "events", mapOf("name" to "linked"), linked))
+        val events = world.server.database(world.reads, "events")
+        world.reads.query(events, CollectionQuery(sort = listOf(SortSpec("name", null, false))))
+
+        cases.forEach { (id, expected) ->
+            val written = world.writes.update(events, id, "1", mapOf("name" to FieldValue.Text("new")))
+
+            val item = assertIs<RepositoryResult.Content<CollectionItem>>(written).value
+            val targets = assertIs<FieldValue.Targets>(item.values["project"]).targets
+            assertEquals(expected, targets.map { Triple(it.id, it.tenant, it.shared) }, id)
+        }
+    }
+
     @Test fun `each move of a project goes where the table says`() = runTest {
         val moved = ProjectMoveOutcome.Moved
         fun needs(id: String?, space: String? = null) = ProjectMoveOutcome.NeedsItemMove(

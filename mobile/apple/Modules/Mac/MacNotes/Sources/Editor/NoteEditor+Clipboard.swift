@@ -27,7 +27,7 @@ extension NoteEditor {
     }
 
     func cutSelection() {
-        guard hasSelection else { return }
+        guard hasSelection, !state.readOnly else { return }
         write(selectedFragment)
         if blockSelection != nil {
             delete(chosenBlockIds)
@@ -73,7 +73,7 @@ extension NoteEditor {
     /// Pastes blocks of a note, formatted text or plain text in place of the selection; `isPlain` leaves formats out.
     /// A web address pasted over selected text links it, except in code.
     func paste(from pasteboard: NSPasteboard, isPlain: Bool = false) {
-        guard !rows.isEmpty else { return }
+        guard !state.readOnly, !rows.isEmpty else { return }
         let text = pasteboard.string(forType: .string)
         let selection = textView.selectedRange()
         let target = rows.rows[rows.index(at: selection.location)].block

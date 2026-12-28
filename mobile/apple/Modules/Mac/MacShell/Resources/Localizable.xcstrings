@@ -1945,6 +1945,22 @@
         }
       }
     },
+    "search.unavailable %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se prohledat: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not be searched: %@"
+          }
+        }
+      }
+    },
     "sidebar.appBlocking" : {
       "localizations" : {
         "cs" : {

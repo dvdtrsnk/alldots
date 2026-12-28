@@ -8,7 +8,7 @@ import MacKit
 enum NoteCommands {
 
     static func all(_ editor: NoteEditor) -> [MacCommand] {
-        let isOn = editor.isFocused
+        let isOn = editor.isFocused && !editor.face.readOnly
         let moves: NSEvent.ModifierFlags = [.command, .control]
         let (enter, down) = (MacShortcut.return, MacShortcut.downArrow)
         let below = MacShortcut(enter, [.command, .option])

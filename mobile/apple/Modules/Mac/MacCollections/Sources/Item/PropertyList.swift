@@ -10,6 +10,8 @@ struct PropertyList: View {
     let all: [FieldView]
     @ObservedObject var store: ItemStore
     let isNarrow: Bool
+    var spaceId: String? = nil
+    var readOnly = false
     let commit: (ItemAction.Edit) -> Void
 
     // MARK: - State
@@ -46,6 +48,8 @@ struct PropertyList: View {
             store: store,
             isNarrow: isNarrow,
             note: note(for: field),
+            tenant: spaceId,
+            mayEdit: !readOnly || field.editable,
             commit: commit
         )
     }
@@ -69,6 +73,8 @@ struct PropertyRow: View {
     @ObservedObject var store: ItemStore
     let isNarrow: Bool
     let note: LocalizedStringKey?
+    var tenant: String? = nil
+    var mayEdit = true
     let commit: (ItemAction.Edit) -> Void
     @Environment(\.macNavigator)
     private var navigator
@@ -141,7 +147,9 @@ private extension PropertyRow {
         }
         .onHover { isHovering = $0 }
         .macPopover(isPresented: $isOpen, width: FieldEditor.width(for: field.kind)) {
-            FieldEditor(field: field, fields: all, store: store, save: commit, commit: commit) { isOpen = false }
+            FieldEditor(field: field, fields: all, store: store, save: commit, commit: commit, tenant: tenant) {
+                isOpen = false
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: field.name))
@@ -158,7 +166,7 @@ private extension PropertyRow {
 
     var isActive: Bool { isOpen || (isHovering && canEdit) }
 
-    var canEdit: Bool { field.editable || field.origin != nil }
+    var canEdit: Bool { mayEdit && (field.editable || field.origin != nil) }
 
     @ViewBuilder var value: some View {
         switch field.content {
@@ -169,7 +177,7 @@ private extension PropertyRow {
             FlowLayout(spacing: 5) {
                 ForEach(targets, id: \.id) { target in
                     TargetButton(target: target, propertyKey: field.propertyKey) {
-                        navigator.follow(.item(id: target.id, databaseKey: target.databaseKey))
+                        navigator.follow(target.destination(in: tenant, of: field.propertyKey))
                     }
                 }
             }
@@ -182,7 +190,7 @@ private extension PropertyRow {
             RatingStars(
                 rating: RatingStars.rating(of: number) ?? 0,
                 size: 13,
-                change: field.editable
+                change: field.editable && mayEdit
                     ? { commit(.setNumber(propertyKey: field.propertyKey, number: $0.map(Double.init))) }
                     : nil
             )
@@ -211,7 +219,7 @@ private extension PropertyRow {
                 .macHelp(Text("field.openLink", bundle: .module))
                 .frame(height: 20)
         }
-        if let origin = field.origin {
+        if mayEdit, let origin = field.origin {
             Button { isOpen = true } label: { OriginMark(origin: origin).frame(width: 20, height: 20) }
                 .buttonStyle(.plain)
                 .macHelp(origin.meaning)
@@ -224,6 +232,7 @@ private extension PropertyRow {
 private extension PropertyRow {
 
     func edit() {
+        guard mayEdit else { return }
         guard field.editable else {
             if field.origin != nil { isOpen = true }
             return

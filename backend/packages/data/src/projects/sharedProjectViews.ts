@@ -16,7 +16,9 @@ import { listActiveSpaceMemberships, lockActiveMembership } from "../tenancy/mem
 import { getSpaceProjectItemId } from "../tenancy/spaceProfilesStore.js";
 import { getProjectTreeDefinitionId, listProjectAncestorIds, projectSubtreeIdsSql } from "./projectTree.js";
 import {
+  assertOwnAreas,
   listSharedProjectPlaces,
+  lockOwnAreaOptions,
   upsertSharedProjectPlace,
   type SharedProjectPlace,
 } from "./sharedProjectPlacesStore.js";
@@ -186,20 +188,6 @@ async function findSharedProject<T>(
   throw new NotFoundError("Project not found");
 }
 
-/** The area options of the person's own projects, their column held so an option cannot be removed meanwhile. */
-async function lockOwnAreaOptions(client: PoolClient): Promise<Set<string>> {
-  const projects = await getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
-  const property = projects && (await getPropertyByKey(client, projects.id, "tags"));
-  if (!property) throw new Error("The tenant has no areas of projects");
-  const { rows } = await client.query<{ key: string }>(
-    `SELECT option.value ->> 'key' AS key
-       FROM (SELECT config FROM properties WHERE tenant_id = app_tenant_default() AND id = $1 FOR SHARE) locked
-      CROSS JOIN LATERAL jsonb_array_elements(coalesce(locked.config -> 'options', '[]')) option`,
-    [property.id],
-  );
-  return new Set(rows.map((row) => row.key));
-}
-
 /** Refuses a parent that is no live project of the person's own, or one they put below the shared project. */
 async function assertOwnParent(client: PoolClient, spaceId: string, parentId: string): Promise<void> {
   const locked = await client.query(
@@ -243,9 +231,7 @@ export async function setSharedProjectPlace(
     const areas = change.areas === undefined ? undefined : [...new Set(change.areas)];
     // Held before the rows are read, so what a new row takes from one above it is still an option.
     const options = await lockOwnAreaOptions(client);
-    if (areas?.some((area) => !options.has(area))) {
-      throw new ValidationError("'areas' must be options of your projects' areas", { field: "areas" });
-    }
+    if (areas !== undefined) assertOwnAreas(areas, options);
     if (parent !== undefined && parent !== null) await assertOwnParent(client, found.spaceId, parent);
     const rows = await listSharedProjectPlaces(client, found.spaceId);
     const own = new Map(rows.map((row) => [row.projectId, row]));

@@ -19,7 +19,7 @@ import { takeSpaceAgent, type SpaceAgent } from "./parts/agentReturn.js";
 import type { TransferHalf } from "./moveBetweenOwnTenants.js";
 import { contentNotMovable, SPACE_SEEDED_AT_SQL, type PartReturn } from "./parts/part.js";
 import { takeMail, type TakenMail } from "./returnMail.js";
-import { readSpacePages, takeDocs, type SpacePage, type TakenDocs } from "./returnPages.js";
+import { readSpacePages, takeDocs, type SpacePage, type TakenDocs, type WaitingOriginal } from "./returnPages.js";
 import { DATABASE_KEY_SQL, readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
 
@@ -132,7 +132,10 @@ async function assertContentCanReturn(client: PoolClient, schema: SystemSchema):
 }
 
 /** Takes the space's content. The caller holds the space's tenant row and all its memberships, so nobody writes. */
-export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent> {
+export async function takeSpaceContent(
+  half: TransferHalf,
+  waiting: ReadonlyMap<string, WaitingOriginal>,
+): Promise<SpaceContent> {
   const { client } = half;
   const { ownerUserId } = half.transfer;
   const schema = await readSystemSchema(client);
@@ -217,11 +220,8 @@ export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent
     [itemIds, definitionIds],
   );
 
-  const pages = await readSpacePages(client, itemIds);
-  const docs = await takeDocs(
-    client,
-    pages.map((page) => page.docId),
-  );
+  const pages = await readSpacePages(client, itemIds, waiting);
+  const docs = await takeDocs(client, pages);
   const blobReferences = await listBlobReferences(client, itemIds);
   const mailBlobs = await listMailBlobIds(client, itemIds);
   const blobs = await readSourceBlobs(client, [

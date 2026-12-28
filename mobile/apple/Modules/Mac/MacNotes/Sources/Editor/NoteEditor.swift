@@ -14,6 +14,8 @@ struct NoteFace: Equatable {
     var wordCount = 0
     var lastEditedAt: String?
     var problem: NoteEditorProblem?
+    /// The person can only read the note: the views offer nothing that changes it.
+    var readOnly = false
 }
 
 /// Keeps one text view and the shared model of a note equal. Text typed inside a block changes the view first and is
@@ -169,9 +171,14 @@ extension NoteEditor {
             path: state.path,
             wordCount: state.wordCount,
             lastEditedAt: state.lastEditedAt,
-            problem: state.problem
+            problem: state.problem,
+            readOnly: state.readOnly
         )
-        if face != self.face { self.face = face }
+        if face != self.face {
+            let isRoleChanged = face.readOnly != self.face.readOnly
+            self.face = face
+            if isRoleChanged { roleChanged() }
+        }
         if state.saving { owesText = true }
         if state.path.last?.title != renamedTitle || state.problem != nil { renamedTitle = nil }
         guard state.phase == .content, !textView.hasMarkedText() else { return }
@@ -274,6 +281,18 @@ extension NoteEditor {
 // MARK: - Rendering
 extension NoteEditor {
 
+    /// What offers a change goes away, or comes back.
+    private func roleChanged() {
+        if face.readOnly {
+            slashMenu.close()
+            linkEditor.close()
+        }
+        markerElements = []
+        handle.update()
+        formatBar.update()
+        textView.needsDisplay = true
+    }
+
     /// Draws every row anew in the current style; the text, the selection and a composition stay.
     private func restyle() {
         guard !rows.isEmpty else { return }
@@ -369,12 +388,12 @@ extension NoteEditor {
 // MARK: - Undo
 extension NoteEditor {
 
-    var canUndo: Bool { state.canUndo || !typedRows.isEmpty }
-    var canRedo: Bool { state.canRedo }
+    var canUndo: Bool { !state.readOnly && (state.canUndo || !typedRows.isEmpty) }
+    var canRedo: Bool { !state.readOnly && state.canRedo }
 
-    func undo() { send(.undo) }
+    func undo() { if canUndo { send(.undo) } }
 
-    func redo() { send(.redo) }
+    func redo() { if canRedo { send(.redo) } }
 }
 
 // MARK: - Focus from outside

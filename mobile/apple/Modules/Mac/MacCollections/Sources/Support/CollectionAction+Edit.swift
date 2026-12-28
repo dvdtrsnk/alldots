@@ -20,3 +20,19 @@ extension CollectionAction.Table {
         }
     }
 }
+
+extension ItemAction.Edit {
+
+    /// The property a table writes with the edit; nil for an edit it does not write itself.
+    var propertyKey: String? {
+        switch self {
+        case .setText(let key, _, _): key
+        case .setNumber(let key, _, _): key
+        case .setFlag(let key, _): key
+        case .setChoices(let key, _, _): key
+        case .rename, .toggleChoice, .addChoice, .renameChoice, .recolorChoice, .removeChoice, .unlink, .relink,
+             .addTarget, .removeTarget, .setMembers:
+            nil
+        }
+    }
+}

@@ -23,6 +23,7 @@ import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { handleItemSearchPageTextTask } from "../search/pageTextJob.js";
 import { TRANSFER_STEPS, type TransferStep, type TransferSteps } from "../projectTransfer/transferSteps.js";
 import { transferSpaceOwnership } from "../tenancy/spaceMembers.js";
+import { afterEachStatement, readingAnswersAfter } from "../testSupport/lostConnection.js";
 import { appendPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {
   asEditor,
@@ -34,11 +35,13 @@ import {
 } from "../testSupport/projectReturnFixtures.js";
 import {
   letLeaseRunOut,
+  MOVE_MARK,
   newShareOwner,
   runTransfer,
   runTransferStrictly,
   startShare,
   STEPS_WITH_WAITING_MOVE,
+  transfersOf,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -545,6 +548,17 @@ function textBlock(text: string) {
   return { id: randomUUID(), type: "text" as const, text };
 }
 
+/** Lets the history of the space's pages expire and folds it, as the daily sweep does. */
+async function foldHistory(spaceId: string): Promise<void> {
+  const expired = "SET expires_at = now() - interval '1 hour' WHERE tenant_id = $1";
+  await adminPool.query("UPDATE doc_snapshot_history " + expired, [spaceId]);
+  await adminPool.query("UPDATE doc_history_updates " + expired, [spaceId]);
+  const { rows } = await adminPool.query<{ id: string }>("SELECT id FROM docs WHERE tenant_id = $1", [spaceId]);
+  await runInTenant(spaceId, async () => {
+    for (const { id } of rows) await rebaselineDocHistory(pool, id);
+  });
+}
+
 describe("a project that comes back to a person who shared it before", () => {
   const handOver = (spaceId: string, from: ShareOwner, to: ShareOwner) =>
     runAsSystem("test", () =>
@@ -609,17 +623,6 @@ describe("a project that comes back to a person who shared it before", () => {
     ...written,
   ];
   const BELOW = ["Owner below", "Other below", "Below at home"];
-
-  /** Lets the history of the space's pages expire and folds it, as the daily sweep does. */
-  async function foldHistory(spaceId: string): Promise<void> {
-    const expired = "SET expires_at = now() - interval '1 hour' WHERE tenant_id = $1";
-    await adminPool.query("UPDATE doc_snapshot_history " + expired, [spaceId]);
-    await adminPool.query("UPDATE doc_history_updates " + expired, [spaceId]);
-    const { rows } = await adminPool.query<{ id: string }>("SELECT id FROM docs WHERE tenant_id = $1", [spaceId]);
-    await runInTenant(spaceId, async () => {
-      for (const { id } of rows) await rebaselineDocHistory(pool, id);
-    });
-  }
 
   it.each([
     { writer: "nobody", folded: false },
@@ -714,3 +717,107 @@ describe("a project that comes back to a person who shared it before", () => {
 });
 
 const waitingMove = { name: "waitingMove", run: async () => {} };
+
+describe("a return of a page whose original waits with its owner", () => {
+  async function sharedGarden() {
+    const root = await owner.world.newProject({ name: "Garden" });
+    await own(() => writePageTextBlocks(pool, root, [`Sow in May ${randomUUID()}`]));
+    const below = await newSubpage(root, "Beds", `Owner below ${randomUUID()}`);
+    const shared = await shareWithEditor(adminPool, pool, owner, root);
+    const written = `Written in the space ${randomUUID()}`;
+    await asEditor(shared, () => withTransaction(pool, (client) => appendPageText(client, root, written)));
+    return { root, below, shared, written };
+  }
+
+  const everyText = async (...itemIds: string[]) => (await Promise.all(itemIds.map(pageTexts))).flat();
+
+  it("reads nothing of the page's document in the move", async () => {
+    const { root, below, written: inSpace } = await sharedGarden();
+    const texts = await everyText(root, below);
+    const back = await endShare(pool, owner, root);
+
+    let answers = 0;
+    const carrying: string[] = [];
+    const written = (
+      await adminPool.query<{ text: string }>(
+        `SELECT encode(s.state, 'hex') AS text FROM doc_snapshots s JOIN docs d ON d.id = s.doc_id
+        WHERE d.item_id = ANY($1::uuid[])
+       UNION ALL
+       SELECT encode(u.update, 'hex') FROM doc_updates u JOIN docs d ON d.id = u.doc_id WHERE d.item_id = ANY($1::uuid[])`,
+        [[root, below]],
+      )
+    ).rows.map((row) => row.text);
+    const observed = readingAnswersAfter(pool, MOVE_MARK, (rows) => {
+      answers += 1;
+      const answer = JSON.stringify(rows, (_key, value: unknown) =>
+        value instanceof Uint8Array ? Buffer.from(value).toString("hex") : value,
+      );
+      if (written.some((content) => answer.includes(content))) carrying.push(answer.slice(0, 200));
+    });
+    await runTransferStrictly(observed, back.id);
+
+    expect(texts).toEqual(expect.arrayContaining([inSpace]));
+    expect(written.length).toBeGreaterThan(1);
+    expect(answers).toBeGreaterThan(0);
+    expect(carrying).toEqual([]);
+    expect(await everyText(root, below)).toEqual(texts);
+  });
+
+  it.each([false, true])(
+    "has what was written between the preparation and the move, history folded: %s",
+    async (folded) => {
+      const { root, below, shared } = await sharedGarden();
+      const writeMore: TransferStep = {
+        name: "writeMore",
+        run: async () => {
+          await asEditor(shared, () => withTransaction(pool, (client) => appendPageText(client, root, "written late")));
+          if (folded) await foldHistory(shared.spaceId);
+        },
+      };
+      const back = await endShare(pool, owner, root);
+      await runTransfer(pool, back.id, {
+        ...TRANSFER_STEPS,
+        return: { ...TRANSFER_STEPS.return, prepare: [...TRANSFER_STEPS.return.prepare, writeMore] },
+      });
+
+      expect((await transfersOf(adminPool, root)).map((transfer) => transfer.state)).toContain("done");
+      expect((await pageTexts(root)).slice(1)).toEqual([
+        `page:${below}`,
+        expect.stringContaining("Written in the space"),
+        "written late",
+      ]);
+      expect(await pageTexts(below)).toEqual([expect.stringContaining("Owner below")]);
+    },
+  );
+
+  it.each([
+    {
+      lost: "the original",
+      sql: "DELETE FROM docs WHERE tenant_id = $1 AND detached_item_id = $2",
+    },
+    {
+      lost: "what the preparation recorded",
+      sql: "DELETE FROM project_transfer_pages WHERE tenant_id = $1 AND item_id = $2",
+    },
+  ])("is moved back again when $lost is gone once the move has begun", async ({ sql }) => {
+    const { root, below } = await sharedGarden();
+    const back = await endShare(pool, owner, root);
+    const texts = [...(await pageTexts(root)), ...(await pageTexts(below))];
+    let removed = false;
+    const observed = afterEachStatement(pool, async (statement) => {
+      if (removed || !statement.includes("detached_item_id IS NOT NULL")) return;
+      removed = true;
+      // After the reading of the waiting originals has committed.
+      await adminPool.query(sql, [owner.tenantId, root]);
+    });
+
+    await runTransferStrictly(observed, back.id);
+    const first = (await transfersOf(adminPool, root)).find((transfer) => transfer.id === back.id);
+    await letLeaseRunOut(adminPool, back.id);
+    await runTransferStrictly(pool, back.id);
+
+    expect(removed).toBe(true);
+    expect(first?.state).toBe("preparing");
+    expect([...(await pageTexts(root)), ...(await pageTexts(below))]).toEqual(texts);
+  });
+});
