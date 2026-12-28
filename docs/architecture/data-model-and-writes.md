@@ -28,6 +28,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   move of an item is no mutation of it. Rows leave one tenant with `DELETE ... RETURNING` and are inserted in the other
   with their ids, versions, times and attribution, so no create, update or delete runs, and no hook, heartbeat, history
   or notification with it. Devices are told with one `reset` per tenant instead of one message per row.
+  The same module may write these tables for the move of a single item between tenants, only inside
+  `moveBetweenOwnTenants` (_Tenant kinds and memberships_ in [tenancy-and-security.md](tenancy-and-security.md)).
   The third is the writer of a shared project's copies of health records
   (`data/projectTransfer/sharedHealthRecords/`): it writes a copy's items, options, relations and documents in the space
   and erases them past the trash, so that no hook, rule or transcription runs on a copy, which is no event.

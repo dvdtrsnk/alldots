@@ -1994,6 +1994,33 @@ const cases: Record<string, TaskCase> = {
       );
     },
   },
+  [CORE_TASK_NAMES.CALENDAR_BOUND_ATTENDEES_CHANGE]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const eventsId = await moduleDatabaseId(tenant, "events");
+      const event = await inTenant(tenant, () =>
+        withTransaction(pool, (client) =>
+          createItemWithClient(client, { databaseId: eventsId, properties: { name: "Dinner", date: "2026-11-27" } }),
+        ),
+      );
+      // The member holds no binding of the Event, so the change is given up and the row stays as it went in.
+      return {
+        eventItemId: event.id,
+        userId: tenant.userId,
+        bindingId: randomUUID(),
+        add: [{ email: "jan@example.test", name: null }],
+        remove: [],
+      };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT properties->>'name' AS name, deleted_at IS NULL AS live FROM items WHERE id = $1",
+        [str(payload, "eventItemId")],
+        [{ name: "Dinner", live: true }],
+      );
+    },
+  },
   [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: {
     tenancy: "tenant",
     async seed(tenant) {
@@ -3375,7 +3402,7 @@ describe("background task isolation across two tenants: api runtime", () => {
   });
 
   describe("space tenants", () => {
-    /** The jobs a space runs that read or write rows: search indexing, value links, the push of a bound event, the pairing of calendar copies, the reply of an attendee member and the unassigning of a deleted account. */
+    /** The jobs a space runs that read or write rows: search indexing, value links, the push of a bound event, the pairing of calendar copies, the reply of an attendee member, a member's change of guests and the unassigning of a deleted account. */
     const SPACE_JOB_NAMES = [
       CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL,
       CORE_TASK_NAMES.ITEM_SEARCH_REINDEX_DEPENDENTS,
@@ -3384,6 +3411,7 @@ describe("background task isolation across two tenants: api runtime", () => {
       CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH,
       CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING,
       CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY,
+      CORE_TASK_NAMES.CALENDAR_BOUND_ATTENDEES_CHANGE,
       CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN,
     ] as const;
 

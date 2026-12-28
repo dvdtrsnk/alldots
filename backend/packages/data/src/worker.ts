@@ -9,6 +9,7 @@ import { handleCalendarSpaceEventPairingTask } from "./calendar/sync/spaceEventP
 import { handleCalendarEventPushTask } from "./calendar/sync/eventPushJob.js";
 import { handleCalendarInvitationRespondTask } from "./calendar/sync/invitationRespondJob.js";
 import { handleCalendarAttendeesChangeTask } from "./calendar/sync/attendeesChangeJob.js";
+import { handleCalendarBoundAttendeesChangeTask } from "./calendar/sync/boundAttendeesChangeJob.js";
 import {
   handleCalendarPushChannelsSweepTask,
   handleCalendarPushChannelsTask,
@@ -296,6 +297,12 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: async (payload, helpers) => {
       await handleCalendarAttendeesChangeTask(pool, payload, {
+        jobId: helpers.job.id,
+        isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts,
+      });
+    },
+    [CORE_TASK_NAMES.CALENDAR_BOUND_ATTENDEES_CHANGE]: async (payload, helpers) => {
+      await handleCalendarBoundAttendeesChangeTask(pool, payload, {
         jobId: helpers.job.id,
         isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts,
       });
