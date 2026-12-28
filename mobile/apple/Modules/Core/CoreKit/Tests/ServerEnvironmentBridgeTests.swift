@@ -86,9 +86,31 @@ final class ServerEnvironmentBridgeTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        XCTAssertNil(DefaultsServerEnvironmentStorage(defaults: defaults).load())
-        DefaultsServerEnvironmentStorage(defaults: defaults).save(key: "development")
-        XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults).load(), "development")
+        XCTAssertNil(DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: nil).load())
+        DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: nil).save(key: "development")
+        XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: nil).load(), "development")
+    }
+
+    func testTheBuildDefaultAppliesUntilAChoiceIsSavedAndAnEmptyOneMeansNone() throws {
+        let suite = "ServerEnvironmentBridgeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: "development").load(), "development")
+        XCTAssertNil(DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: "").load())
+        DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: "development").save(key: "production")
+        XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: "development").load(), "production")
+    }
+
+    func testAPreviewBuildIgnoresTheBuildDefaultSoThatItStartsOnItsOwnBackend() throws {
+        let suite = "ServerEnvironmentBridgeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preview = PreviewConfiguration(
+            serverURL: "https://mini.example.ts.net:44100", label: "T1", iteration: 1, email: "a@b.test", password: "x"
+        )
+
+        XCTAssertNil(DefaultsServerEnvironmentStorage(defaults: defaults, preview: preview, buildDefault: "development").load())
     }
 
     func testAPreviewBuildForgetsTheChoiceOfAnEarlierBuildOnce() throws {

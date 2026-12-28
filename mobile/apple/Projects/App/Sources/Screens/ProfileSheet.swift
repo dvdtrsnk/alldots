@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The sheet of the profile and settings: the profile, and the account screens it leads to on a stack of the sheet's
 /// own. The profile button of the Overview opens it on the profile; the Mail screens open it on the internet accounts.
-/// The profile's toolbar opens the debug menu, which is in every build: the owner tries the system alarms on the
-/// Ad Hoc builds he installs.
+/// The profile's toolbar opens the debug menu (`DebugMenuAccess`): the dev build always shows it, the production build
+/// after the version label below the profile is tapped seven times.
 struct ProfileSheet: View {
 
     // MARK: - Dependencies
@@ -15,6 +15,7 @@ struct ProfileSheet: View {
 
     // MARK: - State
     @StateObject private var path: AccountPath
+    @StateObject private var debugAccess = DebugMenuAccess()
     @Environment(\.dismiss)
     private var dismiss
 
@@ -43,12 +44,24 @@ struct ProfileSheet: View {
         NavigationStack(path: $path.pages) {
             AccountScreenFactory.profile(makeModel: { [models] in models.makeProfile() }, router: router)
                 .toolbar {
-                    ToolbarItem(placement: .navigation) {
-                        Button { router.showDebugMenu() } label: {
-                            Label { Text("debug.title") } icon: { Image(systemName: "ladybug") }
+                    if debugAccess.isAvailable {
+                        ToolbarItem(placement: .navigation) {
+                            Button { router.showDebugMenu() } label: {
+                                Label { Text("debug.title") } icon: { Image(systemName: "ladybug") }
+                            }
+                            .accessibilityIdentifier(AppIdentifiers.debugOpen)
                         }
-                        .accessibilityIdentifier(AppIdentifiers.debugOpen)
                     }
+                }
+                .safeAreaInset(edge: .bottom) {
+                    Text(Self.versionLabel)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                        .onTapGesture { debugAccess.registerVersionTap() }
+                        .accessibilityIdentifier(AppIdentifiers.profileVersion)
                 }
                 .navigationDestination(for: ProfileSheetPage.self) { [models] page in
                     Self.destination(page, models, router: router)
@@ -59,6 +72,15 @@ struct ProfileSheet: View {
 
 // MARK: - Subviews
 extension ProfileSheet {
+
+    /// The app's version and build, for example `0.1.0 (12)`; the dev build says so.
+    static var versionLabel: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        let suffix = BuildVariant.current == .dev ? " dev" : ""
+        return "\(version) (\(build))\(suffix)"
+    }
 
     @ViewBuilder
     static func destination(

@@ -58,6 +58,8 @@ enum AppIdentifiers {
     static let wakeGuardTapBack = "wake.guard.tapBack"
     /// The debug menu and its alarm tool; Apple-only, because they try the platform features of Apple devices.
     static let debugOpen = "debug.open"
+    /// The version label of the profile sheet, whose taps unlock the debug menu of the production build.
+    static let profileVersion = "profile.version"
     static let debugMenu = "debug.menu"
     static let debugAlarmsRow = "debug.row.alarms"
     static let debugAlarmScreen = "debug.alarm"
