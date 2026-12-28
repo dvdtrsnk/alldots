@@ -120,6 +120,25 @@ final class InboxTextTests: XCTestCase {
         XCTAssertTrue(InboxSpaceUndoText.changed("Call").contains("Call"))
     }
 
+    func testTheNoticeTheRefusalsTheToastsAndTheUndoSpeakOfAProjectInBothLanguages() throws {
+        let path = try XCTUnwrap(Bundle.module.path(forResource: "cs", ofType: "lproj"))
+        let czech = try XCTUnwrap(Bundle(path: path))
+        let keys = [
+            "inbox.destination.omitted", "inbox.destination.shared", "inbox.destination.refusal.moduleOff",
+            "inbox.destination.refusal.notForSpace", "inbox.destination.refusal.notFound",
+            "inbox.destination.refusal.notOwner", "inbox.kept.title", "inbox.toast.doneInSpace",
+            "inbox.toast.doneInUnnamedSpace", "inbox.undo.changed"
+        ]
+        // These two say in English only the name of the project.
+        let namedOnly: Set = ["inbox.destination.shared", "inbox.toast.doneInSpace"]
+        for key in keys {
+            let english = String(localized: String.LocalizationValue(key), bundle: .module)
+            let translated = czech.localizedString(forKey: key, value: nil, table: nil)
+            XCTAssertTrue(english.lowercased().contains(namedOnly.contains(key) ? "@" : "project"), "\(key): \(english)")
+            XCTAssertTrue(translated.lowercased().contains("projekt"), "\(key): \(translated)")
+        }
+    }
+
     // MARK: - Dates
     func testADayIsShownWithItsWeekdayInTheLocaleOfThePerson() throws {
         let english = try XCTUnwrap(InboxFormatting.day("2026-10-16", locale: Locale(identifier: "en_US")))

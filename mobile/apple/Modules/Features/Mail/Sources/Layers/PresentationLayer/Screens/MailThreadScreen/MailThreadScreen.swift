@@ -4,8 +4,8 @@ import SwiftUI
 
 /// One thread: who it is with and which company and project it belongs to, the messages (the last one open, a body the
 /// server holds only at the mail provider fetched when its message opens), the tasks made from it, the reply Semp
-/// prepared and the buttons to answer it. Flagging, archiving and deleting sit in the toolbar. A person who owns a
-/// space can link the thread to a project there, and make tasks and copy attachments into it.
+/// prepared and the buttons to answer it. Flagging, archiving and deleting sit in the toolbar. A person who may edit a
+/// shared project can add the thread to it, and make tasks and copy attachments there.
 struct MailThreadScreen: View {
 
     // MARK: - Dependencies
@@ -156,8 +156,8 @@ private extension MailThreadScreen {
     }
 
     @ViewBuilder var shareButtons: some View {
-        Button { viewModel.send(.space(.confirmLink)) } label: { Text("mail.space.confirm.add", bundle: .module) }
-        Button(role: .cancel) { viewModel.send(.space(.dismissLink)) } label: {
+        Button { viewModel.send(.space(MailShareChoice.add.action)) } label: { Text("mail.space.confirm.add", bundle: .module) }
+        Button(role: .cancel) { viewModel.send(.space(MailShareChoice.cancel.action)) } label: {
             Text("common.cancel", bundle: .module)
         }
     }

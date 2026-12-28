@@ -65,7 +65,7 @@ private extension MeetingViewModel {
     func route(_ effect: MeetingEffect) {
         switch effect {
         case .showTask(let taskId): router.showTask(taskId: taskId)
-        case .showRecording(let recordingId): router.showTranscript(recordingId: recordingId)
+        case .showRecording(let recordingId): router.showTranscript(recordingId: recordingId, spaceId: nil)
         case .showNotes(let eventId): router.showNotes(eventId: eventId)
         case .showDetails(let eventId): router.showEventDetails(eventId: eventId)
         }

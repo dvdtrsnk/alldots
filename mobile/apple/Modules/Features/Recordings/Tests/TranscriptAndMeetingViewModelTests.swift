@@ -1,4 +1,5 @@
 import CoreKit
+import SwiftUI
 import XCTest
 
 @testable import RecordingsFeature
@@ -73,6 +74,54 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
         viewModel = nil
         XCTAssertNil(weakModel)
         XCTAssertNil(viewModel)
+    }
+
+    // MARK: - The project of a transcript
+    @MainActor
+    func testEveryStepOfTheChoiceOfAProjectSendsItsActionOnce() {
+        let model = ScriptedTranscriptScreenModel(state: TranscriptState())
+        let viewModel = TranscriptViewModel(model: model, router: RouterSpy())
+        let steps: [TranscriptProjectAction] = [
+            .openPicker, .pick(projectId: "p1"), .pick(projectId: nil), .confirmMove, .dismissMove, .retry,
+            .closePicker
+        ]
+        steps.forEach { viewModel.send(.project($0)) }
+        XCTAssertEqual(model.actions, steps.map { .project($0) })
+    }
+
+    @MainActor
+    func testTheProjectRowIsAButtonOnlyForAPersonWhoMayChangeTheProject() {
+        XCTAssertEqual(TranscriptState(canSetProject: true).projectRowAction, .project(.openPicker))
+        XCTAssertNil(TranscriptState(canSetProject: false).projectRowAction)
+        XCTAssertNotEqual(renderingOfProjectRow(canSetProject: true), renderingOfProjectRow(canSetProject: false))
+    }
+
+    @MainActor
+    func testAStateAfterAMoveClosesAndRoutesNothing() async throws {
+        let router = RouterSpy()
+        let model = ScriptedTranscriptScreenModel(state: TranscriptState(phase: .content))
+        let viewModel = TranscriptViewModel(model: model, router: router)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        model.publish(TranscriptState(phase: .content, title: "Moved", move: ItemMoveView(preparing: true)))
+        try await eventually { viewModel.state.title == "Moved" }
+        XCTAssertFalse(viewModel.isClosing)
+        XCTAssertEqual(router.calls, [])
+        XCTAssertEqual(model.actions, [])
+    }
+
+    @MainActor
+    private func renderingOfProjectRow(canSetProject: Bool) -> Data? {
+        let state = TranscriptState(
+            phase: .content,
+            project: TranscriptContextItem(id: "p1", name: "Home", inherited: false, isShared: true),
+            canSetProject: canSetProject
+        )
+        let model = ScriptedTranscriptScreenModel(state: state)
+        let screen = TranscriptScreen(viewModel: TranscriptViewModel(model: model, router: RouterSpy()))
+        let renderer = ImageRenderer(content: screen.projectRow.frame(width: 320))
+        renderer.scale = 1
+        return renderer.uiImage?.pngData()
     }
 
     // MARK: - Meeting

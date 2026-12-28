@@ -15,8 +15,8 @@ final class SempRouterSpy: SempRouting {
         case run(String, String?, String? = nil)
         case approvals
         case status
-        case item(String, String?)
-        case project(String)
+        case item(String, String?, String? = nil)
+        case project(String, String? = nil)
         case mailbox(String)
         case itemThread(String, String, String?)
     }
@@ -34,8 +34,10 @@ final class SempRouterSpy: SempRouting {
     }
     func showApprovals() { calls.append(.approvals) }
     func showStatus() { calls.append(.status) }
-    func showItem(itemId: String, databaseKey: String?) { calls.append(.item(itemId, databaseKey)) }
-    func showProject(projectId: String) { calls.append(.project(projectId)) }
+    func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
+        calls.append(.item(itemId, databaseKey, spaceId))
+    }
+    func showProject(projectId: String, spaceId: String?) { calls.append(.project(projectId, spaceId)) }
     func showMailbox(mailboxId: String) { calls.append(.mailbox(mailboxId)) }
     func showItemThread(inboxItemId: String, title: String, meta: String?) {
         calls.append(.itemThread(inboxItemId, title, meta))
@@ -68,6 +70,7 @@ final class SempViewModelTests: XCTestCase {
                 .openRun(runId: "r", messageId: "m", spaceId: nil),
                 .openRun(runId: "h", messageId: nil, spaceId: "s1"),
                 .openItem(itemId: "i", databaseKey: "tasks"),
+                .openItem(itemId: "j", databaseKey: "projects", spaceId: "s1"),
                 .openApprovals,
                 .openStatus,
                 .openHistory,
@@ -78,11 +81,14 @@ final class SempViewModelTests: XCTestCase {
         let viewModel = SempThreadViewModel(model: model, router: router)
         let observer = Task { await viewModel.observe() }
 
-        try await eventually { router.calls.count == 7 }
+        try await eventually { router.calls.count == 8 }
         observer.cancel()
         XCTAssertEqual(
             router.calls,
-            [.run("r", "m"), .run("h", nil, "s1"), .item("i", "tasks"), .approvals, .status, .history, .newChat]
+            [
+                .run("r", "m"), .run("h", nil, "s1"), .item("i", "tasks"), .item("j", "projects", "s1"),
+                .approvals, .status, .history, .newChat
+            ]
         )
         viewModel.send(.send("Hi"))
         viewModel.retry()
@@ -119,6 +125,7 @@ final class SempViewModelTests: XCTestCase {
                 .openChat(threadId: "t", messageId: "m"),
                 .openThread(threadId: "h"),
                 .openProject(projectId: "p"),
+                .openProject(projectId: "q", spaceId: "s1"),
                 .openMailbox(mailboxId: "mb")
             ]
         )
@@ -126,9 +133,12 @@ final class SempViewModelTests: XCTestCase {
         let viewModel = SempStatusViewModel(model: model, router: router)
         let observer = Task { await viewModel.observe() }
 
-        try await eventually { router.calls.count == 4 }
+        try await eventually { router.calls.count == 5 }
         observer.cancel()
-        XCTAssertEqual(router.calls, [.chat("t", "m"), .thread("h", nil), .project("p"), .mailbox("mb")])
+        XCTAssertEqual(
+            router.calls,
+            [.chat("t", "m"), .thread("h", nil), .project("p"), .project("q", "s1"), .mailbox("mb")]
+        )
         viewModel.send(.fix(issueId: "p1"))
         XCTAssertEqual(model.actions, [.fix(issueId: "p1")])
     }
@@ -171,6 +181,78 @@ final class SempViewModelTests: XCTestCase {
         XCTAssertEqual(router.calls, [.thread("t", nil), .run("r", nil), .run("q", nil, "s1")])
         viewModel.send(.decide(approvalId: "a", approve: true))
         XCTAssertEqual(model.actions, [.decide(approvalId: "a", approve: true)])
+    }
+
+    // MARK: - Proposed instructions
+    @MainActor
+    func testEachAnswerToAProposalSendsItsActionOnce() {
+        let cases: [(accept: Bool, action: SempProjectAgentAction)] = [
+            (true, .acceptProposal), (false, .discardProposal)
+        ]
+        for (accept, action) in cases {
+            let model = ScriptedSempProjectAgentScreenModel(state: Self.proposing())
+            let viewModel = SempProjectAgentViewModel(model: model, router: SempRouterSpy())
+            proposalSection(viewModel)?.decide(accept: accept)
+            XCTAssertEqual(model.actions, [action])
+        }
+    }
+
+    @MainActor
+    func testAProposalIsNotAnsweredWhileAnAnswerRunsOrAPartIsHalfTyped() {
+        let cases: [(state: SempProjectAgentState, isBlocked: Bool)] = [
+            (Self.proposing(answering: true), false),
+            (Self.proposing(), true)
+        ]
+        for (state, isBlocked) in cases {
+            let model = ScriptedSempProjectAgentScreenModel(state: state)
+            let viewModel = SempProjectAgentViewModel(model: model, router: SempRouterSpy())
+            let section = proposalSection(viewModel, isBlocked: isBlocked)
+            XCTAssertEqual(section?.offersAnswer, false)
+            section?.decide(accept: true)
+            section?.decide(accept: false)
+            XCTAssertEqual(model.actions, [])
+        }
+    }
+
+    @MainActor
+    func testAProposalStaysAfterAFailedAnswer() async throws {
+        let model = ScriptedSempProjectAgentScreenModel(state: Self.proposing())
+        let viewModel = SempProjectAgentViewModel(model: model, router: SempRouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        proposalSection(viewModel)?.decide(accept: true)
+        var failed = Self.proposing()
+        failed.changeFailed = true
+        model.publish(failed)
+
+        try await eventually { viewModel.state.changeFailed }
+        XCTAssertEqual(proposalSection(viewModel)?.proposal.text, "Help at home.")
+        XCTAssertEqual(proposalSection(viewModel)?.offersAnswer, true)
+    }
+
+    @MainActor
+    func testWithoutAProposalThereIsNoSection() {
+        let viewModel = SempProjectAgentViewModel(
+            model: ScriptedSempProjectAgentScreenModel(state: SempProjectAgentState(phase: .ready)),
+            router: SempRouterSpy()
+        )
+        XCTAssertNil(proposalSection(viewModel))
+    }
+
+    @MainActor
+    private func proposalSection(
+        _ viewModel: SempProjectAgentViewModel,
+        isBlocked: Bool = false
+    ) -> SempProposalSection? {
+        SempProposalSection.of(viewModel.state, isBlocked: isBlocked) { viewModel.answerProposal(accept: $0) }
+    }
+
+    private static func proposing(answering: Bool = false) -> SempProjectAgentState {
+        SempProjectAgentState(
+            phase: .ready,
+            proposed: SempProposedText(text: "Help at home.", savedByName: "Lucie"),
+            answeringProposal: answering
+        )
     }
 
     // MARK: - Project agent

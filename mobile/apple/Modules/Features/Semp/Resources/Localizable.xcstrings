@@ -166,13 +166,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Členové prostoru uvidí adresu serveru, ale ne jeho přihlašovací údaje. Pokud je klíč přímo v adrese, uvidí i ten."
+            "value" : "Lidé v projektu uvidí adresu serveru, ale ne jeho přihlašovací údaje. Pokud je klíč přímo v adrese, uvidí i ten."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Members of the space will see the address of the server, but not its credential. If the address itself contains a key, they will see that too."
+            "value" : "The people in the project will see the address of the server, but not its credential. If the address itself contains a key, they will see that too."
           }
         }
       }
@@ -198,13 +198,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tenhle server do prostoru připojit nejde."
+            "value" : "Tenhle server ke sdílenému projektu připojit nejde."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This server cannot be connected to a space."
+            "value" : "This server cannot be connected to a shared project."
           }
         }
       }
@@ -246,13 +246,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Co smí Semp v tomhle projektu dělat s daty prostoru."
+            "value" : "Co smí Semp v tomhle projektu dělat s daty celého sdíleného projektu."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "What Semp in this project may do with the data of the space."
+            "value" : "What Semp in this project may do with the data of the whole shared project."
           }
         }
       }
@@ -474,13 +474,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "V tomhle prostoru teď můžeš jen číst, úlohu proto nejde uložit. Jestli si text chceš nechat, zkopíruj si ho."
+            "value" : "Tenhle projekt teď můžeš jen číst, úlohu proto nejde uložit. Jestli si text chceš nechat, zkopíruj si ho."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You can only read this space now, so the task cannot be saved. Copy your text if you want to keep it."
+            "value" : "You can only read this project now, so the task cannot be saved. Copy your text if you want to keep it."
           }
         }
       }
@@ -682,13 +682,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "V tomhle prostoru teď můžeš jen číst, tvoje úpravy instrukcí se proto neuložily. Jestli si text chceš nechat, zkopíruj si ho."
+            "value" : "Tenhle projekt teď můžeš jen číst, tvoje úpravy instrukcí se proto neuložily. Jestli si text chceš nechat, zkopíruj si ho."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You can only read this space now, so your changes to the instructions were not saved. Copy your text if you want to keep it."
+            "value" : "You can only read this project now, so your changes to the instructions were not saved. Copy your text if you want to keep it."
           }
         }
       }
@@ -769,6 +769,118 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "What Semp is for in this project…"
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.accept" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přijmout"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accept"
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.blocked" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nejdřív dokonči text, který píšeš níže."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First finish the text you are writing below."
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.by" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instrukce během sdílení změnil někdo jiný: %@. Začnou platit, až je přijmeš."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ changed the instructions while the project was shared. They apply only when you accept them."
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.byUnknown" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instrukce během sdílení změnil někdo jiný. Začnou platit, až je přijmeš."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somebody else changed the instructions while the project was shared. They apply only when you accept them."
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.discard" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zahodit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard"
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.footer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přijetím nahradíš instrukce níže."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accepting replaces the instructions below."
+          }
+        }
+      }
+    },
+    "semp.agent.proposal.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navržené instrukce"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proposed instructions"
           }
         }
       }
@@ -1050,13 +1162,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Všechny projekty prostoru přijdou o nástroje tohoto serveru. Server se přesune do koše prostoru a po 30 dnech se smaže i s přihlašovacími údaji."
+            "value" : "O nástroje tohoto serveru přijde celý sdílený projekt i s podprojekty. Server se přesune do koše a po 30 dnech se smaže i s přihlašovacími údaji."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Every project of the space loses the tools of this server. The server goes to the trash of the space and is deleted with its credential after 30 days."
+            "value" : "The whole shared project, with its subprojects, loses the tools of this server. The server goes to the trash and is deleted with its credential after 30 days."
           }
         }
       }
@@ -1402,13 +1514,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Úlohy běží pro celý prostor. Výsledek najdeš na stránce běhu."
+            "value" : "Úlohy běží pro všechny v projektu. Výsledek najdeš na stránce běhu."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The tasks run for the whole space. You find the result on the page of the run."
+            "value" : "The tasks run for everybody in the project. You find the result on the page of the run."
           }
         }
       }
@@ -1498,13 +1610,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Semp v tomhle projektu smí použít jen zapnuté nástroje. Servery patří celému prostoru."
+            "value" : "Semp v tomhle projektu smí použít jen zapnuté nástroje. Servery patří celému sdílenému projektu."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "In this project Semp may use only the tools that are on. The servers belong to the whole space."
+            "value" : "In this project Semp may use only the tools that are on. The servers belong to the whole shared project."
           }
         }
       }
@@ -2426,13 +2538,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Žádosti, které k provedení potřebují tvůj souhlas: z chatů, automatických úloh, aplikací přes MCP i prostorů, které vlastníš."
+            "value" : "Žádosti, které k provedení potřebují tvůj souhlas: z chatů, automatických úloh, aplikací přes MCP i sdílených projektů, které vlastníš."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Requests Semp needs your approval for: from your chats, automatic tasks, apps over MCP and the spaces you own."
+            "value" : "Requests Semp needs your approval for: from your chats, automatic tasks, apps over MCP and the shared projects you own."
           }
         }
       }
@@ -3402,13 +3514,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Práce v prostoru je hotová"
+            "value" : "Práce ve sdíleném projektu je hotová"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Work in a space is done"
+            "value" : "Work in a shared project is done"
           }
         }
       }
@@ -3482,13 +3594,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Práce v prostoru selhala"
+            "value" : "Práce ve sdíleném projektu selhala"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Work in a space failed"
+            "value" : "Work in a shared project failed"
           }
         }
       }
@@ -3514,13 +3626,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tenhle prostor už nemáš, jeho běh proto nejde otevřít."
+            "value" : "Tenhle projekt už nemáš, jeho běh proto nejde otevřít."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You no longer have this space, so its run cannot be opened."
+            "value" : "You no longer have this project, so its run cannot be opened."
           }
         }
       }
@@ -4714,13 +4826,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Člen prostoru – zpráva v chatu"
+            "value" : "Někdo z projektu – zpráva v chatu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A member of the space – a chat message"
+            "value" : "Somebody in the project – a chat message"
           }
         }
       }

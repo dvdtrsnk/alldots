@@ -29,8 +29,8 @@ final class RouterSpy: RecordingsRouting {
     private(set) var calls: [String] = []
 
     // MARK: - Protocol conformance
-    func showTranscript(recordingId: String) {
-        calls.append("transcript:\(recordingId)")
+    func showTranscript(recordingId: String, spaceId: String?) {
+        calls.append("transcript:\(recordingId)" + (spaceId.map { ":\($0)" } ?? ""))
     }
 
     func showEvent(eventId: String) {
