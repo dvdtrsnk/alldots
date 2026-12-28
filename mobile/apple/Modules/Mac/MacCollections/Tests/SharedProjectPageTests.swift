@@ -195,6 +195,34 @@ final class SharedProjectPageTests: XCTestCase {
         }
     }
 
+    func testAReadOnlyPageEditsOnlyWhatTheSharedStateCallsEditable() async throws {
+        let inherited = ValueOrigin(
+            kind: .inherited, sources: [OriginSource(itemId: nil, databaseKey: nil, title: "Home")], brokenBy: nil
+        )
+        let fields = [("locked", false, inherited), ("own", true, nil)].map { key, editable, origin in
+            FieldView(
+                propertyKey: key, name: key, kind: .text, content: .text("a"), options: [], editable: editable,
+                origin: origin
+            )
+        }
+        var state = content(readOnly: true, isShared: true)
+        state.fields = fields
+        let (host, _) = page(state, spaceId: "s")
+        defer { host.close() }
+        let locked = MacCollectionsIdentifiers.valuePrefix + "locked"
+        let own = MacCollectionsIdentifiers.valuePrefix + "own"
+        try await host.wait { host.identifiers().isSuperset(of: [locked, own]) }
+        XCTAssertFalse(host.identifiers().contains(MacCollectionsIdentifiers.originPrefix + "locked"))
+        let title = host.nodes().first { $0.accessibilityIdentifier?() == MacCollectionsIdentifiers.itemTitle }
+        XCTAssertEqual(title?.accessibilityRole?(), .staticText)
+        for node in host.nodes() where [locked, own].contains(node.accessibilityIdentifier?() ?? "") {
+            SharedPageHost.press(node)
+        }
+        // The editor takes the place of the value.
+        try await host.wait { !host.identifiers().contains(own) }
+        XCTAssertTrue(host.identifiers().contains(locked))
+    }
+
     func testTheMailCollectionIsLeftOutOfASharedProject() async throws {
         let threads = MacCollectionsIdentifiers.relatedPrefix + "threads"
         for (spaceId, isThere) in [(nil, true), ("s", false)] {

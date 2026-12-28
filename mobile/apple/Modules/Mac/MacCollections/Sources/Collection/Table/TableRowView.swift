@@ -243,11 +243,18 @@ private extension TableRowView {
         .accessibilityIdentifier(MacCollectionsIdentifiers.cellPrefix + row.ref.id + "." + column.id)
     }
 
-    /// The value read out, followed by the mark where a shared project is among its targets.
+    /// The value read out; the mark follows the name of each shared project among its targets.
     func spoken(_ content: FieldContent) -> Text {
-        let text = Text(verbatim: FieldFormat().text(for: content) ?? "")
-        guard case .targets(let targets) = content, targets.contains(where: \.isShared) else { return text }
-        return text + Text(verbatim: ", ") + Text("project.shared", bundle: .module)
+        let format = FieldFormat()
+        guard case .targets(let targets) = content, targets.contains(where: \.isShared) else {
+            return Text(verbatim: format.text(for: content) ?? "")
+        }
+        let mark = String(localized: "project.shared", bundle: .module)
+        let names = targets.map { target in
+            let name = format.text(for: .targets([target])) ?? ""
+            return target.isShared ? name + ", " + mark : name
+        }
+        return Text(verbatim: names.joined(separator: ", "))
     }
 
     @ViewBuilder

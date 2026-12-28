@@ -292,7 +292,8 @@ private extension MacCollectionPage {
         if databaseKey == DatabaseKey.projects { MacProjectColors.shared.remember([row.id: row.color]) }
         // The person's own health record in a shared project opens as the original, which the shared layer finds.
         if spaceId != nil, databaseKey == "healthRecords" {
-            opening = Opening(disposition: disposition)
+            // The keys held at the click; by the time of the answer they are released.
+            opening = Opening(disposition: disposition ?? MacDisposition.requested)
             return send(.openItem(id: row.id))
         }
         let destination = MacDestination.item(
@@ -324,7 +325,7 @@ private extension MacCollectionPage {
             let destination = MacDestination.item(id: id, databaseKey: databaseKey, spaceId: named)
             if let asked = opening {
                 opening = nil
-                return show(destination, asked.disposition)
+                return navigator.open(destination, asked.disposition ?? destination.naturalDisposition)
             }
             let made = work.created(id) {
                 sessions.session($0, databaseKey: self.databaseKey, spaceId: named, models: models)
