@@ -24,6 +24,14 @@ import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferS
 import { addMailAccount, copyConversations, receiveMail } from "../testSupport/projectMailFixtures.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { afterEachStatement, stoppingAfterCommit } from "../testSupport/lostConnection.js";
+import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
+import {
+  FakeCalendarProvider,
+  remoteEvent,
+  syncAccountCalendars,
+  syncedEventId,
+} from "../testSupport/accountCalendarFixture.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import {
@@ -486,6 +494,43 @@ describe("what came about in the shared project", () => {
     expect(await tenantsOf(day)).toEqual([owner.tenantId]);
     expect(await count("items WHERE id = $1 AND deleted_at IS NOT NULL", [day])).toBe(1);
     expect(await tenantsOf(live)).toEqual([owner.tenantId]);
+  });
+
+  it("sends the calendar a day cancelled in the project that had not reached it yet", async () => {
+    const { owner, project, shared } = await sharedWith(async () => undefined);
+    const fake = new FakeCalendarProvider();
+    fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "work", color: null, readOnly: false, ctag: null });
+    fake.putEvent(
+      "work",
+      remoteEvent("sync", { name: "Sync", date: "2027-01-06", recurrenceRule: "FREQ=WEEKLY;BYDAY=WE" }),
+    );
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const synced = await syncedEventId(adminPool, owner.tenantId, "sync");
+    const { eventId } = await runAsSystem("test", () =>
+      attachEventToSpace(pool, {
+        userId: owner.userId,
+        eventId: synced,
+        spaceId: shared.spaceId,
+        projectId: project,
+        privateDetails: false,
+      }),
+    );
+    const world = await spaceWorld(pool, shared);
+    const day = await asOwner(owner, shared.spaceId, async () => {
+      const opened = await openSeriesDay(pool, eventId, "2027-01-13", owner.userId);
+      await world.cp.softDeleteItem(world.databaseId("events"), opened);
+      return opened;
+    });
+
+    await moveOut(owner, eventId, null);
+    for (const job of await queuedJobs(adminPool)) {
+      if (job.task !== CORE_TASK_NAMES.CALENDAR_EVENT_PUSH || job.tenantId !== owner.tenantId) continue;
+      await owner.world.run(() => handleCalendarEventPushTask(pool, job.payload, { adapters: fake.registry() }));
+    }
+
+    expect(fake.event("work", "sync").fields.exceptionDates).toEqual(["2027-01-13"]);
+    expect(await tenantsOf(day)).toEqual([owner.tenantId]);
+    expect(await count("items WHERE id = $1 AND deleted_at IS NOT NULL", [day])).toBe(1);
   });
 
   it("assigns an action item to nobody when its person stays", async () => {
