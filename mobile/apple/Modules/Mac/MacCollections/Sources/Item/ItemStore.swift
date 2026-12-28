@@ -25,7 +25,7 @@ extension CollectionStore {
     func write(_ action: CollectionAction) {
         send(
             action,
-            keepingWhile: { $0.saving || $0.creating },
+            keepingWhile: { $0.saving || $0.creating || $0.bring?.phase == .bringing },
             isRefused: { $0.writeFailure != nil }
         )
     }
@@ -35,7 +35,9 @@ extension CollectionStore {
 extension ItemState {
 
     /// An edit, the deletion or the closing of the subprojects is being written or waits to be.
-    var isWriting: Bool { saving || deletion?.deleting == true || project?.closing == true }
+    var isWriting: Bool {
+        saving || deletion?.deleting == true || project?.closing == true || bring?.phase == .bringing
+    }
 
     /// What was asked for last is not saved: it was refused, or the item it waits for could not be read.
     var lostWrite: Bool {

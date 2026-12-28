@@ -63,7 +63,10 @@ extension CollectionTableView {
     var databaseKey: String? { state.header?.key }
 
     var appearance: CollectionAppearance {
-        CollectionAppearance(databaseKey: databaseKey, color: state.header?.color, spaceId: page.spaceId)
+        CollectionAppearance(
+            databaseKey: databaseKey, color: state.header?.color, spaceId: page.spaceId,
+            sharedRecords: state.table?.sharedRecords ?? [:]
+        )
     }
 
     func header(_ columns: [TableColumn]) -> some View {
@@ -121,7 +124,7 @@ extension CollectionTableView {
     }
 
     func heading(_ section: CollectionSection) -> some View {
-        let canAdd = state.canCreate && section.isValue && state.sectionPropertyKey != nil
+        let canAdd = state.offersNew && section.isValue && state.sectionPropertyKey != nil
         return CollectionSectionHeading(
             section: section,
             isExpanded: !collapsed.contains(section.id),
@@ -194,7 +197,7 @@ extension CollectionTableView {
             LoadMoreRow(count: state.loadedCount, isLoading: state.loadingMore) { page.send(.loadMore) }
                 .frame(height: TableMetrics.rowHeight)
                 .padding(.leading, TableMetrics.gutter)
-        } else if state.canCreate {
+        } else if state.offersNew {
             NewRowField(isCreating: state.creating, refused: page.refusedTitle(.row)) { page.create($0, .row) }
                 .padding(.leading, TableMetrics.gutter)
         }

@@ -160,7 +160,12 @@ private extension TableRowView {
         Button { actions.open(row, nil) } label: {
             HStack(spacing: 8) {
                 appearance.badge(of: row.row)
-                Text(verbatim: title).font(MacTypography.bodyStrong).lineLimit(1).truncationMode(.tail)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: title).font(MacTypography.bodyStrong).lineLimit(1).truncationMode(.tail)
+                    if let owner = appearance.owner(of: row.row) {
+                        Text(verbatim: owner).font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
                 if row.row.isShared { SharedProjectMark().fixedSize() }
                 if let subproject = row.row.subproject {
                     SubprojectChip(

@@ -4315,6 +4315,86 @@
           }
         }
       }
+    },
+    "record.sharedBy %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared by %@. Only the person it belongs to can change it."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílí %@. Změnit záznam může jen ten, komu patří."
+          }
+        }
+      }
+    },
+    "record.takeOut" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from the project…"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odebrat z projektu…"
+          }
+        }
+      }
+    },
+    "record.takeOut.confirm" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from the project"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odebrat z projektu"
+          }
+        }
+      }
+    },
+    "record.takeOut.title %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove the health record from %@?"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odebrat zdravotní záznam z projektu %@?"
+          }
+        }
+      }
+    },
+    "record.takeOut.message" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nobody will see it in the project any more. The record itself stays with the person it belongs to."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V projektu ho už nikdo neuvidí. Samotný záznam zůstane tomu, komu patří."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

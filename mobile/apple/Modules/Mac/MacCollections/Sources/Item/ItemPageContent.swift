@@ -38,6 +38,7 @@ struct ItemPageContent: View {
                     ItemTitle(header: header, isNarrow: isNarrow, commit: commit)
                 }
             }
+            if let record = state.sharedRecord, !record.mine { SharedRecordLine(record: record) }
             if header.databaseKey == DatabaseKey.files { FilePanel(store: store) }
             PropertyList(
                 fields: PropertyLayout(state.fields, databaseKey: header.databaseKey),

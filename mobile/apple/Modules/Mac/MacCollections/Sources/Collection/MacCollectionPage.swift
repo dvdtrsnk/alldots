@@ -110,7 +110,7 @@ private extension MacCollectionPage {
                 )
             }
             .overlay(alignment: .bottom) { selectionBar(state) }
-            .modifier(FileDrop(isEnabled: state.canUpload, isTargeted: $isDropping) { urls in
+            .modifier(FileDrop(isEnabled: state.offersUpload, isTargeted: $isDropping) { urls in
                 uploads.add(urls, to: store)
             })
             .holdsScreen(isImporting)
@@ -158,7 +158,7 @@ private extension MacCollectionPage {
                 symbol: "line.3.horizontal.decrease",
                 action: .init(Text("filter.clear", bundle: .module)) { store.send(.filter(.clearAll)) }
             ))
-        } else if state.canUpload {
+        } else if state.offersUpload {
             MacStatusView(.empty(
                 title: Text("collection.empty", bundle: .module),
                 message: Text("collection.empty.upload", bundle: .module),
@@ -169,7 +169,7 @@ private extension MacCollectionPage {
             MacStatusView(.empty(
                 title: Text("collection.empty", bundle: .module),
                 symbol: icon?.symbol ?? "tray",
-                action: state.canCreate
+                action: state.offersNew
                     ? .init(Text("collection.new", bundle: .module)) { isNaming = true }
                     : nil
             ))
@@ -234,14 +234,14 @@ private extension MacCollectionPage {
                 shortcut: MacShortcut("f")
             ) { isSearching = true }
         ]
-        if state.canCreate || state.canUpload {
+        if state.offersNew || state.offersUpload {
             commands.append(MacCommand(
                 "collections.new",
-                title: String(localized: state.canUpload ? "collection.upload" : "collection.new", bundle: .module),
+                title: String(localized: state.offersUpload ? "collection.upload" : "collection.new", bundle: .module),
                 symbol: "plus",
                 menu: .file,
                 shortcut: MacShortcut("n", [.command, .option])
-            ) { if state.canUpload { isImporting = true } else { isNaming = true } })
+            ) { if state.offersUpload { isImporting = true } else { isNaming = true } })
         }
         for layout in state.layouts where state.layouts.count > 1 {
             commands.append(MacCommand(
