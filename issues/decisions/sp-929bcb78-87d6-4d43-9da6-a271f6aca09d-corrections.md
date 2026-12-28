@@ -48,6 +48,8 @@ Exact changes in `backend/review-rules/rules.md`:
 
 ## Split into the way in and the ways out and between (2026-12-28)
 
+The way between was split off sp-c3dd6585-716f-478e-a47c-313d4b248808 later that day: `issues/decisions/sp-c3dd6585-716f-478e-a47c-313d4b248808-corrections.md`. What this section says of it there holds for sp-de1fcaa0-ba73-474f-9c17-0a2ffb23a92e now.
+
 Question: the issue has two machineries, one like the sharing of a project and one like its return, but for a few items out of a space that lives on. Does one pull request do both? Worked out by the planner (thr_nam7n4fs9r), ordered by the controller, compared with the text above here.
 
 - **Two issues, one after the other** (chosen). This one keeps the way into a shared project, the route, the dry run, the direction `item` with its columns, `item_move_failed` and every refusal. sp-c3dd6585-716f-478e-a47c-313d4b248808 (13/13) does the ways out and between two shared projects of one owner. Between the two merges the owner is answered `409 item_not_shareable` with `reason: null`, which the clients already say as a move that is not possible. *One issue* is rejected: too large for one review, and the way in waits for the harder half. *A way out and a way between of their own* is rejected: both take a set out of a space with the same functions.
