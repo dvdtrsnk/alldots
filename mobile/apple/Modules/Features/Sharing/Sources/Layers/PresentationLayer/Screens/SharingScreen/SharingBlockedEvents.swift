@@ -62,7 +62,7 @@ struct SharingFailedSection: View {
                 text: Text(verbatim: Self.text(direction, obstacle: viewModel.state.obstacle)),
                 identifier: direction == .share ? SharingIdentifiers.failedShare : SharingIdentifiers.failedReturn
             )
-            if let block = viewModel.state.obstacle?.block {
+            if let block = viewModel.state.obstacleBlock {
                 Text(verbatim: block.message(after: direction))
                     .accessibilityIdentifier(SharingIdentifiers.blocked)
                 SharingBlockedEvents(events: viewModel.state.obstacleEvents) { viewModel.open($0) }

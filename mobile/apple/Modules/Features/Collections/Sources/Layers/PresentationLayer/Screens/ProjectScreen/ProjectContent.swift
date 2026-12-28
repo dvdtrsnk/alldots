@@ -141,7 +141,6 @@ private extension ProjectContent {
         }
     }
 
-
     /// What the badge of a related collection shows: its number of items, nothing for a collection with none.
     static func badge(of total: Int) -> Int? {
         total == 0 ? nil : total

@@ -62,9 +62,13 @@ data class ProjectSharingState(
     val working: Boolean = false,
     val writeFailure: ProjectSharingFailure? = null,
 ) {
+    /** Why [obstacle] stops a new try; `null` when it is not about events. */
+    val obstacleBlock: ProjectSharingBlock?
+        get() = obstacle?.eventsBlock
+
     /** A new try would end the same way for as long as events stand in the way. */
     val hasEventsInTheWay: Boolean
-        get() = obstacle?.eventsBlock != null
+        get() = obstacleBlock != null
 }
 
 sealed interface ProjectSharingAction {

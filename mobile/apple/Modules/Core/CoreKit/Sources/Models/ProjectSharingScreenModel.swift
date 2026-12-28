@@ -66,6 +66,8 @@ public struct ProjectSharingState: Equatable, Sendable {
     public var spaceId: String?
     public var failedTransfer: ProjectTransferDirection?
     public var obstacle: ProjectTransferObstacle?
+    /// Why `obstacle` stops a new try; nil when it is not about events.
+    public var obstacleBlock: ProjectSharingBlock?
     public var obstacleEvents: [BlockingEvent]
     /// A new try would end the same way for as long as events stand in the way.
     public var hasEventsInTheWay: Bool
@@ -94,6 +96,7 @@ public struct ProjectSharingState: Equatable, Sendable {
         spaceId: String? = nil,
         failedTransfer: ProjectTransferDirection? = nil,
         obstacle: ProjectTransferObstacle? = nil,
+        obstacleBlock: ProjectSharingBlock? = nil,
         obstacleEvents: [BlockingEvent] = [],
         progress: ProjectTransferProgress? = nil,
         invitees: [ProjectInvitee] = [],
@@ -120,6 +123,7 @@ public struct ProjectSharingState: Equatable, Sendable {
         self.spaceId = spaceId
         self.failedTransfer = failedTransfer
         self.obstacle = obstacle
+        self.obstacleBlock = obstacleBlock
         self.obstacleEvents = obstacleEvents
         self.progress = progress
         self.invitees = invitees

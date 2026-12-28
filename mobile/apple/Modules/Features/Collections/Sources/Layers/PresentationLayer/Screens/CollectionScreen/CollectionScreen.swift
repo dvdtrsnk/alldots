@@ -176,7 +176,7 @@ private extension CollectionScreen {
             )
             .bringQuestion(
                 state.bring,
-                isReady: !isShowingSheet,
+                isReady: !isShowingSheet && state.writeFailure == nil && state.uploadFailure == nil,
                 confirm: { viewModel.send(.confirmBring) },
                 onlyMe: { viewModel.send(.linkOnlyForMe) },
                 cancel: { viewModel.send(.dismissBring) }

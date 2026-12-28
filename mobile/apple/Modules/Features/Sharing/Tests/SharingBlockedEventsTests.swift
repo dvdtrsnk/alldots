@@ -52,12 +52,6 @@ final class SharingBlockedEventsTests: XCTestCase {
         }
     }
 
-    func testOnlyAnObstacleOfEventsHasAReason() {
-        XCTAssertEqual(ProjectTransferObstacle.eventsNotSaved.block, .eventsNotSaved)
-        XCTAssertEqual(ProjectTransferObstacle.calendarSignIn.block, .calendarSignIn)
-        XCTAssertNil(ProjectTransferObstacle.storageFull.block)
-    }
-
     func testARowNamesTheEventItsDayAndTheAccount() throws {
         let english = try bundle("en")
         XCTAssertEqual(SharingBlockedEvents.name(event, bundle: english), "Fence")
