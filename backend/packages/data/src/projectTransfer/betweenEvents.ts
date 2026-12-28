@@ -111,7 +111,9 @@ export async function takeEventsBetween(
       });
     }
   }
-  const patches = await readPatches(client, events, space.databases.get("events") ?? null);
+  const cancelled = new Set(trashedDays.map((day) => day.id));
+  const live = events.filter((event) => !cancelled.has(event.id));
+  const patches = await readPatches(client, live, space.databases.get("events") ?? null);
   const sourceZone = await getSystemTimezone(client);
   return { events, trashedDays, bindings, pushes, daysElsewhere, patches, sourceZone, facts, stuck, names };
 }
@@ -227,8 +229,10 @@ const pushStatus = z.enum(["pending", "sent", "conflict", "failed"]);
 function seriesToBind(taken: TakenEventsBetween, facts: readonly TakenCalendarFacts[]): TakenSeries[] {
   const factsOfEvent = new Map(facts.map((row) => [row.eventId, row.facts]));
   return [...taken.bindings].map(([masterId, binding]) => {
-    const days = taken.events.filter((event) => event.masterId === masterId && event.id !== masterId);
     const trashed = taken.trashedDays.filter((day) => day.masterId === masterId);
+    const days = taken.events.filter(
+      (event) => event.masterId === masterId && event.id !== masterId && !trashed.some((day) => day.id === event.id),
+    );
     const ofSeries = new Set([masterId, ...[...days, ...trashed].map((day) => day.id)]);
     const own = factsOfEvent.get(masterId) ?? null;
     const locked = own !== null && own.lock !== null;

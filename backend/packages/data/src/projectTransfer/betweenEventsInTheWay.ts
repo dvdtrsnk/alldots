@@ -40,7 +40,7 @@ export async function listStuckPushes(
     `SELECT i.id, i.properties ->> 'name' AS name, i.properties ->> 'date' AS date, b.calendar_item_id,
             p.status IN ('failed', 'conflict') AS given_up
        FROM bound_event_push_state p
-       JOIN items i ON i.tenant_id = p.tenant_id AND i.id = p.event_item_id
+       JOIN items i ON i.tenant_id = p.tenant_id AND i.id = p.event_item_id AND i.deleted_at IS NULL
        JOIN space_event_bindings b ON b.tenant_id = p.tenant_id AND b.user_id = $1 AND b.state = 'active'
         AND b.role IN ('sourceOfTruth', 'mirror')
         AND b.event_id::text = coalesce(i.properties ->> 'seriesId', i.id::text)
