@@ -80,13 +80,13 @@ final class SharedProjectPageTests: XCTestCase {
         }
     }
 
-    func testTheMailCollectionIsLeftOutOfASharedProject() async throws {
+    func testTheMailCollectionIsOnAProjectForEveryMember() async throws {
         let threads = MacCollectionsIdentifiers.relatedPrefix + "threads"
-        for (spaceId, isThere) in [(nil, true), ("s", false)] {
-            let (host, _) = page(content(), spaceId: spaceId)
+        for (spaceId, isReadOnly) in [(nil, false), ("s", false), ("s", true)] {
+            let (host, _) = page(content(readOnly: isReadOnly), spaceId: spaceId)
             let books = MacCollectionsIdentifiers.relatedPrefix + "books"
             try await host.wait { host.identifiers().contains(books) }
-            XCTAssertEqual(host.identifiers().contains(threads), isThere, spaceId ?? "-")
+            XCTAssertTrue(host.identifiers().contains(threads), "\(spaceId ?? "-") \(isReadOnly)")
             host.close()
         }
     }

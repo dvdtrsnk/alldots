@@ -106,6 +106,19 @@ final class MacDestinationTenantTests: XCTestCase {
         for (page, item, expected) in cases { XCTAssertEqual(page.change(by: item), expected, "\(page) \(item)") }
     }
 
+    func testTheMailOfAProjectFollowsItsProjectAndBecomesThePersonsMailWhenItComesBack() {
+        let mail = MacDestination.projectMail(projectId: "i", spaceId: "s", thread: "t")
+        let cases: [(MovedItem, MacPageChange)] = [
+            (moved("i", "s", "u"), .becomes(.projectMail(projectId: "i", spaceId: "u", thread: "t"))),
+            (moved("i", "s", nil), .becomes(.mail(MailListStart(projectId: "i")))),
+            (moved("other", "s", nil, everything: true), .becomes(.mail(MailListStart(projectId: "i")))),
+            (moved("other", "s", nil), .stays),
+            (moved("i", nil, "s"), .stays),
+            (moved("i", "t", nil), .stays)
+        ]
+        for (item, expected) in cases { XCTAssertEqual(mail.change(by: item), expected, "\(item)") }
+    }
+
     func testAPageThatNamesNoTenantStays() {
         let others: [MacDestination] = [
             .start, .inbox, .journal(), .calendar(), .invitations, .tasks(TasksStart(projectId: "i")),
