@@ -78,6 +78,28 @@ final class ProjectMailTests: XCTestCase {
         XCTAssertEqual(ProjectMailMenuItem.openOwn.action, .openOwn)
     }
 
+    // MARK: - Choice of the project
+    @MainActor
+    func testTheDialogClosingAfterAChosenProjectSendsNoDismissal() {
+        let choices = [ProjectMailProject(id: "p1", name: "Chata"), ProjectMailProject(id: "p2", name: "Byt")]
+        let cases: [(name: String, chosen: String?, expected: [ProjectMailThreadAction])] = [
+            ("a tap outside the choice", nil, [.takeOut(projectId: nil), .dismissTakeOut]),
+            ("a chosen project", "p2", [.takeOut(projectId: nil), .takeOut(projectId: "p2")])
+        ]
+        for row in cases {
+            let model = ScriptedProjectMailThreadScreenModel(
+                state: ProjectMailThreadState(phase: .content, takeOutFrom: choices)
+            )
+            let viewModel = ProjectMailThreadViewModel(model: model, router: MailRouterSpy())
+
+            viewModel.send(.takeOut(projectId: nil))
+            if let chosen = row.chosen { viewModel.send(.takeOut(projectId: chosen)) }
+            viewModel.dismissProjectChoice()
+
+            XCTAssertEqual(model.actions, row.expected, row.name)
+        }
+    }
+
     // MARK: - Effects
     @MainActor
     func testARowOfTheListOpensItsConversationInItsSpace() async throws {

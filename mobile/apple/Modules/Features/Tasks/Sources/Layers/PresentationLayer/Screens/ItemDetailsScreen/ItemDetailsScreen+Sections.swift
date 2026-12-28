@@ -119,7 +119,7 @@ extension ItemDetailsScreen {
             }
             .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
         }
-        if state.canTrackHabit { habitRow.disabled(!controls.canTrackHabit(repeats: state.repeats)) }
+        if state.canTrackHabit { habitRow }
         if state.canSkipOccurrence && controls.canEdit {
             Button {
                 skipping = true
@@ -163,7 +163,7 @@ extension ItemDetailsScreen {
                 detail: String(localized: "details.habit.hint", bundle: .module)
             )
         }
-        .disabled(state.habitSaving || (state.repeatLock != nil && state.repeats == .never))
+        .disabled(!state.takesHabitSwitch || (state.repeatLock != nil && state.repeats == .never))
         .accessibilityIdentifier(TasksIdentifiers.detailsHabit)
     }
 

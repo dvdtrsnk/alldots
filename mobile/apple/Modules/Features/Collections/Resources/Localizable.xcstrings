@@ -4046,6 +4046,22 @@
         }
       }
     },
+    "record.sharedBy.unnamed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílí ho jiný člen. Změnit záznam může jen ten, komu patří."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared by another member. Only the person it belongs to can change it."
+          }
+        }
+      }
+    },
     "record.takeOut" : {
       "localizations" : {
         "cs" : {

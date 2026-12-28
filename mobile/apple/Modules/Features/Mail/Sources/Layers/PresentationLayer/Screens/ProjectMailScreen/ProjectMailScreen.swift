@@ -74,3 +74,15 @@ private extension ProjectMailScreen {
         .refreshesInBackground { await viewModel.refresh() }
     }
 }
+
+// MARK: - Preview
+#Preview("Content") {
+    NavigationStack {
+        ProjectMailScreen(
+            viewModel: ProjectMailViewModel(
+                model: ScriptedProjectMailScreenModel(state: PreviewMail.projectMail),
+                router: PreviewMailRouter()
+            )
+        )
+    }
+}

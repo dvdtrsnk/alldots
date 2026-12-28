@@ -12,6 +12,9 @@ final class ProjectMailThreadViewModel: ObservableObject {
     private let model: any ProjectMailThreadScreenModel
     private let router: any MailRouting
 
+    // MARK: - State
+    private var choseProject = false
+
     // MARK: - Published Properties
     @Published private(set) var state: ProjectMailThreadState
     /// Counts the requests to leave the screen; the screen goes back whenever it grows.
@@ -38,7 +41,15 @@ final class ProjectMailThreadViewModel: ObservableObject {
     }
 
     func send(_ action: ProjectMailThreadAction) {
+        if case .takeOut(let projectId) = action { choseProject = projectId != nil }
         model.send(action)
+    }
+
+    /// Drops the choice of the project to take the conversation out of, unless a project was chosen: the dialog
+    /// reports its closing before the state that answers the choice has arrived.
+    func dismissProjectChoice() {
+        guard !choseProject, !state.takeOutFrom.isEmpty else { return }
+        send(.dismissTakeOut)
     }
 
     /// Opens the project `projectId` of the conversation, which is in the space `spaceId`.

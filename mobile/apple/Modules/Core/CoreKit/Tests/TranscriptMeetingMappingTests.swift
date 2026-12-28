@@ -192,6 +192,19 @@ final class TranscriptMeetingMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testMeetingTakesTheInvitedNamesFromTheSharedState() {
+        let attendance = SharedSDK.ItemAttendance(
+            organizer: SharedSDK.AttendanceOrganizer(name: "Bob", address: nil, isSelf: false), attendees: [],
+            canRespond: false, recurring: false, answer: nil, canInvite: false, canRemove: false,
+            invitesByMail: false, changeAsksOccurrence: false
+        )
+
+        let state = SharedMeetingScreenModel.state(meetingState(inSpace: true, attendance: attendance))
+
+        XCTAssertEqual(state.invitedNames, ["Bob"])
+    }
+
+    @MainActor
     func testMeetingMapsEveryPhaseEveryActionAndEveryEffect() {
         typealias Model = SharedMeetingScreenModel
         let phases: [(SharedSDK.MeetingPhase, CoreKit.MeetingPhase)] = [

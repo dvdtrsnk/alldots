@@ -42,10 +42,10 @@ struct ProjectMailThreadScreen: View {
             )
             .confirmationDialog(
                 Text("projectMail.takeOut", bundle: .module),
-                // A tap outside the choice dismisses it too; a chosen project has emptied the list before this runs.
+                // A tap outside the choice closes it without a button.
                 isPresented: Binding(
                     get: { !viewModel.state.takeOutFrom.isEmpty },
-                    set: { if !$0 && !viewModel.state.takeOutFrom.isEmpty { viewModel.send(.dismissTakeOut) } }
+                    set: { if !$0 { viewModel.dismissProjectChoice() } }
                 ),
                 titleVisibility: .visible
             ) {
@@ -249,6 +249,19 @@ private extension ProjectMailThreadScreen {
                 if viewModel.state.actionFailed { viewModel.send(.dismissFailure) }
                 viewModel.isPreviewFailed = false
             }
+        )
+    }
+}
+
+// MARK: - Preview
+#Preview("Content") {
+    NavigationStack {
+        ProjectMailThreadScreen(
+            viewModel: ProjectMailThreadViewModel(
+                model: ScriptedProjectMailThreadScreenModel(state: PreviewMail.projectThread),
+                router: PreviewMailRouter()
+            ),
+            spaceId: "s1"
         )
     }
 }

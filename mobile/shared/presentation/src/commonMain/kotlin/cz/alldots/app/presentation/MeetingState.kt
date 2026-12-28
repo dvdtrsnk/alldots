@@ -69,6 +69,20 @@ data class MeetingState(
 ) {
     /** Whether the page lists people: of a space only when the event has an attendance or linked people. */
     val showsPeople: Boolean get() = !inSpace || attendance != null || people.isNotEmpty()
+
+    /**
+     * The organizer and the attendees of a shared event who are not among [people], by name or else address, each
+     * once; an event of one's own lists its people alone.
+     */
+    val invitedNames: List<String>
+        get() {
+            val invited = attendance?.takeIf { inSpace } ?: return emptyList()
+            val linked = people.map { it.id }.toSet()
+            val organizer = invited.organizer?.let { it.name ?: it.address }
+            val others = invited.attendees.filter { it.personId !in linked }.map { it.name ?: it.address }
+            val listed = people.map { it.name }.toSet()
+            return (listOf(organizer) + others).filterNotNull().distinct().filter { it !in listed }
+        }
 }
 
 sealed interface MeetingAction {

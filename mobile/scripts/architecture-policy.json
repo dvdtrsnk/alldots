@@ -1454,6 +1454,7 @@
         "project.tags.new",
         "project.tasks",
         "record.sharedBy %@",
+        "record.sharedBy.unnamed",
         "record.takeOut",
         "record.takeOut.message",
         "record.takeOut.title %@",

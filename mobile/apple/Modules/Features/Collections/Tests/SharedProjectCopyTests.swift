@@ -8,7 +8,8 @@ final class SharedProjectCopyTests: XCTestCase {
 
     func testEachTextOfASharedRecordAndAReturnedPageIsInBothLanguagesAndNamesNoSpace() throws {
         let keys = [
-            "project.linkedMail", "record.sharedBy %@", "record.takeOut", "record.takeOut.title %@",
+            "project.linkedMail", "record.sharedBy %@", "record.sharedBy.unnamed", "record.takeOut",
+            "record.takeOut.title %@",
             "record.takeOut.message", "people.returned", "people.returned.note", "common.cancel"
         ]
         for language in ["en", "cs"] {
@@ -29,6 +30,38 @@ final class SharedProjectCopyTests: XCTestCase {
 
         XCTAssertTrue(SharedRecordLine.text(record).contains("Jana"))
         XCTAssertTrue(RecordTakeOutText.title(RecordTakeOut(projectName: "Chata", others: false)).contains("Chata"))
+    }
+
+    func testARecordOfAnOwnerWithoutANameSaysAnotherMemberSharesIt() throws {
+        let path = try XCTUnwrap(Bundle.module.path(forResource: "en", ofType: "lproj"))
+        let english = try XCTUnwrap(Bundle(path: path))
+        let record = SharedRecord(userId: "u2", displayName: nil, mine: false, canRemove: false)
+
+        XCTAssertEqual(
+            SharedRecordLine.text(record, bundle: english),
+            "Shared by another member. Only the person it belongs to can change it."
+        )
+    }
+
+    @MainActor
+    func testAFileOfASharedRecordIsWrittenForThePreviewOrRefused() throws {
+        let cases: [(name: String, base64: String?, written: Bool)] = [
+            ("content", "eA==", true),
+            ("no content", nil, false),
+            ("content that is not base64", "%", false)
+        ]
+        for row in cases {
+            let url = SharedRecordPreview.temporaryFile(of: PreviewView(
+                blobId: "b1", filename: "a/b.txt", mimeType: "text/plain",
+                status: .ready, base64: row.base64, failure: nil
+            ))
+
+            XCTAssertEqual(url != nil, row.written, row.name)
+            if let url {
+                XCTAssertEqual(url.lastPathComponent, "a-b.txt")
+                FilePreviewSheet.removeTemporaryFile(url)
+            }
+        }
     }
 
     func testTheSecondLineOfAHealthRecordNamesItsOwnerForEverybodyElse() {

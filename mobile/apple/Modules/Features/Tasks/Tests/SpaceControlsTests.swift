@@ -30,14 +30,6 @@ final class SpaceControlsTests: XCTestCase {
         XCTAssertFalse(viewer.offersDayTime)
     }
 
-    func testAViewerTracksTheHabitOfARepeatingTaskAndOfNoOther() {
-        let viewer = SpaceControls(inSpace: true, readOnly: true)
-        XCTAssertTrue(viewer.canTrackHabit(repeats: .daily))
-        XCTAssertFalse(viewer.canTrackHabit(repeats: .never))
-        XCTAssertTrue(SpaceControls(inSpace: true).canTrackHabit(repeats: .never))
-        XCTAssertTrue(SpaceControls().canTrackHabit(repeats: .never))
-    }
-
     func testTheMembersOwnValuesOfAnEventAreOfferedInASpaceToEveryMemberAndNowhereElse() {
         XCTAssertFalse(SpaceControls().offersOwnValues)
         XCTAssertTrue(SpaceControls(inSpace: true, readOnly: false).offersOwnValues)

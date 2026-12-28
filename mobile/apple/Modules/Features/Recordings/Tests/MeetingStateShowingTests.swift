@@ -51,25 +51,6 @@ final class MeetingStateShowingTests: XCTestCase {
         XCTAssertTrue(page(transcriptsEnabled: true).offersChanges)
     }
 
-    func testTheAttendeesWhoAreNotListedAsPeopleAreNamedOnce() {
-        var state = page(transcriptsEnabled: true, inSpace: true)
-        state.people = [MeetingPersonRow(id: "p1", name: "Ann")]
-        state.attendance = ItemAttendance(
-            organizer: AttendanceOrganizer(name: "Bob", address: "bob@example.test"),
-            attendees: [
-                AttendanceAttendee(name: "Ann", address: nil, status: .accepted),
-                AttendanceAttendee(name: "Bob", address: "bob@example.test", status: .accepted),
-                AttendanceAttendee(name: nil, address: "cy@example.test", status: .tentative),
-                AttendanceAttendee(name: "Ann B.", address: nil, status: .accepted, personId: "p1")
-            ],
-            canRespond: false, recurring: false, answer: nil, canInvite: false, canRemove: false,
-            invitesByMail: false, changeAsksOccurrence: false
-        )
-
-        XCTAssertEqual(state.invitedNames, ["Bob", "cy@example.test"])
-        XCTAssertEqual(page(transcriptsEnabled: true).invitedNames, [])
-    }
-
     // MARK: - Helpers
     private func page(transcriptsEnabled: Bool, inSpace: Bool = false, readOnly: Bool = false) -> MeetingState {
         MeetingState(
