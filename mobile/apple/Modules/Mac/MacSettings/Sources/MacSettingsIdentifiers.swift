@@ -111,6 +111,8 @@ enum MacSettingsIdentifiers {
 
     // About
     static let about = "settings.about"
+    /// The version on the About page, whose clicks unlock the choice of the server in the production build.
+    static let aboutVersion = "settings.about.version"
     static let serverPrefix = "serverEnvironment."
     static let serverConfirm = "serverEnvironment.confirm"
     static let serverSheet = "serverEnvironment.screen"

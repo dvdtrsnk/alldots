@@ -8,6 +8,7 @@ final class KeychainSessionStorageTests: XCTestCase {
             ("app.alldots", "cz.alldots.session"),
             (nil, "cz.alldots.session"),
             ("app.alldotsapplication", "cz.alldots.session"),
+            ("app.alldots.dev", "cz.alldots.session.dev"),
             ("app.alldots.dev.calendar", "cz.alldots.session.dev.calendar")
         ]
         for (bundle, service) in expected {

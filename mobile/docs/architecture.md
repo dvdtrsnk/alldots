@@ -134,8 +134,9 @@ XCUITest bundle of the iPhone app on an iOS simulator.
 ### The Mac app
 
 `apple/Projects/MacApp` and `apple/Modules/Mac/*` are the Mac app, with the same
-name and bundle id as the iPhone app
-(`docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`).
+names, bundle ids and variants as the iPhone app
+(`docs/adr/2026-12-28-mobile-the-iphone-and-mac-apps-have-a-production-and-a-dev-variant.md`,
+`docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`).
 What this document says of Apple screens, routers, NavigatorUI and scenes is the
 iPhone and iPad app; the Mac app differs in this:
 
@@ -1002,7 +1003,7 @@ is the one `Project.swift` declares.
 
 The iPhone and iPad app (`Projects/App`, `Modules/Features/*`, `NoteEditor`) and the
 [Mac app](#the-mac-app) (`Projects/MacApp`, `Modules/Mac/*`) are two apps with the same
-name and bundle id. CoreKit, DesignSystem, Dependencies and ItemMoves build for both. The
+names and bundle ids. CoreKit, DesignSystem, Dependencies and ItemMoves build for both. The
 targets of the iPhone app build for iOS only: an `#if os(macOS)` branch still in one of
 them is compiled by no target. These are the larger places where the core modules
 differ between the two platforms or where an app does something only its platform has:

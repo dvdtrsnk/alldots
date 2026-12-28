@@ -1,7 +1,5 @@
-import CoreKit
+@testable import CoreKit
 import XCTest
-
-@testable import Alldots
 
 /// Which builds show the debug menu: the dev build always, the production build after seven taps of the version label.
 final class DebugMenuAccessTests: XCTestCase {

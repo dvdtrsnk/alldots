@@ -63,7 +63,7 @@ decision and needs no document. Load `adr-conventions` for the details.
 | `testing` | writing or changing any test, or claiming a change is covered |
 | `fix-review-findings` | addressing review-bot findings on a pull request |
 | `preview` | the user wants to try the branch on the phone or in the simulator: the thread's backend on the Mac mini and a RoamRun build |
-| `ship-app` | the user asks to send the app to TestFlight, or for the dev build on RoamRun |
+| `ship-app` | the user asks to send the iOS or Mac app to TestFlight, or for a dev build of either |
 | `finish` | landing a finished branch: pull request, checks, review, merge |
 | `shared-viewmodel` | creating or changing a shared screen ViewModel, its state, actions or effects, or the code that hosts one on Android (`koinViewModel`, `CollectEffects`) or Apple (a CoreKit bridge, `SharedViewModelLease`, `@StateObject`) |
 | `kmp-shared` | anything under `mobile/shared/`, or what the `SharedSDK` framework exports to Swift |

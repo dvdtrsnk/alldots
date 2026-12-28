@@ -26,8 +26,9 @@ public enum ProjectConfiguration {
         Environment.alldotsVariant.getString(default: "prod") == "dev" ? .dev : .prod
 }
 
-/// The two builds of the app. Production is the App Store and TestFlight build on `api.alldots.app`; dev is the build
-/// installed over RoamRun on `api-dev.alldots.app`, with its own bundle id so that both live on one device.
+/// The two builds of the iPhone app and of the Mac app. Production is the App Store and TestFlight build on
+/// `api.alldots.app`; dev is the build installed by hand on `api-dev.alldots.app`, with its own bundle id so that both
+/// live on one device.
 public enum AppVariant {
     case prod
     case dev
@@ -36,8 +37,8 @@ public enum AppVariant {
     public var key: String { self == .dev ? "dev" : "prod" }
     public var bundleId: String { self == .dev ? "\(ProjectConfiguration.appleBundleId).dev" : ProjectConfiguration.appleBundleId }
     public var displayName: String { self == .dev ? "\(ProjectConfiguration.appName) Dev" : ProjectConfiguration.appName }
-    /// The app icon: `Resources/AppIcon.icon` for production, and `AppIconDev` of `Resources/Assets.xcassets` (the light
-    /// mark) for the dev build, to tell the two apart.
+    /// The app icon: `AppIcon.icon` for production, and `AppIconDev` (the light mark) for the dev build, to tell the two
+    /// apart: a set of the iPhone app's `Assets.xcassets` and the Mac app's `AppIconDev.icon`.
     public var iconName: String { self == .dev ? "AppIconDev" : "AppIcon" }
     /// The `ServerEnvironment.key` the app signs in to until another one is chosen; empty means production.
     public var defaultServerEnvironment: String { self == .dev ? "development" : "" }
