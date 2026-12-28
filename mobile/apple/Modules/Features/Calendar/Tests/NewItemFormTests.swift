@@ -232,6 +232,15 @@ final class NewItemFormTests: XCTestCase {
         XCTAssertEqual(form.calendarId, "work")
     }
 
+    @MainActor
+    func testTheBarHasTheColorTheCalendarWillDraw() {
+        let work = NewItemCalendar(id: "work", name: "Work", color: "#0B8043", isDefault: true)
+        // The colour of the person's area of the project, which differs from the project's own.
+        let shared = ProjectRef(id: "s", title: "Chata", color: "#AF52DE", spaceId: "s1", eventColor: "#111111")
+        XCTAssertEqual(NewItemFormView.barColor(shared: shared, calendar: work), "#111111")
+        XCTAssertEqual(NewItemFormView.barColor(shared: nil, calendar: work), "#0B8043")
+    }
+
     func testThePeoplePickedAreForgottenByAProjectOfAnotherTenant() {
         let cases: [(project: String, kept: [String]?)] = [("sub", ["u2"]), ("other", nil), ("own", nil), ("", nil)]
         for item in cases {

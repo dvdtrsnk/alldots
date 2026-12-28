@@ -263,7 +263,8 @@ extension ProjectRef {
             ancestors: ref.ancestors,
             spaceId: ref.spaceId,
             isShared: ref.isShared,
-            readOnly: ref.readOnly
+            readOnly: ref.readOnly,
+            eventColor: ref.eventColor
         )
     }
 }

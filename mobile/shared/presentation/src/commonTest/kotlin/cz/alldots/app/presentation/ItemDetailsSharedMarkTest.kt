@@ -8,10 +8,13 @@ import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -21,6 +24,7 @@ import kotlin.test.assertNull
 class ItemDetailsSharedMarkTest : MainDispatcherTest() {
     private val fake = FakeWork()
     private var reads = 0
+    private var onRead: suspend () -> Unit = {}
 
     init {
         SharedProjectsFixture(fake)
@@ -29,6 +33,7 @@ class ItemDetailsSharedMarkTest : MainDispatcherTest() {
     private val catalog = object : CatalogRepository by fake.catalog {
         override suspend fun projects(): RepositoryResult<List<ProjectRef>> {
             reads += 1
+            onRead()
             return fake.catalog.projects()
         }
     }
@@ -91,5 +96,27 @@ class ItemDetailsSharedMarkTest : MainDispatcherTest() {
         assertEquals(1, reads)
         assertEquals(false, vm.state.value.project?.isShared)
         assertNull(vm.state.value.notice)
+    }
+
+    @Test fun `a catalog that throws leaves the project unmarked`() = runTest(dispatcher) {
+        onRead = { error("broken") }
+
+        val vm = open(shared(ItemKind.TASK, named(SHARED_PROJECT)), Tenant.Space("s1"))
+
+        assertEquals(false, vm.state.value.project?.isShared)
+        assertNull(vm.state.value.notice)
+    }
+
+    @Test fun `an answer that comes after the sheet closed changes nothing`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        onRead = { withContext(NonCancellable) { gate.await() } }
+        val vm = open(shared(ItemKind.TASK, named(SHARED_PROJECT)), Tenant.Space("s1"))
+        val shown = vm.state.value
+
+        vm.close()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(shown, vm.state.value)
     }
 }

@@ -156,6 +156,24 @@ final class TasksViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testDetailsThatWaitForAMoveAreDroppedWhenTheChangeBeforeItIsRefused() async throws {
+        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
+        let viewModel = TasksViewModel(model: model, router: RouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        viewModel.openDetails(taskId: "t1", afterMove: true)
+
+        model.publish(TasksState(phase: .content, notice: .rejected))
+        try await eventually { viewModel.state.notice != nil }
+        model.publish(TasksState(phase: .content, move: ItemMoveView(working: true)))
+        try await eventually { viewModel.state.move.working }
+        model.publish(TasksState(phase: .content))
+        try await eventually { !viewModel.state.move.working }
+
+        XCTAssertEqual(model.actions, [], "Another move opens nothing that was given up")
+    }
+
+    @MainActor
     func testTheDetailsWithoutAMoveAreAskedForAtOnce() {
         let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
         let viewModel = TasksViewModel(model: model, router: RouterSpy())

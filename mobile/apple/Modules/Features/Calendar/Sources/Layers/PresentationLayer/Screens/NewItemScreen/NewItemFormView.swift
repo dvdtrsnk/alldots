@@ -179,8 +179,8 @@ private extension NewItemFormView {
     }
 
     var chosenColor: Color {
-        if let shared { return Color(hex: shared.color ?? Self.sharedColor) ?? Theme.Colors.accent }
-        return chosen.flatMap { Color(hex: $0.color) } ?? Theme.Colors.accent
+        let color = NewItemFormView.barColor(shared: shared, calendar: chosen)
+        return color.flatMap { Color(hex: $0) } ?? Theme.Colors.accent
     }
 
     /// The chosen calendar; until the person picks one, the default calendar (or the first) shows as chosen.
@@ -251,8 +251,10 @@ private extension NewItemFormView {
 // MARK: - Project
 extension NewItemFormView {
 
-    /// The colour a shared project's events are drawn in when it has none.
-    static let sharedColor = "#FF9500"
+    /// The colour the calendar will draw the new item in: the shared project's, else the chosen calendar's.
+    static func barColor(shared: ProjectRef?, calendar: NewItemCalendar?) -> String? {
+        shared.map(\.eventColor) ?? calendar?.color
+    }
 }
 
 private extension NewItemFormView {

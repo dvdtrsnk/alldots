@@ -18,7 +18,7 @@ extension TaskRow {
                     ancestors: $0.ancestors,
                     spaceId: $0.spaceId,
                     isShared: $0.isShared,
-                    readOnly: false
+                    readOnly: false, eventColor: nil
                 )
             }
         )

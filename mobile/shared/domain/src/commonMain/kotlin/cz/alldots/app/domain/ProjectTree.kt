@@ -36,7 +36,11 @@ data class ProjectNode(
     val readOnly: Boolean = false,
     /** The color of the person's own area of a shared project, which the server does not know. */
     val areaColor: String? = null,
-)
+) {
+    /** The color the calendar draws the events of a shared project in; `null` for a personal one. */
+    val eventColor: String?
+        get() = if (tenant is Tenant.Space) areaColor ?: color ?: SHARED_EVENT_COLOR else null
+}
 
 /** The tenant the project lives in. */
 val ProjectRef.tenant: Tenant get() = tenantOf(spaceId)
@@ -131,6 +135,7 @@ class ProjectTree private constructor(
             spaceId = project.tenant.spaceId,
             isShared = project.shared,
             readOnly = project.readOnly,
+            eventColor = project.eventColor,
         )
     }
 
