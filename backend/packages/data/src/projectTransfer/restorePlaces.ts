@@ -109,10 +109,13 @@ async function restoreParent(
   if (parents.some((edge) => edge.item_a === parentId)) return;
   const below = await listProjectDescendantIds(client, restore.rootItemId);
   const movable = projects.rows.length > 0 && !below.includes(parentId);
-  if (movable) {
-    await client.query("DELETE FROM item_relations WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])", [
-      parents.map((edge) => edge.id),
-    ]);
+  if (movable && parents.length > 0) {
+    requireAffectedRows(
+      await client.query("DELETE FROM item_relations WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])", [
+        parents.map((edge) => edge.id),
+      ]),
+      "the replaced parent of a returned project",
+    );
   }
   const inserted = movable
     ? await insertEdgeWithRoom(client, {
