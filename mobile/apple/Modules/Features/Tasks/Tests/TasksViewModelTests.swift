@@ -128,6 +128,23 @@ final class TasksViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testDetailsThatWaitForAMoveAreDroppedByALaterMoveOfAnotherTask() async throws {
+        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
+        let viewModel = TasksViewModel(model: model, router: RouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        viewModel.openDetails(taskId: "t1", afterMove: true)
+
+        viewModel.send(.moveToProject(taskId: "t2", projectId: "p"))
+        for move in [ItemMoveView(working: true), ItemMoveView()] {
+            model.publish(TasksState(phase: .content, move: move))
+            try await eventually { viewModel.state.move == move }
+        }
+
+        XCTAssertEqual(model.actions, [.moveToProject(taskId: "t2", projectId: "p")])
+    }
+
+    @MainActor
     func testDetailsThatWaitForAMoveAreDroppedByAnotherCardAndByOtherDetails() async throws {
         let cases: [(name: String, other: (TasksViewModel) -> Void, sent: [TasksAction])] = [
             ("another card", { $0.dropAwaitedDetails() }, []),

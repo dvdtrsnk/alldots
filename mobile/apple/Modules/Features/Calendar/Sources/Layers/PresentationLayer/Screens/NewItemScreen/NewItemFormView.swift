@@ -59,7 +59,7 @@ struct NewItemFormView: View {
         .sheet(isPresented: $isChoosingProject) {
             NewItemProjectChooser(
                 projects: projects, chosenId: form.projectId,
-                onChoose: { form.setProject($0, in: projects) }
+                onChoose: { form.setProject($0, in: projects, groups: groups) }
             )
             .presentationDetents([.medium, .large])
         }
@@ -190,7 +190,7 @@ private extension NewItemFormView {
                 guard form.calendarId.isEmpty else { return form.calendarId }
                 return (calendars.first(where: \.isDefault) ?? calendars.first)?.id ?? ""
             },
-            set: { form.calendarId = $0 }
+            set: { form.setCalendar($0, in: projects, groups: groups) }
         )
     }
 }
@@ -201,6 +201,10 @@ private extension NewItemFormView {
     /// The spaces a task can be put in.
     var spaces: [NewItemSpace] {
         groups.compactMap(\.space)
+    }
+
+    var space: Binding<String> {
+        Binding(get: { form.spaceId }, set: { form.setSpace($0, in: projects) })
     }
 
     @ViewBuilder var taskFields: some View {
@@ -229,7 +233,7 @@ private extension NewItemFormView {
         .newItemCard()
         if !spaces.isEmpty && shared == nil {
             NewItemRow(systemImage: "person.2", key: "newItem.space") {
-                NewItemSpaceMenu(spaceId: $form.spaceId, spaces: spaces)
+                NewItemSpaceMenu(spaceId: space, spaces: spaces)
             }
             .newItemCard()
         }

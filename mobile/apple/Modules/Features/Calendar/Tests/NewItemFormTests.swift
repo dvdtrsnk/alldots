@@ -208,7 +208,7 @@ final class NewItemFormTests: XCTestCase {
             var form = makeForm()
             form.title = "Barva"
             form.calendarId = "work"
-            form.setProject(project, in: projects)
+            form.setProject(project, in: projects, groups: [])
             form.assignees = project == "shared" ? ["u1"] : nil
             XCTAssertEqual(form.draft.projectId, project)
             XCTAssertEqual(form.draft.calendarId, "work", "The calendar stays chosen")
@@ -223,13 +223,38 @@ final class NewItemFormTests: XCTestCase {
         var form = makeForm()
         form.calendarId = "work"
         XCTAssertNil(form.sharedProject(in: projects))
-        form.setProject("own", in: projects)
+        form.setProject("own", in: projects, groups: [])
         XCTAssertNil(form.sharedProject(in: projects))
-        form.setProject("shared", in: projects)
+        form.setProject("shared", in: projects, groups: [])
         XCTAssertEqual(form.sharedProject(in: projects)?.spaceId, "s1")
-        form.setProject("", in: projects)
+        form.setProject("", in: projects, groups: [])
         XCTAssertNil(form.sharedProject(in: projects))
         XCTAssertEqual(form.calendarId, "work")
+    }
+
+    func testTheLaterChoiceOfAPersonalProjectOrASpaceWins() {
+        let space = NewItemSpace(id: "s1", name: "Family")
+        let groups = [
+            NewItemCalendarGroup(calendars: [NewItemCalendar(id: "work", name: "Work", color: "#0B8043")]),
+            NewItemCalendarGroup(calendars: [NewItemCalendar(id: "f", name: "Family", color: "#007AFF", space: space)])
+        ]
+        var form = makeForm()
+
+        form.setSpace("s1", in: projects)
+        form.setCalendar("f", in: projects, groups: groups)
+        form.setProject("own", in: projects, groups: groups)
+        XCTAssertEqual([form.projectId, form.spaceId, form.calendarId], ["own", "", ""])
+
+        form.setSpace("s1", in: projects)
+        XCTAssertEqual([form.projectId, form.spaceId], ["", "s1"])
+
+        form.setProject("own", in: projects, groups: groups)
+        form.setCalendar("f", in: projects, groups: groups)
+        XCTAssertEqual([form.projectId, form.calendarId], ["", "f"])
+
+        form.setCalendar("work", in: projects, groups: groups)
+        form.setProject("own", in: projects, groups: groups)
+        XCTAssertEqual([form.projectId, form.calendarId], ["own", "work"], "An own calendar goes with the project")
     }
 
     @MainActor
@@ -245,10 +270,10 @@ final class NewItemFormTests: XCTestCase {
         let cases: [(project: String, kept: [String]?)] = [("sub", ["u2"]), ("other", nil), ("own", nil), ("", nil)]
         for item in cases {
             var form = makeForm()
-            form.setProject("shared", in: projects)
+            form.setProject("shared", in: projects, groups: [])
             XCTAssertNil(form.assignees, "Untouched")
             form.assignees = ["u2"]
-            form.setProject(item.project, in: projects)
+            form.setProject(item.project, in: projects, groups: [])
             XCTAssertEqual(form.assignees, item.kept, item.project)
         }
     }
@@ -256,7 +281,7 @@ final class NewItemFormTests: XCTestCase {
     func testAChosenProjectThatDisappearsLeavesNoProjectAndKeepsWhatWasTyped() {
         var form = makeForm()
         form.title = "Barva"
-        form.setProject("shared", in: projects)
+        form.setProject("shared", in: projects, groups: [])
         form.assignees = []
         form.keep(projects, previous: projects)
         XCTAssertEqual(form.projectId, "shared")

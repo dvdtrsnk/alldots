@@ -101,10 +101,33 @@ struct NewItemForm: Equatable {
     }
 
     /// Puts the item in another project. A project of another tenant, and none, forgets the people picked, who are
-    /// members of the tenant left.
-    mutating func setProject(_ id: String, in projects: [ProjectRef]) {
+    /// members of the tenant left. A project of the person's own takes the place of a chosen space or space calendar.
+    mutating func setProject(_ id: String, in projects: [ProjectRef], groups: [NewItemCalendarGroup]) {
         if Self.space(of: id, in: projects) != Self.space(of: projectId, in: projects) { assignees = nil }
         projectId = id
+        guard isOwn(id, in: projects) else { return }
+        spaceId = ""
+        if Self.isSpaceCalendar(calendarId, in: groups) { calendarId = "" }
+    }
+
+    /// Puts a task in a space, which takes the place of a project of the person's own.
+    mutating func setSpace(_ id: String, in projects: [ProjectRef]) {
+        spaceId = id
+        if !id.isEmpty && isOwn(projectId, in: projects) { projectId = "" }
+    }
+
+    /// Puts an event on a calendar; a space's calendar takes the place of a project of the person's own.
+    mutating func setCalendar(_ id: String, in projects: [ProjectRef], groups: [NewItemCalendarGroup]) {
+        calendarId = id
+        if Self.isSpaceCalendar(id, in: groups) && isOwn(projectId, in: projects) { projectId = "" }
+    }
+
+    private func isOwn(_ id: String, in projects: [ProjectRef]) -> Bool {
+        projects.contains { $0.id == id && $0.spaceId == nil }
+    }
+
+    private static func isSpaceCalendar(_ id: String, in groups: [NewItemCalendarGroup]) -> Bool {
+        groups.contains { group in group.space != nil && group.calendars.contains { $0.id == id } }
     }
 
     /// A chosen project that is gone leaves the item without one; what was typed stays.

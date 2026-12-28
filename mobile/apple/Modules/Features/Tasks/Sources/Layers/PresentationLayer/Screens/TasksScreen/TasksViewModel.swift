@@ -37,7 +37,11 @@ final class TasksViewModel: ObservableObject {
     }
 
     func send(_ action: TasksAction) {
-        if case .openDetails = action { dropAwaitedDetails() }
+        // Other details, or a later change that can move a task, end the wait for the move asked about.
+        switch action {
+        case .openDetails, .moveToProject, .batch: dropAwaitedDetails()
+        default: break
+        }
         model.send(action)
     }
 
