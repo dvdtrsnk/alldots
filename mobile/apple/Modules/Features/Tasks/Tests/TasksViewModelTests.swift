@@ -90,7 +90,7 @@ final class TasksViewModelTests: XCTestCase {
             let viewModel = TasksViewModel(model: model, router: RouterSpy())
             let observer = Task { await viewModel.observe() }
             defer { observer.cancel() }
-            viewModel.openDetailsAfterMove(taskId: "t1")
+            viewModel.openDetails(taskId: "t1", afterMove: true)
 
             // A state from before the move started opens nothing.
             model.publish(TasksState(phase: .content, saving: true))
@@ -122,7 +122,7 @@ final class TasksViewModelTests: XCTestCase {
             let viewModel = TasksViewModel(model: model, router: RouterSpy())
             let observer = Task { await viewModel.observe() }
             defer { observer.cancel() }
-            viewModel.openDetailsAfterMove(taskId: "t1")
+            viewModel.openDetails(taskId: "t1", afterMove: true)
             model.publish(TasksState(phase: .content, move: ItemMoveView(working: true)))
             try await eventually { viewModel.state.move.working }
 
@@ -132,6 +132,14 @@ final class TasksViewModelTests: XCTestCase {
 
             XCTAssertEqual(model.actions, item.sent, item.name)
         }
+    }
+
+    @MainActor
+    func testTheDetailsWithoutAMoveAreAskedForAtOnce() {
+        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
+        let viewModel = TasksViewModel(model: model, router: RouterSpy())
+        viewModel.openDetails(taskId: "t1", afterMove: false)
+        XCTAssertEqual(model.actions, [.openDetails(taskId: "t1")])
     }
 
     @MainActor

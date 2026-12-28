@@ -179,10 +179,12 @@ final class AppComposition: ObservableObject {
         AppHabitsRouter { [weak self] taskId, spaceId in
             guard let self else { return AnyView(EmptyView()) }
             let target = ItemDetailsTarget(kind: .task, id: taskId, tab: tab, space: spaceId)
-            // The habits present them in a sheet of their own, which no stack knows, so the sheet follows a move of
-            // its task itself; no later screen of a stack covers it.
+            // The habits present them in a sheet of their own, which no stack knows: the sheet follows a move of its
+            // task itself and tells that it opened, and no later screen of a stack covers it.
             return AnyView(
-                MovedDestination(.details(target), composition: self).environment(\.isCovered, false)
+                MovedDestination(.details(target), composition: self)
+                    .environment(\.stackDepth, nil)
+                    .onAppear { [weak self] in _ = self?.navigation.moved.opened() }
             )
         }
     }

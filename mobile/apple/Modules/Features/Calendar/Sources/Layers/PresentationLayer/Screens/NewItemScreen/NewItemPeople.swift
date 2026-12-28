@@ -10,7 +10,9 @@ public struct NewItemPeople {
     /// What the row says for the people picked, `nil` for a task left alone.
     let summary: @MainActor ([String]?) -> String
     /// The member picker of the tenant `spaceId` with `chosen` picked; `confirmed` gets whom the person ended with.
-    let picker: @MainActor (_ spaceId: String, _ chosen: [String], _ confirmed: @escaping @MainActor ([String]) -> Void) -> AnyView
+    let picker: @MainActor (
+        _ spaceId: String, _ chosen: [String], _ confirmed: @escaping @MainActor ([String]) -> Void
+    ) -> AnyView
 
     // MARK: - Init
     public init(

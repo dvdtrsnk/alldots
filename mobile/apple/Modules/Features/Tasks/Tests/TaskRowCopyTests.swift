@@ -23,6 +23,12 @@ final class TaskRowCopyTests: XCTestCase {
         }
     }
 
+    func testTheLabelOfTheAssigneesNamesThem() {
+        let label = TaskRowView.assignedLabel(["Eva", "Petr"])
+        XCTAssertTrue(label.contains("Eva") && label.contains("Petr"), label)
+        XCTAssertFalse(label.contains("tasks.row"), label)
+    }
+
     func testTheProjectLabelSaysThatAProjectIsShared() {
         let own = TaskRow(id: "a", title: "a", projectTitle: "Domov")
         let shared = TaskRow(id: "b", title: "b", projectTitle: "Chata", projectShared: true)

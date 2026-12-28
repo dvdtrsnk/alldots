@@ -203,13 +203,28 @@ final class TaskDraftTests: XCTestCase {
             ("same tenant", "sub", false),
             ("another shared project", "other", true),
             ("a personal project", "own", true),
-            ("no project", nil, true)
+            ("no project", nil, true),
+            ("a project nobody offers", "gone", false)
         ]
         for item in cases {
             var draft = TaskDraft(row: sharedRow)
             draft.projectId = item.project
             XCTAssertEqual(draft.leavesTenant(of: sharedRow, in: projects), item.leaves, item.name)
         }
+    }
+
+    func testPeopleAreNotSentForATaskThatChangedItsTenantSinceTheCardOpened() {
+        var draft = TaskDraft(row: sharedRow)
+        draft.title = "Koupit štětec"
+        draft.assignees = ["u2"]
+        let moved = TaskRow(id: "t2", title: "Koupit barvu", projectId: "other", spaceId: "s2")
+        let rename = TasksAction.rename(taskId: "t2", title: "Koupit štětec")
+
+        XCTAssertEqual(draft.change(of: sharedRow, live: moved), .batch([rename], shown: ShownTask(sharedRow)))
+        XCTAssertEqual(
+            draft.change(of: sharedRow, live: sharedRow),
+            .batch([rename, .setAssignees(taskId: "t2", userIds: ["u2"])], shown: ShownTask(sharedRow))
+        )
     }
 
     func testANewTaskIsSentWithThePeopleAsPicked() {
@@ -251,18 +266,21 @@ final class TaskDraftTests: XCTestCase {
 
     @MainActor
     func testThePickerFillsOnlyTheCardItWasOpenedFor() {
-        let pick = MemberPick(spaceId: "s1", chosen: [], taskId: "t2")
         var session = TasksScreen.EditSession(target: .existing(sharedRow), draft: TaskDraft(row: sharedRow))
-        session.take(["u2"], from: pick, projects: projects)
-        XCTAssertEqual(session.draft.assignees, ["u2"])
+        let pick = MemberPick(spaceId: "s1", chosen: [], sessionId: session.id)
 
-        var moved = TasksScreen.EditSession(target: .existing(sharedRow), draft: TaskDraft(row: sharedRow))
+        var moved = session
         moved.draft.setProject("other", in: projects)
         moved.take(["u2"], from: pick, projects: projects)
         XCTAssertNil(moved.draft.assignees, "Another tenant's members were not offered")
 
-        var new = TasksScreen.EditSession(target: .new, draft: TaskDraft(date: nil, projectId: "shared"))
-        new.take(["u2"], from: pick, projects: projects)
-        XCTAssertNil(new.draft.assignees, "Another task's card")
+        session.take(["u2"], from: pick, projects: projects)
+        XCTAssertEqual(session.draft.assignees, ["u2"])
+
+        // A refused task takes the place of an empty new card while its picker is open.
+        let empty = TasksScreen.EditSession(target: .new, draft: TaskDraft(date: nil, projectId: "shared"))
+        var other = TasksScreen.EditSession(target: .new, draft: TaskDraft(date: nil, projectId: "shared"))
+        other.take(["u2"], from: MemberPick(spaceId: "s1", chosen: [], sessionId: empty.id), projects: projects)
+        XCTAssertNil(other.draft.assignees, "Another card")
     }
 }

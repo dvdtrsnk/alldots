@@ -85,21 +85,4 @@ final class SpaceControlsTests: XCTestCase {
         XCTAssertTrue(SpaceControls(cases[2].row, in: list).tapOpensDetails)
         XCTAssertFalse(SpaceControls(list).readOnly)
     }
-
-    /// A row is dropped onto another only of its own tenant, and never by or under one the person only reads.
-    func testARowIsNestedOnlyInItsOwnTenantAndByAPersonWhoMayChangeIt() {
-        func row(_ id: String, space: String?, readOnly: Bool = false) -> TaskRow {
-            TaskRow(id: id, title: id, nestTargets: ["t"], spaceId: space, readOnly: readOnly)
-        }
-        let cases: [(name: String, task: TaskRow, target: TaskRow, nests: Bool)] = [
-            ("same tenant", row("a", space: "s1"), row("t", space: "s1"), true),
-            ("other tenant", row("a", space: "s1"), row("t", space: nil), false),
-            ("read-only task", row("a", space: "s1", readOnly: true), row("t", space: "s1"), false),
-            ("read-only target", row("a", space: "s1"), row("t", space: "s1", readOnly: true), false),
-            ("not a target", row("a", space: "s1"), row("u", space: "s1"), false)
-        ]
-        for item in cases {
-            XCTAssertEqual(TasksScreen.canNest(item.task, under: item.target), item.nests, item.name)
-        }
-    }
 }

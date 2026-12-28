@@ -81,7 +81,8 @@ struct TaskDraft: Equatable {
 
     /// Whether the draft takes `row` to another tenant, which the shared layer asks about first.
     func leavesTenant(of row: TaskRow, in projects: [TaskFilterOption]) -> Bool {
-        projectId != row.projectId && Self.space(of: projectId, in: projects) != row.spaceId
+        let chosen = projects.first { $0.id == projectId }
+        return projectId != row.projectId && (projectId == nil || chosen != nil) && chosen?.spaceId != row.spaceId
     }
 
     // MARK: - Actions
@@ -117,9 +118,11 @@ struct TaskDraft: Equatable {
     }
 
     /// The change of `row` that leaving the card sends, with what the card showed of the task; `nil` when nothing
-    /// differs.
-    func change(of row: TaskRow) -> TasksAction? {
-        let actions = actions(changing: row)
+    /// differs. People picked for a task that `live` shows in another tenant by now are dropped: the move gave it.
+    func change(of row: TaskRow, live: TaskRow? = nil) -> TasksAction? {
+        var draft = self
+        if let live, live.spaceId != row.spaceId { draft.assignees = nil }
+        let actions = draft.actions(changing: row)
         return actions.isEmpty ? nil : .batch(actions, shown: ShownTask(row))
     }
 }

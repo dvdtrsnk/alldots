@@ -90,6 +90,33 @@ final class ItemDetailsNavigationTests: XCTestCase {
         )
     }
 
+    /// A sheet that has a question open is not exchanged until it is answered.
+    @MainActor
+    func testTheSheetOfAMovedItemWaitsForItsOpenQuestion() async throws {
+        let space = RecordingSpaceModels()
+        let models = SignedInModels()
+        models.spaceModels["s1"] = space
+        let own = ScriptedItemDetailsScreenModel(state: ItemDetailsState(kind: .task))
+        models.scriptedItemDetails = own
+        let scene = AppComposition(models: models)
+        let window = try SceneWindow(closedAfter: self)
+        try await window.show(AppScene(composition: scene))
+        scene.navigation.select(.calendar)
+        try await eventually { scene.navigation.stack(for: .calendar) != nil }
+        scene.navigation.showDetails(kind: .task, id: "i1", from: .calendar)
+        try await eventually { own.observations == 1 }
+        own.publish(ItemDetailsState(kind: .task, askingScope: true))
+        try await Task.sleep(for: .milliseconds(200))
+
+        scene.navigation.moved.record(move("i1", nil, "s1"))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(space.itemDetails, [], "Held by the question")
+
+        own.publish(ItemDetailsState(kind: .task))
+        try await eventually { space.itemDetails == ["i1"] }
+        window.close()
+    }
+
     /// A task and an event moved into a shared project and out of it are made by the new tenant's factory once, also
     /// when the same move is told again by the scene.
     @MainActor

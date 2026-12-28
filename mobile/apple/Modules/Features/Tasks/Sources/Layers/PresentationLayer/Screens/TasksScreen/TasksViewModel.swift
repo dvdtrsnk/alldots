@@ -41,10 +41,14 @@ final class TasksViewModel: ObservableObject {
         model.send(action)
     }
 
-    /// Opens the Podrobnosti of the task after the move that was just sent is confirmed, cancelled or refused: the
-    /// question cannot be shown under them.
-    func openDetailsAfterMove(taskId: String) {
-        awaitedDetails = (taskId, false)
+    /// Opens the Podrobnosti of the task. With `afterMove` they wait until the move that was just sent is over,
+    /// confirmed, cancelled or refused: its question cannot be shown under them.
+    func openDetails(taskId: String, afterMove: Bool) {
+        if afterMove {
+            awaitedDetails = (taskId, false)
+        } else {
+            send(.openDetails(taskId: taskId))
+        }
     }
 
     /// Another card or other details take the place of the ones that wait for a move.

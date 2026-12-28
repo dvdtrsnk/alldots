@@ -72,11 +72,14 @@ final class HabitsNavigationTests: XCTestCase {
 }
 
 // MARK: - Fixtures
-/// The Podrobnosti of a habit's task in a sheet over a screen that is covered.
+/// The Podrobnosti of a habit's task in a sheet over a screen that is covered, with a later screen on its stack.
 private struct TaskSheet: View {
 
     // MARK: - Dependencies
     let details: AnyView
+
+    @Environment(\.navigator)
+    private var navigator
 
     // MARK: - State
     @State private var isShown = true
@@ -86,6 +89,7 @@ private struct TaskSheet: View {
         Color.clear
             .sheet(isPresented: $isShown) { details }
             .environment(\.isCovered, true)
+            .environment(\.stackDepth, StackDepth(stack: navigator.id, count: navigator.count + 1, hasSheet: false))
     }
 }
 
