@@ -1,5 +1,6 @@
-// The pages of a project on its way back. A page that has an original gets it back with what was written in the space
-// appended to it, one update per update there; a page that has none moves as it is, with its history.
+// The pages of a project on its way back. A page that has an original of this share gets it back with what was written
+// in the space appended to it, one update per update there; an original of an earlier share gets the whole present state
+// of the space's page merged into it. A page that has no original moves as it is, with its history.
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import type { PoolClient } from "pg";
 import * as Y from "yjs";
@@ -9,7 +10,7 @@ import { resolveDocHistoryRetentionDays, retentionHours } from "../docs/docHisto
 import { assertKnownValue } from "../dbRowValidation.js";
 import type { CreatedBy, DocKind } from "../types.js";
 import { insertRows, takeRows } from "./movedRows.js";
-import type { PreparedPage } from "./transferPagesStore.js";
+import { listSharedSourceDocIds, type PreparedPage } from "./transferPagesStore.js";
 import { NotPreparedError } from "./transferStorage.js";
 import {
   encodeDoc,
@@ -17,6 +18,7 @@ import {
   lockPageDocs,
   MAX_PAGES_WRITTEN_IN_MOVE,
   readPageSources,
+  removeTrashedPageEntry,
   repointPageBlocks,
   restoreTrashedPageEntry,
   trashedPageEntries,
@@ -55,12 +57,7 @@ export async function readSpacePages(client: PoolClient, itemIds: readonly strin
         WHERE tenant_id = app_tenant_default() AND doc_id = $1 AND expires_at IS NULL AND through_update_id > 0 LIMIT 1`,
       [source.docId],
     );
-    let foldedState: Buffer | null = null;
-    if (folded.rows.length > 0) {
-      const full = await loadFullDoc(client, source.docId);
-      foldedState = encodeDoc(full).state;
-      full.destroy();
-    }
+    const foldedState = folded.rows.length > 0 ? await readWholeState(client, source.docId) : null;
     const written = await client.query(
       "SELECT 1 FROM docs WHERE tenant_id = app_tenant_default() AND id = $1 AND written_at IS NOT NULL",
       [source.docId],
@@ -81,6 +78,16 @@ export async function readSpacePages(client: PoolClient, itemIds: readonly strin
     });
   }
   return pages;
+}
+
+/** The document with all its content as one state; locks it. */
+export async function readWholeState(client: PoolClient, docId: string): Promise<Buffer> {
+  const doc = await loadFullDoc(client, docId);
+  try {
+    return encodeDoc(doc).state;
+  } finally {
+    doc.destroy();
+  }
 }
 
 async function insertUpdate(
@@ -115,9 +122,22 @@ async function hasUpdate(client: PoolClient, docId: string, update: Buffer, crea
   return rows.length > 0;
 }
 
+/**
+ * The update of the space's document up to which an original has it already, out of what a preparation recorded for it.
+ * `undefined` for an original of an earlier share nothing was merged into: it lacks even a page nobody wrote to there.
+ */
+export function mergedThrough(recorded: string | undefined, earlierShare: boolean): string | undefined {
+  return recorded ?? (earlierShare ? undefined : "0");
+}
+
 export interface AppendOptions {
   /** Updates up to this id of the space's document are in the original already. */
   since: string;
+  /**
+   * For an original of an earlier share: the whole present state of the space's page, merged as one update in place of
+   * the updates there.
+   */
+  wholeState?: Buffer;
   /** By the copy's id, the id of what the `page` blocks of the original named before. */
   originalsOfCopies: ReadonlyMap<string, string>;
   /** Keeps the version from before the return in the history: for an original its owner could edit meanwhile. */
@@ -125,8 +145,34 @@ export interface AppendOptions {
 }
 
 /**
- * Appends what was written in the space to the original, so it has the content of the space's page. An update the
- * original holds already is not appended again, so this may run at any time before the move and again in it.
+ * The entries of `trashedPages` of an original of an earlier share that the merge does not bring itself: a page that is
+ * still in the trash of the tenant in scope keeps its own, one that left it since loses it.
+ */
+async function sortEarlierEntries(
+  client: PoolClient,
+  entries: ReadonlyMap<string, unknown>,
+  wholeState: Buffer,
+): Promise<{ kept: Map<string, unknown>; gone: string[] }> {
+  const space = new Y.Doc();
+  Y.applyUpdate(space, wholeState);
+  const inSpace = trashedPageEntries(space);
+  space.destroy();
+  const own = [...entries].filter(([pageId]) => !inSpace.has(pageId));
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id::text FROM items
+      WHERE tenant_id = app_tenant_default() AND id::text = ANY($1::text[]) AND deleted_at IS NOT NULL`,
+    [own.map(([pageId]) => pageId.toLowerCase())],
+  );
+  const trashed = new Set(rows.map((row) => row.id));
+  return {
+    kept: new Map(own.filter(([pageId]) => trashed.has(pageId.toLowerCase()))),
+    gone: own.map(([pageId]) => pageId).filter((pageId) => !trashed.has(pageId.toLowerCase())),
+  };
+}
+
+/**
+ * Brings the content of the space's page into the original. An update or a state the original holds already changes
+ * nothing, so this may run at any time before the move and again in it.
  */
 export async function appendToOriginal(
   client: PoolClient,
@@ -137,10 +183,13 @@ export async function appendToOriginal(
   const doc = await loadFullDoc(client, docId);
   try {
     const before = encodeDoc(doc);
-    const trashedBefore = trashedPageEntries(doc);
+    const { wholeState } = options;
+    const { kept, gone } = wholeState
+      ? await sortEarlierEntries(client, trashedPageEntries(doc), wholeState)
+      : { kept: trashedPageEntries(doc), gone: [] };
     let last: string | null = null;
     let lastEdit: { at: string; by: CreatedBy } | null = null;
-    for (const row of page.updates) {
+    for (const row of wholeState ? [] : page.updates) {
       if (BigInt(row.id) <= BigInt(options.since)) continue;
       if (await hasUpdate(client, docId, row.update, row.createdAt)) continue;
       Y.applyUpdate(doc, row.update);
@@ -149,13 +198,13 @@ export async function appendToOriginal(
     }
     const captured: Uint8Array[] = [];
     doc.on("update", (update: Uint8Array) => captured.push(update));
-    if (page.foldedState !== null) {
-      Y.applyUpdate(doc, Y.diffUpdate(page.foldedState, Y.encodeStateVector(doc)));
-    }
+    const state = wholeState ?? page.foldedState;
+    if (state !== null) Y.applyUpdate(doc, Y.diffUpdate(state, Y.encodeStateVector(doc)));
     doc.transact(() => {
       repointPageBlocks(doc, options.originalsOfCopies);
-      // Entries the preparation took out of the space's page come back with the sync of a folded history.
-      for (const [pageId, entry] of trashedBefore) restoreTrashedPageEntry(doc, pageId, entry);
+      // Entries the preparation took out of the space's page come back with the sync of a whole state.
+      for (const [pageId, entry] of kept) restoreTrashedPageEntry(doc, pageId, entry);
+      for (const pageId of gone) removeTrashedPageEntry(doc, pageId);
     });
     for (const update of captured) last = await insertUpdate(client, docId, update, "system", null);
     if (last === null) return;
@@ -271,10 +320,46 @@ export interface ReturnedPages {
   arrivingIds: readonly string[];
   prepared: ReadonlyMap<string, PreparedPage>;
   ownerUserId: string;
+  spaceTenantId: string;
+}
+
+const bytea = z
+  .string()
+  .startsWith("\\x")
+  .transform((hex) => Buffer.from(hex.slice(2), "hex"));
+const takenSnapshot = z.object({ doc_id: z.uuid(), state: bytea }).transform((row) => [row.doc_id, row.state] as const);
+const takenUpdate = z.object({ doc_id: z.uuid(), update: bytea }).transform((row) => [row.doc_id, row.update] as const);
+
+/**
+ * What `readWholeState` gives, for a document whose rows were taken out of the space; by the id of the document. The
+ * rows are read on the first call.
+ */
+function takenStates(taken: TakenDocs): (docId: string) => Buffer {
+  let contents: Map<string, Buffer[]> | undefined;
+  const read = () => {
+    const found = new Map<string, Buffer[]>();
+    for (const [docId, bytes] of [
+      ...taken.snapshots.map((row) => takenSnapshot.parse(JSON.parse(row))),
+      ...taken.updates.map((row) => takenUpdate.parse(JSON.parse(row))),
+    ]) {
+      const content = found.get(docId);
+      if (content) content.push(bytes);
+      else found.set(docId, [bytes]);
+    }
+    return found;
+  };
+  return (docId) => {
+    contents ??= read();
+    const doc = new Y.Doc({ gc: false });
+    for (const bytes of contents.get(docId) ?? []) Y.applyUpdate(doc, bytes);
+    const { state } = encodeDoc(doc);
+    doc.destroy();
+    return state;
+  };
 }
 
 /**
- * Gives every returned item its page in the tenant in scope: the original with what was written appended, or the
+ * Gives every returned item its page in the tenant in scope: the original with the content of the space's page, or the
  * document of the space when there is no original, or as the document of a returned page. Throws `NotPreparedError`
  * when too much is left to append.
  */
@@ -288,6 +373,9 @@ export async function bringPages(client: PoolClient, returned: ReturnedPages): P
     [hosts],
   );
   const originals = new Map([...detached, ...attached.rows.map((row) => [row.item_id, row.id] as const)]);
+  const shared = await listSharedSourceDocIds(client, returned.spaceTenantId);
+  const earlier = new Set([...detached.values()].filter((docId) => !shared.has(docId)));
+  const takenState = takenStates(taken);
 
   const moved = new Map<string, string>();
   let changed = 0;
@@ -304,11 +392,13 @@ export async function bringPages(client: PoolClient, returned: ReturnedPages): P
       continue;
     }
     const made = prepared.get(page.itemId);
-    const since = made?.preparedDocId === original ? made.sourceLastUpdateId : "0";
+    const recorded = made?.preparedDocId === original ? made.sourceLastUpdateId : undefined;
+    const since = mergedThrough(recorded, earlier.has(original));
     if (since === page.lastUpdateId) continue;
     if (detached.has(itemId) && ++changed > MAX_PAGES_WRITTEN_IN_MOVE) throw new NotPreparedError("too many pages");
     await appendToOriginal(client, original, page, {
-      since,
+      since: since ?? "0",
+      wholeState: earlier.has(original) ? takenState(page.docId) : undefined,
       originalsOfCopies: originalsOfPages,
       keepVersion: !detached.has(itemId),
     });
