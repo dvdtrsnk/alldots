@@ -51,9 +51,9 @@ let project = Project(
                 // The background tasks that send the Inbox captures waiting in the device's outbox
                 // (`CaptureBackgroundTasks`, iOS only): a processing task that needs the network and an app refresh.
                 "BGTaskSchedulerPermittedIdentifiers": [
-                    "app.alldots.inboxCaptures.send",
-                    "app.alldots.inboxCaptures.refresh",
-                    "app.alldots.notifications.refresh",
+                    "cz.alldots.app.inboxCaptures.send",
+                    "cz.alldots.app.inboxCaptures.refresh",
+                    "cz.alldots.app.notifications.refresh",
                 ],
                 // `remote-notification` lets a silent push wake the app to read its reminders again; `fetch` and
                 // `processing` let the system run the app refresh and processing tasks above.
@@ -73,12 +73,12 @@ let project = Project(
                 // moved to another section (other apps take its title as plain text).
                 "UTExportedTypeDeclarations": [
                     [
-                        "UTTypeIdentifier": "app.alldots.calendar-item",
+                        "UTTypeIdentifier": "cz.alldots.calendar-item",
                         "UTTypeDescription": "Alldots calendar item",
                         "UTTypeConformsTo": ["public.data"],
                     ],
                     [
-                        "UTTypeIdentifier": "app.alldots.collection-item",
+                        "UTTypeIdentifier": "cz.alldots.collection-item",
                         "UTTypeDescription": "Alldots collection item",
                         "UTTypeConformsTo": ["public.data"],
                     ],

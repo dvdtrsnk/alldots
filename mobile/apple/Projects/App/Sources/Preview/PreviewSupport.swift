@@ -26,7 +26,7 @@ final class PreviewSupport: ObservableObject {
     private let retryDelay: Duration
     private let defaults: UserDefaults
     /// The build whose first launch checked whose session the app held; each build checks once.
-    private static let sessionStampKey = "app.alldots.preview.sessionStamp"
+    private static let sessionStampKey = "cz.alldots.preview.sessionStamp"
     private let sessionTimeout: Duration
 
     // MARK: - Init

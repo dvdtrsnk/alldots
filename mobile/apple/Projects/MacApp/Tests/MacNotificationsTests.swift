@@ -57,7 +57,7 @@ final class MacNotificationsTests: XCTestCase {
     }
 
     func testAnotherPersonGetsTheRemindersOfTheOneBeforeRemoved() async throws {
-        defaults.set("https://s.example|old@b.cz", forKey: "app.alldots.notifications.owner")
+        defaults.set("https://s.example|old@b.cz", forKey: "cz.alldots.notifications.owner")
         center.held = ["reminder.old": Self.notification("reminder.old")]
         service.planned = [Self.reminder("new", at: 2_000)]
         notifications.signedIn(as: Self.user("a@b.cz"))
@@ -74,7 +74,7 @@ final class MacNotificationsTests: XCTestCase {
         notifications.reconcile()
         await leaving.value
         try await eventually { Set(self.center.held.keys) == ["reminder.one"] }
-        XCTAssertEqual(defaults.string(forKey: "app.alldots.notifications.owner"), "https://s.example|a@b.cz")
+        XCTAssertEqual(defaults.string(forKey: "cz.alldots.notifications.owner"), "https://s.example|a@b.cz")
     }
 
     // MARK: - Changes
@@ -110,7 +110,7 @@ final class MacNotificationsTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(center.held, [:])
         XCTAssertEqual(service.reads, reads)
-        XCTAssertNil(defaults.string(forKey: "app.alldots.notifications.owner"))
+        XCTAssertNil(defaults.string(forKey: "cz.alldots.notifications.owner"))
     }
 }
 

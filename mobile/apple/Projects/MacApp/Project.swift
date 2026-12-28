@@ -46,12 +46,12 @@ let project = Project(
                 // the same drags offer.
                 "UTExportedTypeDeclarations": [
                     [
-                        "UTTypeIdentifier": "app.alldots.calendar-item",
+                        "UTTypeIdentifier": "cz.alldots.calendar-item",
                         "UTTypeDescription": "Alldots calendar item",
                         "UTTypeConformsTo": ["public.data"],
                     ],
                     [
-                        "UTTypeIdentifier": "app.alldots.semp-target",
+                        "UTTypeIdentifier": "cz.alldots.semp-target",
                         "UTTypeDescription": "Alldots object for Semp",
                         "UTTypeConformsTo": ["public.data"],
                     ],

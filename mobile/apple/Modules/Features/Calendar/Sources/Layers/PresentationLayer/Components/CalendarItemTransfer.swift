@@ -9,7 +9,7 @@ struct CalendarItemTransfer: Codable, Transferable {
 
     // MARK: - Constants
     /// The type of the drag's own representation, declared by the app; read only by Alldots.
-    static let typeIdentifier = "app.alldots.calendar-item"
+    static let typeIdentifier = "cz.alldots.calendar-item"
 
     // MARK: - Properties
     let id: String

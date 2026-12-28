@@ -1,3 +1,4 @@
+import CoreKit
 import XCTest
 
 @testable import Alldots
@@ -17,13 +18,22 @@ final class DebugMenuAccessTests: XCTestCase {
     @MainActor
     func testTheDevBuildShowsTheMenuWithoutTaps() throws {
         let defaults = try makeDefaults()
-        XCTAssertTrue(DebugMenuAccess(variant: .dev, defaults: defaults).isAvailable)
+        XCTAssertTrue(DebugMenuAccess(variant: .dev, preview: nil, defaults: defaults).isAvailable)
+    }
+
+    @MainActor
+    func testAPreviewBuildShowsTheMenuWithoutTaps() throws {
+        let defaults = try makeDefaults()
+        let preview = PreviewConfiguration(
+            serverURL: "https://preview.example", label: "T1", iteration: 1, email: "a@b.cz", password: "x"
+        )
+        XCTAssertTrue(DebugMenuAccess(variant: .prod, preview: preview, defaults: defaults).isAvailable)
     }
 
     @MainActor
     func testTheProductionBuildHidesTheMenuUntilTheSeventhTap() throws {
         let defaults = try makeDefaults()
-        let access = DebugMenuAccess(variant: .prod, defaults: defaults)
+        let access = DebugMenuAccess(variant: .prod, preview: nil, defaults: defaults)
         XCTAssertFalse(access.isAvailable)
         for _ in 1..<DebugMenuAccess.tapsToUnlock { access.registerVersionTap() }
         XCTAssertFalse(access.isAvailable, "Six taps must not unlock the menu")
@@ -34,9 +44,9 @@ final class DebugMenuAccessTests: XCTestCase {
     @MainActor
     func testTheUnlockOutlivesARestart() throws {
         let defaults = try makeDefaults()
-        let access = DebugMenuAccess(variant: .prod, defaults: defaults)
+        let access = DebugMenuAccess(variant: .prod, preview: nil, defaults: defaults)
         for _ in 0..<DebugMenuAccess.tapsToUnlock { access.registerVersionTap() }
-        XCTAssertTrue(DebugMenuAccess(variant: .prod, defaults: defaults).isAvailable)
+        XCTAssertTrue(DebugMenuAccess(variant: .prod, preview: nil, defaults: defaults).isAvailable)
     }
 }
 

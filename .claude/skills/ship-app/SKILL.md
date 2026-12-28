@@ -1,9 +1,14 @@
 ---
 name: ship-app
-description: Build the Alldots iOS app from a committed ref in its production variant and upload it to TestFlight (App Store Connect), or in its dev variant and publish it over RoamRun OTA, with one script. Use when the user asks to send, ship, upload or publish the app to TestFlight, to the App Store, as a prod build, or as a dev build on their iPhone or over RoamRun, or invokes /ship-app.
+description: Build the Alldots iOS app from a committed ref in its production variant and upload it to TestFlight (App Store Connect), or in its dev variant (the app against api-dev.alldots.app, not a thread's preview) and publish it over RoamRun OTA, with one script. Use when the user asks to send, ship, upload or publish the app to TestFlight or the App Store, as a prod build, or asks explicitly for the dev build, or invokes /ship-app. Trying a branch's work on the phone is the `preview` skill, not this one.
 ---
 
 # Ship the app: prod to TestFlight, dev to RoamRun
+
+The difference from the `preview` skill is the backend the build talks to. `preview` publishes a build against the
+thread's own preview backend, to try the branch's work. `ship-app dev` publishes the dev-variant app against the
+shared `api-dev.alldots.app`, only when the user asks for that build or runs `/ship-app`. `ship-app prod` is the only way
+the production build reaches TestFlight.
 
 The app is built in two variants from the same sources. The variant is chosen when the project is generated
 (`TUIST_ALLDOTS_VARIANT=dev tuist generate`; anything else is production):
@@ -11,13 +16,13 @@ The app is built in two variants from the same sources. The variant is chosen wh
 | | prod | dev |
 |---|---|---|
 | bundle id | `app.alldots` | `app.alldots.dev` |
-| name, icon | Alldots, dark mark | Alldots Dev, light mark |
+| name, icon | Alldots, `Resources/AppIcon.icon` (Icon Composer) | Alldots Dev, `AppIconDev` of `Resources/Assets.xcassets` (light mark) |
 | backend a fresh install signs in to | `api.alldots.app` | `api-dev.alldots.app` |
-| debug menu | hidden until the version label at the bottom of the profile sheet is tapped 7 times, then kept shown | always shown |
+| debug menu | hidden until the version label at the bottom of the profile sheet is tapped 7 times, then kept shown (a preview build shows it too) | always shown |
 | distribution | TestFlight (App Store Connect) | RoamRun OTA, Ad Hoc profile |
 
 Both live on one phone side by side. The backend can still be switched in either build with the sign-in form's debug
-code (`0000` as the e-mail, ten taps on Sign in). The variant reaches the app through `AlldotsVariant` and
+code (`0000` as the e-mail, then five sign-ins in a row; `DebugMenuGesture` counts five). The variant reaches the app through `AlldotsVariant` and
 `AlldotsDefaultServerEnvironment` of its Info.plist (`BuildVariant`, `DebugMenuAccess`,
 `DefaultsServerEnvironmentStorage`); the manifests are `Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift`
 (`AppVariant`) and `Projects/App/Project.swift`.
@@ -35,7 +40,7 @@ are not in the build and nothing in your worktree changes.
 Options: `--ref <git-ref>`, `--build <n>`, `--repo <path>`, `--dry-run` (stop after the project is generated),
 `--no-upload` (prod: export the `.ipa` and stop). Call it with the sandbox disabled and a 600000 ms timeout:
 archiving and provisioning need the network and the Xcode account, and a run takes 5 to 15 minutes. Every step
-prints PASS or stops with FAIL and the last 40 lines of its log; the last line starts with `DONE`.
+prints PASS or stops with FAIL and the last 40 lines of its log; a finished run ends with a line starting `DONE`, and a `--dry-run` with `dry run: stopping before the archive`.
 
 Build numbers: prod uses the minutes since 2026-01-01 UTC (it must fit a 32-bit Int, because Gradle reads the same number as versionCode), so every upload is above the previous one without asking App
 Store Connect; dev uses RoamRun's highest build for `app.alldots.dev` plus one. The version bump and the signing
@@ -62,14 +67,18 @@ A mismatch stops the run. The archive's `aps-environment` is development; the ex
 - `export` with "No Accounts" or an upload error about the app: the Xcode account or the missing app record above.
 - `export` with "Copy failed": Xcode runs `rsync --extended-attributes`, which a Homebrew `rsync` earlier on PATH
   rejects; the script puts `/usr/bin` first for the export, so keep that.
-- Validation errors about the icon: `Projects/App/Resources/Assets.xcassets` holds `AppIcon` and `AppIconDev`
-  (1024 px, opaque); keep them opaque and without alpha.
+- Validation errors about the icon: the production icon is the Icon Composer file `Projects/App/Resources/AppIcon.icon`;
+  the dev icon is `AppIconDev` in `Projects/App/Resources/Assets.xcassets` (1024 px, opaque, no alpha).
+- `publish to RoamRun` with "OTA page answers ...": the script no longer restarts RoamRun, because that app is shared
+  with the other threads' previews. Tell the user the OTA page is down and ask before you restart it.
 - An anchor not found in `version and signing`: the project files changed shape; update the regex in the script,
   then rerun with `--dry-run`.
 - `tuist install` asking for a version: the `tuist` on PATH is the old tuistenv wrapper; the script already uses
   `~/.tuist/Versions/<pinned>/tuist`, so run that binary yourself when generating by hand.
 
 ## Known limits of the dev build
+
+- The bundled App blocking and sleep shortcuts name `app.alldots`, so in the dev build they act on the production app.
 
 - Universal links (`applinks:alldots.app`) and Sign in with Apple only fully work for `app.alldots`; the dev
   bundle id has the entitlements, but alldots.app's association file names the production app.

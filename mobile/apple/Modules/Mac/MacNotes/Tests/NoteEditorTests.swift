@@ -217,7 +217,7 @@ final class NoteEditorTests: XCTestCase {
         let note = NoteEditorFixture("")
         note.type("```# a *b* __c__ - `d` /")
         XCTAssertFalse(note.editor.slashMenu.isOpen)
-        let pasteboard = NSPasteboard(name: NSPasteboard.Name("app.alldots.notes.tests"))
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("cz.alldots.notes.tests"))
         pasteboard.clearContents()
         pasteboard.setString("\n# x\n\n  y", forType: .string)
         note.editor.paste(from: pasteboard)

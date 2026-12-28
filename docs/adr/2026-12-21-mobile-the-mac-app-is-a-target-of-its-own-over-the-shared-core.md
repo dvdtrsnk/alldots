@@ -21,7 +21,7 @@ values, so a second UI repeats no rule.
 
 ## Decision
 
-- `apple/Projects/MacApp` (target and scheme `AlldotsMac`, product name `Alldots`, bundle id `app.alldots`) is the
+- `apple/Projects/MacApp` (target and scheme `AlldotsMac`, product name `Alldots`, bundle id `cz.alldots.app`) is the
   Mac app. `apple/Projects/App` (`Alldots`), `Modules/Features/*` and `Modules/Core/NoteEditor` build for iPhone and
   iPad only. CoreKit, DesignSystem and Dependencies build for both. This amends
   [[2026-10-24-kotlin-multiplatform-below-native-mobile-ui]], whose "one SwiftUI codebase" for iOS and macOS holds for

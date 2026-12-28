@@ -22,8 +22,8 @@ final class KeychainSessionStorage: NSObject, SharedSDK.SessionStorage, @uncheck
     /// password of the keychain to read the session of another copy.
     static func service(ofBundle bundle: String?) -> String {
         let released = "app.alldots"
-        guard let bundle, bundle.hasPrefix(released + ".") else { return "app.alldots.session" }
-        return "app.alldots.session" + bundle.dropFirst(released.count)
+        guard let bundle, bundle.hasPrefix(released + ".") else { return "cz.alldots.session" }
+        return "cz.alldots.session" + bundle.dropFirst(released.count)
     }
 
     // MARK: - Protocol conformance

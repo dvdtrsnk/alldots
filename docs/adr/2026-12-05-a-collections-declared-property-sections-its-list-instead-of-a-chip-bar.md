@@ -42,7 +42,7 @@ That record's other decision, that collections have no area target, is not affec
 - The filter sheet still offers the declared property, even before the schema knows any of its values, and a row
   still lists its values in its subtitle.
 - On Apple, a row is dragged as `CollectionItemTransfer`, a `Codable` `Transferable` of the app's exported type
-  `app.alldots.collection-item` (its title as plain text for other apps), declared in the app's Info.plist beside the
+  `cz.alldots.collection-item` (its title as plain text for other apps), declared in the app's Info.plist beside the
   calendar's item type. A SwiftUI `List` keeps a drag among its own rows to itself and takes the drop only in the
   section it started from, so while the sections are movable the list is drawn as grouped cards on a scroll view
   instead of a `List`. Each section, its heading included, takes the drop and proposes a move, so the system draws

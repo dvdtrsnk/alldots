@@ -32,7 +32,7 @@ public enum AppVariant {
     case prod
     case dev
 
-    /// The value of `AlldotsVariant` in the Info.plist, which `AppVariant` of the app reads.
+    /// The value of `AlldotsVariant` in the Info.plist, which `BuildVariant` of the app reads.
     public var key: String { self == .dev ? "dev" : "prod" }
     public var bundleId: String { self == .dev ? "\(ProjectConfiguration.appleBundleId).dev" : ProjectConfiguration.appleBundleId }
     public var displayName: String { self == .dev ? "\(ProjectConfiguration.appName) Dev" : ProjectConfiguration.appName }

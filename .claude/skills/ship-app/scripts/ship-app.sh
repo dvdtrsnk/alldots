@@ -182,12 +182,6 @@ run roamrun-ota roamrun ota "$ipa"
 cat "$logs/roamrun-ota.log"
 ota_url="https://megumethods-mac-mini.taile37a99.ts.net:41443/"
 code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$ota_url" || true)"
-if [[ "$code" != "200" ]]; then
-  echo "OTA page answered $code; restarting RoamRun.app"
-  osascript -e 'quit app "RoamRun"' >/dev/null 2>&1 || true
-  sleep 3; open -a RoamRun; sleep 8
-  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$ota_url" || true)"
-fi
-[[ "$code" == "200" ]] || { echo "FAIL OTA page answers $code: $ota_url" >&2; exit 1; }
+[[ "$code" == "200" ]] || { echo "FAIL OTA page answers $code: $ota_url (RoamRun is shared with other threads; ask before restarting it)" >&2; exit 1; }
 echo "PASS OTA page $ota_url"
 echo "DONE Alldots (dev) build $build from $sha published; ipa kept at $ipa"

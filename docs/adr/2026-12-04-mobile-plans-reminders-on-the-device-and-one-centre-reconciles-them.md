@@ -61,7 +61,7 @@ owner limited the alarms of the centre to the sleep alarms and the wake missions
   by default and turning a switch on is otherwise the only moment the app asks.
 - **Triggers.** A signed-in scene that shows or becomes active; two seconds after the last of a burst of kept-data
   changes; a change of the device's clock or time zone; a silent `remindersResync` push; the iOS app refresh task
-  `app.alldots.notifications.refresh`, which asks to run every four hours (and is listed in
+  `cz.alldots.app.notifications.refresh`, which asks to run every four hours (and is listed in
   `BGTaskSchedulerPermittedIdentifiers`); the App Shortcut "Refresh Alldots" (`RefreshAlldotsIntent`), which sends
   the waiting captures and reconciles; and a text or a scan kept through `AddToInboxIntent` or
   `ScanIntoInboxIntent`. The server's silent pushes remain an extra trigger, not the source of the plan.

@@ -3,7 +3,8 @@ import Foundation
 
 /// The shared layer's `ServerEnvironmentStorage` in the user defaults: the key of the deployment the app signs in to,
 /// which the debug menu chooses. Every scene of the process reads the same value. Until one is chosen the build's own
-/// default (`AlldotsDefaultServerEnvironment` of the Info.plist: `development` for the dev build) applies.
+/// default (`AlldotsDefaultServerEnvironment` of the Info.plist: `development` for the dev build) applies, except in a
+/// preview build, which has its own backend to start on.
 ///
 /// A preview build forgets a choice made on an earlier build: each preview build starts on its own preview backend,
 /// so that installing the next iteration is enough to try it, while a choice made in this build is kept.
@@ -19,7 +20,7 @@ final class DefaultsServerEnvironmentStorage: NSObject, SharedSDK.ServerEnvironm
     // MARK: - Init
     init(
         defaults: UserDefaults = .standard,
-        key: String = "app.alldots.serverEnvironment",
+        key: String = "cz.alldots.serverEnvironment",
         preview: PreviewConfiguration? = .current,
         buildDefault: String? = Bundle.main.object(forInfoDictionaryKey: "AlldotsDefaultServerEnvironment") as? String
     ) {
@@ -27,7 +28,7 @@ final class DefaultsServerEnvironmentStorage: NSObject, SharedSDK.ServerEnvironm
         self.key = key
         stampKey = "\(key).previewStamp"
         previewStamp = preview?.stamp
-        self.buildDefault = buildDefault?.isEmpty == false ? buildDefault : nil
+        self.buildDefault = preview == nil && buildDefault?.isEmpty == false ? buildDefault : nil
     }
 
     // MARK: - Protocol conformance

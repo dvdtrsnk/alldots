@@ -30,7 +30,7 @@ public final class DeviceCodeScanner: ObservableObject {
 
     // MARK: - Properties
     let session = AVCaptureSession()
-    private let queue = DispatchQueue(label: "app.alldots.codeScanner")
+    private let queue = DispatchQueue(label: "cz.alldots.app.codeScanner")
     private var metadata: AVCaptureMetadataOutput?
     private var video: AVCaptureVideoDataOutput?
 
