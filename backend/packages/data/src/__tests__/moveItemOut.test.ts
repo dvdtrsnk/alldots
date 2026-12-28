@@ -10,7 +10,9 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
+import * as Y from "yjs";
 import { z } from "zod";
+import { readPageBlocks } from "@alldots/block-model";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInSpace } from "@alldots/shared";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
@@ -212,6 +214,20 @@ async function filledProject(owner: ShareOwner, project: string) {
   return { main, series, sub, file, other, subproject, inSubproject, staying };
 }
 
+async function pageTexts(itemId: string): Promise<string[]> {
+  const { rows } = await adminPool.query<{ state: Buffer }>(
+    `SELECT s.state FROM docs d JOIN doc_snapshots s ON s.doc_id = d.id WHERE d.item_id = $1
+     UNION ALL
+     SELECT u.update FROM docs d JOIN doc_updates u ON u.doc_id = d.id WHERE d.item_id = $1`,
+    [itemId],
+  );
+  const doc = new Y.Doc();
+  for (const row of rows) Y.applyUpdate(doc, row.state);
+  return readPageBlocks(doc).map((block) =>
+    block.type === "page" ? "" : block.text.map((run) => run.insert).join(""),
+  );
+}
+
 describe("a move out of a shared project", () => {
   it("takes each item with what hangs on it to the owner alone, and leaves the rest as it was", async () => {
     const { owner, project, shared, filled } = await sharedWith(filledProject);
@@ -327,6 +343,33 @@ describe("a move out of a shared project", () => {
     ).toBe(2);
     const stored = await findStrings(adminPool, owner.tenantId, ["Only mine"]);
     expect(stored).toHaveLength(1);
+  });
+
+  it("gives a page that was moved into the project and written there back into its original", async () => {
+    const { owner, project, shared } = await sharedWith(async () => {});
+    const own = await item(owner, "tasks", { name: "Notes" });
+    await owner.world.run(() => writePageTextBlocks(pool, own, ["Before"]));
+    await moveOut(owner, own, project);
+    await asOwner(owner, shared.spaceId, () => writePageTextBlocks(pool, own, ["There"]));
+
+    const { rows } = await adminPool.query<{ id: string }>(
+      "SELECT id FROM docs WHERE tenant_id = $1 AND item_id = $2",
+      [shared.spaceId, own],
+    );
+    const docId = rows[0]?.id ?? "";
+
+    await moveOut(owner, own, null);
+
+    const user = { userId: owner.userId, personalTenantId: owner.tenantId };
+    expect(await runAsSystem("test", () => locateMovedDocument(pool, user, shared.spaceId, docId))).toEqual({
+      itemId: own,
+      movedTo: null,
+    });
+
+    expect(await tenantsOf(own)).toEqual([owner.tenantId]);
+    expect(await pageTexts(own)).toEqual(["Before", "There"]);
+    expect(await count("docs WHERE detached_item_id = $1 AND tenant_id = $2", [own, owner.tenantId])).toBe(0);
+    expect(await count("docs WHERE item_id = $1", [own])).toBe(1);
   });
 
   it("folds a copied file into the owner's own, linked where both were", async () => {
