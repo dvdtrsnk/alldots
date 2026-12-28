@@ -19,6 +19,13 @@ import { locateMovedDocument } from "../projectTransfer/locateMovedItem.js";
 import { moveItemToProject } from "../projectTransfer/moveItemToProject.js";
 import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferSteps.js";
 import { addMailAccount, copyConversations, receiveMail } from "../testSupport/projectMailFixtures.js";
+import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import {
+  FakeCalendarProvider,
+  remoteEvent,
+  syncAccountCalendars,
+  syncedEventId,
+} from "../testSupport/accountCalendarFixture.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { addAgentSetup } from "../testSupport/projectMoveAgentFixtures.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
@@ -832,6 +839,68 @@ it("tells a socket that still opens the old page in the first space where it wen
   expect(await where()).toMatchObject(there);
   await runTransferStrictly(pool, (await endShare(pool, owner, project)).id);
   expect(await where()).toMatchObject(there);
+});
+
+it.each([
+  ["was not saved", "failed", null, "eventsNotSaved"],
+  ["waits for a sign-in", "pending", "reauthorizationRequired", "calendarSignIn"],
+])("is refused, with the event, when a change of one %s, and made after the next change", async (...row) => {
+  const [, status, code, reason] = row;
+  const { owner, shared, to, filled: project } = await twoShared(async (_person, root) => root);
+  const fake = new FakeCalendarProvider();
+  fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "work", color: null, readOnly: false, ctag: null });
+  fake.putEvent("work", remoteEvent("standup", { name: "Standup", date: "2027-01-06" }));
+  await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+  const synced = await syncedEventId(adminPool, owner.tenantId, "standup");
+  const { eventId } = await runAsSystem("test", () =>
+    attachEventToSpace(pool, {
+      userId: owner.userId,
+      eventId: synced,
+      spaceId: shared.spaceId,
+      projectId: project,
+      privateDetails: false,
+    }),
+  );
+  const world = await spaceWorld(pool, shared);
+  const rename = (name: string) =>
+    asOwner(owner, shared.spaceId, () =>
+      world.cp.updateItem(
+        { databaseId: world.databaseId("events"), itemId: eventId, propertiesPatch: { name } },
+        owner.userId,
+        owner.userId,
+        { writerKind: "user" },
+      ),
+    );
+  await rename("Changed");
+  const { rowCount } = await adminPool.query(
+    "UPDATE bound_event_push_state SET status = $3, last_error_code = $4 WHERE tenant_id = $1 AND event_item_id = $2",
+    [shared.spaceId, eventId, status, code],
+  );
+  expect(rowCount).toBe(1);
+  const refusal = { code: "item_not_shareable", details: { reason, events: [{ id: eventId, name: "Changed" }] } };
+  const before = await written(owner.tenantId, shared.spaceId, to.shared.spaceId);
+
+  await expect(move(owner, eventId, to.project)).rejects.toMatchObject(refusal);
+  await expect(move(owner, eventId, to.project, true)).rejects.toMatchObject(refusal);
+  expect(await written(owner.tenantId, shared.spaceId, to.shared.spaceId)).toEqual(before);
+
+  await rename("Changed again");
+  await adminPool.query(
+    "UPDATE bound_event_push_state SET status = 'pending', last_error_code = NULL WHERE event_item_id = $1",
+    [eventId],
+  );
+  await moveOut(owner, eventId, to.project);
+
+  expect(await tenantsOf(eventId)).toEqual([to.shared.spaceId]);
+  expect(
+    await count("bound_event_push_state WHERE tenant_id = $1 AND event_item_id = $2", [to.shared.spaceId, eventId]),
+  ).toBe(1);
+  expect(
+    await count("space_event_bindings WHERE tenant_id = $1 AND event_id = $2 AND state = 'active'", [
+      to.shared.spaceId,
+      eventId,
+    ]),
+  ).toBe(1);
 });
 
 /**
