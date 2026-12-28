@@ -199,24 +199,21 @@ iPhone and iPad app; the Mac app differs in this:
   navigation with `RecordingMacNavigator`.
 - `MacNotifications` schedules the reminders and sets the Dock badge; the Mac has no
   silent pushes, system alarms, background tasks or App Intents.
-- Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project), the
-  waiting invitations, on top of the sidebar and in the Settings window, the mark and the rights
-  of a shared project in the sidebar, which lists none while no space is offered, and their
-  pages of items, collections and notes. The sheet takes a project id
-  alone, and the shared layer finds the tenant; the invitations take none and are answered
-  by their own id. A `MacDestination` names its tenant (`spaceId`, `nil` for the person's
-  own), and `contentModels` are the models of it. An area without a page for a tenant
-  answers `nil`, and the shell shows a placeholder.
-  `openSharedProject` of `MacWindowModel`, for an accepted
-  invitation and a notification, opens the page of the project. CoreKit's `SpacesOffer`
-  passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK` on macOS, and the shared
-  layer then merges no space into the search, the calendar, the lists, the Inbox and the
-  reminders of the personal tenant (`offeredSpaces`). A notification that names a task or an
-  event of a space opens nothing. What the person's own Inbox and Semp tell of a
-  space is still said in words: that a card was saved into one, what an undo left there, and
-  how work handed off to one ended, whose links open web pages only. The number on the Dock
-  icon is the server's count over all of the person's tenants, as on every device, so it
-  includes requests of a space.
+- Of shared projects it has what the iPhone app has: the sharing sheet (`MacSharing`,
+  "Share…" of a project), the waiting invitations, on top of the sidebar and in the Settings
+  window, the mark and the rights of a shared project, and pages of a tenant in every area.
+  The sheet takes a project id alone, and the shared layer finds the tenant; the invitations
+  take none and are answered by their own id. A `MacDestination` names its tenant (`spaceId`,
+  `nil` for the person's own), and `contentModels` are the models of it. An effect of a
+  screen names the tenant of what it opens. `openSharedProject` of `MacWindowModel`, for an
+  accepted invitation and a notification, opens the page of the project. CoreKit passes
+  `offersSpaces = true` to `HomeSDK` and `DevicePushSDK`, so the shared layer merges shared
+  projects into the search, the calendar, the lists, the Inbox and the reminders of the
+  personal tenant (`offeredSpaces`), as on the iPhone. A notification that names a task or an
+  event of a shared project opens it in its tenant. Semp takes an item of every tenant as
+  what a question is about, but a run of the person's own only. The number on the Dock icon
+  is the server's count over all of the person's tenants, as on every device, so it includes
+  requests of a shared project.
 - A link on a page of a tenant takes the tenant of its target by the rule of `itemTenant`
   (`MacCollections`): a project says its own, anything else without one is in the tenant of
   what holds the link. A session of an item (`ItemSessions`) belongs to an id and a tenant.
@@ -1232,7 +1229,7 @@ Transcripts on. A change reported while a write of the page is under way does no
 once more when it ended. The page lists the event's tasks, its transcripts' action items and its recordings, with the
 recorder sending to the event's page in the space. `MeetingState.attendance` carries who the event invites and how each
 answered, and `MeetingState.showsPeople` says whether a page has people to list; the Apple screens use neither yet (the
-iPhone and iPad hide the people of a space's event, and the Mac has no page of a space's event). Invitations and notes are not
+iPhone, iPad and Mac hide the people of a space's event). Invitations and notes are not
 written from the page and the invitee picker is empty. For a
 viewer (`MeetingState.readOnly`) the page adds and finishes nothing and shows no recorder or import. When the server
 refuses a viewer the page of an occurrence
