@@ -183,7 +183,6 @@ extension ItemDetailsPage {
     }
 }
 
-// MARK: - Habit
 // MARK: - Event
 extension ItemDetailsPage {
 

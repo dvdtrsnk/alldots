@@ -153,7 +153,9 @@ internal class BringCopyFlow(
         request = null
         set(null)
         scope.launch {
-            (answer(link) as? Answer.Rejected)?.let { failed(it.kind) }
+            val answered = withContext(NonCancellable) { answer(link) }
+            ensureActive()
+            (answered as? Answer.Rejected)?.let { failed(it.kind) }
             asked.finished()
         }
         askNext()

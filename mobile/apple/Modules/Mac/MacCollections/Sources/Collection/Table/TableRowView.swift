@@ -130,6 +130,7 @@ private extension TableRowView {
         .frame(width: titleWidth, alignment: .leading)
         .frame(maxHeight: .infinity)
         .clipped()
+        .help(lock?.macText ?? "")
         .keyboardRing(isShown: isCurrent(TableCursor.title))
         .overlay(alignment: .trailing) { TableMetrics.line.frame(width: 1) }
     }

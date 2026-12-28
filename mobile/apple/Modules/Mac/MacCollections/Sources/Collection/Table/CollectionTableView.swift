@@ -242,7 +242,8 @@ extension CollectionTableView {
             ids: cursor.targets(of: row.ref, in: rows.map(\.ref)),
             state: state,
             page: page,
-            rename: { startEditing(TableCursor.Cell(row: row.ref, column: TableCursor.title)) }
+            rename: table.locks[row.ref.id] == nil
+                ? { startEditing(TableCursor.Cell(row: row.ref, column: TableCursor.title)) } : nil
         )
     }
 }
