@@ -35,7 +35,8 @@ final class NoteReadOnlyTests: XCTestCase {
     func testABoxIsNotTicked() throws {
         let model = ScriptedNoteEditorScreenModel(state: state(readOnly: true))
         let fixture = NoteEditorFixture(model: model)
-        let box = try XCTUnwrap(fixture.view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement }.first)
+        let children = fixture.view.accessibilityChildren()
+        let box = try XCTUnwrap(children?.compactMap { $0 as? NSAccessibilityElement }.first)
         _ = box.accessibilityPerformPress()
         XCTAssertEqual(model.actions, [])
     }

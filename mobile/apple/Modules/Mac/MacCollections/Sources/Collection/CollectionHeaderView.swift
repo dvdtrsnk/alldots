@@ -40,7 +40,8 @@ struct CollectionHeaderView: View {
                 controls
             }
             if !state.unavailableProjects.isEmpty {
-                Text("collection.unavailable \(state.unavailableProjects.formatted(.list(type: .and)))", bundle: .module)
+                let names = state.unavailableProjects.formatted(.list(type: .and))
+                Text("collection.unavailable \(names)", bundle: .module)
                     .font(MacTypography.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier(MacCollectionsIdentifiers.unavailable)

@@ -105,9 +105,12 @@ final class ItemSessionsTests: XCTestCase {
 
     func testASessionThatIsStillSavingStays() {
         let sessions = ItemSessions()
-        _ = sessions.session("saving", databaseKey: nil, spaceId: nil, models: factory(ItemState(phase: .content, saving: true)))
+        let saving = factory(ItemState(phase: .content, saving: true))
+        _ = sessions.session("saving", databaseKey: nil, spaceId: nil, models: saving)
         let models = factory(ItemState(phase: .content))
-        for id in ["i1", "i2", "i3", "i4", "i5"] { _ = sessions.session(id, databaseKey: nil, spaceId: nil, models: models) }
+        for id in ["i1", "i2", "i3", "i4", "i5"] {
+            _ = sessions.session(id, databaseKey: nil, spaceId: nil, models: models)
+        }
         XCTAssertEqual(sessions.open.map(\.id), ["saving", "i2", "i3", "i4", "i5"])
     }
 
