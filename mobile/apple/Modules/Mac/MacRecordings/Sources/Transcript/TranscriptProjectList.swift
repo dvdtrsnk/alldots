@@ -94,3 +94,15 @@ private extension TranscriptProjectList {
         )
     }
 }
+
+// MARK: - Preview
+#Preview("Projects") {
+    TranscriptProjectList(
+        picker: TranscriptProjectPicker(
+            projects: [ProjectRef(id: "p1", title: "Cottage", spaceId: "s1", isShared: true)], phase: .ready
+        ),
+        currentId: "p1",
+        send: { _ in }
+    )
+    .frame(width: 300)
+}
