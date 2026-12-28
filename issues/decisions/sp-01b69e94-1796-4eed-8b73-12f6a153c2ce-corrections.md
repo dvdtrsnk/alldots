@@ -52,6 +52,7 @@ Exact changes:
 - ````` which hides them there, goes. ````` became ````` which hides them there, goes. The organizer and the attendees who are not among the people of the event, by name or address and each once, come from the shared layer as `MeetingState.invitedNames`. `````
 - ````` The rows of the shared projects below a personal one stand under its "Mail". ````` became ````` The rows of the shared projects below a personal one stand under its "Mail"; the shared layer brings them (`MergedCollectionReads`). `````
 - ````` - mobile/scripts/architecture-policy.json, mobile/docs/architecture.md ````` became ````` - mobile/shared/{data,presentation} with their tests (`MergedCollectionReads`: the rows of the shared projects under the person's own "Mail"; `MeetingState.invitedNames`), mobile/apple/Modules/Core/CoreKit with its tests (the same field)⏎- mobile/scripts/architecture-policy.json, mobile/docs/architecture.md `````
+- ````` does the Mac beside it. ````` became ````` does the Mac after it. `````
 
 ## Actor and model
 
