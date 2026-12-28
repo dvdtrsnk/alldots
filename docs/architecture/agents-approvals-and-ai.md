@@ -708,6 +708,9 @@ run is flagged counts too, for the history carries the text on. A run of a threa
 that needs no approval of its own is held for one (`createApprovalGatedMcpInvokeTool`). No tool sends mail without a
 person's approval anyway.
 
+A run that a hand-off starts from a run holding such text is flagged too, and so is the run that continues after the
+outcome of an approved operation in a shared project.
+
 ### Handing work to a space
 
 A Semp chat hands a task to the agent of a shared project its person owns

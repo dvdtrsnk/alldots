@@ -105,7 +105,7 @@ export async function expandSempRefs(
   roots?: StorageRoots,
   signal?: AbortSignal,
   agentProjectItemId?: string,
-  options: { attachedThisTurn?: boolean } = {},
+  options: { attachedThisTurn?: boolean; reachesProjects?: boolean } = {},
 ): Promise<{ context: LabeledSempMessageRef[]; text: string; images: AgentImage[]; shared: boolean }> {
   if (!Array.isArray(stored)) return { context: [], text: "", images: [], shared: false };
   const entries: unknown[] = stored;
@@ -144,7 +144,7 @@ export async function expandSempRefs(
       signal?.throwIfAborted();
       let { resolved, primary } = observed;
       let { shared } = observed;
-      if (!resolved && observed.ownerUserId !== null) {
+      if (!resolved && observed.ownerUserId !== null && options.reachesProjects === true) {
         const found = await readSharedRefContext(
           pool,
           observed.ownerUserId,

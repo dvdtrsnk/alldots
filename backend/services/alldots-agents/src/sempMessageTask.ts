@@ -159,6 +159,7 @@ export function createSempMessageTask(
               Array.isArray(storedRefs) && storedRefs.length > 0 ? await resolveProjectItemId() : undefined;
             const expanded = await expandSempRefs(pool, storedRefs, roots, signal, agentProjectItemId, {
               attachedThisTurn: true,
+              reachesProjects: turn.kind === "chat",
             });
             const rejected = turn.outcome?.kind === "rejected";
             await ensureFresh(

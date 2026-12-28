@@ -793,6 +793,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "isProcessHeartbeatFresh",
   "isProjectReachableByChatRun",
   "isRecentlyReauthenticated",
+  "isSempChatThread",
   "isSessionActive",
   "isSpeakerSuggestionCurrent",
   "isStorableEmail",

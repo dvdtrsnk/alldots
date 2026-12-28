@@ -9,6 +9,7 @@ import {
   listSempThreadMessages,
   loadFullModuleRegistry,
   resolveSharedHistoryChanges,
+  resolveModuleAgentToolsForUser,
   resolveSharedHistoryContexts,
   withTransaction,
 } from "@alldots/data";
@@ -475,6 +476,29 @@ describe("a reference to what a shared project holds", () => {
     expect(attached.results[1]).not.toContain("Weight");
     expect(attached.results[2]).not.toContain('"No"');
     expect(later.results[0]).not.toContain("Blood pressure");
+
+    const file = randomUUID();
+    // Raw SQL, as above: a file the copy job brought with the record.
+    const linking = await admin.connect();
+    try {
+      await linking.query("BEGIN");
+      await linking.query("SET LOCAL session_replication_role = replica");
+      await linking.query(
+        `INSERT INTO items (id, tenant_id, database_id, properties)
+          SELECT $1, $2, id, '{"name":"Lab scan"}'::jsonb FROM databases WHERE tenant_id = $2 AND key = 'files'`,
+        [file, spaceId],
+      );
+      await linking.query(
+        "INSERT INTO item_relations (relation_definition_id, item_a, item_b, tenant_id) VALUES ($1, $2, $3, $4)",
+        [randomUUID(), record, file, spaceId],
+      );
+      await linking.query("COMMIT");
+    } finally {
+      linking.release();
+    }
+    const withFile = await say(owner, [get(file)], { context: [await itemRef(spaceId, file)] });
+    expect(withFile.results[0]).not.toContain("Lab scan");
+    expect(withFile.prompt).not.toContain("Lab scan");
     expect(projectId).toBeDefined();
   });
 });
@@ -519,6 +543,21 @@ describe("mail a shared project keeps", () => {
     expect(run.results.map(isMarked)).toEqual([true, true]);
     const { rows } = await admin.query("SELECT read_shared_text FROM agent_runs WHERE id = $1", [run.runId]);
     expect(rows).toEqual([{ read_shared_text: true }]);
+  });
+
+  it("is marked once by the read of the thread", async () => {
+    const answered = await runInTenant(
+      spaceId,
+      async () => {
+        const tools = await resolveModuleAgentToolsForUser(pool, registry, owner.userId, {});
+        const read = tools.find((tool) => tool.name === "mail.thread.get");
+        return JSON.stringify(await read!.invoke({ threadId: mail.threadId }));
+      },
+      owner.userId,
+    );
+
+    expect(answered.split("content of others")).toHaveLength(2);
+    expect(answered).not.toContain("## Shared content");
   });
 
   it("marks a draft that quotes it wherever the draft is read, until it is sent", async () => {
@@ -662,6 +701,25 @@ describe("mail a shared project keeps", () => {
 });
 
 describe("the agent of a shared project", () => {
+  it.each(["heartbeat", "user"] as const)(
+    "leaves a task of a run triggered by %s, and of a job, to nobody",
+    async (by) => {
+      const { spaceId, projectId } = await sharedWithMembers(`Silo ${by}`);
+      const tasks = await databaseIdOf(pool, spaceId, "tasks");
+
+      const run = await projectAgentRun(
+        pool,
+        registry,
+        { userId: owner.userId, tenantId: spaceId, projectItemId: projectId, triggeredBy: by },
+        [addTask(tasks, projectId, { name: "Stack" })],
+      );
+      const fromJob = await createItemIn(pool, spaceId, "tasks", { name: "Sweep" });
+
+      expect((await assigneesOf(itemIdOf(run.results[0]!))) ?? []).toEqual([]);
+      expect((await assigneesOf(fromJob)) ?? []).toEqual([]);
+    },
+  );
+
   it("makes a task nobody's and reaches nothing of the owner's own tenant", async () => {
     const { spaceId, projectId } = await sharedWithMembers("Coop");
     const own = await newProject(owner, "Private plans");

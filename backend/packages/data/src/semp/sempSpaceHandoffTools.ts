@@ -182,11 +182,11 @@ export function createProjectAgentRunStartTool(pool: Pool): SpaceHandoffTool {
     const { threadId, userId } = caller;
     const spaceId = await findOwnedSpaceOf(pool, userId, projectItemId);
     if (spaceId === null) return PROJECT_REFUSED;
+    const holdsSharedText = await runHoldsSharedText(pool, currentRunId);
     const handoffId = await withTransaction(pool, (client) =>
       insertSpaceHandoff(client, { threadId, spaceTenantId: spaceId, projectItemId }),
     );
 
-    const holdsSharedText = await runHoldsSharedText(pool, currentRunId);
     let agentRunId: string | null;
     try {
       agentRunId = await startRunInSpace(pool, userId, handoffId, spaceId, parsed.data, holdsSharedText);

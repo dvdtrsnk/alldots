@@ -30,6 +30,12 @@ export function chatPersonOf(userId: string): ChatPerson {
   return { userId, personalTenantId: scope.tenantId };
 }
 
+/** Whether the thread is a chat of its person, the only kind that reaches shared projects. */
+export async function isSempChatThread(pool: Pool, threadId: string): Promise<boolean> {
+  const { rowCount } = await pool.query("SELECT 1 FROM semp_threads WHERE id = $1 AND kind = 'chat'", [threadId]);
+  return rowCount === 1;
+}
+
 /** `work` in the scope of the shared project, whatever scope the caller is in. */
 export function inProjectTenant<T>(userId: string, project: ProjectTenant, work: () => Promise<T>): Promise<T> {
   return runDetachedAsSystem("semp-shared-project", () =>

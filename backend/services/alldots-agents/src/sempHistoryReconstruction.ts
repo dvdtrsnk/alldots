@@ -1,5 +1,5 @@
 import { createBoundedSempHistory, type ReconstructConversationHistory } from "@alldots/agent-runtime";
-import type { BlobStorageWriter } from "@alldots/data";
+import { isSempChatThread, type BlobStorageWriter } from "@alldots/data";
 import { expandSempRefs } from "./refExpansion.js";
 
 export function createSempHistoryReconstruction(
@@ -11,6 +11,7 @@ export function createSempHistoryReconstruction(
   return async (pool, wake) => {
     const history = await reconstruct(pool, wake);
     if (!history) return null;
+    const reachesProjects = await isSempChatThread(pool, wake.threadId);
     const entries = [];
     for (const entry of history.entries) {
       wake.signal?.throwIfAborted();
@@ -18,7 +19,9 @@ export function createSempHistoryReconstruction(
         entries.push(entry);
         continue;
       }
-      const expanded = await expandSempRefs(pool, entry.message.context, roots, wake.signal, wake.projectItemId);
+      const expanded = await expandSempRefs(pool, entry.message.context, roots, wake.signal, wake.projectItemId, {
+        reachesProjects,
+      });
       if (expanded.shared) onSharedText(wake.threadId);
       const text = typeof entry.message.text === "string" ? entry.message.text : "";
       entries.push({

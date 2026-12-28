@@ -171,7 +171,7 @@ export async function createItemIn(
 export async function projectAgentRun(
   pool: Pool,
   registry: ModuleRegistry,
-  agent: { userId: string; tenantId: string; projectItemId: string },
+  agent: { userId: string; tenantId: string; projectItemId: string; triggeredBy?: "user" | "heartbeat" },
   calls: Call[],
 ): Promise<{ results: string[]; runId: string }> {
   const results: string[] = [];
@@ -187,7 +187,7 @@ export async function projectAgentRun(
     async () => {
       const run = await createAgentRun(pool, {
         projectItemId: agent.projectItemId,
-        triggeredBy: "user",
+        triggeredBy: agent.triggeredBy ?? "user",
         userId: agent.userId,
         task: "Go on",
       });

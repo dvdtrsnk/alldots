@@ -11,6 +11,7 @@ import {
   listProjectTenants,
   locateInTenants,
   nameAssignees,
+  sensitiveSourceDatabaseIdsByItem,
   withCarriedReadAllowance,
   withTransaction,
   ChokePointError,
@@ -340,7 +341,10 @@ export async function invokeForChat(
     return inProjectTenant(context.userId, project, async () => {
       const translated = await translate(pool, names, callArgs);
       if (translated.kind !== "ready") return translated;
-      const answered = await withCarriedReadAllowance(context.runId, allowed, () =>
+      // The attachment opens the record itself, not what only takes its sensitivity from a record it is linked to.
+      const inherited = await withTransaction(pool, (client) => sensitiveSourceDatabaseIdsByItem(client, allowed));
+      const carried = allowed.filter((id) => !inherited.has(id));
+      const answered = await withCarriedReadAllowance(context.runId, carried, () =>
         gateway.invoke(operation, actor, capabilities, translated.args, { ...options, approvalHome }),
       );
       const output = await nameAssignees(pool, project.spaceId, context.userId, answered);
