@@ -268,7 +268,8 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   space, which a `FOR UPDATE` would; a request holds its own membership `FOR SHARE` from its first statement, so a
   `FOR UPDATE` on `tenants` could deadlock with it. A request's transaction and a change of the same member's
   membership wait for each other on that row. Accepting an invitation takes one lock before these: the user's account
-  through `lockUserTenantBinding`, since an account deletion locks the user first and the spaces after it. A writer
+  through `lockUserTenantBinding`, since an account deletion locks the user first and the spaces after it, but for a
+  seeded space it waited for (_Account deletion and purge_). A writer
   that names the space's owner in what a transfer moves (`holdSpaceOwner`) holds every active membership row
   `FOR SHARE`, in `user_id` order, before it locks any row that the transfer moves.
 - A space has no single tenant user: no row of `users` is bound to it, and its members are only
@@ -1014,7 +1015,8 @@ decides what is pushed is always their own, read in their personal tenant.
   status with `lockUserTenantBinding` in the transaction of the write, never from an earlier unlocked read.
 - Lock order is user row, then tenant row, then session rows, then push subscription rows. An account
   deletion locks the rows of the user's spaces between the user row and the tenant row, so
-  `acceptSpaceInvitation` takes the user row before the space row. `transferSpaceOwnership` and `inviteToSpace` lock a
+  `acceptSpaceInvitation` takes the user row before the space row. The exception is a `provisioning` space whose seed an
+  account deletion met: its next attempt locks that row before the user row (_Account deletion and purge_). `transferSpaceOwnership` and `inviteToSpace` lock a
   user row through a foreign key while they hold the space row, so they can deadlock with that user's account
   deletion; Postgres then ends one of the two.
   Inserting a session or token takes `FOR KEY SHARE` on the user row through its foreign key, so
@@ -1407,7 +1409,9 @@ decides what is pushed is always their own, read in their personal tenant.
 - A writer that moves a tenant out of `active` calls `publishTenantDeactivated(client, tenantId)`
   (`tenancy/tenantStatusSignal.ts`) inside the status-changing transaction. It sends a NOTIFY on
   `alldots_tenant_status` with the payload `{"tenantId":"<uuid>"}`. Postgres delivers it only on
-  commit. Reactivation publishes nothing.
+  commit. Reactivation publishes nothing. The exception is a space deleted with its owner's account:
+  `completeSpaceDeletion` publishes after the status change has committed, and the purge of the space
+  publishes again (_Account deletion and purge_).
 - `startTenantDeactivationListener` runs `LISTEN` and then reads every `suspended`/`deleting`
   tenant. It does this on the first connect and on every reconnect (backoff 200 ms to 5 s), and it
   buffers notifications that arrive during setup. Consumers are idempotent.
