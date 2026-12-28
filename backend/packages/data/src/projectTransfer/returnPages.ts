@@ -33,10 +33,7 @@ export interface WaitingOriginal {
   earlierShare: boolean;
 }
 
-/**
- * A document of the space, as far as the owner needs it: in full, unless its original waits there. A page nobody waits
- * for comes with every update.
- */
+/** A document of the space, as far as the owner needs it: in full, unless an original waits for it. */
 export interface SpacePage {
   docId: string;
   itemId: string;
@@ -49,8 +46,8 @@ export interface SpacePage {
   /** Whether somebody, not the system, wrote to it in the space. */
   written: boolean;
   /**
-   * The whole document, set when the original needs it and `updates` does not say everything: the history was cut, or an
-   * original of an earlier share is merged with the whole.
+   * The whole document, set for a page its original does not hold as it is now when the history was cut, so `updates`
+   * does not say everything, or when that original is of an earlier share, which is merged with the whole.
    */
   wholeState: Buffer | null;
   /** Whether the rows of the document cross to the owner with the move; not so when an original waits there. */
