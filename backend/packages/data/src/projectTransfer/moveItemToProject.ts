@@ -105,8 +105,8 @@ async function findTarget(
 }
 
 /**
- * The refusals of a move out of a space, in the order the person is told them; answers the role of the one who may make
- * it. Only the move into the person's own tenant is made.
+ * The refusals of a move out of a space, in the order the person is told them. Only the move into the person's own
+ * tenant is made.
  */
 async function refuseOutOfSpace(
   pool: Pool,
@@ -127,7 +127,11 @@ async function refuseOutOfSpace(
   }
   await refuseWhileSharingChanges(pool, [source.tenantId, ...(target.shared ? [target.tenantId] : [])], itemId);
   // A space made by hand has no project to leave.
-  if (target.shared || !root || item.kind === "notMovable") throw notShareable();
+  if (!root || item.kind === "notMovable") throw notShareable();
+  if (target.shared) {
+    await inPlace(user, source, () => withTransaction(pool, (client) => refuseWhileItemCrosses(client, itemId)));
+    throw notShareable();
+  }
 }
 
 async function refuseWhileSharingChanges(pool: Pool, spaceIds: readonly string[], itemId: string): Promise<void> {
@@ -231,7 +235,7 @@ async function decide(pool: Pool, user: MovedItemUser, input: MoveItemInput): Pr
 }
 
 /**
- * Refuses a change of project for an item that waits to cross into a space, which would take it there afterwards. The
+ * Refuses a change of project for an item that waits to cross to another tenant, which would take it away afterwards. The
  * tree lock is the one the start of such a move holds.
  */
 async function refuseWhileItemCrosses(client: PoolClient, itemId: string): Promise<void> {

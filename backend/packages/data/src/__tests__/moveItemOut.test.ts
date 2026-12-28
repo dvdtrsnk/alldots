@@ -1092,6 +1092,19 @@ describe("each kind that a shared project holds", () => {
   });
 });
 
+describe("a move between two shared projects", () => {
+  it("answers that the item's move out is running before it refuses", async () => {
+    const { owner, task } = await movePrepared();
+    const second = await secondShared(owner);
+
+    for (const dryRun of [false, true]) {
+      await expect(move(owner, task, second.project, dryRun)).rejects.toMatchObject({
+        code: "project_transfer_running",
+      });
+    }
+  });
+});
+
 /** A second shared project of the same owner. */
 async function secondShared(owner: ShareOwner) {
   const project = await owner.world.newProject({ name: "Orchard" });
