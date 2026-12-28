@@ -25,6 +25,7 @@ export {
   type OwnPointers,
   removePointerEdge,
   writePointerEdge,
+  setOwnPointerEdge,
   listPointerRivals,
   runRefusingPointerRivals,
   removePointers,
@@ -40,3 +41,10 @@ export { findActionItemTask } from "../transcription/transcriptActionItems.js";
 export { readTaskHostEvents } from "../tasks/taskHostEventRouteHandlers.js";
 export { completeTaskInMovedEvent } from "../tasks/completeInMovedEvent.js";
 export { renameColumns } from "./renamedColumns.js";
+export {
+  listOwnSharedCopies,
+  listOwnSharedProjectPlaces,
+  listPersonalProjectLinks,
+  setSharedProjectPlace,
+  type PlaceChange,
+} from "../projects/sharedProjectViews.js";

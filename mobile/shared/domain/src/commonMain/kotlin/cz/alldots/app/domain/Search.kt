@@ -22,7 +22,7 @@ data class SearchResult(
     /** The tenant the match is in; a match of a space is named by [spaceName]. */
     val tenant: Tenant = Tenant.Personal,
     val spaceName: String? = null,
-    /** The match is of a shared project. */
+    /** The match is the root of a shared project. */
     val shared: Boolean = false,
     /** The `Message-ID` of the message a mail match names with its [itemId]. */
     val messageId: String? = null,

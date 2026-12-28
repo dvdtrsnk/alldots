@@ -136,6 +136,23 @@ final class OverviewRowsTests: XCTestCase {
         XCTAssertEqual(rows.map(\.isShared), [false, true, false])
     }
 
+    @MainActor
+    func testAMatchOfASharedProjectNamesItUnlessItIsThatProject() {
+        let cases: [(SearchGroupType, isShared: Bool, spaceName: String?, named: String?)] = [
+            (.project, true, "Home", nil),
+            (.project, false, "Home", "Home"),
+            (.task, false, "Home", "Home"),
+            (.project, false, nil, nil)
+        ]
+        for (type, isShared, spaceName, named) in cases {
+            let result = SearchResult(
+                key: "k", itemId: "i", threadId: nil, databaseKey: nil, title: "Kitchen", subtitle: [], snippet: nil,
+                journalType: nil, journalPeriod: nil, spaceName: spaceName, isShared: isShared
+            )
+            XCTAssertEqual(SearchResultRow(result: result, type: type).namedProject, named, "\(type) \(isShared)")
+        }
+    }
+
     func testTheProjectsThatDidNotLoadAreNamedInOneRow() {
         XCTAssertNil(OverviewRows.unavailableProjects(OverviewContent()))
         XCTAssertEqual(

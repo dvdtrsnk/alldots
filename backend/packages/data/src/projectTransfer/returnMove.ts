@@ -44,7 +44,13 @@ import { enqueueRollups } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
 import { restoreParked, Unrestored } from "./restoreParked.js";
-import { bringPages } from "./returnPages.js";
+import { restoreNewOwnersParent, restorePlaces } from "./restorePlaces.js";
+import {
+  deleteSharedProjectPlacesOfSpace,
+  listSharedProjectPlaces,
+  type SharedProjectPlace,
+} from "../projects/sharedProjectPlacesStore.js";
+import { bringPages, readWaitingOriginals } from "./returnPages.js";
 import { COMPANIES_PROPERTY_KEY, insertReturnedValues } from "./returnedValuesStore.js";
 import { settleReturnedValueLinks } from "./returnValueLinks.js";
 import { insertReturnedEdges, readPointerEdges } from "./returnEdges.js";
@@ -76,7 +82,13 @@ import { readPreparedPages, takeSharedPageItems } from "./transferPagesStore.js"
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import { NotPreparedError } from "./transferStorage.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
-import { recordRemovedMembers, recordUnrestored, settleTransfer, TransferFailedError } from "./transferStore.js";
+import {
+  recordRemovedMembers,
+  recordUnrestored,
+  settleTransfer,
+  TransferFailedError,
+  hasSharedSpace,
+} from "./transferStore.js";
 import { listUnclassified, listUnclassifiedTasks } from "./transferTables.js";
 
 /** What only a space has; an item of a personal tenant carries none of it. */
@@ -111,8 +123,11 @@ export const moveBackFromSpace: TransferStep = {
  * write left in the space since, and changes neither the space nor the transfer.
  */
 export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, "pool" | "transfer" | "hold">) {
-  const unknown = await runInTenant(transfer.personalTenantId, () =>
-    withTransaction(pool, async (client) => [...(await listUnclassified(client)), ...listUnclassifiedTasks()]),
+  const { unknown, waiting } = await runInTenant(transfer.personalTenantId, () =>
+    withTransaction(pool, async (client) => ({
+      unknown: [...(await listUnclassified(client)), ...listUnclassifiedTasks()],
+      waiting: await readWaitingOriginals(client, transfer),
+    })),
   );
   if (unknown.length > 0) throw new Error(`The move of a project does not know: ${unknown.join(", ")}`);
   const first = transfer.state === "preparing";
@@ -123,14 +138,15 @@ export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, 
       await lockTrashPurge(half.client);
       // Before the content leaves: no copy of a health record comes to the owner.
       health = await endSharedHealthRecords(half.client, half.transfer.ownerUserId);
-      const content = await takeSpaceContent(half);
+      const content = await takeSpaceContent(half, waiting);
       await publishSyncReset(half.client);
       if (first) await endSpace(half);
       return content;
     },
     writeHalf: async (half, content) => {
       if (!health) throw new Error("The read half of a move did not run");
-      await bringContent(half, content, health, first);
+      const places = first ? await takePlaces(half) : [];
+      await bringContent(half, content, health, { first, places });
       const { client, transfer: moving } = half;
       await publishSyncReset(client);
       await enqueueRemindersResync(client, moving.personalTenantId);
@@ -156,11 +172,21 @@ async function endSpace({ client, transfer }: TransferHalf): Promise<void> {
   await beginTenantDeletion(client, transfer.spaceTenantId);
 }
 
+/**
+ * The owner's places of the project, deleted as they are read. The memberships are locked and ended by then, so no
+ * write of a place is left behind.
+ */
+async function takePlaces({ client, transfer }: TransferHalf): Promise<SharedProjectPlace[]> {
+  const places = await listSharedProjectPlaces(client, transfer.spaceTenantId);
+  await deleteSharedProjectPlacesOfSpace(client, transfer.spaceTenantId);
+  return places;
+}
+
 async function bringContent(
   half: TransferHalf,
   content: SpaceContent,
   health: EndedHealthRecords,
-  first: boolean,
+  { first, places }: { first: boolean; places: readonly SharedProjectPlace[] },
 ): Promise<void> {
   const { client, transfer } = half;
   const { ownerUserId, spaceTenantId } = transfer;
@@ -250,6 +276,11 @@ async function bringContent(
     unrestored,
   );
   await rememberLinkedCompanies(client, target, linked, persons, transfer.projectItemId);
+  await restorePlaces(client, target, { rootItemId: transfer.projectItemId, arrivingIds, places, first });
+  if (first && !(await hasSharedSpace(client, ownerUserId, spaceTenantId))) {
+    const restore = { rootItemId: transfer.projectItemId, personalTenantId: transfer.personalTenantId, places };
+    await restoreNewOwnersParent(client, target, restore, unrestored);
+  }
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
@@ -280,6 +311,7 @@ async function bringContent(
     ...foldedThreadIds(mail).map(([oldId, newId]): MovedId => ({ kind: "item", scope: "", oldId, newId })),
   ]);
   await deleteCopies(client, spaceTenantId);
+  await deleteSharedProjectPlacesOfSpace(client, spaceTenantId);
 }
 
 /** Everything the space named that the owner's tenant names otherwise, but for the keys of columns. */

@@ -46,7 +46,7 @@ import {
 import { toShownItemEnvelope } from "./shownItems.js";
 import { toRelationEnvelope } from "./relationEnvelope.js";
 import { logger } from "../logger.js";
-import { setPointer, spaceAccessOf, settlingPointers } from "./movedPointers.js";
+import { isThread, setPointer, spaceAccessOf, settlingPointers } from "./movedPointers.js";
 
 /** The header of an answer another tenant than the asked one gave: the space's id, or `personal`. */
 export const SPACE_HEADER = "X-Alldots-Space";
@@ -125,6 +125,7 @@ export const FOLLOWING_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/trash/restore",
 ]);
 export const STAYING_ROUTES: ReadonlySet<string> = new Set([
+  "PUT /api/shared-projects/:projectId/place",
   "PATCH /api/heartbeats/:id",
   "POST /api/heartbeats/:id/trigger",
   "POST /api/agent-guidance-drift/:id/resolve",
@@ -824,6 +825,10 @@ async function linkElsewhere(
     );
   }
 
+  // A thread's link to a shared project has its own route, which puts the thread's source in the space.
+  if (propertyKey === "project" && targetPlace.member && (await isThread(pool, user, subjectPlace, subjectId))) {
+    throw new ConflictError("A thread is added to a shared project by its own route", undefined, "item_link_elsewhere");
+  }
   if (isAnothersLink(subjectPlace, targetPlace)) return null;
   // What a disabled app module hides takes no pointer and gives none up, as its route refuses it.
   if (!(await itemsHeldIn(pool, user, subjectPlace, [subjectId])).has(subjectId.toLowerCase())) return null;

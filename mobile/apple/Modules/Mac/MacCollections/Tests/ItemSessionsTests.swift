@@ -94,21 +94,63 @@ final class ItemSessionsTests: XCTestCase {
     func testAnItemKeepsItsSessionAndOnlyThreeIdleOnesStayBesideANewOne() {
         let sessions = ItemSessions()
         let models = factory(ItemState(phase: .content))
-        let first = sessions.session("i1", databaseKey: nil, models: models)
-        XCTAssertTrue(first === sessions.session("i1", databaseKey: nil, models: models))
-        for id in ["i2", "i3", "i4", "i5"] { _ = sessions.session(id, databaseKey: nil, models: models) }
+        let first = sessions.session("i1", databaseKey: nil, spaceId: nil, models: models)
+        XCTAssertTrue(first === sessions.session("i1", databaseKey: nil, spaceId: nil, models: models))
+        for id in ["i2", "i3", "i4", "i5"] { _ = sessions.session(id, databaseKey: nil, spaceId: nil, models: models) }
         XCTAssertEqual(sessions.open.map(\.id), ["i2", "i3", "i4", "i5"])
         sessions.close("i3")
         XCTAssertEqual(sessions.open.map(\.id), ["i2", "i4", "i5"])
-        XCTAssertNil(sessions.session("i6", databaseKey: nil, models: nil))
+        XCTAssertNil(sessions.session("i6", databaseKey: nil, spaceId: nil, models: nil))
     }
 
     func testASessionThatIsStillSavingStays() {
         let sessions = ItemSessions()
-        _ = sessions.session("saving", databaseKey: nil, models: factory(ItemState(phase: .content, saving: true)))
+        let saving = factory(ItemState(phase: .content, saving: true))
+        _ = sessions.session("saving", databaseKey: nil, spaceId: nil, models: saving)
         let models = factory(ItemState(phase: .content))
-        for id in ["i1", "i2", "i3", "i4", "i5"] { _ = sessions.session(id, databaseKey: nil, models: models) }
+        for id in ["i1", "i2", "i3", "i4", "i5"] {
+            _ = sessions.session(id, databaseKey: nil, spaceId: nil, models: models)
+        }
         XCTAssertEqual(sessions.open.map(\.id), ["saving", "i2", "i3", "i4", "i5"])
+    }
+
+    func testASessionWithAMoveOnItsWayOrAskedAboutStays() {
+        for move in [ItemMoveView(preparing: true), ItemMoveView(working: true)] {
+            let session = ItemSessions.Session(
+                id: "i1", store: ItemStore(ScriptedItemScreenModel(state: ItemState(phase: .content, move: move)))
+            )
+            XCTAssertTrue(session.isBusy)
+        }
+        XCTAssertTrue(ItemState(move: ItemMoveView(working: true)).isWriting)
+        XCTAssertTrue(ItemState(phase: .content, move: ItemMoveView(failure: .unavailable)).lostWrite)
+    }
+
+    // MARK: - Tenants
+    func testAnItemOfAnotherTenantIsAnotherSessionReadByItsOwnModels() {
+        let models = ScriptedScreenModelFactory()
+        var asked: [String] = []
+        let saving = ScriptedItemScreenModel(state: ItemState(phase: .content, saving: true))
+        models.item = { id, _ in
+            asked.append("own \(id)")
+            return saving
+        }
+        models.space = { spaceId in
+            let space = ScriptedSpaceScreenModelFactory(spaceId)
+            space.item = { id, _ in
+                asked.append("\(spaceId) \(id)")
+                return ScriptedItemScreenModel(state: ItemState(phase: .content))
+            }
+            return space
+        }
+        let sessions = ItemSessions()
+        let own = sessions.session("i1", databaseKey: nil, spaceId: nil, models: models)
+        own?.save(.rename("A"))
+        let shared = sessions.session("i1", databaseKey: nil, spaceId: "s", models: models)
+        _ = sessions.session("i2", databaseKey: nil, spaceId: "t", models: models)
+        XCTAssertFalse(own === shared)
+        XCTAssertEqual(asked, ["own i1", "s i1", "t i2"])
+        XCTAssertEqual(saving.actions, [.edit(.rename("A"))])
+        XCTAssertTrue(sessions.open.contains { $0 === own }, "The write under way keeps its session")
     }
 
     // MARK: - Helpers

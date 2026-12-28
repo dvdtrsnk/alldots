@@ -199,16 +199,18 @@ describe("a project that comes back with changes made while it was shared", () =
     expect(owned).toEqual([{ views: 1, grants: 1 }]);
   });
 
-  it("brings an option made in the space with the value that has it", async () => {
-    const { rows } = await adminPool.query<{ label: string; tags: string[] }>(
-      `SELECT o.value ->> 'label' AS label, i.properties -> 'tags' AS tags
+  it("brings an option made in the space, and gives a project made there the areas of the one above it", async () => {
+    const { rows } = await adminPool.query<{ labels: string[]; own: boolean }>(
+      `SELECT (SELECT array_agg(o.value ->> 'label') FROM jsonb_array_elements(p.config -> 'options') o
+                WHERE o.value ->> 'key' = $3) AS labels,
+              i.properties -> 'tags' = root.properties -> 'tags' AS own
          FROM items i
+         JOIN items root ON root.tenant_id = i.tenant_id AND root.id = $4
          JOIN properties p ON p.tenant_id = i.tenant_id AND p.database_id = i.database_id AND p.key = 'tags'
-        CROSS JOIN LATERAL jsonb_array_elements(p.config -> 'options') o
-        WHERE i.tenant_id = $1 AND i.id = $2 AND o.value ->> 'key' = $3`,
-      [prepared.owner.tenantId, editorProject, option],
+        WHERE i.tenant_id = $1 AND i.id = $2`,
+      [prepared.owner.tenantId, editorProject, option, prepared.project.projects.root],
     );
-    expect(rows).toEqual([{ label: "Shared area", tags: [option] }]);
+    expect(rows).toEqual([{ labels: ["Shared area"], own: true }]);
   });
 });
 

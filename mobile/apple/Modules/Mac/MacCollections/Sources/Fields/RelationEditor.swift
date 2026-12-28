@@ -12,6 +12,8 @@ struct RelationEditor: View {
     @ObservedObject var store: ItemStore
     let save: (ItemAction.Edit) -> Void
     let close: () -> Void
+    /// The tenant of the item whose relation this is.
+    var tenant: String? = nil
     @Environment(\.macNavigator)
     private var navigator
 
@@ -53,7 +55,7 @@ private extension RelationEditor {
         HStack(spacing: 8) {
             Button {
                 close()
-                navigator.follow(.item(id: target.id, databaseKey: target.databaseKey))
+                navigator.follow(target.destination(in: tenant, of: field.propertyKey))
             } label: {
                 TargetPill(target: target)
             }
@@ -116,7 +118,10 @@ private extension RelationEditor {
                 size: 19
             )
             VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: target.title).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(verbatim: target.title).lineLimit(1)
+                    if target.isShared { SharedProjectMark().fixedSize() }
+                }
                 if target.path.count > 1 {
                     Text(verbatim: ProjectPath.text(target.path.dropLast()))
                         .font(MacTypography.caption)

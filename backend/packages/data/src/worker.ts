@@ -1,4 +1,6 @@
 import { handleCalendarSubscriptionSweepTask } from "./calendar/calendarSubscriptionSweep.js";
+import { handleLinkJournalSharedEventsTask } from "./journal/journalSharedEventLinksJob.js";
+import { handleForgetSharedProjectPlacesTask } from "./projects/sharedProjectPlacesHooks.js";
 import { handleCalendarMergeProposalsTask } from "./calendar/calendarMergeProposalsJob.js";
 import { handleCalendarAccountCleanupTask } from "./calendar/sync/calendarAccountCleanupJob.js";
 import { handleCalendarBoundEventPushTask } from "./calendar/sync/boundEventPushJob.js";
@@ -488,6 +490,12 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.ERASE_SHARED_HEALTH_OF_ACCOUNT]: async (payload) => {
       await handleEraseSharedHealthOfAccountTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.FORGET_SHARED_PROJECT_PLACES]: async (payload) => {
+      await handleForgetSharedProjectPlacesTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.LINK_JOURNAL_SHARED_EVENTS]: async (payload) => {
+      await handleLinkJournalSharedEventsTask(pool, payload);
     },
     [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: async () => {
       await handleProjectTransferSweepTask(pool);

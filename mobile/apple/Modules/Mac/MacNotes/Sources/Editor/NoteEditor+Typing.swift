@@ -8,6 +8,8 @@ extension NoteEditor: NSTextStorageDelegate {
     /// blocks, which is made through the shared model, and the view is refused.
     func shouldChange(_ ranges: [NSRange], to strings: [String]?) -> Bool {
         guard !isRendering else { return true }
+        // The shared model drops the edit, and the view would keep showing what was typed.
+        guard !state.readOnly else { return false }
         if state.working, let string = strings?.first, typedAhead != nil {
             typedAhead?.text += string
             return false
@@ -182,7 +184,7 @@ extension NoteEditor: NSTextStorageDelegate {
     /// Before an input method composes: a selection across blocks is deleted, so that it composes inside one block.
     /// `false` when nothing can be typed.
     func prepareInput() -> Bool {
-        guard !state.working, !rows.isEmpty else { return false }
+        guard !state.readOnly, !state.working, !rows.isEmpty else { return false }
         let range = textView.selectedRange()
         if range.upperBound > rows.textRange(rows.index(at: range.location)).upperBound {
             replace([(range, [])])

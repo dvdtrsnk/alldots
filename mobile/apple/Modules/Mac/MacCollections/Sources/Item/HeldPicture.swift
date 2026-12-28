@@ -8,12 +8,15 @@ struct HeldPicture: Hashable, Sendable {
 
     // MARK: - Properties
     let itemId: String
+    /// The tenant the item is in, `nil` for the person's own.
+    let spaceId: String?
     let picture: ItemPicture
 
     // MARK: - Init
-    init?(itemId: String, picture: ItemPicture?) {
+    init?(itemId: String, spaceId: String? = nil, picture: ItemPicture?) {
         guard let picture else { return nil }
         self.itemId = itemId
+        self.spaceId = spaceId
         self.picture = picture
     }
 }
@@ -36,13 +39,13 @@ final class ItemPictureLoader {
     // MARK: - Methods
     func kept(_ held: HeldPicture) -> CGImage? { images.object(forKey: held.picture.blobId as NSString) }
 
-    func image(of held: HeldPicture, models: any ContentScreenModelFactory) async -> CGImage? {
+    func image(of held: HeldPicture, models: any ScreenModelFactory) async -> CGImage? {
         if let kept = kept(held) { return kept }
         await enter()
         defer { leave() }
         guard !Task.isCancelled else { return nil }
         if let kept = kept(held) { return kept }
-        let model = models.makeItem(itemId: held.itemId, databaseKey: nil)
+        let model = models.content(in: held.spaceId).makeItem(itemId: held.itemId, databaseKey: nil)
         var isAsked = false
         for await state in model.states() {
             if state.phase == .error { return nil }
@@ -95,7 +98,7 @@ struct ItemPictureView<Placeholder: View>: View {
     // MARK: - Dependencies
     let picture: HeldPicture?
     @ViewBuilder let placeholder: Placeholder
-    @Environment(\.contentModels)
+    @Environment(\.screenModels)
     private var models
     @State private var image: CGImage?
 

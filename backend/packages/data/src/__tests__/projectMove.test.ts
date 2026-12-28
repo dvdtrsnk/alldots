@@ -417,6 +417,7 @@ describe("what stays with the owner", () => {
       "properties",
       "relation_definitions",
       "rollup_dependencies",
+      "shared_project_places",
       "sync_changes",
       "task_recurrence",
       "value_link_sources",
@@ -513,7 +514,6 @@ describe("what stays with the owner", () => {
     ]);
     expect(await of("items")).toMatchObject(
       expect.arrayContaining([
-        { id: projects.root, properties: { tags: [expect.any(String)] } },
         {
           id: tasks.subtask,
           properties: {

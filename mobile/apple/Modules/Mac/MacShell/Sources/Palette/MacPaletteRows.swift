@@ -21,6 +21,8 @@ struct MacPaletteRow: Identifiable {
     let title: String
     var subtitle: String?
     var snippet: String?
+    /// The result is the root of a shared project.
+    var isShared = false
     /// The keys of a command in the menu bar.
     var hint: String?
     let choice: Choice
@@ -41,13 +43,16 @@ extension MacPaletteRow {
 
     @MainActor
     init(_ result: SearchResult, type: SearchGroupType, subtitle: SearchSubtitle) {
-        let text = subtitle.text(for: result.subtitle)
+        // The name of the shared project a result is in, but not of the project the result itself is.
+        let project = result.spaceId != nil && !result.isShared ? result.spaceName : nil
+        let text = subtitle.text(for: result.subtitle, in: project)
         self.init(
             id: "result.\(type).\(result.key)",
             icon: result.itemId.flatMap(MacProjectColors.shared.icon(of:)) ?? type.icon,
             title: result.title,
             subtitle: text.isEmpty ? nil : text,
             snippet: result.snippet.flatMap { $0.isEmpty ? nil : $0 },
+            isShared: result.isShared,
             choice: .result(type, result)
         )
     }
@@ -87,22 +92,23 @@ extension SearchGroupType {
 // MARK: - Opening
 extension MacDestination {
 
-    /// The page of a search result; nil for one that names nothing to open and for one of a shared space, which has no
-    /// page here and must not open as an item of the person's own.
+    /// The page of a search result; nil for one that names nothing to open. The diary, chats and mail open only the
+    /// person's own: diary and chats of a shared project are never theirs to open, and its mail has no page here.
     init?(_ effect: SearchEffect) {
-        guard case .openResult(let type, let itemId, let threadId, let databaseKey, let page, nil) = effect
+        guard case .openResult(let type, let itemId, let threadId, let databaseKey, let page, let spaceId) = effect
         else { return nil }
         switch type {
         case .task, .event, .project, .contact, .file:
             guard let itemId else { return nil }
-            self = .item(id: itemId, databaseKey: databaseKey ?? type.databaseKey)
+            self = .item(id: itemId, databaseKey: databaseKey ?? type.databaseKey, spaceId: spaceId)
         case .journal:
+            guard spaceId == nil else { return nil }
             self = .journal(page)
         case .mail:
-            guard let threadId else { return nil }
+            guard spaceId == nil, let threadId else { return nil }
             self = .mailThread(id: threadId)
         case .chat:
-            guard let threadId = threadId ?? itemId else { return nil }
+            guard spaceId == nil, let threadId = threadId ?? itemId else { return nil }
             self = .semp(.thread(id: threadId))
         }
     }

@@ -198,6 +198,16 @@ export async function findUnfinishedReturn(
   return rows[0] ? toTransfer(rows[0]) : null;
 }
 
+/** Whether the user is the one whose share made the space. */
+export async function hasSharedSpace(client: PoolClient, userId: string, spaceTenantId: string): Promise<boolean> {
+  const { rows } = await client.query<{ found: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM project_transfers
+       WHERE owner_user_id = $1 AND space_tenant_id = $2 AND direction = 'share') AS found`,
+    [userId, spaceTenantId],
+  );
+  return requireSingleRow(rows, "share of a space check").found;
+}
+
 /** Whether a transfer of the space, in the given states, is under way. */
 export async function hasUnfinishedTransfer(
   client: Pool | PoolClient,
@@ -228,16 +238,12 @@ export async function findReturnOfSpace(
 }
 
 /** Ids of the unfinished transfers of an owner, locked to the end of the transaction. */
-export async function lockUnfinishedTransferIds(
-  client: PoolClient,
-  ownerUserId: string,
-  spaceTenantId: string | null = null,
-): Promise<string[]> {
+export async function lockUnfinishedTransferIds(client: PoolClient, ownerUserId: string): Promise<string[]> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM project_transfers
-      WHERE owner_user_id = $1 AND finished_at IS NULL AND ($2::uuid IS NULL OR space_tenant_id = $2)
+      WHERE owner_user_id = $1 AND finished_at IS NULL
       ORDER BY id FOR UPDATE`,
-    [ownerUserId, spaceTenantId],
+    [ownerUserId],
   );
   return rows.map((row) => row.id);
 }

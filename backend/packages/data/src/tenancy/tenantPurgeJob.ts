@@ -11,7 +11,7 @@ import { normalizeEmail } from "../auth/emailNormalization.js";
 import { requireAffectedRows, requireSingleRow, withTransaction } from "../db/pool.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { assertAnotherActiveAdminRemains, LastAdminError, lockAdminMembership } from "./accountsAdminStore.js";
-import { beginTenantDeletion, SpaceOwnershipPendingError } from "./deleteAccount.js";
+import { beginTenantDeletion, completeSpaceDeletion, SpaceOwnershipPendingError } from "./deleteAccount.js";
 import { logger } from "./logger.js";
 import {
   countMembershipsBlockingPurge,
@@ -26,6 +26,7 @@ import { deleteInvitationsToAddress, deleteSpaceInvitations } from "./spaceInvit
 import { mayPurgeProjectSpace } from "../projectTransfer/projectSpaceRemnants.js";
 import { deleteOwnerTransfers } from "../projectTransfer/transferStore.js";
 import { asHealthCopyWriter } from "../projectTransfer/sharedHealthRecords/scope.js";
+import { forgetPlacesOfSpace } from "../projects/sharedProjectPlacesHooks.js";
 import { orderTablesForPurge, type TableForeignKey } from "./tenantPurgeOrder.js";
 import { enqueueFormerMemberUnassign } from "../tasks/unassignFormerMember.js";
 
@@ -274,6 +275,7 @@ async function finalise(ctx: PurgeContext): Promise<void> {
     await deleteSpaceInvitations(client, ctx.tenantId);
     await deleteSpaceCalendarFeeds(client, ctx.tenantId);
     await deleteSpaceEventBindings(client, ctx.tenantId);
+    await forgetPlacesOfSpace(client, ctx.tenantId);
     await deleteTenantMemberships(client, ctx.tenantId);
     for (const user of users) {
       const email = normalizeEmail(user.email);
@@ -366,6 +368,8 @@ async function finalise(ctx: PurgeContext): Promise<void> {
  */
 async function purgeTenant(ctx: PurgeContext): Promise<void> {
   const { tenantId } = ctx;
+  // An account deletion sets a space to `deleting` first and may stop before it completed the rest.
+  await completeSpaceDeletion(ctx.pool, tenantId);
   const { rows: users } = await ctx.pool.query<{ id: string }>("SELECT id FROM users WHERE tenant_id = $1", [tenantId]);
   await detachUsersFromSpaces(
     ctx.pool,
@@ -531,7 +535,7 @@ async function replayInTransaction(pool: Pool, tenantId: string): Promise<Exclud
       const stillOwned = await removeUserFromSpaces(client, user.id, (spaceId) =>
         enqueueFormerMemberUnassign(client, spaceId, user.id),
       );
-      if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
+      if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned.map((space) => space.spaceId));
     }
     await beginTenantDeletion(client, tenantId);
     return "marked";

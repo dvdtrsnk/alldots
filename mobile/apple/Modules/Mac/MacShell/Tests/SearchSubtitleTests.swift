@@ -34,6 +34,13 @@ final class SearchSubtitleTests: XCTestCase {
         }
     }
 
+    func testTheNameOfASharedProjectEndsTheSubtitleUnlessAPartSaysIt() throws {
+        let subtitle = try SearchSubtitle(date: dates(), locale: english)
+        XCTAssertEqual(subtitle.text(for: [part(.status, "done")], in: "Cottage"), "Done \u{B7} Cottage")
+        XCTAssertEqual(subtitle.text(for: [], in: "Cottage"), "Cottage")
+        XCTAssertEqual(subtitle.text(for: [part(.project, "Cottage")], in: "Cottage"), "Cottage")
+    }
+
     // MARK: - Values
     private func part(_ kind: SearchSubtitleKind, _ value: String) -> SearchSubtitlePart {
         SearchSubtitlePart(kind: kind, value: value, itemId: nil)
