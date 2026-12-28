@@ -139,7 +139,7 @@ private extension TakeBar {
     }
 
     var title: Text {
-        if case .event(_, let title?) = purpose, !title.isEmpty { return Text(verbatim: title) }
+        if case .event(_, let title?, _) = purpose, !title.isEmpty { return Text(verbatim: title) }
         return Text(state.phase == .paused ? "recorder.title.paused" : "recorder.title.new", bundle: .module)
     }
 

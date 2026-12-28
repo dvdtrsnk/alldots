@@ -362,3 +362,19 @@ private struct MeetingRecording: View {
     }
     return MeetingPage(eventId: "e1", spaceId: nil, models: models).frame(width: 720, height: 700)
 }
+
+// MARK: - Preview
+#Preview("Shared project, read only") {
+    let models = ScriptedScreenModelFactory()
+    models.space = { spaceId in
+        let space = ScriptedSpaceScreenModelFactory(spaceId)
+        space.meeting = { _ in
+            ScriptedMeetingScreenModel(state: MeetingState(
+                phase: .content, title: "Roof inspection", date: "2026-12-28", projectName: "Cottage",
+                transcriptsEnabled: true, inSpace: true, readOnly: true
+            ))
+        }
+        return space
+    }
+    return MeetingPage(eventId: "e1", spaceId: "s1", models: models).frame(width: 720, height: 520)
+}
