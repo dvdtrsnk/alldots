@@ -54,6 +54,8 @@ struct CollectionScreen: View {
             .collectionSearchNavigationHidden(isSearching)
             .trailingBarItems(barItems(viewModel.state))
             .onChange(of: viewModel.state.header) { _, header in rememberTitle(header) }
+            // Only the table says whose a shared health record is, so the list asks for it.
+            .onChange(of: viewModel.state.header?.key, initial: true) { viewModel.showOwners() }
             .onChange(of: selectedQuickFilterLabel) { _, _ in rememberTitle(viewModel.state.header) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.collectionScreen)
@@ -142,7 +144,11 @@ private extension CollectionScreen {
                     .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $isNaming) {
-                NewItemSheet(databaseKey: state.header?.key, databaseName: state.header?.name ?? "") { title in
+                NewItemSheet(
+                    databaseKey: state.header?.key,
+                    databaseName: state.header?.name ?? "",
+                    initialName: viewModel.refusedName
+                ) { title in
                     viewModel.send(.write(.create(title: title)))
                 }
             }
@@ -165,6 +171,13 @@ private extension CollectionScreen {
                 isReady: !isShowingSheet,
                 confirm: { viewModel.send(.confirmMove) },
                 dismiss: { viewModel.send(.dismissMove) }
+            )
+            .bringQuestion(
+                state.bring,
+                isReady: !isShowingSheet && state.writeFailure == nil && state.uploadFailure == nil,
+                confirm: { viewModel.send(.confirmBring) },
+                onlyMe: { viewModel.send(.linkOnlyForMe) },
+                cancel: { viewModel.send(.dismissBring) }
             )
             .alert(Text("collection.writeFailed", bundle: .module), isPresented: $isUnreadable) {
                 Button(role: .cancel) {} label: { Text("collection.writeFailed.ok", bundle: .module) }
@@ -331,7 +344,11 @@ private extension CollectionScreen {
     }
 
     func appearance(_ state: CollectionState) -> CollectionAppearance {
-        CollectionAppearance(databaseKey: state.header?.key, color: state.header?.color)
+        CollectionAppearance(
+            databaseKey: state.header?.key,
+            color: state.header?.color,
+            sharedRecords: state.table?.sharedRecords ?? [:]
+        )
     }
 
     func open(_ row: CollectionRow) {

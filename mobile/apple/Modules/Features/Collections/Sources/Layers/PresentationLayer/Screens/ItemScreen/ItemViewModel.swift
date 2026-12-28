@@ -52,7 +52,7 @@ final class ItemViewModel: ObservableObject {
         switch destination {
         case .tasks: router.showProjectTasks(projectId: itemId, includeSubprojects: includesSubprojects)
         case .mail: router.showProjectMail(projectId: itemId, includeSubprojects: includesSubprojects)
-        case .linkedMail: router.showLinkedMail(projectId: itemId)
+        case .linkedMail: router.showLinkedMail(projectId: itemId, spaceId: nil)
         case .mailSignals: router.showProjectMailSignals(projectId: itemId)
         case .agent: router.showProjectAgent(projectId: itemId)
         case .sharing: router.showProjectSharing(projectId: itemId)
@@ -76,7 +76,7 @@ enum ProjectDestination: Equatable {
 
     case tasks, mail, mailSignals, agent, files
     case sharing
-    /// The person's own threads linked to the project of a space.
+    /// The mail of the shared project.
     case linkedMail
     /// The parent of the project, or one of its subprojects.
     case project(ProjectLine)
@@ -109,8 +109,11 @@ private extension ItemViewModel {
                 filterJson: filterJson,
                 relationKey: relationKey
             )
-        // Neither the mail of a shared project nor a returned page has a screen.
-        case .openProjectMail, .openPage, .close:
+        case .openProjectMail(let projectId, let spaceId):
+            router.showLinkedMail(projectId: projectId, spaceId: spaceId)
+        case .openPage(let pageId, _):
+            router.showPage(itemId: pageId, trail: [state.header?.title ?? ""], focusTitle: false)
+        case .close:
             break
         }
     }

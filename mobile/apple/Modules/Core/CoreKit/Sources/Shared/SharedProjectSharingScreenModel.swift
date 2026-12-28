@@ -56,6 +56,7 @@ extension SharedProjectSharingScreenModel {
             spaceId: state.spaceId,
             failedTransfer: state.failedTransfer?.direction,
             obstacle: state.obstacle?.obstacle,
+            obstacleBlock: state.obstacleBlock?.block,
             obstacleEvents: state.obstacleEvents.map(BlockingEvent.init),
             progress: state.progress.map(ProjectTransferProgress.init),
             invitees: state.invitees.map(ProjectInvitee.init),

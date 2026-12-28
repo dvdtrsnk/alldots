@@ -64,8 +64,8 @@ extension NavigationContext {
     }
 }
 
-// MARK: - Private
-private extension NavigationContext {
+// MARK: - Over whatever is shown
+extension NavigationContext {
 
     func showOnOverview(_ destination: AppDestination) {
         guard !isBlocked else { return }

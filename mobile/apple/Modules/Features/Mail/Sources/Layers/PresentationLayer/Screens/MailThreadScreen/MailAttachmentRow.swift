@@ -11,9 +11,14 @@ struct MailAttachmentRow: View {
     let file: MailAttachmentItem
     /// The linked projects the file can be copied into.
     let copyTargets: [MailSpaceProjectView]
-    let save: () -> Void
+    /// Nil for a person who may not save the file to Files.
+    let save: (() -> Void)?
     let copy: (MailSpaceProjectRef) -> Void
     let open: (MailThreadTarget) -> Void
+    /// Whether the chip with the file's project is shown.
+    var showsProject = true
+    /// Shows the file in the system's preview when its name is tapped.
+    var preview: (() -> Void)?
 
     // MARK: - Body
     var body: some View {
@@ -24,7 +29,13 @@ struct MailAttachmentRow: View {
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
                     .background(Color.red.opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
-                description
+                if let preview {
+                    Button(action: preview) { description.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(MailIdentifiers.attachmentPreviewPrefix + file.attachmentId)
+                } else {
+                    description
+                }
                 Spacer(minLength: 0)
                 action
             }
@@ -58,7 +69,7 @@ private extension MailAttachmentRow {
             HStack(spacing: 6) {
                 Text(verbatim: MailFormatting.fileSize(file.byteSize)).font(.caption)
                     .foregroundStyle(Theme.Colors.secondaryText)
-                MailLinkChip(text: projectText, link: file.project.link)
+                if showsProject { MailLinkChip(text: projectText, link: file.project.link) }
             }
         }
         .accessibilityElement(children: .combine)
@@ -83,7 +94,7 @@ private extension MailAttachmentRow {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(MailIdentifiers.attachmentSavingPrefix + file.attachmentId)
-        } else {
+        } else if let save {
             Button(action: save) {
                 Label { Text("mail.attachment.save", bundle: .module) } icon: {
                     Image(systemName: "square.and.arrow.down")

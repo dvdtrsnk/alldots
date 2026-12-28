@@ -90,6 +90,10 @@ enum CollectionsIdentifiers {
     static let projectTasks = "project.tasks"
     /// The heading of the owner's mail linked to a project of a space, which opens it.
     static let projectLinkedMail = "project.linkedMail"
+    static let sharedRecordLine = "record.shared"
+    /// Followed by the project id.
+    static let recordTakeOutPrefix = "record.takeOut."
+    static let returnedPagePrefix = "people.returned."
     static let projectRelated = "project.related"
     static let projectSharedLine = "project.sharedLine"
     static let projectPersonalLinks = "project.personalLinks"

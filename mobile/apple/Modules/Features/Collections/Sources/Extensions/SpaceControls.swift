@@ -4,8 +4,7 @@ import SwiftUI
 
 /// What the screens of a collection or an item offer in a shared space. A member who can only read keeps every control
 /// that reads and the ones that set their own reminder, alarm, pin and private note (those fields say so themselves
-/// through `FieldView.editable`); a space has no mail threads or mail signals of its own. The owner's mail linked to a
-/// project of the space is their own, which `ItemState.ownsSpace` offers.
+/// through `FieldView.editable`); a space has no mail signals of its own.
 struct SpaceControls: Equatable {
 
     // MARK: - Properties
@@ -38,10 +37,6 @@ struct SpaceControls: Equatable {
         SpaceControls(inSpace: inSpace || row.spaceId != nil, readOnly: readOnly || row.readOnly)
     }
 
-    /// The collections connected to an item that a space has: its mail threads are not among them.
-    func related(_ related: [RelatedView]) -> [RelatedView] {
-        showsPersonalFeatures ? related : related.filter { $0.databaseKey != DatabaseKey.threads }
-    }
 }
 
 // MARK: - Environment

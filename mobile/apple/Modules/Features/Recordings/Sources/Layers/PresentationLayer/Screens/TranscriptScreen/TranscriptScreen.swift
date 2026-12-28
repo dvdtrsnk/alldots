@@ -14,6 +14,8 @@ struct TranscriptScreen: View {
     @State var scrubbing: Double?
     /// Stays `true` until the sheet of the projects is gone: an alert shown over a closing sheet is dropped.
     @State private var isPickerOnScreen = false
+    /// The same for the sheet of who speaks, which replaces the menu when the person has people of their own to offer.
+    @State private var isSpeakerSheetOnScreen = false
 
     // MARK: - Init
     /// `viewModel` runs once per screen, when SwiftUI creates the state object.
@@ -34,6 +36,17 @@ struct TranscriptScreen: View {
             .onChange(of: viewModel.state.picker != nil, initial: true) { _, isSet in
                 if isSet { isPickerOnScreen = true }
             }
+            .sheet(isPresented: speakerSheetShown, onDismiss: { isSpeakerSheetOnScreen = false }) { speakerSheet }
+            .onChange(of: speakerSheetShown.wrappedValue, initial: true) { _, isSet in
+                if isSet { isSpeakerSheetOnScreen = true }
+            }
+            .bringQuestion(
+                viewModel.state.bring,
+                isReady: !isPickerOnScreen && !isSpeakerSheetOnScreen && viewModel.state.writeFailure == nil,
+                confirm: { viewModel.send(.confirmBring) },
+                onlyMe: nil,
+                cancel: { viewModel.send(.dismissBring) }
+            )
             .background(Theme.Colors.groupedBackground)
             .navigationTitle(Text(viewModel.state.title))
             .inlineNavigationTitle()
@@ -169,9 +182,35 @@ extension TranscriptScreen {
 
     var speakerMenuShown: Binding<Bool> {
         Binding(
-            get: { state.speakerMenu != nil },
+            // In a shared project the choice waits for its candidates: one's own people turn it into the sheet, and a
+            // sheet asked for while the dialog closes is dropped.
+            get: {
+                state.speakerMenu != nil && state.ownCandidates.isEmpty && !(state.inSpace && state.candidatesLoading)
+            },
             set: { if !$0 && state.speakerMenu != nil { viewModel.send(.closeSpeakerMenu) } }
         )
+    }
+
+    var speakerSheetShown: Binding<Bool> {
+        Binding(
+            get: { state.speakerMenu != nil && !state.ownCandidates.isEmpty },
+            set: { if !$0 && state.speakerMenu != nil { viewModel.send(.closeSpeakerMenu) } }
+        )
+    }
+
+    var speakerSheet: some View {
+        SpeakerSheet(
+            candidates: state.candidates,
+            own: state.ownCandidates,
+            clears: speakerIsMapped,
+            assign: { viewModel.send(.assignSpeaker(personId: $0)) },
+            close: { viewModel.send(.closeSpeakerMenu) }
+        )
+    }
+
+    var speakerIsMapped: Bool {
+        guard let open = state.speakerMenu else { return false }
+        return state.segments.first(where: { $0.speaker == open })?.mapped == true
     }
 
     @ViewBuilder var speakerMenu: some View {
@@ -180,7 +219,7 @@ extension TranscriptScreen {
                 Text(candidate.name)
             }
         }
-        if let open = state.speakerMenu, state.segments.first(where: { $0.speaker == open })?.mapped == true {
+        if speakerIsMapped {
             Button(role: .destructive) { viewModel.send(.assignSpeaker(personId: nil)) } label: {
                 Text("transcript.speakerMenu.clear", bundle: .module)
             }

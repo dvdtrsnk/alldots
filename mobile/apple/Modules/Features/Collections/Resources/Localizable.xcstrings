@@ -1525,6 +1525,22 @@
         }
       }
     },
+    "common.cancel" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrušit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
     "date.today" : {
       "localizations" : {
         "cs" : {
@@ -2937,6 +2953,38 @@
         }
       }
     },
+    "people.returned" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ze sdílených projektů"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From shared projects"
+          }
+        }
+      }
+    },
+    "people.returned.note" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Co o kontaktu napsali ostatní ve sdílených projektech. Vidíš to jen ty."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What others wrote about this contact in your shared projects. Only you can see it."
+          }
+        }
+      }
+    },
     "picker.cancel" : {
       "localizations" : {
         "cs" : {
@@ -3154,13 +3202,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Navázaná pošta"
+            "value" : "Pošta"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Linked mail"
+            "value" : "Mail"
           }
         }
       }
@@ -3978,6 +4026,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tasks"
+          }
+        }
+      }
+    },
+    "record.sharedBy %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílí %@. Změnit záznam může jen ten, komu patří."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared by %@. Only the person it belongs to can change it."
+          }
+        }
+      }
+    },
+    "record.sharedBy.unnamed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílí ho jiný člen. Změnit záznam může jen ten, komu patří."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared by another member. Only the person it belongs to can change it."
+          }
+        }
+      }
+    },
+    "record.takeOut" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odebrat z projektu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from the project"
+          }
+        }
+      }
+    },
+    "record.takeOut.message" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V projektu ho už nikdo neuvidí. Samotný záznam zůstane tomu, komu patří."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nobody will see it in the project any more. The record itself stays with the person it belongs to."
+          }
+        }
+      }
+    },
+    "record.takeOut.title %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odebrat zdravotní záznam z projektu %@?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove the health record from %@?"
           }
         }
       }

@@ -15,7 +15,7 @@ struct SharingPreviewForm: View {
                 Section {
                     Text(verbatim: blocked.message())
                         .accessibilityIdentifier(SharingIdentifiers.blocked)
-                    SharingBlockedEvents(events: viewModel.state.blockedEvents)
+                    SharingBlockedEvents(events: viewModel.state.blockedEvents) { viewModel.open($0) }
                 }
             } else if let contents = viewModel.state.contents {
                 ForEach(SharingContentsText().sections(contents)) { section in

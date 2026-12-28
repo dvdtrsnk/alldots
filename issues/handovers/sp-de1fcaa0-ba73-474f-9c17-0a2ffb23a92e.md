@@ -5,6 +5,8 @@
 - A single item moves from one shared project into another for the person who owns both: `moveBetweenOwnTenants` with three tenant steps in one transaction (source space, the person's own tenant, target space). `POST /api/items/:id/move-to-project` no longer answers `item_not_shareable` with `reason: null` for this way, dry run included.
 - `projectTransfer/moveItemBetween.ts` prepares and moves, `insertBetween.ts` writes the target, `betweenEvents.ts` and `betweenEventsInTheWay.ts` carry events. The transfer job runs them as the plan `itemBetween`.
 - A page that returns to a space it left is merged into the document it left there, before the transaction.
+- A conversation the target space keeps already stays the one it keeps: what arrives joins it.
+- The move waits for a change of guests that is still on its way to the calendar.
 - Kept mail goes with a moved project: a conversation that a staying project shows too stays and the target gets a copy. The members' bodies are asked for first and their links to the projects that left are deleted afterwards.
 - `docs/architecture/tenancy-and-security.md` describes the third tenant and what its step may write. The sentence of section 6 of the client contract that began with "Until" is removed.
 

@@ -52,6 +52,10 @@ enum AppDestination: Hashable {
     case mailList(MailListStart, title: String?, tab: AppTab)
     case mailThread(threadId: String, tab: AppTab)
     case mailFolders(tab: AppTab)
+    /// The conversations of the shared project `projectId` of the space `space`, on the stack of `tab`.
+    case projectMail(projectId: String, tab: AppTab, space: String)
+    /// One conversation of a shared project's mail, by its thread or its Threads item, on the stack of `tab`.
+    case projectMailThread(threadId: String, tab: AppTab, space: String)
     /// The editor of a message, presented as a sheet.
     case mailCompose(MailComposeStart)
     /// The mail signals of a project: which people, domains and keywords mark its threads.
@@ -89,7 +93,8 @@ extension AppDestination {
         case .profile, .details, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem,
              .mailCompose, .itemSheet, .projectSharing: true
         case .pending, .space, .tasks, .collection, .collectionItem, .notes, .inbox, .mailList,
-             .mailThread, .mailFolders, .projectMailSignals, .sempProjectAgent, .sempSpaceRun,
+             .mailThread, .mailFolders, .projectMail, .projectMailThread, .projectMailSignals, .sempProjectAgent,
+             .sempSpaceRun,
              .sempStatus, .appBlockingSettings, .habits, .recordings, .transcript, .calendarAgenda: false
         }
     }
@@ -107,7 +112,8 @@ extension AppDestination {
         case .tasks(_, _, let space), .collection(_, _, let space), .collectionItem(_, _, _, let space),
              .itemSheet(_, _, _, let space), .notes(_, _, _, _, let space), .recordings(_, let space),
              .transcript(_, _, let space), .sempProjectAgent(_, _, let space): space
-        case .sempSpaceRun(_, _, _, let space): space
+        case .sempSpaceRun(_, _, _, let space), .projectMail(_, _, let space), .projectMailThread(_, _, let space):
+            space
         case .details(let target): target.space
         case .mailList(let start, _, _): start.spaceProject?.spaceId
         case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem, .inbox,

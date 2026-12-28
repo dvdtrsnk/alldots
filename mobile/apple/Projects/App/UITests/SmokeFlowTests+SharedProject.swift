@@ -3,11 +3,11 @@ import XCTest
 extension SmokeFlowTests {
 
     // MARK: - Tests
-    /// The page of a project of a space the person owns, opened from the list of all projects, opens the personal mail
-    /// narrowed to the threads linked to it, and removing the chip that names the project widens the list again. It
-    /// reads and changes nothing. It needs the test server of the runner, so it is skipped without one.
+    /// The "Mail" row of a shared project the person owns, opened from the list of all projects, opens the
+    /// conversations of the project, not the person's own mail. It reads and changes nothing. It needs the test server
+    /// of the runner, so it is skipped without one.
     @MainActor
-    func testTheLinkedMailOfAProjectOfASpaceOpensTheMailNarrowedToIt() throws {
+    func testTheMailOfASharedProjectOpensItsConversations() throws {
         try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
         let app = XCUIApplication()
         app.launchSignedIn()
@@ -23,15 +23,11 @@ extension SmokeFlowTests {
         XCTAssertTrue(project.isHittable, "All projects must list the project of the space")
         project.tap()
 
-        let linkedMail = app.descendants(matching: .any)[CollectionsIdentifiers.projectLinkedMail].firstMatch
-        XCTAssertTrue(linkedMail.waitForExistence(timeout: 15), "The owner of the space must be offered linked mail")
-        linkedMail.tap()
-        let chip = app.descendants(matching: .any)[MailIdentifiers.threadsSpaceProject].firstMatch
-        XCTAssertTrue(chip.waitForExistence(timeout: 15), "The mail must name the project it is narrowed to")
-        let name = chip.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", UITestServer.projectName))
-        XCTAssertTrue(name.firstMatch.waitForExistence(timeout: 10), "...by its name")
-        chip.buttons.firstMatch.tap()
-        XCTAssertTrue(chip.waitForNonExistence(timeout: 10), "Removing the chip must widen the mail again")
+        let mail = app.descendants(matching: .any)[CollectionsIdentifiers.projectLinkedMail].firstMatch
+        XCTAssertTrue(mail.waitForExistence(timeout: 15), "A member of a shared project must be offered its mail")
+        mail.tap()
+        let conversations = app.descendants(matching: .any)[MailIdentifiers.projectMailScreen].firstMatch
+        XCTAssertTrue(conversations.waitForExistence(timeout: 15), "The row must open the mail of the project")
     }
 
     /// The first line of the page of a shared project opens the sheet of its sharing. It reads and changes nothing. It

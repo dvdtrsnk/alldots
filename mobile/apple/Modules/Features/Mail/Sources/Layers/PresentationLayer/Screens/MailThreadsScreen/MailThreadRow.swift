@@ -70,22 +70,27 @@ private extension MailTag {
 }
 
 /// One thread of the list: the unread dot, the avatar, the sender, the time, the subject, two lines of the text and
-/// the tags that say where it is from and what Semp prepared. The whole row opens the thread.
+/// the tags that say where it is from and what Semp prepared. The whole row opens the thread. A row of a shared
+/// project's mail has no read state and may end in a footnote.
 struct MailThreadRow: View {
 
     // MARK: - Dependencies
     let thread: MailThreadItem
+    var showsReadState = true
+    var footnote: String?
     let open: () -> Void
 
     // MARK: - Body
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: Theme.Spacing.small + 2) {
-                Circle()
-                    .fill(thread.unread ? Theme.Colors.accent : Color.clear)
-                    .frame(width: 10, height: 10)
-                    .padding(.top, 14)
-                    .accessibilityHidden(true)
+                if showsReadState {
+                    Circle()
+                        .fill(thread.unread ? Theme.Colors.accent : Color.clear)
+                        .frame(width: 10, height: 10)
+                        .padding(.top, 14)
+                        .accessibilityHidden(true)
+                }
                 MailAvatar(name: thread.senderName, address: thread.senderAddress)
                 VStack(alignment: .leading, spacing: 2) {
                     header
@@ -97,6 +102,9 @@ struct MailThreadRow: View {
                             .lineLimit(2)
                     }
                     tags
+                    if let footnote {
+                        Text(verbatim: footnote).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)
+                    }
                 }
             }
             .foregroundStyle(.primary)
@@ -179,7 +187,9 @@ private extension MailThreadRow {
     var accessibilityLabel: Text {
         let sender = thread.senderName.isEmpty ? thread.senderAddress : thread.senderName
         let state = thread.unread ? String(localized: "mail.row.unread", bundle: .module) : ""
-        return Text(verbatim: [state, sender, thread.subject].filter { !$0.isEmpty }.joined(separator: ", "))
+        // A project's row says everything it shows; the person's own list keeps to the sender and the subject.
+        let more = showsReadState ? [] : [thread.preview, thread.projectName, footnote].compactMap { $0 }
+        return Text(verbatim: ([state, sender, thread.subject] + more).filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 

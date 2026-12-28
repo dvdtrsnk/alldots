@@ -44,4 +44,6 @@ enum SharingIdentifiers {
     static let declinePrefix = "invitations.decline."
     static let more = "invitations.more"
     static let invitationsRetry = "invitations.retry"
+    /// Followed by the item id of the event.
+    static let blockedEventPrefix = "sharing.blocked.event."
 }

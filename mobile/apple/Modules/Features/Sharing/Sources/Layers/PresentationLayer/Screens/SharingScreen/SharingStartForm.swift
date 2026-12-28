@@ -14,32 +14,29 @@ struct SharingStartForm: View {
                 PartOfSharedRow(projectName: viewModel.state.projectName)
             }
             if viewModel.state.failedTransfer == .share {
-                Section {
-                    WarningRow(
-                        text: Text("sharing.failed.share", bundle: .module),
-                        identifier: SharingIdentifiers.failedShare
-                    )
-                    SharingBlockedEvents(events: viewModel.state.obstacleEvents)
-                }
+                SharingFailedSection(viewModel: viewModel, direction: .share)
             }
             Section {
                 Text(verbatim: viewModel.state.projectName).font(.headline)
             }
-            Section {
-                InvitationFields(viewModel: viewModel)
-            } footer: {
-                Text("sharing.invite.footer", bundle: .module)
-            }
-            Section {
-                Button { viewModel.continueToPreview() } label: {
-                    BusyLabel(
-                        title: Text("sharing.continue", bundle: .module),
-                        isBusy: viewModel.isBusy(.continue)
-                    )
-                    .frame(maxWidth: .infinity)
+            // What was typed stays with the view model and comes back with the form.
+            if viewModel.offersNewTry {
+                Section {
+                    InvitationFields(viewModel: viewModel)
+                } footer: {
+                    Text("sharing.invite.footer", bundle: .module)
                 }
-                .disabled(!viewModel.canSendInvitation || viewModel.state.hasEventsInTheWay)
-                .accessibilityIdentifier(SharingIdentifiers.continueButton)
+                Section {
+                    Button { viewModel.continueToPreview() } label: {
+                        BusyLabel(
+                            title: Text("sharing.continue", bundle: .module),
+                            isBusy: viewModel.isBusy(.continue)
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .disabled(!viewModel.canSendInvitation)
+                    .accessibilityIdentifier(SharingIdentifiers.continueButton)
+                }
             }
         }
     }

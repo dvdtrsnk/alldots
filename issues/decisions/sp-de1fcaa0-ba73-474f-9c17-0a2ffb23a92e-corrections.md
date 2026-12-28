@@ -36,6 +36,25 @@ In `issues/items/sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b.md`:
 
 - ````` to which such issues add lines of their own, and for the documents of `docs/architecture/` ````` became ````` to which such issues add lines of their own, for `backend/packages/data/src/testSupport/`, where sp-de1fcaa0-ba73-474f-9c17-0a2ffb23a92e (14/14) adds fixtures of its own, and for the documents of `docs/architecture/` `````
 
+## The numbers of the dry run, the helpers and the pages (2026-12-28)
+
+Question: three sentences do not fit the way between as #2674 builds it. Agreed by the controller.
+
+- **The dry run says 0 for `lockedEvents` and `connectedCalendarEvents` on this way too** (chosen), for the move locks and connects no event anew. *Counting the events that are locked already* is rejected: the sentence a client shows would announce a change that does not happen.
+- **The composer may use the helpers of the return** (chosen), not those of the share alone. *Only those of the share* is rejected: the return has helpers that write into a tenant that is not empty, as B is, and they would be written a second time.
+- **The documents of pages are written by the move** (chosen), as on the way out; only what a document left in B lacks is prepared. *Preparing every page* is rejected: it would be a second way to do what the way out does already.
+
+Exact changes in the record:
+
+- ````` with which the parts of the share write a space (`parts/`: items, series, views, personal values, edges, places of tasks, value links, files, pages, events, meetings by mail, recordings, habits, agent), and exports ````` became ````` with which the return and the parts of the share write a tenant, and exports `````
+- ````` **Files and pages** are prepared before the transaction, read in A and written for B. ````` became ````` **Files** are prepared before the transaction, read in A and written for B, and so is what a document left in B lacks of its page; the documents of the other pages are written by the move, as on the way out. `````
+
+In `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-client-contract.md`, section 6:
+
+- ````` For a move out of a shared project into the personal tenant `lockedEvents` ````` became ````` For a move out of a shared project, into the personal tenant or into another shared project, `lockedEvents` `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+
+Actor of *The numbers of the dry run, the helpers and the pages*: the same, 2026-12-28.

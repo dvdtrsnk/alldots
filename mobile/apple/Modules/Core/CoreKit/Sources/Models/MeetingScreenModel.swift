@@ -114,6 +114,9 @@ public struct MeetingState: Equatable, Sendable {
     /// Whether the page lists people, as the shared ViewModel decides it.
     public var showsPeople: Bool
 
+    /// Who a shared event invites besides `people`, as the shared ViewModel names them.
+    public var invitedNames: [String]
+
     public init(
         phase: MeetingPhase = .loading,
         failure: FailureKind? = nil,
@@ -139,7 +142,8 @@ public struct MeetingState: Equatable, Sendable {
         readOnly: Bool = false,
         pageRefused: Bool = false,
         attendance: ItemAttendance? = nil,
-        showsPeople: Bool = true
+        showsPeople: Bool = true,
+        invitedNames: [String] = []
     ) {
         self.phase = phase
         self.failure = failure
@@ -166,6 +170,7 @@ public struct MeetingState: Equatable, Sendable {
         self.pageRefused = pageRefused
         self.attendance = attendance
         self.showsPeople = showsPeople
+        self.invitedNames = invitedNames
     }
 }
 

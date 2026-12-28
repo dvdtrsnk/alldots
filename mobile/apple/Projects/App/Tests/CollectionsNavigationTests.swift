@@ -270,17 +270,26 @@ extension CollectionsNavigationTests {
     }
 
     @MainActor
-    func testTheMailLinkedToAProjectOfASpaceOpensThePersonalListThatClosesWithTheSpace() {
+    func testTheMailOfASharedProjectOpensItsConversationsInItsTenantForTheOwnerAndAMember() {
         let context = NavigationContext()
         let overview = StackSpy()
         context.register(overview, for: .overview)
-        AppCollectionsRouter(context: context, tab: .overview).showLinkedMail(projectId: "p1")
-        XCTAssertTrue(overview.pushed.isEmpty, "The person's own project has no linked mail")
-        AppCollectionsRouter(context: context, tab: .overview, space: "s1").showLinkedMail(projectId: "p1")
-        let start = MailListStart(spaceProject: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"))
-        XCTAssertEqual(overview.pushed, [.mailList(start, title: nil, tab: .overview)])
-        XCTAssertEqual(overview.pushed.first?.space, "s1")
-        XCTAssertNil(AppDestination.mailList(MailListStart(projectId: "p1"), title: nil, tab: .overview).space)
+        AppCollectionsRouter(context: context, tab: .overview).showLinkedMail(projectId: "p1", spaceId: nil)
+        XCTAssertTrue(overview.pushed.isEmpty, "The person's own project has no shared mail")
+
+        // The owner sees the project on their own page, which names its tenant; a member's router carries it.
+        AppCollectionsRouter(context: context, tab: .overview).showLinkedMail(projectId: "p1", spaceId: "s1")
+        AppCollectionsRouter(context: context, tab: .overview, space: "s2")
+            .showLinkedMail(projectId: "p2", spaceId: nil)
+
+        XCTAssertEqual(
+            overview.pushed,
+            [
+                .projectMail(projectId: "p1", tab: .overview, space: "s1"),
+                .projectMail(projectId: "p2", tab: .overview, space: "s2")
+            ]
+        )
+        XCTAssertEqual(overview.pushed.map(\.space), ["s1", "s2"])
     }
 
     @MainActor

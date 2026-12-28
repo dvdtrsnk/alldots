@@ -5,9 +5,9 @@ import SwiftUI
 /// What the Tasks and Podrobnosti screens offer for an item of a shared project, and each row of a list for its own.
 /// A member who can only read keeps every control that reads and the ones that set their own reminder and alarm. A
 /// member who can edit also repeats a task and gives it a time of day, as in the person's own tasks; a shared project
-/// has no invitations. An event synced with
-/// another member's calendar, which does not take the changes of others, keeps its content read-only for everyone
-/// but that member, while its own values stay editable.
+/// shows the invitations an event carries. An event whose calendar decides keeps what the calendar holds of it
+/// read-only for everyone but the member whose calendar lets them change it, while its relations and the member's own
+/// values stay editable.
 struct SpaceControls: Equatable {
 
     // MARK: - Properties
@@ -39,6 +39,10 @@ struct SpaceControls: Equatable {
     /// Whether the person may create, change, tick off, move or delete a task, or change the content of an event.
     var canEdit: Bool { !readOnly && !bindingReadOnly }
 
+    /// Whether the person may change the project, people, files and links of the item, which the calendar of an event
+    /// does not hold.
+    var canEditRelations: Bool { !readOnly }
+
     /// Whether a tap on a task opens its Podrobnosti rather than the card that edits it.
     var tapOpensDetails: Bool { readOnly }
 
@@ -48,9 +52,6 @@ struct SpaceControls: Equatable {
 
     /// Whether a task can be given a time of day, which the calendar needs. The same people as `offersRecurrence`.
     var offersDayTime: Bool { !inSpace || canEdit }
-
-    /// Whether invitations and the answer to one are offered.
-    var offersAttendance: Bool { !inSpace }
 
     /// Whether a task shows who it is assigned to: a personal task has no one to assign it to.
     var showsAssignees: Bool { inSpace }

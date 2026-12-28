@@ -14,10 +14,21 @@ extension NavigationContext {
             showDetails(kind: .task, id: itemId, from: tab, space: space)
         case "events":
             showDetails(kind: .event, id: itemId, from: tab, opening: .page, space: space)
+        case "threads":
+            showThread(itemId: itemId, from: tab, space: space)
         case nil, "projects", "people", "journal":
             push(.collectionItem(itemId: itemId, databaseKey: databaseKey, tab: tab, space: space), in: tab)
         default:
             presentSheet(.itemSheet(itemId: itemId, databaseKey: databaseKey, tab: tab, space: space), from: tab)
+        }
+    }
+
+    /// A conversation of a shared project opens as one; a Threads item of one's own opens in its item sheet.
+    private func showThread(itemId: String, from tab: AppTab, space: String?) {
+        if let space {
+            push(.projectMailThread(threadId: itemId, tab: tab, space: space), in: tab)
+        } else {
+            presentSheet(.itemSheet(itemId: itemId, databaseKey: "threads", tab: tab), from: tab)
         }
     }
 }

@@ -48,6 +48,44 @@ final class CollectionViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyAListOfHealthRecordsWithoutATableAsksForItToNameTheOwners() {
+        let cases: [(key: String, table: CollectionTable?, expected: [CollectionAction])] = [
+            (DatabaseKey.healthRecords, nil, [.table(.show)]),
+            (DatabaseKey.healthRecords, CollectionTable(titleKey: "title", titleName: "T", columns: [], cells: [:]), []),
+            (DatabaseKey.tasks, nil, [])
+        ]
+        for row in cases {
+            let header = CollectionHeader(
+                databaseId: "d1", key: row.key, name: "Name", icon: nil, color: nil, searchPlaceholder: nil
+            )
+            let model = ScriptedCollectionScreenModel(
+                state: CollectionState(phase: .content, header: header, table: row.table)
+            )
+
+            CollectionViewModel(model: model, router: RouterSpy()).showOwners()
+
+            XCTAssertEqual(model.actions, row.expected, row.key)
+        }
+    }
+
+    @MainActor
+    func testTheNameOfARefusedNewItemWaitsForTheNextSheet() async throws {
+        let model = ScriptedCollectionScreenModel(state: loaded)
+        let viewModel = CollectionViewModel(model: model, router: RouterSpy())
+        let observer = Task { await viewModel.observe() }
+        viewModel.send(.write(.create(title: "Blood test")))
+        XCTAssertEqual(viewModel.refusedName, "")
+
+        model.emit(.createRefused)
+        try await eventually { viewModel.refusedName == "Blood test" }
+        XCTAssertEqual(viewModel.refusedName, "Blood test")
+
+        viewModel.send(.write(.create(title: "Blood test 2")))
+        XCTAssertEqual(viewModel.refusedName, "")
+        observer.cancel()
+    }
+
+    @MainActor
     func testADropOnAnotherSectionMovesEachItemThatCameFromElsewhere() {
         let client = CollectionSection(kind: .option, key: "client", label: "Client", color: nil, rows: [])
         let unsorted = CollectionSection(kind: .unsorted, key: "", label: "", color: nil, rows: [])
