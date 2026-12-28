@@ -1,13 +1,13 @@
-// Prepares a return before its move: copies the files of the space into the owner's directory and appends what was
-// written in the space to the originals of its pages, which nobody else reads or writes while they are detached.
+// Prepares a return before its move: copies the files of the space into the owner's directory and brings the content of
+// the space's pages into their originals, which nobody else reads or writes while they are detached.
 import type { PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
 import { listCopies } from "./copiesStore.js";
 import { copyBlobs } from "./prepareBlobs.js";
-import { appendToOriginal, listDetachedDocs, readSpacePages } from "./returnPages.js";
+import { appendToOriginal, listDetachedDocs, mergedThrough, readSpacePages, readWholeState } from "./returnPages.js";
 import { listReturnedItemIds } from "./returnTake.js";
-import { readPreparedPages, savePreparedPage } from "./transferPagesStore.js";
+import { listSharedSourceDocIds, readPreparedPages, savePreparedPage } from "./transferPagesStore.js";
 import type { TransferStep } from "./transferSteps.js";
 
 export const prepareReturnContent: TransferStep = {
@@ -21,8 +21,9 @@ export const prepareReturnContent: TransferStep = {
     const itemIds = await inTenant(spaceTenantId, listReturnedItemIds);
     await copyBlobs(run, { sourceTenantId: spaceTenantId, targetTenantId: personalTenantId }, itemIds);
 
-    const { detached, prepared, originalsOfPages } = await inTenant(personalTenantId, async (client) => ({
+    const { detached, shared, prepared, originalsOfPages } = await inTenant(personalTenantId, async (client) => ({
       detached: await listDetachedDocs(client, itemIds),
+      shared: await listSharedSourceDocIds(client, spaceTenantId),
       prepared: await readPreparedPages(client, transfer.id),
       originalsOfPages: new Map(
         [...(await listCopies(client, spaceTenantId, "page"))].map(([original, copy]) => [copy, original]),
@@ -30,13 +31,21 @@ export const prepareReturnContent: TransferStep = {
     }));
     // One page at a time, so only one document is held in memory and locked.
     for (const [itemId, original] of detached) {
-      const [page] = await inTenant(spaceTenantId, (client) => readSpacePages(client, [itemId]));
-      const since = prepared.get(itemId)?.sourceLastUpdateId ?? "0";
+      const earlierShare = !shared.has(original);
+      const { page, wholeState } = await inTenant(spaceTenantId, async (client) => {
+        const [found] = await readSpacePages(client, [itemId]);
+        return {
+          page: found,
+          wholeState: found && earlierShare ? await readWholeState(client, found.docId) : undefined,
+        };
+      });
+      const since = mergedThrough(prepared.get(itemId)?.sourceLastUpdateId, earlierShare);
       if (!page || page.lastUpdateId === since) continue;
       await inTenant(personalTenantId, async (client) => {
         await hold(client);
         await appendToOriginal(client, original, page, {
-          since,
+          since: since ?? "0",
+          wholeState,
           originalsOfCopies: originalsOfPages,
           keepVersion: false,
         });
