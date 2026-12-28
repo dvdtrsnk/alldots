@@ -1,4 +1,4 @@
 {
-  "enabled": true,
-  "reason": "Owner restored automated review after the project rename."
+  "enabled": false,
+  "reason": "Owner approved on 2026-12-28 a pause for the release v0.2.0 only (release branch to develop, develop to main): the diff splits into 87 review parts, over the limit of 16, and every change in it was reviewed in its own pull request into feature/shared-spaces."
 }
