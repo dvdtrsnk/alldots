@@ -42,6 +42,21 @@ Exact change in `issues/items/sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b.md`, for t
 
 - ````` takes the base in and runs the tests of the file again.⏎⏎## Exit criteria ````` became ````` takes the base in and runs the tests of the file again. The same holds for the documents of `docs/architecture/`, of which issues that run beside each other, also those of epic 11, change paragraphs of their own.⏎⏎## Exit criteria `````
 
+## Who writes the suggestion, and when the last contact goes back (2026-12-28)
+
+Two questions of the implementer (thr_fat2vjbe4j) after the review of its pull request, agreed by the controller. Compared with the branch `bb/shared-spaces-13-05-thr_fat2vjbe4j`, commit baa526fbd.
+
+- **The triage alone writes `Threads.suggestedProject`** (chosen). It runs for every new thread and suggests the shared project a thread points at, without a model call when that is exactly one of the person's own active ones. "The same for `threadProjectFromCompany`" could be read as a second writer. *The link rule writes a suggestion too* is rejected: it would be a second writer of the field, and it runs for old threads as well when a company gets a project or a thread a company, so many old conversations would offer a project at once.
+- **The recompute of the app-module switch may take the date back** (chosen). It is there so that nobody reads the date of a recording whose module is off. *Keeping the date there too* is rejected: it would show just that. A date that came from a shared event can go with it; the next contact writes a new one.
+
+Exact changes in `issues/items/sp-41f3c6c4-a290-4515-abc1-f8bf775523ed.md`:
+
+- ````` The same for `threadProjectFromCompany`. ````` became ````` `threadProjectFromCompany` assigns nothing either; the suggestion of a new thread is written by the triage, a company or project linked later writes none. `````
+- ````` the value from the moment of the move stays until a newer contact. ````` became ````` the value from the moment of the move stays until a newer contact, except in the recompute of the app-module switch, which takes a hidden recording's date away. `````
+- ````` a new mail from its domain gets no project and a suggestion of the shared one, and nobody else sees it; with none shared it behaves as today. ````` became ````` a new mail from its domain gets no project and, from the triage, a suggestion of the shared one, and nobody else sees it; with none shared it behaves as today. A thread that gets the company later gets neither a project nor a suggestion. `````
+- ````` - The last contact of a person does not go back when their only event is shared. ````` became ````` - The last contact of a person does not go back when their only event is shared, nor in a recompute that a write or the daily sweep queues later. When the module of transcripts is switched off, the date a hidden recording gave goes, as today. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+Actor of *Who writes the suggestion, and when the last contact goes back*: the same, 2026-12-28.
