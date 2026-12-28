@@ -145,6 +145,24 @@ final class TasksViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testANoticeShownBeforeTheTapDoesNotEndTheWaitForTheMove() async throws {
+        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content, notice: .unavailable))
+        let viewModel = TasksViewModel(model: model, router: RouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        viewModel.openDetails(taskId: "t1", afterMove: true)
+
+        model.publish(TasksState(phase: .content, saving: true, notice: .unavailable))
+        try await eventually { viewModel.state.saving }
+        model.publish(TasksState(phase: .content, notice: .unavailable, move: ItemMoveView(working: true)))
+        try await eventually { viewModel.state.move.working }
+        model.publish(TasksState(phase: .content, notice: .unavailable))
+        try await eventually { !model.actions.isEmpty }
+
+        XCTAssertEqual(model.actions, [.openDetails(taskId: "t1")])
+    }
+
+    @MainActor
     func testDetailsDoNotWaitBehindAnEarlierMoveThatIsStillOut() async throws {
         let model = ScriptedTasksScreenModel(state: TasksState(phase: .content, move: ItemMoveView(working: true)))
         let viewModel = TasksViewModel(model: model, router: RouterSpy())

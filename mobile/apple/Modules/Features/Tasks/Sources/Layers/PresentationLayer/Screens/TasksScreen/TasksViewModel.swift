@@ -13,7 +13,7 @@ final class TasksViewModel: ObservableObject {
 
     // MARK: - Properties
     /// The task whose Podrobnosti open once the move asked about is over.
-    private var awaitedDetails: (taskId: String, before: ItemMoveView, moving: Bool)?
+    private var awaitedDetails: (taskId: String, before: ItemMoveView, notice: FailureKind?, moving: Bool)?
 
     // MARK: - Published Properties
     @Published private(set) var state: TasksState
@@ -50,12 +50,13 @@ final class TasksViewModel: ObservableObject {
     }
 
     /// Opens the Podrobnosti of the task. With `afterMove` they wait until the move that was just sent is over,
-    /// confirmed, cancelled or refused: its question cannot be shown under them. A move that failed drops them, and
-    /// while an earlier move is still out none open, as its answer cannot be told from the answer to this one.
+    /// confirmed, cancelled or refused: its question cannot be shown under them. A move that failed drops them, and so
+    /// does a refused change of the card that starts no move. While an earlier move is still out none open, as its
+    /// answer cannot be told from the answer to this one.
     func openDetails(taskId: String, afterMove: Bool) {
         if afterMove {
             guard !state.move.working else { return dropAwaitedDetails() }
-            awaitedDetails = (taskId, state.move, false)
+            awaitedDetails = (taskId, state.move, state.notice, false)
         } else {
             send(.openDetails(taskId: taskId))
         }
@@ -91,8 +92,10 @@ final class TasksViewModel: ObservableObject {
         let move = newState.move
         let moving = awaited.moving || move != awaited.before
         awaitedDetails?.moving = moving
-        // A change of the card that was refused starts no move, so nothing is left to wait for.
-        if !moving, newState.notice != nil { return dropAwaitedDetails() }
+        // A change of the card that was refused starts no move, so nothing is left to wait for. A notice that was
+        // already shown when the wait began says nothing about that change.
+        if !moving, let notice = newState.notice, notice != awaited.notice { return dropAwaitedDetails() }
+        if newState.notice == nil { awaitedDetails?.notice = nil }
         if moving, move.failure != nil { return dropAwaitedDetails() }
         // Files still being copied do not hold the details: the sheet follows the task once it has moved.
         if moving, move.offer == nil, !move.working, move.refusal == nil {
