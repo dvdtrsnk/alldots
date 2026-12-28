@@ -10,7 +10,7 @@ struct ProjectMailPage: View {
     // MARK: - Dependencies
     let projectId: String
     let spaceId: String
-    private let models: any ContentScreenModelFactory
+    private let models: any SpaceScreenModelFactory
     @StateObject private var store: ProjectMailStore
     @Environment(\.macNavigator)
     private var navigator
@@ -24,7 +24,7 @@ struct ProjectMailPage: View {
     private var listWidth = Double(MailColumns.listDefault)
 
     // MARK: - Init
-    init(projectId: String, spaceId: String, thread: String?, models: any ContentScreenModelFactory) {
+    init(projectId: String, spaceId: String, thread: String?, models: any SpaceScreenModelFactory) {
         self.projectId = projectId
         self.spaceId = spaceId
         self.models = models

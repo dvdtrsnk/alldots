@@ -30,7 +30,7 @@ struct ProjectMailConversation: View {
 
     // MARK: - Init
     init(
-        projectId: String, spaceId: String, threadId: String, models: any ContentScreenModelFactory,
+        projectId: String, spaceId: String, threadId: String, models: any SpaceScreenModelFactory,
         onClose: @escaping () -> Void
     ) {
         self.projectId = projectId
