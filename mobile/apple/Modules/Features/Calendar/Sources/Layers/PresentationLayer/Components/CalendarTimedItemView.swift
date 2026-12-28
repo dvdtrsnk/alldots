@@ -139,7 +139,7 @@ private extension CalendarTimedItemView {
                 skipped: task.skipped,
                 tint: rowHeld(task) ? .white : item.tint,
                 size: 12,
-                enabled: !task.isLocked,
+                enabled: item.offersTaskRings && !task.isLocked,
                 label: task.toggleLabel,
                 onSkip: { onSkip(task.id, item.id) },
                 toggle: { onToggle(task.id, item.id) }

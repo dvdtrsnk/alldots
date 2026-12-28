@@ -30,4 +30,22 @@ final class CalendarItemStyleTests: XCTestCase {
         XCTAssertEqual(carried.columns, 1)
         XCTAssertEqual(carried.depth, 0)
     }
+
+    // MARK: - Tasks in an event
+    func testTheRingsOfTheTasksInAnEventFollowTheRightsAndTheLock() {
+        let cases: [(name: String, spaceId: String?, editable: Bool, lock: EventLock?, offered: Bool)] = [
+            ("personal", nil, true, nil, true),
+            ("personal that cannot be edited", nil, false, nil, true),
+            ("editor", "s1", true, nil, true),
+            ("editor of a locked event", "s1", false, .organizedByOthers, true),
+            ("viewer", "s1", false, nil, false)
+        ]
+        for row in cases {
+            let event = CalendarItem(
+                id: "e1", kind: .event, title: "Visit", color: "#FF9500", date: "2026-10-16", allDay: false,
+                editable: row.editable, spaceId: row.spaceId, calendarLock: row.lock
+            )
+            XCTAssertEqual(event.offersTaskRings, row.offered, row.name)
+        }
+    }
 }

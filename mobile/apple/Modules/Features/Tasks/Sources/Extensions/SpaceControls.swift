@@ -3,8 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// What the Tasks and Podrobnosti screens offer for an item of a shared project, and each row of a list for its own.
-/// A member who can only read keeps every control that reads and the ones that set their own reminder and alarm. A
-/// member who can edit also repeats a task and gives it a time of day, as in the person's own tasks; a shared project
+/// A member who can only read keeps every control that reads, the ones that set their own reminder and alarm, and
+/// the habit of a repeating task. A member who can edit also repeats a task and gives it a time of day, as in the person's own tasks; a shared project
 /// shows the invitations an event carries. An event whose calendar decides keeps what the calendar holds of it
 /// read-only for everyone but the member whose calendar lets them change it, while its relations and the member's own
 /// values stay editable.
@@ -38,6 +38,10 @@ struct SpaceControls: Equatable {
     // MARK: - Derived
     /// Whether the person may create, change, tick off, move or delete a task, or change the content of an event.
     var canEdit: Bool { !readOnly && !bindingReadOnly }
+
+    /// Whether the habit switch can be used: by whoever edits, and by a member who can only read while the task
+    /// repeats, for the habit is each member's own.
+    func canTrackHabit(repeats: TaskRepeat) -> Bool { canEdit || (readOnly && repeats != .never) }
 
     /// Whether the person may change the project, people, files and links of the item, which the calendar of an event
     /// does not hold.

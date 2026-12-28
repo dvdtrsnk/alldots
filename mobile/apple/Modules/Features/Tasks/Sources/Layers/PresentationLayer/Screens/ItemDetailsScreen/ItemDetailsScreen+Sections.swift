@@ -104,8 +104,8 @@ extension ItemDetailsScreen {
         }
     }
 
-    /// The repeat, the habit and the skip of an occurrence. A member who can only read sees the habit switch off and
-    /// has no repeat or skip to use.
+    /// The repeat, the habit and the skip of an occurrence. A member who can only read has no repeat or skip to use,
+    /// and uses the habit switch only while the task repeats.
     @ViewBuilder private var recurrenceRows: some View {
         if controls.offersRecurrence {
             Group {
@@ -119,7 +119,7 @@ extension ItemDetailsScreen {
             }
             .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
         }
-        if state.canTrackHabit { habitRow.disabled(!controls.canEdit) }
+        if state.canTrackHabit { habitRow.disabled(!controls.canTrackHabit(repeats: state.repeats)) }
         if state.canSkipOccurrence && controls.canEdit {
             Button {
                 skipping = true
