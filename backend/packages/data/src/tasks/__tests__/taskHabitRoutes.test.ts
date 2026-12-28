@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { runInTenant } from "@alldots/shared";
+import { hashPassword } from "../../auth/passwordHash.js";
+import { createUser } from "../../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
@@ -26,6 +28,7 @@ import { deactivateTaskRecurrenceSeries, replaceTaskRecurrenceRule } from "../ta
 interface SeededTenant {
   id: string;
   tasksId: string;
+  identity: { user: { id: string } };
 }
 
 let admin: Pool;
@@ -34,20 +37,23 @@ let cp: ChokePoint;
 let tenant: SeededTenant;
 let other: SeededTenant;
 
-const identity = { user: { id: randomUUID() } };
-
 /** Friday 16 October 2026, 12:00 in the seeded zone (Europe/Prague is UTC+2 that day). */
 const TODAY_NOON = "2026-10-16T10:00:00.000Z";
 
 async function seededTenant(): Promise<SeededTenant> {
   const id = await createTestTenant(admin);
+  const user = await createUser(admin, {
+    email: `${randomUUID()}@example.test`,
+    passwordHash: await hashPassword("s3cret-password"),
+    tenantId: id,
+  });
   await runInTenant(id, () => seedSystem(pool, createViewTypeRegistry()));
   await runInTenant(id, () => enableAppModulesForTest(pool, "habits"));
   return runInTenant(id, () =>
     withTransaction(pool, async (client) => {
       const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);
       if (!tasks) throw new Error("Tasks not seeded");
-      return { id, tasksId: tasks.id };
+      return { id, tasksId: tasks.id, identity: { user: { id: user.id } } };
     }),
   );
 }
@@ -73,17 +79,23 @@ async function dailySeries(owner: SeededTenant = tenant): Promise<string> {
 }
 
 const enable = (seriesId: string, owner: SeededTenant = tenant) =>
-  runInTenant(owner.id, () => createTaskHabitEnableRouteHandler(pool)({ params: { seriesId }, identity }));
+  runInTenant(owner.id, () =>
+    createTaskHabitEnableRouteHandler(pool)({ params: { seriesId }, identity: owner.identity }),
+  );
 const disable = (seriesId: string) =>
-  runInTenant(tenant.id, () => createTaskHabitDisableRouteHandler(pool)({ params: { seriesId }, identity }));
+  runInTenant(tenant.id, () =>
+    createTaskHabitDisableRouteHandler(pool)({ params: { seriesId }, identity: tenant.identity }),
+  );
 const list = (query = "", owner: SeededTenant = tenant) =>
-  runInTenant(owner.id, () => createHabitsListRouteHandler(pool)({ req: { url: `/api/habits${query}` }, identity }));
+  runInTenant(owner.id, () =>
+    createHabitsListRouteHandler(pool)({ req: { url: `/api/habits${query}` }, identity: owner.identity }),
+  );
 const detail = (seriesId: string, query = "") =>
   runInTenant(tenant.id, () =>
     createHabitDetailRouteHandler(pool)({
       params: { seriesId },
       req: { url: `/api/habits/${seriesId}${query}` },
-      identity,
+      identity: tenant.identity,
     }),
   );
 
@@ -202,7 +214,7 @@ describe("tracking a series as a habit", () => {
     const seriesId = await dailySeries();
     await enable(seriesId);
     await runInTenant(tenant.id, async () =>
-      expect(await withTransaction(pool, (client) => getHabitSummary(client))).toEqual({
+      expect(await withTransaction(pool, (client) => getHabitSummary(client, tenant.identity.user.id))).toEqual({
         total: 1,
         scheduledToday: 1,
         doneToday: 0,
@@ -214,7 +226,8 @@ describe("tracking a series as a habit", () => {
 describe("the Habits app module", () => {
   const switchHabits = (enabled: boolean) =>
     runInTenant(tenant.id, () => setAppModulesForTest(pool, { habits: enabled }));
-  const summary = () => runInTenant(tenant.id, () => withTransaction(pool, (client) => getHabitSummary(client)));
+  const summary = () =>
+    runInTenant(tenant.id, () => withTransaction(pool, (client) => getHabitSummary(client, tenant.identity.user.id)));
 
   it("refuses every habit route with 403 app_module_disabled while it is off", async () => {
     const seriesId = await dailySeries();
@@ -230,7 +243,10 @@ describe("the Habits app module", () => {
   it("empties the habit summary of the Overview while it is off and counts the habits again once it is on", async () => {
     await enable(await dailySeries());
     const overviewHabits = () =>
-      runInTenant(tenant.id, async () => (await getOverviewSummary(pool, { ownerUserId: identity.user.id })).habits);
+      runInTenant(
+        tenant.id,
+        async () => (await getOverviewSummary(pool, { ownerUserId: tenant.identity.user.id })).habits,
+      );
     expect(await overviewHabits()).toEqual({ total: 1, scheduledToday: 1, doneToday: 0 });
     await switchHabits(false);
     expect(await overviewHabits()).toEqual({ total: 0, scheduledToday: 0, doneToday: 0 });

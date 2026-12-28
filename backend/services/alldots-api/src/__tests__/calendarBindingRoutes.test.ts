@@ -393,6 +393,8 @@ describe("calendar binding routes", () => {
         "GET /api/events/:id/bindings",
       ],
       otherRecords: [
+        "GET /api/habits",
+        "GET /api/habits/:id",
         "GET /api/events/:id/tasks",
         "GET /api/events/:id/transcript-action-items",
         "GET /api/transcripts",
