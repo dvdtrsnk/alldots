@@ -43,8 +43,8 @@ extension CalendarItem {
     /// The object Semp takes, for an item that is one.
     @MainActor var sempTarget: SempTarget? {
         switch kind {
-        case .task: SempTarget(kind: .task, title: shownTitle, meta: timeText, itemId: id)
-        case .event: SempTarget(kind: .event, title: shownTitle, meta: timeText, itemId: id)
+        case .task: SempTarget(kind: .task, title: shownTitle, meta: timeText, itemId: id, spaceId: spaceId)
+        case .event: SempTarget(kind: .event, title: shownTitle, meta: timeText, itemId: id, spaceId: spaceId)
         case .birthday, .holiday, .sleep, .trace: nil
         }
     }

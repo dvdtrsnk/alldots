@@ -15,6 +15,16 @@ final class SettingsPagesLogicTests: XCTestCase {
         XCTAssertEqual(MacSettingsPage.trash.row, .trash)
     }
 
+    // MARK: - Calendars
+    func testTheCalendarOfASharedProjectSaysWhatCanBeSetThere() {
+        let shared = CalendarRow(
+            id: "c", name: "Chata", color: "#FF9500", group: .space, canRename: false, canDelete: false,
+            spaceId: "s", canRecolor: false
+        )
+        XCTAssertNotEqual(shared.hint, CalendarRow(id: "o", name: "Own", color: "#FF9500").hint)
+        XCTAssertNil(shared.providerName)
+    }
+
     // MARK: - Trash
     func testSeveralRowsAreRestoredThroughAFreshSelectionOfTheModel() {
         let toggles: [TrashAction] = [.toggle(id: "a"), .toggle(id: "b"), .restoreSelected]
