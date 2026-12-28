@@ -30,6 +30,7 @@ import { addAgentSetup } from "../testSupport/projectMoveAgentFixtures.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { createTaskHabitEnableRouteHandler } from "../tasks/taskHabitRoutes.js";
 import { afterEachStatement, beforeStatementsAfter } from "../testSupport/lostConnection.js";
+import { openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {
   asEditor,
@@ -1029,4 +1030,82 @@ describe("what the move of a whole project does in each tenant", () => {
     const content = ["items", "item_relations", "blobs", "docs", "doc_updates", "doc_snapshots", "databases"];
     expect(content.filter((table) => kept.has(table))).toEqual([]);
   });
+});
+
+/** A weekly series of the owner's calendar, attached to their first shared project. */
+async function attachedSeries(privateDetails: boolean) {
+  const fixture = await twoShared(async (_person, root) => root);
+  const { owner, shared, filled: project } = fixture;
+  const fake = new FakeCalendarProvider();
+  fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "work", color: null, readOnly: false, ctag: null });
+  fake.putEvent(
+    "work",
+    remoteEvent("sync", { name: "Sync", date: "2027-01-06", recurrenceRule: "FREQ=WEEKLY;BYDAY=WE" }),
+  );
+  await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+  const synced = await syncedEventId(adminPool, owner.tenantId, "sync");
+  const { eventId } = await runAsSystem("test", () =>
+    attachEventToSpace(pool, {
+      userId: owner.userId,
+      eventId: synced,
+      spaceId: shared.spaceId,
+      projectId: project,
+      privateDetails,
+    }),
+  );
+  return { ...fixture, eventId };
+}
+
+it("keeps the choice of private details, and a day cancelled in the first space that has not reached the calendar", async () => {
+  const { owner, shared, to, eventId } = await attachedSeries(true);
+  const world = await spaceWorld(pool, shared);
+  await asOwner(owner, shared.spaceId, async () => {
+    const day = await openSeriesDay(pool, eventId, "2027-01-13", owner.userId);
+    await createChokePoint(pool).softDeleteItem(world.databaseId("events"), day);
+  });
+
+  await moveOut(owner, eventId, to.project);
+
+  const { rows } = await adminPool.query<{ private_details: boolean }>(
+    "SELECT private_details FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2 AND state = 'active'",
+    [to.shared.spaceId, eventId],
+  );
+  expect(rows).toEqual([{ private_details: true }]);
+  expect((await rowsOf(eventId))[0]?.properties.exceptionDates).toEqual(["2027-01-13"]);
+  expect(
+    await count("bound_event_push_state WHERE tenant_id = $1 AND event_item_id = $2", [to.shared.spaceId, eventId]),
+  ).toBe(1);
+});
+
+it("moves a copy of a file that only what moves uses, and makes no second one of its original", async () => {
+  const owner = await newShareOwner(adminPool, pool);
+  const project = await owner.world.newProject({ name: "Garden" });
+  const subproject = await owner.world.newProject({ name: "Greenhouse" });
+  await owner.world.addSubproject(project, subproject);
+  const inside = await task(owner, subproject, { name: "Read" });
+  const file = await fileWith(owner, "inside.txt");
+  const outside = await item(owner, "tasks", { name: "Elsewhere" });
+  for (const id of [inside, outside]) await owner.world.link("tasks", "files", id, file);
+  const from = await shareWithEditor(adminPool, pool, owner, project);
+  const to = await secondShared(owner);
+  const copiesIn = async (tenantId: string) =>
+    (
+      await adminPool.query<{ id: string }>(
+        "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'inside.txt'",
+        [tenantId],
+      )
+    ).rows.map((row) => row.id);
+  const [copy] = await copiesIn(from.spaceId);
+
+  await moveOut(owner, subproject, to.project);
+
+  expect(await copiesIn(to.shared.spaceId)).toEqual([copy]);
+  expect(await copiesIn(from.spaceId)).toEqual([]);
+  expect(
+    await count("project_transfer_copies WHERE tenant_id = $1 AND space_tenant_id = $2 AND copy_id = $3", [
+      owner.tenantId,
+      to.shared.spaceId,
+      copy,
+    ]),
+  ).toBe(1);
 });
