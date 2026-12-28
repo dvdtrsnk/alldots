@@ -3,12 +3,13 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
+import { z } from "zod";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { projectAgentGuidanceVersionStore } from "../../projectAgentGuidanceVersionStore.js";
 import { resolveProblem } from "../../semp/sempProblemsStore.js";
 import type { SpaceAgent } from "./agentReturn.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
-import { insertParkedRows, parkTakenRows } from "../parkedRowsStore.js";
+import { insertParkedRows, parkTakenRows, listParkedRows, replaceParkedHeartbeat } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
 import { mapSystemIds, readSystemSchema, type SystemSchema } from "../systemSchema.js";
 import { NotPreparedError } from "../transferStorage.js";
@@ -396,13 +397,50 @@ export function isAsMade(heartbeat: MovedHeartbeat, made: Record<string, unknown
 }
 
 /**
+ * In the person's own tenant: ties each of their heartbeats that a space has a copy of to the copy under its id in
+ * `ids`, with what the move made of it in the words of that space, so a later return still knows its original.
+ */
+export async function relinkMovedHeartbeats(
+  client: PoolClient,
+  spaceTenantId: string,
+  ids: ReadonlyMap<string, string>,
+  systemIds: ReadonlyMap<string, string>,
+): Promise<void> {
+  const parked = await listParkedRows(client, spaceTenantId, "project_heartbeats");
+  for (const row of parked) {
+    const id = ids.get(row.id);
+    if (id === undefined) continue;
+    const made = Object.fromEntries(
+      Object.entries(row.made).map(([key, value]) => [
+        key,
+        key === "rule" || key === "action_config"
+          ? mapIds(z.record(z.string(), z.unknown()).parse(value), systemIds)
+          : value,
+      ]),
+    );
+    await replaceParkedHeartbeat(client, spaceTenantId, row.id, { ...row, id, made });
+    // None for a heartbeat whose original the person has deleted.
+    await client.query(
+      "UPDATE project_heartbeats SET transferred_to = $2 WHERE tenant_id = app_tenant_default() AND transferred_to = $1",
+      [row.id, id],
+    );
+  }
+}
+
+/**
  * Puts the agent of projects that left one space into another, as a share writes one: instructions as they are, and
  * each heartbeat as a new one that carries its rule and due time. How its runs ended stays with the space it left.
  */
 export async function insertMovedAgent(
   client: PoolClient,
   agent: SpaceAgent,
-  moved: { ownerUserId: string; itemIds: ReadonlySet<string>; systemIds: ReadonlyMap<string, string> },
+  moved: {
+    ownerUserId: string;
+    itemIds: ReadonlySet<string>;
+    systemIds: ReadonlyMap<string, string>;
+    /** The id each heartbeat gets. */
+    heartbeatIds: ReadonlyMap<string, string>;
+  },
 ): Promise<void> {
   const guidance = agent.guidance
     .filter((row) => moved.itemIds.has(row.project_item_id) && row.markdown !== "")
@@ -412,7 +450,7 @@ export async function insertMovedAgent(
     client,
     agent.heartbeats.map((original) => ({
       ...original,
-      id: randomUUID(),
+      id: moved.heartbeatIds.get(original.id) ?? randomUUID(),
       rule: mapIds(original.rule, moved.systemIds),
       action_config: mapIds(original.action_config, moved.systemIds),
       next_fire_at: original.enabled ? original.next_fire_at : null,

@@ -1,13 +1,15 @@
 // The move of one item from a space of its person into another of theirs, in one transaction of three steps: the space
 // it leaves takes it out, the person's own tenant keeps the books, the space it comes to writes it. Both spaces are
 // locked in the order of their ids before any of the three reads, so that moves in opposite directions end.
-import type { PoolClient } from "pg";
+import { randomUUID } from "node:crypto";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
 import { getSelfPersonId } from "../selfPerson.js";
 import { enqueueRemindersResync } from "../calendar/remindersResync.js";
 import { withTransaction } from "../db/pool.js";
 import { keepMovedIds } from "./movedIdsStore.js";
+import { readPageSources } from "./pageDocs.js";
 import {
   deleteSharedProjectPlace,
   listSharedProjectPlaces,
@@ -34,6 +36,7 @@ import {
 import { rekeyMovedCreateKeys } from "./movedCreateKeysStore.js";
 import { rekeyParkedRows } from "./parkedRowsStore.js";
 import { bringNotifications, pointNotificationsToSpace } from "./parts/agentNotifications.js";
+import { relinkMovedHeartbeats } from "./parts/agent.js";
 import { finishHandoffs } from "./parts/agentReturn.js";
 import { readEdgesOfCopies } from "./parts/edges.js";
 import { readCopies, readUsedOptions, recordCompanyEdges } from "./parts/items.js";
@@ -119,15 +122,42 @@ export const prepareContentBetween: TransferStep = {
     await copyBlobs(run, tenants, [...leaving.set.itemIds, ...leaving.set.copiedMailIds]);
     // The take may copy these anew from their originals, whose files the space they go to needs.
     const fromOwn = { sourceTenantId: transfer.personalTenantId, targetTenantId: targetSpaceId };
-    await copyBlobs(run, fromOwn, await listLinkedOriginals(run, leaving.set.itemIds));
+    const places = { personalTenantId: transfer.personalTenantId, sourceSpaceId, targetSpaceId };
+    await copyBlobs(run, fromOwn, await listLinkedOriginals(pool, places, leaving.set.itemIds));
     await prepareLeftDocs(run, leaving.set.itemIds);
   },
 };
 
+interface BetweenTenants {
+  personalTenantId: string;
+  sourceSpaceId: string;
+  targetSpaceId: string;
+}
+
+/** Whether a file or a page of an original may have to be made for the target before the item can move. */
+export async function needsOriginalsPrepared(pool: Pool, places: BetweenTenants, itemId: string): Promise<boolean> {
+  const leaving = await runInTenant(places.sourceSpaceId, () =>
+    withTransaction(pool, (client) => readLeavingSet(client, itemId, places.sourceSpaceId)),
+  );
+  // The move says itself why such an item does not go.
+  if (!leaving) return false;
+  const originals = await listLinkedOriginals(pool, places, leaving.set.itemIds);
+  return runInTenant(places.personalTenantId, () =>
+    withTransaction(
+      pool,
+      async (client) =>
+        (await listBlobReferences(client, originals)).length > 0 ||
+        (await readPageSources(client, originals)).length > 0,
+    ),
+  );
+}
+
 /** The person's originals of the copies the moved items are linked to, with the companies of those who are people. */
-async function listLinkedOriginals(run: TransferRun, itemIds: readonly string[]): Promise<string[]> {
-  const { pool, transfer } = run;
-  const { sourceSpaceId, targetSpaceId } = spacesOf(run);
+async function listLinkedOriginals(
+  pool: Pool,
+  { personalTenantId, sourceSpaceId, targetSpaceId }: BetweenTenants,
+  itemIds: readonly string[],
+): Promise<string[]> {
   const { rows } = await runInTenant(sourceSpaceId, () =>
     withTransaction(pool, (client) =>
       client.query<{ id: string }>(
@@ -138,13 +168,10 @@ async function listLinkedOriginals(run: TransferRun, itemIds: readonly string[])
     ),
   );
   const linked = new Set(rows.map((row) => row.id));
-  const facts = await readSpaceFacts(pool, {
-    personalTenantId: transfer.personalTenantId,
-    spaceTenantId: targetSpaceId,
-  });
-  return runInTenant(transfer.personalTenantId, () =>
+  const facts = await readSpaceFacts(pool, { personalTenantId, spaceTenantId: targetSpaceId });
+  return runInTenant(personalTenantId, () =>
     withTransaction(pool, async (client) => {
-      const originals = await readOriginals({ client, transfer: { ...transfer, spaceTenantId: sourceSpaceId } });
+      const originals = await readOriginals({ client, transfer: { spaceTenantId: sourceSpaceId } });
       const wanted = [...originals].flatMap(([copy, original]) => (linked.has(copy) ? [original] : []));
       const companiesId = requireDatabaseId(await readSystemSchema(client), COMPANIES_MODULE_ID);
       return [...wanted, ...(await listLinked(client, wanted, companiesId, facts.copyProjectId))];
@@ -385,6 +412,8 @@ async function keepBooks(
   await finishHandoffs(client, { spaceTenantId: sourceSpaceId, spaceLives: true }, content.agent.handoffRuns);
   await rekeySpaceHandoffs(client, projectIds, sourceSpaceId, targetSpaceId);
   await movePlaces(client, sourceSpaceId, targetSpaceId, moved);
+  const heartbeatIds = new Map(content.agent.heartbeats.map((heartbeat) => [heartbeat.id, randomUUID()]));
+  await relinkMovedHeartbeats(client, targetSpaceId, heartbeatIds, mapSystemIds(content.schema, target));
 
   await handBackLeftHealthRecords(client, sourceSpaceId, health);
   for (const { originalId, projectIds: shownAt } of health.own) {
@@ -408,7 +437,7 @@ async function keepBooks(
   await enqueueRemindersResync(client, transfer.personalTenantId);
   // This run goes on with what is left; the job takes over at the end of its lease if it dies.
   await enqueueProjectTransfer(client, transfer.id, { runAt: await settleTransfer(client, transfer.id) });
-  return { ...copies, content: { ...content, edges }, preparedBlobs, events: bookedEvents };
+  return { ...copies, content: { ...content, edges }, preparedBlobs, events: bookedEvents, heartbeatIds };
 }
 
 /** The places the person gave the projects that move are theirs in the other space, below no project of their own. */

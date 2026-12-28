@@ -345,6 +345,22 @@ describe("a task and a subproject moved between two shared projects", () => {
   });
 });
 
+describe("a move whose pages come from originals only", () => {
+  it("is accepted for later, and the copy in the second project has the page", async () => {
+    const { owner, to, filled } = await twoShared(async (person, root) => {
+      const main = await task(person, root, { name: "Prune" });
+      const adam = await item(person, "people", { name: "Adam" });
+      await person.world.run(() => writePageTextBlocks(pool, adam, ["Met in May"]));
+      await person.world.link("tasks", "people", main, adam);
+      return main;
+    });
+
+    await runTransferStrictly(pool, await accepted(owner, filled, to.project));
+
+    expect(await findStrings(adminPool, to.shared.spaceId, ["Met in May"])).not.toHaveLength(0);
+  });
+});
+
 /** The statements of the move's transaction, by the tenant they ran in: the source, the person's own, the target. */
 async function statementsOfMove(person: ShareOwner, itemId: string, projectId: string): Promise<string[][]> {
   const entered: string[][] = [];
@@ -793,6 +809,15 @@ describe("what a moved subproject's agent has", () => {
 
     expect(await agentOf(shared.spaceId, filled)).toEqual(moving);
     expect(await agentOf(to.shared.spaceId, filled)).toEqual([]);
+
+    const own = () =>
+      count("project_heartbeats WHERE tenant_id = $1 AND project_item_id = $2", [owner.tenantId, filled]);
+    const kept = await own();
+    await runTransferStrictly(pool, (await endShare(pool, owner, project)).id);
+    expect(await own()).toBe(kept);
+    expect(
+      await count("project_heartbeats WHERE tenant_id = $1 AND transferred_to IS NOT NULL", [owner.tenantId]),
+    ).toBe(0);
   });
 });
 

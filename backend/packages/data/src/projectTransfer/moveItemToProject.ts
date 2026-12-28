@@ -34,6 +34,7 @@ import {
 import { readPageSources } from "./pageDocs.js";
 import { blobOwnerIds } from "./parts/files.js";
 import { classifyEvents, eventsInTheWayOf } from "./parts/eventKinds.js";
+import { needsOriginalsPrepared } from "./moveItemBetween.js";
 import { readLeavingSet } from "./moveItemOut.js";
 import { readEventsInTheWayBetween } from "./betweenEventsInTheWay.js";
 import { listPageOwnerIds } from "./preparePages.js";
@@ -362,13 +363,22 @@ async function startWayOut(
   { source, projectId, into }: OutOfSpace,
 ): Promise<{ transfer: ProjectTransfer; fresh: boolean; needsPreparation: boolean }> {
   const spaceId = source.tenantId;
+  // The originals of copies are in the person's own tenant, which the transaction below does not enter.
+  const fromOriginals =
+    into !== null &&
+    (await needsOriginalsPrepared(
+      pool,
+      { personalTenantId: user.personalTenantId, sourceSpaceId: spaceId, targetSpaceId: into.spaceId },
+      itemId,
+    ));
   return inPlace(user, source, () =>
     retryingTransientConflicts(() =>
       withTransaction(pool, async (client) => {
         await lockProjectTree(client);
         const side = await readSpaceSide(client, { itemId, spaceId, projectId });
+        const needsPreparation = side.needsPreparation || fromOriginals;
         if (side.underWay) {
-          return { transfer: side.underWay, fresh: false, needsPreparation: side.needsPreparation };
+          return { transfer: side.underWay, fresh: false, needsPreparation };
         }
         const transfer = await insertItemTransfer(client, {
           userId: user.userId,
@@ -378,12 +388,12 @@ async function startWayOut(
           itemId,
           targetProjectId: projectId,
         });
-        const runAt = side.needsPreparation ? undefined : new Date(Date.now() + REQUEST_RUNS_MS);
+        const runAt = needsPreparation ? undefined : new Date(Date.now() + REQUEST_RUNS_MS);
         // The job is the person's: one of the space would go with it.
         await runDetachedAsSystem("movedItems", () =>
           runInTenant(user.personalTenantId, () => enqueueProjectTransfer(client, transfer.id, { runAt })),
         );
-        return { transfer, fresh: true, needsPreparation: side.needsPreparation };
+        return { transfer, fresh: true, needsPreparation };
       }),
     ),
   );

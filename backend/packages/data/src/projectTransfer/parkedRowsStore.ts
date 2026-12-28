@@ -162,6 +162,22 @@ export async function parkTakenRows(
   return result.rowCount ?? 0;
 }
 
+/** Writes anew what is parked for the heartbeat of a space that was `id`. */
+export async function replaceParkedHeartbeat(
+  client: PoolClient,
+  spaceTenantId: string,
+  id: string,
+  row: ParkedRow<"project_heartbeats">,
+): Promise<void> {
+  const result = await client.query(
+    `UPDATE project_transfer_parked_rows SET parked_row = $3::jsonb
+      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND table_name = 'project_heartbeats'
+        AND parked_row ->> 'id' = $2`,
+    [spaceTenantId, id, JSON.stringify(row)],
+  );
+  requireRowCount({ rowCount: result.rowCount }, 1, "project_transfer_parked_rows heartbeat");
+}
+
 /** The parked rows of a table that belong to the space of a project, oldest first. */
 export async function listParkedRows<T extends ParkedTable>(
   client: PoolClient,

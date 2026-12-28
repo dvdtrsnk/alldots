@@ -1,5 +1,6 @@
-// The one transaction that works in two tenants: it moves rows between the personal tenant of a transfer's person and
-// the space of the transfer. See docs/architecture/tenancy-and-security.md#tenant-kinds-and-memberships.
+// The one transaction that works in more than one tenant: it moves rows between the personal tenant of a transfer's
+// person and the space of the transfer, or from one space of theirs into another with their own tenant keeping the books
+// between the two. See docs/architecture/tenancy-and-security.md#tenant-kinds-and-memberships.
 import type { Pool, PoolClient } from "pg";
 import { currentTenantScope } from "@alldots/shared";
 import { insideManagedTransaction, runTenantHalf, withTransaction } from "../db/pool.js";

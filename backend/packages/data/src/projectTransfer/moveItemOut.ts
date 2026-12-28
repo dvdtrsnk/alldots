@@ -241,7 +241,13 @@ async function releaseBlobs(client: PoolClient, content: SpaceContent): Promise<
 }
 
 /** The copies of the space by what they stand for in the person's tenant, where that is still there. */
-export async function readOriginals({ client, transfer }: TransferHalf): Promise<Map<string, string>> {
+export async function readOriginals({
+  client,
+  transfer,
+}: {
+  client: PoolClient;
+  transfer: Pick<TransferHalf["transfer"], "spaceTenantId">;
+}): Promise<Map<string, string>> {
   const originals = new Map<string, string>();
   for (const kind of ["person", "company", "file", "page"] as const) {
     for (const [original, copy] of await listCopies(client, transfer.spaceTenantId, kind))

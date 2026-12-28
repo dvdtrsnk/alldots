@@ -61,6 +61,8 @@ const ASSIGNEES_KEY = "assignees";
 
 /** What the person's own tenant prepared for the space the item comes to. */
 export interface Books {
+  /** The id the target gives each heartbeat, by the one it had in the source. */
+  heartbeatIds: ReadonlyMap<string, string>;
   /** The content of the space it left, without the edges that became pointers of the person. */
   content: SpaceContent;
   /** The copies of people and companies to make, by original. */
@@ -187,7 +189,12 @@ export async function insertBetween(
   // The parts read what was parked for them in the person's tenant, and nothing was for what comes from a space.
   for (const bring of content.partReturns) await bring(half, ids, () => Promise.resolve([]));
   await insertEventsBetween(half, target, taken.events, books.events, books.copyIds);
-  await insertMovedAgent(client, content.agent, { ownerUserId, itemIds: new Set(itemIds), systemIds });
+  await insertMovedAgent(client, content.agent, {
+    ownerUserId,
+    itemIds: new Set(itemIds),
+    systemIds,
+    heartbeatIds: books.heartbeatIds,
+  });
   await bringNotifications(client, sourceSpaceId, content.agent.notifications, itemIds);
   await pointNotificationsToSpace(client, { ownerUserId, itemIds, spaceTenantId: spaceId });
 
