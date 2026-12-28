@@ -278,11 +278,12 @@ describe("a shared project in a person's own list", () => {
   );
 
   /** Runs `second` while `first` is inside its transaction, held there after the statement the trigger names. */
-  async function atOnce(after: string, first: () => Promise<void>, second: () => Promise<void>) {
+  async function atOnce(after: "DELETE" | "INSERT", first: () => Promise<void>, second: () => Promise<void>) {
     await harness.adminPool.query(
       "CREATE FUNCTION pause_write() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(1); RETURN NULL; END'",
     );
     try {
+      // `after` is one of two literals; a trigger's event takes no bind parameter.
       await harness.adminPool.query(
         `CREATE TRIGGER zz_pause AFTER ${after} ON personal_space_links EXECUTE FUNCTION pause_write()`,
       );

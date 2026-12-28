@@ -292,8 +292,7 @@ export async function deletePersonalSpaceLinkOfEnds(
 export async function lockPointerEnd(client: PoolClient, end: PointerEnd): Promise<void> {
   await client.query(
     "SELECT pg_advisory_xact_lock(hashtextextended('pointerEnd:' || app_tenant_default()::text || ':' || $1, 0))",
-    // One lock for an item however a request spells its id.
-    [`${end.itemId.toLowerCase()}:${end.databaseKey}:${end.relationKey}`],
+    [`${end.itemId}:${end.databaseKey}:${end.relationKey}`],
   );
 }
 
