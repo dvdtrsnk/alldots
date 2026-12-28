@@ -4,9 +4,10 @@
   finding.
  
 - Production holds the owner's real data, so `0001_baseline.sql` (comments included) and
-  what the seed stores are frozen. An edit of either, a second migration file, a backfill
-  or a conversion of stored data is medium unless the issue records the owner's consent
-  to it (`docs/architecture/migrations-and-seeding.md`).
+  what the seed stores are frozen. An edit of either, a second migration file, a backfill,
+  a data cutover, a conversion of stored data, a reconcile of already seeded tenants, or a
+  compatibility shim or reader branch for data an older version wrote is medium unless the
+  issue records the owner's consent to it (`docs/architecture/migrations-and-seeding.md`).
  
 - No new abstraction, helper, or config flag beyond what the current issue's Task
   section asks for — speculative generality is a smell, not a virtue.

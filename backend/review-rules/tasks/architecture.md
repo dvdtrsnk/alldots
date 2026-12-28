@@ -6,8 +6,8 @@ Check for architecture and ownership violations:
 2. Two different processes/modules writing to the same table or field without a
    documented ownership handoff — high severity.
 3. An edit of `0001_baseline.sql` or of what the seed stores, a second migration file, or
-   a conversion of stored data without the owner's consent recorded in the issue — medium
-   (see rules.md).
+   upgrade code for older data (backfill, cutover, conversion, reconcile, compatibility
+   branch) without the owner's consent recorded in the issue — medium (see rules.md).
 4. New abstraction, config flag, or generalization not required by the linked issue's
    Task section — medium severity (flag it as scope creep, not a style nitpick).
 5. A module reaching into another module's internals instead of its declared

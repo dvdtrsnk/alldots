@@ -10,8 +10,7 @@ runtime DDL through security-definer functions are in
 
 ### One baseline, no versions
 
-Production has held the owner's real data since 2026-12-28 (release v0.2.0), and that data must
-survive every later version:
+Production holds the owner's real data, and that data must survive every later version:
 
 - The schema is one file, `backend/packages/data/src/db/migrations/0001_baseline.sql`. The file and
   what the seed (`backend/packages/data/src/seed/`) and the module manifests store are frozen: no
@@ -132,7 +131,9 @@ existence check:
   skipped without recording, so it is created once that database exists.
 - Names come from the Inbox catalog in the tenant user's locale at seeding time; a later locale
   change does not rename a seeded type.
-- A module adds a default by appending a row with a new key to `DEFAULT_INBOX_TYPES`.
+- A module adds a default by appending a row with a new key to `DEFAULT_INBOX_TYPES`. The next deploy
+  writes it to every existing tenant, so it is a change of stored data and needs the owner's consent
+  ([One baseline, no versions](#one-baseline-no-versions)).
 
 ## Deploy-time tenant work
 
