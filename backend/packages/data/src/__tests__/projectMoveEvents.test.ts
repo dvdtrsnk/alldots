@@ -652,18 +652,13 @@ describe("a day of a series that has another project", () => {
 
 describe("a day of another project while its series is shared", () => {
   /** What the owner does with the day; `trashed` is deleted while shared and still in the trash at the return. */
-  type Fate = "lives" | "purged while shared" | "trashed, restored" | "trashed, purged";
+  const fates = ["lives", "purged while shared", "trashed, restored", "trashed, purged"] as const;
 
   const cases = [
     { calendar: "no calendar", split: false },
     { calendar: "no calendar", split: true },
     { calendar: "the owner's account calendar", split: false },
-  ].flatMap((series) =>
-    (["lives", "purged while shared", "trashed, restored", "trashed, purged"] as const).map((fate) => ({
-      ...series,
-      fate,
-    })),
-  );
+  ].flatMap((series) => fates.map((fate) => ({ ...series, fate })));
 
   it.each(cases)("$fate: in $calendar, split in the space $split", async ({ calendar, split, fate }) => {
     const owner = await newShareOwner(adminPool, pool);
