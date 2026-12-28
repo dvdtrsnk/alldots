@@ -314,11 +314,13 @@ export async function rekeyCopies(
     AND ((c.kind IN ('file', 'page') AND c.copy_id = ANY($3::uuid[]))
       OR (c.kind = 'database' AND c.original_id = ANY($4::uuid[])))`;
   const params = [fromSpaceId, toSpaceId, moved.itemIds, moved.databaseIds];
-  await client.query(
+  const superseded = await client.query(
     `DELETE FROM project_transfer_copies c WHERE ${ofMoved}
         AND EXISTS (SELECT 1 FROM project_transfer_copies o WHERE o.tenant_id = c.tenant_id
                       AND o.space_tenant_id = $2 AND o.original_id = c.original_id)`,
     params,
   );
+  if (superseded.rowCount)
+    logger.info({ spaceTenantId: fromSpaceId, copies: superseded.rowCount }, "Dropped copies the target has");
   await client.query(`UPDATE project_transfer_copies c SET space_tenant_id = $2 WHERE ${ofMoved}`, params);
 }

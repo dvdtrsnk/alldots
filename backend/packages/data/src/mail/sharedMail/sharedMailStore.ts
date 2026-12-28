@@ -263,7 +263,7 @@ export async function takeSharedMailRecords(
   return {
     sources: sources.rowCount === 0 ? [] : sources.rows.map(toSource),
     sourceRows: sources.rows.map((row) => row.row),
-    contributionRows: contributions.rows.map((row) => row.row),
+    contributionRows: contributions.rowCount === 0 ? [] : contributions.rows.map((row) => row.row),
   };
 }
 

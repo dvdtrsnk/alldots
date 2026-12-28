@@ -226,6 +226,7 @@ export async function takeSpaceContent(
                 v.value`,
     [itemIds],
   );
+  const takenValues = memberValues.rowCount === 0 ? [] : memberValues.rows;
   // A stored response belongs to a request, not to an item: it stays with a space that goes on.
   const responses = set
     ? { rows: [] }
@@ -363,7 +364,7 @@ export async function takeSpaceContent(
     grants,
     origins,
     signals,
-    memberValues: memberValues.rows.map((row) => ({
+    memberValues: takenValues.map((row) => ({
       userId: row.user_id,
       itemId: row.item_id,
       propertyId: row.property_id,
@@ -371,7 +372,7 @@ export async function takeSpaceContent(
       propertyKey: row.property_key,
       value: row.value,
     })),
-    options: set ? usedOptions(options.rows, schema, rows, memberValues.rows) : options.rows,
+    options: set ? usedOptions(options.rows, schema, rows, takenValues) : options.rows,
     pages,
     docs,
     blobReferences,

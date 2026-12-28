@@ -2,6 +2,7 @@
 // address is answered with the item it made, not with a second one.
 import type { PoolClient } from "pg";
 import { NotFoundError } from "../errors.js";
+import { logRekeyed } from "./logger.js";
 
 /**
  * Keeps the create keys of `itemIds`, which are about to leave with their items for `spaceTenantId`. A key names the
@@ -58,9 +59,10 @@ export async function rekeyMovedCreateKeys(
   fromSpaceId: string,
   toSpaceId: string,
 ): Promise<void> {
-  await client.query(
+  const rekeyed = await client.query(
     `UPDATE moved_create_keys SET space_tenant_id = $3
       WHERE tenant_id = app_tenant_default() AND space_tenant_id = $2 AND item_id = ANY($1::uuid[])`,
     [itemIds, fromSpaceId, toSpaceId],
   );
+  logRekeyed(rekeyed.rowCount, "moved_create_keys", toSpaceId);
 }

@@ -305,7 +305,7 @@ export async function rekeyParkedRows(
       WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])`,
     [named.map((row) => row.id), toSpaceId],
   );
-  requireRowCount(result, named.length, "the move of parked rows to another space");
+  requireRowCount({ rowCount: result.rowCount }, named.length, "the move of parked rows to another space");
 }
 
 const parkedTableSchema = z.enum(Object.keys(PARKED_ROWS) as [ParkedTable, ...ParkedTable[]]);

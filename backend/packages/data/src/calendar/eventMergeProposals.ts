@@ -36,6 +36,7 @@ import { readSeriesCalendar, takesPlaceOnDaysOf, type SeriesCalendar } from "./e
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { getEventRemoteState } from "./sync/calendarSyncStore.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "./syncedEventKeys.js";
+import { logRekeyed } from "../projectTransfer/logger.js";
 
 export const MERGE_PROPOSAL_SOURCE_TABLE = "event_merge_proposals";
 const NAME_MAX_CHARACTERS = 120;
@@ -567,9 +568,10 @@ export async function rekeyMergeProposals(
   fromSpaceId: string,
   toSpaceId: string,
 ): Promise<void> {
-  await client.query(
+  const rekeyed = await client.query(
     `UPDATE event_merge_proposals SET space_tenant_id = $3
       WHERE tenant_id = app_tenant_default() AND space_tenant_id = $2 AND space_event_id = ANY($1::uuid[])`,
     [eventIds, fromSpaceId, toSpaceId],
   );
+  logRekeyed(rekeyed.rowCount, "event_merge_proposals", toSpaceId);
 }

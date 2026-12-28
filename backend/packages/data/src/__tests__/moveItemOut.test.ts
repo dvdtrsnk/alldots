@@ -1059,7 +1059,7 @@ describe("a value taken over across what leaves and what stays", () => {
 
 describe("each kind that a shared project holds", () => {
   it("moves out to the owner", async () => {
-    const { owner, shared, filled } = await sharedWith(async (person, root) => {
+    const { owner, filled } = await sharedWith(async (person, root) => {
       const linked = (moduleId: string, name: string) =>
         person.world.newLinkedItem(moduleId, "project", root, {
           name,

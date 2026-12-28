@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import { participantInvitationSchema } from "./eventParticipantEdgeHook.js";
+import { logRekeyed } from "../projectTransfer/logger.js";
 
 export const sharedGuestSchema = z.object({
   /** The person as the owner knows them: the original of the copy the space's edge leads to. */
@@ -193,9 +194,10 @@ export async function rekeySharedEventMail(
   fromSpaceId: string,
   toSpaceId: string,
 ): Promise<void> {
-  await client.query(
+  const rekeyed = await client.query(
     `UPDATE shared_event_mail SET space_tenant_id = $3
       WHERE tenant_id = app_tenant_default() AND space_tenant_id = $2 AND event_id = ANY($1::uuid[])`,
     [eventIds, fromSpaceId, toSpaceId],
   );
+  logRekeyed(rekeyed.rowCount, "shared_event_mail", toSpaceId);
 }

@@ -18,7 +18,6 @@ import { getOrCreateJournalItem } from "../journal/journalStore.js";
 import { locateMovedDocument } from "../projectTransfer/locateMovedItem.js";
 import { moveItemToProject } from "../projectTransfer/moveItemToProject.js";
 import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferSteps.js";
-import { addMailAccount, copyConversations, receiveMail } from "../testSupport/projectMailFixtures.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import {
   FakeCalendarProvider,
@@ -953,6 +952,30 @@ const TAKEN: Readonly<Record<string, string | null>> = {
   view_items: null,
   views: null,
 };
+
+/** What the step in the person's own tenant does with each of its tables that names a space. */
+const NAMING_A_SPACE: Readonly<Record<string, string>> = {
+  bound_event_kept_days: "stays: the days of a binding that ends with the source",
+  bound_event_remote_state: "re-keyed to the target",
+  event_merge_proposals: "re-keyed to the target",
+  moved_create_keys: "re-keyed to the target",
+  moved_ids: "gets the row of each page, under the source",
+  project_transfer_copies: "re-keyed to the target, the copies of the items that move",
+  project_transfer_parked_rows: "re-keyed to the target, the rows that name an item of the set",
+  project_transfers: "the transfer itself, which names the target",
+  semp_space_handoffs: "re-keyed to the target, those of a moved project",
+  shared_companion_events: "moved to the target",
+  shared_event_mail: "re-keyed to the target",
+  shared_project_places: "moved to the target, those of a moved project",
+};
+
+it("answers for every table of the person's own tenant that names a space", async () => {
+  const { rows } = await adminPool.query<{ name: string }>(
+    `SELECT table_name AS name FROM information_schema.columns
+      WHERE table_schema = 'public' AND column_name = 'space_tenant_id' ORDER BY table_name`,
+  );
+  expect(rows.map((row) => row.name)).toEqual(Object.keys(NAMING_A_SPACE).sort());
+});
 
 describe("what the step of the target writes", () => {
   it("answers for every table a take of a set can touch", () => {
