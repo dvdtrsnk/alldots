@@ -17,4 +17,4 @@
 - A parent chain that the return refuses for depth can be accepted below a shared project.
 - After two handovers, the sharer who set a parent as a member in between does not get it back at the return.
 - A new owner who set a parent as a member, then as the owner linked and unlinked another by a relation route without writing the place, gets the member-time parent back.
-- An earlier parent of a member's place row shows again after that member links and unlinks a parent by the relation routes, and a new owner's return can restore it.
+- An earlier parent of a member's place row shows again after that member links and unlinks a parent by the relation routes, and a new owner's return can restore it. Record sp-93e1a6d3-1a38-4b60-9c6d-164ced19b7c4 (13/15) ends this limit.

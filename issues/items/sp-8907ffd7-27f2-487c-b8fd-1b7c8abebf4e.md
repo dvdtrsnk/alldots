@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T09:07:21.653Z"
-updatedAt: "2026-12-28T01:29:24.168Z"
+updatedAt: "2026-12-28T04:22:31.403Z"
 closedAt: "2026-12-28T01:29:24.168Z"
 source: null
-approval: {"specSha256":"eca1a2b19fcbe7b1a9a57e4df23b0c683d36507a30b74762d2077727a0e2dd67","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T03:08:56.299Z"}
+approval: {"specSha256":"04818333da79ad2160b86c43de9d689e11209e433a31366403d3b78d18762b30","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T04:22:31.403Z"}
 resolution: {"pullRequests":[],"commit":"113a7cac67234fd7d74065a40261176cad52de03","at":"2026-12-28T01:29:24.168Z"}
 ---
 **Blocked by:** sp-5ba81059-535d-4c56-b30e-f5b11f5880d3, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200
@@ -31,13 +31,13 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `project_item_id` (primary key with the tenant), `areas` (option keys of the tenant's own `Projects.tags`, a multi-select), `parent_project_id` (a live project of the same tenant, no foreign key; for the root of a shared project only), `updated_at`. `project_item_id` is any project of the space, the root or one below it.
 
 - The move of sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca writes the owner's rows instead of parking: one for every moved project with its areas, an empty list included, and the parent in the root's. The return gives them back and deletes the rows; a project without a row gets the areas of the nearest one above it that has one, as the client showed it.
-- `GET /api/shared-projects/places` lists the rows of the person's active memberships; `PUT /api/shared-projects/:projectId/place` with `{ areas?, parentProjectId? }` writes them after the membership was read. An area that is no option, a parent for a project that is not the root, and a parent that is trashed, foreign or itself below the shared project is refused. The pin and its order stay the member values they are.
+- `GET /api/shared-projects/places` lists the rows of the person's active memberships; `PUT /api/shared-projects/:projectId/place` with `{ areas?, parentProjectId? }` writes them after the membership was read. An area that is no option, a parent for a project that is not the root, and a parent that is trashed, foreign or itself below the shared project is refused. The pin and its order stay the member values they are. Known limit until sp-93e1a6d3-1a38-4b60-9c6d-164ced19b7c4: a member who set the parent with `PUT .../place` and then links the project to another one and unlinks it by the relation routes sees the earlier parent of the place row again, and the return can restore it when they have become the owner.
 - The option of an area that is removed is taken out of the rows, as out of the projects. The rows go with the membership, and a row with its project.
 
 ### 2. Personal links
 
 - `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only. `threadId` of the contract is `null`. A health record that is shown to everybody at this project (`shown_project_ids` of its row in `project_transfer_copies`, sp-09838d58-02a7-4449-ae5b-3ebc3f79698d) is left out there, and only there: the project lists it for everybody.
-- A relation read of a personal item (`include=relations`, the page of a diary entry, a mail thread, a health record) lists the target in a shared project with `spaceId` beside its id. A title is not read across tenants; the client has it.
+- A relation read of a personal item (`include=relations`, the page of a diary entry, a mail thread, a health record) lists the target in a shared project with `spaceId` beside its id. A title is not read across tenants; the client has it. These are all the reads that list shared targets: `include=relations` and the item pages; `GET /api/items/:id/relations` is not one of them.
 - `PUT` and `DELETE` of such a relation accept a target in a project the person is an active member of, and write or delete the row. The rules of the relation (one or many) hold over edges and rows together. A relation read lists the rows from here on, so where the edge of a personal item and the row that replaces it, or the other way round, both lie in the personal tenant, one transaction writes both; the two writes of sp-80e30530-0b02-4807-9faf-954a102c7921 stay for an edge in a space.
 - `journal/journalEventLinks.ts` keeps links of a diary page to events of shared projects as rows.
 - A link between a mail thread and a shared project is no personal link: sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 makes the thread the project's, for every member. The answers of this section leave threads and mail out, and `PUT` or `DELETE` of `Threads.project` with a target in a space is refused with `409 item_link_elsewhere`; the thread's own route is the way.
