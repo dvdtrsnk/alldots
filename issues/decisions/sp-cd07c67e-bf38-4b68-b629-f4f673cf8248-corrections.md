@@ -90,3 +90,21 @@ Exact changes in `issues/items/sp-cd07c67e-bf38-4b68-b629-f4f673cf8248.md`:
 - ````` `MergedCalendars.kt` (data), and the tests ````` became ````` `MergedCalendars.kt` and `MergedCalendarsTest.kt` (data; in the test the tenant of the project nodes only), and the tests `````
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+
+## When the details asked for with a move do not open (2026-12-28)
+
+Question of the implementer (thr_jwq2jxi753) after the review of its pull request, agreed by the controller: the Task says when the details open after a move, but not what becomes of the kept id when the move does not come to an end that answers the person. Compared with `TasksViewModel.swift` on the branch `bb/shared-spaces-12-15-ios-whose-task`, commit bbbe56d0b.
+
+- **The id is dropped** (chosen) when the move fails, when a change of the card is refused before a move began, and it is not kept while an earlier move is still out, whose end cannot be told from the end of this one.
+- *Keeping the id until some later move is at rest* is rejected: the details then open long after the tap, over something the person does by then.
+- *Opening the details at once after a failure* is rejected: the notice of the failure is what the person has to read, and it cannot come over the sheet.
+
+A move that is refused (`refusal`, a question that names the reason) stays as it was: the details open once it was read. The other reasons to drop the id name now also a later change that can move a task, as the code does it. The row "Project" during a move needed no change.
+
+Exact changes:
+
+- ````` after a refusal was read, and when nothing was asked. Whether ````` became ````` after a refusal was read, and when nothing was asked. A move that fails drops the id, and so does a refused change of the card that starts no move: nothing opens then. While an earlier move is still out no id is kept. Whether `````
+- ````` The kept id is dropped when another card is opened or other details are asked for. ````` became ````` The kept id is dropped when another card is opened, other details are asked for or another change that can move a task is sent. `````
+- ````` the details asked for with a move open once, after it was confirmed, cancelled, refused or made without a question, and not when another card was opened before; ````` became ````` the details asked for with a move open once, after it was confirmed, cancelled, refused (once the refusal was read) or made without a question; they do not open when the move failed, when a change of the card was refused and no move began, when an earlier move was still out as they were asked for, or when another card was opened, other details were asked for or another task was moved before; `````
+
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
