@@ -28,7 +28,7 @@ data class SearchResultItem(
     /** The space a match of a shared space is in, with its name; `null` for a personal match. */
     val spaceId: String? = null,
     val spaceName: String? = null,
-    /** The result comes from a shared project, whose name [spaceName] holds. */
+    /** The result is a shared project itself; its subprojects and what lies in it are not marked. */
     val isShared: Boolean = false,
 )
 

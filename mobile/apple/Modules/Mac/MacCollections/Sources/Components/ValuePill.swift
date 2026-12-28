@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -39,6 +40,8 @@ struct TargetPill: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(tint ?? Color.secondary)
             Text(verbatim: target.title.isEmpty ? String(localized: "item.untitled", bundle: .module) : target.title)
+                .lineLimit(1)
+            if target.isShared { SharedProjectMark().fixedSize() }
         }
         .foregroundStyle(.primary)
         .macChip(tint: tint)

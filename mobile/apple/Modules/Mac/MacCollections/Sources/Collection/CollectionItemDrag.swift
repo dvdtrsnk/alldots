@@ -17,6 +17,9 @@ struct CollectionItemDrag: Codable, Transferable, Sendable {
         let section: String
         /// A project under another one, which a drop on its own section takes out of it.
         let hasParent: Bool
+        /// Whether the row goes to another section, and under another parent.
+        var takesNewSection = true
+        var takesNewParent = true
     }
 
     // MARK: - Properties
@@ -34,20 +37,21 @@ struct CollectionItemDrag: Codable, Transferable, Sendable {
 extension CollectionItemDrag {
 
     /// What a drop on the section keyed `key` asks for: a move of each item from another section, and of each project
-    /// under another one, which leaves it whichever section it came from.
+    /// under another one, which leaves it whichever section it came from. Leaving writes the section too, so a project
+    /// that takes no new section does not leave by such a drop.
     func moves(toSection key: String) -> [CollectionAction] {
-        items.filter { $0.section != key || $0.hasParent }
+        items.filter { $0.takesNewSection && ($0.section != key || $0.hasParent && $0.takesNewParent) }
             .map { .moveToSection(itemId: $0.id, fromSection: $0.section, toSection: key) }
     }
 
     /// What a drop on the project `parentId` asks for.
     func moves(under parentId: String) -> [CollectionAction] {
-        items.map { .tree(.move(projectId: $0.id, parentId: parentId)) }
+        items.filter(\.takesNewParent).map { .tree(.move(projectId: $0.id, parentId: parentId)) }
     }
 
     /// What a drop on the top level asks for.
     var movesToTopLevel: [CollectionAction] {
-        items.filter(\.hasParent).map { .tree(.clearParent(projectId: $0.id)) }
+        items.filter { $0.hasParent && $0.takesNewParent }.map { .tree(.clearParent(projectId: $0.id)) }
     }
 }
 

@@ -206,8 +206,7 @@ iPhone and iPad app; the Mac app differs in this:
   alone, and the shared layer finds the tenant; the invitations take none and are answered
   by their own id. A `MacDestination` names its tenant (`spaceId`, `nil` for the person's
   own), and `contentModels` are the models of it. An area without a page for a tenant
-  answers `nil`, and the shell shows a placeholder. A link on a page of a tenant, to a related
-  item, a subproject, a new subproject or the project's agent, names no tenant.
+  answers `nil`, and the shell shows a placeholder.
   `openSharedProject` of `MacWindowModel`, for an accepted
   invitation and a notification, opens the page of the project. CoreKit's `SpacesOffer`
   passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK` on macOS, and the shared
@@ -218,6 +217,12 @@ iPhone and iPad app; the Mac app differs in this:
   how work handed off to one ended, whose links open web pages only. The number on the Dock
   icon is the server's count over all of the person's tenants, as on every device, so it
   includes requests of a space.
+- A link the page builds itself takes the tenant of its target by the rule of `itemTenant`
+  (`MacCollections`): a project says its own, anything else without one is in the tenant of
+  what holds the link. A destination the shared layer names in an effect is taken as it is,
+  and `nil` there is the person's own. A session of an item (`ItemSessions`) belongs to an id and a tenant.
+  Who can only read a shared project is offered no write the shared layer would drop: cells
+  and fields follow its editability, and `mayEdit` answers where it gives none.
 - Its sandbox may write a file the person names in a save panel
   (`com.apple.security.files.user-selected.read-write`), because a file of an item is
   saved where the person chooses (`FilePanel` in `MacCollections`). The recording ADR

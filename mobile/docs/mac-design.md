@@ -353,6 +353,8 @@ Rules for them:
   the panel's glass; with Increase Contrast its stroke is 40 %.
 - The other hints (move, kind, close) stand at the leading end in `.secondary` without a shape. Each key is a
   `MacKeyCap`. The hints and when they show do not change.
+- `SharedProjectMark` stands behind the title of a shared project; a last line of the list, which the arrows do not
+  reach, names the shared projects that could not be searched.
 - Sections, scopes, keys, recents and identifiers stay. The field takes the keyboard while the panel opens, so the panel
   starts at an opacity of 0.01, never 0.
 - Quick create (560) and move project (520) use the same panel and keep their own buttons. The field and the rows of
@@ -367,7 +369,7 @@ tokens.
 | --- | --- | --- | --- |
 | Calendar | the title bar is the first row of the page, between the bars; calendars and search columns are plain columns beside the grid and `.panel` glass over it in a narrow window | the segmented control and search field drawn by hand | the grid, its AppKit views, colours of calendars, badge, popover anchors, dragging out to Semp |
 | Tasks | tabs, count and filters are a `macPageBar`; the answer bar is a `macBottomBar` | `NoticeBar`, tabs built from `macRow`, `.bar` and material fills | the list, dragging, sections |
-| Collections | title, filters and controls stand over the items; the gallery flows, table and board keep clear; the selection bar is a `MacFloatingBar` | `CollectionSelectionBar`'s material, `ValuePill`, `RelatedButtonStyle`, raw `.popover` | table columns, sticky titles, the cursor, colours of values |
+| Collections | title, filters and controls stand over the items; the gallery flows, table and board keep clear; the selection bar is a `MacFloatingBar`; `SharedProjectMark` stands behind the name of a shared project; "Only for you" on its page has the looks of the related collections; a line under the filters names the shared projects that could not be read | `CollectionSelectionBar`'s material, `ValuePill`, `RelatedButtonStyle`, raw `.popover` | table columns, sticky titles, the cursor, colours of values |
 | Inbox | the capture box and counter are a `macPageBar` of the list column; the decision bar is a `macBottomBar` of the detail | `inboxFloating()`, `InboxOutlineButtonStyle`, the accent selection | list and detail side by side, the keyboard keeper |
 | Habits | cards and titles take the tokens | `habitCard()` | the marks and their colours |
 | Notes | the format bar and the slash menu are `.bar` and `.panel` glass in their panels; the bar stays below the page header | `noteFloatingCard`, `NoteToolStyle`'s fills | the editor, selection, keys, block handles |

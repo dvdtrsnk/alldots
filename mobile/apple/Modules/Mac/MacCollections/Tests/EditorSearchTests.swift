@@ -49,6 +49,16 @@ final class EditorSearchTests: XCTestCase {
         }
     }
 
+    func testARelationOfASharedProjectOffersItsMarkedCandidate() async throws {
+        let edit = ItemAction.Edit.addTarget(propertyKey: "company", targetId: "c1")
+        var saved: [ItemAction.Edit] = []
+        var state = ItemState(phase: .content)
+        state.picker = picker(loading: false, failure: nil, isShared: true)
+        let store = ItemStore(ScriptedItemScreenModel(state: state))
+        try await typeAndReturn("g", in: editor(store) { saved.append($0) })
+        XCTAssertEqual(saved, [edit])
+    }
+
     func testARelationIsSearchedForWhatWasTypedBeforeTheItemWasRead() async throws {
         let model = ScriptedItemScreenModel(state: ItemState(phase: .loading))
         let store = ItemStore(model)
@@ -59,13 +69,15 @@ final class EditorSearchTests: XCTestCase {
     }
 
     // MARK: - Fixture
-    private func picker(loading: Bool, failure: Failed?) -> PickerView {
+    private func picker(loading: Bool, failure: Failed?, isShared: Bool = false) -> PickerView {
         PickerView(
             propertyKey: "company",
             name: "Company",
             loading: loading,
             failure: failure,
-            candidates: [FieldTarget(id: "c1", databaseKey: "companies", title: "Garden", color: nil)]
+            candidates: [FieldTarget(
+                id: "c1", databaseKey: "companies", title: "Garden", color: nil, isShared: isShared
+            )]
         )
     }
 

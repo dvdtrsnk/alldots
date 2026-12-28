@@ -15,6 +15,8 @@ struct FieldEditor: View {
     let save: (ItemAction.Edit) -> Void
     let commit: (ItemAction.Edit) -> Void
     var openRecord: (() -> Void)? = nil
+    /// The tenant of the item whose field this is.
+    var tenant: String? = nil
     let close: () -> Void
 
     // MARK: - Body
@@ -66,7 +68,7 @@ private extension FieldEditor {
                 close()
             }
         case .relation:
-            RelationEditor(field: field, store: store, save: save, close: close)
+            RelationEditor(field: field, store: store, save: save, close: close, tenant: tenant)
         case .longText:
             LongTextEditor(field: field, commit: commit, close: close)
         case .text, .number, .time, .url, .checkbox, .file, .member:

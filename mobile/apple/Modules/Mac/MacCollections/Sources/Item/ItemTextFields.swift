@@ -3,6 +3,36 @@ import DesignSystem
 import MacKit
 import SwiftUI
 
+/// The title of an item with the mark of a shared project behind it; text for one who can only read, who is told so.
+struct ItemTitle: View {
+
+    let header: ItemHeader
+    let isNarrow: Bool
+    let commit: (ItemAction.Edit) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if header.readOnly {
+                    Text(verbatim: header.title)
+                        .font(font)
+                        .textSelection(.enabled)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier(MacCollectionsIdentifiers.itemTitle)
+                } else {
+                    ItemTitleField(title: header.title, isNarrow: isNarrow, isShared: header.isShared, commit: commit)
+                }
+                if header.readOnly && header.isShared { SharedProjectMark() }
+            }
+            if header.readOnly {
+                Text("item.readOnly", bundle: .module).font(MacTypography.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var font: Font { isNarrow ? MacTypography.panelTitle : MacTypography.pageTitle }
+}
+
 /// The title of an item, written in place over as many lines as it takes. Return and leaving the field save it,
 /// Escape puts the old one back; a title is never empty.
 struct ItemTitleField: View {
@@ -10,6 +40,8 @@ struct ItemTitleField: View {
     // MARK: - Dependencies
     let title: String
     let isNarrow: Bool
+    /// The mark of a shared project stands behind the text.
+    var isShared = false
     let commit: (ItemAction.Edit) -> Void
 
     // MARK: - State
@@ -20,6 +52,26 @@ struct ItemTitleField: View {
 
     // MARK: - Body
     var body: some View {
+        if isShared {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                // As wide as what is typed, so that the mark stands behind it.
+                sizing
+                    .font(isNarrow ? MacTypography.panelTitle : MacTypography.pageTitle)
+                    .hidden()
+                    .accessibilityHidden(true)
+                    .overlay(alignment: .topLeading) { field }
+                SharedProjectMark()
+            }
+        } else {
+            field
+        }
+    }
+
+    private var sizing: Text {
+        draft.isEmpty ? Text("item.title.placeholder", bundle: .module) : Text(verbatim: draft + " ")
+    }
+
+    private var field: some View {
         TextField(text: $draft, axis: .vertical) { Text("item.title.placeholder", bundle: .module) }
             .textFieldStyle(.plain)
             .font(isNarrow ? MacTypography.panelTitle : MacTypography.pageTitle)

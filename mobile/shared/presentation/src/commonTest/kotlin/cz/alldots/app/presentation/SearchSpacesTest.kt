@@ -72,7 +72,7 @@ class SearchSpacesTest : MainDispatcherTest() {
         assertEquals(listOf("p1", "lone-copy", "p2", "s1", "t2", "p3", "s3", "s4"), group.results.map { it.itemId })
         assertEquals(8, group.total, "a duplicate and a copy of a match are counted once")
         assertEquals(
-            listOf("Garden" to true, "Tým" to false),
+            listOf("Garden" to false, "Tým" to false),
             group.results.filter { it.itemId == "s1" || it.itemId == "t2" }.map { it.spaceName to it.shared },
         )
     }
@@ -117,6 +117,42 @@ class SearchSpacesTest : MainDispatcherTest() {
             assertEquals(7, group.results.size)
             assertEquals(7, group.total)
         }
+
+    @Test fun `only the shared project itself is marked among the matches of its space`() = runTest(dispatcher) {
+        fun match(id: String, databaseKey: String) =
+            SearchResult(id, null, databaseKey, id, emptyList(), null, null, null)
+        fun mail(thread: String) = SearchResult(null, thread, "emails", thread, emptyList(), null, null, null)
+        val groups = listOf(
+            SearchGroup(SearchGroupType.PROJECT, 2, listOf(match("root", "projects"), match("sub", "projects"))),
+            SearchGroup(SearchGroupType.TASK, 1, listOf(match("task", "tasks"))),
+            SearchGroup(SearchGroupType.EVENT, 1, listOf(match("event", "events"))),
+            SearchGroup(SearchGroupType.MAIL, 1, listOf(mail("thread"))),
+        )
+        val space = SpaceSearch(
+            FAMILY.copy(project = SpaceProject("root", "Garden")),
+            SearchEverything(ScriptedSearchRepository({ RepositoryResult.Content(groups) })),
+        )
+        val handMade = SpaceSearch(
+            TEAM,
+            SearchEverything(
+                ScriptedSearchRepository({
+                    RepositoryResult.Content(listOf(SearchGroup(SearchGroupType.MAIL, 1, listOf(mail("by-hand")))))
+                }),
+            ),
+        )
+        val own = SearchEverything(ScriptedSearchRepository({ tasks(0) }))
+
+        val answer = SearchEverywhere(own, SpaceSearches { listOf(space, handMade) })("x", null)
+
+        val results = assertIs<RepositoryResult.Content<SearchAnswer>>(answer).value.groups.flatMap { it.results }
+        assertEquals<Map<String?, Boolean>>(
+            mapOf(
+                "root" to true, "sub" to false, "task" to false, "event" to false, "thread" to false,
+                "by-hand" to false
+            ),
+            results.associate { (it.itemId ?: it.threadId) to it.shared },
+        )
+    }
 
     @Test fun `a list of all kinds is cut to four after it is interleaved`() = runTest(dispatcher) {
         fun found(vararg ids: String) = SearchEverything(

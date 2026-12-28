@@ -12,16 +12,21 @@ final class ItemSessions: ObservableObject {
 
     // MARK: - Session
     @MainActor
-    final class Session: Identifiable {
+    final class Session {
 
         let id: String
+        /// The tenant the item is in, `nil` for the person's own.
+        let spaceId: String?
         let store: ItemStore
         private var waiting: [(ItemStore) -> Void] = []
         /// An edit was sent before the item was read; the shared layer writes it once it is.
         private var savesUnread = false
 
-        init(id: String, store: ItemStore) {
+        var identity: ObjectIdentifier { ObjectIdentifier(self) }
+
+        init(id: String, spaceId: String? = nil, store: ItemStore) {
             self.id = id
+            self.spaceId = spaceId
             self.store = store
         }
 
@@ -56,6 +61,7 @@ final class ItemSessions: ObservableObject {
         var isBusy: Bool {
             let state = store.state
             return savesUnread || !waiting.isEmpty || state.isWriting || state.deletion != nil || state.preview != nil
+                || state.move != ItemMoveView()
         }
     }
 
@@ -65,18 +71,19 @@ final class ItemSessions: ObservableObject {
     private let kept = 3
 
     // MARK: - Methods
-    /// The session of the item `id`, made when there is none.
-    func session(_ id: String, databaseKey: String?, models: (any ContentScreenModelFactory)?) -> Session? {
-        if let session = open.first(where: { $0.id == id }) { return session }
+    /// The session of the item `id` of the tenant `spaceId`, made when there is none.
+    func session(_ id: String, databaseKey: String?, spaceId: String?, models: (any ScreenModelFactory)?) -> Session? {
+        if let session = open.first(where: { $0.id == id && $0.spaceId == spaceId }) { return session }
         guard let models else { return nil }
-        let session = Session(id: id, store: ItemStore(models.makeItem(itemId: id, databaseKey: databaseKey)))
+        let model = models.content(in: spaceId).makeItem(itemId: id, databaseKey: databaseKey)
+        let session = Session(id: id, spaceId: spaceId, store: ItemStore(model))
         let idle = open.filter { !$0.isBusy }
-        let dropped = Set(idle.dropLast(kept).map(\.id))
-        open = open.filter { !dropped.contains($0.id) } + [session]
+        let dropped = Set(idle.dropLast(kept).map(\.identity))
+        open = open.filter { !dropped.contains($0.identity) } + [session]
         return session
     }
 
-    func close(_ id: String) { open.removeAll { $0.id == id } }
+    func close(_ id: String, spaceId: String? = nil) { open.removeAll { $0.id == id && $0.spaceId == spaceId } }
 }
 
 /// Follows the open sessions behind a page and shows what they have to say.
@@ -88,8 +95,10 @@ struct ItemSessionHost: View {
     // MARK: - Body
     var body: some View {
         ZStack {
-            ForEach(sessions.open) { session in
-                SessionView(session: session, store: session.store) { sessions.close(session.id) }
+            ForEach(sessions.open, id: \.identity) { session in
+                SessionView(session: session, store: session.store) {
+                    sessions.close(session.id, spaceId: session.spaceId)
+                }
             }
         }
         .accessibilityHidden(true)
