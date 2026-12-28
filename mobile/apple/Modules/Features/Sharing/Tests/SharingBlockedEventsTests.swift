@@ -35,6 +35,23 @@ final class SharingBlockedEventsTests: XCTestCase {
         }
     }
 
+    func testTheReasonOfAFailedEndSpeaksOfEndingTheSharing() throws {
+        let cases: [(direction: ProjectTransferDirection?, block: ProjectSharingBlock, key: String)] = [
+            (nil, .eventsNotSaved, "sharing.blocked.eventsNotSaved"),
+            (.share, .eventsNotSaved, "sharing.blocked.eventsNotSaved"),
+            (.return, .eventsNotSaved, "sharing.blocked.eventsNotSaved.end"),
+            (.return, .calendarSignIn, "sharing.blocked.calendarSignIn")
+        ]
+        for language in ["en", "cs"] {
+            let texts = try bundle(language)
+            for row in cases {
+                let value = texts.localizedString(forKey: row.key, value: "MISSING", table: nil)
+                XCTAssertNotEqual(value, "MISSING", "\(language) \(row.key)")
+                XCTAssertEqual(row.block.message(after: row.direction, bundle: texts), value, "\(language) \(row.key)")
+            }
+        }
+    }
+
     func testOnlyAnObstacleOfEventsHasAReason() {
         XCTAssertEqual(ProjectTransferObstacle.eventsNotSaved.block, .eventsNotSaved)
         XCTAssertEqual(ProjectTransferObstacle.calendarSignIn.block, .calendarSignIn)
