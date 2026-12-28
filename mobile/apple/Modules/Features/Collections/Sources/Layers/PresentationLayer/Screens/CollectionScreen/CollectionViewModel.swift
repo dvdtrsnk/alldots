@@ -43,6 +43,11 @@ final class CollectionViewModel: ObservableObject {
         model.send(action)
     }
 
+    /// Asks a list of health records for its table, unless it has one.
+    func showOwners() {
+        if state.header?.key == DatabaseKey.healthRecords && state.table == nil { send(.table(.show)) }
+    }
+
     /// Takes the model's state as it is now. A screen another one covered is not observed, so when it is revealed it
     /// still holds what it had published when it was covered, which the shared ViewModel can have left since: one that
     /// finished goes back to its start, so nothing of its module is shown while the screen dismisses itself.

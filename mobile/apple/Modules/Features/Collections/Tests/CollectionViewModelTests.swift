@@ -48,6 +48,27 @@ final class CollectionViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyAListOfHealthRecordsWithoutATableAsksForItToNameTheOwners() {
+        let cases: [(key: String, table: CollectionTable?, expected: [CollectionAction])] = [
+            (DatabaseKey.healthRecords, nil, [.table(.show)]),
+            (DatabaseKey.healthRecords, CollectionTable(titleKey: "title", titleName: "T", columns: [], cells: [:]), []),
+            (DatabaseKey.tasks, nil, [])
+        ]
+        for row in cases {
+            let header = CollectionHeader(
+                databaseId: "d1", key: row.key, name: "Name", icon: nil, color: nil, searchPlaceholder: nil
+            )
+            let model = ScriptedCollectionScreenModel(
+                state: CollectionState(phase: .content, header: header, table: row.table)
+            )
+
+            CollectionViewModel(model: model, router: RouterSpy()).showOwners()
+
+            XCTAssertEqual(model.actions, row.expected, row.key)
+        }
+    }
+
+    @MainActor
     func testTheNameOfARefusedNewItemWaitsForTheNextSheet() async throws {
         let model = ScriptedCollectionScreenModel(state: loaded)
         let viewModel = CollectionViewModel(model: model, router: RouterSpy())
