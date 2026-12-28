@@ -1038,7 +1038,9 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
     own mail is not touched, so a thread of theirs without a mailbox that was only in this space stays at no project,
     found by search. The space keeps no mail row.
 - **A project moved out of a shared project** (`projectTransfer/moveItemOut.ts`) takes the kept conversations shown at
-  the moved projects in the same way, with their source and contribution records, while the space lives on. The bodies
+  the moved projects in the same way, with their source and contribution records, while the space lives on. A
+  conversation that a staying project shows too stays with its records, and the owner gets a copy under ids of its own;
+  the sources of the moved projects leave it, and a member left without one keeps it at a staying project. The bodies
   never read among them are asked for first, and afterwards the other members' links to the projects that left are
   deleted in their tenants.
 - **Mail without a mailbox** in a personal tenant is what a return or a move out of a shared project brought (`mail/mailboxlessThreads.ts`). It is in no

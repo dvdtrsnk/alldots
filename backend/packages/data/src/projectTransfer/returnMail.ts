@@ -13,6 +13,7 @@ import { getSharedMailRuntime, handleShareMailThreadTask } from "../mail/sharedM
 import {
   listUnfilledSourceThreads,
   takeSharedMailRecords,
+  takeSharedMailSourcesOfProjects,
   type SharedMailSource,
 } from "../mail/sharedMail/sharedMailStore.js";
 import { requireSpaceDatabaseId } from "../mail/sharedMail/spaceThreads.js";
@@ -53,41 +54,135 @@ const messageRow = z.object({
   message_id: z.string(),
   envelope: z.object({ from: z.object({ address: z.string().optional() }).optional() }),
 });
+const ownIdRow = z.object({ id: z.uuid() });
 const attachmentRow = z.object({ message_item_id: z.uuid(), blob_id: z.uuid().nullable() });
 const aliasRow = z.object({ to_thread_id: z.uuid() });
 const searchRow = z.object({ item_id: z.uuid() });
 
 const normalized = (address: string | null | undefined): string | null => address?.trim().toLowerCase() ?? null;
 
-/**
- * The thread and message items of the conversations that show at one of the projects by `Threads.project`, whose
- * definition is `definitionId`: the kept mail that leaves with them.
- */
+/** The kept mail that leaves with projects: the thread and message items of the conversations shown at them. */
+export interface LeavingMail {
+  /** Of conversations that show at no other project: they move. */
+  taken: string[];
+  /** Of conversations that a project which stays shows too: they stay, and what leaves gets a copy. */
+  copied: string[];
+}
+
+/** By `Threads.project`, whose definition is `definitionId`. */
 export async function listMailItemsOfProjects(
   client: PoolClient,
   definitionId: string,
   projectIds: readonly string[],
-): Promise<string[]> {
-  const { rows } = await client.query<{ id: string }>(
+): Promise<LeavingMail> {
+  const { rows } = await client.query<{ id: string; stays: boolean }>(
     `WITH threads AS (
-       SELECT t.id, t.item_id FROM mail_threads t
+       SELECT t.id, t.item_id, bool_or(NOT (edge.item_a = ANY($2::uuid[]) OR edge.item_b = ANY($2::uuid[]))) AS stays
+         FROM mail_threads t
          JOIN item_relations edge ON edge.tenant_id = t.tenant_id AND t.item_id IN (edge.item_a, edge.item_b)
         WHERE t.tenant_id = app_tenant_default() AND edge.relation_definition_id = $1
-          AND (edge.item_a = ANY($2::uuid[]) OR edge.item_b = ANY($2::uuid[]))
+        GROUP BY t.id, t.item_id
+       HAVING bool_or(edge.item_a = ANY($2::uuid[]) OR edge.item_b = ANY($2::uuid[]))
      )
-     SELECT item_id AS id FROM threads
-     UNION SELECT m.item_id FROM mail_message_meta m JOIN threads ON threads.id = m.thread_id
+     SELECT item_id AS id, stays FROM threads
+     UNION SELECT m.item_id, threads.stays FROM mail_message_meta m JOIN threads ON threads.id = m.thread_id
       WHERE m.tenant_id = app_tenant_default()`,
     [definitionId, projectIds],
   );
-  return rows.map((row) => row.id);
+  const of = (stays: boolean): string[] => rows.filter((row) => row.stays === stays).map((row) => row.id);
+  return { taken: of(false), copied: of(true) };
+}
+
+/** Rows of kept mail as JSON text, with who added them. */
+interface MailRows {
+  sources: readonly SharedMailSource[];
+  aliases: readonly string[];
+  attachments: readonly string[];
+  searchRows: readonly string[];
+  messages: readonly string[];
+  threads: readonly string[];
+}
+
+/** What the tenant of a person gets of the conversations that stay in the space, all of it under ids of its own. */
+export interface CopiedMail {
+  items: string[];
+  edges: ReturnedEdge[];
+  mail: MailRows;
+}
+
+const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+
+/**
+ * Copies the conversations of `itemIds`, which stay in the space in scope, for the projects among `leftItemIds`, and
+ * takes those projects off their sources. The copy names what the original names, but for `Threads.project`.
+ */
+export async function copyKeptMail(
+  client: PoolClient,
+  projectDefinitionId: string,
+  itemIds: readonly string[],
+  leftItemIds: readonly string[],
+): Promise<CopiedMail> {
+  await lockMailThreadMutation(client);
+  const read = async (sql: string): Promise<string[]> =>
+    (await client.query<{ row: string }>(sql, [itemIds])).rows.map((row) => row.row);
+  const rowsOf = (table: string, column: string): Promise<string[]> =>
+    read(
+      `SELECT to_jsonb(x)::text AS row FROM ${table} x
+        WHERE x.tenant_id = app_tenant_default() AND x.${column} = ANY($1::uuid[])`,
+    );
+  const items = await rowsOf("items", "id");
+  const threads = await rowsOf("mail_threads", "item_id");
+  const messages = await rowsOf("mail_message_meta", "item_id");
+  const attachments = await rowsOf("mail_attachments", "message_item_id");
+  const searchRows = await rowsOf("item_search_index", "item_id");
+  const { rows: edges } = await client.query<{
+    id: string;
+    relation_definition_id: string;
+    item_a: string;
+    item_b: string;
+    metadata: string;
+  }>(
+    `SELECT id, relation_definition_id, item_a, item_b, metadata::text AS metadata FROM item_relations
+      WHERE tenant_id = app_tenant_default() AND (item_a = ANY($1::uuid[]) OR item_b = ANY($1::uuid[]))
+        AND relation_definition_id <> $2`,
+    [itemIds, projectDefinitionId],
+  );
+  const sources = await takeSharedMailSourcesOfProjects(client, {
+    threadItemIds: itemIds,
+    definitionId: projectDefinitionId,
+    leftProjectIds: leftItemIds,
+  });
+
+  const own = [...threads, ...attachments].map((row) => ownIdRow.parse(JSON.parse(row)).id);
+  const fresh = new Map([...itemIds, ...own].map((id) => [id, crypto.randomUUID()]));
+  const renamed = (id: string): string => fresh.get(id) ?? id;
+  const copy = (rows: readonly string[]): string[] => rows.map((row) => row.replace(UUID_PATTERN, renamed));
+  return {
+    items: copy(items),
+    edges: edges.map((edge) => ({
+      id: crypto.randomUUID(),
+      definitionId: edge.relation_definition_id,
+      itemA: renamed(edge.item_a),
+      itemB: renamed(edge.item_b),
+      metadata: edge.metadata,
+    })),
+    mail: {
+      sources: sources.map((source) => ({ ...source, threadId: renamed(source.threadId) })),
+      // An alias stays with the conversation it was made for.
+      aliases: [],
+      attachments: copy(attachments),
+      searchRows: copy(searchRows),
+      messages: copy(messages),
+      threads: copy(threads),
+    },
+  };
 }
 
 /**
- * Takes the mail rows of the space in scope, or with `itemIds` those of the threads and messages among them. The caller
- * holds the space's purge lock and nobody can write as a member of it.
+ * Takes the mail rows of the space in scope, or with `itemIds` those of the threads and messages among them, and adds
+ * `copies` to them. The caller holds the space's purge lock and nobody can write as a member of it.
  */
-export async function takeMail(client: PoolClient, itemIds?: readonly string[]): Promise<TakenMail> {
+export async function takeMail(client: PoolClient, itemIds?: readonly string[], copies?: MailRows): Promise<TakenMail> {
   await lockMailThreadMutation(client);
   const only = itemIds ? [...itemIds] : null;
   const { sources, contributions } = await takeSharedMailRecords(client, only);
@@ -111,6 +206,17 @@ export async function takeMail(client: PoolClient, itemIds?: readonly string[]):
   const ofItem = "$1::uuid[] IS NULL OR x.item_id = ANY($1::uuid[])";
   const messages = await takeRows(client, "mail_message_meta", ofItem, [only]);
   const threads = await takeRows(client, "mail_threads", ofItem, [only]);
+  return readTakenMail({
+    sources: [...sources, ...(copies?.sources ?? [])],
+    aliases: [...aliases, ...(copies?.aliases ?? [])],
+    attachments: [...attachments, ...(copies?.attachments ?? [])],
+    searchRows: [...searchRows, ...(copies?.searchRows ?? [])],
+    messages: [...messages, ...(copies?.messages ?? [])],
+    threads: [...threads, ...(copies?.threads ?? [])],
+  });
+}
+
+function readTakenMail({ sources, aliases, attachments, searchRows, messages, threads }: MailRows): TakenMail {
   return {
     sources,
     searchRows: searchRows.map((row) => ({ itemId: searchRow.parse(JSON.parse(row)).item_id, row })),

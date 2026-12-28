@@ -14,7 +14,7 @@ import * as Y from "yjs";
 import { z } from "zod";
 import { readPageBlocks } from "@alldots/block-model";
 import { CORE_TASK_NAMES } from "@alldots/queue";
-import { runAsSystem, runInSpace } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
@@ -36,6 +36,7 @@ import {
 } from "../testSupport/accountCalendarFixture.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { addAgentSetup, asOwner as inOwnTenant } from "../testSupport/projectMoveAgentFixtures.js";
+import { addThreadToSpaceProject } from "../mail/sharedMail/threadSharing.js";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { insertSpaceHandoff, markSpaceHandoffRunning } from "../semp/sempSpaceHandoffsStore.js";
 import { openSeriesDay } from "../testSupport/seriesDayFixture.js";
@@ -892,6 +893,73 @@ describe("what came about in the shared project", () => {
       [owner.tenantId],
     );
     expect(files.map((file) => existsSync(join(root, "mail", file.storage_key)))).toEqual([true]);
+  });
+
+  it.each([
+    { has: "the owner's own", ownerHasIt: true },
+    { has: "only another member's", ownerHasIt: false },
+  ])("leaves a conversation that a staying project shows too, $has, and copies it out", async ({ ownerHasIt }) => {
+    const owner = await newShareOwner(adminPool, pool);
+    const editor = await newShareOwner(adminPool, pool);
+    const project = await owner.world.newProject({ name: "Garden" });
+    const subproject = await owner.world.newProject({ name: "Orders" });
+    await owner.world.addSubproject(project, subproject);
+    const message = { id: "seeds", day: 1, file: true };
+    if (ownerHasIt) {
+      const own = await receiveMail(pool, await addMailAccount(pool, owner), message);
+      await owner.world.link("threads", "project", own.threadItemId, subproject);
+    }
+    const shared = await shareWithEditor(adminPool, pool, owner, project, editor);
+    await copyConversations(adminPool, pool);
+    const theirs = await receiveMail(pool, await addMailAccount(pool, editor), message);
+    for (const projectId of ownerHasIt ? [project] : [subproject, project]) {
+      await runInTenant(
+        editor.tenantId,
+        () =>
+          addThreadToSpaceProject(pool, {
+            userId: editor.userId,
+            requestedThreadId: theirs.threadId,
+            spaceId: shared.spaceId,
+            projectId,
+          }),
+        editor.userId,
+      );
+      await copyConversations(adminPool, pool);
+    }
+    const mail = async (tenantId: string) => ({
+      threads: await count("mail_threads WHERE tenant_id = $1", [tenantId]),
+      messages: await count("mail_message_meta WHERE tenant_id = $1", [tenantId]),
+      attachments: await count("mail_attachments WHERE tenant_id = $1", [tenantId]),
+    });
+    const shownAt = async (tenantId: string) =>
+      (
+        await adminPool.query<{ id: string }>(
+          `SELECT p.id FROM mail_threads t
+             JOIN item_relations r ON r.tenant_id = t.tenant_id AND t.item_id IN (r.item_a, r.item_b)
+             JOIN items p ON p.tenant_id = r.tenant_id AND p.id IN (r.item_a, r.item_b)
+             JOIN databases d ON d.tenant_id = p.tenant_id AND d.id = p.database_id AND d.owner_module_id = 'projects'
+            WHERE t.tenant_id = $1 ORDER BY p.id`,
+          [tenantId],
+        )
+      ).rows.map((row) => row.id);
+    const whole = { threads: 1, messages: 1, attachments: 1 };
+    expect(await mail(shared.spaceId)).toEqual(whole);
+    expect(await shownAt(shared.spaceId)).toEqual([project, subproject].sort());
+
+    await moveOut(owner, subproject, null);
+
+    expect(await mail(shared.spaceId)).toEqual(whole);
+    expect(await shownAt(shared.spaceId)).toEqual([project]);
+    expect(
+      await count("shared_mail_sources WHERE tenant_id = $1 AND project_item_id <> $2", [shared.spaceId, project]),
+    ).toBe(0);
+    expect(
+      await count("shared_mail_sources WHERE tenant_id = $1 AND user_id = $2", [shared.spaceId, editor.userId]),
+    ).toBe(1);
+    expect(await mail(owner.tenantId)).toEqual(whole);
+    expect(await shownAt(owner.tenantId)).toEqual([subproject]);
+
+    await runTransferStrictly(pool, (await endShare(pool, owner, project)).id);
   });
 });
 

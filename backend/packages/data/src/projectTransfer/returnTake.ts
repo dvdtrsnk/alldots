@@ -14,11 +14,12 @@ import {
   type SourceBlob,
 } from "./blobReferences.js";
 import { assertUnreferenced, takeRows } from "./movedRows.js";
+import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { takeSpaceAgent, type SpaceAgent } from "./parts/agentReturn.js";
 import type { TransferHalf } from "./moveBetweenOwnTenants.js";
 import { contentNotMovable, SPACE_SEEDED_AT_SQL, type PartReturn } from "./parts/part.js";
-import { takeMail, type TakenMail } from "./returnMail.js";
+import { copyKeptMail, takeMail, type TakenMail } from "./returnMail.js";
 import { readSpacePages, takeDocs, type SpacePage, type TakenDocs, type WaitingOriginal } from "./returnPages.js";
 import { DATABASE_KEY_SQL, readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
@@ -135,6 +136,8 @@ async function assertContentCanReturn(client: PoolClient, schema: SystemSchema):
 export interface LeavingSet {
   itemIds: readonly string[];
   databaseIds: readonly string[];
+  /** Items of kept mail that a project which stays shows too: they stay, and the content holds a copy of them. */
+  copiedMailIds: readonly string[];
 }
 
 /**
@@ -162,6 +165,12 @@ export async function takeSpaceContent(
     "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
     [itemIds],
   );
+  // Before anything of the set is deleted: the copy names what its original names.
+  const threadsProject = schema.properties.get(`${THREADS_MODULE_ID}.project`)?.definition;
+  const copies =
+    set && set.copiedMailIds.length > 0 && threadsProject
+      ? await copyKeptMail(client, threadsProject.id, set.copiedMailIds, itemIds)
+      : undefined;
   const agent = await takeSpaceAgent(client, ownerUserId, itemIds, set !== undefined);
   // The columns of members' databases, and the columns they added to system databases to point at one of them.
   const propertyIds = await listIds(
@@ -235,10 +244,11 @@ export async function takeSpaceContent(
     [itemIds, definitionIds],
   );
 
+  const copied = new Set(set?.copiedMailIds);
   const pages = await readSpacePages(client, itemIds, waiting);
   const docs = await takeDocs(client, pages, { leaveDetached: set !== undefined });
   const blobReferences = await listBlobReferences(client, itemIds);
-  const mailBlobs = await listMailBlobIds(client, itemIds);
+  const mailBlobs = await listMailBlobIds(client, [...itemIds, ...(set?.copiedMailIds ?? [])]);
   const blobs = await readSourceBlobs(client, [
     ...new Set([...blobReferences.map((reference) => reference.blobId), ...mailBlobs]),
   ]);
@@ -288,7 +298,7 @@ export async function takeSpaceContent(
   const origins = await takeWholeRows(client, "item_origins", "item_id", itemIds);
   const signals = await takeWholeRows(client, "project_mail_signals", "project_item_id", itemIds);
 
-  const mail = await takeMail(client, set && itemIds);
+  const mail = await takeMail(client, set && itemIds, copies?.mail);
 
   await deleteWhatReturnsAsNew(client, itemIds);
   await assertUnreferenced(client, "items", itemIds);
@@ -309,19 +319,25 @@ export async function takeSpaceContent(
     partReturns,
     schema,
     agent,
-    items: rows.map((row) => ({ ...itemSchema.parse(JSON.parse(row)), row })),
+    items: [...rows, ...(copies?.items ?? [])].map((row) => ({ ...itemSchema.parse(JSON.parse(row)), row })),
     calendarProjectIds,
     databases,
     properties,
     definitions,
     dependencies,
-    edges: edges.rows.map((row) => ({
-      id: row.id,
-      definitionId: row.relation_definition_id,
-      itemA: row.item_a,
-      itemB: row.item_b,
-      metadata: row.metadata,
-    })),
+    edges: [
+      // An edge of a conversation that stays ends with what left; the copy has its own.
+      ...edges.rows
+        .filter((row) => !copied.has(row.item_a) && !copied.has(row.item_b))
+        .map((row) => ({
+          id: row.id,
+          definitionId: row.relation_definition_id,
+          itemA: row.item_a,
+          itemB: row.item_b,
+          metadata: row.metadata,
+        })),
+      ...(copies?.edges ?? []),
+    ],
     views,
     viewItems,
     series,

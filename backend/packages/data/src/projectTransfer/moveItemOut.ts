@@ -75,7 +75,7 @@ export async function readLeavingSet(
   );
   const projectIds = projects.rows.map((row) => row.id);
   const threads = set.schema.properties.get(`${THREADS_MODULE_ID}.project`)?.definition;
-  const mail = threads ? await listMailItemsOfProjects(client, threads.id, projectIds) : [];
+  const mail = threads ? await listMailItemsOfProjects(client, threads.id, projectIds) : { taken: [], copied: [] };
   // A database leaves whole, with the rows in its trash.
   const trashed = await client.query<{ id: string }>(
     `SELECT id FROM items
@@ -104,9 +104,10 @@ export async function readLeavingSet(
     projectIds,
     set: {
       itemIds: [
-        ...new Set([...set.itemIds, ...mail, ...[...trashed.rows, ...cancelled.rows].map((row) => row.id)]),
+        ...new Set([...set.itemIds, ...mail.taken, ...[...trashed.rows, ...cancelled.rows].map((row) => row.id)]),
       ].sort(),
       databaseIds: set.databaseIds,
+      copiedMailIds: mail.copied,
     },
   };
 }
@@ -128,7 +129,7 @@ export const prepareLeavingContent: TransferStep = {
     await prepareContentBack(run, async (client) => {
       const leaving = await readLeavingSet(client, projectItemId, spaceTenantId);
       if (!leaving) throw new TransferFailedError("project_unavailable");
-      return leaving.set.itemIds;
+      return [...leaving.set.itemIds, ...leaving.set.copiedMailIds];
     });
   },
 };
@@ -143,7 +144,7 @@ export const fetchLeavingKeptBodies: TransferStep = {
       withTransaction(run.pool, (client) => readLeavingSet(client, projectItemId, spaceTenantId)),
     );
     if (!leaving) throw new TransferFailedError("project_unavailable");
-    await askForKeptBodies(run, leaving.set.itemIds);
+    await askForKeptBodies(run, [...leaving.set.itemIds, ...leaving.set.copiedMailIds]);
   },
 };
 

@@ -323,10 +323,11 @@ async function readSpaceSide(
         transfer.direction === "item" && transfer.projectItemId === itemId && transfer.targetProjectId === projectId,
     ) ?? null;
   if (preparing.some((transfer) => transfer.id !== underWay?.id)) throw running(itemId);
+  const mailIds = [...set.itemIds, ...set.copiedMailIds];
   const needsPreparation =
     (await listBlobReferences(client, set.itemIds)).length > 0 ||
-    (await listMailBlobIds(client, set.itemIds)).length > 0 ||
-    (await listUnfilledSourceThreads(client, set.itemIds)).length > 0 ||
+    (await listMailBlobIds(client, mailIds)).length > 0 ||
+    (await listUnfilledSourceThreads(client, mailIds)).length > 0 ||
     (await readPageSources(client, set.itemIds)).length > 0;
   return {
     underWay,

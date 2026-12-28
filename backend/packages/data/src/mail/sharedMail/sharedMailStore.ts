@@ -257,6 +257,44 @@ export async function takeSharedMailRecords(
   };
 }
 
+/**
+ * Takes the sources that name one of `leftProjectIds` off those threads, which stay in the space in scope, and answers
+ * them. A member left with no source of a thread keeps one, at a project that still shows it by the relation
+ * `definitionId`.
+ */
+export async function takeSharedMailSourcesOfProjects(
+  client: PoolClient,
+  target: { threadItemIds: readonly string[]; definitionId: string; leftProjectIds: readonly string[] },
+): Promise<SharedMailSource[]> {
+  const threadItemIds = [...target.threadItemIds];
+  const left = [...target.leftProjectIds];
+  await client.query(
+    `INSERT INTO shared_mail_sources (thread_id, user_id, source_thread_id, project_item_id, removed_at)
+     SELECT s.thread_id, s.user_id, s.source_thread_id, staying.project_id, s.removed_at
+       FROM shared_mail_sources s
+       JOIN mail_threads t ON t.tenant_id = s.tenant_id AND t.id = s.thread_id AND t.item_id = ANY($1::uuid[])
+       CROSS JOIN LATERAL (
+         SELECT CASE WHEN e.item_a = t.item_id THEN e.item_b ELSE e.item_a END AS project_id FROM item_relations e
+          WHERE e.tenant_id = t.tenant_id AND e.relation_definition_id = $2 AND t.item_id IN (e.item_a, e.item_b)
+            AND NOT (e.item_a = ANY($3::uuid[]) OR e.item_b = ANY($3::uuid[]))
+          ORDER BY 1 LIMIT 1) staying
+      WHERE s.tenant_id = app_tenant_default() AND s.project_item_id = ANY($3::uuid[])
+        AND NOT EXISTS (SELECT 1 FROM shared_mail_sources other WHERE other.tenant_id = s.tenant_id
+              AND other.thread_id = s.thread_id AND other.user_id = s.user_id
+              AND other.project_item_id <> ALL($3::uuid[]))
+     ON CONFLICT (tenant_id, thread_id, user_id, source_thread_id, project_item_id) DO NOTHING`,
+    [threadItemIds, target.definitionId, left],
+  );
+  const deleted = await client.query(
+    `DELETE FROM shared_mail_sources WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($2::uuid[])
+        AND thread_id IN (SELECT t.id FROM mail_threads t
+              WHERE t.tenant_id = app_tenant_default() AND t.item_id = ANY($1::uuid[]))
+     RETURNING ${SOURCE_COLUMNS}`,
+    [threadItemIds, left],
+  );
+  return deleted.rowCount === 0 ? [] : deleted.rows.map(toSource);
+}
+
 /** The members' conversations of which a kept message has its snippet only. */
 export async function listUnfilledSourceThreads(
   client: PoolClient,
