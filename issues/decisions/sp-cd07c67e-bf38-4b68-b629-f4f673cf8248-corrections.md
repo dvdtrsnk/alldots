@@ -75,3 +75,18 @@ Exact changes in `issues/items/sp-cd07c67e-bf38-4b68-b629-f4f673cf8248.md`:
 - ````` - The table of step 9 is in the pull request. ````` became ````` - `ProjectTreeTest` (Kotlin, run): `eventColor` of the reference of a shared project with an area's color and its own, with one of the two, and with none (`SHARED_EVENT_COLOR`), and `null` for a personal project; `MergedCalendarsTest` passes unchanged. `ProjectRefMappingTests` (CoreKit): the value arrives, and `null`. No Swift source draws a shared project with a color written there. ⏎ - The table of step 9 is in the pull request. `````
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+
+## The project nodes of `MergedCalendarsTest` (2026-12-28)
+
+Question of the implementer (thr_jwq2jxi753), agreed by the controller: the test should pass unchanged, but it builds the projects of spaces as personal nodes, for which `ProjectNode.eventColor` is `null`, so a calendar would get the default color.
+
+- **The nodes of the test are placed in a space** (chosen). `HttpCatalogRepository` gives every node of a shared project the tenant of its space, so the test had a tree that cannot occur. The cases and the expected colors stay, so what the test proves stays too.
+- *`eventColor` for a personal project too* is rejected: the events of a personal project have the color of their calendar, and a value there would say otherwise.
+- *`MergedCalendars.kt` keeps its own order of the colors* is rejected: the rule would stand in two places.
+
+Exact changes in `issues/items/sp-cd07c67e-bf38-4b68-b629-f4f673cf8248.md`:
+
+- ````` `MergedCalendarsTest` passes unchanged. ````` became ````` `MergedCalendarsTest` passes with the same cases and expected colors; its project nodes of a shared project are placed in a space (`tenant = Tenant.Space(...)`), as the tree has them. `````
+- ````` `MergedCalendars.kt` (data), and the tests ````` became ````` `MergedCalendars.kt` and `MergedCalendarsTest.kt` (data; in the test the tenant of the project nodes only), and the tests `````
+
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
