@@ -216,7 +216,7 @@ async function keepBooks(
     });
   }
   await repointPersonalSpaceLinks(client, itemIds, sourceSpaceId, targetSpaceId);
-  await insertPersonalSpaceLinks(client, pointers);
+  await insertPersonalSpaceLinks(client, pointers, { skipKept: true });
 
   const databaseIds = content.databases.map((row) => rowId(row, "id"));
   await rekeyCopies(client, sourceSpaceId, targetSpaceId, { itemIds, databaseIds });

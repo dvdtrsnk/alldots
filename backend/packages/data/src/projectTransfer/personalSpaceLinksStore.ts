@@ -19,9 +19,11 @@ export interface PersonalSpaceLinkInput {
   metadata: string;
 }
 
+/** With `skipKept` a pointer the person has already, between the same two items, stays as it is. */
 export async function insertPersonalSpaceLinks(
   client: PoolClient,
   links: readonly PersonalSpaceLinkInput[],
+  { skipKept = false }: { skipKept?: boolean } = {},
 ): Promise<void> {
   if (links.length === 0) return;
   const result = await client.query(
@@ -30,7 +32,8 @@ export async function insertPersonalSpaceLinks(
      SELECT id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b,
             metadata::jsonb - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
        FROM unnest($1::uuid[], $2::text[], $3::text[], $4::uuid[], $5::uuid[], $6::uuid[], $7::uuid[], $8::text[])
-         AS link (id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)`,
+         AS link (id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+     ${skipKept ? "ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO NOTHING" : ""}`,
     [
       links.map((link) => link.id),
       links.map((link) => link.databaseKey),
@@ -42,7 +45,7 @@ export async function insertPersonalSpaceLinks(
       links.map((link) => link.metadata),
     ],
   );
-  requireRowCount(result, links.length, "personal_space_links insert");
+  if (!skipKept) requireRowCount(result, links.length, "personal_space_links insert");
 }
 
 /** Rewrites the ends of older pointers that name one of `itemIds` where it was, in `fromTenantId`. */
