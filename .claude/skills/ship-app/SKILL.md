@@ -11,12 +11,13 @@ shared `api-dev.alldots.app`, only when the user asks for that build or runs `/s
 the production build reaches TestFlight.
 
 The app is built in two variants from the same sources. The variant is chosen when the project is generated
-(`TUIST_ALLDOTS_VARIANT=dev tuist generate`; anything else is production):
+(`TUIST_ALLDOTS_VARIANT=dev tuist generate` in `mobile/apple/`; anything else is production). The decision is
+`docs/adr/2026-12-28-mobile-the-apple-app-has-a-production-and-a-dev-variant.md`:
 
 | | prod | dev |
 |---|---|---|
 | bundle id | `app.alldots` | `app.alldots.dev` |
-| name, icon | Alldots, `Resources/AppIcon.icon` (Icon Composer) | Alldots Dev, `AppIconDev` of `Resources/Assets.xcassets` (light mark) |
+| name, icon | Alldots, `AppIcon.icon` (Icon Composer) | Alldots Dev, `AppIconDev` of `Assets.xcassets` (light mark) |
 | backend a fresh install signs in to | `api.alldots.app` | `api-dev.alldots.app` |
 | debug menu | hidden until the version label at the bottom of the profile sheet is tapped 7 times, then kept shown (a preview build shows it too) | always shown |
 | distribution | TestFlight (App Store Connect) | RoamRun OTA, Ad Hoc profile |
@@ -24,8 +25,9 @@ The app is built in two variants from the same sources. The variant is chosen wh
 Both live on one phone side by side. The backend can still be switched in either build with the sign-in form's debug
 code (`0000` as the e-mail, then five sign-ins in a row; `DebugMenuGesture` counts five). The variant reaches the app through `AlldotsVariant` and
 `AlldotsDefaultServerEnvironment` of its Info.plist (`BuildVariant`, `DebugMenuAccess`,
-`DefaultsServerEnvironmentStorage`); the manifests are `Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift`
-(`AppVariant`) and `Projects/App/Project.swift`.
+`DefaultsServerEnvironmentStorage`); the manifests are
+`mobile/apple/Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift` (`AppVariant`) and
+`mobile/apple/Projects/App/Project.swift`, and the icons are in `mobile/apple/Projects/App/Resources/`.
 
 ## Run it
 
@@ -38,9 +40,11 @@ are not in the build and nothing in your worktree changes.
 ```
 
 Options: `--ref <git-ref>`, `--build <n>`, `--repo <path>`, `--dry-run` (stop after the project is generated),
-`--no-upload` (prod: export the `.ipa` and stop). Call it with the sandbox disabled and a 600000 ms timeout:
-archiving and provisioning need the network and the Xcode account, and a run takes 5 to 15 minutes. Every step
-prints PASS or stops with FAIL and the last 40 lines of its log; a finished run ends with a line starting `DONE`, and a `--dry-run` with `dry run: stopping before the archive`.
+`--no-upload` (prod: export the `.ipa` and stop). Call it with the sandbox disabled, because
+archiving and provisioning need the network and the Xcode account, and run it in the background until its last line: a
+run takes 5 to 15 minutes, longer than the 10 minutes a foreground command may take, and one cut off during the upload
+does not tell whether the build arrived. A step prints PASS or stops the run with a message, and a failed command also
+prints the last 40 lines of its log; a finished run ends with a line starting `DONE`, and a `--dry-run` with `dry run: stopping before the archive`.
 
 Build numbers: prod uses the minutes since 2026-01-01 UTC (it must fit a 32-bit Int, because Gradle reads the same number as versionCode), so every upload is above the previous one without asking App
 Store Connect; dev uses RoamRun's highest build for `app.alldots.dev` plus one. The version bump and the signing
@@ -67,9 +71,10 @@ A mismatch stops the run. The archive's `aps-environment` is development; the ex
 - `export` with "No Accounts" or an upload error about the app: the Xcode account or the missing app record above.
 - `export` with "Copy failed": Xcode runs `rsync --extended-attributes`, which a Homebrew `rsync` earlier on PATH
   rejects; the script puts `/usr/bin` first for the export, so keep that.
-- Validation errors about the icon: the production icon is the Icon Composer file `Projects/App/Resources/AppIcon.icon`;
-  the dev icon is `AppIconDev` in `Projects/App/Resources/Assets.xcassets` (1024 px, opaque, no alpha).
-- `publish to RoamRun` with "OTA page answers ...": the script no longer restarts RoamRun, because that app is shared
+- Validation errors about the icon: the production icon is the Icon Composer file
+  `mobile/apple/Projects/App/Resources/AppIcon.icon`;
+  the dev icon is `AppIconDev` in `mobile/apple/Projects/App/Resources/Assets.xcassets` (1024 px, opaque, no alpha).
+- `publish to RoamRun` with "OTA page answers ...": the script does not restart RoamRun, because that app is shared
   with the other threads' previews. Tell the user the OTA page is down and ask before you restart it.
 - An anchor not found in `version and signing`: the project files changed shape; update the regex in the script,
   then rerun with `--dry-run`.
