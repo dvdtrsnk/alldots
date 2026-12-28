@@ -11,6 +11,8 @@ import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
+import { splitEventSeries } from "../calendar/eventSeriesFuture.js";
+import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { acceptMergeProposal } from "../calendar/eventMergeProposalAccept.js";
 import { activateMembership, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
@@ -27,6 +29,7 @@ import {
 } from "../testSupport/accountCalendarFixture.js";
 import { inviteGuestByEmail } from "../testSupport/eventGuestFixture.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
+import { purgeTrashedItem } from "../testSupport/projectReturnFixtures.js";
 import { changeSeriesDay, openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import {
   clearQueue,
@@ -110,6 +113,14 @@ async function changeCalendar(owner: ShareOwner, eventId: string, from: string, 
       await createRelationWithClient(client, { ...edge, targetItemId: to }, undefined, USER);
     }),
   );
+}
+
+/** How many Event entries the owner's timeline has on `date`. */
+async function entriesOn(date: string): Promise<number> {
+  const timeline = await withTransaction(pool, (client) =>
+    readCalendarTimeline(client, { from: date, to: date, shape: "compact" }),
+  );
+  return timeline.items.filter((entry) => entry.kind === "event").length;
 }
 
 /** A day starts with the project of its series, and an Event has one project at a time. */
@@ -636,6 +647,76 @@ describe("a day of a series that has another project", () => {
 
     expect((await itemsOf(owner.tenantId, [series])).get(series)?.exceptionDates ?? []).toEqual([]);
     expect((await itemsOf(owner.tenantId, [day])).get(day)?.seriesId).toBe(series);
+  });
+});
+
+describe("a day of another project while its series is shared", () => {
+  /** What the owner does with the day; `trashed` is deleted while shared and still in the trash at the return. */
+  const fates = ["lives", "purged while shared", "trashed, restored", "trashed, purged"] as const;
+
+  const cases = [
+    { calendar: "no calendar", split: false },
+    { calendar: "no calendar", split: true },
+    { calendar: "the owner's account calendar", split: false },
+  ].flatMap((series) => fates.map((fate) => ({ ...series, fate })));
+
+  it.each(cases)("$fate: in $calendar, split in the space $split", async ({ calendar, split, fate }) => {
+    const owner = await newShareOwner(adminPool, pool);
+    const { world } = owner;
+    const fake = provider();
+    const [shared, other] = [(await world.newChain(1))[0]!, (await world.newChain(1))[0]!];
+    const weekly = { name: "Standup", date: "2027-01-06", timeFrom: "08:00" };
+    let series: string;
+    if (calendar === "no calendar") {
+      const recurrence = { kind: "weekdays", days: ["wed"] };
+      series = await world.newLinkedItem("events", "project", shared, { ...weekly, recurrence });
+    } else {
+      fake.putEvent("work", remoteEvent("standup", { ...weekly, recurrenceRule: "FREQ=WEEKLY;BYDAY=WE" }));
+      await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+      series = await syncedEventId(adminPool, owner.tenantId, "standup");
+      await world.link("events", "project", series, shared);
+    }
+    const day = await runInTenant(owner.tenantId, () => openSeriesDay(pool, series, "2027-01-20", owner.userId));
+    await moveDayToProject(owner, day, shared, other);
+    const share = await prepareShare(adminPool, pool, owner, shared);
+    await runTransferStrictly(pool, share.id);
+
+    let held = { seriesId: series, date: "2027-01-20" };
+    if (split) {
+      const { item } = await runInSpace(share.spaceTenantId, { userId: owner.userId, role: "owner" }, () =>
+        withTransaction(pool, (client) =>
+          splitEventSeries(client, { seriesId: series, from: "2027-01-13", to: "2027-01-14", userId: owner.userId }),
+        ),
+      );
+      held = { seriesId: item.id, date: "2027-01-21" };
+    }
+    const events = world.databaseId("events");
+    const purge = () => world.run(() => purgeTrashedItem(pool, day));
+    if (fate !== "lives") await world.run(() => world.cp.softDeleteItem(events, day));
+    if (fate === "purged while shared") await purge();
+    await runQueuedBoundEventPushes(adminPool, pool, owner.tenantId, fake.registry());
+    await clearQueue(adminPool);
+
+    await bringBack(owner, shared);
+
+    const sends = (await queuedJobs(adminPool)).filter((job) => job.task === CORE_TASK_NAMES.CALENDAR_EVENT_PUSH);
+    expect(sends).toEqual([]);
+    const shown = () => world.run(() => entriesOn(held.date));
+    expect(await shown()).toBe(fate === "lives" ? 1 : 0);
+    if (fate === "trashed, restored") {
+      await world.run(() => world.cp.restoreItem(events, day));
+      expect(await shown()).toBe(1);
+    }
+    if (fate === "trashed, purged") {
+      await purge();
+      expect(await shown()).toBe(0);
+    }
+    const stays = fate === "purged while shared" || fate === "trashed, purged";
+    const exceptionDates = (await itemsOf(owner.tenantId, [held.seriesId])).get(held.seriesId)?.exceptionDates;
+    expect(exceptionDates ?? []).toEqual(stays ? [`${held.date}T08:00`] : []);
+    if (!stays) {
+      expect((await itemsOf(owner.tenantId, [day])).get(day)?.seriesId).toBe(held.seriesId);
+    }
   });
 });
 

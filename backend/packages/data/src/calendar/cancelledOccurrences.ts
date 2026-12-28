@@ -265,8 +265,8 @@ export function namesStart(exceptionDates: readonly LocalStart[], start: LocalSt
 
 /**
  * Lock order: what a write of the series takes before its row, then that row, before its occurrence item's, as
- * `seriesOccurrenceDeletePreLockHook` takes them. A trashed item keeps its series: only live ones move to the new series
- * of a split.
+ * `seriesOccurrenceDeletePreLockHook` takes them. A split in the series' own tenant moves only live items to the new
+ * series.
  */
 async function lockSeriesOfTrashedItem({ client, database, itemId }: ItemTrashPreLockHookContext): Promise<void> {
   if (!isEventsDatabase(database)) return;
