@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { PoolClient } from "pg";
 import type { Queryable } from "../db/pool.js";
 
@@ -23,6 +24,16 @@ export async function clearForRun(client: Queryable, runId: string): Promise<num
   return result.rowCount ?? 0;
 }
 
+/**
+ * An allowance read in the run's tenant for a read in another one, where the run has no rows: the items the run may
+ * read there while `work` runs.
+ */
+const carriedAllowance = new AsyncLocalStorage<{ runId: string; itemIds: ReadonlySet<string> }>();
+
+export function withCarriedReadAllowance<T>(runId: string, itemIds: readonly string[], work: () => T): T {
+  return carriedAllowance.run({ runId, itemIds: new Set(itemIds.map((id) => id.toLowerCase())) }, work);
+}
+
 interface AllowanceRow {
   item_id: string;
 }
@@ -31,6 +42,8 @@ interface AllowanceRow {
  * Locked `FOR SHARE`, so the turn-end `clearForRun` waits for a read that passed on it, and a later read finds no row.
  */
 export async function isItemAllowed(client: PoolClient, runId: string, itemId: string): Promise<boolean> {
+  const carried = carriedAllowance.getStore();
+  if (carried?.runId === runId && carried.itemIds.has(itemId.toLowerCase())) return true;
   const { rows } = await client.query<AllowanceRow>(
     "SELECT item_id FROM agent_run_read_allowances WHERE agent_run_id = $1 AND item_id = $2 FOR SHARE",
     [runId, itemId],

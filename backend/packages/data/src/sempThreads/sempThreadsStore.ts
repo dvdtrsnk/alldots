@@ -389,6 +389,8 @@ export async function listSempThreadMessages(
   const errors = await renderedErrors(page);
   const last = page.at(-1);
   return {
+    /** The stored changes of each row, for `resolveSharedHistoryChanges`. */
+    storedChanges: page.map((row) => row.changes),
     rows: page.map((row, index): SempThreadHistoryMessage => {
       const steps = stepsOfRows[index];
       const role = assertKnownValue(["user", "assistant", "system"] as const, row.role, "message role");

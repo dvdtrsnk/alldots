@@ -3,6 +3,7 @@ import { SempConversation, type SempThread, type SempTurnStart } from "@alldots/
 import { currentTenantScope } from "@alldots/shared";
 import {
   buildSempReplySummary,
+  loadSharedSempReplyTargets,
   claimSempMessage,
   classifySempTurnFailure,
   deriveReplyOutcome,
@@ -27,6 +28,7 @@ import {
   type AgentQueueTaskHandler,
   type BlobStorageWriter,
   type SempReplySummary,
+  markRunReadSharedText,
 } from "@alldots/data";
 import type { ModuleRegistry } from "@alldots/module-registry";
 import { createAgentSessionFactoryForRun } from "./agentSessionComposition.js";
@@ -88,10 +90,12 @@ export function createSempMessageTask(
       if (!inbox?.ownerProjectItemId) throw new Error("Missing Alldots project");
       return inbox.ownerProjectItemId;
     });
+  // The threads whose history, built for the live session, holds text of others: every run that reads it is marked.
+  const sharedHistories = new Set<string>();
   const conversation = new SempConversation(pool, {
     resolveProjectItemId,
     createAgentSessionForRun: (run, current) => createAgentSessionFactoryForRun(pool, registry, gateway, run, current),
-    reconstructHistory: createSempHistoryReconstruction(roots),
+    reconstructHistory: createSempHistoryReconstruction(roots, (threadId) => sharedHistories.add(threadId)),
   });
 
   return (payload) =>
@@ -199,6 +203,9 @@ export function createSempMessageTask(
                   turnState.start = value;
                   await withTransaction(pool, async (client) => {
                     await openTurnReadAllowances(client, value.agentRunId, storedRefs);
+                    if (expanded.shared || sharedHistories.has(threadId)) {
+                      await markRunReadSharedText(client, value.agentRunId);
+                    }
                     await startSempMessageTurn(client, assistantMessageId, value.agentRunId, value.firstEventId);
                   });
                 },
@@ -232,13 +239,14 @@ export function createSempMessageTask(
               return [value.text];
             });
             const lastEventId = events.at(-1)?.id ?? start.firstEventId;
+            const turnEvents = { agentRunId: start.agentRunId, firstEventId: start.firstEventId, lastEventId };
+            const shared = await loadSharedSempReplyTargets(pool, turnEvents);
             const token = await withTransaction(pool, async (client) => {
-              const summary = await buildSempReplySummary(client, {
-                messageId: assistantMessageId,
-                agentRunId: start.agentRunId,
-                firstEventId: start.firstEventId,
-                lastEventId,
-              });
+              const summary = await buildSempReplySummary(
+                client,
+                { messageId: assistantMessageId, ...turnEvents },
+                shared,
+              );
               if (
                 !(await finishSempMessageTurn(client, assistantMessageId, {
                   status: "done",
@@ -277,13 +285,14 @@ export function createSempMessageTask(
             let summary: SempReplySummary | undefined;
             if (failedStart) {
               try {
+                const turnEvents = {
+                  agentRunId: failedStart.agentRunId,
+                  firstEventId: failedStart.firstEventId,
+                  lastEventId: null,
+                };
+                const shared = await loadSharedSempReplyTargets(pool, turnEvents);
                 summary = await withTransaction(pool, (client) =>
-                  buildSempReplySummary(client, {
-                    messageId: assistantMessageId,
-                    agentRunId: failedStart.agentRunId,
-                    firstEventId: failedStart.firstEventId,
-                    lastEventId: null,
-                  }),
+                  buildSempReplySummary(client, { messageId: assistantMessageId, ...turnEvents }, shared),
                 );
               } catch (summaryError) {
                 logger.error(

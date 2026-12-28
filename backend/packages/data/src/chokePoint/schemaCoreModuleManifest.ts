@@ -28,12 +28,10 @@ export {
   heartbeatSetEnabledArgsSchema,
 } from "../scheduler/heartbeatWriteAgentTools.js";
 export {
-  createSpaceProjectListTool,
-  createSpaceAgentRunStartTool,
-  createSpaceAgentRunGetTool,
-  spaceProjectListArgsSchema,
-  spaceAgentRunStartArgsSchema,
-  spaceAgentRunGetArgsSchema,
+  createProjectAgentRunStartTool,
+  createProjectAgentRunGetTool,
+  projectAgentRunStartArgsSchema,
+  projectAgentRunGetArgsSchema,
 } from "../semp/sempSpaceHandoffTools.js";
 export {
   createRegisterPushSubscriptionRouteHandler,
@@ -146,23 +144,16 @@ export const manifest: ModuleManifest = {
       snapshotExport: "createHeartbeatSetEnabledSnapshot",
     },
     {
-      name: "space.project.list",
-      handlerExport: "createSpaceProjectListTool",
-      argumentSchemaExport: "spaceProjectListArgsSchema",
-      approval: "none",
-      riskClass: "read",
-    },
-    {
-      name: "space.agentRun.start",
-      handlerExport: "createSpaceAgentRunStartTool",
-      argumentSchemaExport: "spaceAgentRunStartArgsSchema",
+      name: "project.agentRun.start",
+      handlerExport: "createProjectAgentRunStartTool",
+      argumentSchemaExport: "projectAgentRunStartArgsSchema",
       approval: "none",
       riskClass: "write",
     },
     {
-      name: "space.agentRun.get",
-      handlerExport: "createSpaceAgentRunGetTool",
-      argumentSchemaExport: "spaceAgentRunGetArgsSchema",
+      name: "project.agentRun.get",
+      handlerExport: "createProjectAgentRunGetTool",
+      argumentSchemaExport: "projectAgentRunGetArgsSchema",
       approval: "none",
       riskClass: "read",
     },

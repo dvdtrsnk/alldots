@@ -379,8 +379,8 @@ export async function retrySempReply(
   return { messageId: assistantMessageId };
 }
 
-/** The model's name of `space.agentRun.start`. */
-const SPACE_HANDOFF_START_STEP = "space_agentRun_start";
+/** The model's name of `project.agentRun.start`. */
+const SPACE_HANDOFF_START_STEP = "project_agentRun_start";
 
 const handedWorkToSpace = (step: SempReplyStep) => step.toolName === SPACE_HANDOFF_START_STEP && step.status === "ok";
 

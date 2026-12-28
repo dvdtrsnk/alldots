@@ -3645,13 +3645,11 @@ describe("background task isolation across two tenants: api runtime", () => {
           userId: tenantA.userId,
         });
         const tools = await resolveModuleAgentToolsForRun(pool, await loadFullModuleRegistry(), chat.id, chatProjectId);
-        const start = tools.find((tool) => tool.name === "space.agentRun.start");
+        const start = tools.find((tool) => tool.name === "project.agentRun.start");
         if (!start) throw new Error("The chat is offered no hand-off");
         return { call: start.invoke, threadId: thread };
       });
-      const started = await inTenant(tenantA, () =>
-        call({ spaceId: spaceOfA.tenantId, projectItemId: project.id, task: "Plan the garden" }),
-      );
+      const started = await inTenant(tenantA, () => call({ projectItemId: project.id, task: "Plan the garden" }));
       expect(started.error).toBe(false);
       const { handoffId } = z.object({ handoffId: z.uuid() }).parse(JSON.parse(started.result));
       await inTenant(spaceOfA, async () => {

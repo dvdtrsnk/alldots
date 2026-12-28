@@ -1,4 +1,4 @@
-// The tools with which a Semp chat hands a task to the agent of a project in a space its person owns, and reads what
+// The tools with which a Semp chat hands a task to the agent of a shared project its person owns, and reads what
 // became of it. The record is in the person's personal tenant and the run in the space, so a start is three
 // transactions in a row: record, run, the run's id on the record.
 import type { Pool, PoolClient } from "pg";
@@ -11,17 +11,14 @@ import {
   type AgentRunErrorCode,
   type AgentRunRow,
 } from "../agentRuns/agentRunsStore.js";
-import { listAppModuleSatelliteIds } from "../appModules/closedAppModuleDatabases.js";
-import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { getAllItemsInDatabase, lockItemTrashEpoch } from "../chokePoint/itemsStore.js";
+import { lockItemTrashEpoch } from "../chokePoint/itemsStore.js";
 import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import { CORE_AGENT_RUN_ACTION_ID, resolveAgentRunLane } from "../scheduler/actions.js";
 import { findProjectVisibleToPerson } from "../scheduler/heartbeatRunScope.js";
-import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getActiveSpaceMembership, listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
-import { getSpaceProfile } from "../tenancy/spaceProfilesStore.js";
 import type { ItemRow } from "../types.js";
+import { chatPersonOf, locateInTenants } from "./chatReach.js";
 import { logger } from "./logger.js";
 import {
   deleteStartingSpaceHandoff,
@@ -38,11 +35,8 @@ const SPACE_HANDOFF_TASK_MAX_LENGTH = 4000;
 
 const SPACE_HANDOFF_LIST_LIMIT = 10;
 
-export const spaceProjectListArgsSchema = z.object({}).strict();
-
-export const spaceAgentRunStartArgsSchema = z
+export const projectAgentRunStartArgsSchema = z
   .object({
-    spaceId: z.string().uuid(),
     projectItemId: z.string().uuid(),
     task: z
       .string()
@@ -54,9 +48,9 @@ export const spaceAgentRunStartArgsSchema = z
       ),
   })
   .strict();
-type SpaceAgentRunStartArgs = z.infer<typeof spaceAgentRunStartArgsSchema>;
+type SpaceAgentRunStartArgs = z.infer<typeof projectAgentRunStartArgsSchema>;
 
-export const spaceAgentRunGetArgsSchema = z.object({ handoffId: z.string().uuid().optional() }).strict();
+export const projectAgentRunGetArgsSchema = z.object({ handoffId: z.string().uuid().optional() }).strict();
 
 export interface SpaceHandoffToolResult {
   error: boolean;
@@ -70,7 +64,7 @@ const NOT_A_CHAT: SpaceHandoffToolResult = {
   result: "Shared projects are reached only from a Semp chat",
 };
 
-/** One text for a space that is unknown or not the person's own and for a project that is unknown or trashed. */
+/** One text for a project that is personal, unknown, trashed or in a shared project the person does not own. */
 const PROJECT_REFUSED: SpaceHandoffToolResult = {
   error: true,
   result: "Project not found among the shared projects the user owns",
@@ -108,43 +102,14 @@ function projectNameOf(project: ItemRow | null): string | null {
   return typeof project?.properties.name === "string" ? project.properties.name : null;
 }
 
-async function listOpenProjects(client: PoolClient): Promise<{ id: string; name: string | null }[]> {
-  const database = await getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
-  if (!database) throw new Error("The space has no projects database");
-  const live = (await getAllItemsInDatabase(client, database.id)).filter((project) => project.deletedAt === null);
-  const hidden = await listAppModuleSatelliteIds(
-    client,
-    live.map((project) => project.id),
-  );
-  return live
-    .filter((project) => !hidden.has(project.id))
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
-    .map((project) => ({ id: project.id, name: projectNameOf(project) }));
-}
-
-/** `space.project.list`: the live projects of every active space the person owns. */
-export function createSpaceProjectListTool(pool: Pool): SpaceHandoffTool {
-  return async function spaceProjectList(currentRunId, rawArgs) {
-    const parsed = spaceProjectListArgsSchema.safeParse(rawArgs ?? {});
-    if (!parsed.success) return invalidArguments(parsed.error);
-    const caller = await findSpaceHandoffCaller(pool, currentRunId);
-    if (!caller) return NOT_A_CHAT;
-
-    const memberships = await runDetachedAsSystem("semp-space-handoff", () =>
-      listActiveSpaceMemberships(pool, caller.userId),
-    );
-    const spaces = [];
-    for (const { tenantId: spaceId, role } of memberships) {
-      if (role !== "owner") continue;
-      const space = await inOwnedSpace(pool, spaceId, caller.userId, async (client) => ({
-        id: spaceId,
-        name: (await getSpaceProfile(client))?.name ?? null,
-        projects: await listOpenProjects(client),
-      }));
-      if (space !== null) spaces.push(space);
-    }
-    return { error: false, result: JSON.stringify({ spaces }) };
-  };
+/** The space of the shared project the person owns that holds this project, `null` when none does. */
+async function findOwnedSpaceOf(pool: Pool, userId: string, projectItemId: string): Promise<string | null> {
+  const memberships = await runDetachedAsSystem("semp-space-handoff", () => listActiveSpaceMemberships(pool, userId));
+  const owned = memberships
+    .filter((membership) => membership.role === "owner")
+    .map(({ tenantId, role }) => ({ spaceId: tenantId, role, projectId: "", name: "" }));
+  const located = await locateInTenants(pool, chatPersonOf(userId), owned, [projectItemId]);
+  return located.get(projectItemId.toLowerCase())?.spaceId ?? null;
 }
 
 /** The run's id, `null` when the person may not start one in this project. */
@@ -152,7 +117,8 @@ function startRunInSpace(
   pool: Pool,
   userId: string,
   handoffId: string,
-  { spaceId, projectItemId, task }: SpaceAgentRunStartArgs,
+  spaceId: string,
+  { projectItemId, task }: SpaceAgentRunStartArgs,
 ): Promise<string | null> {
   // An ownership transfer locks the memberships of the old and the new owner in user id order, while this transaction
   // holds the owner's before the others, so the two can deadlock.
@@ -199,29 +165,26 @@ async function recoverStart(pool: Pool, userId: string, handoffId: string, space
 }
 
 /**
- * `space.agentRun.start`: one run in a project of a space the person owns. The hand-off is recorded before the run, so
+ * `project.agentRun.start`: one run in a shared project the person owns. The hand-off is recorded before the run, so
  * a run that ends at once finds it.
  */
-export function createSpaceAgentRunStartTool(pool: Pool): SpaceHandoffTool {
+export function createProjectAgentRunStartTool(pool: Pool): SpaceHandoffTool {
   return async function spaceAgentRunStart(currentRunId, rawArgs) {
-    const parsed = spaceAgentRunStartArgsSchema.safeParse(rawArgs);
+    const parsed = projectAgentRunStartArgsSchema.safeParse(rawArgs);
     if (!parsed.success) return invalidArguments(parsed.error);
-    const { spaceId, projectItemId } = parsed.data;
-    const recorded = await withTransaction(pool, async (client) => {
-      const caller = await findSpaceHandoffCaller(client, currentRunId);
-      if (!caller) return null;
-      const { threadId, userId } = caller;
-      return {
-        userId,
-        handoffId: await insertSpaceHandoff(client, { threadId, spaceTenantId: spaceId, projectItemId }),
-      };
-    });
-    if (!recorded) return NOT_A_CHAT;
-    const { userId, handoffId } = recorded;
+    const { projectItemId } = parsed.data;
+    const caller = await findSpaceHandoffCaller(pool, currentRunId);
+    if (!caller) return NOT_A_CHAT;
+    const { threadId, userId } = caller;
+    const spaceId = await findOwnedSpaceOf(pool, userId, projectItemId);
+    if (spaceId === null) return PROJECT_REFUSED;
+    const handoffId = await withTransaction(pool, (client) =>
+      insertSpaceHandoff(client, { threadId, spaceTenantId: spaceId, projectItemId }),
+    );
 
     let agentRunId: string | null;
     try {
-      agentRunId = await startRunInSpace(pool, userId, handoffId, parsed.data);
+      agentRunId = await startRunInSpace(pool, userId, handoffId, spaceId, parsed.data);
     } catch (error) {
       agentRunId = await recoverStart(pool, userId, handoffId, spaceId);
       if (agentRunId === null) throw error;
@@ -247,9 +210,8 @@ export function createSpaceAgentRunStartTool(pool: Pool): SpaceHandoffTool {
 
 interface SpaceHandoffEntry {
   handoffId: string;
-  spaceId: string;
   projectItemId: string;
-  /** `null` when the project has no name or is not visible in the space. */
+  /** `null` when the project has no name or is no longer visible. */
   projectName: string | null;
   state: SpaceHandoffState;
   createdAt: string;
@@ -265,7 +227,6 @@ function entryOf(
 ): SpaceHandoffEntry {
   return {
     handoffId: handoff.id,
-    spaceId: handoff.spaceTenantId,
     projectItemId: handoff.projectItemId,
     projectName,
     state: run?.status ?? handoff.state,
@@ -299,10 +260,10 @@ async function readInTheirSpaces(
   return handoffs.flatMap((handoff) => entries.get(handoff.id) ?? []);
 }
 
-/** `space.agentRun.get`: one hand-off of the calling chat, or its latest ones, newest first. */
-export function createSpaceAgentRunGetTool(pool: Pool): SpaceHandoffTool {
+/** `project.agentRun.get`: one hand-off of the calling chat, or its latest ones, newest first. */
+export function createProjectAgentRunGetTool(pool: Pool): SpaceHandoffTool {
   return async function spaceAgentRunGet(currentRunId, rawArgs) {
-    const parsed = spaceAgentRunGetArgsSchema.safeParse(rawArgs ?? {});
+    const parsed = projectAgentRunGetArgsSchema.safeParse(rawArgs ?? {});
     if (!parsed.success) return invalidArguments(parsed.error);
     const caller = await findSpaceHandoffCaller(pool, currentRunId);
     if (!caller) return NOT_A_CHAT;

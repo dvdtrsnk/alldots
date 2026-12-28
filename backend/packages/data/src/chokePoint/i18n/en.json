@@ -5,7 +5,6 @@
   "agentTool.heartbeat.create.label": "Create heartbeat",
   "agentTool.heartbeat.update.label": "Change heartbeat",
   "agentTool.heartbeat.setEnabled.label": "Switch heartbeat on or off",
-  "agentTool.space.project.list.label": "List shared projects",
-  "agentTool.space.agentRun.start.label": "Hand work to an agent in a shared project",
-  "agentTool.space.agentRun.get.label": "Work handed to shared projects"
+  "agentTool.project.agentRun.start.label": "Hand work to an agent in a shared project",
+  "agentTool.project.agentRun.get.label": "Work handed to shared projects"
 }

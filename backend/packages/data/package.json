@@ -15,6 +15,7 @@
     "./testSupport/accountCalendarFixture": "./src/testSupport/accountCalendarFixture.ts",
     "./testSupport/keptMail": "./src/testSupport/keptMailFixture.ts",
     "./testSupport/lockWaits": "./src/testSupport/lockWaits.ts",
+    "./testSupport/mailThreadMoveFixtures": "./src/testSupport/mailThreadMoveFixtures.ts",
     "./testSupport/mcpContractServers": "./src/testSupport/mcpContractServers.ts",
     "./testSupport/appModuleFixtures": "./src/testSupport/appModuleFixtures.ts",
     "./testSupport/projectMailFixtures": "./src/testSupport/projectMailFixtures.ts",

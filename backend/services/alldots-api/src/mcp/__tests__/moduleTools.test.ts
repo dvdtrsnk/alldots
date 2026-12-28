@@ -221,7 +221,7 @@ describe("restricted MCP module tools", () => {
     // The hand-off tools belong to a Semp chat; an MCP client has none, whoever it acts for.
     for (const token of [human.token, a.credential.token]) {
       const listed = JSON.stringify((await rpc(token, "tools/list")).body);
-      for (const name of ["alldots.space.project.list", "alldots.space.agentRun.start", "alldots.space.agentRun.get"]) {
+      for (const name of ["alldots.project.agentRun.start", "alldots.project.agentRun.get"]) {
         expect(listed).not.toContain(name);
         expect(record((await rpc(token, "tools/call", { name, arguments: {} })).body.error).code).toBe(-32601);
       }
