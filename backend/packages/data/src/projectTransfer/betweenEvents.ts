@@ -25,6 +25,7 @@ import { rekeyMergeProposals } from "../calendar/eventMergeProposals.js";
 import { insertSharedCompanions, takeSharedCompanions } from "../calendar/sharedCompanionEvents.js";
 import { listSharedEventMailOfSpace, rekeySharedEventMail } from "../calendar/sharedEventMailStore.js";
 import { hasWaitingBoundAttendeesChange } from "../calendar/sync/boundAttendeesChangeQueue.js";
+import { rekeyKeptDays } from "../calendar/sync/boundEventKeptDayStore.js";
 import { takeBoundEventPushes, type TakenBoundEventPush } from "../calendar/sync/boundEventPushStore.js";
 import { deleteSyncRecordsOfItems } from "../calendar/sync/boundEventSyncRecordStore.js";
 import { rekeyBoundStates } from "../calendar/sync/calendarSyncStore.js";
@@ -190,6 +191,7 @@ export async function bookEventsBetween(
   await rekeySharedEventMail(client, eventIds, sourceSpaceId, transfer.spaceTenantId);
   await rekeyMergeProposals(client, eventIds, sourceSpaceId, transfer.spaceTenantId);
   await rekeyBoundStates(client, eventIds, sourceSpaceId, transfer.spaceTenantId);
+  await rekeyKeptDays(client, eventIds, sourceSpaceId, transfer.spaceTenantId);
   return { own: new Set([...mail.map((row) => row.eventId), ...companions.map((row) => row.eventId)]) };
 }
 

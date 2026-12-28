@@ -154,7 +154,7 @@ describe("the move of an item to a project", () => {
     expect(changed).toMatchObject({ status: 200, space: second.spaceId, body: { properties: { name: "Graft late" } } });
   });
 
-  it("says a person of a late change in the words of the second project, also after the first has ended", async () => {
+  it("says a person and an option of a late change in the second project, also after the first has ended", async () => {
     const owner = await newPerson();
     const { world } = owner;
     const root = await world.newProject({ name: "Garden" });
@@ -165,9 +165,18 @@ describe("the move of an item to a project", () => {
     });
     await world.link("projects", "people", root, person);
     await world.link("projects", "people", orchard, person);
+    const option = await world.run(async () => {
+      const ofTasks = await world.cp.listProperties(world.databaseId("tasks"));
+      const property = ofTasks.find((candidate) => candidate.key === "status");
+      if (!property) throw new Error("A task has no status");
+      return (await world.cp.addPropertyOption(property.id, { label: "Urgent" })).key;
+    });
     const first = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, root, await newPerson());
     const second = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, orchard, await newPerson());
     const id = await task(owner, "Call");
+    await world.run(() =>
+      world.cp.updateItem({ databaseId: world.databaseId("tasks"), itemId: id, propertiesPatch: { status: option } }),
+    );
     expect((await call(owner, "POST", path(id), { projectId: root })).status).toBe(200);
     expect((await call(owner, "POST", path(id, first.spaceId), { projectId: orchard })).status).toBe(200);
     const copyIn = async (spaceId: string) => {
@@ -187,13 +196,24 @@ describe("the move of an item to a project", () => {
         )
       ).rowCount;
 
+    // A status is written over the version the device saw, which is that of the second project.
+    const tag = async () => {
+      const { version } = itemBody.parse(
+        (await call(owner, "GET", `/api/spaces/${second.spaceId}/api/items/${id}`)).body,
+      );
+      const write = { properties: { status: option }, ifVersion: version };
+      return call(owner, "PATCH", `/api/spaces/${first.spaceId}/api/items/${id}`, write);
+    };
+
     expect(await link()).toMatchObject({ status: 200, space: second.spaceId });
     expect(await linked()).toBe(1);
+    expect(await tag()).toMatchObject({ status: 200, space: second.spaceId, body: { properties: { status: option } } });
 
     const end = await endShare(harness.runtimePool, owner, root);
     await runTransferStrictly(harness.runtimePool, end.id);
     expect(await link()).toMatchObject({ status: 200, space: second.spaceId });
     expect(await linked()).toBe(1);
+    expect(await tag()).toMatchObject({ status: 200, space: second.spaceId, body: { properties: { status: option } } });
   });
 
   it.each([

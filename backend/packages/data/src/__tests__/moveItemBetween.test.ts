@@ -1,6 +1,7 @@
 // A single item moved from one shared project of a person into another: what crosses, what stays where it was, what the
 // person keeps, and what happens when the move cannot be made. The move is the production one, on a runtime-role pool.
 import "../domainWriteHooks.js";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,6 +20,7 @@ import { locateMovedDocument } from "../projectTransfer/locateMovedItem.js";
 import { moveItemToProject } from "../projectTransfer/moveItemToProject.js";
 import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferSteps.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import { keepBoundDay } from "../calendar/sync/boundEventKeptDayStore.js";
 import { createChangeEventInviteesRouteHandler } from "../calendar/eventAttendanceRouteHandlers.js";
 import { handleCalendarBoundAttendeesChangeTask } from "../calendar/sync/boundAttendeesChangeJob.js";
 import { CORE_TASK_NAMES } from "@alldots/queue";
@@ -503,6 +505,23 @@ describe("the people a moved task takes along", () => {
         await relate("project", world.projectA);
         await relate("people", a.person);
       });
+      const second = await asEditor(a.shared, () =>
+        a.space.cp.createItem({ databaseId: a.space.databaseId("tasks"), properties: { name: "Visit Petra" } }),
+      );
+      await asOwner(owner, a.shared.spaceId, async () => {
+        const properties = await a.space.cp.listProperties(a.space.databaseId("tasks"));
+        const id = (key: string) => properties.find((property) => property.key === key)?.id ?? "";
+        for (const [key, target] of [
+          ["project", world.projectA],
+          ["people", a.person],
+        ] as const) {
+          await a.space.cp.createRelation({
+            relationPropertyId: id(key),
+            callerItemId: second.id,
+            targetItemId: target,
+          });
+        }
+      });
       const copies = () => count("items WHERE tenant_id = $1 AND properties ->> 'name' = 'Petra Green'", [b.spaceId]);
       const base = async () =>
         (
@@ -513,14 +532,15 @@ describe("the people a moved task takes along", () => {
         ).rows;
       let kept = await base();
       let moving = pool;
+      let attempts = 0;
+      // Runs the other move outside the transaction that the statement belongs to.
+      const outside = AsyncLocalStorage.snapshot();
       if (when === "during") {
-        let once = false;
+        // Between the read of the copies B has and the locks of the move, another move gives B the copy.
         moving = afterEachStatement(pool, async (statement) => {
-          if (once || !statement.includes("set_config('lock_timeout'")) return;
-          once = true;
-          await runAsSystem("test", () =>
-            owner.world.run(() => owner.world.link("projects", "people", world.projectB, world.person)),
-          ).catch(() => undefined);
+          if (!statement.includes("set_config('lock_timeout'")) return;
+          attempts += 1;
+          if (attempts === 1) await outside(() => moveOut(owner, second.id, world.projectB));
         });
       }
 
@@ -530,7 +550,10 @@ describe("the people a moved task takes along", () => {
       expect(await tenantsOf(task.id)).toEqual([b.spaceId]);
       expect(await copies()).toBe(1);
       if (when === "before") expect(await base()).toEqual(kept);
-      else kept = await base();
+      else {
+        expect(attempts).toBe(2);
+        kept = await base();
+      }
       expect(kept).toHaveLength(1);
       expect(await copyIn(adminPool, b, world.person)).toBeDefined();
     },
@@ -1463,7 +1486,53 @@ it("re-keys to the second space what the person keeps about what moved, and leav
     );
   }
 
+  const fields = {
+    name: "Kept",
+    date: "2027-04-02",
+    endDate: null,
+    timeFrom: null,
+    timeTo: null,
+    timeZone: null,
+    recurrenceRule: null,
+    exceptionDates: null,
+    recurrenceId: null,
+    place: null,
+    description: null,
+    url: null,
+    alertMinutes: null,
+  };
+  for (const spaceEventId of [filled.event, filled.staying]) {
+    await runInTenant(owner.tenantId, () =>
+      withTransaction(pool, (client) =>
+        keepBoundDay(
+          client,
+          {
+            spaceTenantId: shared.spaceId,
+            spaceEventId,
+            day: "2027-04-02",
+            accountItemId: own,
+            kept: fields,
+            base: fields,
+            trashed: fields,
+            component: null,
+            nonce: Buffer.alloc(32).toString("base64"),
+          },
+          { onlyIfMissing: false },
+        ),
+      ),
+    );
+  }
+
   await moveOut(owner, filled.subproject, to.project);
+
+  const { rows: keptDays } = await adminPool.query<{ space_event_id: string; space_tenant_id: string }>(
+    "SELECT space_event_id, space_tenant_id FROM bound_event_kept_days WHERE tenant_id = $1",
+    [owner.tenantId],
+  );
+  expect(Object.fromEntries(keptDays.map((row) => [row.space_event_id, row.space_tenant_id]))).toEqual({
+    [filled.event]: to.shared.spaceId,
+    [filled.staying]: shared.spaceId,
+  });
 
   const spaceOf = async (table: "event_merge_proposals" | "semp_space_handoffs" | "shared_project_places") => {
     const key = table === "event_merge_proposals" ? "space_event_id" : "project_item_id";
