@@ -201,10 +201,6 @@ export function restoreTrashedPageEntry(doc: Y.Doc, pageId: string, entry: unkno
   if (!trashed.has(pageId)) trashed.set(pageId, entry);
 }
 
-export function removeTrashedPageEntry(doc: Y.Doc, pageId: string): void {
-  doc.getMap<unknown>(TRASHED_PAGES_MAP_NAME).delete(pageId);
-}
-
 /**
  * A document of one state and no update, whose history starts at this transaction. `itemId` is detached when `attached`
  * is false. `lastEditedByUser` must be a member of the tenant or `null`.

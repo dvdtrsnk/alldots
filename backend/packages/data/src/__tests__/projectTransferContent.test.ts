@@ -612,11 +612,9 @@ describe("a project that comes back to a person who shared it before", () => {
 
   /** Lets the history of the space's pages expire and folds it, as the daily sweep does. */
   async function foldHistory(spaceId: string): Promise<void> {
-    for (const table of ["doc_snapshot_history", "doc_history_updates"]) {
-      await adminPool.query(`UPDATE ${table} SET expires_at = now() - interval '1 hour' WHERE tenant_id = $1`, [
-        spaceId,
-      ]);
-    }
+    const expired = "SET expires_at = now() - interval '1 hour' WHERE tenant_id = $1";
+    await adminPool.query("UPDATE doc_snapshot_history " + expired, [spaceId]);
+    await adminPool.query("UPDATE doc_history_updates " + expired, [spaceId]);
     const { rows } = await adminPool.query<{ id: string }>("SELECT id FROM docs WHERE tenant_id = $1", [spaceId]);
     await runInTenant(spaceId, async () => {
       for (const { id } of rows) await rebaselineDocHistory(pool, id);

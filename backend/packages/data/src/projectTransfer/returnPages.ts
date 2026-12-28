@@ -18,7 +18,6 @@ import {
   lockPageDocs,
   MAX_PAGES_WRITTEN_IN_MOVE,
   readPageSources,
-  removeTrashedPageEntry,
   repointPageBlocks,
   restoreTrashedPageEntry,
   trashedPageEntries,
@@ -144,30 +143,15 @@ export interface AppendOptions {
   keepVersion: boolean;
 }
 
-/**
- * The entries of `trashedPages` of an original of an earlier share that the merge does not bring itself: a page that is
- * still in the trash of the tenant in scope keeps its own, one that left it since loses it.
- */
-async function sortEarlierEntries(
-  client: PoolClient,
-  entries: ReadonlyMap<string, unknown>,
-  wholeState: Buffer,
-): Promise<{ kept: Map<string, unknown>; gone: string[] }> {
-  const space = new Y.Doc();
-  Y.applyUpdate(space, wholeState);
-  const inSpace = trashedPageEntries(space);
-  space.destroy();
-  const own = [...entries].filter(([pageId]) => !inSpace.has(pageId));
+/** Of the entries of `trashedPages`, those of the pages that are in the trash of the tenant in scope. */
+async function stillTrashed(client: PoolClient, entries: ReadonlyMap<string, unknown>): Promise<Map<string, unknown>> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT id::text FROM items
       WHERE tenant_id = app_tenant_default() AND id::text = ANY($1::text[]) AND deleted_at IS NOT NULL`,
-    [own.map(([pageId]) => pageId.toLowerCase())],
+    [[...entries.keys()].map((pageId) => pageId.toLowerCase())],
   );
   const trashed = new Set(rows.map((row) => row.id));
-  return {
-    kept: new Map(own.filter(([pageId]) => trashed.has(pageId.toLowerCase()))),
-    gone: own.map(([pageId]) => pageId).filter((pageId) => !trashed.has(pageId.toLowerCase())),
-  };
+  return new Map([...entries].filter(([pageId]) => trashed.has(pageId.toLowerCase())));
 }
 
 /**
@@ -184,9 +168,9 @@ export async function appendToOriginal(
   try {
     const before = encodeDoc(doc);
     const { wholeState } = options;
-    const { kept, gone } = wholeState
-      ? await sortEarlierEntries(client, trashedPageEntries(doc), wholeState)
-      : { kept: trashedPageEntries(doc), gone: [] };
+    // A page of an original of an earlier share may have left the trash since. What the space's page lists itself comes
+    // with the merge.
+    const trashedBefore = wholeState ? await stillTrashed(client, trashedPageEntries(doc)) : trashedPageEntries(doc);
     let last: string | null = null;
     let lastEdit: { at: string; by: CreatedBy } | null = null;
     for (const row of wholeState ? [] : page.updates) {
@@ -203,8 +187,7 @@ export async function appendToOriginal(
     doc.transact(() => {
       repointPageBlocks(doc, options.originalsOfCopies);
       // Entries the preparation took out of the space's page come back with the sync of a whole state.
-      for (const [pageId, entry] of kept) restoreTrashedPageEntry(doc, pageId, entry);
-      for (const pageId of gone) removeTrashedPageEntry(doc, pageId);
+      for (const [pageId, entry] of trashedBefore) restoreTrashedPageEntry(doc, pageId, entry);
     });
     for (const update of captured) last = await insertUpdate(client, docId, update, "system", null);
     if (last === null) return;
