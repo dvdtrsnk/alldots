@@ -186,7 +186,8 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   member's source holds, past the trash, files included.
 - `project_transfer_blobs` and `project_transfer_pages` are tenant tables of a personal tenant that hold what a
   transfer prepared. The page rows of a share stay until its return, which finds by them the originals of items purged
-  in the space.
+  in the space. A move of an item out of the space drops those of the items that leave, whose originals are theirs
+  again.
 - `personal_space_links`, `project_transfer_copies`, `project_transfer_parked_rows` and `moved_create_keys` are tenant
   tables of a personal tenant that hold what a project left behind when it moved into its space. A pointer
   (`personal_space_links`) is an edge between an item of the owner's and one of the space: the names of its relation
@@ -195,7 +196,9 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   value of each field the copy last took from it, what the original has where a member keeps another value, and the edge
   to each company that came from the original (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows
   stay in. A member's answer to an invitation whose meeting is already an Event of a project writes a pointer too
-  (`projectTransfer/projectEventLinks.ts`). A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
+  (`projectTransfer/projectEventLinks.ts`), and before such an answer the pointer or the `shared_event_mail` row whose
+  Event has left the space is deleted, so that the member answers in their own calendar (`forgetLeftProjectEvent`); an
+  Event in the trash is still there. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
   for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
   key, because it is a row of another tenant. Each is written through its own store of
   `projectTransfer/`, by it alone, but for `personal_space_links`: `mail/` writes the pointers with `database_key`

@@ -11,13 +11,14 @@ import { getRelationDefinitionByPropertyId, listRelationsForItem } from "../chok
 import { withTransaction } from "../db/pool.js";
 import { normalizeEmailAddress } from "../mail/personEmailIndexStore.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
+import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getTenantUserId } from "../auth/usersStore.js";
 import { listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
 import { findMailMeetings } from "../calendar/eventCalendarFactsStore.js";
 import { inSharedSpace } from "../calendar/sharedEventMailSpace.js";
-import { findSharedEventMailByInvitation } from "../calendar/sharedEventMailStore.js";
+import { findSharedEventMailByInvitation, takeSharedEventMail } from "../calendar/sharedEventMailStore.js";
 import { readSidesA } from "./parts/edges.js";
-import { insertPersonalSpaceLinks } from "./personalSpaceLinksStore.js";
+import { deletePointersOfItem, insertPersonalSpaceLinks } from "./personalSpaceLinksStore.js";
 import { lockSharing } from "./sharedHealthRecords/follow.js";
 
 export interface ProjectEvent {
@@ -46,6 +47,30 @@ async function readPointer(client: PoolClient, invitationItemId: string): Promis
   );
   const [row] = rows;
   return row === undefined ? null : { spaceId: row.space_id, eventId: row.event_id };
+}
+
+/**
+ * Forgets the row or the pointer by which the invitation stands for an Event that is no longer in its project, so that
+ * it is answered in the user's own calendar. An Event in the trash is still there. Called in the user's personal tenant
+ * with no transaction open.
+ */
+export async function forgetLeftProjectEvent(pool: Pool, userId: string, invitationItemId: string): Promise<void> {
+  const stored = await withTransaction(pool, async (client) => {
+    const row = await findSharedEventMailByInvitation(client, invitationItemId);
+    return row ?? (await readPointer(client, invitationItemId));
+  });
+  if (stored === null) return;
+  const { spaceId, eventId } = stored;
+  const left = await inSharedSpace(pool, spaceId, userId, async (client) => {
+    const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+    return events !== null && (await getItemById(client, events.id, eventId)) === null;
+  });
+  if (left !== true) return;
+  await withTransaction(pool, async (client) => {
+    await takeSharedEventMail(client, spaceId, [eventId]);
+    const relation = await readEventRelation(client);
+    if (relation !== null) await deletePointersOfItem(client, invitationItemId, relation);
+  });
 }
 
 /**

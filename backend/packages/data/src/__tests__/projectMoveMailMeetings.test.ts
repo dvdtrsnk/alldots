@@ -19,6 +19,7 @@ import { createInvitationReplyAction } from "../calendar/invitationReplyAction.j
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
 import { findProjectMeeting, takeProjectEventOfInvitation } from "../projectTransfer/projectEventLinks.js";
+import { moveItemToProject } from "../projectTransfer/moveItemToProject.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { createSession, markSessionReauthenticated } from "../auth/sessionsStore.js";
@@ -1056,5 +1057,54 @@ describe("a meeting somebody else organizes", () => {
     expect(await eventsOf(owner.tenantId)).toEqual([eventId]);
     expect(await outbound()).toEqual([]);
     expect(await rows("SELECT 1 FROM shared_event_mail WHERE tenant_id = $1", [owner.tenantId])).toEqual([]);
+  });
+});
+
+describe("a member's meeting by mail that is moved out of the project that stays shared", () => {
+  it("is answered in their own calendar, once, and can be moved into the project again", async () => {
+    const owner = await newShareOwner(admin, pool);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const spaceId = await move(owner, projectId);
+    const member = await addMember(spaceId);
+    const memberMail = { userId: member.userId, world: await setupMailAttachmentWorld(pool, member.tenantId) };
+    const invitationMail = createInvitationMail(pool);
+    const uid = "sprint-review@example.test";
+    const invitationId = async () =>
+      (await rows("SELECT id FROM items WHERE tenant_id = $1 AND properties->>'uid' = $2", [member.tenantId, uid]))[0]!
+        .id as string;
+    const eventsOfMember = async () =>
+      (
+        await rows("SELECT id FROM items WHERE tenant_id = $1 AND database_id = $2", [
+          member.tenantId,
+          await eventsDb(member.tenantId),
+        ])
+      ).map((row) => row.id as string);
+    const moveItem = async (person: ShareOwner, itemId: string, target: string | null) => {
+      const moved = await runAsSystem("test", () =>
+        moveItemToProject(pool, { userId: person.userId, itemId, projectId: target, dryRun: false }),
+      );
+      if (moved.kind === "transfer") await runTransferStrictly(pool, moved.transferId);
+    };
+    await invitationMail.deliver(memberMail.world, "invite-0", ics());
+    await invitationMail.respond(memberMail, await invitationId(), "accepted");
+    const [eventId] = (await eventsOfMember()) as [string];
+    await clearQueue(admin);
+    await moveItem(member, eventId, projectId);
+    const stored = () => rows("SELECT 1 FROM shared_event_mail WHERE tenant_id = $1", [member.tenantId]);
+    expect(await stored()).toHaveLength(1);
+
+    await moveItem(owner, eventId, null);
+    await clearQueue(admin);
+    await invitationMail.respond(memberMail, await invitationId(), "tentative");
+
+    const [own] = (await eventsOfMember()) as [string];
+    expect(await stored()).toEqual([]);
+    expect(own).toBeDefined();
+    expect(own).not.toBe(eventId);
+    const replies = (await queuedJobs(admin)).filter(({ task }) => /InvitationReply/i.test(task));
+    expect(replies).toHaveLength(1);
+    await clearQueue(admin);
+    await moveItem(member, own, projectId);
+    expect(await stored()).toHaveLength(1);
   });
 });
