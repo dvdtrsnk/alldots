@@ -412,15 +412,15 @@ class ItemDetailsViewModel internal constructor(
     /** Whether the fields the calendar holds cannot be changed; never for a task or a personal event. */
     private val calendarLocked: Boolean get() = calendarBinding?.allowsCalendar == false
 
+    /** Whether the change that waits for the answer about its series may still be written. */
+    private fun takesScoped(): Boolean =
+        !(readOnly || calendarLocked) && if (scoped?.change?.isText == true) keepsTexts() else staying()
+
     /**
      * Whether the event stays where it is. While a share or an accepted merge takes it out of the personal calendar, or
      * once one did, a change could only wait for it and then find the event gone, so the person is told that it was not
      * made.
      */
-    /** Whether the change that waits for the answer about its series may still be written. */
-    private fun takesScoped(): Boolean =
-        !(readOnly || calendarLocked) && if (scoped?.change?.isText == true) keepsTexts() else staying()
-
     private fun staying(): Boolean = keepsTexts() && !refused(moveFlow?.sent == true || left)
 
     /**
@@ -893,15 +893,15 @@ class ItemDetailsViewModel internal constructor(
     }
 }
 
-/**
- * A [change] made in the sheet and the one that sets what the sheet [shown] where it writes, `null` when unknown. For a
- * repetition composed over another one than the sheet shows, [repeatVersion] is a version that still had it.
- */
 /** A change of a text a person types, which follows its item while that moves to another tenant. */
 private val ItemChange.isText: Boolean
     get() = this is ItemChange.Title || this is ItemChange.Description || this is ItemChange.Place ||
         this is ItemChange.PrivateNote
 
+/**
+ * A [change] made in the sheet and the one that sets what the sheet [shown] where it writes, `null` when unknown. For a
+ * repetition composed over another one than the sheet shows, [repeatVersion] is a version that still had it.
+ */
 private class SheetChange(val change: ItemChange, val shown: ItemChange?, val repeatVersion: String?) {
 
     /** [shown] when [item] holds something else there, because it was read again since. */

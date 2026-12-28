@@ -32,9 +32,9 @@ struct CalendarNewItemView: View {
 
     private var isEvent: Bool { form.kind == .event }
 
-    /// An item of a shared project has the project's colour; else an event has its calendar's and a task is grey.
+    /// An item of a shared project has the colour of its events; else an event has its calendar's and a task is grey.
     private var color: String {
-        if let project = form.project, project.spaceId != nil { return project.color ?? "#FF9500" }
+        if let project = form.project, project.spaceId != nil { return project.eventColor ?? "" }
         return isEvent ? form.calendar?.color ?? "" : "#8E8E93"
     }
 
