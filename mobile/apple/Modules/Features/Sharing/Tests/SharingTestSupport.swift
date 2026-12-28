@@ -24,6 +24,17 @@ final class SharingRouterSpy: SharingRouting {
         events.append([itemId, spaceId])
     }
 
+    var draft: SharingDraft?
+
+    func keepDraft(_ draft: SharingDraft) {
+        self.draft = draft
+    }
+
+    func takeDraft() -> SharingDraft? {
+        defer { draft = nil }
+        return draft
+    }
+
     func closeProject() {
         closed += 1
     }

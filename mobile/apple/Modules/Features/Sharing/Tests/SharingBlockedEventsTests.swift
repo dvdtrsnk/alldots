@@ -90,6 +90,23 @@ final class SharingBlockedEventsTests: XCTestCase {
         }
     }
 
+    func testTheTypedInvitationComesBackAfterATappedEvent() {
+        let router = SharingRouterSpy()
+        let makeSheet = {
+            SharingViewModel(model: ScriptedProjectSharingScreenModel(state: ProjectSharingState()), router: router)
+        }
+        let sheet = makeSheet()
+        sheet.email = "petr@example.test"
+        sheet.role = .viewer
+
+        sheet.open(event)
+        let reopened = makeSheet()
+
+        XCTAssertEqual(reopened.email, "petr@example.test")
+        XCTAssertEqual(reopened.role, .viewer)
+        XCTAssertEqual(makeSheet().email, "", "the draft is used once")
+    }
+
     func testNoNewTryIsOfferedWhileEventsStandInTheWay() {
         for inTheWay in [true, false] {
             let viewModel = SharingViewModel(

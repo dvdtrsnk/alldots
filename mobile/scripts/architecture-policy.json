@@ -62,7 +62,7 @@
         "sources": "Sources",
         "allowed": ["AccountFeature", "AuthFeature", "CalendarFeature", "CollectionsFeature", "CoreKit", "Dependencies", "DesignSystem", "HabitsFeature", "InboxFeature", "JournalFeature", "MailFeature", "NavigatorUI", "NotesFeature", "OverviewFeature", "RecordingsFeature", "SempFeature", "SharingFeature", "SleepFeature", "SpacesFeature", "TasksFeature"]
       },
-      "AlldotsTests": { "project": "Projects/App", "sources": "Tests", "allowed": ["AccountFeature", "Alldots", "CoreKit", "DesignSystem", "OverviewFeature", "SempFeature", "NavigatorUI"] },
+      "AlldotsTests": { "project": "Projects/App", "sources": "Tests", "allowed": ["AccountFeature", "Alldots", "CoreKit", "DesignSystem", "OverviewFeature", "SempFeature", "SharingFeature", "NavigatorUI"] },
       "AlldotsUITests": { "project": "Projects/App", "sources": "UITests", "allowed": [], "appUnderTest": "Alldots" },
       "CalendarFeature": { "project": "Modules/Features/Calendar", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
       "CalendarFeatureTests": { "project": "Modules/Features/Calendar", "sources": "Tests", "allowed": ["CalendarFeature", "CoreKit"] },

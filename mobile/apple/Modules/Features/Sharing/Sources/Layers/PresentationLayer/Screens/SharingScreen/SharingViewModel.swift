@@ -56,6 +56,10 @@ final class SharingViewModel: ObservableObject {
         self.router = router
         self.copyToPasteboard = copyToPasteboard
         state = model.state
+        if let draft = router.takeDraft() {
+            email = draft.email
+            role = draft.role
+        }
     }
 
     // MARK: - Methods
@@ -109,8 +113,10 @@ final class SharingViewModel: ObservableObject {
         return components.url
     }
 
-    /// Opens an event that stands in the way. Before the project is shared it is the person's own.
+    /// Opens an event that stands in the way. Before the project is shared it is the person's own. Opening it closes
+    /// the sheet, so what was typed is kept for the next one.
     func open(_ event: BlockingEvent) {
+        if !trimmedEmail.isEmpty { router.keepDraft(SharingDraft(email: email, role: role)) }
         router.openEvent(itemId: event.id, spaceId: state.phase == .shared ? state.spaceId : nil)
     }
 

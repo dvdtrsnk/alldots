@@ -33,6 +33,14 @@ extension AppSharingRouter: SharingRouting {
         context?.showItem(itemId: itemId, databaseKey: "events", from: tab, space: spaceId)
     }
 
+    func keepDraft(_ draft: SharingDraft) {
+        if let projectId { context?.sharingDrafts[projectId] = draft }
+    }
+
+    func takeDraft() -> SharingDraft? {
+        projectId.flatMap { context?.sharingDrafts.removeValue(forKey: $0) }
+    }
+
     func closeProject() {
         context?.closeProject(in: tab)
     }

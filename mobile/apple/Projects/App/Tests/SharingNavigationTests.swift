@@ -1,4 +1,5 @@
 import CoreKit
+import SharingFeature
 import XCTest
 
 @testable import Alldots
@@ -107,6 +108,23 @@ final class SharingNavigationTests: XCTestCase {
         context.closeLostSpaces()
 
         XCTAssertEqual(stacks[.overview]?.pushed, [])
+    }
+
+    @MainActor
+    func testATypedInvitationIsKeptForItsOwnProjectAndEndsWithTheSession() {
+        let context = NavigationContext()
+        let draft = SharingDraft(email: "petr@example.test", role: .editor)
+        let own = AppSharingRouter(context: context, projectId: "p1")
+
+        own.keepDraft(draft)
+
+        XCTAssertNil(AppSharingRouter(context: context, projectId: "p2").takeDraft())
+        XCTAssertEqual(AppSharingRouter(context: context, projectId: "p1").takeDraft(), draft)
+        XCTAssertNil(own.takeDraft())
+
+        own.keepDraft(draft)
+        context.reset()
+        XCTAssertNil(own.takeDraft())
     }
 
     @MainActor
