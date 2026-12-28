@@ -317,4 +317,19 @@ final class CalendarEditorTests: XCTestCase {
             XCTAssertTrue(editor.isWaitingForPerson, "\(entry)")
         }
     }
+
+    func testAFailureThatComesWhileTheBindingIsToldIsToldToo() async {
+        let (editor, model) = editor()
+        var refused = details()
+        refused.bindingRefused = true
+        await publish(refused, by: model, to: editor)
+        refused.notice = Failed(kind: .unavailable)
+        await publish(refused, by: model, to: editor)
+        asker.done.first?()
+        XCTAssertEqual(asker.told, [.unavailable])
+        XCTAssertEqual(model.actions, [])
+        asker.done.last?()
+        XCTAssertEqual(model.actions, [.dismissNotice])
+        XCTAssertEqual(asker.toldBinding, 1)
+    }
 }

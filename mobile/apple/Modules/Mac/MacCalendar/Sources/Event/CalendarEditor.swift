@@ -141,7 +141,7 @@ final class CalendarEditor: ObservableObject, Identifiable {
         guard !current.readOnly, !current.bindingReadOnly else {
             typed[field] = nil
             if current.bindingReadOnly {
-                say({ $0.tellBindingRefused(near: $1, done: $2) }) { $0.tell($0.store.currentState) }
+                tellBindingRefused { $0.tell($0.store.currentState) }
             } else {
                 tell(.rejected) { $0.tell($0.store.currentState) }
             }
@@ -294,24 +294,39 @@ extension CalendarEditor {
 
     private func tell(_ state: ItemDetailsState) {
         if state.bindingRefused {
-            say({ $0.tellBindingRefused(near: $1, done: $2) }) { $0.store.send(.dismissNotice) }
+            tellBindingRefused { editor in
+                // Dismissing takes a notice of a failure away too, so one that came meanwhile is told first.
+                guard let notice = editor.store.currentState.notice else {
+                    editor.store.send(.dismissNotice)
+                    return
+                }
+                editor.tell(notice.kind) { $0.store.send(.dismissNotice) }
+            }
             return
         }
         guard let notice = state.notice else { return }
         tell(notice.kind) { editor in
             let current = editor.store.currentState
             // Another refusal that came meanwhile was not told yet.
-            // Dismissing takes both away, so an untold one of the binding goes first.
-            if current.notice == notice, !current.bindingRefused {
-                editor.store.send(.dismissNotice)
-            } else {
+            guard current.notice == notice else {
                 editor.tell(current)
+                return
+            }
+            // Dismissing takes both away, so an untold one of the binding is told first.
+            if current.bindingRefused {
+                editor.tellBindingRefused { $0.store.send(.dismissNotice) }
+            } else {
+                editor.store.send(.dismissNotice)
             }
         }
     }
 
     private func tell(_ failure: FailureKind?, done: @escaping @MainActor (CalendarEditor) -> Void) {
         say({ $0.tell(failure, near: $1, done: $2) }, done: done)
+    }
+
+    private func tellBindingRefused(done: @escaping @MainActor (CalendarEditor) -> Void) {
+        say({ $0.tellBindingRefused(near: $1, done: $2) }, done: done)
     }
 
     /// Shows one message at a time.
