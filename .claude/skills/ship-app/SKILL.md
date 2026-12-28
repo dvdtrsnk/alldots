@@ -60,6 +60,8 @@ A mismatch stops the run. The archive's `aps-environment` is development; the ex
 - `archive` with "Failed Registering Bundle Identifier" or missing capabilities: wrong team, or Xcode lost its Apple
   account. The dev bundle id registers itself on the first run, with Sign in with Apple, Associated Domains and push.
 - `export` with "No Accounts" or an upload error about the app: the Xcode account or the missing app record above.
+- `export` with "Copy failed": Xcode runs `rsync --extended-attributes`, which a Homebrew `rsync` earlier on PATH
+  rejects; the script puts `/usr/bin` first for the export, so keep that.
 - Validation errors about the icon: `Projects/App/Resources/Assets.xcassets` holds `AppIcon` and `AppIconDev`
   (1024 px, opaque); keep them opaque and without alpha.
 - An anchor not found in `version and signing`: the project files changed shape; update the regex in the script,

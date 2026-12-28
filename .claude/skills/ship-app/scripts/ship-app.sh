@@ -151,7 +151,7 @@ if [[ "$variant" == "prod" ]]; then
 <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
 PLIST
-  run export xcodebuild -exportArchive -archivePath "$work/Alldots.xcarchive" -exportPath "$work/export" \
+  run export env PATH="/usr/bin:$PATH" xcodebuild -exportArchive -archivePath "$work/Alldots.xcarchive" -exportPath "$work/export" \
     -exportOptionsPlist "$work/export.plist" -allowProvisioningUpdates
   if [[ $upload -eq 1 ]]; then
     echo "DONE Alldots (prod) build $build from $sha uploaded to App Store Connect; it shows in TestFlight after processing (about 5-30 minutes)"
@@ -172,7 +172,7 @@ cat > "$work/export.plist" <<PLIST
 <key>signingStyle</key><string>automatic</string>
 </dict></plist>
 PLIST
-run export xcodebuild -exportArchive -archivePath "$work/Alldots.xcarchive" -exportPath "$work/export" \
+run export env PATH="/usr/bin:$PATH" xcodebuild -exportArchive -archivePath "$work/Alldots.xcarchive" -exportPath "$work/export" \
   -exportOptionsPlist "$work/export.plist" -allowProvisioningUpdates
 ipa="$work/Alldots-dev-$build.ipa"
 cp "$work/export/Alldots.ipa" "$ipa"
