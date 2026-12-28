@@ -1060,6 +1060,22 @@
         }
       }
     },
+    "collection.delete.none.other" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tohle nejde smazat"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These can’t be deleted"
+          }
+        }
+      }
+    },
     "collection.delete.none.title" : {
       "localizations" : {
         "cs" : {

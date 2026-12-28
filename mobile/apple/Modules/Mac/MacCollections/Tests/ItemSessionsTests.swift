@@ -111,6 +111,17 @@ final class ItemSessionsTests: XCTestCase {
         XCTAssertEqual(sessions.open.map(\.id), ["saving", "i2", "i3", "i4", "i5"])
     }
 
+    func testASessionWithAMoveOnItsWayOrAskedAboutStays() {
+        for move in [ItemMoveView(preparing: true), ItemMoveView(working: true)] {
+            let session = ItemSessions.Session(
+                id: "i1", store: ItemStore(ScriptedItemScreenModel(state: ItemState(phase: .content, move: move)))
+            )
+            XCTAssertTrue(session.isBusy)
+        }
+        XCTAssertTrue(ItemState(move: ItemMoveView(working: true)).isWriting)
+        XCTAssertTrue(ItemState(phase: .content, move: ItemMoveView(failure: .unavailable)).lostWrite)
+    }
+
     // MARK: - Tenants
     func testAnItemOfAnotherTenantIsAnotherSessionReadByItsOwnModels() {
         let models = ScriptedScreenModelFactory()

@@ -102,7 +102,7 @@ struct CollectionAlerts: ViewModifier {
             }
             .alert(
                 deletion?.ids.isEmpty == true
-                    ? Text("collection.delete.none.title", bundle: .module)
+                    ? Text(noneTitle, bundle: .module)
                     : Text("collection.delete.title \(deletion?.ids.count ?? 0)", bundle: .module),
                 isPresented: isShown(deletion != nil) { deletion = nil },
                 presenting: deletion
@@ -126,6 +126,10 @@ struct CollectionAlerts: ViewModifier {
                 confirm: { send(.confirmMove) },
                 dismiss: { send(.dismissMove) }
             )
+    }
+
+    private var noneTitle: LocalizedStringKey {
+        state.header?.key == DatabaseKey.projects ? "collection.delete.none.title" : "collection.delete.none.other"
     }
 
     private func isShown(_ value: Bool, dismiss: @escaping () -> Void) -> Binding<Bool> {

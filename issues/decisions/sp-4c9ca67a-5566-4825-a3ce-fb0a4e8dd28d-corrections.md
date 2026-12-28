@@ -30,6 +30,39 @@ Exact changes in `issues/items/sp-390f5223-6fda-4579-8d45-54a7fdacbdbe.md`:
 
 - ````` with the texts `projectMail.takeOut.*` of sp-01b69e94-1796-4eed-8b73-12f6a153c2ce and then sends ````` became ````` with the texts `projectMail.takeOut.title %@` and `projectMail.takeOut.message` of sp-01b69e94-1796-4eed-8b73-12f6a153c2ce, whose keys this issue adds to the catalog of MacMail, and then sends `````
 
+## The accessibility tree in the place of VoiceOver (2026-12-28)
+
+Question: the trials by hand ask for VoiceOver. It does not run in a simulator, and on the Mac mini it would take over the screen of the owner. What does a trial check?
+
+- **The accessibility tree of the named things, read on the running app** (chosen): label, value, traits and order are what VoiceOver speaks from. It is asked for in every open issue of epic 12 whose trial or criterion named VoiceOver. Sentences that say how a view behaves for VoiceOver stay.
+- *VoiceOver on a real device.* Rejected for the trials: the devices are the owner's. It stays one step of the owner, named in sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d step 6, where the owner gets the last build anyway.
+- *Leaving it out.* Rejected: a mark without words would go unseen.
+
+Exact changes in `issues/items/sp-4c9ca67a-5566-4825-a3ce-fb0a4e8dd28d.md`:
+
+- ````` ; VoiceOver over a marked row, the proposal and the transcript's sheet. ````` became ````` ; the accessibility tree (label, value, traits, order) of a marked row, the proposal and the transcript's sheet, read on the running app. `````
+- ````` VoiceOver reads the name, then "Shared project", as one element in the card's field, ````` became ````` The accessibility tree has the name, then "Shared project", as one element in the card's field, `````
+
+Exact changes in `issues/items/sp-5623a37c-a019-42a6-b15f-11c343fdcb29.md`:
+
+- ````` with VoiceOver over "Only for you" and a marked row. ````` became ````` with the accessibility tree (label, value, traits, order) of "Only for you" and a marked row, read on the running app. `````
+
+Exact changes in `issues/items/sp-8e3d9f01-bebd-4378-b350-c6974980f5b7.md`:
+
+- ````` and VoiceOver reads "name, Shared project". ````` became ````` and the accessibility tree (label, value, traits, order) of a marked row, read on the running app, says "name, Shared project". `````
+
+Exact changes in `issues/items/sp-390f5223-6fda-4579-8d45-54a7fdacbdbe.md`:
+
+- ````` and VoiceOver over a marked row, the picker and the proposal. ````` became ````` and the accessibility tree (label, value, traits, order) of a marked row, the picker and the proposal, read on the running app. `````
+
+Exact changes in `issues/items/sp-01b69e94-1796-4eed-8b73-12f6a153c2ce.md`:
+
+- ````` with VoiceOver over the conversation, the line of the lock and the question; ````` became ````` with the accessibility tree (label, value, traits, order) of the conversation, the line of the lock and the question, read on the running app; `````
+
+Exact changes in `issues/items/sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d.md`:
+
+- ````` The controller tells the owner; do not write to the owner yourself. ````` became ````` **VoiceOver by ear** is the owner's own step on the phone and the Mac: name it in the record of step 7 and to the controller, with what to listen to: a marked row, "Only for you", the assignees of a task, a conversation of the project, the line of a lock, the question before a move and before something is shown to everybody. The controller tells the owner; do not write to the owner yourself. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28; *The accessibility tree in the place of VoiceOver* 2026-12-28.

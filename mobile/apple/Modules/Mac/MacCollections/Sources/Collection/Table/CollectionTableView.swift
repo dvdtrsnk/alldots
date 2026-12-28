@@ -121,7 +121,7 @@ extension CollectionTableView {
     }
 
     func heading(_ section: CollectionSection) -> some View {
-        let canAdd = state.canCreate && section.isValue && state.sectionPropertyKey != nil
+        let canAdd = state.offersCreation(in: page.spaceId) && section.isValue && state.sectionPropertyKey != nil
         return CollectionSectionHeading(
             section: section,
             isExpanded: !collapsed.contains(section.id),
@@ -193,7 +193,7 @@ extension CollectionTableView {
             LoadMoreRow(count: state.loadedCount, isLoading: state.loadingMore) { page.send(.loadMore) }
                 .frame(height: TableMetrics.rowHeight)
                 .padding(.leading, TableMetrics.gutter)
-        } else if state.canCreate {
+        } else if state.offersCreation(in: page.spaceId) {
             NewRowField(isCreating: state.creating, refused: page.refusedTitle(.row)) { page.create($0, .row) }
                 .padding(.leading, TableMetrics.gutter)
         }

@@ -46,7 +46,6 @@ struct ItemPageContent: View {
                 isNarrow: isNarrow,
                 spaceId: spaceId,
                 readOnly: header.readOnly,
-                isShared: header.isShared,
                 commit: commit
             )
             if let project = state.project {
@@ -120,7 +119,6 @@ private extension ItemPageContent {
         if let field = state.fields.first(where: { $0.propertyKey == PropertyLayout.notes }) {
             NotesField(
                 field: field,
-                mayEdit: mayEdit(field.propertyKey, readOnly: header.readOnly, isShared: header.isShared),
                 commit: commit
             )
         } else if let models {

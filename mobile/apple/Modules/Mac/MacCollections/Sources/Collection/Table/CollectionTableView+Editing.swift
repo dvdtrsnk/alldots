@@ -61,17 +61,18 @@ extension CollectionTableView {
             let column = table.columns.first(where: { $0.propertyKey == target.column }),
             let cell = table.cells[row.ref.id]?[target.column]
         else { return }
-        let may = row.row.mayEdit(column.propertyKey)
         switch column.kind {
         case .file:
             if case .blob = cell.content { page.preview(row.ref.id, column.propertyKey) }
-        case .checkbox where cell.isEditable && may:
+        case .checkbox where cell.isEditable:
             var isOn = false
             if case .flag(let held) = cell.content { isOn = held }
             commit(.setFlag(propertyKey: column.propertyKey, isOn: !isOn), row: row)
         case .number where column.propertyKey == RatingStars.propertyKey: break
         case .text, .longText, .number, .select, .multiSelect, .date, .time, .checkbox, .relation, .url:
-            if may, cell.isEditable || (cell.origin != nil && !column.kind.isTextual) { startEditing(target) }
+            // A link to the source is restored or cut in the editor, which one who can only read has no use for.
+            let hasOrigin = !row.row.readOnly && cell.origin != nil && !column.kind.isTextual
+            if cell.isEditable || hasOrigin { startEditing(target) }
         // Members are of a space, which the Mac has no pages of.
         case .member: break
         }
@@ -94,7 +95,7 @@ extension CollectionTableView {
         let keys = [TableCursor.title] + shown.columns.map(\.id)
         guard let index = keys.firstIndex(of: cell.column) else { return }
         let next = keys[(index + 1)...].first { key in
-            row.row.mayEdit(key)
+            table.cells[row.ref.id]?[key]?.isEditable != false
                 && table.columns.contains { $0.propertyKey == key && $0.isEditable && $0.kind != .checkbox }
         }
         guard let next else { return }

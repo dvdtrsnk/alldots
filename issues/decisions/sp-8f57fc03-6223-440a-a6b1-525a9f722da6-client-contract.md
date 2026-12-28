@@ -139,7 +139,7 @@ Server: sp-5ba81059-535d-4c56-b30e-f5b11f5880d3. All are rows of the recipient's
 | `project_invitation_accepted` (new, pushed) | the owner, once per acceptance; none for a decline | `?page=project&id=<project>&space=<space>` |
 | `space_role_changed` | the member | `?page=project&id=<project>&space=<space>` |
 | `space_member_removed`, `space_deleted` (the sharing ended) | the member | `?page=projects` |
-| `item_move_failed` (new, pushed; server sp-929bcb78-87d6-4d43-9da6-a271f6aca09d) | whoever moved a single item, once, when a move answered with `202` ended without moving it | `?page=item&id=<item>&database=<key of its system database>`, with `&space=<space>` when the item stayed in a shared project |
+| `item_move_failed` (new, pushed; server sp-929bcb78-87d6-4d43-9da6-a271f6aca09d, for an item that stayed in a shared project sp-c3dd6585-716f-478e-a47c-313d4b248808) | whoever moved a single item, once, when a move answered with `202` ended without moving it | `?page=item&id=<item>&database=<key of its system database>`, with `&space=<space>` when the item stayed in a shared project |
 
 The invitation mail links to `<origin>/?page=project-invitations`. The web answers `page=project` and `page=projects` with the account page, where
 the person's shared projects are, and `page=item` as any page it does not know. A waiting invitation is listed by `GET /api/space-invitations` whether or not a notification was allowed
@@ -184,7 +184,7 @@ Server: sp-80e30530-0b02-4807-9faf-954a102c7921.
 
 ## 6. Moving a single item
 
-Server: sp-929bcb78-87d6-4d43-9da6-a271f6aca09d. `POST /api/items/:id/move-to-project`, sent to the tenant that holds the item, with `{ "projectId": uuid or null, "dryRun"?: true }`.
+Server: sp-929bcb78-87d6-4d43-9da6-a271f6aca09d (into a shared project, the refusals), sp-c3dd6585-716f-478e-a47c-313d4b248808 (out of one and between two). `POST /api/items/:id/move-to-project`, sent to the tenant that holds the item, with `{ "projectId": uuid or null, "dryRun"?: true }`.
 `null` is the personal tenant without a project: a subproject becomes a project of its own, a task has no project.
 
 | Case | Answer |
@@ -193,6 +193,8 @@ Server: sp-929bcb78-87d6-4d43-9da6-a271f6aca09d. `POST /api/items/:id/move-to-pr
 | done at once | `200 { "item": { ... } }`, with the header of section 5 when the tenant changed |
 | has files or pages | `202 { "transfer": { "id", "state": "preparing" } }`; the item stays where it is, and then a read of the old address is `410 item_moved`. A move that ends without moving it leaves the item where it is and is told by the notification `item_move_failed` (section 3) |
 | refused | `403 space_read_only`, `403 space_owner_required` (out of a shared project by somebody else than its owner), `404`, `409 project_shared` (the root), `409 project_transfer_running`, `409 item_not_shareable`: with `details: { "reason": "eventsNotSaved | calendarSignIn", "events": [...] }` as in section 1, for the dry run too; with `"reason": null` and `[]` for a kind of item that belongs to no shared project (no event any more) |
+
+Until sp-c3dd6585-716f-478e-a47c-313d4b248808 lands, a move out of a shared project by its owner, or between two that they own, is `409 item_not_shareable` with `"reason": null` and `[]`, for the dry run too.
 
 A subproject moved out of a shared project goes this way too, with everything below it; so does a project moved into one.
 

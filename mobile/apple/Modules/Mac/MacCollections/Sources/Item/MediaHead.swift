@@ -45,10 +45,6 @@ private extension MediaHead {
 
     func field(_ key: String) -> FieldView? { state.fields.first { $0.propertyKey == key } }
 
-    func allows(_ field: FieldView) -> Bool {
-        mayEdit(field.propertyKey, readOnly: header.readOnly, isShared: header.isShared)
-    }
-
     /// The states as segments, or a menu where they do not fit beside the cover.
     func statusPicker(_ status: FieldView) -> some View {
         ViewThatFits(in: .horizontal) {
@@ -57,7 +53,7 @@ private extension MediaHead {
             statuses(status).macSegments(.small)
             statuses(status).pickerStyle(.menu).labelsHidden().fixedSize()
         }
-        .disabled(!status.editable || !allows(status))
+        .disabled(!status.editable)
         .accessibilityIdentifier(MacCollectionsIdentifiers.mediaStatus)
     }
 
@@ -82,7 +78,7 @@ private extension MediaHead {
             }
             .accessibilityIdentifier(MacCollectionsIdentifiers.mediaRating)
         }
-        .disabled(!rating.editable || !allows(rating))
+        .disabled(!rating.editable)
     }
 
     /// The author and the year of a book, the year and the kind of a film.

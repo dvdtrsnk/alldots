@@ -66,6 +66,41 @@ final class NoteReadOnlyTests: XCTestCase {
         XCTAssertTrue(editor.face.readOnly)
     }
 
+    // MARK: - Gone
+    func testOnlyANoteOfASharedProjectThatIsNotFoundIsGone() {
+        let shared = MacDestination.note(itemId: "n", spaceId: "s")
+        let cases: [(FailureKind, MacDestination, Bool)] = [
+            (.notFound, shared, true),
+            (.unavailable, shared, false),
+            (.notFound, .note(itemId: "n"), false)
+        ]
+        for (failure, destination, isGone) in cases {
+            XCTAssertEqual(NoteBody.isGone(failure, on: destination), isGone, "\(failure) \(destination)")
+        }
+    }
+
+    func testTheFormatBarGoesWithTheRoleAndComesBack() {
+        let model = ScriptedNoteEditorScreenModel(state: state(readOnly: false))
+        let editor = NoteEditor(model: model)
+        let window = KeyWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 600), styleMask: .titled, backing: .buffered,
+            defer: true
+        )
+        editor.textView.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+        window.contentView?.addSubview(editor.textView)
+        window.makeFirstResponder(editor.textView)
+        editor.select(NSRange(location: editor.rows.starts[0], length: 5))
+        editor.formatBar.update()
+        XCTAssertTrue(editor.formatBar.isShown)
+        model.publish(state(readOnly: true))
+        editor.store.sendNow(.refresh)
+        XCTAssertFalse(editor.formatBar.isShown)
+        model.publish(state(readOnly: false))
+        editor.store.sendNow(.refresh)
+        XCTAssertTrue(editor.formatBar.isShown)
+        editor.formatBar.hide()
+    }
+
     // MARK: - Helpers
     private func state(readOnly: Bool) -> NoteEditorState {
         NoteEditorState(
@@ -78,4 +113,10 @@ final class NoteReadOnlyTests: XCTestCase {
             readOnly: readOnly
         )
     }
+}
+
+/// A window that says it has the keyboard, as the format bar shows in no other.
+private final class KeyWindow: NSWindow {
+
+    override var isKeyWindow: Bool { true }
 }

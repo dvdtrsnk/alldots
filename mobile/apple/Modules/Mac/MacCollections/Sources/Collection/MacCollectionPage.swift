@@ -39,6 +39,8 @@ struct MacCollectionPage: View {
     @State private var isSearching = false
     @State private var isDropping = false
     @State private var deletion: PendingDeletion?
+    /// Where an item the shared layer was asked to open is to open, once it says which one it is.
+    @State private var opening: Opening?
 
     // MARK: - Init
     /// - Parameters:
@@ -169,7 +171,7 @@ private extension MacCollectionPage {
             MacStatusView(.empty(
                 title: Text("collection.empty", bundle: .module),
                 symbol: icon?.symbol ?? "tray",
-                action: state.canCreate
+                action: state.offersCreation(in: spaceId)
                     ? .init(Text("collection.new", bundle: .module)) { isNaming = true }
                     : nil
             ))
@@ -234,7 +236,7 @@ private extension MacCollectionPage {
                 shortcut: MacShortcut("f")
             ) { isSearching = true }
         ]
-        if state.canCreate || state.canUpload {
+        if state.offersCreation(in: spaceId) || state.canUpload {
             commands.append(MacCommand(
                 "collections.new",
                 title: String(localized: state.canUpload ? "collection.upload" : "collection.new", bundle: .module),
@@ -275,13 +277,11 @@ private extension MacCollectionPage {
 
     func send(_ action: CollectionAction) { work.send(action, to: store) }
 
-    /// The session of the item `id`, in the tenant of its row; `spaceId` is that of an item no row shows.
-    func session(_ id: String, of spaceId: String?) -> ItemSessions.Session? {
-        let tenant = tenant(of: store.state.row(id)?.spaceId ?? spaceId)
+    /// The session of the item `id`, in the tenant of its row.
+    func session(_ id: String) -> ItemSessions.Session? {
+        let tenant = tenant(of: store.state.row(id)?.spaceId)
         return sessions.session(id, databaseKey: databaseKey, spaceId: tenant, models: models)
     }
-
-    func session(_ id: String) -> ItemSessions.Session? { session(id, of: nil) }
 
     func tenant(of named: String?) -> String? { itemTenant(named, databaseKey: databaseKey, in: spaceId) }
 
@@ -290,9 +290,18 @@ private extension MacCollectionPage {
     func open(_ row: CollectionRow, _ disposition: MacDisposition?) {
         CollectionTitleHints.rememberItem(id: row.id, title: row.title)
         if databaseKey == DatabaseKey.projects { MacProjectColors.shared.remember([row.id: row.color]) }
+        // The person's own health record in a shared project opens as the original, which the shared layer finds.
+        if spaceId != nil, databaseKey == "healthRecords" {
+            opening = Opening(disposition: disposition)
+            return send(.openItem(id: row.id))
+        }
         let destination = MacDestination.item(
             id: row.id, databaseKey: databaseKey, spaceId: tenant(of: row.spaceId)
         )
+        show(destination, disposition)
+    }
+
+    private func show(_ destination: MacDestination, _ disposition: MacDisposition?) {
         if let disposition { navigator.open(destination, disposition) } else { navigator.follow(destination) }
     }
 
@@ -311,8 +320,16 @@ private extension MacCollectionPage {
     func route(_ effect: CollectionEffect) {
         switch effect {
         case .openItem(let id, let databaseKey, let named):
-            guard work.created(id, through: { session($0, of: named) })?.opens == true else { return }
-            let destination = MacDestination.item(id: id, databaseKey: databaseKey, spaceId: tenant(of: named))
+            // The shared layer names the tenant; none is the person's own.
+            let destination = MacDestination.item(id: id, databaseKey: databaseKey, spaceId: named)
+            if let asked = opening {
+                opening = nil
+                return show(destination, asked.disposition)
+            }
+            let made = work.created(id) {
+                sessions.session($0, databaseKey: self.databaseKey, spaceId: named, models: models)
+            }
+            guard made?.opens == true else { return }
             navigator.open(destination, destination.naturalDisposition)
         case .createRefused: work.creationRefused()
         case .close: navigator.leave()
@@ -327,6 +344,12 @@ private extension MacCollectionPage {
         case .row, nil: break
         }
     }
+}
+
+private struct Opening {
+
+    /// Nil for the way a plain click opens.
+    let disposition: MacDisposition?
 }
 
 // MARK: - Deleting

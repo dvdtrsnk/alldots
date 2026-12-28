@@ -214,10 +214,12 @@ iPhone and iPad app; the Mac app differs in this:
   what a question is about, but a run of the person's own only. The number on the Dock icon
   is the server's count over all of the person's tenants, as on every device, so it includes
   requests of a shared project.
-- A link on a page of a tenant takes the tenant of its target by the rule of `itemTenant`
+- A link the page builds itself takes the tenant of its target by the rule of `itemTenant`
   (`MacCollections`): a project says its own, anything else without one is in the tenant of
-  what holds the link. A session of an item (`ItemSessions`) belongs to an id and a tenant.
-  Who can only read a shared project is offered only what `mayEdit` allows.
+  what holds the link. A destination the shared layer names in an effect is taken as it is,
+  and `nil` there is the person's own. A session of an item (`ItemSessions`) belongs to an id and a tenant.
+  Who can only read a shared project is offered no write the shared layer would drop: cells
+  and fields follow its editability, and `mayEdit` answers where it gives none.
 - Its sandbox may write a file the person names in a save panel
   (`com.apple.security.files.user-selected.read-write`), because a file of an item is
   saved where the person chooses (`FilePanel` in `MacCollections`). The recording ADR
