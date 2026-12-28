@@ -9,6 +9,8 @@ struct RelatedTarget: Equatable {
     let itemId: String
     let isProject: Bool
     let includesSubprojects: Bool
+    /// The tenant of the item's page.
+    var spaceId: String? = nil
 
     // MARK: - Destination
     /// Nil for a collection that has neither a filter nor a relation to the item and so cannot be asked for.
@@ -29,7 +31,7 @@ struct RelatedTarget: Equatable {
                 filterJson: filterJson,
                 subtreeOf: standsForSubprojects ? itemId : nil,
                 relatedTo: itemId
-            ))
+            ), spaceId: spaceId)
         }
         guard isProject, let databaseKey, let relationKey else { return nil }
         return .collection(.ofItem(
@@ -37,6 +39,6 @@ struct RelatedTarget: Equatable {
             relationKey: relationKey,
             itemId: itemId,
             includeSubprojects: includesSubprojects
-        ))
+        ), spaceId: spaceId)
     }
 }

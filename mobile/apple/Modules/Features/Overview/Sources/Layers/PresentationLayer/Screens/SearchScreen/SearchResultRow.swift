@@ -10,6 +10,9 @@ struct SearchResultRow: View {
     let result: SearchResult
     let type: SearchGroupType
 
+    /// The project named under the title; the shared project itself would only repeat its own.
+    var namedProject: String? { type == .project && result.isShared ? nil : result.spaceName }
+
     // MARK: - Body
     var body: some View {
         HStack(spacing: Theme.Spacing.medium - 2) {
@@ -24,10 +27,9 @@ struct SearchResultRow: View {
                     Text(verbatim: result.title).font(.body).foregroundStyle(.primary)
                     if type == .project && result.isShared { SharedProjectMark() }
                 }
-                // A shared project would repeat its own title.
-                if type != .project, let spaceName = result.spaceName {
+                if let namedProject {
                     HStack(spacing: 4) {
-                        Text(verbatim: spaceName)
+                        Text(verbatim: namedProject)
                         SharedProjectMark()
                     }
                     .font(.footnote)
