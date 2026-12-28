@@ -732,6 +732,10 @@ Only these sources may supply a tenant identity:
 - the space id in the job that refreshes a shown companion event (`calendar/sharedCompanionJob.ts`), stored in a
   `shared_companion_events` row of the user's own tenant, once that user's `owner` membership in the space has been
   read, in the space's transaction too;
+- the user id in the payload of a job a space queues for one member's account (`calendarBoundEventReply`,
+  `calendarBoundAttendeesChange`), stamped by the server with that member's own write or request; the job opens the
+  personal tenant of that user alone, and `calendarBoundAttendeesChange` reads their membership and binding in the
+  space first;
 - the space id in a job of a meeting reached by mail (`calendar/sharedEventMailJob.ts`) and in its invitation job,
   queued by the server with the write that caused it, once the active membership of the tenant's user in it has been
   read, before the space is entered and, for what is written there, in the space's transaction too. The facts, adoption
@@ -779,8 +783,8 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
 /api/events/:id/people/:personId/invite` are `write` and serve a meeting whose guests were invited by mail alone, any
   other Event answering 404; `GET
 /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`, and `POST
-.../attendance/invitees` is `write` and refuses there everybody but the user whose mailbox invited the guests of
-  such a meeting. A space project's runs are any
+.../attendance/invitees` is `write`: a meeting whose guests were invited by mail takes it from that user alone, any
+  other Event from who may change its guests (*Who changes the guests*, `domain-calendar-tasks-and-media.md`). A space project's runs are any
   member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
   (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
   database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`, as are the space's MCP servers
@@ -917,7 +921,7 @@ decides what is pushed is always their own, read in their personal tenant.
 - Queued tenant jobs of a non-active tenant complete as no-ops. That is the status of the job's own tenant: a job that
   goes on in another user's personal tenant to use their account reads that tenant's status itself first
   (`hasActivePersonalTenant`, `tenancy/userTenants.ts`). The bound event push then leaves its change waiting and the
-  bound event reply gives its answer up, both without a provider call.
+  bound event reply and the bound change of guests give their answer and change up, all without a provider call.
 
 ### Queue lanes and job keys
 

@@ -19,12 +19,15 @@ export const lockedCopySql = (binding: string): string =>
   `NOT ${binding}.merged AND (f.lock = 'readOnlyCalendar' OR ${organizersCalendarSql(binding)})`;
 
 /**
- * As SQL over the same `f` and `b`: the change right of the member through their binding, which is the `sourceOfTruth`
- * (of a meeting others organize only in the organizer's own calendar) or a writable `observer` with a `lockedCopySql`.
+ * As SQL over the same `b`, and `f` outer joined so that an Event without a lock is asked too: the change right of the
+ * member through their binding, which is the `sourceOfTruth` (of a meeting others organize only in the organizer's own
+ * calendar) or a writable `observer` that is not `merged` and, for a locked Event, has a `lockedCopySql`.
  */
 export const lockedChangeSql = (binding: string): string =>
-  `(${binding}.role = 'sourceOfTruth' AND (f.lock <> 'organizedByOthers' OR ${organizersCalendarSql(binding)})
-     OR ${binding}.role = 'observer' AND ${binding}.writable AND ${lockedCopySql(binding)})`;
+  `(${binding}.role = 'sourceOfTruth'
+       AND (f.lock IS DISTINCT FROM 'organizedByOthers' OR ${organizersCalendarSql(binding)})
+     OR ${binding}.role = 'observer' AND ${binding}.writable
+       AND (f.lock IS NULL AND NOT ${binding}.merged OR ${lockedCopySql(binding)}))`;
 
 /**
  * Whether what such a copy says is taken into the Event: only a writable `observer` that is not `merged`, and, unless
