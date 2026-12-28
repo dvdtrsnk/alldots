@@ -35,7 +35,9 @@ import {
   syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
-import { addAgentSetup } from "../testSupport/projectMoveAgentFixtures.js";
+import { addAgentSetup, asOwner as inOwnTenant } from "../testSupport/projectMoveAgentFixtures.js";
+import { createAgentRun } from "../agentRuns/agentRunsStore.js";
+import { insertSpaceHandoff, markSpaceHandoffRunning } from "../semp/sempSpaceHandoffsStore.js";
 import { openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import {
   asEditor,
@@ -791,6 +793,39 @@ describe("what came about in the shared project", () => {
     await moveOut(owner, subproject, null);
 
     expect(await setup(owner.tenantId, subproject)).toEqual(leaves);
+  });
+
+  it("answers the hand-off to a project that left, and keeps the one to a staying project running", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const project = await owner.world.newProject({ name: "Garden" });
+    const subproject = await owner.world.newProject({ name: "Greenhouse" });
+    await owner.world.addSubproject(project, subproject);
+    const shared = await shareWithEditor(adminPool, pool, owner, project);
+    const handOff = async (projectItemId: string) => {
+      const threadId = randomUUID();
+      await adminPool.query("INSERT INTO semp_threads (id, tenant_id, kind) VALUES ($1, $2, 'chat')", [
+        threadId,
+        owner.tenantId,
+      ]);
+      const handoffId = await inOwnTenant(pool, owner, (client) =>
+        insertSpaceHandoff(client, { threadId, spaceTenantId: shared.spaceId, projectItemId }),
+      );
+      const run = await asOwner(owner, shared.spaceId, () =>
+        createAgentRun(pool, { projectItemId, triggeredBy: "user", task: "work", handoffId }),
+      );
+      await inOwnTenant(pool, owner, (client) => markSpaceHandoffRunning(client, handoffId, run.id));
+      return handoffId;
+    };
+    const stateOf = async (handoffId: string) =>
+      (await adminPool.query<{ state: string }>("SELECT state FROM semp_space_handoffs WHERE id = $1", [handoffId]))
+        .rows[0]?.state;
+    const left = await handOff(subproject);
+    const stayed = await handOff(project);
+
+    await moveOut(owner, subproject, null);
+
+    expect(await stateOf(left)).toBe("error");
+    expect(await stateOf(stayed)).toBe("running");
   });
 
   it("ends the links another member's mail had to a project that left, and keeps the others", async () => {

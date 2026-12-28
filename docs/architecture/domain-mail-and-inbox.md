@@ -968,7 +968,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   seed has the Threads and Emails databases (system-owned); the kept conversation is a `mail_threads` row with its
   Threads item, one `mail_message_meta` row (no mailbox, no provider id, no delivered-to address, `arrival` `backfill`)
   and Emails item per message, and `mail_attachments` rows. `mail/sharedMail/` holds everything about it and is its only
-  writer while the space lives (the return of its project, `projectTransfer/returnMail.ts`, takes the rows back): a generic write of a kept item, or of its project and company edges, is refused (`shared_mail_read_only`).
+  writer while the space lives (the return of its project and the move of a project out of
+  the space, both through `projectTransfer/returnMail.ts`, take the rows back): a generic write of a kept item, or of its project and company edges, is refused (`shared_mail_read_only`).
   A kept thread has one `Threads.project` edge for each distinct project of its live sources, so it is in each of those
   projects; the one-project rule of the Threads hook holds for every other write.
 - Never copied: Bcc (also in raw headers), drafts, messages only in Junk, Trash or Drafts, read and flag state, folders,
@@ -1040,7 +1041,7 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   the moved projects in the same way, with their source and contribution records, while the space lives on. The bodies
   never read among them are asked for first, and afterwards the other members' links to the projects that left are
   deleted in their tenants.
-- **Mail without a mailbox** in a personal tenant is what a return brought (`mail/mailboxlessThreads.ts`). It is in no
+- **Mail without a mailbox** in a personal tenant is what a return or a move out of a shared project brought (`mail/mailboxlessThreads.ts`). It is in no
   folder, no unread count and no sync, and no action writes it to a provider. A project's and a person's Inbox list, search
   and related lists show it. Nobody can answer as its account; an answer is a mail of the user's own mailbox. A thread taken out of
   its last project goes to the trash with its messages (restoring the thread restores them), and purging its last
