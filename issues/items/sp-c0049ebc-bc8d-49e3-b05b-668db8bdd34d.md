@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-28T01:23:40.503Z"
-updatedAt: "2026-12-28T01:23:41.917Z"
+updatedAt: "2026-12-28T01:30:35.009Z"
 closedAt: null
 source: null
-approval: {"specSha256":"dfc0d9b8a2d6ebebd7c4f7a61e291db8f4f359d55bce5a9f4b12d0e6373f4517","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T01:23:41.917Z"}
+approval: {"specSha256":"a538558d454d933c425cce6880b142e5e505ce59032c5df118efa7cd9c383856","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T01:30:35.009Z"}
 resolution: null
 ---
 **Blocked by:** none
@@ -24,6 +24,8 @@ Found by the review of sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd, which this issue
 
 Together they lose text. A shares a project with B and hands the space over. B ends the sharing, so the project is B's; A keeps the detached original of the first share. B writes on, shares the project again and hands that space to A. When A ends it, `listDetachedDocs` (`projectTransfer/returnPages.ts`) finds the old original by the item alone. The return treats it as the original of the second share, appends only what the history of the second space holds and drops the space's document. Everything written between the two shares, and in the first space, is gone for good, and nobody is told. Confirmed by a test: the page holds "by A before", and "by B while shared" and "by B at home" are missing.
 
+The failing test is commit 769f510ce45236229d450eb670e20e46c217d189 of the branch `bb/shared-spaces-11-09-09-check-the-epic-and-review-thr_v3qk787ne9`; take it over.
+
 ## Task
 
 1. The return tells the original of the share that made this space from an older one: only the share of this space names its originals in `project_transfer_pages` (`source_doc_id`, `direction = 'share'`, the same `space_tenant_id`) of the owner's tenant.
@@ -33,7 +35,7 @@ Together they lose text. A shares a project with B and hands the space over. B e
 
 ## Touches
 
-- backend/packages/data/src/projectTransfer/returnPages.ts, returnContent.ts, transferPagesStore.ts
+- backend/packages/data/src/projectTransfer/returnPages.ts, returnContent.ts, transferPagesStore.ts, returnMove.ts (`bringPages` gets the id of the space), pageDocs.ts (a helper that removes an entry of `trashedPages`)
 - backend/packages/data/src/__tests__/projectTransferContent.test.ts
 - docs/architecture/data-model-and-writes.md (_Documents and their items_)
 
@@ -55,12 +57,12 @@ Together they lose text. A shares a project with B and hands the space over. B e
 - The same with the project's history of the second space folded into a baseline.
 - A stop after the preparation, and a page changed between preparation and move, end with the same page.
 - In A's tenant the versions from before the first share can still be read, and no detached document of a returned item is left.
-- A subpage that was in A's trash at the first share and that B restored or purged since has no entry in `trashedPages` of the returned page.
+- An entry of the older original for a subpage that is not in A's trash when the project returns (one purged before the first share, whose entry the purge leaves) is not in `trashedPages` of the returned page; the entry of one that is still in A's trash is.
 - A project shared and ended twice by one owner comes back as today, and so does one that was handed over and handed back before its end.
 
 ## Execution
 
-- Model: `claude-opus-5-6`.
+- Model: `claude-sonnet-5-6`.
 - The program integrates on the branch `feature/shared-spaces`. Work in a worktree created from
   `origin/feature/shared-spaces`; the pull request targets `feature/shared-spaces`, never `develop`.
 - Load `implement-issue` first, then the topic skills the Task touches.
