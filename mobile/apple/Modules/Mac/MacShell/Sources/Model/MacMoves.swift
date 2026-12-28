@@ -132,7 +132,10 @@ private extension MacMoves {
             switch destination {
             case .collectionItem(let id, "projects", let space) where space == spaceId: projects.insert(id)
             case .projectMail(let id, let space, _) where space == spaceId: projects.insert(id)
-            default: break
+            case .start, .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .collection,
+                 .collectionItem, .note, .mail, .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp,
+                 .projectAgent, .habits, .habit, .sleep, .recordings, .transcript, .trash, .settings, .pending:
+                break
             }
         }
         func lost(_ destination: MacDestination) -> MacPageChange {

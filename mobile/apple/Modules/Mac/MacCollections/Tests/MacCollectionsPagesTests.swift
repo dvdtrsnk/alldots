@@ -86,6 +86,26 @@ final class MacCollectionsPagesTests: XCTestCase {
         window.close()
     }
 
+    func testTheMailOfASharedProjectAndAReturnedPageOpenWhereTheyLie() async throws {
+        let item = ScriptedItemScreenModel(state: ItemState(phase: .loading))
+        let models = ScriptedScreenModelFactory()
+        models.item = { _, _ in item }
+        let recording = RecordingMacNavigator()
+        let page = try XCTUnwrap(MacCollectionsPages.view(for: .project(id: "p", spaceId: nil), models: models))
+        let window = shown(page.environment(\.macNavigator, recording.navigator), hold: ScreenHold())
+        try await eventually { item.observations > 0 }
+
+        item.emit(.openProjectMail(projectId: "p", spaceId: "s"))
+        try await eventually { recording.calls.count == 1 }
+        item.emit(.openPage(pageId: "n", title: "Notes"))
+        try await eventually { recording.calls.count == 2 }
+
+        XCTAssertEqual(recording.calls, [
+            .open(.projectMail(projectId: "p", spaceId: "s"), .current), .open(.note(itemId: "n"), .current)
+        ])
+        window.close()
+    }
+
     func testAProjectMadeUnderAnotherHangsOnItsParent() {
         XCTAssertEqual(
             NewProjectPanel.target(under: "p1"),

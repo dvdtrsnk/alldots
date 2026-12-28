@@ -41,6 +41,16 @@ final class SharedCalendarMappingTests: XCTestCase {
     }
 
     // MARK: - Days and items
+    func testAnEntryThatCannotBeChangedMayStillBeCopied() {
+        let day = SharedSDK.CalendarDayState(
+            date: "2026-10-16", items: [CalendarKotlin.item(copyable: true)], sleepEvening: nil, sleepMorning: nil
+        )
+        let state = SharedCalendarScreenModel.state(CalendarKotlin.state(.content, days: [day]))
+        let mapped = state.days.first?.items.first
+        XCTAssertEqual(mapped?.editable, false)
+        XCTAssertEqual(mapped?.copyable, true)
+    }
+
     func testStateMapsADayWithItsItemsAndSleep() {
         let task = SharedSDK.CalendarEventTask(
             id: "t1", title: "Agenda", state: .doneElsewhere, note: "Review", skipped: true

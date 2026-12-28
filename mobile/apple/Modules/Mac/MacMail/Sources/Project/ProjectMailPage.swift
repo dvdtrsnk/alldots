@@ -92,6 +92,14 @@ private extension ProjectMailPage {
     }
 
     var list: some View {
+        ScrollViewReader { proxy in
+            threads.onChange(of: selected) { _, threadId in
+                if let threadId { proxy.scrollTo(threadId) }
+            }
+        }
+    }
+
+    var threads: some View {
         ScrollView {
             LazyVStack(spacing: 1) {
                 if store.state.failure != nil {
@@ -104,7 +112,7 @@ private extension ProjectMailPage {
                     )
                 }
                 ForEach(store.state.threads) { thread in
-                    row(thread).onAppear { loadMore(after: thread) }
+                    row(thread).id(thread.threadId).onAppear { loadMore(after: thread) }
                 }
                 if store.state.loadingMore { ProgressView().controlSize(.small) }
             }
@@ -178,10 +186,6 @@ extension ProjectMailPage {
     }
 
     private func handle(_ press: MacKeyPress) -> Bool {
-        if press.key == .escape, selected != nil {
-            selected = nil
-            return true
-        }
         guard let next = Self.thread(after: press, from: selected, in: store.state.threads) else { return false }
         selected = next
         return true

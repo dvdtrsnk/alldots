@@ -188,8 +188,8 @@ private extension MacSharingSheet {
                 .accessibilityHidden(true)
             Button { dismiss() } label: { Text("sharing.done", bundle: .module) }
                 .macButton(.primary)
-                // While an address is being typed, Return sends the invitation.
-                .keyboardShortcut(session.isInviting ? nil : .defaultAction)
+                // Return sends an address being typed; with events in the way it closes nothing.
+                .keyboardShortcut(session.isInviting || !state.obstacleEvents.isEmpty ? nil : .defaultAction)
                 .accessibilityIdentifier(MacSharingIdentifiers.done)
         }
     }

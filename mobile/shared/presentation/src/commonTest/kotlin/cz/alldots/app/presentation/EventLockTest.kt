@@ -187,6 +187,7 @@ class EventLockTest : MainDispatcherTest() {
         assertEquals(false, items.getValue("meeting").editable)
         assertEquals(LOCK, items.getValue("meeting").calendarLock)
         assertNull(items.getValue("standup").calendarLock)
+        assertEquals(true, items.getValue("meeting").copyable)
 
         listOf(
             CalendarAction.Gesture.Select("meeting"),

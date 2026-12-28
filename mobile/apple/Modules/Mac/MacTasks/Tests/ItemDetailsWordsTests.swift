@@ -86,6 +86,19 @@ final class ItemDetailsWordsTests: XCTestCase {
         }
     }
 
+    /// The line of the calendar's lock says why, so the line of the binding does not say it again.
+    func testALockedEventHasNoReadOnlyBindingLine() {
+        let cases: [(lock: EventLock?, readOnly: Bool, lines: Int)] = [
+            (nil, false, 1), (.organizedByOthers, false, 0), (nil, true, 0), (.organizedByOthers, true, 0)
+        ]
+        for (lock, readOnly, lines) in cases {
+            var state = ItemDetailsState(phase: .content, kind: .event, readOnly: readOnly)
+            state.bindingReadOnly = true
+            state.calendarLock = lock
+            XCTAssertEqual(ItemBindingLine.lines(of: state).count, lines, "\(String(describing: lock)) \(readOnly)")
+        }
+    }
+
     // MARK: - Schedule
     func testATimeNeedsADayAndAnEndNeedsAStart() {
         let schedule = TaskSchedule(date: "2026-10-22", timeFrom: "09:00", timeTo: "10:00")

@@ -296,7 +296,7 @@ private extension MacItemPage {
             navigator.open(.projectMail(projectId: projectId, spaceId: spaceId), requested ?? .current)
             requested = nil
         case .openPage(let pageId, _):
-            navigator.open(.note(itemId: pageId, spaceId: spaceId), requested ?? .current)
+            navigator.open(.note(itemId: pageId, spaceId: nil), requested ?? .current)
             requested = nil
         case .close: navigator.leave()
         }

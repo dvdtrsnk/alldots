@@ -11,6 +11,29 @@ struct CalendarEventSchedule: View {
 
     // MARK: - Body
     var body: some View {
+        if state.calendarLock == nil { fields } else { texts }
+    }
+
+    /// The times of an event its calendar locks, as text.
+    private var texts: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            CalendarFormRow(label: "newItem.start") { Text(verbatim: text(first, state.timeFrom)) }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(MacCalendarIdentifiers.editorStart)
+            CalendarFormRow(label: "newItem.end") {
+                Text(verbatim: text(state.allDay ? state.endDate ?? first : last, state.timeTo))
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(MacCalendarIdentifiers.editorEnd)
+        }
+    }
+
+    private func text(_ day: String, _ time: String?) -> String {
+        let clock = state.allDay ? nil : CalendarPickerDates.minutes(ofText: time).map(CalendarFormats.clock)
+        return [CalendarItem.dayName(day), clock].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private var fields: some View {
         VStack(alignment: .leading, spacing: 5) {
             CalendarFormRow(label: "newItem.allDay") {
                 Toggle(isOn: Binding(get: { state.allDay }, set: { send(.setAllDay($0)) })) {

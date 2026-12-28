@@ -25,6 +25,8 @@ struct ProjectMailConversation: View {
     private var isActive
 
     // MARK: - State
+    /// A project was chosen to take the conversation out of, so the closing dialog drops no question.
+    @State private var choseProject = false
     /// The temporary file Quick Look shows, removed when it closes and with the page.
     @State private var previewURL: URL?
 
@@ -179,14 +181,20 @@ private extension ProjectMailConversation {
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .macButton(.icon)
+                .macHelp(Text("projectMail.more", bundle: .module))
                 .confirmationDialog(
                     Text("projectMail.takeOut", bundle: .module),
                     isPresented: Binding(
-                        get: { !state.takeOutFrom.isEmpty }, set: { if !$0 { send(.dismissTakeOut) } }
+                        get: { !state.takeOutFrom.isEmpty },
+                        // The dialog reports its closing before the state that answers the choice has arrived.
+                        set: { if !$0, !choseProject { send(.dismissTakeOut) } }
                     )
                 ) {
                     ForEach(state.takeOutFrom) { project in
-                        Button(project.name) { send(.takeOut(projectId: project.id)) }
+                        Button(project.name) {
+                            choseProject = true
+                            send(.takeOut(projectId: project.id))
+                        }
                     }
                 }
         }
@@ -228,7 +236,9 @@ private extension ProjectMailConversation {
         case .addTask: send(.addTask)
         case .open(.task(let taskId)): send(.openTask(taskId: taskId))
         case .open(.file(let fileItemId)): send(.open(fileItemId: fileItemId))
-        default: break
+        case .retry, .refresh, .reload, .markUnread, .saveAttachment, .copyAttachment, .space, .toggleFlag, .move,
+             .showDraft, .sendDraft, .editDraft, .open, .dismissFailure:
+            break
         }
     }
 
@@ -238,7 +248,9 @@ private extension ProjectMailConversation {
         case .replyAll: send(.reply(mode: .replyAll))
         case .forward: send(.reply(mode: .forward))
         case .openOwn: send(.openOwn)
-        case .takeOut: send(.takeOut(projectId: nil))
+        case .takeOut:
+            choseProject = false
+            send(.takeOut(projectId: nil))
         }
     }
 

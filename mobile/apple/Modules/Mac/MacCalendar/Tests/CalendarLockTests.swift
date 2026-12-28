@@ -39,4 +39,23 @@ final class CalendarLockTests: XCTestCase {
             XCTAssertEqual(menu.items.first?.isEnabled, lock == nil, message)
         }
     }
+
+    func testTheThreeLocksEachKeepTheEditorFromChanging() {
+        for editable in [true, false] {
+            for readOnly in [true, false] {
+                for bindingReadOnly in [true, false] {
+                    let item = CalendarItem(
+                        id: "a", kind: .event, title: "Trip", color: "", date: today.key, allDay: false,
+                        startMinutes: 600, endMinutes: 660, hasEnd: true, editable: editable
+                    )
+                    var details = ItemDetailsState(phase: .content, kind: .event, readOnly: readOnly)
+                    details.bindingReadOnly = bindingReadOnly
+                    XCTAssertEqual(
+                        item.isEditable(in: details), editable && !readOnly && !bindingReadOnly,
+                        "\(editable) \(readOnly) \(bindingReadOnly)"
+                    )
+                }
+            }
+        }
+    }
 }

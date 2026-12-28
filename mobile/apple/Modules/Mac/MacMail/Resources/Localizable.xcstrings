@@ -4730,6 +4730,22 @@
           }
         }
       }
+    },
+    "projectMail.more" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Další"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -16,7 +16,8 @@ enum CalendarKotlin {
         trace: SharedSDK.CalendarTraceOutcome? = nil,
         repeating: Bool = true,
         spaceId: String? = nil,
-        calendarLock: SharedSDK.EventLock? = nil
+        calendarLock: SharedSDK.EventLock? = nil,
+        copyable: Bool = false
     ) -> SharedSDK.CalendarItem {
         SharedSDK.CalendarItem(
             id: id,
@@ -49,7 +50,7 @@ enum CalendarKotlin {
             repeating: repeating,
             spaceId: spaceId,
             calendarLock: calendarLock,
-            copyable: false
+            copyable: copyable
         )
     }
 
