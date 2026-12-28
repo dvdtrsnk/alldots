@@ -32,7 +32,10 @@ struct FieldEditor: View {
             }
         }
         .onChange(of: store.state.question) { _, question in
-            if question != nil { openRecord?() }
+            // The page of the record asks; a question left here would hold back the next one.
+            guard question != nil, let openRecord else { return }
+            store.send(.dismissTakeOut)
+            openRecord()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.editorPrefix + field.propertyKey)

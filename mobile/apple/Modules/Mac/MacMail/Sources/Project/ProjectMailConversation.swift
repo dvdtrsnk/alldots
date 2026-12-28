@@ -124,7 +124,7 @@ private extension ProjectMailConversation {
                 }
                 .padding(.top, 14)
                 if state.canReply { replyButtons.padding(.top, 14) }
-                MailTasksSection(state: tasks) { forward($0) }.padding(.top, 24)
+                MailTasksSection(state: tasks, canAdd: state.canEdit) { forward($0) }.padding(.top, 24)
             }
             .frame(maxWidth: 820, alignment: .leading)
             .padding(.horizontal, 24)

@@ -9,6 +9,7 @@ struct MailTasksSection: View {
 
     // MARK: - Dependencies
     let state: MailThreadState
+    var canAdd = true
     let send: (MailThreadAction) -> Void
 
     // MARK: - Body
@@ -27,21 +28,23 @@ struct MailTasksSection: View {
             .padding(.horizontal, 6)
             .padding(.bottom, 4)
             ForEach(state.tasks) { task in row(task) }
-            Button { send(.addTask) } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 18)
-                    Text(state.creatingTask ? "mail.tasks.adding" : "mail.tasks.add", bundle: .module)
-                    Spacer(minLength: 0)
+            if canAdd {
+                Button { send(.addTask) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 18)
+                        Text(state.creatingTask ? "mail.tasks.adding" : "mail.tasks.add", bundle: .module)
+                        Spacer(minLength: 0)
+                    }
+                    .font(MacTypography.body)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .frame(height: MacMetrics.rowHeight)
+                    .macRow()
                 }
-                .font(MacTypography.body)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .frame(height: MacMetrics.rowHeight)
-                .macRow()
+                .buttonStyle(.plain)
+                .disabled(state.creatingTask)
+                .accessibilityIdentifier(MacMailIdentifiers.addTask)
             }
-            .buttonStyle(.plain)
-            .disabled(state.creatingTask)
-            .accessibilityIdentifier(MacMailIdentifiers.addTask)
             if !projects.isEmpty || state.space.madeTask != nil || state.space.taskForm != nil { sharedProjects }
         }
     }
