@@ -33,6 +33,7 @@ import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWr
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
 import { ensureEventPage } from "../calendar/eventPages.js";
 import { importSubscribedEvents } from "../calendar/subscribedEventsImport.js";
+import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { enableAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import { createTranscriptRecord } from "../testSupport/transcriptFixtures.js";
@@ -521,6 +522,32 @@ describe("what goes with the item that is moved in", () => {
       [shared.spaceId, "Townhall moved"],
     ]);
 
+    // What the editor's own tenant puts into their timeline: the feed's entry, unless it is left out.
+    const feedEntries = async () => {
+      const timeline = await editor.world.run(() =>
+        withTransaction(pool, (client) =>
+          readCalendarTimeline(client, { from: "2027-01-07", to: "2027-01-07", shape: "full" }),
+        ),
+      );
+      return timeline.items.flatMap((entry) => ("title" in entry ? [entry.title] : []));
+    };
+    const events = (
+      await adminPool.query<{ database_id: string }>("SELECT database_id FROM items WHERE tenant_id = $1 AND id = $2", [
+        shared.spaceId,
+        companion,
+      ])
+    ).rows[0]!.database_id;
+    const byOwner = async (work: () => Promise<unknown>) => {
+      await runInSpace(shared.spaceId, { userId: owner.userId, role: "owner" }, work);
+      await runQueuedPairingJobs(adminPool, pool, shared.spaceId);
+    };
+    const user = { writerKind: "user" } as const;
+    expect(await feedEntries()).toEqual([]);
+    await byOwner(() => createChokePoint(pool).softDeleteItem(events, companion, owner.userId, user));
+    expect(await feedEntries()).toEqual(["Townhall moved"]);
+    await byOwner(() => createChokePoint(pool).restoreItem(events, companion, owner.userId, user));
+    expect(await feedEntries()).toEqual([]);
+
     const kept = async () =>
       (await adminPool.query("SELECT 1 FROM shared_companion_events WHERE tenant_id = $1", [editor.tenantId])).rowCount;
     expect(await kept()).toBe(1);
@@ -534,6 +561,10 @@ describe("what goes with the item that is moved in", () => {
     );
     await runQueuedPairingJobs(adminPool, pool, editor.tenantId);
     expect(await kept()).toBe(0);
+    expect(await feedEntries()).toEqual(["Townhall moved"]);
+    await importFeed("Townhall again");
+    await runQueuedPairingJobs(adminPool, pool, editor.tenantId);
+    expect((await rowsOf(companion))[0]?.properties.name).toBe("Townhall moved");
   });
 });
 
@@ -669,7 +700,7 @@ describe("a refused move", () => {
       ["the owner moves a subproject out", owner, sub, null, notShareable],
       ["the owner moves between two of theirs", owner, task, second.root, notShareable],
       ["a subproject between two of theirs", owner, sub, second.root, notShareable],
-      ["into one they only edit", owner, task, foreign.root, notShareable],
+      ["into one they only edit", owner, task, foreign.root, { code: "space_owner_required" }],
       ["an editor moves out", shared.editor, task, null, { code: "space_owner_required" }],
       ["a viewer moves out", viewer, task, null, { code: "space_read_only" }],
       ["a viewer moves in", viewer, viewers, project, { code: "space_read_only" }],

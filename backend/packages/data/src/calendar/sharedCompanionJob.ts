@@ -85,23 +85,31 @@ async function readWriters(pool: Pool, spaceId: string): Promise<Writer[]> {
   );
 }
 
-/** `work` in the space's scope as that writer, told whether the Event is live; `false` once they write there no more. */
-function inSpaceWithEvent(
+/** The Events database of the tenant the transaction is in, and whether the Event is live there. */
+async function readEvent(client: PoolClient, eventId: string): Promise<{ databaseId: string; isLive: boolean } | null> {
+  const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+  if (events === null) return null;
+  const item = await getItemById(client, events.id, eventId);
+  return { databaseId: events.id, isLive: item !== null && item.deletedAt === null };
+}
+
+/** Writes the fields of the feed to the live Event, as that writer while they still write in the space. */
+function refreshInSpace(
   pool: Pool,
   spaceId: string,
   { userId, role }: Writer,
   eventId: string,
-  work: (client: PoolClient, databaseId: string, isLive: boolean) => Promise<boolean>,
-): Promise<boolean> {
+  fields: Record<string, unknown>,
+): Promise<void> {
   return runDetachedAsSystem("shared-companion", () =>
     runInSpace(spaceId, { userId, role }, () =>
       withTransaction(pool, async (client) => {
         const membership = await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" });
-        if (membership === null || membership.role === "viewer") return false;
-        const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
-        if (events === null) return false;
-        const item = await getItemById(client, events.id, eventId);
-        return work(client, events.id, item !== null && item.deletedAt === null);
+        if (membership === null || membership.role === "viewer") return;
+        const event = await readEvent(client, eventId);
+        if (event?.isLive !== true) return;
+        const { databaseId } = event;
+        await updateItemWithClient(client, { databaseId, itemId: eventId, propertiesPatch: fields });
       }),
     ),
   );
@@ -117,10 +125,7 @@ export async function handleSharedCompanionPayload(pool: Pool, payload: unknown)
     const { spaceId, eventId, fields } = parsed.data.companion;
     const holder = (await readWriters(pool, spaceId)).find((writer) => writer.tenantId === scope.tenantId);
     if (holder === undefined) return true;
-    await inSpaceWithEvent(pool, spaceId, holder, eventId, async (client, databaseId, isLive) => {
-      if (isLive) await updateItemWithClient(client, { databaseId, itemId: eventId, propertiesPatch: fields });
-      return isLive;
-    });
+    await refreshInSpace(pool, spaceId, holder, eventId, fields);
     return true;
   }
   if ("companionsLeft" in parsed.data) {
@@ -131,14 +136,10 @@ export async function handleSharedCompanionPayload(pool: Pool, payload: unknown)
   }
   const spaceId = scope.tenantId;
   const { eventId } = parsed.data.companionShown;
-  const writers = await readWriters(pool, spaceId);
-  const [first] = writers;
-  if (first === undefined) return true;
-  const isLive = await inSpaceWithEvent(pool, spaceId, first, eventId, (_client, _databaseId, live) =>
-    Promise.resolve(live),
-  );
+  // The job runs in the space's scope, so the Event is read without anybody's membership.
+  const isLive = (await withTransaction(pool, (client) => readEvent(client, eventId)))?.isLive ?? false;
   // Only the one who moved the companion in has a row; for everybody else this writes nothing.
-  for (const { tenantId } of writers) {
+  for (const { tenantId } of await readWriters(pool, spaceId)) {
     await runDetachedAsSystem("shared-companion", () =>
       runInTenant(tenantId, () =>
         withTransaction(pool, (client) => setSharedCompanionShown(client, spaceId, eventId, isLive)),

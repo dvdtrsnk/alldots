@@ -108,7 +108,8 @@ async function refuseOutOfSpace(
   const role = source.member?.role;
   if (role === "viewer")
     throw new ForbiddenError("You can only read this shared project", undefined, "space_read_only");
-  if (role !== "owner") throw spaceOwnerRequiredError();
+  // Between two shared projects the person has to own both.
+  if (role !== "owner" || (target.shared !== null && target.shared.role !== "owner")) throw spaceOwnerRequiredError();
   const root = await inPlace(user, source, () => withTransaction(pool, (client) => getSpaceProject(client)));
   if (root?.id === itemId) {
     throw new ConflictError("The shared project is the root of its space", { projectId: itemId }, "project_shared");
