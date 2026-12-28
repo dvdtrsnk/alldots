@@ -1429,7 +1429,8 @@ on-demand content and attachment reads and the provider search.
   projects; item text and facts are never cut.
 - The projects of the context include the user's own active shared projects, by name, marked `shared`
   (`projects/ownSharedProjects.ts`). Only the `project` or `projects` relation of a `create` into Tasks, Events, People
-  or Companies may name one; a journal entry may not. A card that would create a project with the name of a listed
+  or Companies may name one; a journal entry may not, and a shared project is dropped from an answer that creates into
+  another database, updates an item or names a second project. A card that would create a project with the name of a listed
   shared one, ignoring case and outer whitespace, waits for a clarification (`duplicateProjectName`).
 - The `project` options of a card that may go into a space (_Confirming a card into a space_) include the own shared
   projects, with their `spaceId`.
@@ -1537,8 +1538,9 @@ on-demand content and attachment reads and the provider search.
 
 - `POST /api/proposals/:id/confirm` with `space: { spaceId, projectId }` creates what the card proposes in a project of a
   space the user owns (`inbox/spaceConfirm.ts`). The card, its source and its thread stay in the personal tenant. Without
-  `space` the confirmation writes the personal tenant, unless a step of the card names an own shared project: then it
-  goes into that project's space, the primary step's first (`sharedDestinationOfCard`).
+  `space` the confirmation writes the personal tenant, unless a `create` step of the card names an own shared project:
+  then it goes into that project's space (`sharedDestinationOfCard`), by the rules of this section. A card that names a
+  second project beside it, personal or shared, is 409 `proposal_not_for_space`.
 - **Which cards** (`planSpaceConfirmation`, `inbox/proposalSpaceFit.ts`). A card of kind `inbox` with a `database`
   envelope whose primary step creates into Tasks, Events, People or Companies and which has no active `update`,
   `fileFromAttachment` or `create` step into another database, and no more than one that creates a company, because a
