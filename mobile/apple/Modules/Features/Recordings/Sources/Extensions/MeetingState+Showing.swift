@@ -20,9 +20,9 @@ extension MeetingState {
     /// has none of it.
     var offersChanges: Bool { !readOnly }
 
-    /// Whether the page lists the people of the event and has a way to its notes. An event of a space keeps its
-    /// people, invitations and attendance personal, and its notes are not opened from the space.
-    var showsPeopleAndNotes: Bool { !inSpace }
+    /// Whether the page lists the people of the event. An event of a space keeps its people, invitations and
+    /// attendance personal.
+    var listsPeople: Bool { !inSpace }
 }
 
 // MARK: - Take in hand

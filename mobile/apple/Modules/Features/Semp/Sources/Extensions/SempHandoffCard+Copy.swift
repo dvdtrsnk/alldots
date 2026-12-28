@@ -12,11 +12,8 @@ extension SempHandoffCard {
         }
     }
 
-    /// The space and the project the work was handed off to, as far as they have names; nil when neither has one.
-    var place: String? {
-        let names = [spaceName, projectName].compactMap(\.self)
-        return names.isEmpty ? nil : names.joined(separator: " \u{00B7} ")
-    }
+    /// The project the work was handed off to; nil while it has no name.
+    var place: String? { projectName }
 
     /// Why the run failed; nil when it did not, or when the app has no wording for the reason.
     var failureReason: String? {

@@ -178,10 +178,10 @@ final class SempNavigationTests: XCTestCase {
         let router = router(insideChat: true, presenter: presenter, context: context, tab: .calendar)
         presenter.present()
 
-        router.showProject(projectId: "p1")
-        router.showItem(itemId: "t1", databaseKey: "tasks")
-        router.showItem(itemId: "e1", databaseKey: "events")
-        router.showItem(itemId: "x1", databaseKey: "people")
+        router.showProject(projectId: "p1", spaceId: nil)
+        router.showItem(itemId: "t1", databaseKey: "tasks", spaceId: nil)
+        router.showItem(itemId: "e1", databaseKey: "events", spaceId: nil)
+        router.showItem(itemId: "x1", databaseKey: "people", spaceId: nil)
         XCTAssertFalse(presenter.isPresented)
 
         try await eventually { stack.pushed.count == 2 && stack.sheets.count == 2 }

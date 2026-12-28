@@ -65,8 +65,11 @@ private extension InboxPickerSheet {
                 Circle().fill(color).frame(width: 12, height: 12).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(option.title(in: picker.key))
-                    .foregroundStyle(option.disabled ? Theme.Colors.secondaryText : Color.primary)
+                HStack(spacing: 4) {
+                    Text(option.title(in: picker.key))
+                        .foregroundStyle(option.disabled ? Theme.Colors.secondaryText : Color.primary)
+                    if option.isShared { SharedProjectMark() }
+                }
                 if let hint = option.hint {
                     Text(hint).font(.caption).foregroundStyle(Theme.Colors.secondaryText)
                 }
@@ -80,6 +83,7 @@ private extension InboxPickerSheet {
             }
         }
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     func choose(_ option: InboxChoice) {

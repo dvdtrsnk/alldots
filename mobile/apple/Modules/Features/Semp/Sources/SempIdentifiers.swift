@@ -68,6 +68,9 @@ enum SempIdentifiers {
     static let driftAllow = "semp.projectAgent.driftAllow"
     static let driftForbid = "semp.projectAgent.driftForbid"
     static let driftDismiss = "semp.projectAgent.driftDismiss"
+    static let proposal = "semp.projectAgent.proposal"
+    static let proposalAccept = "semp.projectAgent.proposalAccept"
+    static let proposalDiscard = "semp.projectAgent.proposalDiscard"
     /// Followed by the section name.
     static let sectionPrefix = "semp.projectAgent.section."
     /// Followed by the registration id.
