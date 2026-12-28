@@ -50,6 +50,10 @@ the user on the Mac mini, so look there when it is missing.
 
 ## Facts
 
+- The build script generates the project without `TUIST_ALLDOTS_VARIANT`, so a preview build is the production variant with
+  the production bundle id `app.alldots` (see `docs/adr/2026-12-28-mobile-the-apple-app-has-a-production-and-a-dev-variant.md`).
+  Installing it on the phone replaces the TestFlight build of the same app. Tell the user before they install one if they
+  keep a TestFlight build they want to keep.
 - The preview's data is its own: the database is created from the baseline migrations and the seed, so it holds one
   user and nothing real. Mail sync and AI calls are not configured in a preview.
 - When the preview does not answer twice in a row, the app goes back to production and tells the user so.
