@@ -846,8 +846,8 @@ class ItemDetailsViewModel internal constructor(
         val current = item ?: return
         val picked = choices
         // Only an item of a shared project can carry the mark, so no other sheet reads the list for it.
-        val own = dependencies.choices?.own
-        if (current.project != null && own != null && dependencies.tenants.of(current.id, own) is Tenant.Space) {
+        val own = dependencies.choices?.own?.takeIf { current.project != null }
+        if (own != null && dependencies.tenants.of(current.id, own) is Tenant.Space) {
             sharedMark?.read()
         }
         update { previous ->
@@ -881,7 +881,7 @@ class ItemDetailsViewModel internal constructor(
                 bindingReadOnly = calendarLocked,
                 calendarLock = calendarBinding?.lock(current.calendarLock),
                 habit = habitsEnabled && habit?.tracked == true,
-                habitSaving = habit?.saving ?: false,
+                habitSaving = habit?.saving == true,
                 canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,
                 assignees = names?.views(current.assignees).orEmpty(),
                 attribution = names?.attribution(current.createdBy, current.lastEditedBy),
