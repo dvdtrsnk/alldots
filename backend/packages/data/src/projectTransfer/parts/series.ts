@@ -1,5 +1,6 @@
 // The tasks' own state in a move: the series behind repeating tasks, the trail of what happened to a task, and the day
 // a task gets from the event it was put into.
+import { logger } from "../logger.js";
 import type { PoolClient } from "pg";
 import { recomputeTaskHostStateLater } from "../../tasks/taskHostEventState.js";
 import { readTrail, trailToStored, type TrailEntry } from "../../tasks/taskTrail.js";
@@ -122,6 +123,30 @@ export async function skipMovedDays({ client, transfer }: TransferHalf, set: Pro
     "task_recurrence",
     rows.map((row) => ({ itemId: null, row: row.row })),
   );
+}
+
+/**
+ * Notes on the moved series the days whose stored task stays, so they do not show them again. For a move that leaves the
+ * series' space standing, where `takeSeries` of the way in notes the same on the rows it hands over.
+ */
+export async function skipStayingDays({ client }: TransferHalf, set: ProjectSet): Promise<void> {
+  const result = await client.query(
+    `WITH staying AS (
+       SELECT series.item_id, array_agg(DISTINCT (task.properties ->> 'occurrenceDate')::date) AS dates
+         FROM task_recurrence series
+         JOIN items task ON task.tenant_id = series.tenant_id AND task.database_id = $2
+          AND task.properties @> jsonb_build_object('seriesId', series.series_id)
+        WHERE series.tenant_id = app_tenant_default() AND series.item_id = ANY($1::uuid[])
+          AND NOT task.id = ANY($1::uuid[]) AND task.properties ->> 'occurrenceDate' ~ '^\\d{4}-\\d{2}-\\d{2}$'
+        GROUP BY series.item_id
+     )
+     UPDATE task_recurrence series
+        SET skipped_dates = ARRAY(SELECT unnest(series.skipped_dates) UNION SELECT unnest(staying.dates) ORDER BY 1)
+       FROM staying
+      WHERE series.tenant_id = app_tenant_default() AND series.item_id = staying.item_id`,
+    [set.itemIds, requireDatabaseId(set.schema, TASKS_MODULE_ID)],
+  );
+  if (result.rowCount) logger.debug({ series: result.rowCount }, "Skipped the days that stay");
 }
 
 export async function insertSeries(client: PoolClient, series: TakenSeries): Promise<void> {

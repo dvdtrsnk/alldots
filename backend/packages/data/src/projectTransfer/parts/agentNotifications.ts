@@ -69,13 +69,17 @@ export async function bringNotifications(
   client: PoolClient,
   spaceTenantId: string,
   spaceRows: readonly string[],
+  { spaceLives }: { spaceLives: boolean },
 ): Promise<void> {
-  const { rowCount: unnamed } = await client.query(
-    `UPDATE notifications SET link_href = regexp_replace(link_href, '[?&]space=' || $1, '')
-      WHERE tenant_id = app_tenant_default() AND strpos(link_href, 'space=' || $1) > 0`,
-    [spaceTenantId],
-  );
-  logger.info({ step: "notificationLinks", unnamed }, "project_transfer_agent");
+  // A link into a space that goes on still leads somewhere.
+  if (!spaceLives) {
+    const { rowCount: unnamed } = await client.query(
+      `UPDATE notifications SET link_href = regexp_replace(link_href, '[?&]space=' || $1, '')
+        WHERE tenant_id = app_tenant_default() AND strpos(link_href, 'space=' || $1) > 0`,
+      [spaceTenantId],
+    );
+    logger.info({ step: "notificationLinks", unnamed }, "project_transfer_agent");
+  }
   for (const text of spaceRows) {
     const row = notificationSchema.parse(JSON.parse(text));
     const linkHref = row.link_href.replace(new RegExp(`[?&]space=${spaceTenantId}`), "");
@@ -98,4 +102,17 @@ export async function bringNotifications(
       ],
     );
   }
+}
+
+/** What the space reported about the items that left it, which the owner now has with them. */
+export async function deleteSpaceNotifications(
+  client: PoolClient,
+  ownerUserId: string,
+  itemIds: readonly string[],
+): Promise<void> {
+  const { rowCount } = await client.query(`DELETE FROM notifications n WHERE ${OPENS_ITEM_SQL}`, [
+    ownerUserId,
+    itemIds,
+  ]);
+  logger.info({ step: "leftNotifications", deleted: rowCount }, "project_transfer_agent");
 }

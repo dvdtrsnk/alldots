@@ -98,10 +98,15 @@ describe("the move of an item to a project", () => {
     expect(moved).toMatchObject({ status: 200, space: "personal", body: { id, properties: { name: "Rake" } } });
 
     // A change made offline before the move, sent to the address the device knows.
-    const changed = await call(owner, "PATCH", `/api/spaces/${spaceId}/api/items/${id}`, {
-      properties: { name: "Rake the leaves" },
-      ifVersion: version,
-    });
+    const rename = (ifVersion: string) =>
+      call(owner, "PATCH", `/api/spaces/${spaceId}/api/items/${id}`, {
+        properties: { name: "Rake the leaves" },
+        ifVersion,
+      });
+    // Leaving the project is a change of the item, so the device is shown it and writes again, as for any other.
+    const stale = await rename(version);
+    expect(stale).toMatchObject({ status: 409, space: "personal", body: { error: { code: "version_conflict" } } });
+    const changed = await rename(itemBody.parse(moved.body).version);
     expect(changed).toMatchObject({
       status: 200,
       space: "personal",

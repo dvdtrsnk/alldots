@@ -7,8 +7,7 @@ import { writeNotification } from "../notifications/notify.js";
 import { getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { readItemKind, DATABASE_KEY_BY_KIND } from "./itemSet.js";
 import { inPlace, itemsHeldIn, listPlaces, personalPlace, type TenantPlace } from "./locateMovedItem.js";
-import { isWayOut } from "./moveItemOut.js";
-import type { ProjectTransfer } from "./transferStore.js";
+import { isWayOut, type ProjectTransfer } from "./transferStore.js";
 
 const MAX_NAME_CHARACTERS = 120;
 

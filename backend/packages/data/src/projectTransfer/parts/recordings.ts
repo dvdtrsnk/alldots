@@ -310,7 +310,9 @@ async function takeForOwner(
   // What stays in a space that goes on names a moved item no longer.
   if (ofSet) await detachFromWhatStays(half.client, itemIds);
   return async ({ client }, ids, read) => {
-    const own = `coalesce(($3::jsonb ->> x.owner_person_id::text)::uuid, x.owner_person_id)`;
+    // A person who does not come along is assigned to nothing there.
+    const mapped = `($3::jsonb ->> x.owner_person_id::text)::uuid`;
+    const own = ofSet ? mapped : `coalesce(${mapped}, x.owner_person_id)`;
     await insertRecordings(client, taken, itemIds, ids, own);
     const parked = await read("items");
     // What was parked for an item that was purged in the space has nowhere to go back to.

@@ -22,6 +22,7 @@ import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenant
 import { movedParkedRows } from "./parkedRowsStore.js";
 import { insertPersonalSpaceLinks, type PersonalSpaceLinkInput } from "./personalSpaceLinksStore.js";
 import { prepareContentBack } from "./returnContent.js";
+import { skipMovedDays, skipStayingDays } from "./parts/series.js";
 import { listMailItemsOfProjects } from "./returnMail.js";
 import { bringContent } from "./returnMove.js";
 import { takeSpaceContent, type LeavingSet, type SpaceContent } from "./returnTake.js";
@@ -67,10 +68,19 @@ export async function readLeavingSet(
   const projectIds = projects.rows.map((row) => row.id);
   const threads = set.schema.properties.get(`${THREADS_MODULE_ID}.project`)?.definition;
   const mail = threads ? await listMailItemsOfProjects(client, threads.id, projectIds) : [];
+  // A database leaves whole, with the rows in its trash.
+  const trashed = await client.query<{ id: string }>(
+    `SELECT id FROM items
+      WHERE tenant_id = app_tenant_default() AND database_id = ANY($1::uuid[]) AND deleted_at IS NOT NULL`,
+    [set.databaseIds],
+  );
   return {
     item,
     projectIds,
-    set: { itemIds: [...new Set([...set.itemIds, ...mail])].sort(), databaseIds: set.databaseIds },
+    set: {
+      itemIds: [...new Set([...set.itemIds, ...mail, ...trashed.rows.map((row) => row.id)])].sort(),
+      databaseIds: set.databaseIds,
+    },
   };
 }
 
@@ -142,6 +152,9 @@ async function takeItem(half: TransferHalf): Promise<Taken> {
   const { item, set, projectIds } = leaving;
   const relations = await readRelations(client);
   // The item is put into another project, so no pointer is left of the old one.
+  // A day whose series stays is not to be shown again by it.
+  await skipMovedDays(half, item.set);
+  await skipStayingDays(half, item.set);
   const detached = await detachFromFormerProjects(client, item);
   const attached = item.members.filter((member) => item.headIds.includes(member.id) || detached.includes(member.id));
   const health = await takeHealthRecordsOfProjects(client, transfer.ownerUserId, {
@@ -280,6 +293,7 @@ async function putItem(half: TransferHalf, { content, relations, health, attache
   const parked = movedParkedRows(client, transfer.spaceTenantId, moved, (ids) => existingRows(client, ids));
   // An edge to a copy of the person's own record is taken as the record's, which the content must not name twice.
   const edges = content.edges.filter((edge) => !health.originals.has(edge.itemA) && !health.originals.has(edge.itemB));
+  const originals = new Map([...(await readOriginals(half)), ...health.originals]);
   await bringContent(
     half,
     { ...content, edges: [...edges, ...health.edges] },
@@ -289,14 +303,16 @@ async function putItem(half: TransferHalf, { content, relations, health, attache
       parked: parked.read,
       health: { owners: [], handBack: () => handBackLeftHealthRecords(client, transfer.spaceTenantId, health) },
       leaving: {
-        originals: new Map([...(await readOriginals(half)), ...health.originals]),
+        originals,
         splitEdges: (taken, ids, arriving) => splitEdges(half, relations, taken, ids, arriving),
         prune: (taken, ids) => prune(client, taken, ids),
         attach: async () => {
           if (targetId !== null) await attachToProject(client, targetId, attached);
         },
-        forget: async (foldedCopyIds) => {
-          await deleteCopiesById(client, transfer.spaceTenantId, foldedCopyIds);
+        forget: async (foldedCopyIds, hiddenIds) => {
+          // Not every folded item is a copy of the map: kept mail has its own books.
+          const mapped = foldedCopyIds.filter((id) => originals.has(id));
+          await deleteCopiesById(client, transfer.spaceTenantId, [...mapped, ...hiddenIds]);
           await parked.deleteRead();
         },
       },
@@ -334,10 +350,3 @@ async function moveOnce({ pool, transfer, hold }: TransferRun): Promise<void> {
     writeHalf: putItem,
   });
 }
-
-/** Whether the transfer moves an item out of its space. */
-export const isWayOut = (transfer: {
-  direction: string;
-  sourceTenantId: string | null;
-  spaceTenantId: string;
-}): boolean => transfer.direction === "item" && transfer.sourceTenantId === transfer.spaceTenantId;

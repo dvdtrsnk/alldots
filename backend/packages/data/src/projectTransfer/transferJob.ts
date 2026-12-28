@@ -8,7 +8,6 @@ import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
 import { deleteSpaceInvitations } from "../tenancy/spaceInvitations.js";
 import { abandonProvisioningSpace, getTenantStatus, getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { publishTenantDeactivated } from "../tenancy/tenantStatusSignal.js";
-import { isWayOut } from "./moveItemOut.js";
 import { logger } from "./logger.js";
 import { tellItemMoveFailed } from "./itemMoveNotice.js";
 import { deleteDoc } from "./pageDocs.js";
@@ -17,6 +16,7 @@ import { deletePreparedPages, readPreparedPages } from "./transferPagesStore.js"
 import { TransferLeaseLostError, transferStorages, type TransferStorages } from "./transferStorage.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import {
+  isWayOut,
   finishTransfer,
   getTransfer,
   listDueTransferIds,
