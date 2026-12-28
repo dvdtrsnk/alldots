@@ -11,7 +11,7 @@ extension ItemDetailsPage {
         if let parent = state.parent {
             PropertyRow(title: "details.parent", symbol: "arrow.turn.down.right", tint: .blue) {
                 PropertyButton(identifier: MacTasksIdentifiers.detailsParent, action: {
-                    navigator.follow(.item(kind: .task, id: parent.id), plain: .current)
+                    navigator.follow(.item(kind: .task, id: parent.id, spaceId: spaceId), plain: .current)
                 }, label: { Text(verbatim: parent.title).lineLimit(2) })
             }
         }
@@ -22,22 +22,56 @@ extension ItemDetailsPage {
 
     // MARK: - Project
     @ViewBuilder private var projectValue: some View {
-        PropertyButton(isEmpty: state.project == nil, identifier: MacTasksIdentifiers.detailsProject, action: {
-            openEditor = .project
-        }, label: {
-            if let project = state.project {
-                ProjectDot(color: project.color)
-                Text(verbatim: project.title).lineLimit(1)
-            } else {
-                Text("details.noProject", bundle: .module)
+        let isMoving = state.move.preparing || state.move.working
+        PropertyButton(
+            isEmpty: state.project == nil, isReadOnly: !mayEdit, identifier: MacTasksIdentifiers.detailsProject,
+            action: { openEditor = .project },
+            label: {
+                if let project = state.project {
+                    ProjectDot(color: project.color)
+                    ProjectName(name: project.title, isShared: project.isShared)
+                } else {
+                    Text("details.noProject", bundle: .module)
+                }
             }
-        })
+        )
+        .disabled(isMoving)
         .help(state.project.map { ProjectPath.text($0.path) } ?? "")
         .macPopover(isPresented: isOpen(.project), width: 340) {
             DetailsProjectPicker(state: state, send: send) { openEditor = nil }
         }
-        if let link = state.projectLink, link.state != .derived {
+        if isMoving { ProgressView().controlSize(.small) }
+        if mayEdit, let link = state.projectLink, link.state != .derived {
             LinkPill(subject: .project, link: link, send: send)
+        }
+    }
+
+    // MARK: - Assignees
+    /// Whose task of a shared project it is.
+    @ViewBuilder var assigneesRow: some View {
+        if let spaceId, !isEvent {
+            PropertyRow(title: "member.assignees.title", symbol: "person.crop.circle.badge.checkmark", tint: .teal) {
+                PropertyButton(
+                    isEmpty: state.assignees.isEmpty,
+                    isReadOnly: !mayEdit,
+                    identifier: MacTasksIdentifiers.detailsAssignees,
+                    action: {
+                        assigneesShown = state.assignees.map(\.userId)
+                        openEditor = .assignees
+                    },
+                    label: {
+                        PersonInitials(names: state.assignees.map(\.name)).accessibilityHidden(true)
+                        Text(verbatim: MemberWords.line(state.assignees)).lineLimit(2)
+                    }
+                )
+                .help(mayEdit ? Text("member.assignees.edit", bundle: .module) : Text(verbatim: ""))
+                .macPopover(isPresented: isOpen(.assignees), width: 290) {
+                    MemberPicker(spaceId: spaceId, chosen: assigneesShown, models: models) { ids in
+                        openEditor = nil
+                        send(.setAssignees(ids, shown: assigneesShown))
+                    }
+                }
+            }
         }
     }
 
@@ -47,8 +81,12 @@ extension ItemDetailsPage {
             if !state.people.isEmpty {
                 FlowRow { ForEach(state.people) { personButton($0) } }
             }
-            addPersonButton
-            if let link = state.peopleLink, link.state != .derived {
+            if mayEdit {
+                addPersonButton
+            } else if state.people.isEmpty {
+                Text("details.nobody", bundle: .module).foregroundStyle(.tertiary).padding(.horizontal, 7)
+            }
+            if mayEdit, let link = state.peopleLink, link.state != .derived {
                 LinkPill(subject: .people, link: link, send: send)
             }
         }
@@ -57,7 +95,7 @@ extension ItemDetailsPage {
 
     private func personButton(_ person: EntityRef) -> some View {
         PropertyButton(identifier: MacTasksIdentifiers.detailsPersonPrefix + person.id, action: {
-            navigator.follow(.collectionItem(id: person.id, databaseKey: "people"), plain: .current)
+            navigator.follow(.collectionItem(id: person.id, databaseKey: "people", spaceId: spaceId), plain: .current)
         }, label: {
             PersonAvatar(name: person.title, color: person.color, size: 18)
             Text(verbatim: person.title).lineLimit(1)
@@ -87,7 +125,10 @@ extension ItemDetailsPage {
         PropertyRow(title: "details.company", symbol: "building.2", tint: .indigo) {
             if let company = state.company {
                 PropertyButton(identifier: MacTasksIdentifiers.detailsCompany, action: {
-                    navigator.follow(.collectionItem(id: company.id, databaseKey: "companies"), plain: .current)
+                    navigator.follow(
+                        .collectionItem(id: company.id, databaseKey: "companies", spaceId: spaceId),
+                        plain: .current
+                    )
                 }, label: { Text(verbatim: company.title).lineLimit(1) })
             } else {
                 Text("details.noCompany", bundle: .module).foregroundStyle(.tertiary).padding(.horizontal, 7)
@@ -102,7 +143,7 @@ extension ItemDetailsPage {
             FlowRow {
                 ForEach(state.hostEvents) { event in
                     PropertyButton(identifier: MacTasksIdentifiers.detailsHostPrefix + event.id, action: {
-                        navigator.follow(.item(kind: .event, id: event.id), plain: .current)
+                        navigator.follow(.item(kind: .event, id: event.id, spaceId: spaceId), plain: .current)
                     }, label: { Text(verbatim: event.title).lineLimit(1) })
                 }
             }
@@ -118,8 +159,11 @@ extension ItemDetailsPage {
         VStack(alignment: .leading, spacing: 0) {
             DetailSectionHeader(title: Text("details.files", bundle: .module), trailing: { EmptyView() })
             ForEach(state.files) { file in
-                FileRow(file: file, open: {
-                    navigator.follow(.collectionItem(id: file.id, databaseKey: "files"), plain: .current)
+                FileRow(file: file, canRemove: mayEdit, open: {
+                    navigator.follow(
+                        .collectionItem(id: file.id, databaseKey: "files", spaceId: spaceId),
+                        plain: .current
+                    )
                 }, remove: { send(.removeFile(file.id)) })
             }
         }
@@ -166,6 +210,7 @@ extension ItemDetailsPage {
 private struct FileRow: View {
 
     let file: EntityRef
+    let canRemove: Bool
     let open: () -> Void
     let remove: () -> Void
     @State private var isHovering = false
@@ -187,13 +232,15 @@ private struct FileRow: View {
             .buttonStyle(.plain)
             .help(file.title)
             .accessibilityIdentifier(MacTasksIdentifiers.filePrefix + file.id)
-            Button(action: remove) { Image(systemName: "minus.circle") }
-                .macButton(.icon)
-                .opacity(isHovering ? 1 : 0)
-                .macHelp(Text(verbatim: String(
-                    format: String(localized: "details.removeFile", bundle: .module), locale: .current, file.title
-                )))
-                .accessibilityIdentifier(MacTasksIdentifiers.fileRemovePrefix + file.id)
+            if canRemove {
+                Button(action: remove) { Image(systemName: "minus.circle") }
+                    .macButton(.icon)
+                    .opacity(isHovering ? 1 : 0)
+                    .macHelp(Text(verbatim: String(
+                        format: String(localized: "details.removeFile", bundle: .module), locale: .current, file.title
+                    )))
+                    .accessibilityIdentifier(MacTasksIdentifiers.fileRemovePrefix + file.id)
+            }
         }
         .font(MacTypography.body)
         .padding(.leading, 6)
@@ -201,7 +248,9 @@ private struct FileRow: View {
         .macRow()
         .onHover { isHovering = $0 }
         .contextMenu {
-            Button(role: .destructive, action: remove) { Text("details.invitees.remove", bundle: .module) }
+            if canRemove {
+                Button(role: .destructive, action: remove) { Text("details.invitees.remove", bundle: .module) }
+            }
         }
     }
 }

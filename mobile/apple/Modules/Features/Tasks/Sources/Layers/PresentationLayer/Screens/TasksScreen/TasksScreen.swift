@@ -10,6 +10,8 @@ struct TasksScreen: View {
 
     // MARK: - Dependencies
     @StateObject var viewModel: TasksViewModel
+    /// The model of the member picker of a shared project's tenant, with the people picked now.
+    let makeMembers: @MainActor (_ spaceId: String, _ chosen: [String]) -> any MemberPickerScreenModel
 
     // MARK: - State
     @State var query = ""
@@ -23,6 +25,8 @@ struct TasksScreen: View {
     @Environment(\.accessibilityReduceMotion)
     var reduceMotion
     @State var session: EditSession?
+    /// The member picker over the screen, opened from the open card.
+    @State var memberPick: MemberPick?
     /// The tab the person just chose, kept until the shared state says it too, so the switch does not jump back.
     @State private var pendingTab: TasksTab?
     @State var creations = TaskCreations()
@@ -46,21 +50,13 @@ struct TasksScreen: View {
         case notes
     }
 
-    /// The card that is open: a new task, or an existing one, with what the person has written in it so far.
-    struct EditSession: Equatable {
-
-        enum Target: Equatable {
-            case new
-            case existing(TaskRow)
-        }
-
-        let target: Target
-        var draft: TaskDraft
-    }
-
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> TasksViewModel) {
+    init(
+        viewModel: @autoclosure @escaping () -> TasksViewModel,
+        makeMembers: @escaping @MainActor (_ spaceId: String, _ chosen: [String]) -> any MemberPickerScreenModel
+    ) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.makeMembers = makeMembers
     }
 
     // MARK: - Body
@@ -70,6 +66,8 @@ struct TasksScreen: View {
             .navigationSubtitle(subtitle)
             .environment(\.spaceControls, controls)
             .trailingBarItems(barItems)
+            .background { moveQuestion }
+            .sheet(item: $memberPick) { pick in memberPicker(pick) }
             .alert(
                 Text("tasks.notice.title", bundle: .module),
                 isPresented: noticeShown,
@@ -80,7 +78,9 @@ struct TasksScreen: View {
             .accessibilityIdentifier(TasksIdentifiers.screen)
             .task { await viewModel.observe() }
             .onChange(of: viewModel.unsaved) { _, _ in reopenUnsaved() }
-            .onChange(of: session == nil) { _, closed in if closed { reopenUnsaved() } }
+            .onChange(of: session == nil) { _, closed in
+                if closed { reopenUnsaved() } else { viewModel.dropAwaitedDetails() }
+            }
             .onChange(of: searching || isSearching) { _, _ in reopenUnsaved() }
             .onDisappear {
                 commit()
@@ -142,6 +142,7 @@ extension TasksScreen {
             .onChange(of: viewModel.state.groups) { _, groups in creations.observe(groups) }
             .onChange(of: viewModel.state.projectId) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
+            .onChange(of: viewModel.state.assignedToMeOnly) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.habitsOnly) { _, _ in creations.settle() }
             .animation(.default, value: viewModel.state.deleted)
         }
@@ -154,9 +155,9 @@ extension TasksScreen {
             if !pinnedRows.isEmpty {
                 Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
             }
-            spaceSections
             if showsNothingMatches { nothingMatches }
             if !searching && !isSearching && controls.canEdit { addRows }
+            spaceSections
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 1)
@@ -177,8 +178,14 @@ extension TasksScreen {
         .listRowSeparator(.hidden)
     }
 
-    @ViewBuilder
+    /// A row with the controls of its own project, which the merged list gives each one.
     func rowView(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
+        rowContent(row, in: kind)
+            .environment(\.spaceControls, SpaceControls(row, in: viewModel.state))
+    }
+
+    @ViewBuilder
+    func rowContent(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
         if let card = card(for: row) {
             tracked(card)
         } else {
@@ -212,7 +219,9 @@ extension TasksScreen {
             focus: $focus,
             submit: submit,
             finish: commit,
-            openDetails: openDetails
+            openDetails: openDetails,
+            assignees: assigneesChip,
+            pickAssignees: pickAssignees
         )
     }
 
@@ -378,6 +387,7 @@ extension TasksScreen {
             parts.append(String(format: format, locale: .current, name))
         }
         if state.flaggedOnly { parts.append(String(localized: "tasks.chip.flagged", bundle: .module)) }
+        if state.assignedToMeOnly { parts.append(String(localized: "tasks.chip.assignedToMe", bundle: .module)) }
         if state.habitsOnly { parts.append(String(localized: "tasks.chip.habits", bundle: .module)) }
         return parts.joined(separator: " · ")
     }

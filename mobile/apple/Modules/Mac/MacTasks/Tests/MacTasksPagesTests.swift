@@ -1,6 +1,8 @@
+import AppKit
 import CoreKit
 import MacKit
 @testable import MacTasks
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -26,14 +28,60 @@ final class MacTasksPagesTests: XCTestCase {
         XCTAssertNil(MacTasksPages.quickCreate(.project(parentId: nil), models: models))
     }
 
-    func testAPageOfATenantHasNoPageYetSoNoPersonalModelIsMade() {
-        let models = ScriptedScreenModelFactory()
-        models.itemDetails = { _, _ in
-            XCTFail("The personal model was asked for an item of a shared project")
-            return ScriptedItemDetailsScreenModel(state: ItemDetailsState())
+    func testAPageOfATenantAsksItsModelsAndNeverThePersonalOnes() async throws {
+        for spaceId in [nil, "s"] {
+            let models = ScriptedScreenModelFactory()
+            var asked: [String?] = []
+            models.itemDetails = { _, _ in
+                asked.append(nil)
+                return ScriptedItemDetailsScreenModel(state: ItemDetailsState())
+            }
+            models.space = { id in
+                let space = ScriptedSpaceScreenModelFactory(id)
+                space.itemDetails = { _, _ in
+                    asked.append(id)
+                    return ScriptedItemDetailsScreenModel(state: ItemDetailsState())
+                }
+                return space
+            }
+            let shown = try show(.item(kind: .task, id: "i", spaceId: spaceId), models: models)
+            for _ in 0..<300 where asked.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(asked, [spaceId])
+            shown.window.close()
         }
-        for kind in [ItemKind.task, .event] {
-            XCTAssertNil(MacTasksPages.view(for: .item(kind: kind, id: "i", spaceId: "s"), models: models))
+    }
+
+    /// The shell replaces the page of an item moved under its own id. A stored occurrence gets a new id, and a moved
+    /// series is followed by the id the page has.
+    func testAnItemThatMovedUnderAnotherIdIsFollowedIntoItsTenant() async throws {
+        for (kind, expected) in [(ItemKind.task, "new"), (.event, "i")] {
+            let model = ScriptedItemDetailsScreenModel(state: ItemDetailsState(phase: .content, kind: kind, title: "T"))
+            let models = ScriptedScreenModelFactory()
+            models.itemDetails = { _, _ in model }
+            let shown = try show(.item(kind: kind, id: "i"), models: models)
+            for _ in 0..<300 where model.observations == 0 { try await Task.sleep(for: .milliseconds(10)) }
+            model.emit(.moved(itemId: "i", spaceId: "s"))
+            model.emit(.moved(itemId: "new", spaceId: "s"))
+            for _ in 0..<300 where shown.shell.calls.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(
+                shown.shell.calls, [.open(.item(kind: kind, id: expected, spaceId: "s"), .current)], "\(kind)"
+            )
+            shown.window.close()
         }
+    }
+
+    private func show(
+        _ destination: MacDestination, models: ScriptedScreenModelFactory
+    ) throws -> (window: NSWindow, shell: RecordingMacNavigator) {
+        let shell = RecordingMacNavigator()
+        let view = try XCTUnwrap(MacTasksPages.view(for: destination, models: models))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .titled, backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view.environment(\.macNavigator, shell.navigator))
+        window.orderFrontRegardless()
+        return (window, shell)
     }
 }

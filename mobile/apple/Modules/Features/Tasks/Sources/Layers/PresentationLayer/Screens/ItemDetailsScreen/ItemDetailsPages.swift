@@ -40,7 +40,12 @@ struct ProjectPickerPage: View {
                         Button { choose(project.id) } label: {
                             row(selected: state.project?.id == project.id) {
                                 Label {
-                                    Text(ProjectPath.text(project.path)).foregroundStyle(Color.primary).lineLimit(2)
+                                    HStack(spacing: 4) {
+                                        Text(ProjectPath.text(project.path))
+                                            .foregroundStyle(Color.primary)
+                                            .lineLimit(2)
+                                        if project.isShared { SharedProjectMark() }
+                                    }
                                 } icon: {
                                     Image(systemName: "square.fill")
                                         .foregroundStyle(Color(hex: project.color) ?? Color.secondary.opacity(0.4))
@@ -48,7 +53,7 @@ struct ProjectPickerPage: View {
                             }
                         }
                         .listRowButton()
-                        .accessibilityLabel(Text(project.path.joined(separator: ", ")))
+                        .accessibilityLabel(Text(choiceLabel(project)))
                         .accessibilityIdentifier(TasksIdentifiers.detailsProjectRowPrefix + project.id)
                     }
                 } footer: {
@@ -83,6 +88,11 @@ private extension ProjectPickerPage {
     /// What is typed in the search field is the shared layer's, so a page that opens again shows what it holds.
     var search: Binding<String> {
         Binding(get: { state.projectSearch }, set: { send(.searchProjects($0)) })
+    }
+
+    func choiceLabel(_ project: ProjectRef) -> String {
+        let path = project.path.joined(separator: ", ")
+        return project.isShared ? path + ", " + String(localized: "project.shared", bundle: .module) : path
     }
 
     /// Picking a project writes it and returns to the sheet.

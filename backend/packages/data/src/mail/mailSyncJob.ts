@@ -122,12 +122,16 @@ function hasDrainableImapMove(moves: Awaited<ReturnType<typeof listPendingMoves>
 
 /** Safety-net sweep: enqueues a sync for every account whose `next_expected_activity_at` is due, whatever push does. */
 export async function handleMailAccountSyncSweepTask(pool: Pool): Promise<void> {
-  await forEachActiveTenant(pool, async () => {
-    const due = await withTransaction(pool, (client) => listAccountsDueForSync(client));
-    for (const account of due) {
-      await enqueueMailAccountSync(pool, account.itemId);
-    }
-  });
+  await forEachActiveTenant(
+    pool,
+    async () => {
+      const due = await withTransaction(pool, (client) => listAccountsDueForSync(client));
+      for (const account of due) {
+        await enqueueMailAccountSync(pool, account.itemId);
+      }
+    },
+    { personalOnly: true },
+  );
 }
 
 /**

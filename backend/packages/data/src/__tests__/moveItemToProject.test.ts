@@ -14,6 +14,7 @@ import { runAsSystem, runInSpace, runInTenant, runMemberlessContentWork } from "
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { createMailThreadTaskCreateRouteHandler } from "../mail/mailThreadTaskRouteHandlers.js";
+import { ConflictError } from "../errors.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
@@ -26,10 +27,23 @@ import { createInvitationMail, ics } from "../calendar/__tests__/invitationMailF
 import { guestMails, inviteGuestByEmail } from "../testSupport/eventGuestFixture.js";
 import { setupMailAttachmentWorld } from "../testSupport/mailAttachmentFixtures.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
+import { createSession, markSessionReauthenticated } from "../auth/sessionsStore.js";
+import { deleteOwnAccount } from "../tenancy/deleteAccount.js";
+import { changeSpaceMemberRole, removeSpaceMember } from "../tenancy/spaceMembers.js";
+import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
+import { ensureEventPage } from "../calendar/eventPages.js";
+import { importSubscribedEvents } from "../calendar/subscribedEventsImport.js";
+import { readCalendarTimeline } from "../calendar/timelineRead.js";
+import { enableAppModulesForTest } from "../testSupport/appModuleFixtures.js";
+import { openSeriesDay } from "../testSupport/seriesDayFixture.js";
+import { createTranscriptRecord } from "../testSupport/transcriptFixtures.js";
+import { listSharedSourceDocIds } from "../projectTransfer/transferPagesStore.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import {
   FakeCalendarProvider,
   remoteEvent,
+  runQueuedPairingJobs,
   syncAccountCalendars,
   syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
@@ -354,6 +368,226 @@ describe("what hangs on a project that is moved in", () => {
   });
 });
 
+/** A subscribed feed of one meeting with this title. */
+const townhall = (name: string) =>
+  [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Test//EN",
+    "BEGIN:VEVENT",
+    "UID:townhall@example.test",
+    `SUMMARY:${name}`,
+    "DTSTART:20270107T090000",
+    "DTEND:20270107T100000",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+
+/** Moves the item and runs the transfer the move left to a job. */
+async function movedIn(person: ShareOwner, itemId: string, projectId: string): Promise<void> {
+  const result = await move(person, itemId, projectId);
+  if (result.kind === "transfer") await runTransferStrictly(pool, result.transferId);
+}
+
+describe("what goes with the item that is moved in", () => {
+  it.each(["file", "transcript"] as const)(
+    "takes a recording and its transcript when the %s is named",
+    async (named) => {
+      const { owner, root: project, shared } = await sharedProject();
+      await owner.world.run(() => enableAppModulesForTest(pool, "transcripts"));
+      const file = await fileWith(owner, "standup.m4a");
+      const transcript = (
+        await owner.world.run(() =>
+          createTranscriptRecord(pool, owner.world.databaseId("transcripts"), {
+            name: "Standup",
+            link: `alldots://items/${file}`,
+          }),
+        )
+      ).id;
+
+      await movedIn(owner, named === "file" ? file : transcript, project);
+
+      expect({ file: await tenantsOf(file), transcript: await tenantsOf(transcript) }).toEqual({
+        file: [shared.spaceId],
+        transcript: [shared.spaceId],
+      });
+    },
+  );
+
+  it.each([
+    { levels: 9, moved: true },
+    { levels: 10, moved: false },
+  ])("moves a tree of $levels levels under a shared project only within the depth of the tree", async (tree) => {
+    const { owner, root: project, shared } = await sharedProject();
+    const chain = await owner.world.newChain(tree.levels);
+
+    // A tree past the depth fails for good in the request, which answers that the item cannot go there.
+    const outcome = await movedIn(owner, chain[0]!, project).then(
+      () => "moved",
+      (error: unknown) => (error instanceof ConflictError ? error.code : error),
+    );
+
+    expect(outcome).toBe(tree.moved ? "moved" : "item_not_shareable");
+    expect(await transferStates(chain[0]!)).toEqual([tree.moved ? "done" : "failed"]);
+    const holder = tree.moved ? shared.spaceId : owner.tenantId;
+    for (const id of chain) expect(await tenantsOf(id), id).toEqual([holder]);
+  });
+
+  it("takes the whole series of events when one day of it is named", async () => {
+    const { owner, root: project, shared } = await sharedProject();
+    const series = await item(owner, "events", {
+      name: "Watering",
+      date: "2027-03-03",
+      timeFrom: "08:00",
+      recurrence: { kind: "weekdays", days: ["wed"] },
+    });
+    const day = await owner.world.run(() => openSeriesDay(pool, series, "2027-03-10", owner.userId));
+
+    await movedIn(owner, day, project);
+
+    for (const id of [series, day]) {
+      expect(await tenantsOf(id), id).toEqual([shared.spaceId]);
+      expect(await projectsOf(id), id === series ? "series" : "day").toEqual([project]);
+    }
+  });
+
+  it("adds the conversation of a project an editor moves in, and links it to the task there", async () => {
+    const { root: project, shared } = await sharedProject();
+    const { editor } = shared;
+    const own = await editor.world.newProject({ name: "Beds" });
+    const account = await addMailAccount(pool, editor);
+    const { threadItemId } = await receiveMail(pool, account, { id: "<editor-task@x>", day: 1 });
+    const task = await editor.world.newLinkedItem("tasks", "project", own, { name: "Answer" });
+    await editor.world.link("threads", "project", threadItemId, own);
+    await editor.world.link("threads", "tasks", threadItemId, task);
+    await editor.world.run(() =>
+      withTransaction(pool, (client) =>
+        updateItemWithClient(
+          client,
+          {
+            databaseId: editor.world.databaseId("threads"),
+            itemId: threadItemId,
+            propertiesPatch: { suggestedProject: { projectId: project, spaceId: shared.spaceId } },
+          },
+          { allowedSystemKeys: ["suggestedProject"] },
+        ),
+      ),
+    );
+    await clearQueue(adminPool);
+
+    await movedIn(editor, own, project);
+    await copyConversations(adminPool, pool);
+
+    const { rows } = await adminPool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM mail_threads t
+         JOIN item_relations r ON r.tenant_id = t.tenant_id AND t.item_id IN (r.item_a, r.item_b)
+        WHERE t.tenant_id = $1 AND $2 IN (r.item_a, r.item_b)`,
+      [shared.spaceId, task],
+    );
+    expect(rows).toEqual([{ n: 1 }]);
+    const { rows: suggestions } = await adminPool.query<{ tenant_id: string }>(
+      "SELECT tenant_id FROM items WHERE properties ? 'suggestedProject' AND tenant_id = ANY($1::uuid[])",
+      [[shared.spaceId, editor.tenantId]],
+    );
+    expect(suggestions).toEqual([{ tenant_id: editor.tenantId }]);
+  });
+
+  it("goes on following the feed of the editor who moves a subscribed event, while they may write", async () => {
+    const { owner, root: project, shared } = await sharedProject();
+    const { editor } = shared;
+    const calendar = (
+      await editor.world.run(() =>
+        withTransaction(pool, (client) =>
+          createItemWithClient(
+            client,
+            {
+              databaseId: editor.world.databaseId("calendars"),
+              properties: { name: "Feed", color: "#8E8E93", kind: "subscription" },
+            },
+            { allowedSystemKeys: ["kind"], systemOwnerProcess: CALENDAR_MODULE_ID },
+          ),
+        ),
+      )
+    ).id;
+    const importFeed = (name: string) =>
+      editor.world.run(() =>
+        withTransaction(pool, (client) =>
+          importSubscribedEvents(client, { calendarItemId: calendar, body: townhall(name) }),
+        ),
+      );
+    await importFeed("Townhall");
+    const { rows: feed } = await adminPool.query<{ id: string }>(
+      "SELECT id FROM items WHERE tenant_id = $1 AND database_id = $2",
+      [editor.tenantId, editor.world.databaseId("subscribedEvents")],
+    );
+    const companion = (
+      await editor.world.run(() =>
+        withTransaction(pool, (client) =>
+          ensureEventPage(client, feed[0]!.id, {
+            writer: { writerKind: "user" },
+            actingUserId: editor.userId,
+            humanWriterUserId: editor.userId,
+          }),
+        ),
+      )
+    ).eventId;
+
+    await movedIn(editor, companion, project);
+    await runQueuedPairingJobs(adminPool, pool, editor.tenantId);
+    await importFeed("Townhall moved");
+    await runQueuedPairingJobs(adminPool, pool, editor.tenantId);
+
+    expect((await rowsOf(companion)).map((row) => [row.tenant_id, row.properties.name])).toEqual([
+      [shared.spaceId, "Townhall moved"],
+    ]);
+
+    // What the editor's own tenant puts into their timeline: the feed's entry, unless it is left out.
+    const feedEntries = async () => {
+      const timeline = await editor.world.run(() =>
+        withTransaction(pool, (client) =>
+          readCalendarTimeline(client, { from: "2027-01-07", to: "2027-01-07", shape: "full" }),
+        ),
+      );
+      return timeline.items.flatMap((entry) => ("title" in entry ? [entry.title] : []));
+    };
+    const events = (
+      await adminPool.query<{ database_id: string }>("SELECT database_id FROM items WHERE tenant_id = $1 AND id = $2", [
+        shared.spaceId,
+        companion,
+      ])
+    ).rows[0]!.database_id;
+    const byOwner = async (work: () => Promise<unknown>) => {
+      await runInSpace(shared.spaceId, { userId: owner.userId, role: "owner" }, work);
+      await runQueuedPairingJobs(adminPool, pool, shared.spaceId);
+    };
+    const user = { writerKind: "user" } as const;
+    expect(await feedEntries()).toEqual([]);
+    await byOwner(() => createChokePoint(pool).softDeleteItem(events, companion, owner.userId, user));
+    expect(await feedEntries()).toEqual(["Townhall moved"]);
+    await byOwner(() => createChokePoint(pool).restoreItem(events, companion, owner.userId, user));
+    expect(await feedEntries()).toEqual([]);
+
+    const kept = async () =>
+      (await adminPool.query("SELECT 1 FROM shared_companion_events WHERE tenant_id = $1", [editor.tenantId])).rowCount;
+    expect(await kept()).toBe(1);
+    await runInSpace(shared.spaceId, { userId: owner.userId, role: "owner" }, () =>
+      changeSpaceMemberRole(pool, {
+        spaceId: shared.spaceId,
+        actorUserId: owner.userId,
+        memberUserId: editor.userId,
+        role: "viewer",
+      }),
+    );
+    await runQueuedPairingJobs(adminPool, pool, editor.tenantId);
+    expect(await kept()).toBe(0);
+    expect(await feedEntries()).toEqual(["Townhall moved"]);
+    await importFeed("Townhall again");
+    await runQueuedPairingJobs(adminPool, pool, editor.tenantId);
+    expect((await rowsOf(companion))[0]?.properties.name).toBe("Townhall moved");
+  });
+});
+
 describe("a task made from a mail conversation of the shared project", () => {
   it("is assigned to the editor who makes it, alone", async () => {
     const owner = await newShareOwner(adminPool, pool);
@@ -483,7 +717,7 @@ describe("a refused move", () => {
     const cases: [string, ShareOwner, string, string | null, object][] = [
       ["the owner moves between two of theirs", owner, task, second.root, notShareable],
       ["a subproject between two of theirs", owner, sub, second.root, notShareable],
-      ["into one they only edit", owner, task, foreign.root, notShareable],
+      ["into one they only edit", owner, task, foreign.root, { code: "space_owner_required" }],
       ["an editor moves out", shared.editor, task, null, { code: "space_owner_required" }],
       ["a viewer moves out", viewer, task, null, { code: "space_read_only" }],
       ["a viewer moves in", viewer, viewers, project, { code: "space_read_only" }],
@@ -668,6 +902,100 @@ describe("a move that was accepted and failed for good", () => {
     expect((await notices(shared.editor.tenantId)).map((notice) => notice.body)).toEqual([
       "An item without a name stayed where it was. You can try to move it again.",
     ]);
+  });
+});
+
+describe("a move beside what the shared project already holds", () => {
+  const copiesIn = async (spaceId: string) =>
+    (
+      await adminPool.query<{ kind: string; original_id: string; copy_id: string }>(
+        "SELECT kind, original_id, copy_id FROM project_transfer_copies WHERE space_tenant_id = $1 AND kind <> 'database'",
+        [spaceId],
+      )
+    ).rows;
+  const linksOf = async (tenantId: string, id: string) =>
+    (
+      await adminPool.query<{ other: string }>(
+        `SELECT CASE WHEN item_a = $2 THEN item_b ELSE item_a END AS other FROM item_relations
+          WHERE tenant_id = $1 AND $2 IN (item_a, item_b)`,
+        [tenantId, id],
+      )
+    ).rows.map((row) => row.other);
+
+  it("uses the copy of a person, makes a purged one anew and keeps the health records' rows", async () => {
+    const { owner, root: project, shared } = await sharedProject();
+    const person = await item(owner, "people", { name: "Petra" });
+    const recovery = await owner.world.newProject({ name: "Recovery" });
+    const record = await item(owner, "healthRecords", { name: "Knee" });
+    await owner.world.link("healthRecords", "projects", record, recovery);
+    await move(owner, recovery, project);
+    for (const transfer of (
+      await adminPool.query<{ id: string }>("SELECT id FROM project_transfers WHERE project_item_id = $1", [recovery])
+    ).rows) {
+      await runTransferStrictly(pool, transfer.id);
+    }
+    const tasks = [];
+    for (const name of ["Call", "Write", "Visit"]) {
+      const task = await item(owner, "tasks", { name });
+      await owner.world.link("tasks", "people", task, person);
+      tasks.push(task);
+    }
+
+    for (const task of tasks.slice(0, 2)) await move(owner, task, project);
+    const rows = await copiesIn(shared.spaceId);
+    const copies = rows.filter((row) => row.kind === "person" && row.original_id === person);
+    expect(copies).toHaveLength(1);
+    const copy = copies[0]!.copy_id;
+    for (const task of tasks.slice(0, 2)) expect(await linksOf(shared.spaceId, task)).toContain(copy);
+    expect(rows.filter((row) => row.kind === "healthRecord")).toHaveLength(1);
+
+    await adminPool.query("DELETE FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b)", [
+      shared.spaceId,
+      copy,
+    ]);
+    await adminPool.query("DELETE FROM items WHERE tenant_id = $1 AND id = $2", [shared.spaceId, copy]);
+    await move(owner, tasks[2]!, project);
+
+    const after = (await copiesIn(shared.spaceId)).filter((row) => row.original_id === person);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.copy_id).not.toBe(copy);
+    expect(await linksOf(shared.spaceId, tasks[2]!)).toContain(after[0]!.copy_id);
+  });
+
+  it("keeps the pages it brought as originals of the sharing", async () => {
+    const { owner, root: project, shared } = await sharedProject();
+    const task = await item(owner, "tasks", { name: "Draft" });
+    await owner.world.run(() => writePageTextBlocks(pool, task, ["First"]));
+
+    await runTransferStrictly(pool, await accepted(owner, task, project));
+
+    const originals = await runInTenant(owner.tenantId, () =>
+      withTransaction(pool, (client) => listSharedSourceDocIds(client, shared.spaceId)),
+    );
+    expect(originals.size).toBe(1);
+  });
+
+  it("ends a waiting move of anybody when the account deletion takes the space", async () => {
+    const { owner, editor, task, transferId, shared } = await movePrepared();
+    await removeSpaceMember(pool, { spaceId: shared.spaceId, actorUserId: owner.userId, memberUserId: editor.userId });
+    const session = await createSession(adminPool, {
+      userId: owner.userId,
+      tokenHash: randomUUID(),
+      platform: "web",
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
+    await runAsSystem("test", () =>
+      withTransaction(adminPool, (client) =>
+        markSessionReauthenticated(client, { userId: owner.userId, sessionId: session.id }),
+      ),
+    );
+    await runAsSystem("test", () =>
+      deleteOwnAccount(pool, { userId: owner.userId, tenantId: owner.tenantId, sessionId: session.id }),
+    );
+
+    expect(await transferStates(task)).toEqual(["cancelled"]);
+    await runToEnd(transferId);
+    expect(await notices(editor.tenantId)).toHaveLength(1);
   });
 });
 

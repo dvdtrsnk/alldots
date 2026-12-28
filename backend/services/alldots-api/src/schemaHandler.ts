@@ -1,49 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import {
-  withTransaction,
-  ChokePointError,
-  generateSchemaProjection,
-  toManifestLocale,
-  type SchemaDatabaseProjection,
-  describeModuleToolFailure,
-} from "@alldots/data";
-import type { ModuleDatabaseProjection } from "@alldots/module-registry";
+import { ChokePointError, toManifestLocale, describeModuleToolFailure } from "@alldots/data";
 import type { Pool } from "pg";
 import { toErrorResponseBody, toPublicErrorBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";
 import { openRequestScope } from "./adapter/requestScope.js";
 import { runFromEndedSpace } from "./adapter/movedPages.js";
 import { logger } from "./logger.js";
-
-/**
- * The declared facet bar property of each database, by key. A declaration is published only when the database has a
- * `select` or `multi_select` property of that key; any other declaration is a configuration error and throws naming
- * only the database key.
- */
-function resolveFacetBarProperties(
-  databases: readonly SchemaDatabaseProjection[],
-  declarations: readonly Pick<ModuleDatabaseProjection, "key" | "facetBarProperty">[],
-): Map<string, string> {
-  const declared = new Map(
-    declarations.flatMap(({ key, facetBarProperty }) =>
-      facetBarProperty === undefined ? [] : [[key, facetBarProperty] as const],
-    ),
-  );
-  const resolved = new Map<string, string>();
-  for (const database of databases) {
-    if (database.key === null) continue;
-    const propertyKey = declared.get(database.key);
-    if (propertyKey === undefined) continue;
-    const property = database.properties.find((candidate) => candidate.key === propertyKey);
-    if (property?.type !== "select" && property?.type !== "multi_select") {
-      throw new Error(
-        `The declared facet bar property of database '${database.key}' is not a select or multi_select property`,
-      );
-    }
-    resolved.set(database.key, propertyKey);
-  }
-  return resolved;
-}
+import { readSchemaBody, type ModuleRegistryOfSchema } from "./schemaBody.js";
 
 /**
  * The localized, system-wide projection of every database, property, option, view type and module
@@ -53,10 +16,7 @@ function resolveFacetBarProperties(
  * Locale comes only from the caller's `users.locale`; there is deliberately no parameter to
  * override it. Databases of a disabled app module, and the relation properties into them, are left out.
  */
-export function createSchemaRequestListener(
-  pool: Pool,
-  moduleRegistry: Parameters<typeof generateSchemaProjection>[1],
-) {
+export function createSchemaRequestListener(pool: Pool, moduleRegistry: ModuleRegistryOfSchema) {
   async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
 
@@ -75,20 +35,7 @@ export function createSchemaRequestListener(
         }
 
         const locale = toManifestLocale(identity.user.locale);
-
-        const declarations = await moduleRegistry.getDatabases();
-        const projection = await withTransaction(pool, (client) =>
-          generateSchemaProjection(client, moduleRegistry, { locale, person: true }),
-        );
-        // Checked against the properties this response publishes; a refused declaration fails the request (500).
-        const facetBarProperties = resolveFacetBarProperties(projection.databases, declarations);
-        sendJson(res, 200, {
-          ...projection,
-          databases: projection.databases.map((db) => {
-            const facetBarProperty = db.key === null ? undefined : facetBarProperties.get(db.key);
-            return { ...db, ...(facetBarProperty === undefined ? {} : { facetBarProperty }) };
-          }),
-        });
+        sendJson(res, 200, await readSchemaBody(pool, moduleRegistry, locale));
       };
       let scope: Awaited<ReturnType<typeof openRequestScope>>;
       try {

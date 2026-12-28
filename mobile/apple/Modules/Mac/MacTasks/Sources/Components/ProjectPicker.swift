@@ -9,16 +9,26 @@ struct ProjectChoice: Identifiable, Equatable {
     let id: String?
     let title: String
     var color: String?
+    /// It is the root of a shared project.
+    var isShared = false
     /// The names above the project, the top-level one first.
     var ancestors: [String] = []
     /// How many tasks the choice leaves, in a filter.
     var count: Int?
 
     // MARK: - Init
-    init(_ id: String?, title: String, color: String? = nil, ancestors: [String] = [], count: Int? = nil) {
+    init(
+        _ id: String?,
+        title: String,
+        color: String? = nil,
+        isShared: Bool = false,
+        ancestors: [String] = [],
+        count: Int? = nil
+    ) {
         self.id = id
         self.title = title
         self.color = color
+        self.isShared = isShared
         self.ancestors = ancestors
         self.count = count
     }
@@ -28,13 +38,20 @@ struct ProjectChoice: Identifiable, Equatable {
             option.id,
             title: option.title,
             color: option.color,
+            isShared: option.isShared,
             ancestors: option.ancestors,
             count: showsCount ? option.count : nil
         )
     }
 
     init(_ project: ProjectRef) {
-        self.init(project.id, title: project.title, color: project.color, ancestors: project.ancestors)
+        self.init(
+            project.id,
+            title: project.title,
+            color: project.color,
+            isShared: project.isShared,
+            ancestors: project.ancestors
+        )
     }
 }
 
@@ -73,7 +90,7 @@ struct ProjectPicker: View {
             } else {
                 ProjectDot(color: choice.color).frame(width: 18)
             }
-            Text(verbatim: choice.title).lineLimit(1).layoutPriority(1)
+            ProjectName(name: choice.title, isShared: choice.isShared).layoutPriority(1)
             if !choice.ancestors.isEmpty {
                 Text(verbatim: ProjectPath.text(choice.ancestors))
                     .font(MacTypography.caption)

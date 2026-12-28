@@ -1292,7 +1292,18 @@ export const SPACE_ROUTE_PARTS = 3;
 
 /** The space form of the entries of part `part` (1-based), on a space world of the file's own. */
 export function registerSpaceRoutePart(part: number): void {
-  describe(`the space form of every route, part ${part} of ${SPACE_ROUTE_PARTS}`, () => {
+  registerSpaceRoutes(
+    `the space form of every route, part ${part} of ${SPACE_ROUTE_PARTS}`,
+    (_entry, index) => index % SPACE_ROUTE_PARTS === part - 1,
+  );
+}
+
+/** The space form of the entries `selects` names, on a space world of the file's own. */
+export function registerSpaceRoutes(
+  title: string,
+  selects: (entry: (typeof API_ENTRIES)[number], index: number) => boolean,
+): void {
+  describe(title, () => {
     let otherSpaceRows: SpaceRowIds;
     let ownerRows: SpaceRowIds;
 
@@ -1329,7 +1340,7 @@ export function registerSpaceRoutePart(part: number): void {
     });
 
     API_ENTRIES.forEach((entry, index) => {
-      if (index % SPACE_ROUTE_PARTS !== part - 1) return;
+      if (!selects(entry, index)) return;
       const label = `${entry.space ?? "personal only"}: ${entry.name} (${entry.method} ${entry.path})`;
       const everyone = (): Member[] => {
         const { owner, editor, viewer, onlyB, nobody } = spaceWorld;

@@ -12,6 +12,9 @@ struct TaskDraft: Equatable {
     var timeTo: String?
     var projectId: String?
     var flagged = false
+    /// Whom the task is for, by user id, as picked in the card; `nil` leaves what the task has, and on a new task the
+    /// choice to the server, which gives it to its maker.
+    var assignees: [String]?
 
     // MARK: - Init
     /// The card of a new task, holding the day and the project the list presets.
@@ -39,6 +42,7 @@ struct TaskDraft: Equatable {
         timeFrom = task.timeFrom
         projectId = task.projectId
         flagged = task.flagged
+        assignees = task.assignees
     }
 
     // MARK: - Values
@@ -63,6 +67,18 @@ struct TaskDraft: Equatable {
         if time == nil { timeTo = nil }
     }
 
+    /// Puts the task in another project. A project of another tenant, and none, forgets the people picked: they are
+    /// members of the tenant left, and a move gives the task to the person who moves it.
+    mutating func setProject(_ id: String?, in projects: [TaskFilterOption]) {
+        if Self.space(of: id, in: projects) != Self.space(of: projectId, in: projects) { assignees = nil }
+        projectId = id
+    }
+
+    /// The shared project's tenant the project `id` is in; `nil` for a personal project and for none.
+    static func space(of id: String?, in projects: [TaskFilterOption]) -> String? {
+        projects.first { $0.id == id }?.spaceId
+    }
+
     // MARK: - Actions
     /// The action that creates this draft as a task; `nil` for a blank title.
     func addAction(openDetails: Bool = false) -> TasksAction? {
@@ -74,7 +90,8 @@ struct TaskDraft: Equatable {
             timeFrom: timeFrom,
             projectId: projectId,
             flagged: flagged,
-            openDetails: openDetails
+            openDetails: openDetails,
+            assignees: assignees
         )
     }
 
@@ -87,14 +104,19 @@ struct TaskDraft: Equatable {
         if date != row.date || timeFrom != row.timeFrom || timeTo != row.timeTo {
             actions.append(.reschedule(taskId: row.id, date: date, timeFrom: timeFrom, timeTo: timeTo))
         }
+        if let assignees, Set(assignees) != Set(row.assignees.map(\.userId)) {
+            actions.append(.setAssignees(taskId: row.id, userIds: assignees))
+        }
         if projectId != row.projectId { actions.append(.moveToProject(taskId: row.id, projectId: projectId)) }
         return actions
     }
 
     /// The change of `row` that leaving the card sends, with what the card showed of the task; `nil` when nothing
-    /// differs.
-    func change(of row: TaskRow) -> TasksAction? {
-        let actions = actions(changing: row)
+    /// differs. People picked for a task that `live` shows in another tenant by now are dropped: the move gave it.
+    func change(of row: TaskRow, live: TaskRow? = nil) -> TasksAction? {
+        var draft = self
+        if let live, live.spaceId != row.spaceId { draft.assignees = nil }
+        let actions = draft.actions(changing: row)
         return actions.isEmpty ? nil : .batch(actions, shown: ShownTask(row))
     }
 }

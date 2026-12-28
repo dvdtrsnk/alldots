@@ -38,10 +38,10 @@ describe("the move of an item to a project", () => {
     });
 
     const moved = await call(editor, "POST", path(id), { projectId: root });
-    expect(moved).toMatchObject({ status: 200, space: spaceId, body: { id, properties: { name: "Sow" } } });
+    expect(moved).toMatchObject({ status: 200, space: spaceId, body: { item: { id, properties: { name: "Sow" } } } });
 
     // A device that was offline changes the task at the version it read, at the address it knows.
-    const { version } = itemBody.parse(moved.body);
+    const { version } = itemBody.parse((moved.body as { item: unknown }).item);
     const changed = await call(editor, "PATCH", `/api/items/${id}`, {
       properties: { name: "Sow early" },
       ifVersion: version,
@@ -83,7 +83,7 @@ describe("the move of an item to a project", () => {
     expect((await call(editor, "POST", path(id), { projectId: root })).status).toBe(200);
 
     const within = await call(editor, "POST", path(id, spaceId), { projectId: root });
-    expect(within).toMatchObject({ status: 200, space: null, body: { id } });
+    expect(within).toMatchObject({ status: 200, space: null, body: { item: { id } } });
     expect(await call(editor, "POST", path(id, spaceId), { projectId: null })).toMatchObject({
       status: 403,
       body: { error: { code: "space_owner_required" } },

@@ -5,7 +5,7 @@ import { runInTenant } from "@alldots/shared";
 import { enqueueRemindersResync } from "../calendar/remindersResync.js";
 import { lockTrashPurge } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
-import { ConflictError } from "../errors.js";
+import { ConflictError, ValidationError } from "../errors.js";
 import {
   listProposalsNamingItems,
   lockProposalsNamingItems,
@@ -25,6 +25,7 @@ import { readEventsInTheWay } from "./parts/eventKinds.js";
 import type { PartInsert } from "./parts/part.js";
 import {
   attachToProject,
+  COPY_KINDS,
   detachFromFormerProjects,
   readTransferFacts,
   readTransferSet,
@@ -127,7 +128,13 @@ async function moveOnce({ pool, transfer, hold }: TransferRun, target: SystemSch
       for (const insert of inserts) await insert(half, copies);
       await assignMovedTasks(client, itemIds, moving.ownerUserId);
       if (targetId !== null) {
-        await attachToProject(client, targetId, attached);
+        try {
+          await attachToProject(client, targetId, attached);
+        } catch (error) {
+          // The tree guard's refusal stands however often the move is tried.
+          if (!(error instanceof ValidationError)) throw error;
+          throw new TransferFailedError("project_not_shareable", { cause: error });
+        }
       } else {
         await setSpaceProject(client, moving.projectItemId);
         await transitionTenantStatus(client, moving.spaceTenantId, ["provisioning"], "active");
@@ -146,12 +153,12 @@ async function moveOnce({ pool, transfer, hold }: TransferRun, target: SystemSch
  * locked, so no other move of these originals is under way.
  */
 async function refreshCopyMap({ client, transfer }: TransferHalf, facts: SpaceFacts): Promise<void> {
-  for (const kind of ["person", "company", "file", "page"] as const) {
+  for (const kind of COPY_KINDS) {
     for (const copy of (await listCopies(client, transfer.spaceTenantId, kind)).values()) {
       if (!facts.knownCopyIds.has(copy)) throw new ProjectSetChangedError();
     }
   }
-  await forgetGoneCopies(client, transfer.spaceTenantId, facts.presentCopyIds);
+  await forgetGoneCopies(client, transfer.spaceTenantId, facts.presentCopyIds, COPY_KINDS);
 }
 
 /** The copies the move links to are held in the space; one that went since the facts were read fails the move. */

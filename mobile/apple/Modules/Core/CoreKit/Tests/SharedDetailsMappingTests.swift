@@ -337,6 +337,8 @@ extension SharedDetailsMappingTests {
         XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, skipped: true)).repeatLock, .skipped)
         XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, missed: true)).repeatLock, .missed)
         XCTAssertNil(Details.state(detailsState(.content, repeat: .weekly)).repeatLock)
+        XCTAssertTrue(Details.state(detailsState(.content, repeat: .weekly, readOnly: true)).takesHabitSwitch)
+        XCTAssertFalse(Details.state(detailsState(.content, readOnly: true)).takesHabitSwitch)
         XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly)).repeatRevision, 3)
         XCTAssertNil(Details.state(detailsState(.content, done: true)).repeatLock)
     }

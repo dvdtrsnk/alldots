@@ -685,7 +685,7 @@ it("says of the result of a confirmed card where it is, and refuses to undo it",
   expect(rows).toEqual([{ tenant_id: shared.spaceTenantId, deleted_at: null }]);
 });
 
-it("lets a card it closed be reopened, which is then invalid", async () => {
+it("lets a card it closed be reopened, which then goes into the project's space", async () => {
   const { world } = owner;
   const root = await world.newProject({ name: "Greenhouse" });
   const cardId = await createTaskCard(pool, world, root);
@@ -698,8 +698,10 @@ it("lets a card it closed be reopened, which is then invalid", async () => {
 
   const identity = { user: { id: owner.userId } };
   await world.run(() => createReopenProposalRouteHandler(pool)({ params: { id: cardId }, body: {}, identity }));
+  expect((await cardProperties())?.status).toBe("proposed");
+  await world.run(() => createConfirmProposalRouteHandler(pool)({ params: { id: cardId }, body: {}, identity }));
 
-  expect((await cardProperties())?.status).toBe("invalid");
+  expect((await cardProperties())?.results).toEqual([expect.objectContaining({ spaceId: shared.spaceTenantId })]);
 });
 
 it("leads the pointers of an earlier share to the space of an item that is shared later", async () => {

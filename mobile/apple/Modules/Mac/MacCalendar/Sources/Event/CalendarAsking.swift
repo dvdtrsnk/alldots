@@ -12,6 +12,8 @@ protocol CalendarAsking: AnyObject {
     func askOccurrence(near window: NSWindow?, answer: @escaping @MainActor (Bool?) -> Void)
     /// Says that a change was refused.
     func tell(_ failure: FailureKind?, near window: NSWindow?, done: @escaping @MainActor () -> Void)
+    /// Says that a change of an event synced with another member's calendar was refused.
+    func tellBindingRefused(near window: NSWindow?, done: @escaping @MainActor () -> Void)
     /// Takes away what is on screen; a question is then answered with nil.
     func withdraw()
 }
@@ -31,6 +33,14 @@ final class CalendarAlerts {
         // AppKit gives Escape only to a button titled Cancel in English.
         alert.addButton(withTitle: String(localized: "calendar.scope.cancel", bundle: .module)).keyEquivalent = "\u{1b}"
         return alert
+    }
+
+    private func showProblem(_ message: String, near window: NSWindow?, done: @escaping @MainActor () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "calendar.problem.title", bundle: .module)
+        alert.informativeText = message
+        alert.addButton(withTitle: String(localized: "calendar.problem.dismiss", bundle: .module))
+        show(alert, near: window) { _ in done() }
     }
 
     private func show(
@@ -82,11 +92,11 @@ extension CalendarAlerts: CalendarAsking {
     }
 
     func tell(_ failure: FailureKind?, near window: NSWindow?, done: @escaping @MainActor () -> Void) {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "calendar.problem.title", bundle: .module)
-        alert.informativeText = failure.macMessage
-        alert.addButton(withTitle: String(localized: "calendar.problem.dismiss", bundle: .module))
-        show(alert, near: window) { _ in done() }
+        showProblem(failure.macMessage, near: window, done: done)
+    }
+
+    func tellBindingRefused(near window: NSWindow?, done: @escaping @MainActor () -> Void) {
+        showProblem(String(localized: "details.binding.refused", bundle: .module), near: window, done: done)
     }
 
     func withdraw() {

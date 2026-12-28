@@ -1710,9 +1710,9 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
 ### Subscribed events
 
 - A companion that moved into a space is refreshed there by the feed's import (`sharedCompanionJob.ts`), from the
-  owner's `shared_companion_events`. When that owner hands the space over or leaves it, a job of their personal
-  tenant deletes their rows of the space: the feed's own entry shows again, and the Event in the space is refreshed no
-  more.
+  `shared_companion_events` of the member who moved it, an owner or editor. When that member hands the space over,
+  loses it or becomes its viewer, a job of their personal tenant deletes their rows of the space: the feed's own entry shows again, and the
+  Event in the space is refreshed no more.
 - A master row stores `recurrenceRule` (RRULE text), `exceptionDates`; an override row stores `recurrenceId`. Rows are
   identified by `(calendar, uid, recurrenceId)`.
 - Series are expanded on read in the subscribed source by the shared `calendar/recurrenceExpansion.ts`; nothing of
@@ -2672,6 +2672,10 @@ recordings, and the recordings not transcribed yet that a `recording_requests` r
 - Match (`transcription/transcriptEventMatch.ts`): one live candidate links directly as `system`; zero or several create
   one `kind = 'transcript'` card. With several, one bracketed paid call (`operation: 'transcript_event_match'`) may
   recommend a candidate; the recommendation only shapes the card, and the checkpoint on the Files item gates repeats.
+  A personal recording that also overlaps an event of a shared project is never linked directly: with own candidates it
+  gets the card, without any it stays unlinked (`recordingOverlapsSharedEvent`).
+  The spaces are read before the match's transaction, which cannot lock their rows, so an event a space gets after that
+  read does not hold the link back.
   A space has no Processing proposals database; see *Transcription in a space*.
 - Recurring Events: virtual occurrences are candidates but never linked directly; the card targets
   `<seriesId>@<date>` and `confirmProposalWithClient` materializes the occurrence and writes the edge in one transaction.

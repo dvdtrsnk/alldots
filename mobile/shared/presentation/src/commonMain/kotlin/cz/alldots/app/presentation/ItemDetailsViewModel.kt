@@ -84,6 +84,33 @@ internal class ItemDetailsDependencies(
     val items: ItemRepository get() = undo.items
     val attendance: EventAttendanceRepository = details.attendance
     val habits: HabitsRepository = details.habits
+
+    /** The person's own people with no copy in the shared project, none for a member who only reads. */
+    suspend fun ownPeople(
+        query: String,
+        readOnly: Boolean,
+    ): RepositoryResult<List<EntityRef>> {
+        val source = choices?.copies
+        val spaceId = choices?.own?.spaceId
+        if (source == null || spaceId == null || readOnly) return RepositoryResult.Content(emptyList())
+        return source.own(spaceId, PEOPLE_RELATION, query).map { rows -> rows.map { EntityRef(it.id, it.title) } }
+    }
+
+    /**
+     * [change] once more against the item as the server holds it now, which [reload] reads, when [first] refused it, most
+     * often because the item changed elsewhere since it was read; else [first]. The caller leaves out a split of a series,
+     * whose refusal does not come from a version. A change of a space is not made again either: it was compared with what
+     * another member wrote.
+     */
+    suspend fun madeAgain(
+        change: ItemChange,
+        first: RepositoryResult<WorkItem>,
+        reload: suspend () -> RepositoryResult<WorkItem>,
+    ): RepositoryResult<WorkItem> {
+        val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
+        val fresh = if (refused && access == null) reload() else null
+        return if (fresh is RepositoryResult.Content) items.guardedUpdate(fresh.value, change) else first
+    }
 }
 
 /**
@@ -162,7 +189,7 @@ class ItemDetailsViewModel internal constructor(
     private val choiceFlow = ItemDetailsChoicesFlow(
         host, dependencies,
         ItemDetailsChoiceCallbacks(
-            current = { choices }, ownPeople = ::ownPeople, setOwn = { ownChoices = it },
+            current = { choices }, ownPeople = { dependencies.ownPeople(it, readOnly) }, setOwn = { ownChoices = it },
             setHandMade = { handMadeSpace = it },
             finished = { found ->
                 if (found != null) choices = found
@@ -170,6 +197,9 @@ class ItemDetailsViewModel internal constructor(
             },
         ),
     )
+    private val sharedMark: ItemDetailsSharedMark? = dependencies.choices?.let { choices ->
+        ItemDetailsSharedMark(viewModelScope, choices.catalog) { publish() }
+    }
     private val writes = ItemDetailsWrites(viewModelScope)
     private var pendingWrites = 0
 
@@ -364,8 +394,7 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.DeleteFollowing ->
                 if (staying()) delete(undoable = false) { dependencies.items.deleteFollowing(it) }
             // The change was asked for while the person could still make it: a locked sheet only ends the question.
-            is ItemDetailsAction.ApplyScope ->
-                answerScope(action.scope.takeUnless { readOnly || calendarLocked || !staying() })
+            is ItemDetailsAction.ApplyScope -> answerScope(action.scope.takeIf { takesScoped() })
             ItemDetailsAction.CancelScope -> answerScope(null)
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
                 meeting?.handle(action)
@@ -384,11 +413,15 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.DismissMergeRefusal -> merge?.dismissRefusal()
             ItemDetailsAction.ConfirmMove -> moveFlow?.confirm()
             ItemDetailsAction.DismissMove -> moveFlow?.dismiss()
-            is ItemDetailsAction.SetHabit ->
-                if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
-            is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
-            is ItemDetailsAction.SetDescription,
-            is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetReminder,
+            // Whether a repeating task is tracked is each person's own; making a task repeat changes the task.
+            is ItemDetailsAction.SetHabit -> if (habitsEnabled && (!readOnly || item?.series != null)) {
+                habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
+            }
+            is ItemDetailsAction.SetTitle, is ItemDetailsAction.SetDescription, is ItemDetailsAction.SetPlace,
+            is ItemDetailsAction.SetPrivateNote,
+            -> if (keepsTexts()) edit(action)
+            ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
+            is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetReminder,
             is ItemDetailsAction.SetDate,
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
             is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
@@ -397,7 +430,7 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
             is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
             is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
-            is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay,
+            is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetInMyDay,
             -> if (staying()) edit(action)
             is ItemDetailsAction.SelectProject -> if (staying()) selectProject(action)
         }
@@ -406,15 +439,27 @@ class ItemDetailsViewModel internal constructor(
     /** Whether the fields the calendar holds cannot be changed; never for a task or a personal event. */
     private val calendarLocked: Boolean get() = calendarBinding?.allowsCalendar == false
 
+    /** Whether the change that waits for the answer about its series may still be written. */
+    private fun takesScoped(): Boolean =
+        !(readOnly || calendarLocked) && if (scoped?.change?.isText == true) keepsTexts() else staying()
+
     /**
      * Whether the event stays where it is. While a share or an accepted merge takes it out of the personal calendar, or
      * once one did, a change could only wait for it and then find the event gone, so the person is told that it was not
      * made.
      */
-    private fun staying(): Boolean {
-        val leaving = share?.leaving == true || merge?.merging == true || moveFlow?.sent == true || left
+    private fun staying(): Boolean = keepsTexts() && !refused(moveFlow?.sent == true || left)
+
+    /**
+     * Whether a typed text can still be written. A move to another tenant does not refuse it, since the server finds
+     * the item where it then is.
+     */
+    private fun keepsTexts(): Boolean = !refused(share?.leaving == true || merge?.merging == true)
+
+    /** Tells the person that a change was not made where [leaving] says so. */
+    private fun refused(leaving: Boolean): Boolean {
         if (leaving) update { it.copy(notice = Failed(FailureKind.REJECTED)) }
-        return !leaving
+        return leaving
     }
 
     /** A project of the item's own tenant is an edit; one of another tenant, or leaving a shared one, is a move. */
@@ -515,14 +560,6 @@ class ItemDetailsViewModel internal constructor(
                 }
             }
         }
-
-    /** The person's own people with no copy in the shared project, none for a member who only reads. */
-    private suspend fun ownPeople(query: String): RepositoryResult<List<EntityRef>> {
-        val source = dependencies.choices?.copies
-        val spaceId = dependencies.choices?.own?.spaceId
-        if (source == null || spaceId == null || readOnly) return RepositoryResult.Content(emptyList())
-        return source.own(spaceId, PEOPLE_RELATION, query).map { rows -> rows.map { EntityRef(it.id, it.title) } }
-    }
 
     private fun edit(action: ItemDetailsAction) {
         val current = item ?: return
@@ -690,7 +727,7 @@ class ItemDetailsViewModel internal constructor(
                     // Only a space compares; a personal split moves the series from where the occurrence is by now.
                     val seen = replacedBy(made, over).takeIf { dependencies.access != null }
                     val first = dependencies.items.guardedUpdate(target, change, following, seen)
-                    val result = if (following) first else madeAgain(change, first)
+                    val result = if (following) first else dependencies.madeAgain(change, first, reload = ::guardedLoad)
                     ensureActive()
                     pendingWrites -= 1
                     if (result is RepositoryResult.Failure) writes.failed()
@@ -731,21 +768,6 @@ class ItemDetailsViewModel internal constructor(
             ?: answered.over(itemId, made.change, made.shown)
             ?: made.shown?.takeIf { it in notMade || it is ItemChange.SeriesEnd }
         return notMade[named] ?: named
-    }
-
-    /**
-     * [change] once more against the item as the server holds it now, when [first] refused it, most often because the
-     * item changed elsewhere since it was read; else [first]. The caller leaves out a split of a series, whose refusal
-     * does not come from a version. A change of a space is not made again either: it was compared with what another
-     * member wrote.
-     */
-    private suspend fun madeAgain(
-        change: ItemChange,
-        first: RepositoryResult<WorkItem>,
-    ): RepositoryResult<WorkItem> {
-        val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
-        val fresh = if (refused && dependencies.access == null) guardedLoad() else null
-        return if (fresh is RepositoryResult.Content) dependencies.items.guardedUpdate(fresh.value, change) else first
     }
 
     /**
@@ -823,8 +845,14 @@ class ItemDetailsViewModel internal constructor(
     private fun publish(choicesFailed: Boolean = false, asking: Boolean = state.value.askingScope) {
         val current = item ?: return
         val picked = choices
+        // Only an item of a shared project can carry the mark, so no other sheet reads the list for it.
+        val own = dependencies.choices?.own?.takeIf { current.project != null }
+        if (own != null && dependencies.tenants.of(current.id, own) is Tenant.Space) {
+            sharedMark?.read()
+        }
         update { previous ->
             current.toState(previous).copy(
+                project = sharedMark?.on(current.project) ?: current.project,
                 askingScope = asking,
                 choices = when {
                     picked != null -> ChoicesPhase.READY
@@ -853,7 +881,7 @@ class ItemDetailsViewModel internal constructor(
                 bindingReadOnly = calendarLocked,
                 calendarLock = calendarBinding?.lock(current.calendarLock),
                 habit = habitsEnabled && habit?.tracked == true,
-                habitSaving = habit?.saving ?: false,
+                habitSaving = habit?.saving == true,
                 canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,
                 assignees = names?.views(current.assignees).orEmpty(),
                 attribution = names?.attribution(current.createdBy, current.lastEditedBy),
@@ -868,6 +896,11 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 }
+
+/** A change of a text a person types, which follows its item while that moves to another tenant. */
+private val ItemChange.isText: Boolean
+    get() = this is ItemChange.Title || this is ItemChange.Description || this is ItemChange.Place ||
+        this is ItemChange.PrivateNote
 
 /**
  * A [change] made in the sheet and the one that sets what the sheet [shown] where it writes, `null` when unknown. For a

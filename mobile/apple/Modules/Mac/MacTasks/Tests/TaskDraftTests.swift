@@ -143,4 +143,76 @@ final class TaskDraftTests: XCTestCase {
         draft.notes = " Dvě věty.\n"
         XCTAssertEqual(draft.actions(changing: row), [])
     }
+
+    // MARK: - Assignees
+    private var sharedRow: TaskRow {
+        TaskRow(
+            id: "t2", title: "Natřít plot", projectId: "p2", spaceId: "s",
+            assignees: [MemberView(userId: "1", name: "Anna", former: false)]
+        )
+    }
+
+    func testPeopleLeftAsTheyWereSendNothing() {
+        var draft = TaskDraft(row: sharedRow)
+        XCTAssertEqual(draft.actions(changing: sharedRow), [])
+        draft.assignees = ["1"]
+        XCTAssertEqual(draft.actions(changing: sharedRow), [])
+    }
+
+    func testChangedPeopleAreSentBeforeTheMoveOfTheTask() {
+        var draft = TaskDraft(row: sharedRow)
+        draft.assignees = ["2"]
+        draft.setProject("p3", from: "s", to: "s")
+        XCTAssertEqual(
+            draft.actions(changing: sharedRow),
+            [.setAssignees(taskId: "t2", userIds: ["2"]), .moveToProject(taskId: "t2", projectId: "p3")]
+        )
+    }
+
+    func testAProjectOfAnotherTenantDropsThePickedPeople() {
+        for tenant in ["other", nil] {
+            var draft = TaskDraft(row: sharedRow)
+            draft.assignees = ["2"]
+            draft.setProject("p4", from: "s", to: tenant)
+            XCTAssertNil(draft.assignees, tenant ?? "personal")
+        }
+    }
+
+    func testTheCardOfANewTaskNamesThePersonUntilPeopleArePicked() {
+        var draft = TaskDraft(date: nil, projectId: "p2")
+        XCTAssertEqual(draft.chosenAssignees(of: nil, me: "me"), ["me"])
+        XCTAssertNotNil(draft.assigneesTitle(of: nil))
+        draft.assignees = []
+        XCTAssertNil(draft.assigneesTitle(of: nil))
+        XCTAssertEqual(draft.chosenAssignees(of: nil, me: "me"), [])
+    }
+
+    func testARefusedTaskKeepsWhomItWasFor() {
+        for assignees in [["2"], [], nil] {
+            let task = RefusedTask(title: "Call", projectId: "p2", assignees: assignees)
+            let draft = TaskDraft(refused: task)
+            XCTAssertEqual(draft.assignees, assignees)
+            XCTAssertEqual(
+                draft.addAction(),
+                .add(
+                    title: "Call", notes: "", date: nil, timeFrom: nil, projectId: "p2", flagged: false,
+                    openDetails: false, assignees: assignees
+                )
+            )
+        }
+    }
+
+    func testAMoveIsAWriteThePageWaitsForAndItsFailureIsARefusal() {
+        let cases: [(move: ItemMoveView, writing: Bool, refused: Bool)] = [
+            (ItemMoveView(), false, false),
+            (ItemMoveView(working: true), true, false),
+            (ItemMoveView(failure: .unavailable), false, true),
+        ]
+        for entry in cases {
+            var state = TasksState()
+            state.move = entry.move
+            XCTAssertEqual(state.isWriting, entry.writing, "\(entry.move)")
+            XCTAssertEqual(state.isRefused, entry.refused, "\(entry.move)")
+        }
+    }
 }

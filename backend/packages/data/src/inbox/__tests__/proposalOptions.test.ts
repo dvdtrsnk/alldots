@@ -184,6 +184,7 @@ describe("the options of a proposal card", () => {
         field,
         locale,
         includeDone,
+        [],
       ),
     );
 

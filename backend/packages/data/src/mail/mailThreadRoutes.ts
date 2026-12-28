@@ -41,6 +41,7 @@ import {
   readMailThreadSpaceProjects,
   type MailThreadSpaceProject,
 } from "./mailThreadSpaceLinksStore.js";
+import { readMailThreadSuggestedProjects } from "./suggestedProject.js";
 import type { CustomRouteResult, RouteParams, RouteUrl } from "../customRoute.js";
 import { requestUrl, requireUuidParam } from "../customRoute.js";
 
@@ -106,9 +107,18 @@ async function withSpaceProjects<Row extends { threadId: string }>(client: PoolC
     client,
     rows.map((row) => row.threadId),
   );
+  const suggested = await readMailThreadSuggestedProjects(
+    client,
+    rows.map((row) => row.threadId),
+  );
   return rows.map((row) => {
     const linked = spaceProjects.get(row.threadId) ?? [];
-    return { ...row, spaceProject: linked[0] ?? null, spaceProjects: linked };
+    return {
+      ...row,
+      spaceProject: linked[0] ?? null,
+      spaceProjects: linked,
+      suggestedProject: suggested.get(row.threadId) ?? null,
+    };
   });
 }
 
@@ -235,7 +245,13 @@ export function createMailThreadDetailRouteHandler(pool: Pool) {
       async (client) => {
         const detail = await getMailThreadDetail(client, threadId, allowRemoteImages);
         const linked = (await readMailThreadSpaceProjects(client, [detail.threadId])).get(detail.threadId) ?? [];
-        return { ...detail, spaceProject: linked[0] ?? null, spaceProjects: linked };
+        const suggested = await readMailThreadSuggestedProjects(client, [detail.threadId]);
+        return {
+          ...detail,
+          spaceProject: linked[0] ?? null,
+          spaceProjects: linked,
+          suggestedProject: suggested.get(detail.threadId) ?? null,
+        };
       },
       { isolation: "repeatable_read" },
     );

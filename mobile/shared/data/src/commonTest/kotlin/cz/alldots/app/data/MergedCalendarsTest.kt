@@ -436,10 +436,13 @@ class MergedCalendarsTest {
     @Test fun `the calendar of a shared project has its name and colour and orange without one`() = runTest {
         family.calendars = RepositoryResult.Content(listOf(calendarInfo("c")))
         shared("house")
+        val home = Tenant.Space(SPACE_A)
         listOf(
-            treeOf(ProjectNode("house", "House", null, color = "#333333", areaColor = "#111111")) to "#111111",
-            treeOf(ProjectNode("house", "House", null, color = "#333333")) to "#333333",
-            treeOf(ProjectNode("house", "House", null)) to "#FF9500",
+            treeOf(
+                ProjectNode("house", "House", null, color = "#333333", tenant = home, areaColor = "#111111"),
+            ) to "#111111",
+            treeOf(ProjectNode("house", "House", null, color = "#333333", tenant = home)) to "#333333",
+            treeOf(ProjectNode("house", "House", null, tenant = home)) to "#FF9500",
             noTree() to "#FF9500",
             RepositoryResult.Failure(FailureKind.UNAVAILABLE) to "#FF9500",
         ).forEach { (tree, color) ->

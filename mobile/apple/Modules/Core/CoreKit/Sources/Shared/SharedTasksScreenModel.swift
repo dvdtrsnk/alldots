@@ -100,7 +100,8 @@ extension SharedTasksScreenModel {
             date: refused.task.date,
             timeFrom: refused.task.timeFrom,
             projectId: refused.task.projectId,
-            flagged: refused.task.flagged
+            flagged: refused.task.flagged,
+            assignees: refused.task.assignees
         ))
         }
     }
@@ -146,6 +147,7 @@ extension SharedTasksScreenModel {
             canOutdent: row.canOutdent,
             spaceId: row.spaceId,
             readOnly: row.readOnly,
+            treeKey: row.treeKey,
             canDelete: row.canDelete,
             projectShared: row.projectShared,
             assignees: row.assignees.map(CoreKit.MemberView.init)

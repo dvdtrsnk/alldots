@@ -167,7 +167,8 @@ export async function enqueuePairingOfSpace(
 
 /**
  * Queues, in the user's personal tenant, the clearing of the subscribed companions they keep there for Events of a space
- * whose feed they refresh no more: they own it no longer, or left it. Nothing for a user without a tenant.
+ * whose feed they refresh no more: they own it no longer, left it or became its viewer. Nothing for a user without a
+ * tenant.
  */
 export async function enqueueSharedCompanionsLeft(client: PoolClient, spaceId: string, userId: string): Promise<void> {
   const binding = await getUserTenantBinding(client, userId);

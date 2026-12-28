@@ -25,7 +25,7 @@ extension SharedDetailsMappingTests {
             shareProjectsSpaceId: "s1",
             shareProjects: [SharedSDK.ProjectRef(
                 id: "p1", title: "House", color: nil, parentId: nil, ancestors: [],
-                spaceId: nil, isShared: false, readOnly: false
+                spaceId: nil, isShared: false, readOnly: false, eventColor: nil
             )],
             shareProjectsPhase: .ready,
             sharing: true

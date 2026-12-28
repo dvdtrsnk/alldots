@@ -144,9 +144,7 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   which a split of the series leaves; it names neither the item nor the project. `member_calendar_addresses` is a
   tenant table of a space (`tenant_id`, `user_id`, `calendar_item_id`, `addresses`): the addresses that make a member's
   calendar somebody's own, deleted by a job of the space after the membership ends. `shared_companion_events` is a
-  tenant table of the owner's
-  personal
-  tenant (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed
+  tenant table of the personal tenant of the member who moved it (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed
   event that moved into a space. `space_tenant_id` and `space_event_id` have no key.
 - `shared_event_mail` is a tenant table of the personal tenant of the person whose mailbox a moved meeting is reached by
   (`tenant_id`, `space_tenant_id`, `event_id`, `ical_uid`, `kind`, `mailbox_item_id`, `invitation_item_id`, `guests`,
@@ -428,7 +426,7 @@ a file, a transcript or a project with its subtree into another project (`projec
 decides the dry run and the move alike). Within one tenant it is the ordinary change of the relation. From the person's
 personal tenant into a shared project it is a transfer with the direction `item`, which its owner and editors may start;
 out of a shared project the direction `item` runs from the space to the personal tenant of its owner, who alone may start
-it, and a move between two shared projects is refused (`409 item_not_shareable` for their owner). What moves is closed as the set of
+it, and a move between two shared projects is refused (`409 item_not_shareable` for the owner of both). What moves is closed as the set of
 a project is (`projectTransfer/itemSet.ts`), loses its former projects and gets the target one, and its tasks are
 assigned to the person who moves it. A copy the space already has of a person, a company or a file of the same original
 is used and keeps its `base`. On the way out what moves is taken and brought as a return does for a whole space, restricted to the set, and the space
@@ -437,7 +435,8 @@ the items are linked to their originals, a copied file or page folds into the on
 that stays becomes a pointer of theirs, and a page leaves a detached document and a `document` row of `moved_ids` behind.
 A move without files and pages is done in the request; another one, or one the request could
 not finish, is the transfer's job, and the item stays where it is until the commit. While an item's transfer is
-`preparing`, the person cannot move that item elsewhere, within their own tenant neither, and a return of the target
+`preparing`, this route refuses to move that item elsewhere, within their own tenant neither; an ordinary relation write
+is not refused, and the commit replaces the project it set with the target one. And a return of the target
 project that has started fails the move. A move that ends without moving is told to the person
 once, as `item_move_failed`, unless their account is not active or the item is in the trash or gone. A transfer of the
 direction `item` is no state of a project's or a space's sharing.
@@ -448,7 +447,8 @@ Inside a project space the project is the root of the tree and is guarded (_The 
 **The end of a project space.** Its owner ends the sharing with `startProjectShareEnd`
 (`projectTransfer/startProjectShareEnd.ts`), which writes a transfer with the direction `return` in the space's scope
 and revokes the open invitations. While that transfer is `preparing`, invitations, acceptances, role changes, removals
-and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of the space.
+and a handover are refused with 409 `project_transfer_running`; a handover is refused during any
+share or return of the space. A transfer of the direction `item` refuses none of these.
 The move makes the space `deleting`, which answers them as a space that does not exist. Members keep working until the move.
 
 - **The move of a return** (`projectTransfer/returnMove.ts`) is one transaction (`moveBetweenOwnTenants`). Everything
@@ -653,7 +653,8 @@ The rules:
   the project leaves, `writeHalf` in that of the one it comes to. Each half is a managed transaction of its own tenant:
   what the first registered for the end of its transaction has run before the tenant changes, so a job, a search document
   or a callback never belongs to the other one. Every statement runs as the ordinary role and sees the rows of one tenant.
-  This is how a whole project moves; what is permitted for a single item is stated in _Tenant kinds and memberships_.
+  A whole project and a single item both move this way; what is permitted for them is stated in _Tenant kinds and
+  memberships_.
 - Use `AsyncLocalStorage.run` only, never `enterWith`, which would leak the scope into the
   surrounding async context.
 - `enforceTenantScope(site)` runs at every database access site. When `ALLDOTS_TENANT_SCOPE` is unset,
@@ -789,7 +790,7 @@ Only these sources may supply a tenant identity:
 - a row of `project_transfers` named by the job of a transfer, which gives the person's personal tenant and the space;
   the move reads it again under the row's lock and checks both against that person;
 - the space id in the job that refreshes a shown companion event (`calendar/sharedCompanionJob.ts`), stored in a
-  `shared_companion_events` row of the user's own tenant, once that user's `owner` membership in the space has been
+  `shared_companion_events` row of the user's own tenant, once that user's `owner` or `editor` membership in the space has been
   read, in the space's transaction too;
 - the user id in the payload of a job a space queues for one member's account (`calendarBoundEventReply`,
   `calendarBoundAttendeesChange`), stamped by the server with that member's own write or request; the job opens the
@@ -844,7 +845,7 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   other Event answering 404; `GET
 /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`, and `POST
 .../attendance/invitees` is `write`: a meeting whose guests were invited by mail takes it from that user alone, any
-  other Event from who may change its guests (*Who changes the guests*, `domain-calendar-tasks-and-media.md`). A space project's runs are any
+  other Event from who may change its guests (_Who changes the guests_, `domain-calendar-tasks-and-media.md`). A space project's runs are any
   member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
   (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
   database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`, as are the space's MCP servers
@@ -917,7 +918,9 @@ decides what is pushed is always their own, read in their personal tenant.
   `acrossUserTenants` (`tenancy/userTenants.ts`) runs a function in the personal tenant, then in each space of the
   user's `active` memberships under `runInSpace` with that user as the member, and `inPersonalTenantOf` runs one in
   the personal tenant. The user comes from the session or from the notification a job was given, never from a payload
-  field. No query reads two tenants.
+  field. No query reads two tenants. A failure in one tenant fails the work, unless the caller takes it with
+  `onFailure` because it can say which tenant failed: the badge counts and `GET /api/notifications/unread` log a space
+  that fails and answer the others (a failure of the personal tenant still fails them).
 - **List and read state.** `GET /api/notifications/unread` and `/resolved` read one tenant at a time and merge in the
   order and within the limit the personal-only routes use, and `POST /api/notifications/mark-all-read` marks in each
   tenant in its own transaction (`notifications/userNotifications.ts`). Every entry names its `spaceId`, `null` for the
@@ -974,7 +977,9 @@ decides what is pushed is always their own, read in their personal tenant.
   It runs the work in each active tenant's own scope, one tenant after another, starting at a
   rotating offset. When one tenant fails, the others still run. Failures are logged by error class
   name only and rethrown afterwards as one `AggregateError`, so the job is retried. Suspended,
-  provisioning and deleting tenants are skipped. Calling the helper from a tenant scope throws.
+  provisioning and deleting tenants are skipped. Calling the helper from a tenant scope throws. With `personalOnly` it
+  visits personal tenants alone: the mail and calendar account sweeps, the live-sync discovery and the mailbox checks
+  of the observability tick, as a space has no account.
 - Deploy-time per-tenant work (provisioning and keeping tenant data current) uses
   `forEachMaintainedTenant` (`tenancy/provisionTenant.ts`). It visits `provisioning`, `active` and
   `suspended` tenants, never `deleting` ones.

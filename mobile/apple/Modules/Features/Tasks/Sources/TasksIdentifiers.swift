@@ -27,6 +27,7 @@ enum TasksIdentifiers {
     static let filter = "tasks.filter"
     static let filterProject = "tasks.filter.project"
     static let filterFlagged = "tasks.filter.flagged"
+    static let filterAssignedToMe = "tasks.filter.assignedToMe"
     static let filterHabits = "tasks.filter.habits"
     /// The switch of the filter menu that leaves out the subprojects of the chosen project.
     static let filterOnlyThis = "tasks.filter.onlyThis"
@@ -51,6 +52,8 @@ enum TasksIdentifiers {
     /// Followed by the task's id: the label with the tasks a subtask is below.
     static let parentTrailPrefix = "tasks.parentTrail."
     static let habitPrefix = "tasks.habit."
+    /// Followed by the task's id: the initials of the people a task is assigned to.
+    static let assigneesPrefix = "tasks.assignees."
     /// Followed by the task's id: the actions of a swiped row and of its menu.
     static let deletePrefix = "tasks.swipe.delete."
     static let flagPrefix = "tasks.swipe.flag."
@@ -72,6 +75,7 @@ enum TasksIdentifiers {
     static let editorTimeCustom = "tasks.editor.time.custom"
     static let editorTimePicker = "tasks.editor.time.picker"
     static let editorProject = "tasks.editor.project"
+    static let editorAssignees = "tasks.editor.assignees"
     static let editorFlag = "tasks.editor.flag"
 
     static let detailsScreen = "taskDetails.screen"

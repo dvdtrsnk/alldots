@@ -79,6 +79,7 @@ import {
 } from "@alldots/data";
 import { startTestOidcProvider, type TestOidcProvider } from "@alldots/data/testSupport/testOidcProvider";
 import { CORE_TASK_NAMES, runOnce, type TaskList } from "@alldots/queue";
+import { isBatchedRead } from "../batchReadHandler.js";
 import { createDispatcher } from "../app.js";
 import type { CustomRouteDependencies } from "../adapter/customRouteMount.js";
 import { EXTERNAL_SIGN_IN_COOKIE_NAME, SESSION_COOKIE_NAME } from "../authHandler.js";
@@ -496,7 +497,42 @@ export async function tenantCount(): Promise<number> {
   return rows[0]?.n ?? -1;
 }
 
+let readingThroughBatch = false;
+
+/** From now on in this file, `send` carries every read a batch runs as the one entry of a batch. */
+export function readThroughBatch(): void {
+  readingThroughBatch = true;
+}
+
+/** The request as the entry of a batch, or `null` for one a batch does not carry. */
+function batchEntryOf(request: Request): Record<string, unknown> | null {
+  if (!readingThroughBatch || request.headers !== undefined) return null;
+  if (request.body !== undefined && !isRecord(request.body)) return null;
+  const [, spaceId, inner] = /^\/api\/spaces\/([^/]+)(\/api\/.*)$/.exec(request.path) ?? [];
+  const path = inner ?? request.path;
+  if (!isBatchedRead(request.method, new URL(path, "http://localhost").pathname)) return null;
+  return { tenant: spaceId ?? "personal", method: request.method, path, body: request.body };
+}
+
+async function sendInBatch(caller: Caller, entry: Record<string, unknown>): Promise<Answer> {
+  const answer = await sendAlone(caller, POST("/api/batch-read", { entries: [entry] }));
+  if (answer.status !== 200) return answer;
+  const parsed: unknown = JSON.parse(answer.text);
+  const [only] = isRecord(parsed) && Array.isArray(parsed.entries) ? parsed.entries : [];
+  if (!isRecord(only) || typeof only.status !== "number") throw new Error(`no entry in ${answer.text}`);
+  return {
+    status: only.status,
+    text: only.body === null ? "" : JSON.stringify(only.body),
+    headers: typeof only.etag === "string" ? { etag: only.etag } : {},
+  };
+}
+
 export async function send(caller: Caller | null, request: Request): Promise<Answer> {
+  const entry = caller === null ? null : batchEntryOf(request);
+  return caller !== null && entry !== null ? sendInBatch(caller, entry) : sendAlone(caller, request);
+}
+
+async function sendAlone(caller: Caller | null, request: Request): Promise<Answer> {
   const headers: Record<string, string> = { ...(caller?.headers ?? {}), ...(request.headers ?? {}) };
   let body: string | Buffer | undefined;
   if (request.body !== undefined) {

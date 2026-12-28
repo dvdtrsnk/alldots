@@ -45,7 +45,9 @@ final class NoteEditor: NSObject, ObservableObject {
     @Published private(set) var layoutChanges = 0
 
     // MARK: - State
-    var state: NoteEditorState { store.state }
+    var state: NoteEditorState { withRole(store.state) }
+    /// The page around the note lets nothing of it be changed.
+    private let isLocked: Bool
     private(set) var rows = NoteRows()
     private(set) var style = NoteStyle(bodySize: 15, scale: 1)
     /// The toggles closed in this editor.
@@ -108,14 +110,18 @@ final class NoteEditor: NSObject, ObservableObject {
     }
 
     // MARK: - Init
-    init(model: any NoteEditorScreenModel) {
+    init(model: any NoteEditorScreenModel, readOnly: Bool = false) {
+        isLocked = readOnly
         store = ScreenStore(model)
         super.init()
         textView.editor = self
         textView.textStorage?.delegate = self
         caretRequest = store.state.caretRequest
         // The store publishes a state before it holds it, so the state comes as the value.
-        observation = store.$state.sink { [weak self] state in self?.show(state) }
+        observation = store.$state.sink { [weak self] state in
+            guard let self else { return }
+            show(withRole(state))
+        }
         let center = NotificationCenter.default
         center.publisher(for: NSApplication.willTerminateNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.finishWriting() } }
@@ -238,7 +244,14 @@ extension NoteEditor {
 
     /// Shows the state again after something kept it from being shown: a composition, or a change of the folds.
     func showAgain() {
-        show(store.state)
+        show(state)
+    }
+
+    private func withRole(_ state: NoteEditorState) -> NoteEditorState {
+        guard isLocked else { return state }
+        var state = state
+        state.readOnly = true
+        return state
     }
 
     func setFolded(_ folded: Set<String>) {

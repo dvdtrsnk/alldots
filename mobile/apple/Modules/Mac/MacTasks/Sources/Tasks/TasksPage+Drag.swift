@@ -24,7 +24,13 @@ extension TasksPage {
             WorkFormatting.repeatText(for: row)
         ]
         let meta = parts.filter { !$0.isEmpty }.joined(separator: " · ")
-        return SempTarget(kind: .task, title: row.title, meta: meta.isEmpty ? nil : meta, itemId: row.id)
+        return SempTarget(
+            kind: .task,
+            title: row.title,
+            meta: meta.isEmpty ? nil : meta,
+            itemId: row.id,
+            spaceId: row.spaceId
+        )
     }
 
     /// Nothing is moved while a card is open or the list is searched, whose order is not the real one.
@@ -50,14 +56,19 @@ extension TasksPage {
         // A drag over the bars reaches the list under them, where nobody sees what the task would go beside.
         guard viewport.shows(height + (drag.listTop ?? 0)) else { return nil }
         let dragged = Set(drag.ids)
-        let nestTargets = rows.filter { dragged.contains($0.id) }.map { Set($0.nestTargets) }
+        let moved = rows.filter { dragged.contains($0.id) }
         let late = groups.first { $0.kind == .late }?.rows.map(\.id) ?? []
+        let mayBeBelow = { (id: String) in
+            rows.first { $0.id == id }.map { TaskDropRule.canBeBelow(moved, $0) } ?? false
+        }
         return TaskDropRule.place(
             at: height,
             in: dropLines,
             moving: TaskBulk.withSubtasks(dragged, in: groups),
-            areLate: dragged.isSubset(of: late)
-        ) { id in nestTargets.allSatisfy { $0.contains(id) } }
+            areLate: dragged.isSubset(of: late),
+            canNest: { id in moved.allSatisfy { $0.nestTargets.contains(id) } },
+            canIndent: mayBeBelow
+        )
     }
 
     /// The lines on the screen and just beside it: the place of one the lazy list let go of may be an old one.

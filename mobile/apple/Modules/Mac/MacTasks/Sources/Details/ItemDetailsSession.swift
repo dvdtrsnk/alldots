@@ -14,11 +14,14 @@ final class ItemDetailsSession: ObservableObject {
     enum Field: CaseIterable, Hashable {
 
         case title, place
+        /// The person's own note on an event of a shared project.
+        case privateNote
 
         var value: KeyPath<ItemDetailsState, String> {
             switch self {
             case .title: \.title
             case .place: \.place
+            case .privateNote: \.privateNote
             }
         }
 
@@ -27,6 +30,7 @@ final class ItemDetailsSession: ObservableObject {
             switch self {
             case .title: .setTitle(text, shown: shown)
             case .place: .setPlace(text, shown: shown)
+            case .privateNote: .setPrivateNote(text)
             }
         }
     }
@@ -152,8 +156,14 @@ private extension ItemDetailsSession {
     /// The end of the app waits for the writes, too.
     func keep() -> Task<Void, Never> {
         MacPageWork.shared.keep(
-            while: { self.isAsking || self.store.currentState.askingScope || self.store.currentState.saving },
-            isRefused: { self.store.currentState.notice != nil }
+            while: {
+                let state = self.store.currentState
+                return self.isAsking || state.askingScope || state.saving || state.move.isBeingMade
+            },
+            isRefused: {
+                let state = self.store.currentState
+                return state.notice != nil || state.bindingRefused || state.move.isRefused
+            }
         )
     }
 

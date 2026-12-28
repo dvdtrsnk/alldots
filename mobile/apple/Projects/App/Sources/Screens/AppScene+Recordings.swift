@@ -90,6 +90,8 @@ extension AppScene {
             // A task of a shared space opens as its Podrobnosti. The invitee picker has nothing to open from, for a
             // space keeps the invitations of its events personal.
             TasksScreenFactory.details(
+                kind: target.kind,
+                itemId: target.id,
                 makeModel: { composition.models(in: space).makeItemDetails(kind: target.kind, itemId: target.id) },
                 makeNote: { composition.models(in: space).makeNoteEditor(source: $0) },
                 pickers: ItemDetailsPickers(
@@ -100,6 +102,8 @@ extension AppScene {
             )
         } else {
             TasksScreenFactory.details(
+                kind: target.kind,
+                itemId: target.id,
                 makeModel: { composition.models.makeItemDetails(kind: target.kind, itemId: target.id) },
                 makeNote: { composition.models.makeNoteEditor(source: $0) },
                 pickers: ItemDetailsPickers(

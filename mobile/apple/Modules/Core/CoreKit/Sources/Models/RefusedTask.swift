@@ -8,6 +8,7 @@ public struct RefusedTask: Equatable, Sendable {
     public var timeFrom: String?
     public var projectId: String?
     public var flagged: Bool
+    public var assignees: [String]?
 
     // MARK: - Init
     public init(
@@ -16,7 +17,8 @@ public struct RefusedTask: Equatable, Sendable {
         date: String? = nil,
         timeFrom: String? = nil,
         projectId: String? = nil,
-        flagged: Bool = false
+        flagged: Bool = false,
+        assignees: [String]? = nil
     ) {
         self.title = title
         self.notes = notes
@@ -24,5 +26,6 @@ public struct RefusedTask: Equatable, Sendable {
         self.timeFrom = timeFrom
         self.projectId = projectId
         self.flagged = flagged
+        self.assignees = assignees
     }
 }

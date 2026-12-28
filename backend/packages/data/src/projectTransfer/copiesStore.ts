@@ -76,19 +76,20 @@ export async function listCopies(
 }
 
 /**
- * Forgets the copies a space no longer has, so that they are made anew. One with an offer and no base is still being
- * made and stays.
+ * Forgets the copies of `kinds` a space no longer has, so that they are made anew. One with an offer and no base is still
+ * being made and stays. Other kinds belong to their own writers.
  */
 export async function forgetGoneCopies(
   client: PoolClient,
   spaceTenantId: string,
   presentCopyIds: ReadonlySet<string>,
+  kinds: readonly CopyKind[],
 ): Promise<void> {
   const { rowCount } = await client.query(
     `DELETE FROM project_transfer_copies
-      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND kind <> 'database'
+      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND kind = ANY($3::text[])
         AND NOT (base IS NULL AND offer IS NOT NULL) AND copy_id <> ALL($2::uuid[])`,
-    [spaceTenantId, [...presentCopyIds]],
+    [spaceTenantId, [...presentCopyIds], kinds],
   );
   if (rowCount) logger.info({ spaceTenantId, copies: rowCount }, "Forgot the copies the space no longer has");
 }

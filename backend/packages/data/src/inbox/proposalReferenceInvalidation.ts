@@ -11,6 +11,7 @@ import {
 } from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
+import { listOwnSharedProjectIds } from "../projects/ownSharedProjects.js";
 import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
@@ -322,8 +323,14 @@ async function closedAsShared(
 async function holdReferencedItems(client: PoolClient, next: unknown, stored: unknown): Promise<void> {
   const known = new Set(itemIdsOf(stored));
   const named = [...new Set(itemIdsOf(next))].filter((id) => !known.has(id));
-  const held = await holdItems(client, named);
-  if (held.length !== named.length) throw new ConflictError("The proposal names an item that is gone");
+  // A shared project the person owns is named by its id, though the project is in its space. Read before the items are
+  // held, so that a card which waited for the move of its project is refused like any other that names a moved item.
+  const shared = named.length > 0 ? await listOwnSharedProjectIds(client) : [];
+  const there = new Set([
+    ...shared.map((project) => project.projectId),
+    ...(await holdItems(client, named)).map((item) => item.id),
+  ]);
+  if (named.some((id) => !there.has(id))) throw new ConflictError("The proposal names an item that is gone");
 }
 
 function itemIdsOf(value: unknown): string[] {

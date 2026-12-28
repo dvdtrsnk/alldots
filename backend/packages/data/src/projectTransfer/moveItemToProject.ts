@@ -118,7 +118,8 @@ async function refuseOutOfSpace(
   const role = source.member?.role;
   if (role === "viewer")
     throw new ForbiddenError("You can only read this shared project", undefined, "space_read_only");
-  if (role !== "owner") throw spaceOwnerRequiredError();
+  // Between two shared projects the person has to own both.
+  if (role !== "owner" || (target.shared !== null && target.shared.role !== "owner")) throw spaceOwnerRequiredError();
   const root = await inPlace(user, source, () => withTransaction(pool, (client) => getSpaceProject(client)));
   if (root?.id === itemId) {
     throw new ConflictError("The shared project is the root of its space", { projectId: itemId }, "project_shared");
@@ -414,9 +415,12 @@ export async function moveItemToProject(pool: Pool, input: MoveItemInput): Promi
       : await startWayOut(pool, user, itemId, decision);
   if (fresh && !needsPreparation) {
     await handleProjectTransferTask(pool, { transferId: transfer.id });
-    if ((await getTransfer(pool, transfer.id))?.state === "done") {
+    const state = (await getTransfer(pool, transfer.id))?.state;
+    // A `settling` transfer has moved the item; its job finishes the rest.
+    if (state === "done" || state === "settling") {
       return { kind: "moved", place: placeAfter(user, decision) };
     }
+    if (state === "failed" || state === "cancelled") throw notShareable();
   }
   return { kind: "transfer", transferId: transfer.id };
 }

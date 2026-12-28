@@ -20,6 +20,19 @@ final class HabitEffectsTests: XCTestCase {
         }
     }
 
+    func testTheTaskOfAHabitOfASharedProjectOpensInItsTenant() async throws {
+        for destination in [MacDestination.habits, .habit(seriesId: "a")] {
+            let model = ScriptedHabitsScreenModel(state: HabitsState(phase: .content, habits: [.test("a")]))
+            let models = ScriptedScreenModelFactory()
+            models.habits = { model }
+            let page = try ShownPage(MacHabitsPages.view(for: destination, models: models))
+            await page.check(model, [
+                (.showTask(itemId: "t", spaceId: "s"), .open(.item(kind: .task, id: "t", spaceId: "s"), .peek))
+            ])
+            page.close()
+        }
+    }
+
     func testACompletionOutlivesThePageUntilItIsWritten() async throws {
         let model = ScriptedHabitsScreenModel(state: HabitsState(phase: .content, completing: ["a"]))
         var store: ScreenStore<HabitsState, HabitsAction, HabitsEffect>? = ScreenStore(model)

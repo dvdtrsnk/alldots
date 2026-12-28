@@ -23,6 +23,10 @@ import {
   TRANSCRIPTS_MODULE_ID,
 } from "../seed/tenDatabaseKeys.js";
 import { getSpaceProject } from "../tenancy/spaceProfilesStore.js";
+import { loadRelationEdgeContext } from "../chokePoint/relationEdgeContext.js";
+import { getRelationDefinition } from "../chokePoint/relationsStore.js";
+import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
+import { projectTreeEdgeWriteHook } from "../projects/projectTreeGuard.js";
 import { readTranscriptionSourceFileItemId } from "../transcription/transcriptionJob.js";
 import { listCopies } from "./copiesStore.js";
 import { insertEdges } from "./parts/edges.js";
@@ -94,7 +98,8 @@ export interface SpaceFacts {
   presentCopyIds: ReadonlySet<string>;
 }
 
-const COPY_KINDS = ["person", "company", "file", "page"] as const;
+/** The kinds of copies a move of an item makes and reuses. */
+export const COPY_KINDS = ["person", "company", "file", "page"] as const;
 
 export async function readSpaceFacts(
   pool: Pool,
@@ -134,7 +139,7 @@ export interface ItemSet {
 
 const ids = (rows: { id: string }[]): string[] => rows.map((row) => row.id);
 
-/** The columns of the edges of `kind`'s containment: the member's and the project's. */
+/** The columns of the edges of `kind`'s containment: the member's and the project's, each `item_a` or `item_b`. */
 function containmentColumns(schema: SystemSchema, kind: MovableKind) {
   const { relation, onProject } = CONTAINMENT[kind];
   const { id, side } = requireDefinition(schema, relation);
@@ -162,10 +167,12 @@ async function listProjectsOf(
 async function withoutOtherProject(
   client: PoolClient,
   schema: SystemSchema,
+  kind: MovableKind,
   candidates: readonly string[],
   projectIds: readonly string[],
 ): Promise<string[]> {
-  const { definitionId, member, project } = containmentColumns(schema, "task");
+  const { definitionId, member, project } = containmentColumns(schema, kind);
+  // Only the literal column names of the containment are interpolated; every value is a parameter.
   const { rows } = await client.query<{ id: string }>(
     `SELECT c.id FROM unnest($1::uuid[]) AS c (id)
       WHERE NOT EXISTS (SELECT 1 FROM item_relations edge
@@ -200,11 +207,12 @@ async function seedsOfTask(client: PoolClient, schema: SystemSchema, root: Named
     heads = [...new Set([...heads, ...ids(rows)])];
   }
   const projects = await listProjectsOf(client, schema, "task", [root.id]);
-  heads = [...new Set([root.id, ...(await withoutOtherProject(client, schema, heads, projects))])];
+  heads = [...new Set([root.id, ...(await withoutOtherProject(client, schema, "task", heads, projects))])];
   const subtasks = requireDefinition(schema, "tasks.subtasks");
   const [parent, child] = subtasks.side === "a" ? ["item_a", "item_b"] : ["item_b", "item_a"];
   const all = new Set(heads);
   for (let frontier = heads; frontier.length > 0;) {
+    // Only the literal column names of the containment are interpolated; every value is a parameter.
     const { rows } = await client.query<{ id: string }>(
       `SELECT task.id FROM item_relations edge
          JOIN items task ON task.tenant_id = edge.tenant_id AND task.id = edge.${child} AND task.deleted_at IS NULL
@@ -213,14 +221,14 @@ async function seedsOfTask(client: PoolClient, schema: SystemSchema, root: Named
       [subtasks.id, frontier],
     );
     const found = ids(rows).filter((id) => !all.has(id));
-    frontier = await withoutOtherProject(client, schema, found, projects);
+    frontier = await withoutOtherProject(client, schema, "task", found, projects);
     for (const id of frontier) all.add(id);
   }
   return { headIds: heads, members: [...all].map((id) => ({ id, kind: "task" as const })) };
 }
 
 /** The series the named event is, or is a day of, with every day of it. */
-async function seedsOfEvent(client: PoolClient, root: Named) {
+async function seedsOfEvent(client: PoolClient, schema: SystemSchema, root: Named) {
   const masterId = textOf(root.properties.seriesId) ?? root.id;
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM items
@@ -229,7 +237,11 @@ async function seedsOfEvent(client: PoolClient, root: Named) {
     [root.database_id, masterId],
   );
   const members = ids(rows).map((id) => ({ id, kind: "event" as const }));
-  return { headIds: members.map(({ id }) => id).filter((id) => id === masterId), members };
+  const all = members.map(({ id }) => id);
+  const projects = await listProjectsOf(client, schema, "event", [root.id]);
+  const days = await withoutOtherProject(client, schema, "event", all, projects);
+  const heads = new Set([...all.filter((id) => id === masterId), root.id, ...days]);
+  return { headIds: [...heads], members };
 }
 
 /** A transcript goes with the file it was made of, and a file with the transcripts made of it. */
@@ -257,7 +269,7 @@ async function seedsOfRecording(client: PoolClient, schema: SystemSchema, root: 
 
 async function seedsOf(client: PoolClient, schema: SystemSchema, root: Named, kind: MovableKind) {
   if (kind === "task") return seedsOfTask(client, schema, root);
-  if (kind === "event") return seedsOfEvent(client, root);
+  if (kind === "event") return seedsOfEvent(client, schema, root);
   if (kind === "file" || kind === "transcript") return seedsOfRecording(client, schema, root, kind);
   const { rows } = await client.query<{ id: string }>(projectSubtreeIdsSql(1, 2), [
     requireDefinition(schema, "projects.subprojects").id,
@@ -382,6 +394,7 @@ export async function detachFromFormerProjects(client: PoolClient, item: ItemSet
     const memberIds = item.members.filter((member) => member.kind === kind).map((member) => member.id);
     if (memberIds.length === 0) continue;
     const { definitionId, member, project } = containmentColumns(item.set.schema, kind);
+    // Only the literal column names of the containment are interpolated; every value is a parameter.
     const { rows, rowCount } = await client.query<{ member_id: string; item_a: string; item_b: string }>(
       `DELETE FROM item_relations
         WHERE tenant_id = app_tenant_default() AND relation_definition_id = $1 AND ${member} = ANY($2::uuid[])
@@ -413,6 +426,7 @@ export async function changeProject(
   const { itemId, kind, projectId, userId } = input;
   const { definitionId, member } = containmentColumns(await readSystemSchema(client), kind);
   const column = member === "item_a" ? "property_id_a" : "property_id_b";
+  // Only the literal column names of the containment are interpolated; every value is a parameter.
   const { rows } = await client.query<{ property_id: string }>(
     `SELECT ${column} AS property_id FROM relation_definitions WHERE tenant_id = app_tenant_default() AND id = $1`,
     [definitionId],
@@ -452,12 +466,23 @@ export async function attachToProject(
   members: ItemSet["members"],
 ): Promise<void> {
   const schema = await readSystemSchema(client);
-  await insertEdges(
-    client,
-    members.map((moved) => {
-      const { definitionId, member } = containmentColumns(schema, moved.kind);
-      const [itemA, itemB] = member === "item_a" ? [moved.id, projectId] : [projectId, moved.id];
-      return { id: randomUUID(), definitionId, itemA, itemB, metadata: "{}" };
-    }),
-  );
+  const edges = members.map((moved) => {
+    const { definitionId, member } = containmentColumns(schema, moved.kind);
+    const [itemA, itemB] = member === "item_a" ? [moved.id, projectId] : [projectId, moved.id];
+    return { kind: moved.kind, id: randomUUID(), definitionId, itemA, itemB, metadata: "{}" };
+  });
+  // The edges are inserted beside the choke point, so the guard of the project tree is asked here.
+  for (const edge of edges.filter(({ kind }) => kind === "project")) {
+    const definition = await getRelationDefinition(client, edge.definitionId);
+    if (definition === null) continue;
+    await projectTreeEdgeWriteHook({
+      client,
+      edgeContext: await loadRelationEdgeContext(client, definition.propertyIdA),
+      callerItemId: edge.itemA,
+      targetItemId: edge.itemB,
+      writer: SYSTEM_WRITER,
+      checkOnly: true,
+    });
+  }
+  await insertEdges(client, edges);
 }
