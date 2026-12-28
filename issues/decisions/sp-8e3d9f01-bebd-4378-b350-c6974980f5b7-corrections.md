@@ -36,11 +36,12 @@ Exact changes in `issues/items/sp-01b69e94-1796-4eed-8b73-12f6a153c2ce.md`:
 
 ## The mark at the project of the details (2026-12-28)
 
-Question: who fills the mark of the project in the details? sp-cd07c67e-bf38-4b68-b629-f4f673cf8248 does, in the shared layer, and merges first; its corrections have the options. This issue only draws it and changes no file for it.
+Question: who fills the mark of the project in the details? sp-cd07c67e-bf38-4b68-b629-f4f673cf8248 does, in the shared layer, and merges first; its corrections have the options. This issue only draws it and changes no file for it, so it waits for that one, and both change `ItemDetailsViewModel.kt`.
 
 Exact changes in `issues/items/sp-8e3d9f01-bebd-4378-b350-c6974980f5b7.md`:
 
 - ````` The mark stands 4 pt behind the name of a value with `isShared` (`projectShared` at a `TaskRow`) ````` became ````` The mark stands 4 pt behind the name of a value with `isShared` (`projectShared` at a `TaskRow`; the project of the details has it from the shared layer since sp-cd07c67e-bf38-4b68-b629-f4f673cf8248) `````
+- ````` **Blocked by:** sp-1870f753-d8e7-4272-a5c0-0581564535a7, ````` became ````` **Blocked by:** sp-cd07c67e-bf38-4b68-b629-f4f673cf8248, sp-1870f753-d8e7-4272-a5c0-0581564535a7, `````
 
 ## Actor and model
 
