@@ -121,9 +121,26 @@ final class InboxTextTests: XCTestCase {
         ].map { "inbox.destination.refusal." + $0 } + ["inbox.destination.omitted", "inbox.destination.shared"]
         for key in keys {
             for bundle in [cs, en] {
-                XCTAssertNotEqual(bundle.localizedString(forKey: key, value: "", table: nil), "", key)
+                XCTAssertNotEqual(bundle.localizedString(forKey: key, value: nil, table: nil), key, key)
             }
         }
+    }
+
+    func testAValueOfACreatedItemIsWrittenAsItsKind() {
+        let locale = Locale(identifier: "en_US")
+        func text(_ content: FieldContent) -> String? { InboxFormatting.text(for: content, locale: locale) }
+        for content: FieldContent in [.empty, .flag(false), .targets([]), .members([])] {
+            XCTAssertNil(text(content), "\(content)")
+        }
+        XCTAssertEqual(text(.text("Call")), "Call")
+        XCTAssertEqual(text(.link("alldots.app")), "alldots.app")
+        XCTAssertEqual(text(.number(1234)), "1,234")
+        XCTAssertNotNil(text(.flag(true)))
+        XCTAssertNotEqual(text(.day("2026-12-24")), "2026-12-24")
+        XCTAssertEqual(text(.day("someday")), "someday")
+        XCTAssertEqual(text(.clock("24:00")), text(.clock("00:00")))
+        XCTAssertNotEqual(text(.clock("24:00")), "24:00")
+        XCTAssertEqual(text(.clock("later")), "later")
     }
 
     @MainActor

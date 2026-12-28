@@ -79,7 +79,7 @@ private extension MailProjectLinks {
         .buttonStyle(.plain)
         .disabled(state.writingLink)
         .help(title)
-        .accessibilityIdentifier(identifier(MacMailIdentifiers.spaceLinkSuggestion, suggested))
+        .accessibilityIdentifier(MacMailIdentifiers.spaceSuggested)
     }
 
     var add: some View {

@@ -106,7 +106,7 @@ final class MailConversationTests: XCTestCase {
         let identifiers = page.identifiers()
         for expected in [
             MacMailIdentifiers.spaceLink + ".p1", MacMailIdentifiers.spaceLink + ".p2",
-            MacMailIdentifiers.spaceLinkSuggestion + ".p3", MacMailIdentifiers.spaceLinkAdd,
+            MacMailIdentifiers.spaceSuggested, MacMailIdentifiers.spaceLinkAdd,
             MacMailIdentifiers.spaceTaskAdd + ".p1"
         ] {
             XCTAssertTrue(identifiers.contains(expected), expected)
@@ -118,7 +118,7 @@ final class MailConversationTests: XCTestCase {
         let model = ScriptedMailThreadScreenModel(state: state(MailThreadSpaceState(suggested: link("p3"))))
         let page = try await shown(model)
         defer { page.close() }
-        page.press(MacMailIdentifiers.spaceLinkSuggestion + ".p3")
+        page.press(MacMailIdentifiers.spaceSuggested)
         await page.until { !model.actions.isEmpty }
         XCTAssertEqual(model.actions.last, .space(.link(spaceId: "s", projectId: "p3")))
     }
@@ -141,7 +141,7 @@ final class MailConversationTests: XCTestCase {
             emailId: "e", fromName: "", fromAddress: "", attachments: [file], expanded: true
         )
         let model = ScriptedMailThreadScreenModel(state: state(
-            MailThreadSpaceState(links: [link("p1"), link("p2"), link("p3")]), messages: [message]
+            MailThreadSpaceState(canLink: true, links: [link("p1"), link("p2"), link("p3")]), messages: [message]
         ))
         let page = try await shown(model)
         defer { page.close() }
@@ -153,6 +153,72 @@ final class MailConversationTests: XCTestCase {
         XCTAssertEqual(
             model.actions.last, .open(.inSpace(MailSpaceItem(kind: .file, spaceId: "s", itemId: "i")))
         )
+    }
+
+    func testAPersonWhoCanOnlyReadSeesTheLinksAndMakesNeitherTaskNorCopy() async throws {
+        let file = MailAttachmentItem(
+            attachmentId: "f", filename: "a.pdf", contentType: "application/pdf", byteSize: 1,
+            project: MailLinkedValue(text: nil, link: nil)
+        )
+        let message = MailMessageItem(
+            emailId: "e", fromName: "", fromAddress: "", attachments: [file], expanded: true
+        )
+        for canLink in [false, true] {
+            let page = try await shown(ScriptedMailThreadScreenModel(state: state(
+                MailThreadSpaceState(canLink: canLink, links: [link("p1")]), messages: [message]
+            )))
+            let identifiers = page.identifiers()
+            XCTAssertTrue(identifiers.contains(MacMailIdentifiers.spaceLink + ".p1"))
+            XCTAssertEqual(identifiers.contains(MacMailIdentifiers.spaceTaskAdd + ".p1"), canLink)
+            XCTAssertEqual(identifiers.contains(MacMailIdentifiers.attachmentCopyMenuPrefix + "f"), canLink)
+            page.close()
+        }
+    }
+
+    func testTheQuestionAboutAProjectIsAnswered() async throws {
+        let asked = MailThreadSpaceState(question: MailShareQuestion(project: link("p1")))
+        for isConfirmed in [true, false] {
+            let model = ScriptedMailThreadScreenModel(state: state(asked))
+            let page = try await shown(model)
+            defer { page.close() }
+            await page.until { !page.sheetButtons.isEmpty }
+            try press(page, cancel: !isConfirmed)
+            await page.until { !model.actions.isEmpty }
+            XCTAssertEqual(model.actions.first, .space(isConfirmed ? .confirmLink : .dismissLink))
+        }
+    }
+
+    func testAQuestionNobodyCanAnswerAnyMoreIsDropped() async throws {
+        let model = ScriptedMailThreadScreenModel(state: state(
+            MailThreadSpaceState(question: MailShareQuestion(project: link("p1")))
+        ))
+        let page = try await shown(model)
+        await page.until { model.observations > 0 }
+        page.close()
+        await page.until { !model.actions.isEmpty }
+        XCTAssertEqual(model.actions.last, .space(.dismissLink))
+    }
+
+    func testTakingAConversationOutOfAProjectAsksFirst() async throws {
+        let project = link("p1")
+        for isConfirmed in [true, false] {
+            let model = ScriptedMailThreadScreenModel(state: state(MailThreadSpaceState(links: [project])))
+            let view = MailConversationView(
+                store: MailThreadStore(model), drafts: [], onClose: {}, takingOut: project
+            )
+            let page = try ShownPage(AnyView(view))
+            defer { page.close() }
+            await page.until { !page.sheetButtons.isEmpty }
+            XCTAssertTrue(model.actions.isEmpty)
+            try press(page, cancel: !isConfirmed)
+            await page.until { page.sheet == nil }
+            XCTAssertEqual(model.actions, isConfirmed ? [.space(.unlink(project.project))] : [])
+        }
+    }
+
+    private func press(_ page: ShownPage, cancel: Bool) throws {
+        let button = try XCTUnwrap(page.sheetButtons.first { ($0.keyEquivalent == "\u{1b}") == cancel })
+        button.performClick(nil)
     }
 
     func testAMadeTaskOpens() async throws {

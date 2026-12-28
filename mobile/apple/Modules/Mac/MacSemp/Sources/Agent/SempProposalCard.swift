@@ -15,13 +15,6 @@ struct SempProposalCard: View {
     let answer: (Bool) -> Void
 
     // MARK: - Init
-    init(proposal: SempProposedText, isAnswering: Bool, isBlocked: Bool, answer: @escaping (Bool) -> Void) {
-        self.proposal = proposal
-        self.isAnswering = isAnswering
-        self.isBlocked = isBlocked
-        self.answer = answer
-    }
-
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

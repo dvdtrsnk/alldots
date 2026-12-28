@@ -141,6 +141,60 @@ final class SempEffectsTests: XCTestCase {
         XCTAssertNil(run)
     }
 
+    func testASharedProjectThatFailsToAnswerIsNamedAboveTheRequests() async throws {
+        for unavailable in [["Cottage"], []] {
+            let model = ScriptedSempApprovalsScreenModel(state: SempApprovalsState(
+                phase: .ready, unavailableSpaces: unavailable
+            ))
+            models.sempApprovals = { model }
+            let page = try shown(.semp(.approvals))
+            defer { page.close() }
+            await page.until { model.observations > 0 }
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(
+                page.identifiers().contains(MacSempIdentifiers.spacesUnavailable), !unavailable.isEmpty
+            )
+        }
+    }
+
+    func testOnlyTheRunOfASharedProjectShowsWhatItAnswered() async throws {
+        let state = SempRunState(phase: .ready, run: SempRunView(
+            id: "r1", title: "Overview", display: .done, trigger: .user, threadId: nil, projectName: nil,
+            startedAt: "2026-12-21T13:24:02.000Z", durationMs: nil, approvalCount: 0, pendingApprovalCount: 0,
+            errorSummary: nil, result: "Done", canRetry: false, totalCostUsd: 0, costIsEstimate: false, usage: []
+        ))
+        models.sempRun = { _, _ in ScriptedSempRunScreenModel(state: state) }
+        models.space = { spaceId in
+            let space = ScriptedSpaceScreenModelFactory(spaceId)
+            space.sempRun = { _, _ in ScriptedSempRunScreenModel(state: state) }
+            return space
+        }
+        for spaceId in ["s", nil] {
+            let page = try shown(.semp(.run(id: "r1", messageId: nil, spaceId: spaceId)))
+            defer { page.close() }
+            await page.until { page.identifiers().contains(MacSempIdentifiers.run) }
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(page.identifiers().contains(MacSempIdentifiers.runResult), spaceId != nil)
+        }
+    }
+
+    func testAHandOffAsksForItsRun() async throws {
+        var sent: [SempThreadAction] = []
+        let card = SempHandoffCard(
+            state: .done, spaceId: "s", spaceName: "Cottage", projectName: "Roof", runId: "r", result: "Done"
+        )
+        let entry = SempEntry(id: "m", role: .system, text: nil, handoff: card)
+        let view = SempEntryView(
+            entry: entry, isLast: true, isAsking: false, databaseKeys: [:], spaceIds: [:]
+        ) { sent.append($0) }
+        let page = try ShownPage(AnyView(view))
+        defer { page.close() }
+        await page.until { page.identifiers().contains(MacSempIdentifiers.handoffRun) }
+        page.press(MacSempIdentifiers.handoffRun)
+        await page.until { !sent.isEmpty }
+        XCTAssertEqual(sent, [.open(.handoffRun(messageId: "m"))])
+    }
+
     private static let run = SempRunView(
         id: "r1", title: "Overview", display: .done, trigger: .user, threadId: nil, projectName: nil,
         startedAt: "2026-12-21T13:24:02.000Z", durationMs: nil, approvalCount: 0, pendingApprovalCount: 0,

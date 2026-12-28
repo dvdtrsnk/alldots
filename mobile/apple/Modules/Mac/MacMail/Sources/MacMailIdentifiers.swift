@@ -63,7 +63,7 @@ enum MacMailIdentifiers {
     static let spaceLink = "mail.thread.space.link"
     static let spaceLinkAdd = "mail.thread.space.link.add"
     static let spaceLinkOpen = "mail.thread.space.link.open"
-    static let spaceLinkSuggestion = "mail.thread.space.link.suggestion"
+    static let spaceSuggested = "mail.thread.space.suggested"
     static let spaceLinkRemove = "mail.thread.space.link.remove"
     static let spacePicker = "mail.thread.space.picker"
     static let spacePickerSearch = "mail.thread.space.picker.search"

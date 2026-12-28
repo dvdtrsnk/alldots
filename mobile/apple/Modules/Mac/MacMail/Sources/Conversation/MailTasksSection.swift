@@ -42,16 +42,13 @@ struct MailTasksSection: View {
             .buttonStyle(.plain)
             .disabled(state.creatingTask)
             .accessibilityIdentifier(MacMailIdentifiers.addTask)
-            if !projects.isEmpty || state.space.madeTask != nil || state.space.taskForm != nil { sharedProjects }
+            if !state.space.targets.isEmpty || state.space.madeTask != nil || state.space.taskForm != nil { sharedProjects }
         }
     }
 }
 
 // MARK: - Subviews
 private extension MailTasksSection {
-
-    /// The linked projects a task can be made in.
-    var projects: [MailSpaceProjectView] { state.space.links.filter(\.usable) }
 
     var sharedProjects: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -61,7 +58,7 @@ private extension MailTasksSection {
                 .padding(.horizontal, 6)
                 .padding(.top, 12)
             if let made = state.space.madeTask { madeRow(made) }
-            ForEach(projects, id: \.project) { project in
+            ForEach(state.space.targets, id: \.project) { project in
                 Button { send(.space(.openTaskForm(project.project))) } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 18)

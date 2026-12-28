@@ -190,4 +190,20 @@ final class RecordingEffectsTests: XCTestCase {
             XCTAssertEqual(model.actions.last, .project(isConfirmed ? .confirmMove : .dismissMove))
         }
     }
+
+    func testAProjectThatFailsToAnswerIsNamedOverTheListAlsoAnEmptyOne() async throws {
+        for (recordings, unavailable) in [([RecordingRow.preview], ["Cottage"]), ([], ["Cottage"]), ([], [])] {
+            let model = ScriptedRecordingsScreenModel(state: RecordingsState(
+                phase: .content, recordings: recordings, unavailableProjects: unavailable
+            ))
+            models.recordings = { model }
+            let page = try ShownPage(MacRecordingsPages.view(for: .recordings, models: models))
+            defer { page.close() }
+            await page.until { model.observations > 0 }
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(
+                page.identifiers().contains(MacRecordingsIdentifiers.unavailable), !unavailable.isEmpty
+            )
+        }
+    }
 }

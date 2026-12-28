@@ -73,7 +73,7 @@ private extension SempAgentPage {
         case .resolveDrift(let answer): work.answer(answer)
         // The instructions are kept by `SempInstructionsWork`.
         case .saveSection, .retrySave, .retry, .openTask, .openRun, .dismissFailure: store.send(action)
-        case .acceptProposal, .discardProposal: store.write(action)
+        case .acceptProposal, .discardProposal: store.write(action) { $0.answeringProposal }
         // Nothing on this page sends these.
         case .setDatabase, .task, .server: break
         }

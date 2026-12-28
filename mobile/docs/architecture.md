@@ -205,7 +205,8 @@ iPhone and iPad app; the Mac app differs in this:
   The sheet takes a project id alone, and the shared layer finds the tenant; the invitations
   take none and are answered by their own id. A `MacDestination` names its tenant (`spaceId`,
   `nil` for the person's own), and `contentModels` are the models of it. An effect of a
-  screen names the tenant of what it opens. `openSharedProject` of `MacWindowModel`, for an
+  screen that can lead to another tenant names it; one that carries an id alone opens in the
+  tenant of its page. `openSharedProject` of `MacWindowModel`, for an
   accepted invitation and a notification, opens the page of the project. CoreKit passes
   `offersSpaces = true` to `HomeSDK` and `DevicePushSDK`, so the shared layer merges shared
   projects into the search, the calendar, the lists, the Inbox and the reminders of the

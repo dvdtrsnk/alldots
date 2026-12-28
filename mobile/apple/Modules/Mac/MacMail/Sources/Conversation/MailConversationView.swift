@@ -20,7 +20,8 @@ struct MailConversationView: View {
 
     // MARK: - State
     @State private var showsAll = false
-    @State private var takingOut: MailSpaceProjectView?
+    /// The project the conversation is asked to be taken out of.
+    @State var takingOut: MailSpaceProjectView?
     @State private var isPickerOnScreen = false
 
     // MARK: - Body
@@ -41,6 +42,8 @@ struct MailConversationView: View {
                 // Its editor changed it, sent it or discarded it.
                 if let id = new?.id ?? old?.id, old != nil { store.send(.showDraft(draftId: id)) }
             }
+            // A question nobody can answer any more would keep the store for good.
+            .onDisappear { if state.space.question != nil { store.send(.space(.dismissLink)) } }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacMailIdentifiers.thread)
             .alert(
@@ -135,7 +138,7 @@ private extension MailConversationView {
                         if index == hidden?.lowerBound { showAll(hidden?.count ?? 0) }
                         if hidden?.contains(index) != true {
                             Divider()
-                            MailMessageView(message: message, projects: state.space.links.filter(\.usable)) {
+                            MailMessageView(message: message, projects: state.space.targets) {
                                 store.sendKeeping($0)
                             }
                                 .accessibilityElement(children: .contain)

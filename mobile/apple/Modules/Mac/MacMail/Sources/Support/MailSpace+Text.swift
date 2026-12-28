@@ -67,3 +67,8 @@ extension MailShareQuestion {
         return lines.joined(separator: "\n")
     }
 }
+
+extension MailThreadSpaceState {
+    /// The linked projects a task or a copy can be made in: none for a person who can only read every shared project.
+    var targets: [MailSpaceProjectView] { canLink ? links.filter(\.usable) : [] }
+}
