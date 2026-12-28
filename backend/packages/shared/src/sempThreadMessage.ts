@@ -7,6 +7,8 @@
 export interface SempThreadChange {
   itemId: string;
   databaseId: string;
+  /** The tenant of the shared project that holds the item, `null` for a personal one. */
+  spaceId: string | null;
   change: "created" | "updated" | "deleted" | "restored" | "revised";
   changedKeys: string[];
   before?: Record<string, unknown>;

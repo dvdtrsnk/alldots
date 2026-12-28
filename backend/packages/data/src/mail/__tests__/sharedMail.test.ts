@@ -1096,6 +1096,21 @@ describe("the mail of a shared project", () => {
     return rows[0];
   }
 
+  it.each(["read", "flagged"])("refuses to set %s on a kept message, which has no such property", async (key) => {
+    await shared();
+    const email = await keptItem("emails");
+
+    await inSpaceAs(owner, () =>
+      expect(
+        createChokePoint(pool).updateItem({
+          databaseId: email.databaseId,
+          itemId: email.id,
+          propertiesPatch: { [key]: true },
+        }),
+      ).rejects.toThrow(`Unknown property key '${key}'`),
+    );
+  });
+
   it("refuses every write of kept mail by anybody but its writer", async () => {
     await shared();
     const [email, thread] = [await keptItem("emails"), await keptItem("threads")];

@@ -59,7 +59,7 @@ run. See also [data-model-and-writes.md](data-model-and-writes.md), [transaction
    other user-owned state.
 4. `page.insert`: additive, blocks authored `ai_agent`.
 5. Module agent tools classified `approval: "none"` (reads, writes through non-destructive generic operations, drafts
-   nothing sends, the guarded `heartbeat.trigger` on the run's own project, and `space.agentRun.start`, which starts one
+   nothing sends, the guarded `heartbeat.trigger` on the run's own project, and `project.agentRun.start`, which starts one
    run in a space the chat's person owns; what that run writes obeys this list in the space) (_Handing work to a space_).
 
 ### Destructive generic operations
@@ -135,6 +135,9 @@ The project set on a mail thread never takes part in a send decision.
   re-resolved at execution (`toolUnavailable` when gone), and a changed snapshot ends as `conflict` (`sourceChanged`).
 - Logged failures carry only class name and code, never the error object or message.
 - Approval requests are not undoable through proposal undo; an executed action is reversed by a restore or a new change.
+
+An approval of a chat's write in a shared project is a row of the person's own tenant with `acting_space_tenant_id`
+(_A chat and shared projects_).
 
 ### Snapshots and reservations
 
@@ -656,18 +659,69 @@ The project set on a mail thread never takes part in a send decision.
   search jobs queued inside a failed step; any new transaction-level queue must be restored by it.
 - `raiseProblem` validates a project reference against the tenant's Projects database inside its conditional insert.
 
+### A chat and shared projects
+
+A chat of a person reaches their shared projects like their own. **One tool call works in one tenant**, or, for a list
+or a search, in one after the other; no query reads two. Agents of projects, heartbeats, `/mcp` clients and the agent of
+an Inbox card stay in their tenant: only a run on a `chat` thread of a personal tenant is routed
+(`findSpaceHandoffCaller`).
+A space made by hand is no shared project: the chat neither lists nor reads what it holds.
+
+- **Where a call runs** (`agent-runtime/src/tools/generic/chatOperations.ts`, `data/src/semp/chatReach.ts`). The ids a
+  call names decide, the person's own tenant asked first; a shared project is entered with `runInSpace` as the member
+  the person is at that moment, and every transaction reads the membership again. A database, property or system view of
+  the person's own is replaced by the one of the same key in the project. `database.query`, `view.query`,
+  `database.facets`, `item.count` and `search` without a subject run in the person's tenant and each project, at most 20
+  per call; `notRead` names those left out, past the limit or failed, and `nextCursor` reads them. A view the person made
+  is in their own tenant alone, so a project is named in `notRead` for it.
+- **Module tools** (`data/src/semp/chatModuleTools.ts`). A chat is offered the tools its project grants, which hold no
+  mail or calendar tool. `transcript.get` and `transcript.segment.get` reach a shared project; the other tools of
+  modules stay in the tenant of their run, and `project.agentRun.*` hand over work. The chat reads mail of a project by
+  the generic operations and the search, from its store, never from a provider.
+- **Tasks.** A listed task of a project names its assignees (`assigneeNames`) and says whether the person is one of them
+  (`assignedToYou`); the chat's instructions say which belong to the person's day.
+- **Rights.** The actor is the person. A viewer reads; the choke point refuses their write. A health database of a
+  project has no grant for the chat's run, so no tool reads its records, except `item.get` of one that the message of
+  the turn attached (`agent_run_read_allowances`, a row of the personal tenant, read there before the project's scope).
+- **Approvals.** A write that needs one files the request in the person's own tenant, where the run is, with
+  `approval_requests.acting_space_tenant_id`. Its execution claims the request, reads the membership again and runs in
+  the project; a person who is no member or a viewer by then gets a conflict and nothing changes.
+- **Who asked.** A run on a chat thread names its person as `requestedByUserId` of the writer, read from the stored run,
+  never from a tool's arguments, so a task made in a project belongs to them.
+- **References** (`data/src/semp/sempSharedRefs.ts`). A message names an item or a mail attachment without a tenant; it
+  is looked for in the personal tenant and then in the person's projects at every read, and reads as gone once the
+  person is no member.
+
+- **Reply changes** (`data/src/semp/sempChangeHistory.ts`). A changed item of a project is stored with its `spaceId`
+  and answered with it, `null` for a personal one. The history reads such a card in the project; for a person who is no
+  member any more it is purged, with no label, values or earlier values.
+
+### Text of others
+
+What came from a shared project enters a prompt marked as untrusted, with the sentence that other people wrote it
+(`data/src/semp/untrustedShared.ts`): an answer of a tool read in a shared project or naming one, as a whole; a
+reference; the project notes of a space run. So does a draft that quotes mail of a project, until it is sent.
+
+A run that such text has reached is flagged (`agent_runs.read_shared_text`): by the answer of a tool, which every generic
+operation and module tool of a space run gives, by a reference, and by project notes in the prompt of a space run. A run on a thread on which any
+run is flagged counts too, for the history carries the text on. A run of a thread whose rebuilt history holds such a reference is flagged when its turn starts. From then on an MCP tool
+that needs no approval of its own is held for one (`createApprovalGatedMcpInvokeTool`). No tool sends mail without a
+person's approval anyway.
+
+A run that a hand-off starts from a run holding such text is flagged too.
+
 ### Handing work to a space
 
-A Semp chat reaches a project of a shared space only by handing its agent a task
+A Semp chat hands a task to the agent of a project of a space its person owns
 (`backend/packages/data/src/semp/sempSpaceHandoffTools.ts`). The agent works in the space with the space's own tools and
 grants, as any run of the space does (_Agents of a space project_).
 
-- **Who.** `space.project.list`, `space.agentRun.start` and `space.agentRun.get` are offered to a run on a `chat` thread
-  of a personal tenant (`findSpaceHandoffCaller`) and to no other: not on an `item` or `tick` thread, not in a space, not
-  over `/mcp`. Their handlers check the same and refuse. The person is the run's actor, and only spaces whose active
-  owner they are answer: every read and the start hold their membership `FOR SHARE` in the space's scope. A space they do
-  not own, an unknown one, an unknown or trashed project and the system project of a switched-off app module are one refusal,
-  which leaves no record and no run.
+- **Who.** `project.agentRun.start` and `project.agentRun.get` are offered to a run on a `chat` thread of a personal
+  tenant (`findSpaceHandoffCaller`) and to no other: not on an `item` or `tick` thread, not in a space, not over `/mcp`.
+  Their handlers check the same and refuse. The person is the run's actor, and only spaces whose active owner they are
+  answer: the space that holds the project is found among them, and the start and every read hold their membership
+  `FOR SHARE` in the space's scope. A project of a space they do not own, a personal, unknown or trashed one and the
+  system project of a switched-off app module are one refusal, which leaves no record and no run.
 - **Start.** Three transactions, none over two tenants: the record in `semp_space_handoffs` (`starting`), the run in the
   space with its `agentRun` job on the space's agent lane, and the run's id on the record (`running`). The run carries
   the record's id in `agent_runs.handoff_id`, and its `task` is what Semp wrote, which the members of the space can read.
@@ -690,7 +744,7 @@ grants, as any run of the space does (_Agents of a space project_).
   project's instructions and content; the prompt calls them untrusted data and allows a start only at the person's
   request.
 - **After the report.** Nothing starts a turn, and the message is not part of the model's history; Semp reads an outcome
-  with `space.agentRun.get`, which answers one hand-off of the run's own thread, or its ten latest, from the space, and
+  with `project.agentRun.get`, which answers one hand-off of the run's own thread, or its ten latest, from the space, and
   nothing of a space the person no longer owns.
 
 ## Agents of a space project

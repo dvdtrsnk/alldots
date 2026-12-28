@@ -1347,6 +1347,7 @@ describe("durable Semp thread history", () => {
         changedKeys: ["date"],
         before: { date: "2026-11-02" },
         resolved: { label: "Moved task", databaseKey: "tasks", state: "active", values: { date: "2026-11-09" } },
+        spaceId: null,
       },
       {
         itemId: deleted,
@@ -1354,6 +1355,7 @@ describe("durable Semp thread history", () => {
         change: "deleted",
         changedKeys: [],
         resolved: { label: "Deleted task", databaseKey: "tasks", state: "trashed", values: {} },
+        spaceId: null,
       },
     ]);
     expect(Object.hasOwn(rows.find((row) => row.role === "user") ?? {}, "changes")).toBe(false);

@@ -377,9 +377,9 @@ describe("regenerating a Semp reply (issue gh-1930)", () => {
       await expectRefused(turn.threadId, turn.messageId, "regenerate_after_writes");
     });
 
-    /** A turn that called `space.agentRun.start`. */
+    /** A turn that called `project.agentRun.start`. */
     async function playHandOff(error: boolean): Promise<PlayedTurn> {
-      const call = { toolCallId: "h-1", name: "space_agentRun_start" };
+      const call = { toolCallId: "h-1", name: "project_agentRun_start" };
       const turn = await playTurn(setup, [
         userMessageEvent(),
         turnStartEvent(1),

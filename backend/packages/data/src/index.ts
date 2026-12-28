@@ -919,7 +919,6 @@ export { enqueueSempThreadTitleIfFirst, handleSempThreadTitle } from "./semp/sem
 export { buildSempReplySummary, type SempReplySummary } from "./semp/sempReplySummary.js";
 export { projectSempReplySteps, type SempReplyStep } from "./semp/sempReplySteps.js";
 export { classifySempTurnFailure, renderSempReplyFailure } from "./semp/sempReplyErrors.js";
-export { projectSempReplyChanges, type SempReplyChange } from "./semp/sempReplyChanges.js";
 
 export * from "./agentTools/moduleAgentTools.js";
 export { describeModuleToolFailure } from "./agentTools/describeModuleToolFailure.js";
@@ -940,3 +939,4 @@ export { readRecordingRequest, recordRecordingIntake } from "./transcription/rec
 export { createLibraryMetadataFetcher } from "./library/libraryMetadataFetcher.js";
 
 export * from "./inbox/inboxAgentTools.js";
+export * from "./sharedProjectSurface.js";

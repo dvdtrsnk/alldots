@@ -7,13 +7,17 @@ import { withTransaction } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { generatePermissionManifest } from "../manifest/permissionManifest.js";
 import { findSpaceHandoffCaller } from "../semp/sempSpaceHandoffsStore.js";
+import { invokeModuleToolForChat, type ChatModuleToolResult } from "../semp/chatModuleTools.js";
+import {
+  holdsDraftQuotingKeptMail,
+  idsNamedIn,
+  markRunReadSharedText,
+  markSharedJson,
+  runsInSharedProject,
+} from "../semp/untrustedShared.js";
 
 /** Offered only to a run that may hand work off (`findSpaceHandoffCaller`). */
-const SPACE_HANDOFF_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "space.project.list",
-  "space.agentRun.start",
-  "space.agentRun.get",
-]);
+const SPACE_HANDOFF_TOOL_NAMES: ReadonlySet<string> = new Set(["project.agentRun.start", "project.agentRun.get"]);
 
 function isCallable(value: unknown): value is (...args: unknown[]) => unknown {
   return typeof value === "function";
@@ -66,12 +70,12 @@ export async function resolveModuleAgentToolsForRun(
   effectiveCapabilities?: ReadonlySet<string>,
   options: { includeApprovalGated?: boolean; mcpExposure?: boolean } = {},
 ): Promise<ResolvedModuleAgentTool[]> {
-  const { manifest, handsOffToSpaces } = await withTransaction(pool, async (client) => {
+  const { manifest, caller } = await withTransaction(pool, async (client) => {
     const run = await getAgentRun(client, runId);
     if (!run || run.projectItemId !== projectItemId) throw new NotFoundError("Run not found");
     return {
       manifest: await generatePermissionManifest(client, projectItemId, { moduleRegistry: registry }),
-      handsOffToSpaces: (await findSpaceHandoffCaller(client, runId)) !== null,
+      caller: await findSpaceHandoffCaller(client, runId),
     };
   });
   const mcpExposure = options.mcpExposure === true;
@@ -87,7 +91,7 @@ export async function resolveModuleAgentToolsForRun(
     )
   ).filter(
     (definition) =>
-      (handsOffToSpaces || !SPACE_HANDOFF_TOOL_NAMES.has(definition.name)) &&
+      (caller !== null || !SPACE_HANDOFF_TOOL_NAMES.has(definition.name)) &&
       (!mcpExposure ||
         definition.capability === undefined ||
         isCoreCapability(definition.capability) ||
@@ -127,10 +131,36 @@ export async function resolveModuleAgentToolsForRun(
       ): Promise<{ result: string; error: boolean; sensitive?: true; approvalRequestId?: string }> {
         const parsed = definition.parseArguments(args);
         if (!parsed.success) throw new ValidationError("Invalid tool arguments.");
-        return toolResultOf(await handler(runId, parsed.data));
+        const own = async () => toolResultOf(await handler(runId, parsed.data));
+        const answer: ChatModuleToolResult =
+          caller === null
+            ? await own()
+            : await invokeModuleToolForChat(pool, {
+                userId: caller.userId,
+                runId,
+                toolName: definition.name,
+                args: parsed.data,
+                own,
+              });
+        return markedAnswer(pool, runId, answer);
       },
     };
   });
+}
+
+/**
+ * The answer as the model reads it: marked as a whole when it was read in a shared project or names a draft that quotes
+ * its mail, and recorded on the run.
+ */
+async function markedAnswer(pool: Pool, runId: string, answer: ChatModuleToolResult): Promise<ChatModuleToolResult> {
+  const { shared: readThere, ...result } = answer;
+  const shared =
+    readThere === true ||
+    (await runsInSharedProject(pool)) ||
+    (await holdsDraftQuotingKeptMail(pool, idsNamedIn(result.result)));
+  if (!shared) return result;
+  await markRunReadSharedText(pool, runId);
+  return { ...result, result: markSharedJson(result.result) };
 }
 
 /** Checks the shape every handler promises (`result`, `error`). */

@@ -29,9 +29,8 @@ import { holdTransaction } from "../../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import {
-  createSpaceAgentRunGetTool,
-  createSpaceAgentRunStartTool,
-  createSpaceProjectListTool,
+  createProjectAgentRunGetTool,
+  createProjectAgentRunStartTool,
   type SpaceHandoffTool,
   type SpaceHandoffToolResult,
 } from "../sempSpaceHandoffTools.js";
@@ -39,7 +38,7 @@ import { handleSempSpaceHandoffReportTask } from "../sempSpaceHandoffReport.js";
 import { getOrCreateTickThread } from "../sempTickThreadStore.js";
 
 const SETUP_TIMEOUT_MS = 180_000;
-const HANDOFF_TOOLS = ["space.project.list", "space.agentRun.start", "space.agentRun.get"];
+const HANDOFF_TOOLS = ["project.agentRun.start", "project.agentRun.get"];
 const NOT_A_CHAT = { error: true, result: "Shared projects are reached only from a Semp chat" };
 const REFUSED = { error: true, result: "Project not found among the shared projects the user owns" };
 
@@ -120,11 +119,10 @@ const call = (create: (pool: Pool) => SpaceHandoffTool, tenantId: string, runId:
 
 function start(
   chat: Chat,
-  args: { spaceId?: string; projectItemId?: string; task?: string } = {},
+  args: { projectItemId?: string; task?: string } = {},
   user = owner,
 ): Promise<SpaceHandoffToolResult> {
-  return call(createSpaceAgentRunStartTool, user.tenantId, chat.runId, {
-    spaceId,
+  return call(createProjectAgentRunStartTool, user.tenantId, chat.runId, {
     projectItemId: project,
     task: "Plan the week",
     ...args,
@@ -144,7 +142,7 @@ async function started(chat: Chat): Promise<string> {
 }
 
 const get = (chat: Chat, args: { handoffId?: string } = {}) =>
-  call(createSpaceAgentRunGetTool, owner.tenantId, chat.runId, args);
+  call(createProjectAgentRunGetTool, owner.tenantId, chat.runId, args);
 
 interface StoredHandoff {
   id: string;
@@ -247,28 +245,8 @@ afterAll(async () => {
   await admin?.end();
 });
 
-describe("space.project.list", () => {
-  it("lists the live projects of the owned space and nothing of a space where the person is an editor", async () => {
-    const trashed = await newProject(spaceId, "Old shed");
-    await trash(spaceId, trashed);
-    const chat = await chatRunOf(owner);
-
-    const answer = await call(createSpaceProjectListTool, owner.tenantId, chat.runId, {});
-
-    expect(parsed(answer)).toEqual({
-      spaces: [
-        {
-          id: spaceId,
-          name: "Household",
-          projects: expect.arrayContaining([{ id: project, name: "Garden" }]),
-        },
-      ],
-    });
-    expect(answer.result).not.toContain(trashed);
-    expect(answer.result).not.toContain(foreignProject);
-  });
-
-  it("leaves out the system project of an app module the space has switched off, which start refuses", async () => {
+describe("project.agentRun.start", () => {
+  it("refuses the system project of an app module the space has switched off, until it is on again", async () => {
     // Raw SQL: no space is seeded with an app module's system project.
     const own = await admin.query(
       "UPDATE databases SET owner_project_item_id = $2 WHERE tenant_id = $1 AND owner_module_id = 'transcripts'",
@@ -276,15 +254,12 @@ describe("space.project.list", () => {
     );
     expect(own.rowCount).toBe(1);
     const chat = await chatRunOf(owner);
-    const listed = async () => (await call(createSpaceProjectListTool, owner.tenantId, chat.runId, {})).result;
     try {
       await setAppModulesForTest(pool, spaceId, { transcripts: false });
-      expect(await listed()).not.toContain(project);
       expect(await start(chat)).toEqual(REFUSED);
       expect(await runsOfSpaces()).toEqual([]);
 
       await setAppModulesForTest(pool, spaceId, { transcripts: true });
-      expect(await listed()).toContain(project);
       await started(chat);
     } finally {
       await admin.query(
@@ -293,9 +268,7 @@ describe("space.project.list", () => {
       );
     }
   });
-});
 
-describe("space.agentRun.start", () => {
   it("records the hand-off and queues one run of the space with the owner as actor on the space's agent lane", async () => {
     const chat = await chatRunOf(owner);
 
@@ -343,7 +316,7 @@ describe("space.agentRun.start", () => {
     ]);
   });
 
-  it("gives a space not owned, an unknown space, the personal tenant and an unknown or trashed project one refusal that starts nothing", async () => {
+  it("gives a project of a space not owned, a personal one and an unknown or trashed one the same refusal that starts nothing", async () => {
     const trashed = await newProject(spaceId, "Trashed");
     await trash(spaceId, trashed);
     const personalProject = await newProject(owner.tenantId, "Personal");
@@ -351,10 +324,8 @@ describe("space.agentRun.start", () => {
     const asEditor = await chatRunOf(editor);
 
     const answers = [
-      await start(chat, { spaceId: foreignSpaceId, projectItemId: foreignProject }),
       await start(asEditor, {}, editor),
-      await start(chat, { spaceId: randomUUID() }),
-      await start(chat, { spaceId: owner.tenantId, projectItemId: personalProject }),
+      await start(chat, { projectItemId: personalProject }),
       await start(chat, { projectItemId: randomUUID() }),
       await start(chat, { projectItemId: trashed }),
       await start(chat, { projectItemId: foreignProject }),
@@ -452,7 +423,7 @@ describe("a start whose transaction in the space fails", () => {
 
   const startOn = (failingPool: Pool, chat: Chat) =>
     inTenant(owner.tenantId, () =>
-      createSpaceAgentRunStartTool(failingPool)(chat.runId, { spaceId, projectItemId: project, task: "Plan the week" }),
+      createProjectAgentRunStartTool(failingPool)(chat.runId, { projectItemId: project, task: "Plan the week" }),
     );
 
   it("fails and leaves no record, run or job when nothing was committed", async () => {
@@ -493,14 +464,13 @@ describe("a start whose transaction in the space fails", () => {
   });
 });
 
-describe("space.agentRun.get", () => {
+describe("project.agentRun.get", () => {
   it("answers the state, then the result or the error of the chat's hand-offs, newest first", async () => {
     const chat = await chatRunOf(owner);
     const first = await started(chat);
     const second = await started(chat);
     expect(parsed(await get(chat, { handoffId: first }))).toMatchObject({
       handoffId: first,
-      spaceId,
       projectItemId: project,
       projectName: "Garden",
       state: "running",
@@ -669,7 +639,6 @@ describe("a person who no longer owns the space", () => {
         result: `Hand-off ${handoffId} not found in this chat`,
       });
       expect(parsed(await get(chat))).toEqual({ handoffs: [] });
-      expect(parsed(await call(createSpaceProjectListTool, owner.tenantId, chat.runId, {}))).toEqual({ spaces: [] });
       expect(await start(chat)).toEqual(REFUSED);
     } finally {
       await transferSpaceOwnership(pool, { spaceId, actorUserId: editor.userId, newOwnerUserId: owner.userId });
@@ -708,7 +677,7 @@ describe("runs that hand nothing off", () => {
         includeApprovalGated: true,
       }),
     );
-    return tools.map((tool) => tool.name).filter((name) => name.startsWith("space."));
+    return tools.map((tool) => tool.name).filter((name) => name.startsWith("project.agentRun."));
   }
 
   it("offers the tools to a run on a chat thread of a personal tenant, a delegated one included", async () => {
@@ -773,11 +742,10 @@ describe("runs that hand nothing off", () => {
     expect(await offeredTo(caller)).toEqual([]);
     const { tenantId, runId } = caller;
     const before = await runsOfSpaces();
-    expect(await call(createSpaceProjectListTool, tenantId, runId, {})).toEqual(NOT_A_CHAT);
     expect(
-      await call(createSpaceAgentRunStartTool, tenantId, runId, { spaceId, projectItemId: project, task: "Work" }),
+      await call(createProjectAgentRunStartTool, tenantId, runId, { projectItemId: project, task: "Work" }),
     ).toEqual(NOT_A_CHAT);
-    expect(await call(createSpaceAgentRunGetTool, tenantId, runId, {})).toEqual(NOT_A_CHAT);
+    expect(await call(createProjectAgentRunGetTool, tenantId, runId, {})).toEqual(NOT_A_CHAT);
     expect(await runsOfSpaces()).toEqual(before);
     expect(await handoffs()).toEqual([]);
   });

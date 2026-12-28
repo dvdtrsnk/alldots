@@ -41,7 +41,12 @@ const kinds = new Set([
   "transcriptionFailed",
 ]);
 const causes = new Set(["budgetExceeded", "modelError", "cancelled", "interrupted", "internal"]);
-type StatusAction = { kind: string; target: string | { threadId: string; messageId: string } };
+type StatusAction = {
+  kind: string;
+  target: string | { threadId: string; messageId: string };
+  /** The tenant of the project an action opens, `null` for the personal one. */
+  spaceId?: string | null;
+};
 
 /**
  * The tenant's AI budget problem, derived on every read from the budget summary with no `semp_problems` row:
@@ -372,7 +377,7 @@ async function readSempStatusInTransaction<Extra>(
       }
       if (kind === "transcriptionFailed") actions.push({ kind: "retryTranscription", target: problem.source_id });
       if (kind === "guidanceDrift" && problem.project_item_id)
-        actions.push({ kind: "openProject", target: problem.project_item_id });
+        actions.push({ kind: "openProject", target: problem.project_item_id, spaceId: null });
       return {
         id: problem.id,
         category: problem.category,

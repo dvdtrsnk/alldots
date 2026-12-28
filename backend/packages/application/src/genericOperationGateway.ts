@@ -15,6 +15,14 @@ import {
   publishApprovalRequestChange,
   approvalNotificationBody,
   approvalNotificationLinkHref,
+  settleStaleApprovalRequestClaim,
+  releaseApprovalRequestClaim,
+  markRunReadSharedText,
+  listProjectTenants,
+  inProjectTenant,
+  findSpaceHandoffCaller,
+  claimApprovalRequestExecution,
+  chatPersonOf,
   buildDestructiveApprovalDescription,
   changeValueLinkWithClient,
   computeJournalMergeProjection,
@@ -375,6 +383,30 @@ async function invokeBinding<K extends GenericOperationName>(
 }
 
 /**
+ * For an operation that acts in another tenant than its run: the request and its notification are rows of the run's
+ * tenant, the resource is read in the tenant in scope.
+ */
+export interface ApprovalHome {
+  actingSpaceTenantId: string;
+  inRunTenant: <T>(work: () => Promise<T>) => Promise<T>;
+}
+
+async function assertActorMatchesRun(
+  client: PoolClient,
+  operation: GenericOperationName,
+  actor: AuthenticatedActor,
+): Promise<void> {
+  const run = await getAgentRun(client, actor.runId!);
+  if (!run || run.projectItemId !== actor.agentProjectItemId || run.actorUserId !== actor.userId) {
+    throw new ForbiddenError(
+      `Actor for operation '${operation}' does not match run '${actor.runId}'s persisted provenance`,
+      undefined,
+      "owner_violation",
+    );
+  }
+}
+
+/**
  * `DestructiveApprovalPreflight`: holds the owner of a space until the request is stored, then revalidates the
  * persisted actor provenance against the current `agent_run` row (as execution will), so a request that could only end in
  * `owner_violation` is rejected instead of queued for approval. Then runs the resource projection
@@ -391,41 +423,35 @@ async function preflightDestructiveApproval(
   input: unknown,
   reason: string | null,
   toolCallId: string | null,
+  home: ApprovalHome | undefined,
 ): Promise<ApprovalRequest> {
   const metadata = OPERATION_METADATA[operation];
-  return withTransaction(pool, async (client) => {
-    await holdSpaceOwner(client);
-    const run = await getAgentRun(client, actor.runId!);
-    if (!run || run.projectItemId !== actor.agentProjectItemId || run.actorUserId !== actor.userId) {
-      throw new ForbiddenError(
-        `Actor for operation '${operation}' does not match run '${actor.runId}'s persisted provenance`,
-        undefined,
-        "owner_violation",
-      );
-    }
-
+  const project = async (client: PoolClient) => {
     const check = buildDestructiveCheck(operation, input, toActor(actor));
     const { snapshot, currentResource, valueLinks } = await projectCheck(client, check);
-
     const payload: GenericOperationApprovalRequestPayload = {
       operationName: operation,
       canonicalInput: input,
-      actor: { runId: actor.runId!, agentProjectItemId: actor.agentProjectItemId, userId: actor.userId },
+      actor: { runId: actor.runId!, agentProjectItemId: actor.agentProjectItemId!, userId: actor.userId },
       resourceSnapshot: snapshot,
     };
     const description = await buildDestructiveApprovalDescription(client, check, currentResource, valueLinks);
     // A write that would end a value link is a `breaksLink` request; a `relation.delete` that ends one stays
     // `destructive` and only carries the link lists in its description.
     const endsLinks = valueLinks !== undefined && LINK_DEFERRAL_OPERATIONS.includes(operation);
+    return { payload, snapshot, description, endsLinks };
+  };
+  const store = async (client: PoolClient, projected: Awaited<ReturnType<typeof project>>) => {
     const created = await createPendingApprovalRequestAndPublish(client, {
       agentRunId: actor.runId!,
       toolName: operation,
-      riskClass: endsLinks ? "breaksLink" : metadata.riskClass,
-      payload,
-      resourceSnapshot: snapshot,
+      riskClass: projected.endsLinks ? "breaksLink" : metadata.riskClass,
+      payload: projected.payload,
+      resourceSnapshot: projected.snapshot,
       reason,
       toolCallId,
-      description,
+      description: projected.description,
+      ...(home === undefined ? {} : { actingSpaceTenantId: home.actingSpaceTenantId }),
     });
 
     const userId = await getTenantOwnerUserId(client);
@@ -444,7 +470,20 @@ async function preflightDestructiveApproval(
       });
     }
     return created;
-  });
+  };
+
+  if (home === undefined) {
+    return withTransaction(pool, async (client) => {
+      await holdSpaceOwner(client);
+      await assertActorMatchesRun(client, operation, actor);
+      return store(client, await project(client));
+    });
+  }
+  // The resource and the request are in two tenants, so they are two transactions; the execution reads the resource
+  // again and compares it with the stored snapshot.
+  await home.inRunTenant(() => withTransaction(pool, (client) => assertActorMatchesRun(client, operation, actor)));
+  const projected = await withTransaction(pool, project);
+  return home.inRunTenant(() => withTransaction(pool, (client) => store(client, projected)));
 }
 
 export interface GenericOperationGateway {
@@ -464,7 +503,7 @@ export interface GenericOperationGateway {
      * `reason`: the agent's reason for an approval-gated call, already stripped from `raw`; stored on the request only, never in the operation input.
      * `toolCallId`: the model-runtime tool call, stored on a created approval request; REST and `/mcp` pass none.
      */
-    options?: { reason?: string; toolCallId?: string },
+    options?: { reason?: string; toolCallId?: string; approvalHome?: ApprovalHome },
   ): Promise<OutputByOperation[K]>;
 }
 
@@ -506,6 +545,7 @@ export function createGenericOperationGateway(
           input,
           options?.reason ?? null,
           options?.toolCallId ?? null,
+          options?.approvalHome,
         );
         throw new ApprovalRequiredError(`Operation '${operation}' requires human approval before it can run.`, {
           approvalRequestId: request.id,
@@ -533,6 +573,7 @@ export function createGenericOperationGateway(
           input,
           options?.reason ?? null,
           options?.toolCallId ?? null,
+          options?.approvalHome,
         );
         throw new ApprovalRequiredError(`Operation '${operation}' requires human approval before it can run.`, {
           approvalRequestId: request.id,
@@ -541,6 +582,226 @@ export function createGenericOperationGateway(
       }
     },
   };
+}
+
+/** The replay's inputs as the run's tenant holds them, once provenance is verified against `agent_run`. */
+interface ReplayRequest {
+  operation: DestructiveOperationName;
+  input: unknown;
+  actor: GenericOperationApprovalRequestPayload["actor"];
+  /** The person of the chat whose run asked, `null` for a run nobody asked. */
+  requestedByUserId: string | null;
+}
+
+async function verifyReplayRequest(client: PoolClient, locked: ApprovalRequest): Promise<ReplayRequest> {
+  if (!isGenericOperationApprovalRequestPayload(locked.payload)) {
+    throw new NotFoundError(`Approval request '${locked.id}' not found`);
+  }
+  const { actor, operationName, canonicalInput } = locked.payload;
+  const operation = assertGenericOperationName(operationName);
+  if (!isDestructiveOperationName(operation)) {
+    throw new ValidationError(`Operation '${operation}' in approval request payload is not a supported operation`);
+  }
+  const input = parseInput(operation, canonicalInput);
+  const run = await getAgentRun(client, locked.agentRunId, true);
+  if (
+    !run ||
+    locked.agentRunId !== actor.runId ||
+    run.projectItemId !== actor.agentProjectItemId ||
+    run.actorUserId !== actor.userId
+  ) {
+    throw new ForbiddenError(
+      `Approval request '${locked.id}' no longer matches its run's persisted provenance`,
+      undefined,
+      "owner_violation",
+    );
+  }
+  const caller = await findSpaceHandoffCaller(client, locked.agentRunId);
+  return { operation, input, actor, requestedByUserId: caller?.userId ?? null };
+}
+
+type ReplayResult = { kind: "conflict"; details: Record<string, unknown> } | { kind: "succeeded"; result: unknown };
+
+/** Turns a revalidation refusal into a conflict; a busy resource and a failure of the infrastructure escape. */
+function revalidationConflict(err: unknown): ReplayResult {
+  if (err instanceof ApprovalResourceBusyError) throw err;
+  if (!(err instanceof ChokePointError)) throw err;
+  return {
+    kind: "conflict",
+    details: { reason: err.code, currentResource: currentResourceFromErrorDetails(err.details) },
+  };
+}
+
+/**
+ * Revalidates the resource against the stored snapshot and mutates it, both on `client`, in whose tenant the operation
+ * acts. A conflict is found before anything is written.
+ */
+async function replayOn(client: PoolClient, locked: ApprovalRequest, request: ReplayRequest): Promise<ReplayResult> {
+  const { operation, input, actor, requestedByUserId } = request;
+  const dataActor = toActor({ userId: actor.userId, agentProjectItemId: actor.agentProjectItemId });
+  // Only revalidation errors become conflicts. A mutation error must escape so the managed transaction discards writes
+  // and its registered after-commit effects.
+  const checked = await (async () => {
+    try {
+      const { currentResource, snapshot } = await projectCheck(
+        client,
+        buildDestructiveCheck(operation, input, dataActor),
+      );
+      if (
+        snapshot.kind !== locked.resourceSnapshot.kind ||
+        snapshot.resourceId !== locked.resourceSnapshot.resourceId ||
+        snapshot.sha256 !== locked.resourceSnapshot.sha256
+      ) {
+        return { kind: "conflict" as const, details: { currentResource } };
+      }
+      return { kind: "ready" as const, currentResource };
+    } catch (err) {
+      return revalidationConflict(err);
+    }
+  })();
+  if (checked.kind === "conflict") {
+    return {
+      kind: "conflict",
+      details: {
+        ...checked.details,
+        currentResource: await conflictResourceShownTo(
+          client,
+          actor.agentProjectItemId,
+          checked.details.currentResource,
+        ),
+      },
+    };
+  }
+  if (checked.kind !== "ready") return checked;
+  const { currentResource } = checked;
+  const result = await executeDestructiveWithClient(
+    client,
+    operation,
+    input,
+    dataActor,
+    actor.userId,
+    currentResource,
+    {
+      writerKind: "agent",
+      agentRunId: locked.agentRunId,
+      agentProjectItemId: actor.agentProjectItemId,
+      onBehalfOfUserId: actor.userId,
+      ...(requestedByUserId === null ? {} : { requestedByUserId }),
+      ...(LINK_DEFERRAL_OPERATIONS.includes(operation) ? { approvedRequestId: locked.id } : {}),
+    },
+  );
+  // The result is what the project that asked would have been given without the approval.
+  // The delete returns `null` when the row left the database after the check.
+  const shown =
+    result !== null && (operation === "item.patch" || operation === "item.delete")
+      ? await itemShownTo(client, actor.agentProjectItemId, result as ItemRow)
+      : result;
+  return { kind: "succeeded", result: shown };
+}
+
+async function recordReplay(
+  client: PoolClient,
+  locked: ApprovalRequest,
+  replayed: ReplayResult,
+): Promise<{ error: boolean; result: string }> {
+  const outcome =
+    replayed.kind === "conflict"
+      ? await terminalizeApprovalRequestAsConflict(client, locked.id, replayed.details)
+      : await markApprovalRequestExecutionSucceeded(client, locked.id, replayed.result);
+  await postApprovalOutcomeMessage(client, locked, replayed.kind === "conflict" ? "conflict" : "executed");
+  await publishApprovalRequestChange(client, locked);
+  return outcome;
+}
+
+function storedOutcome(locked: ApprovalRequest): { error: boolean; result: string } | null {
+  if (locked.executionStatus !== "succeeded" && locked.executionStatus !== "conflict") return null;
+  return { error: locked.executionStatus !== "succeeded", result: JSON.stringify(locked.executionResult) };
+}
+
+async function lockReplayedRequest(client: PoolClient, id: string): Promise<ApprovalRequest> {
+  const locked = await getApprovalRequest(client, id, true);
+  if (!locked || !isGenericOperationApprovalRequestPayload(locked.payload)) {
+    throw new NotFoundError(`Approval request '${id}' not found`);
+  }
+  return locked;
+}
+
+function assertQueued(locked: ApprovalRequest): void {
+  if (locked.status !== "approved" || locked.executionStatus !== "queued") {
+    throw new ForbiddenError(`Approval request '${locked.id}' is not approved and queued for execution`);
+  }
+}
+
+/** After this long a claim whose outcome was never recorded is one whose process is gone. */
+const SPACE_REPLAY_CLAIM_STALE_AFTER_MS = 5 * 60 * 1000;
+
+/**
+ * The replay of an operation that acts in a shared project. The mutation and the request's outcome are in two tenants,
+ * so the request is claimed first and the mutation runs at most once: a delivery that finds a claim without an outcome
+ * settles it as a conflict once it is stale. The person's membership and role are read now, and again by the
+ * transaction that mutates.
+ */
+async function replayInProjectTenant(
+  pool: Pool,
+  requestId: string,
+  spaceId: string,
+): Promise<{ error: boolean; result: string }> {
+  const claimed = await withTransaction(pool, async (client) => {
+    const locked = await lockReplayedRequest(client, requestId);
+    const stored = storedOutcome(locked);
+    if (stored) return { kind: "settled" as const, outcome: stored };
+    assertQueued(locked);
+    const taken = await claimApprovalRequestExecution(client, requestId);
+    if (!taken) return { kind: "claimed" as const, locked };
+    try {
+      return { kind: "ready" as const, locked, request: await verifyReplayRequest(client, locked) };
+    } catch (err) {
+      const conflict = revalidationConflict(err);
+      return { kind: "settled" as const, outcome: await recordReplay(client, locked, conflict) };
+    }
+  });
+  if (claimed.kind === "settled") return claimed.outcome;
+  if (claimed.kind === "claimed") {
+    const settled = await withTransaction(pool, async (client) => {
+      const state = await settleStaleApprovalRequestClaim(client, requestId, SPACE_REPLAY_CLAIM_STALE_AFTER_MS);
+      if (state === "settled") {
+        await postApprovalOutcomeMessage(client, claimed.locked, "conflict");
+        await publishApprovalRequestChange(client, claimed.locked);
+      }
+      return state;
+    });
+    if (settled === "in_flight") throw new Error(`Approval request '${requestId}' is being executed; retrying later`);
+    const after = await withTransaction(pool, (client) => lockReplayedRequest(client, requestId));
+    const stored = storedOutcome(after);
+    if (!stored) throw new Error(`Approval request '${requestId}' has a claim and no outcome`);
+    return stored;
+  }
+
+  const { locked, request } = claimed;
+  const person = chatPersonOf(request.actor.userId);
+  let replayed: ReplayResult;
+  try {
+    const project = (await listProjectTenants(pool, person.userId)).find((entry) => entry.spaceId === spaceId);
+    replayed =
+      !project || project.role === "viewer"
+        ? { kind: "conflict", details: { reason: project ? "space_read_only" : "not_found" } }
+        : await inProjectTenant(person.userId, project, () =>
+            withTransaction(pool, (client) => replayOn(client, locked, request)),
+          );
+  } catch (err) {
+    // Nothing was mutated: a refusal is the outcome, anything else frees the claim.
+    if (err instanceof ChokePointError && !(err instanceof ApprovalResourceBusyError)) {
+      replayed = revalidationConflict(err);
+    } else {
+      await withTransaction(pool, (client) => releaseApprovalRequestClaim(client, requestId));
+      throw err;
+    }
+  }
+  return withTransaction(pool, async (client) => {
+    // The outcome is what the chat reads next, and it came from a shared project.
+    await markRunReadSharedText(client, locked.agentRunId);
+    return recordReplay(client, locked, replayed);
+  });
 }
 
 /**
@@ -558,7 +819,7 @@ export function createGenericOperationGateway(
  *   `conflict` before mutation; a transient reservation refusal or infrastructure failure escapes
  *   so the row stays `queued` for retry;
  * - on success runs the `*WithClient` mutation on the same transaction and marks `succeeded`, so
- *   mutation and terminal state commit together.
+ *   mutation and terminal state commit together. A request that acts in a shared project is `replayInProjectTenant`'s.
  *
  * Each terminal write is announced to the owner after commit; an already-terminal request writes
  * and announces nothing.
@@ -567,107 +828,18 @@ export async function replayApprovedGenericOperation(
   pool: Pool,
   request: ApprovalRequest & { payload: GenericOperationApprovalRequestPayload },
 ): Promise<{ error: boolean; result: string }> {
+  if (request.actingSpaceTenantId !== null) {
+    return replayInProjectTenant(pool, request.id, request.actingSpaceTenantId);
+  }
   return await withTransaction(pool, async (client) => {
-    const locked = await getApprovalRequest(client, request.id, true);
-    if (!locked || !isGenericOperationApprovalRequestPayload(locked.payload)) {
-      throw new NotFoundError(`Approval request '${request.id}' not found`);
-    }
-    const lockedPayload = locked.payload;
-
-    if (locked.executionStatus === "succeeded" || locked.executionStatus === "conflict") {
-      return { error: locked.executionStatus !== "succeeded", result: JSON.stringify(locked.executionResult) };
-    }
-    if (locked.status !== "approved" || locked.executionStatus !== "queued") {
-      throw new ForbiddenError(`Approval request '${request.id}' is not approved and queued for execution`);
-    }
-
-    // Only revalidation errors become terminal conflicts. A mutation error must escape so
-    // the managed transaction discards writes and its registered after-commit effects.
-    const checked = await (async () => {
-      try {
-        const { actor, operationName, canonicalInput } = lockedPayload;
-        const operation = assertGenericOperationName(operationName);
-        if (!isDestructiveOperationName(operation)) {
-          throw new ValidationError(
-            `Operation '${operation}' in approval request payload is not a supported operation`,
-          );
-        }
-        const input = parseInput(operation, canonicalInput);
-        const run = await getAgentRun(client, locked.agentRunId, true);
-        if (
-          !run ||
-          locked.agentRunId !== actor.runId ||
-          run.projectItemId !== actor.agentProjectItemId ||
-          run.actorUserId !== actor.userId
-        ) {
-          throw new ForbiddenError(
-            `Approval request '${request.id}' no longer matches its run's persisted provenance`,
-            undefined,
-            "owner_violation",
-          );
-        }
-        const dataActor = toActor({ userId: actor.userId, agentProjectItemId: actor.agentProjectItemId });
-        const { currentResource, snapshot } = await projectCheck(
-          client,
-          buildDestructiveCheck(operation, input, dataActor),
-        );
-        if (
-          snapshot.kind !== locked.resourceSnapshot.kind ||
-          snapshot.resourceId !== locked.resourceSnapshot.resourceId ||
-          snapshot.sha256 !== locked.resourceSnapshot.sha256
-        ) {
-          return { kind: "conflict" as const, details: { currentResource } };
-        }
-        return { kind: "ready" as const, operation, input, actor, dataActor, currentResource };
-      } catch (err) {
-        if (err instanceof ApprovalResourceBusyError) throw err;
-        if (err instanceof ChokePointError) {
-          return {
-            kind: "conflict" as const,
-            details: { reason: err.code, currentResource: currentResourceFromErrorDetails(err.details) },
-          };
-        }
-        throw err;
-      }
-    })();
-    if (checked.kind === "conflict") {
-      const outcome = await terminalizeApprovalRequestAsConflict(client, locked.id, {
-        ...checked.details,
-        currentResource: await conflictResourceShownTo(
-          client,
-          lockedPayload.actor.agentProjectItemId,
-          checked.details.currentResource,
-        ),
-      });
-      await postApprovalOutcomeMessage(client, locked, "conflict");
-      await publishApprovalRequestChange(client, locked);
-      return outcome;
-    }
-    const { operation, input, actor, dataActor, currentResource } = checked;
-    const result = await executeDestructiveWithClient(
-      client,
-      operation,
-      input,
-      dataActor,
-      actor.userId,
-      currentResource,
-      {
-        writerKind: "agent",
-        agentRunId: locked.agentRunId,
-        agentProjectItemId: actor.agentProjectItemId,
-        onBehalfOfUserId: actor.userId,
-        ...(LINK_DEFERRAL_OPERATIONS.includes(operation) ? { approvedRequestId: locked.id } : {}),
-      },
+    const locked = await lockReplayedRequest(client, request.id);
+    const stored = storedOutcome(locked);
+    if (stored) return stored;
+    assertQueued(locked);
+    const replayed = await verifyReplayRequest(client, locked).then(
+      (verified) => replayOn(client, locked, verified),
+      revalidationConflict,
     );
-    // The result is what the project that asked would have been given without the approval.
-    // The delete returns `null` when the row left the database after the check.
-    const shown =
-      result !== null && (operation === "item.patch" || operation === "item.delete")
-        ? await itemShownTo(client, actor.agentProjectItemId, result as ItemRow)
-        : result;
-    const outcome = await markApprovalRequestExecutionSucceeded(client, locked.id, shown);
-    await postApprovalOutcomeMessage(client, locked, "executed");
-    await publishApprovalRequestChange(client, locked);
-    return outcome;
+    return recordReplay(client, locked, replayed);
   });
 }

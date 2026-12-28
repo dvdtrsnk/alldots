@@ -37,9 +37,8 @@ describe("core module manifests (module-contract issue #226)", () => {
       { moduleId: "schemaCore", name: "heartbeat.create", handlerExport: "createHeartbeatCreateTool" },
       { moduleId: "schemaCore", name: "heartbeat.update", handlerExport: "createHeartbeatUpdateTool" },
       { moduleId: "schemaCore", name: "heartbeat.setEnabled", handlerExport: "createHeartbeatSetEnabledTool" },
-      { moduleId: "schemaCore", name: "space.project.list", handlerExport: "createSpaceProjectListTool" },
-      { moduleId: "schemaCore", name: "space.agentRun.start", handlerExport: "createSpaceAgentRunStartTool" },
-      { moduleId: "schemaCore", name: "space.agentRun.get", handlerExport: "createSpaceAgentRunGetTool" },
+      { moduleId: "schemaCore", name: "project.agentRun.start", handlerExport: "createProjectAgentRunStartTool" },
+      { moduleId: "schemaCore", name: "project.agentRun.get", handlerExport: "createProjectAgentRunGetTool" },
     ]);
     // These write tools declare `requiresApproval`, so they are offered only to a caller that asks for them.
     const gated = await registry.getAgentToolDefinitions(new Set(), { includeApprovalGated: true });
@@ -50,18 +49,16 @@ describe("core module manifests (module-contract issue #226)", () => {
       ["heartbeat.create", true, "function"],
       ["heartbeat.update", true, "function"],
       ["heartbeat.setEnabled", true, "function"],
-      ["space.project.list", false, "undefined"],
-      ["space.agentRun.start", false, "undefined"],
-      ["space.agentRun.get", false, "undefined"],
+      ["project.agentRun.start", false, "undefined"],
+      ["project.agentRun.get", false, "undefined"],
     ]);
     const tools = await registry.getAgentToolDefinitions(new Set());
     expect(tools.map((tool) => tool.name)).toEqual([
       "heartbeat.list",
       "heartbeat.history",
       "heartbeat.trigger",
-      "space.project.list",
-      "space.agentRun.start",
-      "space.agentRun.get",
+      "project.agentRun.start",
+      "project.agentRun.get",
     ]);
     const trigger = tools.find((tool) => tool.name === "heartbeat.trigger");
     if (!trigger) throw new Error("Heartbeat trigger missing");

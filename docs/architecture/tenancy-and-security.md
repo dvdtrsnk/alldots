@@ -632,8 +632,9 @@ The rules:
 - `runInTenant` accepts only a canonical UUID. Postgres sees a system scope as no tenant.
 - `runDetachedAsSystem` starts a fresh system scope whatever the current one is. It is used to
   open shared I/O resources; to leave a tenant's scope for
-  another tenant that the caller's own state names: one user's tenants (below), a space whose active owner the person of
-  a Semp chat is (_Tenant kinds and memberships_) and the AI gateway's accounting of a space's call, which enters the personal tenant of the space's owner, a tenant id that the router function
+  another tenant that the caller's own state names: one user's tenants (below), a shared project of the person of a Semp
+  chat, entered as the member they are, and their personal tenant from inside it (_A chat and shared projects_ in
+  `agents-approvals-and-ai.md`), a space whose active owner they are for a hand-off (_Tenant kinds and memberships_) and the AI gateway's accounting of a space's call, which enters the personal tenant of the space's owner, a tenant id that the router function
   `ai_space_owner_tenant()` returns for the space in scope; and to announce a committed write, where the realtime
   publish re-enters the tenant of the caller's scope without its member ([Requests in a space](#requests-in-a-space),
   "Every transaction"); and to stamp the envelope of the job that the end of a membership in another tenant queues
@@ -766,8 +767,6 @@ Only these sources may supply a tenant identity:
   (`projectTransfer/locateMovedItem.ts`);
 - a return in `project_transfers` whose move has committed (`settling` or `done`), by which the former owner's
   request to a space that ended is served in their personal tenant;
-- a space named by the arguments of a `space.*` tool of a Semp chat, once the active `owner` membership of the run's
-  actor in it has been read;
 - a space named by the body of a personal route, or stored in a row of the user's own personal tenant, once that user's
   active membership in it with the role the operation requires has been read; the scope that then opens for them
   (`runInSpace`) reads it again in the space's transaction. The copy of an MCP server
@@ -803,15 +802,17 @@ Only these sources may supply a tenant identity:
   and invitation jobs also need the `shared_event_mail` row of that tenant; the answer job needs the membership alone;
 - `event_calendar_facts.invited_by`, which the job of a changed meeting reads from the space in scope, once that user's
   active membership in it has been read;
+- the shared projects of the person of a Semp chat, from their active memberships, for a tool call, for a reference of
+  a message and for a hand-off (_A chat and shared projects_ in `agents-approvals-and-ai.md`);
 - the space of a meeting that the user's own invitation names, found by its UID and organizer in the spaces of their
   active memberships (`findProjectMeeting`, `projectTransfer/projectEventLinks.ts`); the transaction that writes the
   pointer and queues the answer holds the space and the membership (`lockSharing`) and checks both again;
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload
-field or model output is a claim by the caller and is never trusted, and so is a path segment. Four claims become a
-source once the membership listed above has been read: the space id of a space-scoped path, the space of a hand-off,
-the space that a personal route's body or a row of the user's own personal tenant names, and the space id in the payload
+field or model output is a claim by the caller and is never trusted, and so is a path segment. These claims become a
+source once the membership listed above has been read: the space id of a space-scoped path, the space of a hand-off, which the person owns,
+the `acting_space_tenant_id` of an approval of a chat, the space that a personal route's body or a row of the user's own personal tenant names, and the space id in the payload
 of a job of a meeting reached by mail.
 Code never picks "the" user or
 tenant by earliest, first or `LIMIT 1`.

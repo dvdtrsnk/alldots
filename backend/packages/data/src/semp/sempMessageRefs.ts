@@ -15,15 +15,12 @@ import { validateRunAnswerRefs } from "./sempRunAnswerRef.js";
 const SERIES_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Validates references against the tenant state observed by the send transaction. An `item`, `block` or
- * `transcriptSegment` ref to an item a disabled app module hides, and an `approvalRequest` ref to a request that names
- * one, is refused like a ref to an id that names nothing, so the answer does not tell the person that the id exists and
- * no such ref is stored while the app module is off.
+ * The indexes of the refs that name something the tenant in scope holds. An `item`, `block` or `transcriptSegment` ref
+ * to an item a disabled app module hides, and an `approvalRequest` ref to a request that names one, is left out like a
+ * ref to an id that names nothing, so the answer does not tell the person that the id exists and no such ref is stored
+ * while the app module is off.
  */
-export async function validateSempMessageRefs(
-  client: PoolClient,
-  refs: readonly SempMessageRef[],
-): Promise<SempMessageRef[]> {
+export async function findValidRefIndexes(client: PoolClient, refs: readonly SempMessageRef[]): Promise<Set<number>> {
   requireManagedTransaction(client);
   const valid = new Set<number>();
   // Decided first, so that nothing of a hidden item is read below. The switches are read without a lock, as the
@@ -175,10 +172,24 @@ export async function validateSempMessageRefs(
   for (const [position, entry] of answers.entries()) if (accepted[position]) valid.add(entry.index);
   // A sleep night is virtual: its date is validated by the ref schema and no row has to exist for it.
   for (const [index, ref] of refs.entries()) if (ref.kind === "sleepNight") valid.add(index);
+  return valid;
+}
+
+/**
+ * Validates references against the tenant state observed by the send transaction, and takes those whose key is in
+ * `sharedKeys`, which a shared project of the person holds.
+ */
+export async function validateSempMessageRefs(
+  client: PoolClient,
+  refs: readonly SempMessageRef[],
+  sharedKeys: ReadonlySet<string> = new Set(),
+): Promise<SempMessageRef[]> {
+  const valid = await findValidRefIndexes(client, refs);
   const seen = new Set<string>();
   return refs.filter((ref, index) => {
-    if (!valid.has(index)) throw new ValidationError("Invalid reference", { field: `context[${index}]` });
     const key = messageRefKey(ref);
+    if (!valid.has(index) && !sharedKeys.has(key))
+      throw new ValidationError("Invalid reference", { field: `context[${index}]` });
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

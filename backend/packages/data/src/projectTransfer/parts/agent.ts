@@ -145,6 +145,7 @@ export const agentPart: TransferPart = {
           execution_result_jsonb: [],
           description: { holds: ["item"], never: HISTORY },
           database_ids: { holds: ["database"], never: HISTORY },
+          acting_space_tenant_id: [],
         },
         keys: { approval_requests_pkey: "rowStays" },
       },

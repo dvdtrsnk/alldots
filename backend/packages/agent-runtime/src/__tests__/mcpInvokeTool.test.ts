@@ -34,6 +34,8 @@ import {
   createHeartbeat,
   createSempChatThread,
   getApprovalRequest,
+  markRunReadSharedText,
+  reclassifyMcpTool,
   setInvalidationHook,
   setSempThreadInvalidationHook,
   createUser,
@@ -239,6 +241,37 @@ describe("MCP invoke adapter (issue #128)", () => {
   });
 
   describe("createApprovalGatedMcpInvokeTool (issue #130)", () => {
+    it.each([
+      ["this run read", "run", true],
+      ["an earlier run of the thread read", "thread", true],
+      ["no run of the thread read", null, false],
+    ] as const)("holds a tool that needs no approval when %s text of others", async (_name, readBy, held) => {
+      const contractServer = await startHttpContractServer([SEARCH_TOOL]);
+      servers.push(contractServer);
+      const { registration, projectItemId } = await createGrantedTool(contractServer.connectionConfig);
+      await withTransaction(pool, (client) =>
+        reclassifyMcpTool(client, {
+          mcpToolRegistrationId: registration.id,
+          riskClass: "read",
+          requiresApproval: false,
+        }),
+      );
+      const threadId = await withTransaction(pool, createSempChatThread);
+      const earlier = await createAgentRun(pool, { triggeredBy: "user", task: "test", threadId });
+      const run = await createAgentRun(pool, { triggeredBy: "user", task: "test", threadId });
+      if (readBy !== null) await markRunReadSharedText(pool, readBy === "run" ? run.id : earlier.id);
+
+      const result = await createApprovalGatedMcpInvokeTool(
+        pool,
+        run.id,
+        projectItemId,
+        registration.id,
+      )({ query: "test" });
+
+      expect(result.approvalRequestId !== undefined).toBe(held);
+      expect(contractServer.getLastToolCall() === null).toBe(held);
+    });
+
     it.each([true, 123])("rejects non-string MCP reason %s reaching the wrapper", async (reason) => {
       const contractServer = startStdioContractServer([SEARCH_TOOL]);
       servers.push(contractServer);

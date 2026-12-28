@@ -8,6 +8,11 @@ export interface AuthenticatedActor {
   runId?: string;
   agentProjectItemId?: string;
   /**
+   * The person of a chat at whose request an agent run acts; absent for what an agent does on its own. The server sets
+   * it from the stored run.
+   */
+  requestedByUserId?: string;
+  /**
    * Set only by the REST adapter's `restActor` for a human on an authenticated browser session; no input schema accepts
    * it.
    */
