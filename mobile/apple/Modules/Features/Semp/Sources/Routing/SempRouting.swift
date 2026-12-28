@@ -15,10 +15,10 @@ public protocol SempRouting: AnyObject {
     func showRun(runId: String, messageId: String?, spaceId: String?)
     func showApprovals()
     func showStatus()
-    /// An item a reply changed; the chat closes behind it.
-    func showItem(itemId: String, databaseKey: String?)
-    /// The agent page of a project.
-    func showProject(projectId: String)
+    /// An item a reply changed; the chat closes behind it. Without `spaceId` it is the person's own.
+    func showItem(itemId: String, databaseKey: String?, spaceId: String?)
+    /// The agent page of a project; without `spaceId` of one of the person's own.
+    func showProject(projectId: String, spaceId: String?)
     /// The account of a mailbox that needs attention.
     func showMailbox(mailboxId: String)
     /// The chat with the thread of an Inbox item the person dropped on the bubble.
@@ -36,8 +36,8 @@ final class PreviewSempRouter: SempRouting {
     func showRun(runId: String, messageId: String?, spaceId: String?) {}
     func showApprovals() {}
     func showStatus() {}
-    func showItem(itemId: String, databaseKey: String?) {}
-    func showProject(projectId: String) {}
+    func showItem(itemId: String, databaseKey: String?, spaceId: String?) {}
+    func showProject(projectId: String, spaceId: String?) {}
     func showMailbox(mailboxId: String) {}
     func showItemThread(inboxItemId: String, title: String, meta: String?) {}
 }

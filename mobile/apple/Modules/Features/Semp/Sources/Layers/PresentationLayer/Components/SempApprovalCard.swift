@@ -21,7 +21,11 @@ struct SempApprovalCard: View {
                 Text(target).font(.subheadline).foregroundStyle(.secondary)
             }
             if let spaceName = item.spaceName {
-                Label(spaceName, systemImage: "person.2").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text(spaceName).font(.caption).foregroundStyle(.secondary)
+                    SharedProjectMark()
+                }
+                .accessibilityElement(children: .combine)
             }
             Text(item.sourceLabel).font(.caption).foregroundStyle(.secondary)
             if let details { details }

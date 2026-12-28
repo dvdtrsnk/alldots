@@ -36,6 +36,7 @@ struct MailSignalInputRow: View {
             .accessibilityLabel(Text("mail.signals.add", bundle: .module))
             .accessibilityIdentifier(MailIdentifiers.signalsAddPrefix + field.identifier)
         }
+        .holdsScreen(!text.isEmpty)
         .onAppear { text = sharedText }
         .onChange(of: sharedText) { _, new in
             if let sent = unacknowledged.firstIndex(of: new) {

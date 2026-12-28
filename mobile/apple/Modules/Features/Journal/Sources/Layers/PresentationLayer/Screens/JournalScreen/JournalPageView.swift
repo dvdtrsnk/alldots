@@ -70,6 +70,7 @@ private extension JournalPageView {
             weekCard(week, openByDefault: false, showsSpan: false, marksToday: false)
         }
         eventsSection
+        unavailableEventsNotice
         inboxSection
         notesSection
     }
@@ -94,6 +95,22 @@ private extension JournalPageView {
                     if event.id != events.last?.id { rowDivider }
                 }
             }
+        }
+    }
+
+    /// Below the events and outside their section, which is closed by default: the shared projects whose events could
+    /// not be read.
+    @ViewBuilder var unavailableEventsNotice: some View {
+        if let text = JournalUnavailableEvents.text(state.unavailableProjects) {
+            Label {
+                Text(verbatim: text)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
+            .font(.footnote)
+            .foregroundStyle(Theme.Colors.secondaryText)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(JournalIdentifiers.eventsUnavailable)
         }
     }
 

@@ -2,8 +2,8 @@ import RecordingsFeature
 
 /// Routes of the Recordings feature, on the stack of the tab its screen was created for: a transcript and the notes of
 /// an event push onto that stack, and the sheet of a task or an event is presented over it, an event's on its page.
-/// The router of a shared space opens the transcripts, tasks and events of that space; the notes of an event are the
-/// person's own, so that route does nothing there.
+/// The router of a shared space opens the transcripts, notes, tasks and events of that space; a transcript that names
+/// its own space opens in that one.
 @MainActor
 final class AppRecordingsRouter {
 
@@ -23,8 +23,8 @@ final class AppRecordingsRouter {
 // MARK: - Protocol conformance
 extension AppRecordingsRouter: RecordingsRouting {
 
-    func showTranscript(recordingId: String) {
-        context.push(.transcript(recordingId: recordingId, tab: tab, space: space), in: tab)
+    func showTranscript(recordingId: String, spaceId: String?) {
+        context.push(.transcript(recordingId: recordingId, tab: tab, space: spaceId ?? space), in: tab)
     }
 
     func showEvent(eventId: String) {
@@ -32,8 +32,7 @@ extension AppRecordingsRouter: RecordingsRouting {
     }
 
     func showNotes(eventId: String) {
-        guard space == nil else { return }
-        context.push(.notes(itemId: eventId, tab: tab), in: tab)
+        context.push(.notes(itemId: eventId, tab: tab, space: space), in: tab)
     }
 
     func showTask(taskId: String) {

@@ -43,6 +43,7 @@ struct SempProjectAgentScreen: View {
                     send: { viewModel.send(.server($0)) }
                 )
             }
+            .holdsScreen(!halfTyped.isEmpty || state.form != nil || state.choice != nil)
             .task { await viewModel.observe() }
     }
 }
@@ -107,6 +108,11 @@ private extension SempProjectAgentScreen {
                 }
             }
             if let finding = state.finding { Section { drift(finding) } }
+            if let proposal = SempProposalSection.of(
+                state,
+                isBlocked: !halfTyped.isEmpty,
+                answer: { viewModel.answerProposal(accept: $0) }
+            ) { proposal }
             instructions
             if state.canManage {
                 SempAgentToolsSection(state: state, send: viewModel.send)

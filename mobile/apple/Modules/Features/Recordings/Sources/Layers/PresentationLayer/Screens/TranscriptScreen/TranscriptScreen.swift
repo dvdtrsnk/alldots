@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import SwiftUI
 
 /// The transcript of a recording: the summary Semp wrote with its decisions and action items, the words by speaker with
@@ -11,6 +12,8 @@ struct TranscriptScreen: View {
 
     // MARK: - State
     @State var scrubbing: Double?
+    /// Stays `true` until the sheet of the projects is gone: an alert shown over a closing sheet is dropped.
+    @State private var isPickerOnScreen = false
 
     // MARK: - Init
     /// `viewModel` runs once per screen, when SwiftUI creates the state object.
@@ -21,6 +24,16 @@ struct TranscriptScreen: View {
     // MARK: - Body
     var body: some View {
         content
+            .itemMoveQuestion(
+                viewModel.state.move,
+                isReady: !isPickerOnScreen,
+                confirm: { viewModel.send(.project(.confirmMove)) },
+                dismiss: { viewModel.send(.project(.dismissMove)) }
+            )
+            .sheet(isPresented: pickerShown, onDismiss: { isPickerOnScreen = false }) { pickerSheet }
+            .onChange(of: viewModel.state.picker != nil, initial: true) { _, isSet in
+                if isSet { isPickerOnScreen = true }
+            }
             .background(Theme.Colors.groupedBackground)
             .navigationTitle(Text(viewModel.state.title))
             .inlineNavigationTitle()
@@ -46,6 +59,7 @@ struct TranscriptScreen: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.transcriptScreen)
+            .holdsScreen(isPickerOnScreen || viewModel.state.speakerMenu != nil)
             .observing(leavingWhen: viewModel.isClosing) { await viewModel.observe() }
             .onAppear { viewModel.takeCurrentState() }
     }
@@ -136,6 +150,21 @@ extension TranscriptScreen {
         ]
         .compactMap { $0 }
         .joined(separator: " \u{00B7} ")
+    }
+
+    var pickerShown: Binding<Bool> {
+        Binding(
+            get: { state.picker != nil },
+            set: { if !$0 && state.picker != nil { viewModel.send(.project(.closePicker)) } }
+        )
+    }
+
+    var pickerSheet: some View {
+        TranscriptProjectSheet(
+            picker: state.picker ?? TranscriptProjectPicker(),
+            currentProjectId: state.project?.id,
+            send: { viewModel.send(.project($0)) }
+        )
     }
 
     var speakerMenuShown: Binding<Bool> {

@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-28T01:23:40.503Z"
-updatedAt: "2026-12-28T01:56:19.221Z"
+updatedAt: "2026-12-28T01:57:13.578Z"
 closedAt: "2026-12-28T01:56:19.221Z"
 source: null
-approval: {"specSha256":"a538558d454d933c425cce6880b142e5e505ce59032c5df118efa7cd9c383856","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T01:30:35.009Z"}
+approval: {"specSha256":"ac52324c19a9bf2c3fc2af1e7976eb29d35e03234ed582bb872a6be381b8377e","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T01:57:13.578Z"}
 resolution: {"pullRequests":[2639],"commit":"759bbe42e96e46a3aa1fe5dbf5dfe77720590279","at":"2026-12-28T01:56:19.221Z"}
 ---
 **Blocked by:** none
@@ -35,9 +35,10 @@ The failing test is commit 769f510ce45236229d450eb670e20e46c217d189 of the branc
 
 ## Touches
 
-- backend/packages/data/src/projectTransfer/returnPages.ts, returnContent.ts, transferPagesStore.ts, returnMove.ts (`bringPages` gets the id of the space), pageDocs.ts (a helper that removes an entry of `trashedPages`)
+- backend/packages/data/src/projectTransfer/returnPages.ts, returnContent.ts, transferPagesStore.ts, returnMove.ts (`bringPages` gets the id of the space)
 - backend/packages/data/src/__tests__/projectTransferContent.test.ts
 - docs/architecture/data-model-and-writes.md (_Documents and their items_)
+- docs/architecture/tenancy-and-security.md (the two sentences on preparing and failing a return)
 
 ## Scope
 
