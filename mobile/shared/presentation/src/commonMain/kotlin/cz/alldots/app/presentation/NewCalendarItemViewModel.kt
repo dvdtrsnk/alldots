@@ -77,7 +77,7 @@ data class NewItemCalendarGroup(val account: NewItemAccount?, val calendars: Lis
 /**
  * The new item sheet. [groups] are the calendars a new event can be put on, by where they come from: the own ones
  * first, then the writable ones of each internet account in the order the list names them; no group is empty. Only the
- * calendars of the person's own tenant are offered. [calendars] are the same calendars in one list. [projects] are the
+ * calendars of the person's own tenant are offered. [projects] are the
  * projects a new item can be put in, shared ones too, but none the member only reads. [defaultDay] is the day the sheet was opened for.
  * [failure] explains [NewItemPhase.FAILED]: [FailureKind.REJECTED] is a form the rules refused before the server was
  * asked (no title, an end before the start). The server refusing a form the rules let through says nothing about what
@@ -91,10 +91,7 @@ data class NewItemState(
     val projects: List<ProjectRef> = emptyList(),
     /** The user id of the person, whom a task of a shared project goes to without a choice. */
     val me: String? = null,
-) {
-    val calendars: List<NewItemCalendar>
-        get() = groups.flatMap { it.calendars }
-}
+)
 
 sealed interface NewItemAction {
     /**

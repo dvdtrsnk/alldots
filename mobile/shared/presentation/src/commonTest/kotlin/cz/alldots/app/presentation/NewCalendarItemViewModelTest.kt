@@ -514,3 +514,7 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
         readOnly: Boolean = false,
     ) = accountCalendar(id, accountId, readOnly).copy(name = name, accountName = accountName, accountAddress = address)
 }
+
+/** The calendars of all groups in one list. */
+private val NewItemState.calendars: List<NewItemCalendar>
+    get() = groups.flatMap { it.calendars }
