@@ -21,36 +21,14 @@ import kotlinx.serialization.json.JsonElement
  */
 internal class SharedTargets(private val reads: TenantReads, private val schema: CollectionSchema) {
     suspend fun of(item: CollectionItem, projects: List<SharedProject>): CollectionItem {
-        val roots = projects.associateBy { it.id }
-        val named = item.targets().filter { it.tenant != Tenant.Personal }
-        val titles = titlesOf(named)
-        val values = item.values.mapValues { (key, value) ->
-            if (value !is FieldValue.Targets) {
-                value
-            } else {
-                // A shared root's parent is a project of the person; every other target of a space is of that space.
-                val above = key == PROJECT_PARENT_KEY && item.id in roots
-                FieldValue.Targets(
-                    value.targets.mapNotNull { describe(it, roots, titles) }.map { target ->
-                        val here = !above && target.databaseKey == PROJECTS_DATABASE_KEY &&
-                            target.tenant == Tenant.Personal
-                        if (here && item.tenant != Tenant.Personal) target.copy(tenant = item.tenant) else target
-                    },
-                )
-            }
-        }
-        return item.copy(values = values)
+        val titles = titlesOf(item.targets().filter { it.tenant != Tenant.Personal })
+        return item
+            .mapTargets { _, targets -> targets.mapNotNull { titled(it, titles) } }
+            .withSharedProjects(projects)
     }
 
-    private fun describe(
-        target: RelationTarget,
-        roots: Map<String, SharedProject>,
-        titles: Map<String, String?>,
-    ): RelationTarget? {
-        val root = roots[target.id].takeIf { target.databaseKey == PROJECTS_DATABASE_KEY }
-        val titled = if (target.id in titles) titles[target.id]?.let { target.copy(title = it) } else target
-        return if (root == null) titled else titled?.copy(tenant = Tenant.Space(root.space.id), shared = true)
-    }
+    private fun titled(target: RelationTarget, titles: Map<String, String?>): RelationTarget? =
+        if (target.id in titles) titles[target.id]?.let { target.copy(title = it) } else target
 
     /** The title of each of [targets] in its own tenant; `null` for one the tenant has no more. */
     private suspend fun titlesOf(targets: List<RelationTarget>): Map<String, String?> {
@@ -78,6 +56,35 @@ internal class SharedTargets(private val reads: TenantReads, private val schema:
     private fun CollectionItem.targets(): List<RelationTarget> =
         values.values.filterIsInstance<FieldValue.Targets>().flatMap { it.targets }
 }
+
+/**
+ * What an item's targets say of other tenants without asking anything: a shared project carries its mark and the tenant
+ * of its space, and another project of the space the item is of names that tenant.
+ */
+internal fun CollectionItem.withSharedProjects(projects: List<SharedProject>): CollectionItem {
+    val roots = projects.associateBy { it.id }
+    return mapTargets { key, targets ->
+        // A shared root's parent is a project of the person; every other target of a space is of that space.
+        val above = key == PROJECT_PARENT_KEY && id in roots
+        targets.map { target ->
+            val project = target.databaseKey == PROJECTS_DATABASE_KEY
+            val root = roots[target.id].takeIf { project }
+            when {
+                root != null -> target.copy(tenant = Tenant.Space(root.space.id), shared = true)
+                project && !above && target.tenant == Tenant.Personal -> target.copy(tenant = tenant)
+                else -> target
+            }
+        }
+    }
+}
+
+private fun CollectionItem.mapTargets(
+    change: (key: String, targets: List<RelationTarget>) -> List<RelationTarget>,
+): CollectionItem = copy(
+    values = values.mapValues { (key, value) ->
+        if (value is FieldValue.Targets) FieldValue.Targets(change(key, value.targets)) else value
+    },
+)
 
 private fun textOf(element: JsonElement): String? =
     (decodeValue(PropertyKind.TEXT, element) as? FieldValue.Text)?.text
