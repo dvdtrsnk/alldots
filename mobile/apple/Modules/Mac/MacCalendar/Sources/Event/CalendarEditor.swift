@@ -41,6 +41,9 @@ final class CalendarEditor: ObservableObject, Identifiable {
     let kind: ItemKind
     /// The key of the item on the calendar, which a write does not change.
     let key: String
+    let itemId: String
+    /// The tenant the details are read from and written to; `nil` for the person's own.
+    let spaceId: String?
     let store: Store
     nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
 
@@ -63,6 +66,10 @@ final class CalendarEditor: ObservableObject, Identifiable {
     /// Whom the event is about to invite; it goes on after its popover closed until the people are saved.
     private(set) var inviting: CalendarInviting?
     @Published private(set) var isPickingInvitees = false
+    /// What of the move its page was last told: the move, and whether another question stands before it.
+    private var published: (move: ItemMoveView, askingScope: Bool) = (ItemMoveView(), false)
+    /// The page of the editor was left, so nobody asks its questions any more.
+    var isLeft = false
     /// How many places show the details of this editor; the last one that goes away retires it.
     var holders = 0
     private let asker: any CalendarAsking
@@ -73,11 +80,13 @@ final class CalendarEditor: ObservableObject, Identifiable {
 
     // MARK: - Init
     init(
-        kind: ItemKind, key: String, model: any ItemDetailsScreenModel, board: CalendarBoard? = nil,
-        asker: (any CalendarAsking)? = nil
+        kind: ItemKind, key: String, itemId: String? = nil, spaceId: String? = nil,
+        model: any ItemDetailsScreenModel, board: CalendarBoard? = nil, asker: (any CalendarAsking)? = nil
     ) {
         self.kind = kind
         self.key = key
+        self.itemId = itemId ?? key
+        self.spaceId = spaceId
         self.board = board
         self.asker = asker ?? CalendarAlerts()
         store = Store(model)
@@ -85,6 +94,7 @@ final class CalendarEditor: ObservableObject, Identifiable {
             self?.settle(state)
             self?.tell(state)
             if state.askingScope { self?.ask() } else { self?.sendWaiting() }
+            self?.publish(state)
         }
         observing = Task { [store, weak self] in await store.observe { self?.handle($0) } }
     }
@@ -182,13 +192,30 @@ final class CalendarEditor: ObservableObject, Identifiable {
         guard !isAbandoned else { return false }
         let state = store.currentState
         return state.askingScope || askedOccurrences > 0 || state.notice != nil || isTelling
+            || state.move.isQuestion
     }
 
     /// Whether something is still to be written, asked or told.
     var isBusy: Bool {
         guard !isAbandoned else { return false }
-        return !waiting.isEmpty || store.currentState.saving || isWaitingForPerson
+        // While a move is prepared the server works alone and nothing waits for the editor.
+        return !waiting.isEmpty || store.currentState.saving || store.currentState.move.working || isWaitingForPerson
             || inviting.map { $0.isSaving || !isPickingInvitees } ?? false
+    }
+
+    // MARK: - Move
+    /// The move the editor's page asks about, once the desk or the page is told it changed.
+    private func publish(_ state: ItemDetailsState) {
+        guard state.move != published.move || state.askingScope != published.askingScope else { return }
+        published = (state.move, state.askingScope)
+        // The store holds the new state only after its publisher sent it.
+        Task { [weak self] in self?.board?.findAsking() }
+    }
+
+    /// Nobody is left to ask about the move: it is taken down, which moves nothing.
+    func dismissMoveQuestion() {
+        guard !isAbandoned, store.currentState.move.isQuestion else { return }
+        store.send(.dismissMove)
     }
 
     // MARK: - Changes
@@ -274,16 +301,24 @@ extension CalendarEditor {
 
     private func handle(_ effect: ItemDetailsEffect) {
         switch effect {
-        // An event that is in a space is not in this calendar any more, and the Mac has no page of a space.
-        case .deleted, .sharedToSpace, .moved:
-            // An editor that is only kept for its last write has nothing on screen to close.
-            guard !isClosed else { return }
-            board?.isOpen = false
-            board?.selection = nil
+        // An event that went into a space through a merge has another id there.
+        case .deleted, .sharedToSpace:
+            leaveDetails()
+        case .moved(let id, _):
+            // The calendar reads again and finds the item in its new tenant; a stored occurrence of a repeating task
+            // has a new id there.
+            if kind == .task, id != itemId { leaveDetails() }
         case .showPerson(let personId):
             board?.isOpen = false
-            board?.open(.collectionItem(id: personId, databaseKey: "people"), nil)
+            board?.open(.collectionItem(id: personId, databaseKey: "people", spaceId: spaceId), nil)
         }
+    }
+
+    private func leaveDetails() {
+        // An editor that is only kept for its last write has nothing on screen to close.
+        guard !isClosed else { return }
+        board?.isOpen = false
+        board?.selection = nil
     }
 }
 
@@ -335,10 +370,11 @@ extension CalendarBoard {
 
     /// Begins the editing of `item`, or goes on with it.
     func editor(for item: CalendarItem, models: any ScreenModelFactory) -> CalendarEditor {
-        if let known = desk.editor(for: item.key, in: self) { return known }
+        if let known = desk.editor(for: item.key, in: self, spaceId: item.spaceId) { return known }
         let kind: ItemKind = item.isTask ? .task : .event
         let editor = CalendarEditor(
-            kind: kind, key: item.key, model: models.makeItemDetails(kind: kind, itemId: item.id), board: self
+            kind: kind, key: item.key, itemId: item.id, spaceId: item.spaceId,
+            model: models.content(in: item.spaceId).makeItemDetails(kind: kind, itemId: item.id), board: self
         )
         desk.keep(editor)
         return editor
@@ -365,4 +401,10 @@ struct CalendarScopeQuestion: ViewModifier {
             message: { Text("calendar.scope.message", bundle: .module) }
         )
     }
+}
+
+extension ItemMoveView {
+
+    /// Whether the move waits for the person: an offer to confirm, or why it did not happen.
+    var isQuestion: Bool { offer != nil || refusal != nil || failure != nil }
 }
