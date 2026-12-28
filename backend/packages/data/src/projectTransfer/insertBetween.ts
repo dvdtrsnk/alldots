@@ -59,10 +59,20 @@ import type { PreparedBlob } from "./transferBlobsStore.js";
 /** What a task or project of a space has and the one it becomes in another space does not take over. */
 const ASSIGNEES_KEY = "assignees";
 
+/** A pointer of the person names an item that the space keeps as another one; nothing of the move stays. */
+export class FoldedPointerError extends Error {
+  constructor(readonly folded: ReadonlyMap<string, string>) {
+    super("A pointer names an item that folds into one the space keeps");
+    this.name = "FoldedPointerError";
+  }
+}
+
 /** What the person's own tenant prepared for the space the item comes to. */
 export interface Books {
   /** The id the target gives each heartbeat, by the one it had in the source. */
   heartbeatIds: ReadonlyMap<string, string>;
+  /** The items of the space the move comes to that a pointer of the person names. */
+  pointedIds: ReadonlySet<string>;
   /** The content of the space it left, without the edges that became pointers of the person. */
   content: SpaceContent;
   /** The copies of people and companies to make, by original. */
@@ -114,6 +124,8 @@ export async function insertBetween(
   const blobIds = await adoptBlobs(client, content.blobs, books.preparedBlobs);
   // A conversation this space keeps already stays the one it keeps; what arrives of it joins that.
   const kept = await planKeptMailInSpace(client, content);
+  // The person's tenant is not entered again, so the books are written anew with what folds.
+  if ([...kept.folded.keys()].some((itemId) => books.pointedIds.has(itemId))) throw new FoldedPointerError(kept.folded);
   const arrives = (itemId: string): boolean => !kept.folded.has(itemId);
   const itemIds = content.items.map((item) => item.id).filter(arrives);
   const items = itemsOfSpace(withBlobs(content, blobIds), options).filter((item) => arrives(item.id));

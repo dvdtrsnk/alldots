@@ -21,7 +21,7 @@ import { publishSyncReset } from "../sync/syncChangeLog.js";
 import { judgeEventsInTheWay, readEventsInTheWayBetween } from "./betweenEventsInTheWay.js";
 import { bookEventsBetween, takeEventsBetween, type TakenEventsBetween } from "./betweenEvents.js";
 import { listCopies, rekeyCopies } from "./copiesStore.js";
-import { insertBetween, type Books } from "./insertBetween.js";
+import { FoldedPointerError, insertBetween, type Books } from "./insertBetween.js";
 import { readSpaceFacts, type SpaceFacts } from "./itemSet.js";
 import { logger } from "./logger.js";
 import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenants.js";
@@ -41,7 +41,9 @@ import { finishHandoffs } from "./parts/agentReturn.js";
 import { readEdgesOfCopies } from "./parts/edges.js";
 import { readCopies, readUsedOptions, recordCompanyEdges } from "./parts/items.js";
 import {
+  foldPointedItems,
   insertPersonalSpaceLinks,
+  listPointedSpaceItems,
   repointPersonalSpaceLinks,
   type PersonalSpaceLinkInput,
 } from "./personalSpaceLinksStore.js";
@@ -186,16 +188,20 @@ export const moveBetweenTwoSpaces: TransferStep = {
     const { targetSpaceId } = spacesOf(run);
     const { pool, transfer } = run;
     const target = await runInTenant(targetSpaceId, () => withTransaction(pool, readSystemSchema));
+    // Which items fold shows only where the item comes to, after the books of an attempt are written.
+    let folded: ReadonlyMap<string, string> = new Map();
     for (let attempt = 1; ; attempt += 1) {
       try {
-        await moveOnce(run, target);
+        await moveOnce(run, target, folded);
         return;
       } catch (error) {
         if (error instanceof NotPreparedError) {
           logger.info({ transferId: transfer.id, errorName: error.name }, "Item is not prepared for its move");
           return;
         }
-        if (!(error instanceof ProjectSetChangedError) || attempt >= SET_ATTEMPTS) throw error;
+        const again = error instanceof ProjectSetChangedError || error instanceof FoldedPointerError;
+        if (!again || attempt >= SET_ATTEMPTS) throw error;
+        if (error instanceof FoldedPointerError) folded = error.folded;
       }
     }
   },
@@ -207,7 +213,7 @@ interface Moved {
   books?: Books;
 }
 
-async function moveOnce(run: TransferRun, target: SystemSchema): Promise<void> {
+async function moveOnce(run: TransferRun, target: SystemSchema, folded: ReadonlyMap<string, string>): Promise<void> {
   const { pool, transfer, hold } = run;
   const { sourceSpaceId, targetSpaceId } = spacesOf(run);
   // Read before the transaction, which enters the space the item comes to once, and after the books are written.
@@ -236,7 +242,7 @@ async function moveOnce(run: TransferRun, target: SystemSchema): Promise<void> {
     },
     bookHalf: async (half, moved) => ({
       ...moved,
-      books: await keepBooks(half, moved, { facts, target, sourceSpaceId }),
+      books: await keepBooks(half, moved, { facts, target, sourceSpaceId, folded }),
     }),
     writeHalf: async (half, { taken, events, books }) => {
       if (!books) throw new Error("A move between two spaces has its books before it writes");
@@ -328,7 +334,7 @@ async function readLeftDocs(run: TransferRun): Promise<{
 async function keepBooks(
   half: TransferHalf,
   { taken, events }: Moved,
-  input: { facts: SpaceFacts; target: SystemSchema; sourceSpaceId: string },
+  input: { facts: SpaceFacts; target: SystemSchema; sourceSpaceId: string; folded: ReadonlyMap<string, string> },
 ): Promise<Books> {
   const { client, transfer } = half;
   const { facts, target, sourceSpaceId } = input;
@@ -385,6 +391,8 @@ async function keepBooks(
   }
   await repointPersonalSpaceLinks(client, itemIds, sourceSpaceId, targetSpaceId);
   await insertPersonalSpaceLinks(client, pointers, { skipKept: true });
+  await foldPointedItems(client, targetSpaceId, input.folded);
+  const pointedIds = await listPointedSpaceItems(client, targetSpaceId);
 
   const databaseIds = content.databases.map((row) => rowId(row, "id"));
   await rekeyCopies(client, sourceSpaceId, targetSpaceId, { itemIds, databaseIds });
@@ -437,7 +445,7 @@ async function keepBooks(
   await enqueueRemindersResync(client, transfer.personalTenantId);
   // This run goes on with what is left; the job takes over at the end of its lease if it dies.
   await enqueueProjectTransfer(client, transfer.id, { runAt: await settleTransfer(client, transfer.id) });
-  return { ...copies, content: { ...content, edges }, preparedBlobs, events: bookedEvents, heartbeatIds };
+  return { ...copies, content: { ...content, edges }, preparedBlobs, events: bookedEvents, heartbeatIds, pointedIds };
 }
 
 /** The places the person gave the projects that move are theirs in the other space, below no project of their own. */

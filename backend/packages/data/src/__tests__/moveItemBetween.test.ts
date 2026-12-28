@@ -1369,6 +1369,8 @@ it("joins a conversation that the second space keeps already, and keeps one of i
   await owner.world.addSubproject(project, subproject);
   const own = await receiveMail(pool, await addMailAccount(pool, owner), { id: "seeds", day: 1, file: true });
   await owner.world.link("threads", "project", own.threadItemId, subproject);
+  const staying = await task(owner, project, { name: "Order" });
+  await owner.world.link("threads", "tasks", own.threadItemId, staying);
   await shareWithEditor(adminPool, pool, owner, project);
   await copyConversations(adminPool, pool);
   const to = await secondShared(owner);
@@ -1400,6 +1402,13 @@ it("joins a conversation that the second space keeps already, and keeps one of i
     [to.shared.spaceId],
   );
   expect(rows.map((row) => row.project_item_id)).toEqual([to.project, subproject].sort());
+  expect(
+    await count(
+      `personal_space_links l JOIN mail_threads t ON t.tenant_id = $2 AND t.item_id IN (l.item_a, l.item_b)
+        WHERE l.tenant_id = $1 AND $3::uuid IN (l.item_a, l.item_b)`,
+      [owner.tenantId, to.shared.spaceId, staying],
+    ),
+  ).toBe(1);
 });
 
 it("copies no file of an original that only what stays is linked to", async () => {

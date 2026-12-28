@@ -65,6 +65,50 @@ export async function repointPersonalSpaceLinks(
   );
 }
 
+/**
+ * Makes the pointers that name an item of the space by a key of `folded` name the item it maps to; of two that then
+ * say the same, one stays.
+ */
+export async function foldPointedItems(
+  client: PoolClient,
+  spaceTenantId: string,
+  folded: ReadonlyMap<string, string>,
+): Promise<void> {
+  if (folded.size === 0) return;
+  const end = (tenantId: string, id: string) => (tenantId === spaceTenantId ? (folded.get(id) ?? id) : id);
+  const moved = (await lockPersonalSpaceLinks(client, spaceTenantId)).flatMap((link) => {
+    const itemA = end(link.item_a_tenant_id, link.item_a);
+    const itemB = end(link.item_b_tenant_id, link.item_b);
+    if (itemA === link.item_a && itemB === link.item_b) return [];
+    return {
+      id: link.id,
+      databaseKey: link.database_key,
+      relationKey: link.relation_key,
+      itemATenantId: link.item_a_tenant_id,
+      itemA,
+      itemBTenantId: link.item_b_tenant_id,
+      itemB,
+      metadata: link.metadata,
+    };
+  });
+  await deletePersonalSpaceLinks(
+    client,
+    moved.map((link) => link.id),
+  );
+  await insertPersonalSpaceLinks(client, moved, { skipKept: true });
+}
+
+/** The items of the space that a pointer of the person names, the pointers locked to the end of the transaction. */
+export async function listPointedSpaceItems(client: PoolClient, spaceTenantId: string): Promise<Set<string>> {
+  const links = await lockPersonalSpaceLinks(client, spaceTenantId);
+  return new Set(
+    links.flatMap((link) => [
+      ...(link.item_a_tenant_id === spaceTenantId ? [link.item_a] : []),
+      ...(link.item_b_tenant_id === spaceTenantId ? [link.item_b] : []),
+    ]),
+  );
+}
+
 /** The items of the tenant in scope that a pointer connects with an item of the space. */
 export async function listOwnEndsOfSpaceLinks(client: PoolClient, spaceTenantId: string): Promise<string[]> {
   const { rows } = await client.query<{ id: string }>(
