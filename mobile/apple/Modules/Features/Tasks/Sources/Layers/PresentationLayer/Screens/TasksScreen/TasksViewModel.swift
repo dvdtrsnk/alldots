@@ -11,14 +11,14 @@ final class TasksViewModel: ObservableObject {
     private let model: any TasksScreenModel
     private let router: any TasksRouting
 
-    // MARK: - Properties
-    /// The task whose Podrobnosti open once the move asked about is over.
-    private var awaitedDetails: (taskId: String, before: ItemMoveView, notice: FailureKind?, moving: Bool)?
-
     // MARK: - Published Properties
     @Published private(set) var state: TasksState
     /// The new tasks the server refused, each until a card shows it again.
     @Published var unsaved = UnsavedTasks()
+
+    // MARK: - Properties
+    /// The task whose Podrobnosti open once the move asked about is over.
+    private var awaitedDetails: (taskId: String, before: ItemMoveView, notice: FailureKind?, moving: Bool)?
 
     // MARK: - Init
     init(model: any TasksScreenModel, router: any TasksRouting) {

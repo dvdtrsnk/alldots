@@ -14,7 +14,7 @@ final class NewItemProjectChooserTests: XCTestCase {
 
     func testTheSearchFindsAProjectByItsOwnNameAndByOneAboveIt() {
         let cases: [(search: String, ids: [String])] = [
-            ("", ["a", "b", "c"]), ("chata", ["a", "b"]), ("strecha", ["b"]), ("zzz", [])
+            ("", ["a", "b", "c"]), ("chata", ["a", "b"]), ("střecha", ["b"]), ("zzz", [])
         ]
         for item in cases {
             XCTAssertEqual(
