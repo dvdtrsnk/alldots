@@ -32,13 +32,13 @@ import plistlib, sys, uuid
 path, out, code = sys.argv[1:]
 workflow = plistlib.load(open(path, "rb"))
 intent = "ClearTriggerNotificationIntent"
-actions = [a for a in workflow["WFWorkflowActions"] if a["WFWorkflowActionIdentifier"] != f"cz.alldots.app.{intent}"]
+actions = [a for a in workflow["WFWorkflowActions"] if a["WFWorkflowActionIdentifier"] != f"app.alldots.{intent}"]
 actions.insert(0, {
-    "WFWorkflowActionIdentifier": f"cz.alldots.app.{intent}",
+    "WFWorkflowActionIdentifier": f"app.alldots.{intent}",
     "WFWorkflowActionParameters": {
         "AppIntentDescriptor": {
             "AppIntentIdentifier": intent,
-            "BundleIdentifier": "cz.alldots.app",
+            "BundleIdentifier": "app.alldots",
             "Name": "Alldots",
             "TeamIdentifier": "Z9RF348FQB",
         },

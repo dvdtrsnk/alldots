@@ -59,8 +59,9 @@ final class SmokeFlowTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)[SleepIdentifiers.wakeRequiresCode].firstMatch.exists)
     }
 
-    /// Opens the debug alarm tool from the profile sheet, which is in every build. It needs a signed-in session, so it
-    /// is skipped on a fresh simulator. The Simulator has no AlarmKit, so the tool shows its permission as unavailable.
+    /// Opens the debug alarm tool from the profile sheet. The production build hides the debug menu until the version
+    /// label is tapped seven times, so the test taps it when the button is missing. It needs a signed-in session, so
+    /// it is skipped on a fresh simulator. The Simulator has no AlarmKit, so the tool shows its permission as unavailable.
     @MainActor
     func testTheDebugAlarmToolOpensFromTheProfileSheet() throws {
         let app = XCUIApplication()
@@ -68,9 +69,7 @@ final class SmokeFlowTests: XCTestCase {
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
         profile.tap()
-        let debugOpen = app.descendants(matching: .any)[AppIdentifiers.debugOpen].firstMatch
-        XCTAssertTrue(debugOpen.waitForExistence(timeout: 10), "The profile sheet must offer the debug menu")
-        debugOpen.tap()
+        openDebugMenu(app)
 
         let menu = app.descendants(matching: .any)[AppIdentifiers.debugMenu].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 10), "The debug menu must open")
@@ -93,9 +92,7 @@ final class SmokeFlowTests: XCTestCase {
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         XCTAssertTrue(profile.waitForExistence(timeout: 30), "The app must sign in to the test server")
         profile.tap()
-        let debugOpen = app.descendants(matching: .any)[AppIdentifiers.debugOpen].firstMatch
-        XCTAssertTrue(debugOpen.waitForExistence(timeout: 10), "The profile sheet must offer the debug menu")
-        debugOpen.tap()
+        openDebugMenu(app)
 
         let menu = app.descendants(matching: .any)[AppIdentifiers.debugMenu].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 10), "The debug menu must open")
@@ -288,6 +285,20 @@ final class SmokeFlowTests: XCTestCase {
     }
 
     // MARK: - Helpers
+    /// Opens the debug menu of the profile sheet. The production build hides its button until the version label has been
+    /// tapped seven times, so the helper taps it when the button is missing.
+    @MainActor
+    private func openDebugMenu(_ app: XCUIApplication) {
+        let debugOpen = app.descendants(matching: .any)[AppIdentifiers.debugOpen].firstMatch
+        if !debugOpen.waitForExistence(timeout: 3) {
+            let version = app.descendants(matching: .any)[AppIdentifiers.profileVersion].firstMatch
+            XCTAssertTrue(version.waitForExistence(timeout: 10), "The profile sheet must show the version label")
+            for _ in 0..<7 { version.tap() }
+        }
+        XCTAssertTrue(debugOpen.waitForExistence(timeout: 10), "The profile sheet must offer the debug menu")
+        debugOpen.tap()
+    }
+
     /// Swipes the list up until `row` can be tapped, at most ten times: a list makes its rows as they come on screen.
     @MainActor
     private static func scrollToFind(_ row: XCUIElement, in app: XCUIApplication) {
