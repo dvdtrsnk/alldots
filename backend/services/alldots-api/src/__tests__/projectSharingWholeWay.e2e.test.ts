@@ -93,8 +93,6 @@ async function addProject(person: Person, label: string) {
     healthRecord,
     meeting,
     visit,
-    thread: conversation.threadItemId,
-    fake,
   };
 }
 
@@ -176,6 +174,10 @@ function expectClassesKept(before: TenantSnapshot, after: TenantSnapshot, space:
       // The link of one about a moved item leads into the space.
       const withoutLink = ({ link_href: _link, ...row }: Row) => row;
       expect(added.map(withoutLink), `${table} stay`).toEqual(expect.arrayContaining(removed.map(withoutLink)));
+    } else if (table === "personal_space_links") {
+      // A pointer follows an end that moves: only the tenants it names change.
+      const ends = ({ item_a_tenant_id: _a, item_b_tenant_id: _b, ...row }: Row) => row;
+      expect(added.map(ends), `${table} stay`).toEqual(expect.arrayContaining(removed.map(ends)));
     } else if (kind === "stays") {
       expect(removed, `${table} stays`).toEqual([]);
       if (added.length > 0) expect(RECORDS, `${table} stays`).toContain(table);
@@ -252,6 +254,8 @@ describe("a project that is shared, worked in, ended and shared again", () => {
   let editor: Person;
   let twin: Person;
   let project: Awaited<ReturnType<typeof addProject>>;
+  /** A subproject with a space of its own, which stays there. */
+  let sharedBefore: string;
   const snap = (tenantId: string) => snapshotTenant(harness.adminPool, tenantId);
 
   beforeAll(async () => {
@@ -260,15 +264,17 @@ describe("a project that is shared, worked in, ended and shared again", () => {
     editor = await newPerson();
     twin = await newPerson();
     project = await addProject(owner, "owner");
+    sharedBefore = await owner.world.newProject({ name: "Shed" });
+    await owner.world.setParent(sharedBefore, project.root);
     await addProject(twin, "twin");
   }, 300_000);
 
   /** The jobs of the transfer, and those that bring mail and health records after it, as the worker runs them. */
-  async function runJobs(): Promise<void> {
+  async function runJobs(projectId: string): Promise<void> {
     const { adminPool, runtimePool } = harness;
     const { rows } = await adminPool.query<{ id: string }>(
       "SELECT id FROM project_transfers WHERE project_item_id = $1 AND state IN ('preparing', 'settling')",
-      [project.root],
+      [projectId],
     );
     expect(rows).toHaveLength(1);
     for (const { id } of rows) await runTransferStrictly(runtimePool, id);
@@ -283,26 +289,26 @@ describe("a project that is shared, worked in, ended and shared again", () => {
   }
 
   /** Shares the project with `member`, who accepts; returns the space. */
-  async function shareWith(member: Person): Promise<string> {
-    await send(owner, "POST", `/api/projects/${project.root}/sharing`, {
+  async function shareWith(member: Person, projectId = project.root): Promise<string> {
+    await send(owner, "POST", `/api/projects/${projectId}/sharing`, {
       invitations: [{ email: member.email, role: "editor" }],
     });
-    await runJobs();
-    const state = await send(owner, "GET", `/api/projects/${project.root}/sharing`);
+    await runJobs(projectId);
+    const state = await send(owner, "GET", `/api/projects/${projectId}/sharing`);
     const { sharing } = z
       .object({ sharing: z.object({ state: z.literal("shared"), spaceId: z.string() }) })
       .parse(state.body);
     const offers = z
       .object({ invitations: z.array(z.object({ id: z.string(), project: z.object({ id: z.string() }).nullable() })) })
       .parse((await send(member, "GET", "/api/space-invitations")).body).invitations;
-    const offer = offers.find((candidate) => candidate.project?.id === project.root);
+    const offer = offers.find((candidate) => candidate.project?.id === projectId);
     await send(member, "POST", `/api/space-invitations/${offer?.id}/accept`);
     return sharing.spaceId;
   }
 
   async function endSharing(spaceId: string): Promise<void> {
     await send(owner, "POST", `/api/projects/${project.root}/sharing/end`, { trash: false });
-    await runJobs();
+    await runJobs(project.root);
     await purgeDeletedTenants(harness.runtimePool);
     expect([...(await snap(spaceId)).keys()]).toEqual([]);
   }
@@ -335,6 +341,7 @@ describe("a project that is shared, worked in, ended and shared again", () => {
 
   it("loses, doubles and shows nothing beyond the project, in every table", { timeout: 600_000 }, async () => {
     const { full, root, page, file, recording, transcript, event, healthRecord, meeting, visit } = project;
+    const spaceOfShed = await shareWith(editor, sharedBefore);
     const { contents } = z
       .object({ preview: z.object({ contents: z.object({ shared: z.record(z.string(), z.unknown()) }).loose() }) })
       .parse((await send(owner, "GET", `/api/projects/${root}/sharing/preview`)).body).preview;
@@ -343,10 +350,15 @@ describe("a project that is shared, worked in, ended and shared again", () => {
     expect(contents).toMatchObject({
       copied: { people: 1, companies: 2, healthRecords: 1 },
       staysYours: { hasOlderPageVersions: true, agentRuns: 1, mcpTools: 1, trashedItems: 2 },
+      notShared: { sharedSubprojects: [{ projectId: sharedBefore, name: "Shed" }] },
       connectedCalendarEvents: 2,
     });
 
+    const { links } = z.object({ links: z.array(z.object({ count: z.number() })) }).parse(contents.staysYours);
+    expect(links.filter(({ count }) => count > 0)).not.toEqual([]);
+
     const ownerBefore = await snap(owner.tenantId);
+    const shedBefore = await snap(spaceOfShed);
     const twinBefore = await snap(twin.tenantId);
     const phoneVersion = await versionOf(owner, `/api/items/${full.tasks.task}`);
 
@@ -448,6 +460,7 @@ describe("a project that is shared, worked in, ended and shared again", () => {
     await endSharing(secondSpace);
     const ownerAgain = await snap(owner.tenantId);
     expect(contentDifference(ownerBack, ownerAgain, renamedBlobs(ownerBack, ownerAgain))).toEqual({});
+    expect((await snap(spaceOfShed)).get("items")).toEqual(shedBefore.get("items"));
     // The person with the twins keeps every row and gets only what tells them about the invitation.
     const twinChanges = differenceOf(twinBefore, await snap(twin.tenantId));
     expect([...twinChanges.values()].flatMap(({ removed }) => removed)).toEqual([]);
