@@ -97,6 +97,15 @@ struct ProjectContent: View {
     }
 }
 
+// MARK: - Names
+extension ProjectContent {
+
+    /// The mail of a shared project below a personal one is named after that project, beside the person's own.
+    static func title(of collection: RelatedView) -> String {
+        collection.projectMail.map { "\(collection.name) \u{00B7} \($0.projectName)" } ?? collection.name
+    }
+}
+
 // MARK: - Sections
 private extension ProjectContent {
 
@@ -132,10 +141,6 @@ private extension ProjectContent {
         }
     }
 
-    /// The mail of a shared project below a personal one is named after that project, beside the person's own.
-    static func title(of collection: RelatedView) -> String {
-        collection.projectMail.map { "\(collection.name) \u{00B7} \($0.projectName)" } ?? collection.name
-    }
 
     /// What the badge of a related collection shows: its number of items, nothing for a collection with none.
     static func badge(of total: Int) -> Int? {
