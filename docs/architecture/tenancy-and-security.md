@@ -269,7 +269,7 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   `FOR UPDATE` on `tenants` could deadlock with it. A request's transaction and a change of the same member's
   membership wait for each other on that row. Accepting an invitation takes one lock before these: the user's account
   through `lockUserTenantBinding`, since an account deletion locks the user first and the spaces after it, but for a
-  seeded space it waited for (_Account deletion and purge_). A writer
+  `provisioning` space it waited for (_Account deletion and purge_). A writer
   that names the space's owner in what a transfer moves (`holdSpaceOwner`) holds every active membership row
   `FOR SHARE`, in `user_id` order, before it locks any row that the transfer moves.
 - A space has no single tenant user: no row of `users` is bound to it, and its members are only

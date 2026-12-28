@@ -19,7 +19,11 @@ import { runIdempotent } from "../idempotency/idempotentResponsesStore.js";
 import { confirmProposalWithClient } from "../inbox/proposalConfirm.js";
 import { upsertMailThreadLink } from "../projectTransfer/personalSpaceLinksStore.js";
 import { deleteOwnAccount } from "../tenancy/deleteAccount.js";
-import { activateMembership, insertSpaceOwnerMembership } from "../tenancy/membershipsStore.js";
+import {
+  activateMembership,
+  insertSpaceOwnerMembership,
+  registerAccountErasureHook,
+} from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { acceptSpaceInvitation, inviteToSpace } from "../tenancy/spaceInvitations.js";
@@ -546,17 +550,15 @@ describe("the purge of a returned space", () => {
 });
 
 describe("the deletion of an account with a shared project", () => {
-  async function reauthenticatedSession(): Promise<string> {
+  async function reauthenticatedSession(userId = owner.userId): Promise<string> {
     const session = await createSession(adminPool, {
-      userId: owner.userId,
+      userId,
       tokenHash: randomUUID(),
       platform: "web",
       expiresAt: new Date(Date.now() + 60 * 60 * 1000),
     });
     await asSystem(() =>
-      withTransaction(adminPool, (client) =>
-        markSessionReauthenticated(client, { userId: owner.userId, sessionId: session.id }),
-      ),
+      withTransaction(adminPool, (client) => markSessionReauthenticated(client, { userId, sessionId: session.id })),
     );
     return session.id;
   }
@@ -572,6 +574,24 @@ describe("the deletion of an account with a shared project", () => {
         memberUserId: shared.editor.userId,
       }),
     );
+
+  it("runs the erasure hooks for every space the account does not own, an active membership included", async () => {
+    const other = await owner.world.newProject({ name: "Shed" });
+    const second = await shareWithEditor(adminPool, pool, owner, other, shared.editor);
+    const { userId, tenantId } = shared.editor;
+    await asSystem(() =>
+      removeSpaceMember(pool, { spaceId: second.spaceId, actorUserId: owner.userId, memberUserId: userId }),
+    );
+    const erased: string[] = [];
+    registerAccountErasureHook(async (_client, spaceId, erasedUserId) => {
+      if (erasedUserId === userId) erased.push(spaceId);
+    });
+    const sessionId = await reauthenticatedSession(userId);
+
+    await asSystem(() => deleteOwnAccount(pool, { userId, tenantId, sessionId }));
+
+    expect(erased.sort()).toEqual([shared.spaceId, second.spaceId].sort());
+  });
 
   it("cancels no transfer of a space it does not delete", async () => {
     await removeEditor();

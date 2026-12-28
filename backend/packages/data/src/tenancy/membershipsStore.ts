@@ -486,10 +486,11 @@ export async function removeUserFromSpaces(
     if (owns) {
       const hasOtherActiveMembers = [...memberships].some(([id, m]) => id !== userId && m.state === "active");
       owned.push({ spaceId, hasOtherActiveMembers });
-    } else if (memberships.get(userId)?.state === "active") {
-      await endMembership(client, spaceId, userId, "removed");
-      await onEnded(spaceId);
     } else {
+      if (memberships.get(userId)?.state === "active") {
+        await endMembership(client, spaceId, userId, "removed");
+        await onEnded(spaceId);
+      }
       // Also where the user is no longer a member: an erased account leaves no row that names a record of theirs.
       for (const hook of accountErasureHooks) await hook(client, spaceId, userId);
     }
