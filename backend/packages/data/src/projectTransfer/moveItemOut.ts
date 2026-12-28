@@ -15,6 +15,8 @@ import {
   type SharedProjectPlace,
 } from "../projects/sharedProjectPlacesStore.js";
 import { publishSyncReset } from "../sync/syncChangeLog.js";
+import { deleteBlobIfUnreferenced } from "../blobs/blobsStore.js";
+import { deleteValueLinksWithoutSources } from "../chokePoint/valueLinksStore.js";
 import { deleteCopiesById, listCopies } from "./copiesStore.js";
 import { attachToProject, detachFromFormerProjects, readItemSet, type ItemSet, type SpaceFacts } from "./itemSet.js";
 import { logger } from "./logger.js";
@@ -23,6 +25,7 @@ import { movedParkedRows } from "./parkedRowsStore.js";
 import { insertPersonalSpaceLinks, type PersonalSpaceLinkInput } from "./personalSpaceLinksStore.js";
 import { prepareContentBack } from "./returnContent.js";
 import { skipMovedDays, skipStayingDays } from "./parts/series.js";
+import { propagateFromRemainingSources, readFollowersOfMoved } from "./parts/valueLinks.js";
 import { listMailItemsOfProjects } from "./returnMail.js";
 import { bringContent } from "./returnMove.js";
 import { readWaitingOriginals, type WaitingOriginal } from "./returnPages.js";
@@ -39,6 +42,8 @@ import { TRANSFER_PARTS } from "./transferParts.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import { NotPreparedError } from "./transferStorage.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
+import { insertDiscarded } from "./transferBlobsStore.js";
+import { deleteSharedPagesOfItems } from "./transferPagesStore.js";
 import { settleTransfer, TransferFailedError } from "./transferStore.js";
 
 interface LeavingItemSet {
@@ -141,6 +146,8 @@ interface Taken {
   content: SpaceContent;
   relations: ReadonlyMap<string, Relation>;
   health: LeftHealthRecords;
+  /** The files in the space that nothing there names any more. */
+  releasedKeys: readonly string[];
   /** The members of the item that go into the target project. */
   attached: ItemSet["members"];
 }
@@ -162,10 +169,23 @@ async function takeItem(half: TransferHalf, waiting: ReadonlyMap<string, Waiting
     itemIds: set.itemIds,
     projectIds,
   });
+  const followers = await readFollowersOfMoved(client, set.itemIds);
   const content = await takeSpaceContent(half, waiting, set);
+  await settleFollowers(client, followers);
+  const releasedKeys = await releaseBlobs(client, content);
   await publishSyncReset(client);
   await enqueueRemindersResync(client, transfer.spaceTenantId);
-  return { content, relations, health, attached };
+  return { content, relations, health, releasedKeys, attached };
+}
+
+/** Deletes the space's rows of the files that left and that nothing staying there names, and answers their keys. */
+async function releaseBlobs(client: PoolClient, content: SpaceContent): Promise<string[]> {
+  const keys: string[] = [];
+  for (const id of content.blobs.map((blob) => blob.id).sort()) {
+    const key = await deleteBlobIfUnreferenced(client, id);
+    if (key !== null) keys.push(key);
+  }
+  return keys;
 }
 
 /** The copies of the space by what they stand for in the person's tenant, where that is still there. */
@@ -234,6 +254,7 @@ async function prune(
   client: PoolClient,
   content: SpaceContent,
   ids: ReadonlyMap<string, string>,
+  shortened: Set<string>,
 ): Promise<SpaceContent> {
   const parsed = (rows: readonly string[]) => rows.map((row) => ({ row, fields: namedSchema.parse(JSON.parse(row)) }));
   const mapped = (id: string): string => ids.get(id) ?? id;
@@ -257,17 +278,29 @@ async function prune(
           row,
         ),
       );
-  return { ...content, valueLinkSources: kept(sources), grants: kept(grants), viewItems: kept(viewItems) };
+  const valueLinkSources = kept(sources);
+  const keptRows = new Set(valueLinkSources);
+  for (const { row, fields } of sources) {
+    if (fields.link_id && !keptRows.has(row)) shortened.add(fields.link_id);
+  }
+  return { ...content, valueLinkSources, grants: kept(grants), viewItems: kept(viewItems) };
 }
 
 /** The columns of those rows that name what may have stayed. */
 const namedSchema = z.object({
+  link_id: z.uuid().optional(),
   source_item_id: z.uuid().nullish(),
   project_item_id: z.uuid().optional(),
   database_id: z.uuid().optional(),
   view_id: z.uuid().optional(),
   item_id: z.uuid().optional(),
 });
+
+/** A link with no source left goes, and the item keeps the value as its own; the others are computed again. */
+async function settleFollowers(client: PoolClient, linkIds: string[]): Promise<void> {
+  await deleteValueLinksWithoutSources(client, linkIds);
+  await propagateFromRemainingSources(client, linkIds);
+}
 
 /** The places the person gave the projects that leave; a project keeps its areas and gets no parent from them. */
 async function takePlaces(
@@ -281,7 +314,8 @@ async function takePlaces(
   return places.map((place) => ({ ...place, parentProjectId: null }));
 }
 
-async function putItem(half: TransferHalf, { content, relations, health, attached }: Taken): Promise<void> {
+async function putItem(half: TransferHalf, taken: Taken): Promise<void> {
+  const { content, relations, health, releasedKeys, attached } = taken;
   const { client, transfer } = half;
   const targetId = transfer.targetProjectId;
   if (targetId !== null) await requireTargetProject(client, targetId);
@@ -295,6 +329,8 @@ async function putItem(half: TransferHalf, { content, relations, health, attache
   // An edge to a copy of the person's own record is taken as the record's, which the content must not name twice.
   const edges = content.edges.filter((edge) => !health.originals.has(edge.itemA) && !health.originals.has(edge.itemB));
   const originals = new Map([...(await readOriginals(half)), ...health.originals]);
+  // The links of moved items that lose a source which stayed.
+  const shortened = new Set<string>();
   await bringContent(
     half,
     { ...content, edges: [...edges, ...health.edges] },
@@ -306,7 +342,7 @@ async function putItem(half: TransferHalf, { content, relations, health, attache
       leaving: {
         originals,
         splitEdges: (taken, ids, arriving) => splitEdges(half, relations, taken, ids, arriving),
-        prune: (taken, ids) => prune(client, taken, ids),
+        prune: (taken, ids) => prune(client, taken, ids, shortened),
         attach: async () => {
           if (targetId !== null) await attachToProject(client, targetId, attached);
         },
@@ -319,6 +355,10 @@ async function putItem(half: TransferHalf, { content, relations, health, attache
       },
     },
   );
+  for (const key of releasedKeys) await insertDiscarded(client, transfer.id, key);
+  // Only now are the parked sources back.
+  await settleFollowers(client, [...shortened]);
+  await deleteSharedPagesOfItems(client, transfer.spaceTenantId, [...itemIds]);
   await publishSyncReset(client);
   await enqueueRemindersResync(client, transfer.personalTenantId);
   // This run goes on with what is left; the job takes over at the end of its lease if it dies.

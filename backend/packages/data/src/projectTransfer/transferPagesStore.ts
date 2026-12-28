@@ -78,3 +78,18 @@ export async function takeSharedPageItems(client: PoolClient, spaceTenantId: str
   );
   return rowCount === 0 ? [] : rows.map((row) => row.item_id);
 }
+
+/** Forgets what the shares into `spaceTenantId` prepared for items that left it, whose originals are theirs again. */
+export async function deleteSharedPagesOfItems(
+  client: PoolClient,
+  spaceTenantId: string,
+  itemIds: readonly string[],
+): Promise<number> {
+  const { rowCount } = await client.query(
+    `DELETE FROM project_transfer_pages p USING project_transfers t
+      WHERE p.tenant_id = app_tenant_default() AND t.id = p.transfer_id AND t.space_tenant_id = $1
+        AND t.direction IN ('share', 'item') AND p.item_id = ANY($2::uuid[])`,
+    [spaceTenantId, itemIds],
+  );
+  return rowCount ?? 0;
+}

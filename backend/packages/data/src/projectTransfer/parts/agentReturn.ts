@@ -176,9 +176,12 @@ export async function bringAgent(
   }
   await finishHandoffs(client, returned, agent.handoffRuns);
   await resolveDriftNotifications(client, returned.itemIds);
-  await bringNotifications(client, returned.spaceTenantId, agent.notifications, {
-    spaceLives: returned.spaceLives,
-  });
+  await bringNotifications(
+    client,
+    returned.spaceTenantId,
+    agent.notifications,
+    returned.spaceLives ? returned.itemIds : null,
+  );
 }
 
 /**

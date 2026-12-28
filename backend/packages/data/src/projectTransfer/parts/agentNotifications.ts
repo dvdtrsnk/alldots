@@ -62,24 +62,23 @@ export async function readSpaceNotifications(
 }
 
 /**
- * In the owner's tenant: what named the space names none any more, and what the space reported is here. Nothing is
- * pushed for it again.
+ * In the owner's tenant: what named the space for something that left it names none any more, and what the space reported
+ * is here. Nothing is pushed for it again. `leftItemIds` is `null` where the space ends and everything left it.
  */
 export async function bringNotifications(
   client: PoolClient,
   spaceTenantId: string,
   spaceRows: readonly string[],
-  { spaceLives }: { spaceLives: boolean },
+  leftItemIds: readonly string[] | null,
 ): Promise<void> {
-  // A link into a space that goes on still leads somewhere.
-  if (!spaceLives) {
-    const { rowCount: unnamed } = await client.query(
-      `UPDATE notifications SET link_href = regexp_replace(link_href, '[?&]space=' || $1, '')
-        WHERE tenant_id = app_tenant_default() AND strpos(link_href, 'space=' || $1) > 0`,
-      [spaceTenantId],
-    );
-    logger.info({ step: "notificationLinks", unnamed }, "project_transfer_agent");
-  }
+  const { rowCount: unnamed } = await client.query(
+    `UPDATE notifications n SET link_href = regexp_replace(n.link_href, '[?&]space=' || $1, '')
+      WHERE n.tenant_id = app_tenant_default() AND strpos(n.link_href, 'space=' || $1) > 0
+        AND ($2::text[] IS NULL
+          OR EXISTS (SELECT 1 FROM unnest($2::text[]) AS item (id) WHERE n.link_href LIKE '%' || item.id || '%'))`,
+    [spaceTenantId, leftItemIds],
+  );
+  logger.info({ step: "notificationLinks", unnamed }, "project_transfer_agent");
   for (const text of spaceRows) {
     const row = notificationSchema.parse(JSON.parse(text));
     const linkHref = row.link_href.replace(new RegExp(`[?&]space=${spaceTenantId}`), "");
@@ -110,9 +109,22 @@ export async function deleteSpaceNotifications(
   ownerUserId: string,
   itemIds: readonly string[],
 ): Promise<void> {
-  const { rowCount } = await client.query(`DELETE FROM notifications n WHERE ${OPENS_ITEM_SQL}`, [
-    ownerUserId,
-    itemIds,
-  ]);
-  logger.info({ step: "leftNotifications", deleted: rowCount }, "project_transfer_agent");
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT n.id FROM notifications n WHERE ${OPENS_ITEM_SQL} ORDER BY n.id FOR UPDATE`,
+    [ownerUserId, itemIds],
+  );
+  const ids = rows.map((row) => row.id);
+  // A pushed notification is named by its deliveries.
+  const deliveries = await client.query(
+    "DELETE FROM push_deliveries WHERE tenant_id = app_tenant_default() AND notification_id = ANY($1::uuid[])",
+    [ids],
+  );
+  const { rowCount } = await client.query(
+    "DELETE FROM notifications WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+    [ids],
+  );
+  logger.info(
+    { step: "leftNotifications", deleted: rowCount, deliveries: deliveries.rowCount },
+    "project_transfer_agent",
+  );
 }

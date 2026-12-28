@@ -26,6 +26,7 @@ import { enqueueInvitationReply } from "./invitationReplyJob.js";
 import { enqueueSharedResponse } from "./sharedEventMailJob.js";
 import {
   findProjectMeeting,
+  forgetLeftProjectEvent,
   takeProjectEventOfInvitation,
   type ProjectEvent,
 } from "../projectTransfer/projectEventLinks.js";
@@ -216,8 +217,9 @@ export function createRespondToInvitationRouteHandler(pool: Pool) {
         field: typeof field === "string" ? field : "body",
       });
     }
-    const projectEvent =
-      body.data.response === "acknowledged" ? null : await findProjectMeeting(pool, ctx.identity.user.id, id);
+    const answered = body.data.response !== "acknowledged";
+    if (answered) await forgetLeftProjectEvent(pool, ctx.identity.user.id, id);
+    const projectEvent = answered ? await findProjectMeeting(pool, ctx.identity.user.id, id) : null;
     const item = await withTransaction(pool, (client) =>
       respondToInvitation(
         client,
