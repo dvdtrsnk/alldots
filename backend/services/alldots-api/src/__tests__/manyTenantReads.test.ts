@@ -205,15 +205,21 @@ describe("reading many tenants at once", () => {
 
   /** Makes every read of `table` in the tenant fail while `work` runs. */
   async function whileTenantFails<T>(table: string, tenantId: string, work: () => Promise<T>): Promise<T> {
-    // The division depends on the row, so the planner cannot raise it for other tenants.
-    await adminPool.query(
-      `CREATE POLICY failing_tenant ON ${table} AS RESTRICTIVE FOR SELECT
-         USING (tenant_id <> '${tenantId}' OR 1 / (length(tenant_id::text) - 36) = 1)`,
+    // Postgres quotes both names. The division depends on the row, so the planner cannot raise it for other tenants.
+    const { rows } = await adminPool.query<{ create: string; drop: string }>(
+      `SELECT format(
+                'CREATE POLICY failing_tenant ON %1$I AS RESTRICTIVE FOR SELECT
+                   USING (tenant_id <> %2$L OR 1 / (length(tenant_id::text) - 36) = 1)',
+                $1::text, $2::text) AS "create",
+              format('DROP POLICY failing_tenant ON %1$I', $1::text) AS "drop"`,
+      [table, tenantId],
     );
+    const policy = rows[0]!;
+    await adminPool.query(policy.create);
     try {
       return await work();
     } finally {
-      await adminPool.query(`DROP POLICY failing_tenant ON ${table}`);
+      await adminPool.query(policy.drop);
     }
   }
 
