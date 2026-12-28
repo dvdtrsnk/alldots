@@ -170,7 +170,8 @@ async function readOwnAreas(pool: Pool, user: MovedItemUser, value: unknown): Pr
 }
 
 /**
- * Writes the person's areas of a project of a space into their place of it. An option removed since it was checked is
+ * Writes the person's areas of a project of a space into their place of it; those of a create leave a place that is
+ * there already as it is, so a repeated create undoes no later choice. An option removed since it was checked is
  * left out; a person whose membership ended meanwhile is answered as for a project that is not theirs.
  */
 export async function saveFollowedAreas(
@@ -179,6 +180,7 @@ export async function saveFollowedAreas(
   spaceId: string,
   projectId: string,
   areas: readonly string[],
+  { created }: { created: boolean },
 ): Promise<void> {
   await inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
@@ -186,11 +188,12 @@ export async function saveFollowedAreas(
         throw new NotFoundError("Project not found");
       }
       const options = await lockOwnAreaOptions(client);
+      const kept = areas.filter((area) => options.has(area));
       await upsertSharedProjectPlace(client, {
         spaceId,
         projectId,
-        areas: areas.filter((area) => options.has(area)),
-        inheritedAreas: [],
+        areas: created ? undefined : kept,
+        inheritedAreas: kept,
       });
     }),
   );

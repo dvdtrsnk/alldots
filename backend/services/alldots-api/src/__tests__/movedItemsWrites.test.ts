@@ -231,6 +231,27 @@ describe("a late write to what moved", () => {
     expect(await findStrings(harness.adminPool, spaceId, ["Shed"])).toEqual([]);
   });
 
+  it("keeps areas chosen since when a late create is repeated", async () => {
+    const { owner, project, before, late, areaNames } = await sharedWithAreas();
+    const create = () =>
+      call(
+        owner,
+        "POST",
+        `/api/databases/${owner.world.projectsDatabaseId}/items`,
+        {
+          properties: { name: "Pond", tags: [late] },
+          relations: [{ propertyKey: "parent", targetItemIds: [project.id] }],
+        },
+        { "Idempotency-Key": `pond-${project.id}` },
+      );
+    const { id } = itemBody.parse((await create()).body);
+    expect((await call(owner, "PUT", `/api/shared-projects/${id}/place`, { areas: [before] })).status).toBe(200);
+
+    expect(itemBody.parse((await create()).body).id).toBe(id);
+    expect(await placeAreas(owner, id)).toEqual([before]);
+    expect(await areaNames()).toEqual([]);
+  });
+
   it.each(["current", "outdated"])(
     "brings an option of a task used late with a version that is %s only when it is current",
     async (kind) => {
