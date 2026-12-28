@@ -1,7 +1,7 @@
 // `POST /api/items/:id/move-to-project` through the real dispatcher: the shapes of its answers, and what a device that
 // still knows the old address is told. The job of a transfer is run by hand.
 import { describe, expect, it } from "vitest";
-import { shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
+import { endShare, shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
 import { runTransferStrictly } from "@alldots/data/testSupport/projectTransferFixtures";
 import { itemBody, movedItemsHarness, type Person } from "./movedItemsHarness.js";
 
@@ -116,6 +116,84 @@ describe("the move of an item to a project", () => {
       space: "personal",
       body: { properties: { name: "Rake the leaves" } },
     });
+  });
+
+  it("moves between two shared projects, and a late write and a repeated create find the item in the second", async () => {
+    const { owner, root, spaceId } = await shared();
+    const orchard = await owner.world.newProject({ name: "Orchard" });
+    const second = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, orchard, await newPerson());
+    const { world } = owner;
+    const databaseId = world.databaseId("tasks");
+    const create = () =>
+      call(
+        owner,
+        "POST",
+        `/api/databases/${databaseId}/items`,
+        { properties: { name: "Graft" } },
+        {
+          "Idempotency-Key": "graft",
+        },
+      );
+    const { id } = itemBody.parse((await create()).body);
+    expect((await call(owner, "POST", path(id), { projectId: root })).status).toBe(200);
+    const before = itemBody.parse((await call(owner, "GET", `/api/spaces/${spaceId}/api/items/${id}`)).body);
+
+    expect(await call(owner, "POST", path(id, spaceId), { projectId: orchard, dryRun: true })).toMatchObject({
+      status: 200,
+      body: { preview: { changesAudience: true, contents: { shared: { tasks: 1 } } } },
+    });
+    const moved = await call(owner, "POST", path(id, spaceId), { projectId: orchard });
+    expect(moved).toMatchObject({ status: 200, space: second.spaceId, body: { id } });
+
+    expect(await create()).toMatchObject({ space: second.spaceId, body: { id } });
+    const rename = (ifVersion: string) =>
+      call(owner, "PATCH", `/api/spaces/${spaceId}/api/items/${id}`, { properties: { name: "Graft late" }, ifVersion });
+    const stale = await rename(before.version);
+    expect(stale).toMatchObject({ status: 409, space: second.spaceId, body: { error: { code: "version_conflict" } } });
+    const changed = await rename(itemBody.parse(moved.body).version);
+    expect(changed).toMatchObject({ status: 200, space: second.spaceId, body: { properties: { name: "Graft late" } } });
+  });
+
+  it("says a person of a late change in the words of the second project, also after the first has ended", async () => {
+    const owner = await newPerson();
+    const { world } = owner;
+    const root = await world.newProject({ name: "Garden" });
+    const orchard = await world.newProject({ name: "Orchard" });
+    const person = await world.run(async () => {
+      const properties = { name: "Petra" };
+      return (await world.cp.createItem({ databaseId: world.databaseId("people"), properties })).id;
+    });
+    await world.link("projects", "people", root, person);
+    await world.link("projects", "people", orchard, person);
+    const first = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, root, await newPerson());
+    const second = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, orchard, await newPerson());
+    const id = await task(owner, "Call");
+    expect((await call(owner, "POST", path(id), { projectId: root })).status).toBe(200);
+    expect((await call(owner, "POST", path(id, first.spaceId), { projectId: orchard })).status).toBe(200);
+    const copyIn = async (spaceId: string) => {
+      const { rows } = await harness.adminPool.query<{ copy_id: string }>(
+        "SELECT copy_id FROM project_transfer_copies WHERE space_tenant_id = $1 AND original_id = $2",
+        [spaceId, person],
+      );
+      return rows[0]!.copy_id;
+    };
+    const [old, there] = [await copyIn(first.spaceId), await copyIn(second.spaceId)];
+    const link = () => call(owner, "PUT", `/api/spaces/${first.spaceId}/api/items/${id}/relations/people/${old}`, {});
+    const linked = async () =>
+      (
+        await harness.adminPool.query(
+          "SELECT 1 FROM item_relations WHERE tenant_id = $1 AND (item_a, item_b) IN (($2, $3), ($3, $2))",
+          [second.spaceId, id, there],
+        )
+      ).rowCount;
+
+    expect(await link()).toMatchObject({ status: 200, space: second.spaceId });
+    expect(await linked()).toBe(1);
+
+    const end = await endShare(harness.runtimePool, owner, root);
+    await runTransferStrictly(harness.runtimePool, end.id);
+    expect(await link()).toMatchObject({ status: 200, space: second.spaceId });
+    expect(await linked()).toBe(1);
   });
 
   it.each([

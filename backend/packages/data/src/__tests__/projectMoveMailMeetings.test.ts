@@ -1124,8 +1124,12 @@ describe("meetings by mail that are moved between two shared projects", () => {
   const theirUid = "their-meeting@example.test";
 
   const eventOfUid = async (tenantId: string, uid: string) =>
-    (await rows("SELECT event_id AS id FROM event_calendar_facts WHERE tenant_id = $1 AND meeting_uid = $2", [tenantId, uid]))[0]
-      ?.id as string;
+    (
+      await rows("SELECT event_id AS id FROM event_calendar_facts WHERE tenant_id = $1 AND meeting_uid = $2", [
+        tenantId,
+        uid,
+      ])
+    )[0]?.id as string;
 
   beforeAll(async () => {
     owner = await newShareOwner(admin, pool);
@@ -1187,9 +1191,16 @@ describe("meetings by mail that are moved between two shared projects", () => {
   });
 
   it("makes another member's meeting a local one of the target", async () => {
-    expect(await rows("SELECT 1 FROM event_calendar_facts WHERE tenant_id = $1 AND event_id = $2", [targetId, theirs])).toEqual([]);
+    expect(
+      await rows("SELECT 1 FROM event_calendar_facts WHERE tenant_id = $1 AND event_id = $2", [targetId, theirs]),
+    ).toEqual([]);
     expect(await rows("SELECT 1 FROM items WHERE tenant_id = $1 AND id = $2", [targetId, theirs])).toHaveLength(1);
-    expect(await rows("SELECT 1 FROM shared_event_mail WHERE tenant_id = $1 AND space_tenant_id = $2", [member.tenantId, spaceId])).toHaveLength(1);
+    expect(
+      await rows("SELECT 1 FROM shared_event_mail WHERE tenant_id = $1 AND space_tenant_id = $2", [
+        member.tenantId,
+        spaceId,
+      ]),
+    ).toHaveLength(1);
   });
 
   it("takes a guest's answer and the organizer's update there, and gives the owner both after the end", async () => {
@@ -1217,7 +1228,12 @@ describe("meetings by mail that are moved between two shared projects", () => {
     expect(await eventOfUid(targetId, uid)).toBe(byMail);
     expect((await propertiesOf(targetId, byMail)).timeFrom).toBe("15:00");
     expect(
-      (await rows("SELECT attendees FROM event_calendar_facts WHERE tenant_id = $1 AND event_id = $2", [targetId, guests.eventId]))[0],
+      (
+        await rows("SELECT attendees FROM event_calendar_facts WHERE tenant_id = $1 AND event_id = $2", [
+          targetId,
+          guests.eventId,
+        ])
+      )[0],
     ).toMatchObject({ attendees: [{ email: guests.guest.email, status: "accepted" }] });
 
     await bringBack(owner, target);
