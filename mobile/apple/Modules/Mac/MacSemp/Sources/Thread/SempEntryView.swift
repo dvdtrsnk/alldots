@@ -14,6 +14,7 @@ struct SempEntryView: View {
     /// Whether the conversation asks for a reply that is not there yet.
     let isAsking: Bool
     let databaseKeys: [String: String]
+    let spaceIds: [String: String]
     let send: (SempThreadAction) -> Void
     @State private var isHovering = false
 
@@ -107,7 +108,8 @@ private extension SempEntryView {
             }
             if let text = entry.text, !text.isEmpty {
                 SempMessageText(
-                    text: text, isMarkdown: true, actions: replyActions(text), databaseKeys: databaseKeys
+                    text: text, isMarkdown: true, actions: replyActions(text), databaseKeys: databaseKeys,
+                    spaceIds: spaceIds
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -172,7 +174,11 @@ private extension SempEntryView {
     }
 
     @ViewBuilder var systemMessage: some View {
-        if let card = entry.handoff { SempHandoffView(card: card).padding(.bottom, 20) } else { systemLine }
+        if let card = entry.handoff {
+            SempHandoffView(card: card) { send(.open(.handoffRun(messageId: entry.id))) }.padding(.bottom, 20)
+        } else {
+            systemLine
+        }
     }
 
     var systemLine: some View {

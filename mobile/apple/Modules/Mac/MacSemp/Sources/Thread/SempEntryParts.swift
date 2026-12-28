@@ -178,7 +178,7 @@ struct SempChangesCard: View {
         .help(name)
         .contextMenu {
             if change.active {
-                let item = MacDestination.item(id: change.itemId, databaseKey: change.databaseKey)
+                let item = change.destination
                 SempOpenMenu(destination: item, navigator: navigator)
             }
         }
@@ -193,5 +193,20 @@ struct SempChangesCard: View {
         case .restored: Text("semp.change.restored", bundle: .module)
         case .revised: Text("semp.change.revised", bundle: .module)
         }
+    }
+}
+
+// MARK: - Shared projects
+extension SempChangeCard {
+
+    /// The page of the changed item, in the tenant it lies in.
+    var destination: MacDestination { .item(id: itemId, databaseKey: databaseKey, spaceId: spaceId) }
+}
+
+extension Sequence where Element == SempChangeCard {
+
+    /// The tenant of every item of a shared project among the changes, for a link in an answer to open there.
+    var spaceIds: [String: String] {
+        Dictionary(compactMap { change in change.spaceId.map { (change.itemId, $0) } }) { _, newer in newer }
     }
 }

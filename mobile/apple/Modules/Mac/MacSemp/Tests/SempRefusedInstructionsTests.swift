@@ -8,7 +8,7 @@ final class SempRefusedInstructionsTests: XCTestCase {
 
     // MARK: - Fixtures
     private let model = ScriptedSempProjectAgentScreenModel(state: SempProjectAgentState(phase: .ready))
-    private lazy var page = SempInstructionsWork.Page(projectId: "p1", model)
+    private lazy var page = SempInstructionsWork.Page(projectId: "p1", spaceId: nil, model)
 
     private func publish(
         _ saveState: SempSaveState, purpose: String, refused: [SempSection: String] = [:], canAnswer: Bool = true
