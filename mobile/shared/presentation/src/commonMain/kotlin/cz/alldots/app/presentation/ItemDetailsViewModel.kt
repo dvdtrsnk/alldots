@@ -170,6 +170,9 @@ class ItemDetailsViewModel internal constructor(
             },
         ),
     )
+    private val sharedMark: ItemDetailsSharedMark? = dependencies.choices?.let { choices ->
+        ItemDetailsSharedMark(viewModelScope, choices.catalog) { publish() }
+    }
     private val writes = ItemDetailsWrites(viewModelScope)
     private var pendingWrites = 0
 
@@ -823,8 +826,14 @@ class ItemDetailsViewModel internal constructor(
     private fun publish(choicesFailed: Boolean = false, asking: Boolean = state.value.askingScope) {
         val current = item ?: return
         val picked = choices
+        // Only an item of a shared project can carry the mark, so no other sheet reads the list for it.
+        val own = dependencies.choices?.own
+        if (current.project != null && own != null && dependencies.tenants.of(current.id, own) is Tenant.Space) {
+            sharedMark?.read()
+        }
         update { previous ->
             current.toState(previous).copy(
+                project = sharedMark?.on(current.project) ?: current.project,
                 askingScope = asking,
                 choices = when {
                     picked != null -> ChoicesPhase.READY
