@@ -275,7 +275,7 @@ export async function takeSharedMailRecords(
 export async function takeSharedMailSourcesOfProjects(
   client: PoolClient,
   target: { threadItemIds: readonly string[]; definitionId: string; leftProjectIds: readonly string[] },
-): Promise<SharedMailSource[]> {
+): Promise<{ taken: SharedMailSource[]; rows: string[] }> {
   const threadItemIds = [...target.threadItemIds];
   const left = [...target.leftProjectIds];
   await client.query(
@@ -295,14 +295,16 @@ export async function takeSharedMailSourcesOfProjects(
      ON CONFLICT (tenant_id, thread_id, user_id, source_thread_id, project_item_id) DO NOTHING`,
     [threadItemIds, target.definitionId, left],
   );
-  const deleted = await client.query(
-    `DELETE FROM shared_mail_sources WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($2::uuid[])
-        AND thread_id IN (SELECT t.id FROM mail_threads t
+  const deleted = await client.query<{ row: string }>(
+    `DELETE FROM shared_mail_sources x WHERE x.tenant_id = app_tenant_default() AND x.project_item_id = ANY($2::uuid[])
+        AND x.thread_id IN (SELECT t.id FROM mail_threads t
               WHERE t.tenant_id = app_tenant_default() AND t.item_id = ANY($1::uuid[]))
-     RETURNING ${SOURCE_COLUMNS}`,
+     RETURNING ${SOURCE_COLUMNS}, to_jsonb(x)::text AS row`,
     [threadItemIds, left],
   );
-  return deleted.rowCount === 0 ? [] : deleted.rows.map(toSource);
+  return deleted.rowCount === 0
+    ? { taken: [], rows: [] }
+    : { taken: deleted.rows.map(toSource), rows: deleted.rows.map((row) => row.row) };
 }
 
 /** The members' conversations of which a kept message has its snippet only. */

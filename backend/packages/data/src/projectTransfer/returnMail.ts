@@ -99,6 +99,9 @@ export async function listMailItemsOfProjects(
 /** Rows of kept mail as JSON text, with who added them. */
 interface MailRows {
   sources: readonly SharedMailSource[];
+  /** The rows of those sources and of the members' contributions to the messages. */
+  sourceRows: readonly string[];
+  contributionRows: readonly string[];
   aliases: readonly string[];
   attachments: readonly string[];
   searchRows: readonly string[];
@@ -154,6 +157,10 @@ export async function copyKeptMail(
         AND relation_definition_id <> $2`,
     [itemIds, projectDefinitionId],
   );
+  const contributions = await read(
+    `SELECT to_jsonb(x)::text AS row FROM shared_mail_messages x
+      WHERE x.tenant_id = app_tenant_default() AND x.email_id = ANY($1::uuid[])`,
+  );
   const sources = await takeSharedMailSourcesOfProjects(client, {
     threadItemIds: itemIds,
     definitionId: projectDefinitionId,
@@ -174,7 +181,9 @@ export async function copyKeptMail(
       metadata: edge.metadata,
     })),
     mail: {
-      sources: sources.map((source) => ({ ...source, threadId: renamed(source.threadId) })),
+      sources: sources.taken.map((source) => ({ ...source, threadId: renamed(source.threadId) })),
+      sourceRows: copy(sources.rows),
+      contributionRows: copy(contributions),
       // An alias stays with the conversation it was made for.
       aliases: [],
       attachments: copy(attachments),
@@ -217,7 +226,9 @@ export async function takeMail(client: PoolClient, itemIds?: readonly string[], 
   const messages = await takeRows(client, "mail_message_meta", ofItem, [only]);
   const threads = await takeRows(client, "mail_threads", ofItem, [only]);
   return readTakenMail({
-    sources: [...sources, ...(copies?.sources ?? [])],
+    sources: [...shared.sources, ...(copies?.sources ?? [])],
+    sourceRows: [...shared.sourceRows, ...(copies?.sourceRows ?? [])],
+    contributionRows: [...shared.contributionRows, ...(copies?.contributionRows ?? [])],
     aliases: [...aliases, ...(copies?.aliases ?? [])],
     attachments: [...attachments, ...(copies?.attachments ?? [])],
     searchRows: [...searchRows, ...(copies?.searchRows ?? [])],
@@ -226,9 +237,20 @@ export async function takeMail(client: PoolClient, itemIds?: readonly string[], 
   });
 }
 
-function readTakenMail({ sources, aliases, attachments, searchRows, messages, threads }: MailRows): TakenMail {
+function readTakenMail({
+  sources,
+  sourceRows,
+  contributionRows,
+  aliases,
+  attachments,
+  searchRows,
+  messages,
+  threads,
+}: MailRows): TakenMail {
   return {
-    ...shared,
+    sources,
+    sourceRows,
+    contributionRows,
     searchRows: searchRows.map((row) => ({ itemId: searchRow.parse(JSON.parse(row)).item_id, row })),
     aliases: aliases.map((row) => ({ toThreadId: aliasRow.parse(JSON.parse(row)).to_thread_id, row })),
     attachments: attachments.map((row) => {

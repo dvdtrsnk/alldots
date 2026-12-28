@@ -9,7 +9,7 @@ import { Readable } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { runAsSystem, runInSpace } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
@@ -27,6 +27,8 @@ import {
 } from "../testSupport/accountCalendarFixture.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { addAgentSetup } from "../testSupport/projectMoveAgentFixtures.js";
+import { addMailAccount, copyConversations, receiveMail } from "../testSupport/projectMailFixtures.js";
+import { addThreadToSpaceProject } from "../mail/sharedMail/threadSharing.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { createTaskHabitEnableRouteHandler } from "../tasks/taskHabitRoutes.js";
 import { afterEachStatement, beforeStatementsAfter } from "../testSupport/lostConnection.js";
@@ -178,6 +180,7 @@ async function moveOut(person: ShareOwner, itemId: string, projectId: string | n
   if (result.kind === "transfer") await runTransferStrictly(pool, result.transferId);
 }
 
+/** `sql` is only ever text of this file and names of the move's own lists; every value goes through `params`. */
 async function count(sql: string, params: unknown[]): Promise<number> {
   const { rows } = await adminPool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${sql}`, params);
   return rows[0]?.n ?? 0;
@@ -408,7 +411,7 @@ describe("the person's own of a task that moves", () => {
     });
     await moveOut(owner, filled, to.project);
 
-    const theirs = async (table: string, userId: string) =>
+    const theirs = async (table: "member_property_values" | "task_habits", userId: string) =>
       count(`${table} WHERE tenant_id = $1 AND user_id = $2`, [to.shared.spaceId, userId]);
     expect(await theirs("member_property_values", owner.userId)).toBe(2);
     expect(await theirs("member_property_values", shared.editor.userId)).toBe(0);
@@ -750,7 +753,7 @@ it("makes both of two moves at once in opposite directions", async () => {
 
 describe("what a moved subproject's agent has", () => {
   it("comes to the second space, and the agent of the first is unchanged", async () => {
-    const { owner, shared, to, filled } = await twoShared(async (person, root) => {
+    const { owner, project, shared, to, filled } = await twoShared(async (person, root) => {
       const subproject = await person.world.newProject({ name: "Greenhouse" });
       await person.world.addSubproject(root, subproject);
       await addAgentSetup(pool, person, root);
@@ -780,6 +783,11 @@ describe("what a moved subproject's agent has", () => {
     expect(await agentOf(to.shared.spaceId, filled)).toEqual(moving);
     expect(await agentOf(shared.spaceId, filled)).toEqual([]);
     expect(await agentOf(shared.spaceId, root)).toEqual(theirs);
+
+    await moveOut(owner, filled, project);
+
+    expect(await agentOf(shared.spaceId, filled)).toEqual(moving);
+    expect(await agentOf(to.shared.spaceId, filled)).toEqual([]);
   });
 });
 
@@ -1196,4 +1204,83 @@ it("moves a copy of a file that only what moves uses, and makes no second one of
       copy,
     ]),
   ).toBe(1);
+});
+
+describe("a conversation shown in the first space", () => {
+  it.each([
+    { has: "the owner's own", ownerHasIt: true },
+    { has: "only another member's", ownerHasIt: false },
+  ])(
+    "leaves a conversation that a staying project shows too, $has, and copies it into the second space",
+    async ({ ownerHasIt }) => {
+      const owner = await newShareOwner(adminPool, pool);
+      const editor = await newShareOwner(adminPool, pool);
+      const project = await owner.world.newProject({ name: "Garden" });
+      const subproject = await owner.world.newProject({ name: "Orders" });
+      await owner.world.addSubproject(project, subproject);
+      const message = { id: "seeds", day: 1, file: true };
+      if (ownerHasIt) {
+        const own = await receiveMail(pool, await addMailAccount(pool, owner), message);
+        await owner.world.link("threads", "project", own.threadItemId, subproject);
+      }
+      const shared = await shareWithEditor(adminPool, pool, owner, project, editor);
+      const to = await secondShared(owner);
+      await copyConversations(adminPool, pool);
+      const theirs = await receiveMail(pool, await addMailAccount(pool, editor), message);
+      for (const projectId of ownerHasIt ? [project] : [subproject, project]) {
+        await runInTenant(
+          editor.tenantId,
+          () =>
+            addThreadToSpaceProject(pool, {
+              userId: editor.userId,
+              requestedThreadId: theirs.threadId,
+              spaceId: shared.spaceId,
+              projectId,
+            }),
+          editor.userId,
+        );
+        await copyConversations(adminPool, pool);
+      }
+      const mail = async (tenantId: string) => ({
+        threads: await count("mail_threads WHERE tenant_id = $1", [tenantId]),
+        messages: await count("mail_message_meta WHERE tenant_id = $1", [tenantId]),
+        attachments: await count("mail_attachments WHERE tenant_id = $1", [tenantId]),
+      });
+      const shownAt = async (tenantId: string) =>
+        (
+          await adminPool.query<{ id: string }>(
+            `SELECT p.id FROM mail_threads t
+             JOIN item_relations r ON r.tenant_id = t.tenant_id AND t.item_id IN (r.item_a, r.item_b)
+             JOIN items p ON p.tenant_id = r.tenant_id AND p.id IN (r.item_a, r.item_b)
+             JOIN databases d ON d.tenant_id = p.tenant_id AND d.id = p.database_id AND d.owner_module_id = 'projects'
+            WHERE t.tenant_id = $1 ORDER BY p.id`,
+            [tenantId],
+          )
+        ).rows.map((row) => row.id);
+      const whole = { threads: 1, messages: 1, attachments: 1 };
+      expect(await mail(shared.spaceId)).toEqual(whole);
+      expect(await shownAt(shared.spaceId)).toEqual([project, subproject].sort());
+
+      expect(await move(owner, subproject, to.project, true)).toMatchObject({
+        contents: { shared: { mailThreads: 1 } },
+      });
+      await moveOut(owner, subproject, to.project);
+
+      expect(await mail(shared.spaceId)).toEqual(whole);
+      expect(await shownAt(shared.spaceId)).toEqual([project]);
+      expect(
+        await count("shared_mail_sources WHERE tenant_id = $1 AND project_item_id <> $2", [shared.spaceId, project]),
+      ).toBe(0);
+      expect(
+        await count("shared_mail_sources WHERE tenant_id = $1 AND user_id = $2", [shared.spaceId, editor.userId]),
+      ).toBe(1);
+      expect(await mail(to.shared.spaceId)).toEqual(whole);
+      expect(await shownAt(to.shared.spaceId)).toEqual([subproject]);
+      expect(await mail(owner.tenantId)).toEqual({
+        threads: ownerHasIt ? 1 : 0,
+        messages: ownerHasIt ? 1 : 0,
+        attachments: ownerHasIt ? 1 : 0,
+      });
+    },
+  );
 });

@@ -32,7 +32,12 @@ import {
   prepareLeavingContent,
   removeLeftMemberMailLinks,
 } from "./moveItemOut.js";
-import { moveBetweenTwoSpaces, prepareContentBetween } from "./moveItemBetween.js";
+import {
+  fetchKeptBodiesBetween,
+  moveBetweenTwoSpaces,
+  prepareContentBetween,
+  removeMemberMailLinksBetween,
+} from "./moveItemBetween.js";
 import { moveIntoSpace, queueSearchAfterShare } from "./shareMove.js";
 import { deletePreparedPages } from "./transferPagesStore.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
@@ -221,9 +226,9 @@ export const TRANSFER_STEPS: TransferSteps = {
     settle: [queueSearchAfterReturn, removeLeftMemberMailLinks, settleTransferFiles],
   },
   itemBetween: {
-    prepare: [prepareContentBetween],
+    prepare: [fetchKeptBodiesBetween, prepareContentBetween],
     move: moveBetweenTwoSpaces,
-    settle: [queueSearchAfterShare, settleTransferFiles, shareProjectHealthRecords],
+    settle: [queueSearchAfterShare, removeMemberMailLinksBetween, settleTransferFiles, shareProjectHealthRecords],
   },
   return: {
     prepare: [fetchKeptBodies, prepareReturnContent],

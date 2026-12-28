@@ -427,7 +427,7 @@ a file, a transcript or a project with its subtree into another project (`projec
 decides the dry run and the move alike). Within one tenant it is the ordinary change of the relation. From the person's
 personal tenant into a shared project it is a transfer with the direction `item`, which its owner and editors may start;
 out of a shared project the direction `item` runs from the space to the personal tenant of its owner, who alone may start
-it, and a move between two shared projects is refused (`409 item_not_shareable` for the owner of both). What moves is closed as the set of
+it, and between two shared projects from one space to the other, which only the owner of both may start. What moves is closed as the set of
 a project is (`projectTransfer/itemSet.ts`), loses its former projects and gets the target one. On the way in its tasks
 are assigned to the person who moves it, and a copy the space already has of a person, a company or a file of the same
 original is used and keeps its `base`. On the way out what moves is taken and brought as a return does for a whole space, restricted to the set, and the space
@@ -436,7 +436,8 @@ the items are linked to their originals, a copied file or page folds into the on
 that stays becomes a pointer of theirs, and a page leaves a detached document and a `document` row of `moved_ids` behind.
 Between two shared projects (`projectTransfer/moveItemBetween.ts`) the source gives the set as on the way out, what the
 person keeps about it is re-keyed to the target in their personal tenant, and the target takes it with the person's own
-values and habits; what other members keep for themselves does not cross. People and companies are copied from the
+values and habits; what other members keep for themselves does not cross. A conversation that a staying project shows too
+stays in the source and the target gets a copy, as on the way out. People and companies are copied from the
 person's originals, never from the copies of the source; the copies the target has are read before the transaction and
 checked in it, which rolls back and runs again when they differ.
 A move without files and pages is done in the request; another one, or one the request could

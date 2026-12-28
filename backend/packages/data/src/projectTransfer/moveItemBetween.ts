@@ -23,7 +23,14 @@ import { insertBetween, type Books } from "./insertBetween.js";
 import { readSpaceFacts, type SpaceFacts } from "./itemSet.js";
 import { logger } from "./logger.js";
 import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenants.js";
-import { readLeavingSet, readOriginals, takeItem, type Taken } from "./moveItemOut.js";
+import {
+  fetchLeavingKeptBodies,
+  readLeavingSet,
+  readOriginals,
+  removeLeftMemberMailLinks,
+  takeItem,
+  type Taken,
+} from "./moveItemOut.js";
 import { rekeyMovedCreateKeys } from "./movedCreateKeysStore.js";
 import { rekeyParkedRows } from "./parkedRowsStore.js";
 import { bringNotifications, pointNotificationsToSpace } from "./parts/agentNotifications.js";
@@ -54,6 +61,7 @@ import {
   type PreparedPage,
 } from "./transferPagesStore.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
+import { listUnclassified, listUnclassifiedTasks } from "./transferTables.js";
 import {
   appendToOriginal,
   listDetachedDocs,
@@ -69,6 +77,18 @@ function spacesOf({ transfer }: TransferRun): { sourceSpaceId: string; targetSpa
   if (transfer.sourceTenantId === null) throw new Error("A move between two spaces names the one the item leaves");
   return { sourceSpaceId: transfer.sourceTenantId, targetSpaceId: transfer.spaceTenantId };
 }
+
+/** A step of a move out of a space, made for the space the item leaves. */
+function atSource(step: TransferStep): TransferStep {
+  return {
+    name: step.name,
+    run: (run) => step.run({ ...run, transfer: { ...run.transfer, spaceTenantId: spacesOf(run).sourceSpaceId } }),
+  };
+}
+
+export const fetchKeptBodiesBetween = atSource(fetchLeavingKeptBodies);
+
+export const removeMemberMailLinksBetween = atSource(removeLeftMemberMailLinks);
 
 /**
  * Copies the files of what leaves one space for the other, which both stay usable meanwhile. Nothing is copied for a
@@ -96,7 +116,7 @@ export const prepareContentBetween: TransferStep = {
     const inTheWay = await readEventsInTheWayBetween(pool, user, sourceSpaceId, leaving.set.itemIds);
     if (inTheWay) throw new TransferFailedError(blockedCode(inTheWay));
     const tenants = { sourceTenantId: sourceSpaceId, targetTenantId: targetSpaceId };
-    await copyBlobs(run, tenants, leaving.set.itemIds);
+    await copyBlobs(run, tenants, [...leaving.set.itemIds, ...leaving.set.copiedMailIds]);
     const originals = await runInTenant(transfer.personalTenantId, () =>
       withTransaction(pool, (client) =>
         readOriginals({ client, transfer: { ...transfer, spaceTenantId: sourceSpaceId } }),
@@ -145,6 +165,10 @@ async function moveOnce(run: TransferRun, target: SystemSchema): Promise<void> {
     personalTenantId: transfer.personalTenantId,
     spaceTenantId: targetSpaceId,
   });
+  const unknown = await runInTenant(transfer.personalTenantId, () =>
+    withTransaction(pool, async (client) => [...(await listUnclassified(client)), ...listUnclassifiedTasks()]),
+  );
+  if (unknown.length > 0) throw new Error(`The move of an item does not know: ${unknown.join(", ")}`);
   const left = await readLeftDocs(run);
   await moveBetweenOwnTenants<Moved, void>(pool, transfer.id, {
     readHalf: async ({ client }) => {

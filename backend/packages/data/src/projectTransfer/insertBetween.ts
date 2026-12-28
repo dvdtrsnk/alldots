@@ -33,7 +33,7 @@ import {
 } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { insertCopiedPages, type CopiedPages } from "./parts/pages.js";
-import { insertKeptMail } from "./returnMail.js";
+import { insertKeptMail, linkKeptThreads, type KeptMailPlan } from "./returnMail.js";
 import {
   indexEmailsOfPeople,
   insertItems,
@@ -140,7 +140,7 @@ export async function insertBetween(
   );
   await restorePreparations(client, content.preparations);
   await rewriteBlobReferences(client, content.blobReferences, blobIds);
-  await insertMail(client, content, ownerUserId, blobIds, requireDatabaseId(target, EMAILS_MODULE_ID));
+  const mail = await insertMail(client, content, ownerUserId, blobIds, requireDatabaseId(target, EMAILS_MODULE_ID));
   await bringPages(client, {
     pages: content.pages,
     taken: content.docs,
@@ -166,6 +166,8 @@ export async function insertBetween(
     ...books.copyEdges,
   ];
   await insertEdges(client, edges);
+  // A conversation that also stayed comes as a copy, which has no project of its own yet.
+  await linkKeptThreads(client, content, mail, target, transfer.projectItemId);
   await assignMovedTasks(client, itemIds, ownerUserId);
   // The parts read what was parked for them in the person's tenant, and nothing was for what comes from a space.
   for (const bring of content.partReturns) await bring(half, ids, () => Promise.resolve([]));
@@ -212,7 +214,7 @@ async function insertMail(
   ownerUserId: string,
   blobIds: ReadonlyMap<string, string>,
   emailsDatabaseId: string,
-): Promise<void> {
+): Promise<KeptMailPlan> {
   const { mail } = content;
   const unfolded = {
     into: new Map(),
@@ -225,4 +227,5 @@ async function insertMail(
     rows.filter((row) => z.object({ user_id: z.uuid() }).parse(JSON.parse(row)).user_id === ownerUserId);
   await insertRows(client, "shared_mail_sources", ofOwner(mail.sourceRows));
   await insertRows(client, "shared_mail_messages", ofOwner(mail.contributionRows));
+  return unfolded;
 }
