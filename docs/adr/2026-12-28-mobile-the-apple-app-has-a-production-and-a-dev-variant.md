@@ -42,4 +42,7 @@ anything else makes production, which is the default.
 - Universal links, Sign in with Apple and push work fully only for the production bundle id until the server is given
   the dev one (`APNS_TOPIC`, the association file's app id).
 - The bundled shortcuts name `app.alldots`, so in the dev build they act on the production app.
-- The `ship-app` skill is the one way to build and send either variant; no workflow does it.
+- The `ship-app` skill is the one way to ship the production build and the dev build on the shared backend; no
+  workflow does it. A build made for a thread's preview is made by the `preview` skill instead, against the thread's own
+  backend. Until that build script sets `TUIST_ALLDOTS_VARIANT=dev` it is a production-variant build with the
+  production bundle id, so installing it replaces the TestFlight install on the phone.

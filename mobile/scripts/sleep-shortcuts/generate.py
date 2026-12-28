@@ -31,7 +31,7 @@ def read_property(name: str) -> str:
     """The value of `name` in gradle/project.properties, where the identity of the app lives."""
     for line in PROJECT_PROPERTIES.read_text().splitlines():
         key, separator, value = line.partition("=")
-        if separator and key.strip() == name:
+        if separator and key.strip() == name and value.strip():
             return value.strip()
     raise SystemExit(f"{PROJECT_PROPERTIES} has no {name}")
 

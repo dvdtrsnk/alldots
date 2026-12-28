@@ -45,8 +45,8 @@ the user on the Mac mini, so look there when it is missing.
    backend after step 2.
 4. **Report** the version RoamRun lists (`0.1.0-T12-slug`), the iteration, the OTA page
    `https://megumethods-mac-mini.taile37a99.ts.net:41443/` and the preview URL. Say that the app starts on the preview
-   by itself, shows an orange `PREVIEW T12 · n` label and signs the preview user in, and that the debug menu (ten
-   sign-ins with the e-mail `0000` on the form) switches to production or development and back.
+   by itself, shows an orange `PREVIEW T12 · n` label and signs the preview user in, and that the debug menu (five
+   sign-ins with the e-mail `0000` on the form, or the debug button of the profile sheet) switches to production or development and back.
 
 ## Facts
 
