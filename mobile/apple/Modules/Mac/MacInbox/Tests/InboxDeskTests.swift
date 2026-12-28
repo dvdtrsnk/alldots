@@ -46,6 +46,29 @@ final class InboxDeskTests: XCTestCase {
 
     private let cards = ["a", "b", "c"].map { InboxSamples.task($0, name: $0) }
 
+    // MARK: - Shared projects
+    func testWhatWasCreatedOpensInTheTenantTheEffectNames() async throws {
+        let models = ScriptedScreenModelFactory()
+        models.inbox = { [inbox] in inbox }
+        models.journal = { [day] _ in day }
+        models.inboxCapture = { [capture] in capture }
+        let page = try ShownPage(MacInboxPages.view(for: .inbox, models: models))
+        defer { page.close() }
+        await page.until { self.inbox.observations > 0 && self.day.observations > 0 }
+        for (spaceId, index) in [("s", 0), (nil, 1)] as [(String?, Int)] {
+            inbox.emit(.openItem(databaseKey: "tasks", itemId: "t", spaceId: spaceId))
+            day.emit(.openItem(itemId: "d", databaseKey: "tasks", spaceId: spaceId))
+            await page.until { page.shell.calls.count >= (index + 1) * 2 }
+        }
+        let opened = [("s" as String?), nil].flatMap { spaceId in
+            ["t", "d"].map { id in
+                RecordingMacNavigator.Call.open(.item(id: id, databaseKey: "tasks", spaceId: spaceId), .peek)
+            }
+        }
+        XCTAssertEqual(Set(page.shell.calls.map { "\($0)" }), Set(opened.map { "\($0)" }))
+        XCTAssertEqual(page.shell.calls.count, opened.count)
+    }
+
     // MARK: - Selecting
     func testTheFirstCardIsSelectedAndAsksForWhatItsFieldsOffer() async throws {
         let desk = try await makeDesk(cards)

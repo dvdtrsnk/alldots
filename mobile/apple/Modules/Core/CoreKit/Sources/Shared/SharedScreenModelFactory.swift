@@ -78,7 +78,7 @@ public final class SharedScreenModelFactory {
             debugAlarms: deviceServices.debugAlarms,
             serverEnvironments: environments,
             previewServerUrl: previewServerUrl,
-            offersSpaces: SpacesOffer.isOffered
+            offersSpaces: true
         )
         semp = sdk.semp
         isOfWindow = false

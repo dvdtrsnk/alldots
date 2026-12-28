@@ -11,6 +11,9 @@ struct MailAttachmentTile: View {
     let file: MailAttachmentItem
     let save: () -> Void
     let open: (String) -> Void
+    var projects: [MailSpaceProjectView] = []
+    var copy: (MailSpaceProjectRef) -> Void = { _ in }
+    var openCopy: (MailSpaceItem) -> Void = { _ in }
 
     // MARK: - Body
     var body: some View {
@@ -34,8 +37,10 @@ struct MailAttachmentTile: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if !projects.isEmpty { copyMenu }
                 action
             }
+            ForEach(projects, id: \.project) { copyLine($0) }
             if file.savePhase == .failed {
                 Text(verbatim: MailContentUnavailable.message(for: file.saveFailure, unavailable: file.saveUnavailable))
                     .font(MacTypography.caption)
@@ -49,6 +54,58 @@ struct MailAttachmentTile: View {
         .contentShape(.rect)
         .onTapGesture(count: 2) { file.fileItemId.map(open) }
         .accessibilityElement(children: .contain)
+    }
+
+    private var copyMenu: some View {
+        Menu {
+            ForEach(projects, id: \.project) { project in
+                Button { copy(project.project) } label: {
+                    Text(verbatim: mailText("mail.space.copy", project.title))
+                }
+                .disabled(spaceCopy(project).item != nil || spaceCopy(project).phase == .saving)
+                .accessibilityIdentifier(identifier(MacMailIdentifiers.attachmentCopyPrefix, project))
+            }
+        } label: { Image(systemName: "person.2") }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .macButton(.icon)
+            .macHelp(Text("mail.space.copy.menu", bundle: .module))
+            .accessibilityIdentifier(MacMailIdentifiers.attachmentCopyMenuPrefix + file.id)
+    }
+
+    @ViewBuilder private func copyLine(_ project: MailSpaceProjectView) -> some View {
+        let copy = spaceCopy(project)
+        if let item = copy.item {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark")
+                Text(verbatim: mailText("mail.space.copy.done", project.title)).lineLimit(1)
+                Spacer(minLength: 0)
+                Button { openCopy(item) } label: { Text("mail.space.item.open", bundle: .module) }
+                    .macButton(.chip())
+                    .accessibilityIdentifier(identifier(MacMailIdentifiers.attachmentCopyOpenPrefix, project))
+            }
+            .font(MacTypography.caption)
+            .foregroundStyle(.secondary)
+        } else if copy.phase == .saving {
+            Text(verbatim: mailText("mail.space.copy.running", project.title))
+                .font(MacTypography.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier(identifier(MacMailIdentifiers.attachmentCopyingPrefix, project))
+        } else if copy.phase == .failed, let failure = copy.failure {
+            Text(verbatim: failure.message)
+                .font(MacTypography.caption)
+                .foregroundStyle(Theme.Colors.destructive)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(identifier(MacMailIdentifiers.attachmentCopyFailurePrefix, project))
+        }
+    }
+
+    private func spaceCopy(_ project: MailSpaceProjectView) -> MailAttachmentCopy {
+        file.spaceCopies[project.project] ?? MailAttachmentCopy()
+    }
+
+    private func identifier(_ prefix: String, _ project: MailSpaceProjectView) -> String {
+        prefix + file.id + "." + project.project.projectId
     }
 
     @ViewBuilder private var action: some View {

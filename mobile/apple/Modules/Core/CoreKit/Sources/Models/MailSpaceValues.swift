@@ -185,6 +185,8 @@ public struct MailThreadSpaceState: Equatable, Sendable {
 
     public var canLink: Bool
     public var links: [MailSpaceProjectView]
+    /// The linked projects a task or a copy can be made in.
+    public var targets: [MailSpaceProjectView]
     public var suggested: MailSpaceProjectView?
     public var question: MailShareQuestion?
     public var writingLink: Bool
@@ -197,6 +199,7 @@ public struct MailThreadSpaceState: Equatable, Sendable {
     public init(
         canLink: Bool = false,
         links: [MailSpaceProjectView] = [],
+        targets: [MailSpaceProjectView] = [],
         suggested: MailSpaceProjectView? = nil,
         question: MailShareQuestion? = nil,
         writingLink: Bool = false,
@@ -208,6 +211,7 @@ public struct MailThreadSpaceState: Equatable, Sendable {
     ) {
         self.canLink = canLink
         self.links = links
+        self.targets = targets
         self.suggested = suggested
         self.question = question
         self.writingLink = writingLink

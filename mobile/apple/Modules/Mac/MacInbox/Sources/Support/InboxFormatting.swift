@@ -50,6 +50,20 @@ enum InboxFormatting {
         return day.formatted(style)
     }
 
+    /// The text of a value of an item a card creates, or nil when there is none to show. A day or a time that cannot
+    /// be read is shown as the server wrote it, and `24:00`, the end of a day, as midnight.
+    static func text(for content: FieldContent, locale: Locale = .current) -> String? {
+        switch content {
+        case .empty, .targets, .members, .blob: nil
+        case .text(let text), .link(let text): text
+        case .number(let number): number.formatted(.number.locale(locale))
+        case .flag(let isOn): isOn ? inboxText("inbox.destination.flag.on") : nil
+        case .day(let iso): day(iso, locale: locale) ?? iso
+        case .clock(let clock): time(clock == "24:00" ? "00:00" : clock, locale: locale) ?? clock
+        case .choices(let options): options.map(\.label).joined(separator: ", ")
+        }
+    }
+
     // MARK: - Parsing
     private static func date(_ iso: String) -> Date? {
         let pieces = iso.prefix(10).split(separator: "-").compactMap { Int($0) }

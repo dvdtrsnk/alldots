@@ -12,7 +12,7 @@ struct MailSpaceTaskSection: View {
 
     // MARK: - Body
     var body: some View {
-        if !targets.isEmpty || state.madeTask != nil {
+        if !state.targets.isEmpty || state.madeTask != nil {
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 Text("mail.space.tasks", bundle: .module)
                     .font(.title3.weight(.bold))
@@ -20,8 +20,8 @@ struct MailSpaceTaskSection: View {
                     .accessibilityAddTraits(.isHeader)
                 VStack(spacing: 0) {
                     if let task = state.madeTask { row(task) }
-                    ForEach(targets, id: \.project) { link in
-                        if state.madeTask != nil || link != targets.first { Divider().padding(.leading, 50) }
+                    ForEach(state.targets, id: \.project) { link in
+                        if state.madeTask != nil || link != state.targets.first { Divider().padding(.leading, 50) }
                         addButton(link)
                     }
                 }
@@ -33,8 +33,6 @@ struct MailSpaceTaskSection: View {
 
 // MARK: - Subviews
 private extension MailSpaceTaskSection {
-
-    var targets: [MailSpaceProjectView] { state.links.filter(\.usable) }
 
     func row(_ task: MailSpaceMadeTask) -> some View {
         Button { send(.open(.inSpace(task.item))) } label: {

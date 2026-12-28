@@ -491,6 +491,38 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
         vm.close()
     }
 
+    @Test fun `a person who may edit no shared project gets no task and no copy`() = runTest(dispatcher) {
+        projects.listed = listOf(sharedProject(FAMILY.copy(role = SpaceRole.VIEWER), "p0"))
+        val writes = ScriptedMailSpaceRepository()
+        val vm = open(linked, writes = writes)
+
+        vm.space(MailThreadSpaceAction.OpenTaskForm(GARDEN_REF))
+        vm.onAction(MailThreadAction.CopyAttachment("e3", "a1", GARDEN_REF))
+        runCurrent()
+
+        assertEquals(listOf(GARDEN_REF), vm.space.links.map { it.project })
+        assertEquals(emptyList(), vm.space.targets)
+        assertNull(vm.space.taskForm)
+        assertEquals(0, writes.copies.count)
+        vm.close()
+    }
+
+    @Test fun `a form left open after the last right to edit is lost sends no task`() = runTest(dispatcher) {
+        val writes = ScriptedMailSpaceRepository()
+        val vm = open(linked, writes = writes)
+        vm.space(MailThreadSpaceAction.OpenTaskForm(GARDEN_REF))
+        projects.listed = listOf(sharedProject(FAMILY.copy(role = SpaceRole.VIEWER), "p0"))
+        changes.emit(Unit)
+        runCurrent()
+
+        vm.space(MailThreadSpaceAction.CreateTask("Zavolat", null))
+        runCurrent()
+
+        assertEquals(0, writes.tasks.count)
+        assertEquals(FailureKind.REJECTED, vm.space.taskForm?.failure?.kind)
+        vm.close()
+    }
+
     @Test fun `the form of a task leaves when its space does not have the project any more`() = runTest(dispatcher) {
         val vm = open(linked)
         vm.space(MailThreadSpaceAction.OpenTaskForm(GARDEN_REF))

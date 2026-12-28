@@ -3,6 +3,13 @@ enum MacRecordingsIdentifiers {
 
     // MARK: - List
     static let page = "recordings.page"
+    static let unavailable = "recordings.unavailable"
+    static let project = "transcript.project"
+    static let projectSearch = "transcript.project.search"
+    /// Followed by the id of the project.
+    static let projectOptionPrefix = "transcript.project.option."
+    static let projectNone = "transcript.project.none"
+    static let projectRetry = "transcript.project.retry"
     /// Followed by the id of the recording.
     static let rowPrefix = "recordings.row."
     static let importButton = "recordings.import"

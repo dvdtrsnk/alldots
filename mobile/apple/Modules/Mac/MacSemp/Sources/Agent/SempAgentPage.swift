@@ -9,17 +9,23 @@ struct SempAgentPage: View {
 
     // MARK: - Dependencies
     private let projectId: String
+    private let spaceId: String?
     @StateObject private var work: SempInstructionsWork.Page
     @Environment(\.macNavigator)
     private var navigator
     @Environment(\.macPagePlacement)
     private var placement
 
+    // MARK: - State
+    /// The part of the instructions whose field has the keyboard.
+    @State private var writingSection: SempSection?
+
     // MARK: - Init
-    init(projectId: String, models: any ScreenModelFactory) {
+    init(projectId: String, spaceId: String?, models: any ScreenModelFactory) {
         self.projectId = projectId
-        _work = StateObject(wrappedValue: SempInstructionsWork.shared.page(projectId: projectId) {
-            models.makeSempProjectAgent(projectId: projectId)
+        self.spaceId = spaceId
+        _work = StateObject(wrappedValue: SempInstructionsWork.shared.page(projectId: projectId, spaceId: spaceId) {
+            models.content(in: spaceId).makeSempProjectAgent(projectId: projectId)
         })
     }
 
@@ -30,15 +36,23 @@ struct SempAgentPage: View {
                 switch effect {
                 case .openThread(let threadId): navigator.follow(.semp(.thread(id: threadId)))
                 case .openRun(let runId, let messageId):
-                    navigator.follow(.semp(.run(id: runId, messageId: messageId)), plain: .peek)
+                    navigator.follow(.semp(.run(id: runId, messageId: messageId, spaceId: spaceId)), plain: .peek)
                 }
             }
             .macPage(
                 title: String(localized: "semp.agent.title", bundle: .module), breadcrumb: breadcrumb,
-                status: { SempSaveLabel(state: state.saveState) { store.send(.retrySave) } },
+                status: {
+                    // A person who can only read has no way to save; the text above the instructions says so.
+                    if state.canEdit || state.saveState != .failed {
+                        SempSaveLabel(state: state.saveState) { store.send(.retrySave) }
+                    }
+                },
                 actions: { EmptyView() }, menu: { EmptyView() }
             )
-            .macSempSubject(state.projectName.map { SempTarget(kind: .project, title: $0, itemId: projectId) })
+            .macSempSubject(state.projectName.map {
+                SempTarget(kind: .project, title: $0, itemId: projectId, spaceId: spaceId)
+            })
+            .holdsScreen(!work.drafts.isEmpty || writingSection != nil)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSempIdentifiers.projectAgent)
             .onAppear { SempInstructionsWork.shared.open(work) }
@@ -59,14 +73,15 @@ private extension SempAgentPage {
         case .resolveDrift(let answer): work.answer(answer)
         // The instructions are kept by `SempInstructionsWork`.
         case .saveSection, .retrySave, .retry, .openTask, .openRun, .dismissFailure: store.send(action)
+        case .acceptProposal, .discardProposal: store.write(action) { $0.answeringProposal }
         // Nothing on this page sends these.
-        case .acceptProposal, .discardProposal, .setDatabase, .task, .server: break
+        case .setDatabase, .task, .server: break
         }
     }
 
     var breadcrumb: [MacCrumb] {
         guard let name = state.projectName, placement != .peek else { return [] }
-        let project = MacDestination.project(id: projectId)
+        let project = MacDestination.project(id: projectId, spaceId: spaceId)
         return [MacCrumb(name, icon: project.kindIcon, destination: project)]
     }
 
@@ -82,6 +97,13 @@ private extension SempAgentPage {
                     if state.partialFailure { partialFailure }
                     if let finding = state.finding {
                         SempDriftCard(finding: finding, send: send).disabled(!state.canAnswerFinding)
+                    }
+                    if let proposed = state.proposed {
+                        SempProposalCard(
+                            proposal: proposed,
+                            isAnswering: state.answeringProposal,
+                            isBlocked: !work.drafts.isEmpty || state.saveState == .saving
+                        ) { send($0 ? .acceptProposal : .discardProposal) }
                     }
                     instructions
                     if !state.servers.isEmpty { tools }
@@ -139,6 +161,9 @@ private extension SempAgentPage {
             .font(MacTypography.groupHeader)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 2)
+            if !state.canEdit, state.saveState == .failed {
+                SempProblemLabel(String(localized: "semp.agent.instructions.unsaved", bundle: .module))
+            }
             ForEach(SempSection.allCases, id: \.self) { section in
                 SempSectionEditor(
                     section: section,
@@ -146,9 +171,17 @@ private extension SempAgentPage {
                     // and take the place of the unsaved words in the field.
                     text: store.currentState.sections.text(of: section),
                     written: work.written(in: section),
+                    isEditable: state.canEdit,
                     write: { work.write($0, in: section, over: $1) },
                     save: { work.flush() },
-                    leave: { work.leave(section) }
+                    leave: { work.leave(section) },
+                    writing: { isWriting in
+                        if isWriting {
+                            writingSection = section
+                        } else if writingSection == section {
+                            writingSection = nil
+                        }
+                    }
                 )
                 .onAppear { work.begin(section) }
             }
@@ -156,7 +189,9 @@ private extension SempAgentPage {
     }
 
     var tasks: some View {
-        SempSectionBox(footer: Text("semp.agent.tasks.footer", bundle: .module)) {
+        SempSectionBox(
+            footer: Text(spaceId == nil ? "semp.agent.tasks.footer" : "semp.agent.tasks.footer.space", bundle: .module)
+        ) {
             Text("semp.agent.tasks", bundle: .module)
         } content: {
             if state.tasks.isEmpty {
@@ -168,7 +203,7 @@ private extension SempAgentPage {
             }
             ForEach(state.tasks) { task in
                 if task.id != state.tasks.first?.id { SempRowDivider() }
-                SempTaskRowView(task: task, send: send)
+                SempTaskRowView(task: task, canEdit: state.canEdit, send: send)
             }
         }
     }
@@ -178,7 +213,9 @@ private extension SempAgentPage {
             Text("semp.agent.runs", bundle: .module)
         } content: {
             VStack(spacing: 1) {
-                ForEach(state.runs) { run in SempAgentRunView(run: run) { store.send(.openRun(rowId: run.id)) } }
+                ForEach(state.runs) { run in
+                    SempAgentRunView(run: run, spaceId: spaceId) { store.send(.openRun(rowId: run.id)) }
+                }
             }
             .padding(4)
         }
@@ -189,7 +226,9 @@ private extension SempAgentPage {
 private extension SempAgentPage {
 
     var tools: some View {
-        SempSectionBox(footer: Text("semp.agent.tools.footer", bundle: .module)) {
+        SempSectionBox(
+            footer: Text(spaceId == nil ? "semp.agent.tools.footer" : "semp.agent.tools.footer.space", bundle: .module)
+        ) {
             HStack {
                 Text("semp.agent.tools", bundle: .module)
                 Spacer()
@@ -250,6 +289,7 @@ private extension SempAgentPage {
         }
         .toggleStyle(.switch)
         .controlSize(.mini)
+        .disabled(!state.canEdit)
         .font(MacTypography.body)
         .padding(.horizontal, 14)
         .frame(minHeight: 32)
@@ -347,5 +387,5 @@ private struct SempDriftCard: View {
             )]
         ))
     }
-    return SempAgentPage(projectId: "p1", models: models).frame(width: 760, height: 860)
+    return SempAgentPage(projectId: "p1", spaceId: nil, models: models).frame(width: 760, height: 860)
 }

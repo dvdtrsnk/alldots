@@ -73,7 +73,7 @@ private extension MailThreadScreen {
                 MailThreadHeader(state: viewModel.state) { viewModel.send($0) }
                 VStack(spacing: 0) {
                     ForEach(viewModel.state.messages) { message in
-                        MailMessageCard(message: message, copyTargets: copyTargets) { viewModel.send($0) }
+                        MailMessageCard(message: message, copyTargets: viewModel.state.space.targets) { viewModel.send($0) }
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier(MailIdentifiers.messagePrefix + message.emailId)
                         if message.id != viewModel.state.messages.last?.id { Divider().padding(.leading, 62) }
@@ -165,9 +165,6 @@ private extension MailThreadScreen {
     var dismissButton: some View {
         Button(role: .cancel) { viewModel.send(.dismissFailure) } label: { Text("state.ok", bundle: .module) }
     }
-
-    /// The linked projects the attachments can be copied into: the ones that are still there.
-    var copyTargets: [MailSpaceProjectView] { viewModel.state.space.links.filter(\.usable) }
 
     /// The question waits until the sheet of the choice is gone: an alert shown over a closing sheet is dropped.
     var shareAsked: Binding<Bool> {

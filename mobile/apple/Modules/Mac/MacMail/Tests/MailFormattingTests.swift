@@ -136,4 +136,16 @@ final class MailFormattingTests: XCTestCase {
         )
         XCTAssertNil(MailFormatting.personTag(relationship: nil, project: "Alpha", company: nil, fromSubproject: true))
     }
+
+    func testASharedRootIsNamedOnceAndASubprojectByItsPath() {
+        for (name, spaceName, expected) in [
+            ("Cottage", "Cottage", "Cottage"), ("Roof", "Cottage", "Cottage > Roof"), ("Roof", nil, "Roof")
+        ] as [(String, String?, String)] {
+            let view = MailSpaceProjectView(
+                project: MailSpaceProjectRef(spaceId: "s", projectId: "p"), phase: .ready,
+                projectName: name, spaceName: spaceName
+            )
+            XCTAssertEqual(view.title, expected)
+        }
+    }
 }

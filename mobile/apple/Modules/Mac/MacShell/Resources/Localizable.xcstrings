@@ -2554,13 +2554,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karta položky se ještě ukládala do prostoru."
+            "value" : "Karta položky se ještě ukládala do sdíleného projektu."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Its card was still being saved to a space."
+            "value" : "Its card was still being saved to a shared project."
           }
         }
       }
@@ -2570,13 +2570,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karta položky je potvrzená do prostoru, takže položku nejde změnit. Uprav to, co z karty v prostoru vzniklo."
+            "value" : "Karta položky je potvrzená do sdíleného projektu, takže položku nejde změnit. Uprav to, co z karty v projektu vzniklo."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Its card is confirmed into a space, so the item can't be changed. Change what the card made in the space instead."
+            "value" : "Its card is confirmed into a shared project, so the item can't be changed. Change what the card made in the project instead."
           }
         }
       }

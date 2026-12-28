@@ -49,6 +49,28 @@ final class ShownPage {
         return window.contentView.map(below) ?? []
     }
 
+    private var nodes: [AnyObject] {
+        func walk(_ element: AnyObject) -> [AnyObject] {
+            [element] + (element.accessibilityChildren?() ?? []).flatMap { walk($0 as AnyObject) }
+        }
+        return window.contentView.map { walk($0) } ?? []
+    }
+
+    func identifiers() -> Set<String> { Set(nodes.compactMap { $0.accessibilityIdentifier?() }) }
+
+    /// Every word an element is read with.
+    func labels() -> [String] {
+        nodes.compactMap { $0 as? any NSAccessibilityProtocol }
+            .flatMap { [$0.accessibilityLabel(), $0.accessibilityValue() as? String] }
+            .compactMap { $0 }
+    }
+
+    func press(_ identifier: String) {
+        for node in nodes where node.accessibilityIdentifier?() == identifier {
+            _ = node.accessibilityPerformPress?()
+        }
+    }
+
     func close() {
         window.contentView = nil
         window.close()

@@ -9,6 +9,8 @@ struct MeetingTasks: View {
 
     // MARK: - Dependencies
     @ObservedObject var store: MeetingStore
+    /// Whether the field of a new task holds a title, which keeps the page.
+    @Binding var hasDraft: Bool
 
     // MARK: - State
     @State private var draft = MeetingTaskDraft()
@@ -19,9 +21,19 @@ struct MeetingTasks: View {
         VStack(alignment: .leading, spacing: 0) {
             MeetingHeading("meeting.tasks").padding(.bottom, 6)
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(store.state.tasks) { MeetingTaskLine(task: $0, send: store.write) }
-                ForEach(store.state.suggestions) { MeetingSuggestionLine(suggestion: $0, send: store.write) }
-                newTask
+                ForEach(store.state.tasks) {
+                    MeetingTaskLine(task: $0, readOnly: store.state.readOnly, send: store.write)
+                }
+                if !store.state.readOnly {
+                    ForEach(store.state.suggestions) { MeetingSuggestionLine(suggestion: $0, send: store.write) }
+                    newTask
+                } else if !draft.text.isEmpty {
+                    // A title typed before the person could only read any more stays to be copied.
+                    Text(verbatim: draft.text)
+                        .font(MacTypography.body)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 8)
+                }
             }
             .padding(.horizontal, -8)
             Text(verbatim: note)
@@ -30,6 +42,7 @@ struct MeetingTasks: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
         }
+        .onChange(of: !draft.text.isEmpty, initial: true) { _, holds in hasDraft = holds }
     }
 }
 
@@ -95,6 +108,7 @@ private struct MeetingTaskLine: View {
 
     // MARK: - Dependencies
     let task: MeetingTaskRow
+    let readOnly: Bool
     let send: (MeetingAction) -> Void
 
     // MARK: - Body
@@ -139,7 +153,9 @@ private struct MeetingTaskLine: View {
     }
 
     /// A task that was finished elsewhere or moved on is not this event's to change.
-    private var canToggle: Bool { !task.busy && task.status != .doneElsewhere && task.status != .moved }
+    private var canToggle: Bool {
+        !readOnly && !task.busy && task.status != .doneElsewhere && task.status != .moved
+    }
 
     private var status: String? {
         let detail = task.detail ?? ""

@@ -88,7 +88,7 @@ internal class MailThreadFetchFlow(
      */
     fun copyAttachment(emailId: String, attachmentId: String, project: MailSpaceProject) {
         val linked = project in detail()?.spaceProjects.orEmpty()
-        val usable = host.state.space.links.any { it.project == project.toRef() && it.usable }
+        val usable = host.state.space.targets.any { it.project == project.toRef() }
         if (!linked || !usable || !isShown(emailId, attachmentId)) return
         val key = MailAttachmentCopyKey(attachmentId, project)
         if (fetches.copies[key]?.phase == MailAttachmentSavePhase.SAVING) return

@@ -15,7 +15,7 @@ final class SempInstructionsWorkTests: XCTestCase {
 
     /// A page on which "Help" was written, but could not be saved.
     private func failedPage(_ model: ScriptedSempProjectAgentScreenModel) -> SempInstructionsWork.Page {
-        let page = SempInstructionsWork.Page(projectId: "p1", model)
+        let page = SempInstructionsWork.Page(projectId: "p1", spaceId: nil, model)
         page.write("Help", in: .purpose, over: "")
         page.flush()
         model.publish(state(.failed, purpose: "Help", isUnsaved: true))
@@ -41,10 +41,23 @@ final class SempInstructionsWorkTests: XCTestCase {
         for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
+    // MARK: - Shared projects
+    func testAKeptPageComesBackForItsOwnTenantOnly() {
+        let work = SempInstructionsWork(openWork: openWork) { _ in true }
+        let page = failedPage(model())
+        work.open(page)
+        work.close(page)
+        for spaceId in ["s", "other"] {
+            XCTAssertFalse(work.page(projectId: "p1", spaceId: spaceId) { model() } === page, spaceId)
+        }
+        XCTAssertFalse(work.page(projectId: "p2", spaceId: nil) { model() } === page)
+        XCTAssertTrue(work.page(projectId: "p1", spaceId: nil) { model() } === page)
+    }
+
     // MARK: - Quitting
     func testQuittingSavesTheLastWordsAndEndsWithoutAsking() async {
         let model = model()
-        let page = SempInstructionsWork.Page(projectId: "p1", model)
+        let page = SempInstructionsWork.Page(projectId: "p1", spaceId: nil, model)
         let work = SempInstructionsWork(openWork: openWork) { _ in
             XCTFail("Everything was saved")
             return false
@@ -85,7 +98,7 @@ final class SempInstructionsWorkTests: XCTestCase {
         for leaves in [true, false] {
             let openWork = MacOpenWork()
             let model = model()
-            let page = SempInstructionsWork.Page(projectId: "p1", model)
+            let page = SempInstructionsWork.Page(projectId: "p1", spaceId: nil, model)
             let work = SempInstructionsWork(openWork: openWork) { _ in leaves }
             work.open(page)
             page.write("Mine", in: .purpose, over: "")
@@ -105,7 +118,7 @@ final class SempInstructionsWorkTests: XCTestCase {
 
     func testWhatIsNotHandedOverYetIsWorkInEveryState() {
         let model = model()
-        let page = SempInstructionsWork.Page(projectId: "p1", model)
+        let page = SempInstructionsWork.Page(projectId: "p1", spaceId: nil, model)
         model.publish(state(.saved))
         XCTAssertFalse(page.hasUnsaved)
         page.write("Rule", in: .general, over: "")
@@ -125,7 +138,7 @@ final class SempInstructionsWorkTests: XCTestCase {
 
     func testAFailedAnswerAboutAFindingIsNoWork() {
         let model = model()
-        let page = SempInstructionsWork.Page(projectId: "p1", model)
+        let page = SempInstructionsWork.Page(projectId: "p1", spaceId: nil, model)
         model.publish(state(.failed))
         XCTAssertFalse(page.hasUnsaved)
     }
@@ -186,7 +199,7 @@ final class SempInstructionsWorkTests: XCTestCase {
     // MARK: - Newer instructions
     func testWordsAreSavedOverTheTextTheyBeganFrom() {
         let model = model()
-        let page = SempInstructionsWork.Page(projectId: "p1", model)
+        let page = SempInstructionsWork.Page(projectId: "p1", spaceId: nil, model)
         model.publish(state(.idle, purpose: "Old"))
         page.write("Mine", in: .purpose, over: "Old")
         page.flush()
@@ -214,7 +227,7 @@ final class SempInstructionsWorkTests: XCTestCase {
 
     func testAFieldThatTookTheNewerTextBeginsFromIt() {
         let model = model()
-        let page = SempInstructionsWork.Page(projectId: "p1", model)
+        let page = SempInstructionsWork.Page(projectId: "p1", spaceId: nil, model)
         model.publish(state(.idle, purpose: "New"))
         page.write("New", in: .purpose, over: "Old")
         page.write("New and mine", in: .purpose, over: "New")
@@ -237,7 +250,7 @@ final class SempInstructionsWorkTests: XCTestCase {
         let mayQuit = await openWork.finish()
         XCTAssertFalse(mayQuit)
         XCTAssertEqual(model.actions, sent)
-        let again = work.page(projectId: "p1", make: self.model)
+        let again = work.page(projectId: "p1", spaceId: nil, make: self.model)
         XCTAssertTrue(again === page)
         XCTAssertEqual(again.written(in: .purpose), "Help")
     }
@@ -246,11 +259,11 @@ final class SempInstructionsWorkTests: XCTestCase {
         let work = SempInstructionsWork(openWork: openWork) { _ in false }
         let page = failedPage(model())
         work.open(page)
-        XCTAssertFalse(work.page(projectId: "p1", make: model) === page, "Two tabs do not share a page")
+        XCTAssertFalse(work.page(projectId: "p1", spaceId: nil, make: model) === page, "Two tabs do not share a page")
         work.close(page)
 
-        XCTAssertFalse(work.page(projectId: "p2", make: model) === page)
-        let again = work.page(projectId: "p1", make: model)
+        XCTAssertFalse(work.page(projectId: "p2", spaceId: nil, make: model) === page)
+        let again = work.page(projectId: "p1", spaceId: nil, make: model)
         XCTAssertTrue(again === page)
         XCTAssertEqual(again.store.currentState.sections.purpose, "Help")
     }

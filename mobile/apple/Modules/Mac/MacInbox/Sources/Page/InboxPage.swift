@@ -51,10 +51,8 @@ struct InboxPage: View {
             .macPage(title: MacDestination.inbox.kindTitle, actions: { actions })
             .observing(desk.inbox) { effect in
                 switch effect {
-                case .openItem(let databaseKey, let itemId, nil):
-                    navigator.follow(.item(id: itemId, databaseKey: databaseKey), plain: .peek)
-                // The Mac has no page of an item of a space.
-                case .openItem: break
+                case .openItem(let databaseKey, let itemId, let spaceId):
+                    navigator.follow(.item(id: itemId, databaseKey: databaseKey, spaceId: spaceId), plain: .peek)
                 }
             }
             .observing(desk.capture) { effect in
@@ -66,8 +64,8 @@ struct InboxPage: View {
             }
             .observing(desk.day) { effect in
                 switch effect {
-                case .openItem(let itemId, let databaseKey, _):
-                    navigator.follow(.item(id: itemId, databaseKey: databaseKey), plain: .peek)
+                case .openItem(let itemId, let databaseKey, let spaceId):
+                    navigator.follow(.item(id: itemId, databaseKey: databaseKey, spaceId: spaceId), plain: .peek)
                 case .openEvent, .openInbox: break
                 }
             }
