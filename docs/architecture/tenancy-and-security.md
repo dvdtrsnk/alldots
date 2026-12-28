@@ -95,10 +95,11 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 - `project_transfers` is a global table (`id`, `owner_user_id`, `personal_tenant_id`, `space_tenant_id`,
   `project_item_id`, `direction`, `trash_after`, `state`, `lease_id`, `lease_until`, `attempts`, `progress_at`,
   `error_code`, `bytes_total`, `bytes_done`, `calendar_write_through`, `removed_member_ids`, `unrestored_counts`, `created_at`,
-  `finished_at`) with the primary key `id`: one move of a project
-  between its owner's personal tenant and the space it has of its own (see _Project spaces_). It holds ids and states and
+  `finished_at`, `source_tenant_id`, `target_tenant_id`, `target_project_id`) with the primary key `id`: one move of a
+  project between its owner's personal tenant and the space it has of its own, or of a single item into a shared project
+  (direction `item`; see _Project spaces_). It holds ids and states and
   no content; a failure is stored as a code. Two partial unique indexes allow one `preparing` transfer per project and one
-  per space. The space and the project have no key, since a finished transfer outlives the purge of its space; the owner
+  per space; the second leaves out the direction `item`, of which several items may be on their way at once. The space and the project have no key, since a finished transfer outlives the purge of its space; the owner
   and the personal tenant have one. Its only writer is `projectTransfer/transferStore.ts`, and only `alldots_data` holds a
   privilege on it. The purge of a space leaves its rows, and the purge of a personal tenant deletes those of its user.
 - `backend/packages/data/src/tenancy/membershipsStore.ts` reads memberships: the active role of a user in a
@@ -222,8 +223,10 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
   never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
-  the space it has of its own is one transaction over both, because the project must be in exactly one of them at every
-  moment. Only `moveBetweenOwnTenants` opens it (_Scope API_), and both tenants belong to the same person.
+  the space it has of its own, and the move of a single item from a person's personal tenant into a shared project, are
+  one transaction over both, because what moves must be in exactly one of them at every moment. Only
+  `moveBetweenOwnTenants` opens it (_Scope API_). Both tenants are the person's: their personal tenant and a space they
+  are the active owner of, or for a single item an active owner or editor of.
 - A card confirmed into a space, and its reopen, start and end in the personal tenant with the space in between
   (_Confirming a card into a space_ in `domain-mail-and-inbox.md`). The first confirmation takes the space from the body;
   the settle job, a repeated confirmation and the reopen take it from the card, a row of the user's own personal tenant,
@@ -409,6 +412,20 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
   one hour, and each failure is logged as an error with the transfer's id. As long as there is such a transfer the system
   check `projectTransfers` is `alerting`, and the operators are told once (`process_stale`, process `projectTransfer`,
   without an id of the transfer or a tenant).
+
+**A single item.** `POST /api/items/:id/move-to-project` (`moveItemHandler.ts`, `crossTenant`) puts a task, an Event,
+a file, a transcript or a project with its subtree into another project (`projectTransfer/moveItemToProject.ts`, which
+decides the dry run and the move alike). Within one tenant it is the ordinary change of the relation. From the person's
+personal tenant into a shared project it is a transfer with the direction `item`, which its owner and editors may start;
+every way out of a shared project is refused (`409 item_not_shareable` for its owner). What moves is closed as the set of
+a project is (`projectTransfer/itemSet.ts`), loses its former projects and gets the target one, and its tasks are
+assigned to the person who moves it. A copy the space already has of a person, a company or a file of the same original
+is used and keeps its `base`. A move without files and pages is done in the request; another one, or one the request could
+not finish, is the transfer's job, and the item stays where it is until the commit. While an item's transfer is
+`preparing`, the person cannot move that item elsewhere, within their own tenant neither, and a return of the target
+project that has started fails the move. A move that ends without moving is told to the person
+once, as `item_move_failed`, unless their account is not active or the item is in the trash or gone. A transfer of the
+direction `item` is no state of a project's or a space's sharing.
 
 Inside a project space the project is the root of the tree and is guarded (_The project tree_ in
 [data-model-and-writes.md](data-model-and-writes.md#the-project-tree)).
@@ -607,8 +624,11 @@ The rules:
 - `moveBetweenOwnTenants(pool, transferId, { readHalf, writeHalf })` (`projectTransfer/moveBetweenOwnTenants.ts`) is the
   one transaction over two tenants. It starts in a system scope outside every transaction. Under the lock of the
   transfer's row it takes both tenants from that row alone, and it checks that the transfer waits for its move, that the
-  personal tenant is the owner's, that their account is active and that they are the active owner of the space. An
-  account that is not active moves nothing and leaves the transfer `preparing`. A return that has moved already, run
+  personal tenant is the person's, that their account is active and that they are the active owner of the space. For
+  the direction `item` the source and the target must be that personal tenant and the space, and the person an active
+  owner or editor of it, with the tenant row of the space and then the membership held `FOR SHARE` to the commit, so a
+  removal, a change of role and the end of the sharing wait for the move or refuse it. An account that is not active
+  moves nothing and leaves the transfer `preparing`. A return that has moved already, run
   again by the purge for rows that came late, is accepted in `settling` or `done` when the space is `deleting`; it has
   no membership left to check. `readHalf` runs in the scope of the tenant
   the project leaves, `writeHalf` in that of the one it comes to. Each half is a managed transaction of its own tenant:
@@ -746,8 +766,8 @@ Only these sources may supply a tenant identity:
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;
 - an MCP run credential;
 - the secret of a space's calendar feed link, whose hash selects the link's row and with it the space and the member;
-- a row of `project_transfers` named by the job of a transfer, which gives the owner's personal tenant and the space;
-  the move reads it again under the row's lock and checks both against their owner;
+- a row of `project_transfers` named by the job of a transfer, which gives the person's personal tenant and the space;
+  the move reads it again under the row's lock and checks both against that person;
 - the space id in the job that refreshes a shown companion event (`calendar/sharedCompanionJob.ts`), stored in a
   `shared_companion_events` row of the user's own tenant, once that user's `owner` membership in the space has been
   read, in the space's transaction too;

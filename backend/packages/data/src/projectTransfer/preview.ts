@@ -106,23 +106,26 @@ export async function readSharingPreview(pool: Pool, userId: string, projectId: 
     }),
   );
   if ("blocked" in own) return own;
-  // Outside the scope of the personal tenant: the names are read in the spaces of the subprojects.
-  const sharedSubprojects = await readSharedSubprojects(pool, userId, own.pointers);
   return {
     projectId,
     blocked: null,
     blockedEvents: [],
-    contents: { ...own.contents, notShared: { sharedSubprojects } },
+    contents: await withSharedSubprojects(pool, userId, own),
   };
 }
 
-interface OwnContents {
+/** What is told of a set before it moves, but for the subprojects shared on their own. */
+export interface OwnContents {
   contents: Omit<SharingContents, "notShared">;
   pointers: readonly SharedPointer[];
 }
 
 /** What a disabled app module hides is not counted: its databases and its satellites. */
-async function readContents(client: PoolClient, set: ProjectSet, series: readonly MovedSeries[]): Promise<OwnContents> {
+export async function readContents(
+  client: PoolClient,
+  set: ProjectSet,
+  series: readonly MovedSeries[],
+): Promise<OwnContents> {
   const closed = await readClosedDatabaseIds(client);
   const items = await readItemsByDatabase(client, set);
   const events = items.events > 0 ? countEvents(series) : { locked: 0, connected: 0 };
@@ -130,7 +133,7 @@ async function readContents(client: PoolClient, set: ProjectSet, series: readonl
   const healthRecords = await listProjectHealthRecords(client, set.schema, set.itemIds);
   const contents = {
     shared: {
-      subprojects: items.projects - 1,
+      subprojects: Math.max(items.projects - 1, 0),
       tasks: items.tasks,
       pages: items.pages,
       files: files.files,
@@ -346,6 +349,12 @@ async function readSharedPointers(client: PoolClient, set: ProjectSet): Promise<
     [set.itemIds, PROJECTS_MODULE_ID, PROJECT_SUBPROJECTS_KEY],
   );
   return rows;
+}
+
+/** Outside the scope of the tenant of the set: the names are read in the spaces of the subprojects. */
+export async function withSharedSubprojects(pool: Pool, userId: string, own: OwnContents): Promise<SharingContents> {
+  const sharedSubprojects = await readSharedSubprojects(pool, userId, own.pointers);
+  return { ...own.contents, notShared: { sharedSubprojects } };
 }
 
 /** A space is entered for the name of its project only by its member; the others are told without one. */

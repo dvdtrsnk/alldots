@@ -52,6 +52,15 @@ export const ITEMS_ROUTES: RouteMatrixEntry[] = [
     space: "write",
   },
   {
+    name: "move item to project",
+    method: "POST",
+    path: `/api/items/${EXAMPLE_ID}/move-to-project`,
+    surface: "api",
+    public: false,
+    tenancy: "account",
+    space: "write",
+  },
+  {
     name: "restore item",
     method: "POST",
     path: `/api/items/${EXAMPLE_ID}/restore`,

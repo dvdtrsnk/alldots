@@ -11,7 +11,12 @@ import { crossingEdgeSql } from "./returnedValuesStore.js";
 import { readSystemSchema, requireDatabaseId, requireDefinition, type SystemSchema } from "./systemSchema.js";
 
 export interface ProjectSet {
+  /** The item that was named: a project for the move of a whole one, any movable item for the move of a single item. */
   rootItemId: string;
+  /** The project the copies are made for: the moved one, or the shared project a single item goes into. */
+  copyProjectId: string;
+  /** Originals the space already has a live copy of, by original; they are linked, not copied again. */
+  reusedCopies: ReadonlyMap<string, string>;
   /** Every item that moves, sorted. */
   itemIds: readonly string[];
   /** The live inline databases under those items, sorted. */
@@ -45,10 +50,27 @@ export async function readProjectSet(
     [rootItemId, projectsId],
   );
   if (root.rows.length === 0) return null;
+  const seeds = await listProjects(client, schema, rootItemId);
+  return closeSet(client, { schema, rootItemId, copyProjectId: rootItemId, seeds, reusedCopies: new Map() }, parts);
+}
 
+/** Everything that belongs to the move because one of `seeds` does. */
+export async function closeSet(
+  client: PoolClient,
+  input: {
+    schema: SystemSchema;
+    rootItemId: string;
+    copyProjectId: string;
+    seeds: readonly string[];
+    reusedCopies: ReadonlyMap<string, string>;
+    formerProjectIds?: readonly string[];
+  },
+  parts: readonly TransferPart[],
+): Promise<ProjectSet> {
+  const { schema, rootItemId, copyProjectId, reusedCopies } = input;
   const itemIds = new Set<string>();
   const databaseIds = new Set<string>();
-  let frontier = await listProjects(client, schema, rootItemId);
+  let frontier = [...input.seeds];
   let files: ProjectFiles = { movedIds: [], copiedIds: [] };
   while (frontier.length > 0) {
     for (const id of frontier) itemIds.add(id);
@@ -60,7 +82,7 @@ export async function readProjectSet(
     frontier = [...new Set(found)].filter((id) => !itemIds.has(id));
     // Last, once nothing else joins: whether a file moves depends on everything else that does.
     if (frontier.length === 0) {
-      files = await listProjectFiles(client, schema, [...itemIds]);
+      files = await listProjectFiles(client, schema, [...itemIds], input.formerProjectIds);
       frontier = files.movedIds.filter((id) => !itemIds.has(id));
     }
   }
@@ -69,19 +91,24 @@ export async function readProjectSet(
   const personIds = await listLinked(client, moved, requireDatabaseId(schema, PEOPLE_MODULE_ID));
   const selfPersonId = await getSelfPersonId(client);
   const others = personIds.filter((id) => id !== selfPersonId);
+  const fresh = (id: string): boolean => !reusedCopies.has(id);
   return {
     rootItemId,
+    copyProjectId,
+    reusedCopies,
     itemIds: moved,
     databaseIds: [...databaseIds].sort(),
-    fileCopyIds: files.copiedIds,
-    personIds,
+    fileCopyIds: files.copiedIds.filter(fresh),
+    personIds: personIds.filter(fresh),
     // Of a person, only the companies a copy for this project may show.
     companyIds: [
       ...new Set([
         ...(await listLinked(client, moved, companiesId)),
-        ...(await listLinked(client, others, companiesId, rootItemId)),
+        ...(await listLinked(client, others, companiesId, copyProjectId)),
       ]),
-    ].sort(),
+    ]
+      .filter(fresh)
+      .sort(),
     selfPersonId,
     schema,
   };

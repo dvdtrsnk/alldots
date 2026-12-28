@@ -57,11 +57,15 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
   await savePlaces(half, set);
   const copies = await readCopies(half, set);
   const options = await readUsedOptions(client, set, target, copies);
-  const ids = new Map([...systemIds, ...[...copies].map(([original, copy]) => [original, copy.id] as const)]);
+  const ids = new Map([
+    ...systemIds,
+    ...set.reusedCopies,
+    ...[...copies].map(([original, copy]) => [original, copy.id] as const),
+  ]);
   const personal = [...personalValues, ...(await takeKeptNotes(client, set, target))];
 
   const inline = await readInlineSchema(client, set.databaseIds, new Set(systemIds.keys()));
-  const edges = await takeEdges(half, set, inline, ids, new Set(copies.keys()));
+  const edges = await takeEdges(half, set, inline, ids, new Set([...set.reusedCopies.keys(), ...copies.keys()]));
   const copiedEdges = await readEdgesOfCopies(client, set, ids);
   await recordCompanyEdges(half, set, copies, copiedEdges);
   const links = await takeValueLinks(half, set);
@@ -105,7 +109,7 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
   if (items.length !== set.itemIds.length) throw new Error("An item of the project was deleted by others");
   const schema = await takeInlineSchema(half, set, inline);
 
-  return async ({ client: into, transfer: { ownerUserId } }) => {
+  return async ({ client: into, transfer: { ownerUserId, direction } }) => {
     const databaseMap = Object.fromEntries(systemIds);
     await addOptions(into, options);
     await insertInlineSchema(into, schema, databaseMap);
@@ -126,7 +130,7 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
     await insertRows(into, "agent_database_grants", grants);
     await insertPersonalValues(into, personal, ownerUserId);
     await insertEdges(into, [...edges.moved, ...copiedEdges]);
-    await placeTasks(into, set, target);
+    if (direction !== "item") await placeTasks(into, set, target);
     await enqueueMovedTaskJobs(into, set, edges.unhostedTaskIds);
     await enqueueRollups(into);
   };
@@ -339,7 +343,8 @@ async function savePlaces({ client, transfer }: TransferHalf, set: ProjectSet): 
       requireDatabaseId(set.schema, PROJECTS_MODULE_ID),
       AREAS_KEY,
       requireDefinition(set.schema, "projects.subprojects").id,
-      set.rootItemId,
+      // A moved item gets its place in the space, so none of its own is saved as a project root's.
+      transfer.direction === "item" ? null : set.rootItemId,
     ],
   );
   await saveSharedProjectPlaces(
@@ -420,7 +425,7 @@ async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): 
       [originals, set.selfPersonId],
     );
     // Read once the rows are locked, so it matches them.
-    const withheld = await readWithheldValues(client, set.rootItemId, originalIds);
+    const withheld = await readWithheldValues(client, set.copyProjectId, originalIds);
     const made = rows.map((row) => {
       // Else the row's own text, whose numbers no parse rounds.
       const left = withheld.get(row.id);

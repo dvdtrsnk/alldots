@@ -143,10 +143,10 @@ export async function readEdgesOfCopies(
         AND ((item_a = ANY($1::uuid[]) AND item_b = ANY($2::uuid[])) OR (item_a = ANY($2::uuid[]) AND item_b = ANY($1::uuid[])))
         AND ${crossingEdgeSql("edge", 4)}`,
     [
-      set.personIds.filter((id) => id !== set.selfPersonId),
-      set.companyIds,
+      [...set.personIds, ...set.reusedCopies.keys()].filter((id) => id !== set.selfPersonId),
+      [...set.companyIds, ...set.reusedCopies.keys()],
       requireDefinition(set.schema, "people.companies").id,
-      set.rootItemId,
+      set.copyProjectId,
     ],
   );
   const counterpart = (id: string): string => {
@@ -154,7 +154,9 @@ export async function readEdgesOfCopies(
     if (found === undefined) throw new Error("An edge of a copied person has no counterpart in the space");
     return found;
   };
-  return rows.map((row) => ({
+  // The space has the edge between two copies it had before.
+  const made = rows.filter((row) => !(set.reusedCopies.has(row.item_a) && set.reusedCopies.has(row.item_b)));
+  return made.map((row) => ({
     id: randomUUID(),
     definitionId: counterpart(row.relation_definition_id),
     itemA: counterpart(row.item_a),
