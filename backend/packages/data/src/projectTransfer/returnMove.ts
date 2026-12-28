@@ -266,7 +266,7 @@ async function bringContent(
     unrestored,
   );
   await rememberLinkedCompanies(client, target, linked, persons, transfer.projectItemId);
-  await restorePlaces(client, target, { rootItemId: transfer.projectItemId, arrivingIds, places, first }, unrestored);
+  await restorePlaces(client, target, { rootItemId: transfer.projectItemId, arrivingIds, places, first });
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);

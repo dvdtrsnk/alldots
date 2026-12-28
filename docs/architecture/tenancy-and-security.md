@@ -192,7 +192,10 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   key, because it is a row of another tenant. Each is written through its own store of
   `projectTransfer/`, by it alone, but for `personal_space_links`: `mail/` writes the pointers with `database_key`
   `threads` and `relation_key` `project`, for the threads added to a shared project, and the Tasks process writes and
-  removes completion pointers, both through that table's store. The `healthRecord` rows of `project_transfer_copies`
+  removes completion pointers, both through that table's store. Through the same store, the
+  journal writes and removes the pointers of a diary page's links, `projects/` moves the pointer to a shared project's
+  parent with its place, and relation writes remove the pointers they replace. The `healthRecord` rows of
+  `project_transfer_copies`
   are written through `sharedHealthRecords/store.ts`.
 - `shared_project_places` is a tenant table of a personal tenant: the person's own place of a project of a shared
   project (`space_tenant_id`, `project_item_id`), with its `areas` (options of their own `Projects.tags`) and, for the
@@ -200,8 +203,9 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   `PUT /api/shared-projects/:projectId/place` read and write it for active memberships only. The move writes the
   owner's rows and the return gives them back; a project without a row gets the areas of the nearest one above it
   that has one. A removed area option leaves it. A row goes with its membership and project: ending membership or
-  purging the project queues `forgetSharedProjectPlaces` in the member's personal tenant. The job checks that a later
-  membership or project with the same id does not keep the row.
+  purging the project queues `forgetSharedProjectPlaces` in the member's personal tenant. A job for a space
+  keeps the rows of a member who has an active membership when it runs, so one who rejoined before loses no place; a
+  job for a purged project deletes that project's row.
 - A diary page removes the pointers of links it no longer has with its other links. A new link to an item the tenant
   does not hold is looked up by `linkJournalSharedEvents`, which reads the person's spaces separately and writes the
   pointers in the personal tenant.

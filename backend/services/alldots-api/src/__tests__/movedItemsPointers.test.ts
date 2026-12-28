@@ -171,6 +171,21 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     expect(await links()).toEqual({ edges: [], pointers: [first] });
   });
 
+  it("adds an edge beside a pointer whose target was purged, which goes with it", async () => {
+    const { set, link, links, home, third, first } = await world();
+    expect((await set(first, home)).status).toBe(200);
+    // A pointer whose target is in no tenant any more, as one a purge leaves behind.
+    await harness.adminPool.query(
+      `UPDATE personal_space_links SET item_a = CASE WHEN item_a = $1 THEN $2 ELSE item_a END,
+              item_b = CASE WHEN item_b = $1 THEN $2 ELSE item_b END
+        WHERE $1 IN (item_a, item_b)`,
+      [first, randomUUID()],
+    );
+
+    expect((await link(third)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [third], pointers: [] });
+  });
+
   it("adds no edge beside the pointer of a relation that holds one item, from either side", async () => {
     const { set, link, links, owner, task, home, third, first } = await world();
     expect((await set(first, home)).status).toBe(200);

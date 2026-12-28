@@ -1,6 +1,5 @@
 // An edge a late request asks for between an item of the user's personal tenant and one of a space: kept as a row of
 // `personal_space_links` in the personal tenant, since no edge crosses tenants.
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { withTransaction } from "../db/pool.js";
@@ -10,7 +9,12 @@ import { loadRelationEdgeContext } from "../chokePoint/relationEdgeContext.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { setRelationWithClient, type RelationEdge } from "../chokePoint/relationOps.js";
 import type { RelationEdgeWriteHook } from "../chokePoint/hooks.js";
-import { isSingleValuedSide, lockRelationCardinality } from "../chokePoint/relationPointerValues.js";
+import {
+  addedEdge,
+  isSingleValuedSide,
+  lockRelationCardinality,
+  type AddedEdge,
+} from "../chokePoint/relationPointerValues.js";
 import { inPlace, personalPlace, type MovedItemUser, type TenantPlace } from "./locateMovedItem.js";
 import { removeOwnRecordLink } from "./sharedHealthRecords/lifecycle.js";
 import {
@@ -275,7 +279,7 @@ async function hasEdge(client: PoolClient, ends: PointerEnds, end: SingleEnd, lo
  * With `full`, an edge of a relation that holds one item refuses the write too. A target held by at most one item
  * refuses a second one, by an edge or by a pointer. An edge of the personal tenant is read in the pointer's transaction.
  * A space's is read before the pointer and again after it, and a pointer this write made is taken back when an edge is
- * there. `displace` removes what the subject held, in the pointer's transaction.
+ * there. `displace` removes what the subject held, in the pointer's transaction, and a space's edges are then not read again.
  */
 export async function writePointerEdge(
   pool: Pool,
@@ -335,9 +339,12 @@ export async function writePointerEdge(
       return toEdge(ends, written.id, written.metadata);
     }),
   );
-  await refuseSpaceEdges(async () => {
-    if (made) await removePointers(pool, user, [edge.id]);
-  });
+  // What `displace` removed cannot be taken back, so a set keeps its pointer beside an edge made just now.
+  if (!displace) {
+    await refuseSpaceEdges(async () => {
+      if (made) await removePointers(pool, user, [edge.id]);
+    });
+  }
   return edge;
 }
 
@@ -406,15 +413,6 @@ export async function listPointerRivals(
     withTransaction(pool, (client) => rivalsIn(client, relation, subjectId, targetId)),
   );
 }
-
-/** The edge a request adds, and the items whose pointers were found to be gone before it. */
-interface AddedEdge {
-  subjectId: string;
-  targetId: string;
-  gone: ReadonlySet<string>;
-}
-
-const addedEdge = new AsyncLocalStorage<AddedEdge>();
 
 /** Runs `work`, which adds the edge `added`, refusing it beside a pointer written since `added.gone` was read. */
 export function runRefusingPointerRivals<T>(added: AddedEdge, work: () => T): T {

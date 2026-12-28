@@ -149,6 +149,23 @@ describe("a shared project in a person's own list", () => {
     expect(rows).toEqual(other === null ? [] : [{ item_a: other }]);
   });
 
+  it("takes a parent unlinked by the relation route out of the place and the return", async () => {
+    const { owner, project, parent, read } = await shared();
+    const unlinked = await harness.call(owner, "DELETE", `/api/items/${parent}/relations/subprojects/${project.id}`);
+    expect(unlinked.status).toBe(200);
+    const root = (await read(owner)).find((place) => place.projectId === project.id);
+    expect(root?.parentProjectId).toBeNull();
+
+    const transfer = await endShare(harness.runtimePool, owner, project.id);
+    await runTransferStrictly(harness.runtimePool, transfer.id);
+
+    const { rowCount } = await harness.adminPool.query(
+      "SELECT 1 FROM item_relations WHERE tenant_id = $1 AND item_a = $2 AND item_b = $3",
+      [owner.tenantId, parent, project.id],
+    );
+    expect(rowCount).toBe(0);
+  });
+
   it("lets each member set their own place, seen by nobody else", async () => {
     const { owner, editor, project, parent, child, read } = await shared();
     const area = await areaOf(editor, "Mine");

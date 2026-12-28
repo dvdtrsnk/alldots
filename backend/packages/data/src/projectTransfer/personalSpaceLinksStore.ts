@@ -622,3 +622,17 @@ export async function setPointerParent(
   );
   return rowCount ?? 0;
 }
+
+/** The project of the tenant in scope that a pointer puts above the root of a shared project; `null` without one. */
+export async function readPointerParent(
+  client: PoolClient,
+  root: { spaceId: string; itemId: string },
+): Promise<string | null> {
+  const { rows } = await client.query<{ item_a: string }>(
+    `SELECT item_a FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND item_a_tenant_id = tenant_id AND item_b_tenant_id = $1 AND item_b = $2
+        AND database_key = 'projects' AND relation_key = 'subprojects'`,
+    [root.spaceId, root.itemId],
+  );
+  return rows[0]?.item_a ?? null;
+}

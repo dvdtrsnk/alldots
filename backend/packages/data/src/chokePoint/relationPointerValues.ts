@@ -1,4 +1,5 @@
 // The rules of a relation over the values a person keeps as pointers into shared projects, beside its edges.
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { PoolClient } from "pg";
 import { PERSON_READER } from "../agentGrants/agentDatabaseAccess.js";
 import { CardinalityViolationError } from "../errors.js";
@@ -8,6 +9,15 @@ import type { RelationEdgeContext, SetRelationInput } from "./relationEdgeContex
 import { assertExpectedRelationTarget } from "./expectedRelationTarget.js";
 import { versionConflictOf } from "./writeAnswer.js";
 import type { WriterIdentity } from "./writerKind.js";
+
+/** The edge a request adds, and the items whose pointers were found to be gone before it. */
+export interface AddedEdge {
+  subjectId: string;
+  targetId: string;
+  gone: ReadonlySet<string>;
+}
+
+export const addedEdge = new AsyncLocalStorage<AddedEdge>();
 
 /** Whether an item on that side of a relation of the cardinality has one other end at most. */
 export function isSingleValuedSide(cardinality: string, sideA: boolean): boolean {
@@ -39,7 +49,8 @@ export async function assertNoPointerHoldsValue(
     if (!isSingleValuedSide(reldef.cardinality, sideA)) continue;
     const end = { definitionId: reldef.id, sideA, itemId };
     const targets = await listPointerTargets(client, end);
-    if (targets.some((target) => target !== other)) {
+    const gone = addedEdge.getStore()?.gone;
+    if (targets.some((target) => target !== other && !gone?.has(target))) {
       throw new CardinalityViolationError("The relation already has a value in a shared project", {
         field: context.property.key,
       });

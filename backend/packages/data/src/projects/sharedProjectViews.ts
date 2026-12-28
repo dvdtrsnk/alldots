@@ -5,7 +5,7 @@ import { z } from "zod";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { appModuleSatelliteHiddenSql, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { inSharedSpace } from "../calendar/sharedEventMailSpace.js";
-import { setPointerParent } from "../projectTransfer/personalSpaceLinksStore.js";
+import { readPointerParent, setPointerParent } from "../projectTransfer/personalSpaceLinksStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -92,17 +92,52 @@ async function withLiveParents(
   }));
 }
 
+/** A shared project of the person, its root and their role in it. */
+interface SharedRoot {
+  spaceId: string;
+  itemId: string;
+  role: string;
+}
+
+/**
+ * The parent of a root is the pointer to it, which the relation routes change too. A row's column stands in only for
+ * a member who has no pointer and is not the owner.
+ */
+async function withRootParents(
+  client: PoolClient,
+  places: readonly SharedProjectPlace[],
+  roots: readonly SharedRoot[],
+): Promise<SharedProjectPlace[]> {
+  const parents = new Map<string, string | null>();
+  for (const root of roots) {
+    const row = places.find((place) => place.spaceId === root.spaceId && place.projectId === root.itemId);
+    if (!row) continue;
+    const pointed = await readPointerParent(client, root);
+    parents.set(row.projectId, pointed ?? (root.role === "owner" ? null : row.parentProjectId));
+  }
+  return places.map((place) => {
+    const parent = parents.get(place.projectId);
+    return parent === undefined ? place : { ...place, parentProjectId: parent };
+  });
+}
+
 export async function listOwnSharedProjectPlaces(
   pool: Pool,
   person: SharedProjectPerson,
 ): Promise<SharedProjectPlace[]> {
-  const spaces = await activeSpaces(pool, person.userId);
-  return inPersonalTenant(pool, person, async (client) =>
-    withLiveParents(
-      client,
-      (await listSharedProjectPlaces(client)).filter((place) => spaces.has(place.spaceId)),
-    ),
+  const memberships = await runDetachedAsSystem("shared-projects", () =>
+    listActiveSpaceMemberships(pool, person.userId),
   );
+  const roots: SharedRoot[] = [];
+  for (const { tenantId, role } of memberships) {
+    const itemId = await inSharedSpace(pool, tenantId, person.userId, getSpaceProjectItemId);
+    if (itemId !== null) roots.push({ spaceId: tenantId, itemId, role });
+  }
+  const spaces = new Set(memberships.map((membership) => membership.tenantId));
+  return inPersonalTenant(pool, person, async (client) => {
+    const places = (await listSharedProjectPlaces(client)).filter((place) => spaces.has(place.spaceId));
+    return withLiveParents(client, await withRootParents(client, places, roots));
+  });
 }
 
 interface FoundProject {
@@ -223,11 +258,14 @@ export async function setSharedProjectPlace(
       inheritedAreas: inherited,
       parentProjectId: parent,
     });
-    // The owner's project keeps the link to the shared one below it, which the sharing of that project names.
-    if (parent !== undefined && membership.role === "owner") {
-      await setPointerParent(client, { spaceId: found.spaceId, itemId: projectId }, parent);
+    const root = { spaceId: found.spaceId, itemId: projectId, role: membership.role };
+    // The owner's project keeps the link to the shared one below it, which the sharing of that project names and the
+    // return makes an edge. A member's place replaces any link of theirs.
+    if (parent !== undefined && found.isRoot) {
+      await setPointerParent(client, root, root.role === "owner" ? parent : null);
     }
-    const [place] = await withLiveParents(client, [written]);
+    const current = await withRootParents(client, [written], found.isRoot ? [root] : []);
+    const [place] = await withLiveParents(client, current);
     if (!place) throw new Error("A place was not written");
     return place;
   });

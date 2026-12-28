@@ -1,13 +1,10 @@
-// Gives the projects of a returned shared project the areas and the parent the owner's places held.
+// Gives the projects of a returned shared project the areas the owner's places held.
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { requireAffectedRows } from "../db/pool.js";
-import { listProjectDescendantIds, PROJECT_TREE_MAX_DEPTH } from "../projects/projectTree.js";
+import { PROJECT_TREE_MAX_DEPTH } from "../projects/projectTree.js";
 import type { SharedProjectPlace } from "../projects/sharedProjectPlacesStore.js";
-import { insertEdgeWithRoom } from "./returnEdges.js";
-import type { Unrestored } from "./restoreParked.js";
 import { requireDatabaseId, requireDefinition, type SystemSchema } from "./systemSchema.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 
@@ -24,20 +21,9 @@ export interface PlacesToRestore {
 
 /**
  * A project takes the areas of its own place, else those of the nearest project above it up to the root that has one;
- * one with no such place keeps what it came with. The root goes back below the parent of its place, when that is still
- * a project that is not below the root.
+ * one with no such place keeps what it came with. The parent of the root comes back with the pointer to it.
  */
-export async function restorePlaces(
-  client: PoolClient,
-  target: SystemSchema,
-  restore: PlacesToRestore,
-  unrestored: Unrestored,
-): Promise<void> {
-  await restoreAreas(client, target, restore);
-  await restoreParent(client, target, restore, unrestored);
-}
-
-async function restoreAreas(client: PoolClient, target: SystemSchema, restore: PlacesToRestore): Promise<void> {
+export async function restorePlaces(client: PoolClient, target: SystemSchema, restore: PlacesToRestore): Promise<void> {
   // Each arriving project with itself and what is above it up to the root, nearest first.
   const { rows } = await client.query(
     `WITH RECURSIVE chain (start_id, id, depth) AS (
@@ -84,47 +70,4 @@ async function restoreAreas(client: PoolClient, target: SystemSchema, restore: P
       "the areas of a returned project",
     );
   }
-}
-
-async function restoreParent(
-  client: PoolClient,
-  target: SystemSchema,
-  restore: PlacesToRestore,
-  unrestored: Unrestored,
-): Promise<void> {
-  const root = restore.places.find((place) => place.projectId === restore.rootItemId);
-  if (!root || root.parentProjectId === null) return;
-  const parentId = root.parentProjectId;
-  const projects = await client.query(
-    "SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = $1 AND database_id = $2",
-    [parentId, requireDatabaseId(target, PROJECTS_MODULE_ID)],
-  );
-  const definitionId = requireDefinition(target, "projects.subprojects").id;
-  const { rows: parents } = await client.query<{ id: string; item_a: string }>(
-    `SELECT id, item_a FROM item_relations
-      WHERE tenant_id = app_tenant_default() AND relation_definition_id = $1 AND item_b = $2`,
-    [definitionId, restore.rootItemId],
-  );
-  // The link that stayed with the person is an edge again already, under its own id.
-  if (parents.some((edge) => edge.item_a === parentId)) return;
-  const below = await listProjectDescendantIds(client, restore.rootItemId);
-  const movable = projects.rows.length > 0 && !below.includes(parentId);
-  if (movable && parents.length > 0) {
-    requireAffectedRows(
-      await client.query("DELETE FROM item_relations WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])", [
-        parents.map((edge) => edge.id),
-      ]),
-      "the replaced parent of a returned project",
-    );
-  }
-  const inserted = movable
-    ? await insertEdgeWithRoom(client, {
-        id: randomUUID(),
-        definitionId,
-        itemA: parentId,
-        itemB: restore.rootItemId,
-        metadata: "{}",
-      })
-    : "refused";
-  if (inserted === "refused") unrestored.add("item_relations");
 }

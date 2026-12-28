@@ -6,7 +6,9 @@
   (`packages/data/src/projectTransfer/`), which takes whole rows from one tenant to the
   other, and the move of a single item through the same module and `moveBetweenOwnTenants`. In `personal_space_links` alone there are further writers, because no edge crosses tenants: of the pointer a
   late relation write is stored as, `projectTransfer/pointerEdges.ts` and, for a task closed in a moved Event,
-  `tasks/completeInMovedEvent.ts`; of the removal of a task's completion pointer, that file,
+  `tasks/completeInMovedEvent.ts`; of the pointers of a diary page's links, `journal/`; of the pointer to a shared
+  project's parent, `projects/sharedProjectViews.ts`; of the removal of pointers a relation write replaces,
+  `chokePoint/relationPointerValues.ts`; of the removal of a task's completion pointer, that file,
   `tasks/taskCompletedInEventHook.ts` and `tasks/taskHostEventRouteHandlers.ts`; and of the links of mail threads added
   to a shared project, `mail/`. All go through that table's store. The read-only copies of health records a shared
   project shows are written past the choke point by `projectTransfer/sharedHealthRecords/` alone, and those writes are no event
