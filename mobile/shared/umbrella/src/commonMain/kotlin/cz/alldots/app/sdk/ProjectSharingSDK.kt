@@ -15,7 +15,6 @@ class ProjectSharingSDK internal constructor(private val factory: ProjectSharing
     fun invitationsViewModel(): ProjectInvitationsViewModel = factory.invitationsViewModel()
 
     internal companion object {
-        // Every app has these screens, the Mac one too, so the repository is the plain one and not offeredSpaces.
         fun create(api: AuthenticatedApi): ProjectSharingSDK = ProjectSharingSDK(
             ProjectSharingViewModelFactory(
                 HttpProjectSharingRepository(api),

@@ -45,7 +45,8 @@ The records below stay accepted. These sentences of theirs no longer hold.
   and a space serves the whole calendar.
 - `2026-12-20-mobile-a-spaces-recordings-and-transcripts-are-served-from-the-space`: "The space's overview always has
   its Recordings row", "the page of a space's event is not offered" and "A transcript's event is named and not opened".
-  The recordings of shared projects are in the person's list of recordings, an event of a shared project has its page,
+  The recordings of shared projects are in the person's list of recordings and on the
+  project's page, an event of a shared project has its page,
   and a transcript's event opens.
 - `2026-12-22-mobile-the-calendar-shows-a-spaces-times-on-the-persons-clock`: under "A space's own screens keep the
   space's clock", "Its tasks, its groups on Today": of those screens only the Podrobnosti sheet is left. "The owner of a
