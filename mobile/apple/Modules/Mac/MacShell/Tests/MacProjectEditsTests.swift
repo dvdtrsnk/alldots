@@ -55,7 +55,7 @@ final class MacProjectEditsTests: XCTestCase {
             (ready, { $0.rename("p", in: "s", to: "New") }, .edit(.rename("New"))),
             (ready, { $0.setPinned("p", in: "s", true) }, .edit(.setFlag(propertyKey: "pinned", isOn: true))),
             (ready, { $0.setStatus("p", in: "s", "done") }, .edit(.setChoices(propertyKey: "status", keys: ["done"]))),
-            (asked, { $0.trash("p", in: "s", title: "Alldots") }, .deletion(.request))
+            (asked, { $0.trash("p", in: "s", title: "Alldots", share: {}) }, .deletion(.request))
         ]
         for (state, change, action) in edited {
             let models = ScriptedScreenModelFactory()
@@ -115,7 +115,7 @@ final class MacProjectEditsTests: XCTestCase {
         for (isConfirming, last) in [(true, ItemAction.deletion(.confirm)), (false, .deletion(.cancel))] {
             self.isConfirming = isConfirming
             let model = ScriptedItemScreenModel(state: asked)
-            edits(model).trash("p", in: nil, title: "Alldots")
+            edits(model).trash("p", in: nil, title: "Alldots", share: {})
             try await wait { model.actions == [.deletion(.request), last] }
         }
         XCTAssertEqual(alerts.map(\.isDestructive), [true, true])
@@ -124,7 +124,7 @@ final class MacProjectEditsTests: XCTestCase {
     func testATrashThatFailsIsToldBeforeAndAfterTheQuestion() async throws {
         let failed = DeletionView(loading: false, failure: .init(kind: .unavailable), impact: nil, deleting: false)
         let model = ScriptedItemScreenModel(state: ItemState(phase: .content, deletion: failed))
-        edits(model).trash("p", in: nil, title: "Alldots")
+        edits(model).trash("p", in: nil, title: "Alldots", share: {})
         try await wait { alerts.count == 1 }
         XCTAssertNil(alerts.first?.confirm)
         XCTAssertEqual(model.actions, [.deletion(.request)])
@@ -135,7 +135,8 @@ final class MacProjectEditsTests: XCTestCase {
             alerts = []
             isConfirming = false
             let model = ScriptedItemScreenModel(state: ready)
-            edits(model, sharing: ProjectSharingState(phase: .shared, role: role)).trash("p", in: nil, title: "Alldots")
+            let shared = edits(model, sharing: ProjectSharingState(phase: .shared, role: role))
+            shared.trash("p", in: nil, title: "Alldots", share: {})
             try await wait { alerts.count == 1 }
             try await Task.sleep(for: .milliseconds(20))
             XCTAssertEqual(model.actions, [])
@@ -147,7 +148,7 @@ final class MacProjectEditsTests: XCTestCase {
             phase: .content, deletion: DeletionView(loading: false, failure: nil, impact: nil, deleting: false)
         )
         let model = ScriptedItemScreenModel(state: asked)
-        edits(model, sharing: ProjectSharingState(phase: .error)).trash("p", in: nil, title: "Alldots")
+        edits(model, sharing: ProjectSharingState(phase: .error)).trash("p", in: nil, title: "Alldots", share: {})
         try await wait { model.actions == [.deletion(.request), .deletion(.confirm)] }
     }
 
@@ -167,7 +168,7 @@ final class MacProjectEditsTests: XCTestCase {
         ] {
             alerts = []
             let model = ScriptedItemScreenModel(state: state)
-            edits(model, patience: .milliseconds(20)).trash("p", in: nil, title: "Alldots")
+            edits(model, patience: .milliseconds(20)).trash("p", in: nil, title: "Alldots", share: {})
             try await wait { alerts.last?.message == message }
             try await wait { model.actions == [.deletion(.request), last] }
         }
@@ -207,7 +208,7 @@ final class MacProjectEditsTests: XCTestCase {
         let model = ScriptedItemScreenModel(state: asked)
         var asking: MacProjectEdits?
         asking = self.edits(model) { asking?.end() }
-        asking?.trash("p", in: nil, title: "Alldots")
+        asking?.trash("p", in: nil, title: "Alldots", share: {})
         try await wait { alerts.count == 1 }
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(alerts.map(\.isDestructive), [true])

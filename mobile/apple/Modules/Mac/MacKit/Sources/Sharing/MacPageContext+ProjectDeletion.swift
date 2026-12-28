@@ -13,13 +13,14 @@ extension MacPageContext {
         _ projectId: String,
         title: String,
         with shared: MacSharedProjectDeletion,
+        share: @escaping @MainActor () -> Void,
         ordinary: @escaping @MainActor () -> Void,
         gone: @escaping @MainActor () -> Void
     ) {
         guard projectDeletion == nil else { return }
         let window = NSApp.keyWindow
         let task = Task { [weak self] in
-            let outcome = await shared(projectId, title: title, over: window)
+            let outcome = await shared(projectId, title: title, over: window, share: share)
             if outcome == .gone { gone() }
             if outcome == .ordinary, !Task.isCancelled { ordinary() }
             self?.projectDeletion = nil

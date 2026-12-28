@@ -29,9 +29,12 @@ public struct MacSharedProjectDeletion {
     }
 
     // MARK: - Methods
-    /// Reads how `projectId` is shared, asks what that needs and sends it.
+    /// Reads how `projectId` is shared, asks what that needs and sends it. While events keep the sharing from ending
+    /// nothing is sent, and `share` opens the sharing that lists them.
     @MainActor
-    public func callAsFunction(_ projectId: String, title: String, over window: NSWindow?) async -> Outcome {
+    public func callAsFunction(
+        _ projectId: String, title: String, over window: NSWindow?, share: @escaping @MainActor () -> Void
+    ) async -> Outcome {
         let session = MacPageWork.shared.endedSessions
         let model = models.makeProjectSharing(projectId: projectId)
         let read = await first(of: model, within: patience) { $0.phase != .loading }
@@ -47,12 +50,17 @@ public struct MacSharedProjectDeletion {
             return .handled
         case .shared:
             let isOwner = read.role == .owner
+            if isOwner, let block = read.obstacle?.eventsBlock {
+                let told = await present(.eventsInTheWay(block, obstacle: read.obstacle), window)
+                if told, !Task.isCancelled, session == MacPageWork.shared.endedSessions { share() }
+                return .handled
+            }
             let question: MacAlert = isOwner ? .deletingSharedProject(named: title) : .leavingSharedProject
             guard await present(question, window), !Task.isCancelled,
                   session == MacPageWork.shared.endedSessions else { return .handled }
             // The model ignores what no longer fits, which would read as done: it is read and asked about anew.
             guard model.state.phase == .shared, model.state.role == read.role else {
-                return await self(projectId, title: title, over: window)
+                return await self(projectId, title: title, over: window, share: share)
             }
             MacOwnDepartures.shared.begin(projectId)
             return await send(

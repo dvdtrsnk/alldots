@@ -320,7 +320,9 @@ private extension MacProjectRow {
             }
             Divider()
             Button(role: .destructive) {
-                shell.projectEdits.trash(row.id, in: row.node.spaceId, title: name)
+                shell.projectEdits.trash(row.id, in: row.node.spaceId, title: name) {
+                    window.showSharing(projectId: row.id)
+                }
             } label: {
                 Text("project.trash", bundle: .module)
             }

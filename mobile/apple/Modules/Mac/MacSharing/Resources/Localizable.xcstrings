@@ -3,8 +3,18 @@
   "strings" : {
     "sharing.event.untitled" : {
       "localizations" : {
-        "cs" : { "stringUnit" : { "state" : "translated", "value" : "Událost bez názvu" } },
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Untitled event" } }
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost bez názvu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untitled event"
+          }
+        }
       }
     },
     "sharing.account" : {
@@ -51,102 +61,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Back"
-          }
-        }
-      }
-    },
-    "sharing.blocked.accountInactive" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tvůj účet není aktivní, projekty proto sdílet nemůžeš."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your account is not active, so you can’t share projects."
-          }
-        }
-      }
-    },
-    "sharing.blocked.calendarSignIn" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tyto události čekají na účet kalendáře, ke kterému se musíš znovu přihlásit. Udělej to v nastavení, události se pak uloží samy."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "These events are waiting for a calendar account that needs you to sign in again. Do that in the settings; the events are then saved by themselves."
-          }
-        }
-      }
-    },
-    "sharing.blocked.eventsNotSaved" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tyto události se zatím nepodařilo uložit do připojeného kalendáře. Každou otevři, uprav nebo smaž a pak projekt sdílej."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "These events could not be saved to your connected calendar yet. Open each one, change or delete it, then share the project."
-          }
-        }
-      }
-    },
-    "sharing.blocked.partOfShared" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Projekt je součástí sdíleného projektu a sdílí se s ním."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The project is part of a shared one and is shared with it."
-          }
-        }
-      }
-    },
-    "sharing.blocked.systemProject" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vestavěný projekt sdílet nejde."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A built-in project can’t be shared."
-          }
-        }
-      }
-    },
-    "sharing.blocked.transferRunning" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Projekt se právě přesouvá. Zkus to za chvíli."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The project is being moved right now. Try again in a moment."
           }
         }
       }
@@ -1267,38 +1181,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You can go on working with the project."
-          }
-        }
-      }
-    },
-    "sharing.failed.return" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sdílení se nepovedlo ukončit. Projekt je dál sdílený."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The sharing could not be ended. The project is still shared."
-          }
-        }
-      }
-    },
-    "sharing.failed.share" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sdílení se nepovedlo připravit. Projekt zůstal, jak byl."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The project could not be shared. It is as it was before."
           }
         }
       }

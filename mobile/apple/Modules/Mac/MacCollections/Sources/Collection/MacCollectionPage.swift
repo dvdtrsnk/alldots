@@ -344,6 +344,7 @@ extension MacCollectionPage {
             let tenant = tenant(of: store.state.row(ids[0])?.spaceId)
             page.deleteProject(
                 ids[0], title: title.isEmpty ? rowTitle(ids[0]) : title, with: sharedDeletion,
+                share: { [navigator] in navigator.showSharing(projectId: ids[0]) },
                 ordinary: { [sessions, databaseKey, models] in
                     sessions.session(ids[0], databaseKey: databaseKey, spaceId: tenant, models: models)?
                         .whenRead { $0.send(.deletion(.request)) }

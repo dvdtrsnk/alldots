@@ -78,7 +78,7 @@ final class MacPageProjectDeletionTests: XCTestCase {
     }
 
     private func run(on page: MacPageContext, with shared: MacSharedProjectDeletion) {
-        page.deleteProject("p", title: "Alldots", with: shared) {
+        page.deleteProject("p", title: "Alldots", with: shared, share: {}) {
             self.ran.append("ordinary")
         } gone: {
             self.ran.append("gone")

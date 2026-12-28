@@ -35,4 +35,6 @@ enum MacSharingIdentifiers {
     static let personMenuPrefix = "sharing.personMenu."
     static let invitationPrefix = "sharing.invitation."
     static let invitationMenuPrefix = "sharing.invitationMenu."
+    /// Followed by the item id of the event.
+    static let blockedEventPrefix = "sharing.blockedEvent."
 }

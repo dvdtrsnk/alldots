@@ -224,6 +224,7 @@ private extension MacItemPage {
         )
         page.deleteProject(
             itemId, title: title ?? "", with: sharedDeletion,
+            share: { [navigator, itemId] in navigator.showSharing(projectId: itemId) },
             ordinary: { [store] in store.send(.deletion(.request)) },
             gone: { [navigator] in navigator.leave() }
         )
