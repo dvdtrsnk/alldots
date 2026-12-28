@@ -135,6 +135,27 @@ final class TasksViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheDetailsOpenWhileTheFilesOfTheMoveAreCopiedButNotForAnEarlierCopy() async throws {
+        let copying = ItemMoveView(preparing: true)
+        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content, move: copying))
+        let viewModel = TasksViewModel(model: model, router: RouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        viewModel.openDetails(taskId: "t1", afterMove: true)
+
+        // The copy of an earlier move is still shown while the changes of the card are written.
+        model.publish(TasksState(phase: .content, saving: true, move: copying))
+        try await eventually { viewModel.state.saving }
+        XCTAssertEqual(model.actions, [])
+
+        model.publish(TasksState(phase: .content, move: ItemMoveView(working: true)))
+        try await eventually { viewModel.state.move.working }
+        model.publish(TasksState(phase: .content, move: copying))
+        try await eventually { !model.actions.isEmpty }
+        XCTAssertEqual(model.actions, [.openDetails(taskId: "t1")])
+    }
+
+    @MainActor
     func testTheDetailsWithoutAMoveAreAskedForAtOnce() {
         let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
         let viewModel = TasksViewModel(model: model, router: RouterSpy())

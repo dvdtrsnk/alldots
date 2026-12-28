@@ -13,7 +13,7 @@ final class TasksViewModel: ObservableObject {
 
     // MARK: - Properties
     /// The task whose Podrobnosti open once the move asked about is over.
-    private var awaitedDetails: (taskId: String, moving: Bool)?
+    private var awaitedDetails: (taskId: String, before: ItemMoveView, moving: Bool)?
 
     // MARK: - Published Properties
     @Published private(set) var state: TasksState
@@ -45,7 +45,7 @@ final class TasksViewModel: ObservableObject {
     /// confirmed, cancelled or refused: its question cannot be shown under them.
     func openDetails(taskId: String, afterMove: Bool) {
         if afterMove {
-            awaitedDetails = (taskId, false)
+            awaitedDetails = (taskId, state.move, false)
         } else {
             send(.openDetails(taskId: taskId))
         }
@@ -78,9 +78,11 @@ final class TasksViewModel: ObservableObject {
     private func apply(_ newState: TasksState) {
         state = newState
         guard let awaited = awaitedDetails else { return }
-        if newState.move != ItemMoveView() {
-            awaitedDetails?.moving = true
-        } else if awaited.moving {
+        let move = newState.move
+        let moving = awaited.moving || move != awaited.before
+        awaitedDetails?.moving = moving
+        // Files still being copied do not hold the details: the sheet follows the task once it has moved.
+        if moving, move.offer == nil, !move.working, move.refusal == nil, move.failure == nil {
             send(.openDetails(taskId: awaited.taskId))
         }
     }
