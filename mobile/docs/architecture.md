@@ -1316,8 +1316,9 @@ then keeps its text and opens nothing. While that list cannot be read the run st
 of a space that a request or a hand-off leads to opens inside the chat over the space's models (`SempRoute.run` with the
 space), and `SempChatPresenter.closeSpace(_:)` closes it when the space is lost, once it is the chat's top page: a page
 of the person's own over it stays until then, as *Apple routing* says of the tabs. The hand-off card of the iPhone and
-iPad names the project alone. The routers of Semp, the diary and the recordings take the tenant of an item from the
-effect.
+iPad names the project alone. The routers of Semp and the diary take the tenant of an item from the effect. The router
+of the recordings takes it from the effect for a transcript, and opens the events, notes and tasks in the space its
+screen was created for.
 
 A personal event moves into a space from its Podrobnosti sheet
 (`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads

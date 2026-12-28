@@ -25,6 +25,16 @@ struct RecordingsScreen: View {
         _recorder = StateObject(wrappedValue: recorder())
     }
 
+    // MARK: - Texts
+    /// The sentence that names the projects whose recordings could not be read; nil when every one was read.
+    /// `bundle` and `locale` are those of the text.
+    static func unavailableText(_ projects: [String], bundle: Bundle = .module, locale: Locale = .current) -> String? {
+        guard !projects.isEmpty else { return nil }
+        let format = String(localized: "recordings.unavailable", bundle: bundle, locale: locale)
+        let names = projects.formatted(.list(type: .and).locale(locale))
+        return String(format: format, locale: locale, names)
+    }
+
     // MARK: - Body
     var body: some View {
         content
@@ -84,21 +94,16 @@ private extension RecordingsScreen {
 
     var emptyList: some View {
         VStack(spacing: 0) {
-            if !viewModel.state.unavailableProjects.isEmpty { unavailableNotice.padding(Theme.Spacing.medium) }
+            if let text = Self.unavailableText(viewModel.state.unavailableProjects) {
+                unavailableNotice(text).padding(Theme.Spacing.medium)
+            }
             StatusView(.empty(message: Text("recordings.empty", bundle: .module), systemImage: "waveform"))
         }
     }
 
-    /// The shared projects whose recordings could not be read.
-    var unavailableNotice: some View {
+    func unavailableNotice(_ text: String) -> some View {
         Label {
-            Text(
-                String(
-                    format: String(localized: "recordings.unavailable", bundle: .module),
-                    locale: .current,
-                    viewModel.state.unavailableProjects.formatted(.list(type: .and))
-                )
-            )
+            Text(text)
         } icon: {
             Image(systemName: "exclamationmark.triangle")
         }
@@ -112,7 +117,7 @@ private extension RecordingsScreen {
     var list: some View {
         List {
             Section {
-                if !viewModel.state.unavailableProjects.isEmpty { unavailableNotice }
+                if let text = Self.unavailableText(viewModel.state.unavailableProjects) { unavailableNotice(text) }
                 ForEach(viewModel.state.recordings) { row in
                     Button { viewModel.send(.open(recordingId: row.id)) } label: { RecordingRowView(row: row) }
                         .listRowButton()

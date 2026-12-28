@@ -13,6 +13,12 @@ final class JournalViewModelTests: XCTestCase {
     }
 
     // MARK: - Tests
+    func testAPeriodShownKeepsTheProjectsThatCouldNotBeRead() {
+        let shown = JournalState(phase: .content, selection: selection, today: "2026-10-16")
+            .showing(JournalPeriodContent(shown: selection, unavailableProjects: ["Home"]))
+        XCTAssertEqual(shown.unavailableProjects, ["Home"])
+    }
+
     @MainActor
     func testStartsFromTheCurrentStateAndRepublishesChanges() async throws {
         let model = ScriptedJournalScreenModel(state: loading)
