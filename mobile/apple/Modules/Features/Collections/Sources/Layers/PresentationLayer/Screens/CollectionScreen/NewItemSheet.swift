@@ -9,6 +9,7 @@ struct NewItemSheet: View {
     // MARK: - Dependencies
     let databaseKey: String?
     let databaseName: String
+    var initialName = ""
     let create: (String) -> Void
     @Environment(\.dismiss)
     private var dismiss
@@ -45,7 +46,10 @@ struct NewItemSheet: View {
             }
         }
         .presentationDetents([.medium])
-        .onAppear { focused = true }
+        .onAppear {
+            name = initialName
+            focused = true
+        }
         .accessibilityIdentifier(CollectionsIdentifiers.newItemSheet)
     }
 }

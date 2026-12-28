@@ -146,7 +146,11 @@ private extension CollectionScreen {
                     .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $isNaming) {
-                NewItemSheet(databaseKey: state.header?.key, databaseName: state.header?.name ?? "") { title in
+                NewItemSheet(
+                    databaseKey: state.header?.key,
+                    databaseName: state.header?.name ?? "",
+                    initialName: viewModel.refusedName
+                ) { title in
                     viewModel.send(.write(.create(title: title)))
                 }
             }

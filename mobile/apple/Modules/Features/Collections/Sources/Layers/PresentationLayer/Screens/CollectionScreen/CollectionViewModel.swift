@@ -15,6 +15,9 @@ final class CollectionViewModel: ObservableObject {
     @Published private(set) var state: CollectionState
     /// Whether the shared ViewModel asked for the screen to leave the stack, as its app module was switched off.
     @Published private(set) var isClosing = false
+    /// The name of the new item that was refused, which the next "new item" sheet starts with.
+    private(set) var refusedName = ""
+    private var createdName = ""
 
     // MARK: - Init
     init(model: any CollectionScreenModel, router: any CollectionsRouting) {
@@ -33,6 +36,10 @@ final class CollectionViewModel: ObservableObject {
     }
 
     func send(_ action: CollectionAction) {
+        if case .write(.create(let title)) = action {
+            createdName = title
+            refusedName = ""
+        }
         model.send(action)
     }
 
@@ -56,8 +63,8 @@ private extension CollectionViewModel {
             } else {
                 router.showItem(itemId: itemId, databaseKey: databaseKey, spaceId: spaceId)
             }
-        // The collection says it with its write failure.
-        case .createRefused: break
+        // The collection says why with its write failure; the typed name waits for the next try.
+        case .createRefused: refusedName = createdName
         case .close:
             isClosing = true
         }

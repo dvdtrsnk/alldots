@@ -20,10 +20,6 @@ extension CalendarItem {
     /// Whether a person can tick the item off: a task that is not a read-only trace.
     var canToggle: Bool { kind == .task && editable }
 
-    /// Whether the rings of the tasks inside this event can be tapped: not in an event of a shared project that the
-    /// person cannot edit, unless its calendar locks it, for an editor closes the tasks of such an event too.
-    var offersTaskRings: Bool { spaceId == nil || editable || calendarLock != nil }
-
     /// The title as one line, as the system Calendar shows it: a line break in a stored title reads as a space.
     var displayTitle: String {
         title.split(whereSeparator: \.isNewline).joined(separator: " ")

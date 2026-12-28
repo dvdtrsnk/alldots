@@ -48,6 +48,23 @@ final class CollectionViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheNameOfARefusedNewItemWaitsForTheNextSheet() async throws {
+        let model = ScriptedCollectionScreenModel(state: loaded)
+        let viewModel = CollectionViewModel(model: model, router: RouterSpy())
+        let observer = Task { await viewModel.observe() }
+        viewModel.send(.write(.create(title: "Blood test")))
+        XCTAssertEqual(viewModel.refusedName, "")
+
+        model.emit(.createRefused)
+        try await eventually { viewModel.refusedName == "Blood test" }
+        XCTAssertEqual(viewModel.refusedName, "Blood test")
+
+        viewModel.send(.write(.create(title: "Blood test 2")))
+        XCTAssertEqual(viewModel.refusedName, "")
+        observer.cancel()
+    }
+
+    @MainActor
     func testADropOnAnotherSectionMovesEachItemThatCameFromElsewhere() {
         let client = CollectionSection(kind: .option, key: "client", label: "Client", color: nil, rows: [])
         let unsorted = CollectionSection(kind: .unsorted, key: "", label: "", color: nil, rows: [])
