@@ -1092,7 +1092,7 @@ Rules and the triage give a thread no personal project when a shared one may be 
 to a shared project.
 
 - **What points to a shared project** (`mail/sharedProjectEvidence.ts`, in the personal tenant, among the spaces the
-  user is an active member of): the thread is added to it; a sender or recipient is among the addresses of a person who
+  user is an active member of): a sender or recipient is among the addresses of a person who
   has a copy or a pointer there, or at the host of such a company's `web`; the thread's `company` is such a company; or
   the thread matches the project's parked `project_mail_signals`. The space is not read, so a shared project counts
   whatever its status.
