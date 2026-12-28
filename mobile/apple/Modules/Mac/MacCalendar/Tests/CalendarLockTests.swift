@@ -32,7 +32,7 @@ final class CalendarLockTests: XCTestCase {
                 ),
                 defaults: defaults, desk: CalendarDesk()
             )
-            let menu = try XCTUnwrap(board.menu(for: .item(item, today)))
+            let menu = try XCTUnwrap(board.menu(for: .item(item, day: today)))
             let message = "lock \(String(describing: lock)), editable \(editable), copyable \(copyable)"
             XCTAssertEqual(Set(menu.items.map(\.keyEquivalent)).subtracting([""]), keys, message)
             XCTAssertEqual(menu.items.first?.title == lock?.macText, lock != nil, message)
