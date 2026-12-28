@@ -5,6 +5,7 @@ import { runAsSystem, runInSpace } from "@alldots/shared";
 import { changeSpaceMemberRole } from "@alldots/data";
 import { endShare, shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
 import { runTransferStrictly } from "@alldots/data/testSupport/projectTransferFixtures";
+import { findStrings } from "@alldots/data/testSupport/returnedContentFixtures";
 import { enableAppModulesForTest, setAppModulesForTest } from "@alldots/data/testSupport";
 import { createTranscriptRecord } from "@alldots/data/testSupport/transcriptFixtures";
 import { itemBody, movedItemsHarness, type Person } from "./movedItemsHarness.js";
@@ -113,6 +114,30 @@ describe("a late write to what moved", () => {
       body: { error: { code: "item_moved", details: { itemId: project.id, spaceId: shared.spaceId } } },
     });
   });
+
+  it.each(["current", "outdated"])(
+    "tells the space nothing of an area set late with a version that is %s",
+    async (kind) => {
+      const owner = await newPerson();
+      const project = await newProject(owner);
+      const { world } = owner;
+      const label = "Area-of-the-owner-alone";
+      const area = await world.run(async () => {
+        const areas = await world.cp.getPropertyByKey(world.projectsDatabaseId, "tags");
+        if (!areas) throw new Error("Projects have no areas");
+        return world.cp.addPropertyOption(areas.id, { label });
+      });
+      const { spaceId } = await share(owner, project.id);
+
+      const answer = await call(owner, "PATCH", `/api/items/${project.id}`, {
+        properties: { tags: [area.key] },
+        ifVersion: kind === "current" ? project.versions.project : "999",
+      });
+
+      expect(answer.status).toBe(kind === "current" ? 200 : 409);
+      expect(await findStrings(harness.adminPool, spaceId, [label])).toEqual([]);
+    },
+  );
 
   it("adds no option to a shared project's schema for a viewer's late write", async () => {
     const owner = await newPerson();
