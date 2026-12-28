@@ -33,7 +33,7 @@ public final class SharedDeviceNotifications {
                 wakeStorage: DefaultsWakeStorage(),
                 appPreferencesStorage: DefaultsAppPreferencesStorage(),
                 dataDirectory: OfflineDirectory.path(),
-                offersSpaces: SpacesOffer.isOffered
+                offersSpaces: true
             )
         case .memory:
             SharedDeviceNotifications.memorySDK(wakeStorage: SharedSDK.InMemoryWakeStorage())
@@ -67,7 +67,7 @@ public final class SharedDeviceNotifications {
             wakeStorage: wakeStorage,
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
             dataDirectory: nil,
-            offersSpaces: SpacesOffer.isOffered
+            offersSpaces: true
         )
     }
 }

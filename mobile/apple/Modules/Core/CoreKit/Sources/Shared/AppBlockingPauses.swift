@@ -53,7 +53,7 @@ public final class SharedAppBlockingPauses: AppPauseBackend {
                 previewServerUrl: PreviewConfiguration.current.map { built in
                     { @Sendable in (PreviewConfiguration.reachable ?? built).serverURL }
                 },
-                offersSpaces: SpacesOffer.isOffered
+                offersSpaces: true
             ).appBlocking
         }
     }
