@@ -14,7 +14,7 @@ extension CalendarBoard {
     func open(_ item: CalendarItem, _ disposition: MacDisposition?) {
         guard item.hasDetails else { return }
         isOpen = false
-        open(.item(kind: item.isTask ? .task : .event, id: item.id), disposition)
+        open(.item(kind: item.isTask ? .task : .event, id: item.id, spaceId: item.spaceId), disposition)
     }
 
     /// Deletes at once, as the system Calendar does, and undo brings it back; an occurrence of a repeating event asks
@@ -198,7 +198,7 @@ extension CalendarBoard {
             if item.kind == .event {
                 menu.add("calendar.menu.openMeeting") { [weak self] in
                     self?.isOpen = false
-                    self?.open(.meeting(eventId: item.id), .current)
+                    self?.open(.meeting(eventId: item.id, spaceId: item.spaceId), .current)
                 }
             }
         }

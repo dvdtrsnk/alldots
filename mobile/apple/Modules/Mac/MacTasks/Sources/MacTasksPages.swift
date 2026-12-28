@@ -17,6 +17,16 @@ public enum MacTasksPages: MacAreaPages {
         }
     }
 
+    /// The picker of the people of the shared project of `spaceId`; `done` gets the picked user ids.
+    public static func memberPicker(
+        spaceId: String,
+        chosen: [String],
+        models: any ScreenModelFactory,
+        done: @escaping @MainActor ([String]) -> Void
+    ) -> AnyView {
+        AnyView(MemberPicker(spaceId: spaceId, chosen: chosen, models: models, done: done))
+    }
+
     public static func quickCreate(_ what: MacQuickCreate, models: any ScreenModelFactory) -> AnyView? {
         switch what {
         case .task(let projectId): AnyView(TaskQuickCreate(projectId: projectId, models: models))
