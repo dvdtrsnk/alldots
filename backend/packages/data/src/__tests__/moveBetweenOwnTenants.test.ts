@@ -214,6 +214,7 @@ describe("moveBetweenOwnTenants, of a single item", () => {
           userId: editor.userId,
           personalTenantId: editor.tenantId,
           spaceTenantId: spaceId,
+          leaving: false,
           itemId: task,
           targetProjectId: root,
         }),

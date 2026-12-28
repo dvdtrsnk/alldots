@@ -404,9 +404,6 @@ describe("a refused move", () => {
     const strangers = await item(stranger, "tasks", { name: "Peek" });
     const notShareable = { code: "item_not_shareable", details: { reason: null, events: [] } };
     const cases: [string, ShareOwner, string, string | null, object][] = [
-      ["the owner moves a task out", owner, task, mine, notShareable],
-      ["the owner moves a task out with null", owner, task, null, notShareable],
-      ["the owner moves a subproject out", owner, sub, null, notShareable],
       ["the owner moves between two of theirs", owner, task, second.root, notShareable],
       ["a subproject between two of theirs", owner, sub, second.root, notShareable],
       ["into one they only edit", owner, task, foreign.root, notShareable],

@@ -8,7 +8,7 @@ import { requireAffectedRows } from "../db/pool.js";
 import { resolveDocHistoryRetentionDays, retentionHours } from "../docs/docHistoryConfig.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import type { CreatedBy, DocKind } from "../types.js";
-import { insertRows, takeRows } from "./movedRows.js";
+import { insertRows, requireRowCount, takeRows } from "./movedRows.js";
 import type { PreparedPage } from "./transferPagesStore.js";
 import { NotPreparedError } from "./transferStorage.js";
 import {
@@ -206,7 +206,12 @@ export interface TakenDocs {
   versions: readonly string[];
 }
 
-export async function takeDocs(client: PoolClient, docIds: readonly string[]): Promise<TakenDocs> {
+/** With `leaveDetached` each document leaves a detached one behind, which says whose it was. */
+export async function takeDocs(
+  client: PoolClient,
+  docIds: readonly string[],
+  { leaveDetached }: { leaveDetached: boolean },
+): Promise<TakenDocs> {
   const of = (table: "doc_snapshots" | "doc_updates" | "doc_history_updates" | "doc_snapshot_history") =>
     takeRows(client, table, "x.doc_id = ANY($1::uuid[])", [docIds]);
   const snapshots = await of("doc_snapshots");
@@ -214,6 +219,14 @@ export async function takeDocs(client: PoolClient, docIds: readonly string[]): P
   const history = await of("doc_history_updates");
   const versions = await of("doc_snapshot_history");
   const docs = await takeRows(client, "docs", "x.id = ANY($1::uuid[])", [docIds]);
+  if (leaveDetached && docs.length > 0) {
+    const left = await client.query(
+      `INSERT INTO docs (id, detached_item_id, kind, created_at)
+       SELECT x.id, x.item_id, x.kind, x.created_at FROM jsonb_populate_recordset(null::docs, $1::jsonb) x`,
+      [`[${docs.join(",")}]`],
+    );
+    requireRowCount(left, docs.length, "the detached documents of moved items");
+  }
   return { docs, snapshots, updates, history, versions };
 }
 

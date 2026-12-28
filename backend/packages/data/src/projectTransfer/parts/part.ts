@@ -1,5 +1,6 @@
 // What a part of a shared project is to the move: which items it adds, what it takes out of the one tenant and puts into
 // the other, and what the move does with every table, column, key and job that is its own.
+import type { ReadParked } from "../parkedRowsStore.js";
 import type { PoolClient } from "pg";
 import type { CoreTaskName } from "@alldots/queue";
 import { ConflictError } from "../../errors.js";
@@ -93,8 +94,8 @@ export interface Frontier {
  */
 export type PartInsert = (half: TransferHalf, copies: ReadonlyMap<string, string>) => Promise<void>;
 
-/** Puts what a part took out of a space into the owner's tenant in scope. */
-export type PartReturn = (half: TransferHalf, ids: ReadonlyMap<string, string>) => Promise<void>;
+/** Puts what a part took out of a space into the owner's tenant in scope; `parked` is what that tenant kept back. */
+export type PartReturn = (half: TransferHalf, ids: ReadonlyMap<string, string>, parked: ReadParked) => Promise<void>;
 
 export interface TransferPart {
   readonly name: PartName;
@@ -115,9 +116,10 @@ export interface TransferPart {
   guard?(client: PoolClient, set: ProjectSet): Promise<void>;
   /**
    * For a part that brings its content back: reads and deletes its rows in the scope of the space, whose items are
-   * still there, and returns what puts them into the owner's tenant once the items are there.
+   * still there, and returns what puts them into the owner's tenant once the items are there. With `ofSet` the space
+   * goes on, and only the rows of `itemIds` are taken.
    */
-  takeBack?(half: TransferHalf, itemIds: readonly string[], space: SystemSchema): Promise<PartReturn>;
+  takeBack?(half: TransferHalf, itemIds: readonly string[], space: SystemSchema, ofSet: boolean): Promise<PartReturn>;
   /**
    * Whether the space in scope holds content of the part, live or trashed. A part that cannot bring it back has this, so
    * that no return leaves such content in a space that is purged.

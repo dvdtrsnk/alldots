@@ -197,24 +197,31 @@ export async function insertReturnTransfer(
   return toTransfer(requireSingleRow(rows, "project_transfers insert"));
 }
 
-/** Writes a `preparing` transfer of one item from the person's personal tenant; an item has at most one at a time. */
+/**
+ * Writes a `preparing` transfer of one item between the person's personal tenant and the space, out of the space with
+ * `leaving`; an item has at most one at a time.
+ */
 export async function insertItemTransfer(
   client: PoolClient,
   input: {
     userId: string;
     personalTenantId: string;
     spaceTenantId: string;
+    leaving: boolean;
     itemId: string;
-    targetProjectId: string;
+    targetProjectId: string | null;
   },
 ): Promise<ProjectTransfer> {
+  const [source, target] = input.leaving
+    ? [input.spaceTenantId, input.personalTenantId]
+    : [input.personalTenantId, input.spaceTenantId];
   const { rows } = await client.query<TransferDbRow>(
     `INSERT INTO project_transfers
        (owner_user_id, personal_tenant_id, space_tenant_id, project_item_id, direction, source_tenant_id,
         target_tenant_id, target_project_id)
-     VALUES ($1, $2, $3, $4, 'item', $2, $3, $5)
+     VALUES ($1, $2, $3, $4, 'item', $5, $6, $7)
      RETURNING ${COLUMNS}`,
-    [input.userId, input.personalTenantId, input.spaceTenantId, input.itemId, input.targetProjectId],
+    [input.userId, input.personalTenantId, input.spaceTenantId, input.itemId, source, target, input.targetProjectId],
   );
   return toTransfer(requireSingleRow(rows, "project_transfers insert"));
 }

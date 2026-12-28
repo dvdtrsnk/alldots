@@ -65,6 +65,7 @@ export const STEPS_WITH_WAITING_MOVE: TransferSteps = {
   share: { prepare: [completeSpace], move: { name: "waitingMove", run: async () => {} }, settle: [] },
   return: { prepare: [], settle: [] },
   item: { prepare: [], settle: [] },
+  itemOut: { prepare: [], settle: [] },
 };
 
 /** The registered steps, each with its error handed to `onError` before the job stores the outcome without it. */
@@ -85,7 +86,12 @@ export function observingErrors(onError: (step: string, error: unknown) => void)
     move: move && observed(move),
     settle: settle.map(observed),
   });
-  return { share: plan(TRANSFER_STEPS.share), return: plan(TRANSFER_STEPS.return), item: plan(TRANSFER_STEPS.item) };
+  return {
+    share: plan(TRANSFER_STEPS.share),
+    return: plan(TRANSFER_STEPS.return),
+    item: plan(TRANSFER_STEPS.item),
+    itemOut: plan(TRANSFER_STEPS.itemOut),
+  };
 }
 
 /** Lets the lease or the pause of a transfer run out, as if the time had passed. */

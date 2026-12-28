@@ -361,12 +361,16 @@ export async function listThreadContentPointers(
 }
 
 /** Drops what an add noted on the project links to the space; it means nothing once the link becomes an edge. */
-export async function clearMailThreadLinkAddState(client: PoolClient, spaceTenantId: string): Promise<number> {
+export async function clearMailThreadLinkAddState(
+  client: PoolClient,
+  spaceTenantId: string,
+  projectIds?: readonly string[],
+): Promise<number> {
   const { rowCount } = await client.query(
     `UPDATE personal_space_links SET metadata = metadata - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
       WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
-        AND item_b_tenant_id = $1`,
-    [spaceTenantId],
+        AND item_b_tenant_id = $1 AND ($2::uuid[] IS NULL OR item_b = ANY($2))`,
+    [spaceTenantId, projectIds ?? null],
   );
   return rowCount ?? 0;
 }

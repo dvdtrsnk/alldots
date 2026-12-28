@@ -25,8 +25,8 @@ export interface PointerEdge extends ReturnedEdge {
 }
 
 /**
- * Ends every pointer that names the space where the project now is, `ids` mapping a copy that folded into its original.
- * Returns those with both ends in the owner's tenant as edges; one whose end is gone is deleted and counted.
+ * Ends every pointer that names the space where the project now is, `ids` mapping a copy that folded into its original;
+ * with `left`, only the pointers to those items of the space. Returns those with both ends in the owner's tenant as edges; one whose end is gone is deleted and counted.
  */
 export async function readPointerEdges(
   client: PoolClient,
@@ -34,8 +34,14 @@ export async function readPointerEdges(
   personalTenantId: string,
   ids: ReadonlyMap<string, string>,
   unrestored: Unrestored,
+  left?: ReadonlySet<string>,
 ): Promise<PointerEdge[]> {
-  const rows = await lockPersonalSpaceLinks(client, spaceTenantId);
+  const rows = (await lockPersonalSpaceLinks(client, spaceTenantId)).filter(
+    (row) =>
+      left === undefined ||
+      (row.item_a_tenant_id === spaceTenantId && left.has(ids.get(row.item_a) ?? row.item_a)) ||
+      (row.item_b_tenant_id === spaceTenantId && left.has(ids.get(row.item_b) ?? row.item_b)),
+  );
   const pointers: PointerEdge[] = [];
   for (const row of rows) {
     const aTenant = row.item_a_tenant_id === spaceTenantId ? personalTenantId : row.item_a_tenant_id;
