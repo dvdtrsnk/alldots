@@ -30,6 +30,27 @@ final class RecordingsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheNoticeOfUnreadRecordingsNamesEveryProjectAndIsNoneWithoutOne() throws {
+        let path = try XCTUnwrap(Bundle.module.path(forResource: "cs", ofType: "lproj"))
+        let czech = try XCTUnwrap(Bundle(path: path))
+        let english = Locale(identifier: "en_US")
+        let cases: [(names: [String], bundle: Bundle, locale: Locale, text: String?)] = [
+            ([], .module, english, nil),
+            (["Home"], .module, english, "Could not load the recordings of: Home. The rest is shown."),
+            (["Home", "Camp"], .module, english,
+             "Could not load the recordings of: Home and Camp. The rest is shown."),
+            ([], czech, Locale(identifier: "cs_CZ"), nil),
+            (["Home"], czech, Locale(identifier: "cs_CZ"),
+             "Nepodařilo se načíst nahrávky projektů: Home. Zbytek vidíš."),
+            (["Home", "Camp"], czech, Locale(identifier: "cs_CZ"),
+             "Nepodařilo se načíst nahrávky projektů: Home a Camp. Zbytek vidíš.")
+        ]
+        for (names, bundle, locale, text) in cases {
+            XCTAssertEqual(RecordingsScreen.unavailableText(names, bundle: bundle, locale: locale), text)
+        }
+    }
+
+    @MainActor
     func testIntentsAreForwardedToTheModel() {
         let model = ScriptedRecordingsScreenModel(state: RecordingsState())
         let viewModel = RecordingsViewModel(model: model, router: RouterSpy())
