@@ -5,7 +5,7 @@ import {
   type TranscriptionRequest,
   type TranscriptionResult,
 } from "./types.js";
-import { isObject, readJsonBodyWithSizeCap } from "./httpUtils.js";
+import { isObject, readJsonBodyWithSizeCap, throwHttpFailure } from "./httpUtils.js";
 
 const DEEPINFRA_TRANSCRIPTIONS_URL = "https://api.deepinfra.com/v1/openai/audio/transcriptions";
 const MAX_RESPONSE_BODY_BYTES = 10 * 1024 * 1024;
@@ -64,7 +64,7 @@ export function createDeepInfraWhisperProvider(apiKey: string): TranscriptionPro
           `DeepInfra request failed: ${err instanceof Error ? err.name : "unknown error"}`,
         );
       }
-      if (!res.ok) throw new AudioProviderCallError(`DeepInfra responded with HTTP ${res.status}`);
+      if (!res.ok) return throwHttpFailure(res, `DeepInfra responded with HTTP ${res.status}`);
       return parseResponse(await readJsonBodyWithSizeCap(res, "DeepInfra", MAX_RESPONSE_BODY_BYTES));
     },
   };

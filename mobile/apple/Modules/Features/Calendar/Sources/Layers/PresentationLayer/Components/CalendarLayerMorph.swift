@@ -59,9 +59,6 @@ struct CalendarLayerMorph {
             add(radius, zero: CGFloat(0), key: "cornerRadius", to: layer, timing: timing)
         }
     }
-
-    /// How long the settling of the weeks lasts, until what is left of it no longer shows.
-    static var settleDuration: TimeInterval { spring(.settle).settlingDuration }
 }
 
 // MARK: - Private

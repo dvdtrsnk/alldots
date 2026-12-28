@@ -9,6 +9,7 @@ struct NewItemScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: NewItemViewModel
+    private let people: NewItemPeople
     @Environment(\.dismiss)
     private var dismiss
     @State private var form: NewItemForm
@@ -19,7 +20,11 @@ struct NewItemScreen: View {
     // MARK: - Init
     /// `day` (`YYYY-MM-DD`) is the day the form starts on, the one the model was made for; `startMinutes` the time it
     /// starts at, the next full hour when it is not given.
-    init(day: String, startMinutes: Int? = nil, viewModel: @autoclosure @escaping () -> NewItemViewModel) {
+    init(
+        day: String, startMinutes: Int? = nil, people: NewItemPeople,
+        viewModel: @autoclosure @escaping () -> NewItemViewModel
+    ) {
+        self.people = people
         _viewModel = StateObject(wrappedValue: viewModel())
         let opened = NewItemForm(day: day, startMinutes: startMinutes)
         self.opened = opened
@@ -63,7 +68,9 @@ private extension NewItemScreen {
 
     /// The form opens at once: what is typed needs no list of calendars, whose row comes in once they are read.
     var content: some View {
-        NewItemFormView(form: $form, groups: state.groups, failure: failure)
+        NewItemFormView(
+            form: $form, groups: state.groups, projects: state.projects, me: state.me, people: people, failure: failure
+        )
             .disabled(saving)
     }
 
@@ -113,19 +120,15 @@ private extension NewItemScreen {
             .accessibilityIdentifier(CalendarSheetIdentifiers.newItemKind)
         }
         ToolbarItem(placement: .confirmationAction) {
-            if saving {
-                ProgressView()
-            } else {
-                Button { viewModel.create(form) } label: {
-                    Label {
-                        Text("newItem.add", tableName: "Sheets", bundle: .module)
-                    } icon: {
-                        Image(systemName: "checkmark")
-                    }
+            Button { viewModel.create(form) } label: {
+                Label {
+                    Text("newItem.add", tableName: "Sheets", bundle: .module)
+                } icon: {
+                    Image(systemName: "checkmark")
                 }
-                .disabled(!form.canSubmit)
-                .accessibilityIdentifier(CalendarSheetIdentifiers.newItemAdd)
             }
+            .disabled(!form.canSubmit || saving)
+            .accessibilityIdentifier(CalendarSheetIdentifiers.newItemAdd)
         }
     }
 }
@@ -135,6 +138,7 @@ private extension NewItemScreen {
     NavigationStack {
         NewItemScreen(
             day: "2026-10-16",
+            people: .preview,
             viewModel: NewItemViewModel(model: ScriptedNewItemScreenModel(state: .preview))
         )
     }
@@ -144,6 +148,7 @@ private extension NewItemScreen {
     NavigationStack {
         NewItemScreen(
             day: "2026-10-16",
+            people: .preview,
             viewModel: NewItemViewModel(
                 model: ScriptedNewItemScreenModel(
                     state: NewItemState(
@@ -159,6 +164,7 @@ private extension NewItemScreen {
     NavigationStack {
         NewItemScreen(
             day: "2026-10-16",
+            people: .preview,
             viewModel: NewItemViewModel(
                 model: ScriptedNewItemScreenModel(state: NewItemState(phase: .loading, defaultDay: "2026-10-16"))
             )

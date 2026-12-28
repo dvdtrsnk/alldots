@@ -80,6 +80,16 @@ enum NoteText {
         return index
     }
 
+    /// Where a cursor at `offset` of `old` stands once the text is `new`: behind the text it stood behind, also when
+    /// something before it changed.
+    static func offset(_ offset: Int, of old: String, in new: String) -> Int {
+        let before = Array(old.utf16)
+        let after = Array(new.utf16)
+        if after.starts(with: before.prefix(offset)) { return offset }
+        let behind = before.dropFirst(offset)
+        return after.reversed().starts(with: behind.reversed()) ? after.count - behind.count : min(offset, after.count)
+    }
+
     static func intent(of run: NoteEditorRun) -> InlinePresentationIntent? {
         var intent: InlinePresentationIntent = []
         if run.bold { intent.insert(.stronglyEmphasized) }

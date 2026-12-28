@@ -49,7 +49,14 @@ data class ItemAttendance(
     val canRemove: Boolean = false,
     val invitesByMail: Boolean = false,
     val changeAsksOccurrence: Boolean = false,
-)
+) {
+    /**
+     * The address [attendee] is removed by: `null` when the event lets no one be removed, for the person themselves and
+     * for an attendee without an address.
+     */
+    fun removableAddress(attendee: AttendanceAttendee): String? =
+        attendee.address?.takeIf { canRemove && !attendee.isSelf }
+}
 
 /** Someone the person picked to invite: [address] is invited, [personId] is the People item that has it, if any. */
 data class Invitee(

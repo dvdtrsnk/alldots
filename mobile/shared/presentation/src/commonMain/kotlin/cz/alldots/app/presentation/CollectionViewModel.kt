@@ -3,19 +3,32 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.domain.CollectionItem
-import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FacetResult
+import cz.alldots.app.domain.HEALTH_RECORDS_KEY
+import cz.alldots.app.domain.ItemMoveRepository
+import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.NewItemRule
 import cz.alldots.app.domain.OpenCollection
 import cz.alldots.app.domain.OpenedCollection
 import cz.alldots.app.domain.PropertyKind
+import cz.alldots.app.domain.SharedCopiesRepository
+import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.newItemRule
+import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+
+private const val PROJECTS_RELATION = "projects"
 
 /**
  * One collection of any database: a list, gallery or board of its items, with the quick filters, search, order and
@@ -33,8 +46,17 @@ import kotlinx.coroutines.launch
  * already shows the failure of its read. Which app module a collection belongs to is known from its target before the
  * schema is read, by the database key or by [CollectionTarget.ownerModuleId], which a collection opened by its id (as
  * the overview opens one) carries; the database the first open finds is remembered for a retry. A collection whose
- * target names neither is attributed to its app module only once its schema read has answered with the database.
+ * target names neither is attributed to its app module only once its schema read has answered with the database. A
+ * database that is not found before the window has learned its app modules ([modulesLoaded]) is looked for again once
+ * it has.
+ *
+ * The whole Projects database also comes as a tree ([CollectionState.tree]): projects nest under one another through
+ * their parent, and the tree needs every project to know where each one belongs, so that collection reads its whole
+ * list and every project besides, and has no next page. A project that matches while the project above it does not is
+ * shown under it, dimmed. Putting a project under another, or at the top level, is [CollectionAction.Tree.Move] and
+ * [CollectionAction.Tree.ClearParent].
  */
+@Suppress("TooManyFunctions") // One function per write or read.
 class CollectionViewModel internal constructor(
     private val config: CollectionConfig,
     private val openCollection: OpenCollection,
@@ -42,7 +64,17 @@ class CollectionViewModel internal constructor(
     writes: CollectionWrites,
     changes: Flow<Unit> = emptyFlow(),
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
-) : ScreenViewModel<CollectionState, CollectionAction, CollectionEffect>(CollectionState()) {
+    undo: CollectionUndo? = null,
+    private val access: SpaceAccess? = null,
+    private val modulesLoaded: Flow<Boolean> = flowOf(true),
+    moves: ItemMoveRepository? = null,
+    private val tenants: ItemTenants = ItemTenants(),
+    private val own: Tenant = Tenant.Personal,
+    choices: ProjectChoices? = null,
+) : ScreenViewModel<CollectionState, CollectionAction, CollectionEffect>(
+    CollectionState(inSpace = access != null, readOnly = access?.readOnly?.value == true),
+) {
+    private var readOnly = access?.readOnly?.value == true
     private var inputs = Inputs()
     private var loaded: CollectionLoaded? = null
 
@@ -63,20 +95,66 @@ class CollectionViewModel internal constructor(
     private var sheetJob: Job? = null
     private val host =
         FlowHost<CollectionState, CollectionEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
-    private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query)
-    private val sections = CollectionSectionChanges(
-        CollectionSectionMoves(host, writes, { loaded }, ::show),
-        CollectionSectionEdits(
+    private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query, undo, own)
+    private val reader = CollectionReader(reads, config)
+    private val schema = CollectionSchemaFollower(reads, openCollection, config)
+    private val showSaving: () -> Unit = {
+        // Closing cancels the writes, and the state keeps its last value.
+        if (!isClosed) update { it.copy(saving = writing.isBusy || edits.isSaving || offers.isClosing) }
+    }
+    private val writing: WritingItems = WritingItems { showSaving() }
+    private val moveFlow: ItemMoveFlow? = moves?.let { repository ->
+        ItemMoveFlow(viewModelScope, repository, { view -> update { it.copy(move = view) } }) { _, _ -> query() }
+    }
+    private val tree =
+        CollectionTreeFlow(
             host,
-            { openCollection(config.databaseKey, config.databaseId) },
-            reads,
             writes,
             { loaded },
             ::show,
-        ),
+            ::query,
+            writing,
+            undo,
+            superseded = { moveFlow?.dismiss() },
+        ) { item, title, outcome -> moveFlow?.takeOver(item, title, outcome) }
+    private val edits: CollectionSectionEdits = CollectionSectionEdits(
+        host,
+        { openCollection(config.databaseKey, config.databaseId) },
+        reads,
+        writes,
+        { loaded },
+        ::show,
+        undo,
+        changed = { showSaving() },
+    )
+    private val offers: CollectionCloseOffers =
+        CollectionCloseOffers(host, reads, writes, ::query, changed = { showSaving() })
+    private val sections = CollectionSectionChanges(
+        tree,
+        CollectionSectionMoves(host, writes, { loaded }, ::show, tree, writing, undo),
+        edits,
+        CollectionTableFlow(host, writes, { loaded }, ::show, ::change, writing, undo, offers),
+        offers,
     )
 
+    private val copies = choices?.copies
+    private val bringing = bringFlow(viewModelScope, choices, { asked -> update { it.copy(bring = asked) } }) { kind ->
+        update { it.copy(writeFailure = Failed(kind)) }
+    }
+
     init {
+        access?.let { followRecordRefusals(it) }
+        followReadOnly(access) { only ->
+            readOnly = only
+            update { it }
+            val current = loaded ?: return@followReadOnly
+            // A table is built by the role; a list only marks its rows, so a failed or running read stays shown.
+            if (state.value.table != null) {
+                show(current)
+            } else {
+                update { it.copy(sections = it.sections.marked(current, it.sectionsMovable, it.readOnly)) }
+            }
+        }
         reloadOnChanges(changes) { onAction(CollectionAction.Refresh) }
         finishWhenSwitchedOff(
             switchedOff,
@@ -87,8 +165,30 @@ class CollectionViewModel internal constructor(
         load()
     }
 
+    override val lifelong: (CollectionState) -> CollectionState
+        get() = { state ->
+            val rule = newItemRule(state.header?.key, own, recordProject())
+            val canCreate = state.canCreate && rule != NewItemRule.NONE
+            state.copy(inSpace = access != null, readOnly = readOnly, canCreate = canCreate)
+        }
+
+    private fun recordProject(): String? = config.relationFor()?.takeIf { it.first == PROJECTS_RELATION }?.second
+
+    private fun followRecordRefusals(space: SpaceAccess) {
+        viewModelScope.launch {
+            space.recordRefusals.drop(1).collect {
+                update { it.copy(refusal = LockRefusal.RECORD_LOCKED) }
+                query()
+            }
+        }
+    }
+
+    @Suppress("CyclomaticComplexMethod") // One branch per case.
     override fun onAction(action: CollectionAction) {
-        if (isClosed) return
+        val placed = action.placedItemId?.let(::shownItem)
+        if (action.ignoredBy(this, readOnly, placed)) return
+        // A copy of a health record is not moved between sections.
+        if (placed?.sharedRecord != null) return
         when (action) {
             CollectionAction.Retry -> load()
             CollectionAction.Refresh -> query()
@@ -97,11 +197,102 @@ class CollectionViewModel internal constructor(
             is CollectionAction.SelectSort -> sort(action.axis)
             is CollectionAction.SelectLayout -> relayout(action.layout)
             CollectionAction.LoadMore -> loadMore()
-            is CollectionAction.OpenItem -> emit(CollectionEffect.OpenItem(action.id, loaded?.opened?.database?.key))
-            CollectionAction.DismissWriteFailure -> update { it.copy(writeFailure = null) }
+            is CollectionAction.OpenItem -> open(action.id)
+            CollectionAction.ConfirmMove -> moveFlow?.confirm()
+            CollectionAction.DismissMove -> moveFlow?.dismiss()
+            CollectionAction.DismissWriteFailure -> {
+                update { it.copy(writeFailure = null, uploadFailure = null, refusal = null) }
+                tree.dismissRefusal()
+            }
             is CollectionAction.Filter -> filter(action)
-            is CollectionAction.Write -> adding.handle(action)
+            is CollectionAction.Write -> if (!createsOwnRecord(action)) adding.handle(action)
+            CollectionAction.ConfirmBring -> bringing?.confirm()
+            CollectionAction.LinkOnlyForMe -> bringing?.onlyForMe()
+            CollectionAction.DismissBring -> bringing?.dismiss()
             is CollectionAction.SectionChange -> sections.handle(action)
+        }
+    }
+
+    /** The item [id] as the screen holds it: a row, or a project of the tree the rows do not include. */
+    private fun shownItem(id: String): CollectionItem? =
+        loaded?.items?.firstOrNull { it.id == id } ?: loaded?.projects?.item(id)
+
+    private fun open(id: String) {
+        val item = shownItem(id)
+        val tenant = item?.tenant ?: tenants.of(id, own)
+        val key = loaded?.opened?.database?.key
+        val source = copies
+        if (source == null || item?.sharedRecord?.mine != true) {
+            return emit(CollectionEffect.OpenItem(id, key, tenant.spaceId))
+        }
+        // The person's own record opens as the original, where it is edited.
+        viewModelScope.launch {
+            val original = source.originalRecord(id)
+            ensureActive()
+            val opened = original?.let { CollectionEffect.OpenItem(it, key) }
+            emit(opened ?: CollectionEffect.OpenItem(id, key, tenant.spaceId))
+        }
+    }
+
+    /**
+     * Makes the new health record of the project of a shared one as the person's own and asks before it is shown
+     * there; `false` for every other write.
+     */
+    private fun createsOwnRecord(action: CollectionAction.Write): Boolean {
+        val asking = bringing
+        val source = copies
+        val spaceId = own.spaceId
+        val projectId = recordProject()
+        val brought = newItemRule(state.value.header?.key, own, projectId) == NewItemRule.OWN_THEN_BROUGHT
+        val named = (action as? CollectionAction.Write.Create)?.takeIf { brought }
+        return when {
+            asking == null -> false
+            source == null -> false
+            spaceId == null -> false
+            projectId == null -> false
+            named == null -> false
+            else -> {
+                val title = named.title.trim()
+                if (title.isNotEmpty() && !state.value.creating) {
+                    createOwnRecord(asking, source, spaceId, projectId, title)
+                }
+                true
+            }
+        }
+    }
+
+    private fun createOwnRecord(
+        asking: BringCopyFlow,
+        source: SharedCopiesRepository,
+        spaceId: String,
+        projectId: String,
+        title: String,
+    ) {
+        update { it.copy(creating = true, writeFailure = null) }
+        viewModelScope.launch {
+            val created = answer { source.createRecord(title) }
+            ensureActive()
+            when (created) {
+                is Answer.Rejected -> {
+                    update { it.copy(creating = false, writeFailure = Failed(created.kind)) }
+                    emit(CollectionEffect.CreateRefused)
+                }
+                is Answer.Done -> {
+                    update { it.copy(creating = false) }
+                    val id = created.value.id
+                    asking.ask(
+                        BringRequest(
+                            itemId = id,
+                            name = title,
+                            kind = BringKind.HEALTH_RECORD,
+                            spaceId = spaceId,
+                            projectId = projectId,
+                            onlyForMe = { source.linkOwn(spaceId, projectId, HEALTH_RECORDS_KEY, id) },
+                            finished = { emit(CollectionEffect.OpenItem(id, HEALTH_RECORDS_KEY)) },
+                        ),
+                    )
+                }
+            }
         }
     }
 
@@ -110,27 +301,32 @@ class CollectionViewModel internal constructor(
         loadJob?.cancel()
         moreJob?.cancel()
         sheetJob?.cancel()
-        adding.cancel()
         sections.cancel()
+        tree.reset()
+        moveFlow?.dismiss()
         loaded = null
         facets = emptyList()
-        update { CollectionState() }
+        // An item or a file on its way to the server goes on.
+        update { CollectionState(creating = it.creating, move = it.move, bring = it.bring, refusal = it.refusal) }
         loadJob = viewModelScope.launch {
-            val opening = answer { openCollection(config.databaseKey, config.databaseId) }
+            val opening = answerOnceModulesLoaded(modulesLoaded) {
+                answer { openCollection(config.databaseKey, config.databaseId) }
+            }
             ensureActive()
             when (opening) {
                 is Answer.Rejected -> {
                     val gone = opening.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(owner, sinceOpening = true)
-                    if (!gone) update { collectionFailure(opening.kind) }
+                    if (!gone) update { collectionFailure(opening.kind).adding(it) }
                 }
                 is Answer.Done -> {
                     val database = opening.value.database
                     owner = AppModuleKey.owningDatabase(database.key)
                     val chip = database.quickFilters.firstOrNull { it.isDefault } ?: database.quickFilters.firstOrNull()
-                    inputs = Inputs(quickKey = chip?.key)
-                    val page = answer { reads.query(database, inputs.queryOf(config, database, null)) }
+                    inputs = Inputs(quickKey = chip?.key, isTable = inputs.isTable)
+                    val page = reader.read(inputs, database, null)
+                    val opened = schema.follow(opening.value, page.items())
                     ensureActive()
-                    publish(opening.value, page, previous = emptyList())
+                    publish(opened, page, previous = emptyList())
                 }
             }
         }
@@ -143,10 +339,10 @@ class CollectionViewModel internal constructor(
         moreJob?.cancel()
         update { it.copy(refreshing = true) }
         loadJob = viewModelScope.launch {
-            val database = current.opened.database
-            val page = answer { reads.query(database, inputs.queryOf(config, database, null)) }
+            val page = reader.read(inputs, current.opened.database, null)
+            val opened = schema.follow(current.opened, page.items())
             ensureActive()
-            publish(current.opened, page, previous = emptyList())
+            publish(opened, page, previous = emptyList())
             if (state.value.filterSheet != null) loadFacets()
         }
     }
@@ -165,7 +361,7 @@ class CollectionViewModel internal constructor(
         val current = loaded ?: return
         if (layout !in state.value.layouts) return
         inputs = inputs.copy(layout = layout)
-        update { collectionState(current, inputs, facets, it) }
+        update { collectionState(current, inputs, facets, it, tree, config.subtreeOf) }
     }
 
     private fun loadMore() {
@@ -176,11 +372,12 @@ class CollectionViewModel internal constructor(
         update { it.copy(loadingMore = true) }
         moreJob = viewModelScope.launch {
             val database = current.opened.database
-            val page = answer { reads.query(database, inputs.queryOf(config, database, cursor)) }
+            val page = reader.read(inputs, database, cursor)
+            val opened = schema.follow(current.opened, page.items())
             ensureActive()
             when (page) {
                 is Answer.Rejected -> update { it.copy(loadingMore = false) }
-                is Answer.Done -> publish(current.opened, page, previous = current.items)
+                is Answer.Done -> publish(opened, page, previous = current.items)
             }
         }
     }
@@ -225,10 +422,10 @@ class CollectionViewModel internal constructor(
     /** Shows [now] as the loaded answer, as a move between sections changes one of its items. */
     private fun show(now: CollectionLoaded) {
         loaded = now
-        update { collectionState(now, inputs, facets, it) }
+        update { collectionState(now, inputs, facets, it, tree, config.subtreeOf) }
     }
 
-    private fun publish(opened: OpenedCollection, page: Answer<CollectionPage>, previous: List<CollectionItem>) {
+    private fun publish(opened: OpenedCollection, page: Answer<CollectionRead>, previous: List<CollectionItem>) {
         val module = AppModuleKey.owningDatabase(opened.database.key)
         when (page) {
             // Not found for rows already shown, or for a first read the app module went off under, is the database
@@ -237,14 +434,27 @@ class CollectionViewModel internal constructor(
                 page.kind == FailureKind.NOT_FOUND && module != null && loaded != null ->
                     finish(CollectionState(), CollectionEffect.Close)
                 page.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(module, sinceOpening = true) -> Unit
-                else -> update { collectionFailure(page.kind, opened.database) }
+                else -> update {
+                    collectionFailure(page.kind, opened.database).adding(it)
+                        .copy(saving = it.saving, closeOffer = it.closeOffer)
+                }
             }
             // Rows read before the switch, arriving after it, are not shown.
             is Answer.Done -> if (!finishIfSwitchedOff(module)) {
-                val now = CollectionLoaded(opened, previous + page.value.items, page.value.nextCursor)
+                val read = page.value
+                val earlier = loaded?.unavailableProjects.takeIf { previous.isNotEmpty() }.orEmpty()
+                val now = CollectionLoaded(
+                    opened,
+                    previous + read.page.items,
+                    read.page.nextCursor,
+                    read.projects,
+                    (earlier + read.page.unavailableProjects).distinct(),
+                )
                 loaded = now
-                update { collectionState(now, inputs, facets, it) }
+                update { collectionState(now, inputs, facets, it, tree, config.subtreeOf) }
             }
         }
     }
 }
+
+private fun Answer<CollectionRead>.items(): List<CollectionItem> = (this as? Answer.Done)?.value?.page?.items.orEmpty()

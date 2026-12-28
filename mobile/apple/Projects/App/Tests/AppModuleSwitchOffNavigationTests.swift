@@ -19,12 +19,12 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let booksModel = ScriptedCollectionScreenModel(state: CollectionState())
         let models = SignedInModels()
         models.scriptedCollections = [books: booksModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
 
-        scene.navigation.push(.collection(books), in: .overview)
+        scene.navigation.push(.collection(books, tab: .overview), in: .overview)
         XCTAssertEqual(overview.navigator.count, 1)
         // An effect raised before the screen observes waits for it, so no pause is needed before the close.
         booksModel.emit(.close)
@@ -40,12 +40,12 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let booksModel = ScriptedCollectionScreenModel(state: CollectionState())
         let models = SignedInModels()
         models.scriptedCollections = [books: booksModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
         scene.navigation.push(.pending(title: "Other"), in: .overview)
-        scene.navigation.push(.collection(books), in: .overview)
+        scene.navigation.push(.collection(books, tab: .overview), in: .overview)
         XCTAssertEqual(overview.navigator.count, 2)
 
         booksModel.emit(.close)
@@ -62,11 +62,11 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let booksModel = ScriptedCollectionScreenModel(state: CollectionState())
         let models = SignedInModels()
         models.scriptedCollections = [books: booksModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
-        scene.navigation.push(.collection(books), in: .overview)
+        scene.navigation.push(.collection(books, tab: .overview), in: .overview)
         try await eventually { booksModel.observations > 0 }
         XCTAssertGreaterThan(booksModel.observations, 0, "The collection must be observed while it is the top screen")
         scene.navigation.push(.pending(title: "Other"), in: .overview)
@@ -95,7 +95,7 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let bookModel = ScriptedItemScreenModel(state: ItemState())
         let models = SignedInModels()
         models.scriptedItems = ["b1": bookModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -116,12 +116,12 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let bookModel = ScriptedItemScreenModel(state: ItemState())
         let models = SignedInModels()
         models.scriptedItems = ["b1": bookModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
         scene.navigation.push(.pending(title: "Other"), in: .overview)
-        scene.navigation.push(.collectionItem(itemId: "b1", databaseKey: "books"), in: .overview)
+        scene.navigation.push(.collectionItem(itemId: "b1", databaseKey: "books", tab: .overview), in: .overview)
         try await eventually { self.depth(of: overview) == 2 }
         XCTAssertEqual(overview.navigator.count, 2)
 
@@ -139,11 +139,11 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let bookModel = ScriptedItemScreenModel(state: ItemState())
         let models = SignedInModels()
         models.scriptedItems = ["b1": bookModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
-        scene.navigation.push(.collectionItem(itemId: "b1", databaseKey: "books"), in: .overview)
+        scene.navigation.push(.collectionItem(itemId: "b1", databaseKey: "books", tab: .overview), in: .overview)
         try await eventually { bookModel.observations > 0 }
         scene.navigation.push(.pending(title: "Other"), in: .overview)
         try await eventually { window.stackTitle == "Other" }
@@ -167,10 +167,10 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
     @MainActor
     func testThePageOfAnItemThatIsGoneLeavesTheStackAndTheScreenBelowItStays() async throws {
         let page = NoteEditorSource.page(itemId: "p1", titleEditable: false)
-        let pageModel = ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .loading))
+        let pageModel = ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .loading, maxIndent: 5))
         let models = SignedInModels()
         models.scriptedNotes = [page: pageModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -190,10 +190,10 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
     @MainActor
     func testACoveredPageLeavesOnceTheScreenAboveItIsGoneAndNothingElseIsTouched() async throws {
         let page = NoteEditorSource.page(itemId: "p1", titleEditable: false)
-        let pageModel = ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .loading))
+        let pageModel = ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .loading, maxIndent: 5))
         let models = SignedInModels()
         models.scriptedNotes = [page: pageModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)

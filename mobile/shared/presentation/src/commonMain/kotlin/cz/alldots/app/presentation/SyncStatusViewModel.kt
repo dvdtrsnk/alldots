@@ -1,7 +1,11 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxItemRefusal
+import cz.alldots.app.domain.ChangeKind
 import cz.alldots.app.domain.OfflineStatusSource
+import cz.alldots.app.domain.RefusedChange
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -16,15 +20,56 @@ import kotlinx.coroutines.launch
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
+/** What a refused change did. */
+enum class RefusedChangeKind { CREATED, CHANGED, DELETED, OTHER }
+
+/**
+ * One property that a refused change of a space did not write, since another member wrote it: what the [property] is
+ * called, what the change set ([mine]) and what the other member has there ([theirs]). A text is empty for no value;
+ * both are `null` for values that have no words, of which the list shows the property alone.
+ */
+data class RefusedValueRow(val property: String, val mine: String?, val theirs: String?)
+
+/**
+ * A change the server refused: [id] names it for [SyncStatusAction.Retry] and [SyncStatusAction.Discard], [title] is
+ * what its item is called when the device knew it, [kind] what it did, [reason] why it was refused. [inboxItem] is set
+ * for a change of a captured Inbox item that was refused because its card is in a space, and [values] are what a change
+ * of a space did not write over another member's. [text] is what the person wrote in a page that the server never took,
+ * and only a change with [canRetry] can be sent again.
+ */
+data class RefusedChangeRow(
+    val id: String,
+    val title: String?,
+    val kind: RefusedChangeKind,
+    val reason: FailureKind,
+    val inboxItem: InboxItemRefusal? = null,
+    val values: List<RefusedValueRow> = emptyList(),
+    val text: String? = null,
+    val canRetry: Boolean = true,
+)
+
 /**
  * What a signed-in window tells of the changes it has not brought to the server: whether it is [offline], how many
- * changes are [waiting] to be sent, and how many the server refused ([failed]) since they were dismissed.
+ * changes are [waiting] to be sent, and the changes the server refused ([refused], [failed] of them) since they were
+ * dismissed, oldest first. Until [known], what the device keeps of them has not been read and the rest says nothing.
  */
-data class SyncStatusState(val offline: Boolean = false, val waiting: Int = 0, val failed: Int = 0)
+data class SyncStatusState(
+    val offline: Boolean = false,
+    val waiting: Int = 0,
+    val failed: Int = 0,
+    val refused: List<RefusedChangeRow> = emptyList(),
+    val known: Boolean = false,
+)
 
 sealed interface SyncStatusAction {
     /** The person saw the refused changes; they are forgotten until another one is refused. */
     data object DismissFailures : SyncStatusAction
+
+    /** Sends the refused change [id] once more; it shows again until the server answers it. */
+    data class Retry(val id: String) : SyncStatusAction
+
+    /** Forgets the refused change [id]; what it would have changed stays as the server holds it. */
+    data class Discard(val id: String) : SyncStatusAction
 }
 
 /**
@@ -49,7 +94,8 @@ class SyncStatusViewModel internal constructor(
             .onStart { emit(false) }
             .distinctUntilChanged()
         combine(source.status, offline) { status, shownOffline ->
-            SyncStatusState(shownOffline, status.waiting, status.failed)
+            val refused = status.refused.map { it.toRow() }
+            SyncStatusState(shownOffline, status.waiting, status.failed, refused, known = true)
         }
             .onEach { state -> update { state } }
             .launchIn(viewModelScope)
@@ -57,17 +103,39 @@ class SyncStatusViewModel internal constructor(
 
     override fun onAction(action: SyncStatusAction) {
         if (isClosed) return
+        // A step that failed leaves the failures as they were, which the status goes on showing.
         when (action) {
-            SyncStatusAction.DismissFailures -> viewModelScope.launch {
-                // A forgetting that failed leaves the failures, which the status goes on showing.
-                guarded {
-                    source.forgetFailures()
-                    RepositoryResult.Content(Unit)
-                }
+            SyncStatusAction.DismissFailures -> run { source.forgetFailures() }
+            is SyncStatusAction.Retry -> run { source.retry(action.id) }
+            is SyncStatusAction.Discard -> run { source.discard(action.id) }
+        }
+    }
+
+    private fun run(step: suspend () -> Unit) {
+        viewModelScope.launch {
+            guarded {
+                step()
+                RepositoryResult.Content(Unit)
             }
         }
     }
 }
+
+private fun RefusedChange.toRow() = RefusedChangeRow(
+    id = id,
+    title = title,
+    kind = when (kind) {
+        ChangeKind.CREATED -> RefusedChangeKind.CREATED
+        ChangeKind.CHANGED -> RefusedChangeKind.CHANGED
+        ChangeKind.DELETED -> RefusedChangeKind.DELETED
+        ChangeKind.OTHER -> RefusedChangeKind.OTHER
+    },
+    reason = reason,
+    inboxItem = inboxItem,
+    values = values.map { RefusedValueRow(it.property, it.mine, it.theirs) },
+    text = text,
+    canRetry = canRetry,
+)
 
 /** How long the connection must stay lost before the window says it is offline. */
 private val OFFLINE_GRACE = 1.seconds

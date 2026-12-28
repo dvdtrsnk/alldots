@@ -28,6 +28,8 @@ export const FILTER_CONDITION_TYPES = [
   "relation_path_contains",
   "relation_is_empty",
   "relation_is_not_empty",
+  "relation_in_project_subtree",
+  "relation_path_in_project_subtree",
 ] as const;
 export type FilterConditionType = (typeof FILTER_CONDITION_TYPES)[number];
 
@@ -62,7 +64,14 @@ export type FilterCondition =
   | { type: "in"; property: string; value: string[] }
   | { type: "relation_contains" | "relation_not_contains"; property: string; value: string }
   | { type: "relation_path_contains"; path: [string, string]; value: string }
-  | { type: "relation_is_empty" | "relation_is_not_empty"; property: string };
+  | { type: "relation_is_empty" | "relation_is_not_empty"; property: string }
+  /** `property` is a relation to Projects; matches an item related to the project `value` or to any live project below it. */
+  | { type: "relation_in_project_subtree"; property: string; value: string }
+  /**
+   * `path[0]` is a relation of the item to an intermediate item, `path[1]` a relation of the intermediate item to
+   * Projects; matches an item whose intermediate item is related to the project `value` or to any live project below it.
+   */
+  | { type: "relation_path_in_project_subtree"; path: [string, string]; value: string };
 
 export type FilterNode =
   | FilterCondition
@@ -107,17 +116,36 @@ const filterConditionSchema = z.union([
     .object({ type: z.literal("relation_path_contains"), path: z.tuple([property, property]), value: z.uuid() })
     .strict(),
   z.object({ type: z.enum(["relation_is_empty", "relation_is_not_empty"]), property }).strict(),
+  z.object({ type: z.literal("relation_in_project_subtree"), property, value: z.uuid() }).strict(),
+  z
+    .object({
+      type: z.literal("relation_path_in_project_subtree"),
+      path: z.tuple([property, property]),
+      value: z.uuid(),
+    })
+    .strict(),
 ]);
 
-/** zod needs an explicit `z.ZodType` plus `z.lazy` for a self-referential schema. */
-export const filterNodeSchema: z.ZodType<FilterNode> = z.lazy(() =>
-  z.union([
+/**
+ * Unrolled into `MAX_FILTER_DEPTH` levels instead of a `z.lazy` self-reference, which has no depth bound: a few
+ * thousand nested `not`/`and`/`or` levels overflow the stack. A deeper tree fails validation (400); `nodes` is capped
+ * to bound fan-out per level.
+ */
+const MAX_FILTER_DEPTH = 8;
+const MAX_FILTER_NODES_PER_LEVEL = 20;
+
+function buildFilterNodeSchema(remainingDepth: number): z.ZodType<FilterNode> {
+  if (remainingDepth <= 0) return filterConditionSchema;
+  const child = buildFilterNodeSchema(remainingDepth - 1);
+  return z.union([
     filterConditionSchema,
-    z.object({ type: z.literal("and"), nodes: z.array(filterNodeSchema).min(1) }),
-    z.object({ type: z.literal("or"), nodes: z.array(filterNodeSchema).min(1) }),
-    z.object({ type: z.literal("not"), node: filterNodeSchema }),
-  ]),
-);
+    z.object({ type: z.literal("and"), nodes: z.array(child).min(1).max(MAX_FILTER_NODES_PER_LEVEL) }),
+    z.object({ type: z.literal("or"), nodes: z.array(child).min(1).max(MAX_FILTER_NODES_PER_LEVEL) }),
+    z.object({ type: z.literal("not"), node: child }),
+  ]);
+}
+
+export const filterNodeSchema: z.ZodType<FilterNode> = buildFilterNodeSchema(MAX_FILTER_DEPTH);
 
 export function parseFilterNode(raw: unknown): FilterNode {
   const result = filterNodeSchema.safeParse(raw);

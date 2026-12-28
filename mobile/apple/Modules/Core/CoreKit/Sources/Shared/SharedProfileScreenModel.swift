@@ -66,7 +66,8 @@ extension SharedProfileScreenModel {
             },
             localeSaving: state.localeSaving,
             resetPhase: resetPhase(state.resetPhase),
-            writeFailure: state.writeFailure.map(Failed.init)
+            writeFailure: state.writeFailure.map(Failed.init),
+            unsentChanges: Int(state.unsentChanges)
         )
     }
 
@@ -114,6 +115,7 @@ extension SharedProfileScreenModel {
         case .internetAccounts: .internetAccounts
         case .appearance: .appearance
         case .modules: .modules
+        case .spaces: .spaces
         }
     }
 
@@ -127,6 +129,7 @@ extension SharedProfileScreenModel {
         case .internetAccounts: .internetAccounts
         case .appearance: .appearance
         case .modules: .modules
+        case .spaces: .spaces
         }
     }
 }

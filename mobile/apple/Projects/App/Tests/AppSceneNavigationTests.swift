@@ -15,7 +15,7 @@ final class AppSceneNavigationTests: XCTestCase {
     @MainActor
     func testEveryTabRegistersItsOwnStack() async throws {
         for tab in [AppTab.overview, .calendar, .journal] {
-            let window = try SceneWindow()
+            let window = try SceneWindow(closedAfter: self)
             let scene = AppComposition(models: SignedInModels())
             try await window.show(AppScene(composition: scene, selectedTab: tab))
             let stack = try await registeredStack(tab, of: scene)
@@ -26,7 +26,7 @@ final class AppSceneNavigationTests: XCTestCase {
 
     @MainActor
     func testAPushedDestinationShowsItsScreenOnTheStackOfItsTab() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(.overview, of: scene)
@@ -41,8 +41,74 @@ final class AppSceneNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testASharedProjectsMailShowsItsScreensOverTheModelsOfItsSpace() async throws {
+        let space = RecordingSpaceModels()
+        let models = SignedInModels()
+        models.spaceModels["s1"] = space
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        let overview = try await registeredStack(.overview, of: scene)
+
+        scene.navigation.push(.projectMail(projectId: "p1", tab: .overview, space: "s1"), in: .overview)
+        try await eventually { space.projectMail == ["p1"] }
+        scene.navigation.push(.projectMailThread(threadId: "t1", tab: .overview, space: "s1"), in: .overview)
+        try await eventually { space.projectMailThreads == ["t1"] }
+
+        XCTAssertEqual(overview.navigator.count, 2)
+        XCTAssertEqual(space.projectMail, ["p1"])
+        XCTAssertEqual(space.projectMailThreads, ["t1"])
+        window.close()
+    }
+
+    @MainActor
+    func testTheAppBlockingSettingsShowTheirScreenOnTheOverviewStack() async throws {
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: SignedInModels())
+        try await window.show(AppScene(composition: scene))
+        let overview = try await registeredStack(.overview, of: scene)
+
+        scene.navigation.push(.appBlockingSettings, in: .overview)
+
+        XCTAssertEqual(overview.navigator.count, 1, "The settings must be pushed onto the Overview stack")
+        XCTAssertNil(overview.navigator.presentingSheetOrCover)
+        try await eventually { window.stackTitle?.isEmpty == false }
+        window.close()
+    }
+
+    @MainActor
+    func testTheTasksOfAProjectOpenedOnTheJournalStackOpenOnTheJournalStack() async throws {
+        let models = SignedInModels()
+        let header = ItemHeader(
+            itemId: "p1",
+            databaseId: "db",
+            databaseKey: "projects",
+            databaseName: "Projects",
+            icon: nil,
+            color: nil,
+            title: "Project"
+        )
+        models.scriptedItem = ScriptedItemScreenModel(
+            state: ItemState(phase: .content, header: header),
+            effects: [.openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}", relationKey: nil)]
+        )
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene, selectedTab: .journal))
+        let journal = try await registeredStack(.journal, of: scene)
+        let projectTasks = AppDestination.tasks(TasksStart(tab: .all, projectId: "p1"), tab: .journal)
+
+        scene.navigation.showItem(itemId: "p1", databaseKey: "projects", from: .journal)
+        try await eventually { journal.top == projectTasks }
+
+        XCTAssertEqual(journal.top, projectTasks, "The project's tasks must open on the Journal stack, over its item")
+        XCTAssertEqual(journal.navigator.count, 2)
+        window.close()
+    }
+
+    @MainActor
     func testASheetIsPresentedOverTheStackOfItsTab() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         let calendar = try await registeredStack(.calendar, of: scene)
@@ -56,11 +122,30 @@ final class AppSceneNavigationTests: XCTestCase {
         window.close()
     }
 
+    // MARK: - Undo
+    @MainActor
+    func testAChangeThatCannotBeTakenBackShowsAnAlertOverTheScene() async throws {
+        let models = SignedInModels()
+        let undo = ScriptedUndoModel()
+        models.scriptedUndo = undo
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        _ = try await registeredStack(.overview, of: scene)
+        XCTAssertFalse(window.presentsSheet, "No alert may show before a change fails")
+
+        undo.fail(.rejected)
+
+        try await eventually { window.presentsSheet }
+        XCTAssertTrue(window.presentsSheet, "A change the server refused to take back must tell the person")
+        window.close()
+    }
+
     // MARK: - Password-reset links
     @MainActor
     func testAPasswordResetLinkShowsTheSetANewPasswordSheetForItsToken() async throws {
         let models = SignedInModels()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)
@@ -76,7 +161,7 @@ final class AppSceneNavigationTests: XCTestCase {
     @MainActor
     func testAPasswordResetLinkClosesTheSheetOfAStackFirst() async throws {
         let models = SignedInModels()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         let calendar = try await registeredStack(.calendar, of: scene)
@@ -84,10 +169,13 @@ final class AppSceneNavigationTests: XCTestCase {
 
         scene.navigation.openPasswordReset(try resetLink(token: "first"))
 
+        // On macOS the navigation state of the sheet's content outlives its window, so `isPresenting` stays true;
+        // what the stack presents tells whether its sheet is closed.
         try await eventually {
-            !calendar.navigator.isPresenting && window.presentsSheet && models.passwordResetTokens == ["first"]
+            calendar.navigator.presentingSheetOrCover == nil && window.presentsSheet
+                && models.passwordResetTokens == ["first"]
         }
-        XCTAssertFalse(calendar.navigator.isPresenting, "The stack's sheet must be closed")
+        XCTAssertNil(calendar.navigator.presentingSheetOrCover, "The stack's sheet must be closed")
         XCTAssertTrue(window.presentsSheet, "The window must show the Set a new password sheet instead")
         XCTAssertEqual(models.passwordResetTokens, ["first"])
         window.close()
@@ -96,7 +184,7 @@ final class AppSceneNavigationTests: XCTestCase {
     @MainActor
     func testALaterPasswordResetLinkReplacesTheSheetOfTheFirst() async throws {
         let models = SignedInModels()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)
@@ -115,7 +203,7 @@ final class AppSceneNavigationTests: XCTestCase {
     @MainActor
     func testAnotherAddressOpensNothingAndClosesNothing() async throws {
         let models = SignedInModels()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         let calendar = try await registeredStack(.calendar, of: scene)
@@ -132,12 +220,55 @@ final class AppSceneNavigationTests: XCTestCase {
         window.close()
     }
 
+    // MARK: - Session
+    @MainActor
+    func testAnOpenSempChatIsClosedWhenTheSessionEnds() async throws {
+        let models = SignedInModels()
+        let session = ScriptedSessionScreenModel(
+            state: .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example"))
+        )
+        models.scriptedSession = session
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        _ = try await registeredStack(.overview, of: scene)
+        scene.sempChat.present(.latest)
+        XCTAssertTrue(scene.sempChat.isPresented)
+
+        session.publish(.signedOut)
+
+        try await eventually { !scene.sempChat.isPresented }
+        XCTAssertFalse(scene.sempChat.isPresented, "The chat of the ended session must not open again on sign-in")
+        window.close()
+    }
+
+    @MainActor
+    func testTheStacksOfTheEndedSessionAreForgottenWhenTheSessionEnds() async throws {
+        let models = SignedInModels()
+        let session = ScriptedSessionScreenModel(
+            state: .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example"))
+        )
+        models.scriptedSession = session
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        let overview = try await registeredStack(.overview, of: scene)
+        scene.navigation.showItem(itemId: "p1", databaseKey: "projects", from: .overview)
+        try await eventually { overview.navigator.count == 1 }
+
+        session.publish(.signedOut)
+
+        try await eventually { scene.navigation.stack(for: .overview) == nil }
+        XCTAssertNil(scene.navigation.stack(for: .overview), "A route of the next session must not reach this stack")
+        window.close()
+    }
+
     @MainActor
     func testAMissionThatStartsRingingClosesTheSetANewPasswordSheet() async throws {
         let models = SignedInModels()
         let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState())
         models.scriptedWakeGuard = guardModel
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)
@@ -158,7 +289,7 @@ final class AppSceneNavigationTests: XCTestCase {
         let models = SignedInModels()
         let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState(phase: .scanning, codeCount: 1))
         models.scriptedWakeGuard = guardModel
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)

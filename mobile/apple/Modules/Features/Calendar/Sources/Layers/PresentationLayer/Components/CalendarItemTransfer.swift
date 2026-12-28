@@ -129,7 +129,7 @@ extension CalendarItemTransfer {
     }
 
     /// The start and the end: dates for an item without a time (the end the day after its last, as iCalendar counts
-    /// it), instants otherwise. A task without an end of its own lasts the quarter of an hour the timeline draws it.
+    /// it), instants otherwise. A task without an end of its own lasts the half hour the timeline draws it.
     private var schedule: [String] {
         guard let timeFrom else {
             guard let first = Self.compact(date) else { return [] }
@@ -150,7 +150,7 @@ extension CalendarItemTransfer {
     }
 
     /// How long a task without an end is, in seconds.
-    private static var taskLength: TimeInterval { 15 * 60 }
+    private static var taskLength: TimeInterval { TimeInterval(CalendarGeometry.shortBlockMinutes * 60) }
 
     private static func utc(_ date: Date) -> String {
         var calendar = Calendar(identifier: .gregorian)

@@ -136,6 +136,8 @@ describe("files and blobs routes (issue #158)", () => {
 
   it("restores a deleted-stop transcript and runs its queued HTTP rerun from committed checkpoints", async () => {
     const headers = await authHeader();
+    // A new tenant starts with Transcripts off, and the restore and the rerun reach into the Transcripts database.
+    await inTenantZero(() => enableAppModulesForTest(pool, "transcripts"));
     await withFixtureStorage(tmpBlobDir, async () => {
       const first = await runTranscriptionFixture(
         {
@@ -216,6 +218,8 @@ describe("files and blobs routes (issue #158)", () => {
     }
 
     it("enqueues transcription through the heartbeat after an audio upload", async () => {
+      // The heartbeat enqueues nothing while Transcripts is off, and a new tenant starts with it off.
+      await inTenantZero(() => enableAppModulesForTest(pool, "transcripts"));
       vi.stubEnv("AI_GATEWAY_INTERNAL_TOKEN", "local-test-token");
       try {
         const response = await uploadFile(ftyp("M4A "), { filename: "recording.m4a", contentType: "audio/mp4" });

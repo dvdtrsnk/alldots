@@ -9,6 +9,7 @@ import cz.alldots.app.domain.EventAttendee
 import cz.alldots.app.domain.EventOrganizer
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -201,6 +202,30 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a change elsewhere brings the attendance even when an edit makes its item outdated`() =
+        runTest(dispatcher) {
+            serving(attendance(own = AttendanceStatus.DECLINED))
+            val vm = sheet()
+            runCurrent()
+            val load = fake.onLoad
+            val answer = CompletableDeferred<Unit>()
+            fake.onLoad = { kind, id ->
+                answer.await()
+                load(kind, id)
+            }
+            serving(attendance(own = AttendanceStatus.ACCEPTED))
+            fake.serverChanges.emit(Unit)
+            runCurrent()
+            vm.onAction(ItemDetailsAction.SetDescription("Mine"))
+            runCurrent()
+            answer.complete(Unit)
+            runCurrent()
+
+            assertEquals("Mine", vm.state.value.description)
+            assertEquals(AttendanceReply.ACCEPT, vm.state.value.attendance?.answer)
+            vm.close()
+        }
+
     @Test fun `a refused answer shows the notice and the answer as read`() = runTest(dispatcher) {
         serving(attendance(own = AttendanceStatus.DECLINED))
         val vm = sheet()
@@ -211,7 +236,7 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         assertEquals(AttendanceReply.ACCEPT, vm.state.value.attendance?.answer)
         runCurrent()
 
-        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         assertEquals(AttendanceReply.DECLINE, vm.state.value.attendance?.answer)
         assertEquals(AttendeeStatus.DECLINED, vm.ownStatus())
         assertNull(vm.state.value.sentAnswer)
@@ -220,8 +245,30 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.DismissNotice)
         vm.onAction(ItemDetailsAction.AnswerAttendance(AttendanceReply.TENTATIVE, onlyOccurrence = false))
         runCurrent()
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         assertEquals(AttendanceReply.DECLINE, vm.state.value.attendance?.answer)
+        vm.close()
+    }
+
+    @Test fun `an answer on its way is saved until the server has answered`() = runTest(dispatcher) {
+        serving(attendance())
+        val vm = sheet()
+        runCurrent()
+        for (answer in listOf(RepositoryResult.Content(Unit), RepositoryResult.Failure(FailureKind.UNAVAILABLE))) {
+            val gate = CompletableDeferred<Unit>()
+            fake.onRespond = { _, _, _ ->
+                gate.await()
+                answer
+            }
+            vm.onAction(ItemDetailsAction.AnswerAttendance(AttendanceReply.ACCEPT, onlyOccurrence = false))
+            assertTrue(vm.state.value.saving)
+            vm.onAction(ItemDetailsAction.SetTitle("New"))
+            runCurrent()
+            assertTrue(vm.state.value.saving, "A change that is written leaves the answer on its way")
+            gate.complete(Unit)
+            runCurrent()
+            assertFalse(vm.state.value.saving, "$answer")
+        }
         vm.close()
     }
 
@@ -241,7 +288,7 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.AnswerAttendance(AttendanceReply.DECLINE, onlyOccurrence = false))
         runCurrent()
 
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         assertEquals(AttendanceReply.DECLINE, vm.state.value.attendance?.answer)
         assertEquals(AttendanceReply.DECLINE, vm.state.value.sentAnswer)
         vm.close()
@@ -276,7 +323,7 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.SetPlace("Elsewhere"))
         runCurrent()
 
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         assertEquals(2, fake.attendanceReads.size)
         vm.close()
     }
@@ -296,5 +343,38 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(1, fake.attendanceReads.size)
         vm.close()
+    }
+
+    @Test fun `the sheet is saving until an answer or a change of the invitees is sent`() = runTest(dispatcher) {
+        serving(attendance().copy(canInvite = true, canRemove = true))
+        val vm = sheet()
+        runCurrent()
+        for (refusal in listOf(null, FailureKind.REJECTED)) {
+            val gate = CompletableDeferred<Unit>()
+            suspend fun sent(): RepositoryResult<Unit> {
+                gate.await()
+                return refusal?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(Unit)
+            }
+            fake.onRespond = { _, _, _ -> sent() }
+            fake.onChangeInvitees = { sent() }
+            vm.onAction(ItemDetailsAction.AnswerAttendance(AttendanceReply.ACCEPT, onlyOccurrence = false))
+            vm.onAction(ItemDetailsAction.RemoveAttendee("petr@example.test", onlyOccurrence = false))
+            runCurrent()
+            assertTrue(vm.state.value.saving, "$refusal")
+            gate.complete(Unit)
+            runCurrent()
+            assertFalse(vm.state.value.saving, "$refusal")
+        }
+        vm.close()
+    }
+
+    @Test fun `only another attendee with an address of an event that lets people go is removed`() {
+        val me = AttendanceAttendee("Me", "me@example.test", AttendeeStatus.ACCEPTED, isSelf = true)
+        val eva = AttendanceAttendee("Eva", "eva@example.test", AttendeeStatus.ACCEPTED, isSelf = false)
+        val open = ItemAttendance(null, listOf(me, eva), canRespond = true, recurring = false, null, canRemove = true)
+        assertEquals("eva@example.test", open.removableAddress(eva))
+        assertNull(open.removableAddress(me))
+        assertNull(open.removableAddress(eva.copy(address = null)))
+        assertNull(open.copy(canRemove = false).removableAddress(eva))
     }
 }

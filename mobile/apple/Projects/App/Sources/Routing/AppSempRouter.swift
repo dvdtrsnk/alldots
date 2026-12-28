@@ -3,7 +3,10 @@ import SempFeature
 
 /// Routes of the Semp feature. The router of a screen inside the chat pushes onto the chat's stack; the router of a
 /// screen in a tab (the agent page of a project) opens the chat on the page it asks for. Pages of the app that the chat
-/// reaches (an item a reply changed, a project) open in the tab the person came from, behind the closing chat.
+/// reaches (an item a reply changed, a project) open in the tab the person came from, behind the closing chat. The
+/// router of a screen of a shared space opens a run on the tab's stack in that space, and never the chat. The chat
+/// holds the person's own threads and runs, the requests of every tenant they approve in, and the run of a space that
+/// such a request or a hand-off leads to.
 @MainActor
 final class AppSempRouter {
 
@@ -12,13 +15,21 @@ final class AppSempRouter {
     private let context: NavigationContext
     private let tab: () -> AppTab
     private let insideChat: Bool
+    private let space: String?
 
     // MARK: - Init
-    init(presenter: SempChatPresenter, context: NavigationContext, tab: @escaping () -> AppTab, insideChat: Bool) {
+    init(
+        presenter: SempChatPresenter,
+        context: NavigationContext,
+        tab: @escaping () -> AppTab,
+        insideChat: Bool,
+        space: String? = nil
+    ) {
         self.presenter = presenter
         self.context = context
         self.tab = tab
         self.insideChat = insideChat
+        self.space = space
     }
 }
 
@@ -33,7 +44,7 @@ extension AppSempRouter: SempRouting {
         show(.new)
     }
 
-    func showThread(threadId: String, type: SempThreadType, title: String?) {
+    func showThread(threadId: String, title: String?) {
         show(.thread(start: .existing, threadId: threadId, inboxItemId: nil, title: title, meta: nil))
     }
 
@@ -41,8 +52,13 @@ extension AppSempRouter: SempRouting {
         show(.thread(start: .existing, threadId: threadId, inboxItemId: nil, title: nil, meta: nil))
     }
 
-    func showRun(runId: String, messageId: String?) {
-        show(.run(runId: runId, messageId: messageId))
+    func showRun(runId: String, messageId: String?, spaceId: String?) {
+        if let space {
+            let tab = tab()
+            context.push(.sempSpaceRun(runId: runId, messageId: messageId, tab: tab, space: space), in: tab)
+        } else {
+            show(.run(runId: runId, messageId: messageId, space: spaceId))
+        }
     }
 
     func showApprovals() {
@@ -53,19 +69,19 @@ extension AppSempRouter: SempRouting {
         show(.status)
     }
 
-    func showItem(itemId: String, databaseKey: String?) {
+    func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
         afterClosing { [context, tab] in
             switch databaseKey {
-            case "tasks": context.showDetails(kind: .task, id: itemId, from: tab())
-            case "events": context.showDetails(kind: .event, id: itemId, from: tab())
-            default: context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab())
+            case "tasks": context.showDetails(kind: .task, id: itemId, from: tab(), space: spaceId)
+            case "events": context.showDetails(kind: .event, id: itemId, from: tab(), space: spaceId)
+            default: context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab(), space: spaceId)
             }
         }
     }
 
-    func showProject(projectId: String) {
+    func showProject(projectId: String, spaceId: String?) {
         afterClosing { [context, tab] in
-            context.push(.collectionItem(itemId: projectId, databaseKey: "projects"), in: tab())
+            context.showItem(itemId: projectId, databaseKey: "projects", from: tab(), space: spaceId)
         }
     }
 
@@ -79,6 +95,7 @@ extension AppSempRouter: SempRouting {
     }
 
     func showItemThread(inboxItemId: String, title: String, meta: String?) {
+        guard space == nil else { return }
         presenter.present(.thread(start: .item, threadId: nil, inboxItemId: inboxItemId, title: title, meta: meta))
     }
 }
@@ -97,6 +114,7 @@ private extension AppSempRouter {
     }
 
     func show(_ route: SempRoute) {
+        guard space == nil else { return }
         if insideChat {
             presenter.push(route)
         } else {

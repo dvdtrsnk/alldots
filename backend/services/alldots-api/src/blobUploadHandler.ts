@@ -1,9 +1,15 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Pool } from "pg";
-import { ChokePointError, MaxBytesExceededError, ValidationError, ingestUploadedBlob } from "@alldots/data";
+import {
+  describeModuleToolFailure,
+  ChokePointError,
+  MaxBytesExceededError,
+  ValidationError,
+  ingestUploadedBlob,
+} from "@alldots/data";
 import type { BlobStorageWriter } from "@alldots/data";
-import { runInTenant } from "@alldots/shared";
-import { authenticateRequest } from "./authHandler.js";
+import { openRequestScope } from "./adapter/requestScope.js";
+import { runFromEndedSpace } from "./adapter/movedPages.js";
 import { requireHeader } from "./adapter/requestValidation.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";
@@ -34,11 +40,9 @@ function requireMediaType(contentType: string): string {
  * request leaves nothing in storage.
  */
 export function createBlobUploadRequestListener(pool: Pool, options: BlobUploadRequestListenerOptions) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     try {
-      const identity = await authenticateRequest(pool, req);
-
-      await runInTenant(identity.tenantId, async () => {
+      const upload = async () => {
         const contentLengthHeader = req.headers["content-length"];
         if (typeof contentLengthHeader === "string") {
           const contentLength = Number(contentLengthHeader);
@@ -62,7 +66,15 @@ export function createBlobUploadRequestListener(pool: Pool, options: BlobUploadR
           byteSize: Number(blob.byteSize),
           mimeType: blob.mimeType,
         });
-      });
+      };
+      let scope: Awaited<ReturnType<typeof openRequestScope>>;
+      try {
+        scope = await openRequestScope(pool, req, spaceId, "write");
+      } catch (error) {
+        await runFromEndedSpace(pool, { req, res, spaceId }, error, upload);
+        return;
+      }
+      await scope.run(upload);
     } catch (err) {
       if (err instanceof MaxBytesExceededError) {
         req.resume();
@@ -74,14 +86,17 @@ export function createBlobUploadRequestListener(pool: Pool, options: BlobUploadR
         return;
       }
       const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-      logger.error({ err, method: req.method, path: pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: { code: "internal_error" } });
     }
   }
 
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;

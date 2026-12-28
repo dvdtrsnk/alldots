@@ -6,12 +6,13 @@ import XCTest
 private typealias SempSection = CoreKit.SempSection
 private typealias SempDriftAnswer = CoreKit.SempDriftAnswer
 private typealias SempTargetKind = CoreKit.SempTargetKind
-private typealias SempTarget = CoreKit.SempTarget
 private typealias SempBubbleToast = CoreKit.SempBubbleToast
 private typealias SempBubbleEffect = CoreKit.SempBubbleEffect
 private typealias SempThreadEffect = CoreKit.SempThreadEffect
 private typealias SempThreadStart = CoreKit.SempThreadStart
 private typealias SempRisk = CoreKit.SempRisk
+private typealias SempFinding = CoreKit.SempFinding
+private typealias SempFindingKind = CoreKit.SempFindingKind
 private typealias SempOrigin = CoreKit.SempOrigin
 private typealias SempDecisionState = CoreKit.SempDecisionState
 private typealias SempRunDisplay = CoreKit.SempRunDisplay
@@ -51,9 +52,10 @@ final class SharedSempValueMappingTests: XCTestCase {
             (.notAllowed, .notAllowed),
             (.general, .general)
         ] {
-            let save = SharedSempProjectAgentScreenModel.action(.saveSection(section, text: "t"))
+            let save = SharedSempProjectAgentScreenModel.action(.saveSection(section, from: "f", text: "t"))
                 as? SharedSDK.SempProjectAgentActionSaveSection
             XCTAssertEqual(save?.section, expected)
+            XCTAssertEqual(save?.from, "f")
             XCTAssertEqual(save?.text, "t")
         }
         for (answer, expected) in [
@@ -99,6 +101,33 @@ final class SharedSempValueMappingTests: XCTestCase {
         }
     }
 
+    func testAThreadSaysWhetherItStillAsksForTheAwaitedReply() {
+        for asking in [true, false] {
+            let state = SharedSempThreadScreenModel.state(
+                SharedSDK.SempThreadState(
+                    phase: .ready,
+                    failure: nil,
+                    type: .chat,
+                    threadId: "t1",
+                    title: nil,
+                    subject: nil,
+                    tick: nil,
+                    entries: [],
+                    hasOlder: !asking,
+                    loadingOlder: !asking,
+                    attachments: [],
+                    canAttach: !asking,
+                    sending: !asking,
+                    notice: nil,
+                    actionFailed: false,
+                    actionFailure: nil,
+                    asking: asking
+                )
+            )
+            XCTAssertEqual(state.isAsking, asking)
+        }
+    }
+
     func testPhasesMapToLoadingReadyAndFailureWithItsReason() {
         XCTAssertEqual(SempPhase(SharedSDK.SempChatsPhase.loading, failure: nil), .loading)
         XCTAssertEqual(SempPhase(SharedSDK.SempChatsPhase.ready, failure: nil), .ready)
@@ -108,6 +137,26 @@ final class SharedSempValueMappingTests: XCTestCase {
         XCTAssertEqual(SempPhase(SharedSDK.SempRunPhase.ready, failure: nil), .ready)
         XCTAssertEqual(SempPhase(SharedSDK.SempApprovalsPhase.loading, failure: nil), .loading)
         XCTAssertEqual(SempPhase(SharedSDK.SempAgentPhase.error, failure: .unavailable), .failure(.unavailable))
+    }
+
+    func testTheStatusMapsWhetherTranscriptsAreSwitchedOn() {
+        for enabled in [true, false] {
+            let state = SharedSempStatusScreenModel.state(
+                SharedSDK.SempStatusState(
+                    phase: .ready,
+                    failure: nil,
+                    issues: [],
+                    services: [],
+                    resolved: [],
+                    historyOpen: true,
+                    transcriptsEnabled: enabled
+                )
+            )
+            XCTAssertEqual(
+                state,
+                CoreKit.SempStatusState(phase: .ready, historyOpen: true, transcriptsEnabled: enabled)
+            )
+        }
     }
 
     func testAnApprovalMapsItsDescriptionRiskOriginAndDecision() {
@@ -129,7 +178,9 @@ final class SharedSempValueMappingTests: XCTestCase {
             decision: .conflict,
             conflictKey: "approval.conflict.deleted",
             decisionFailed: true,
-            decisionFailure: .unavailable
+            decisionFailure: .unavailable,
+            spaceId: "s1",
+            spaceName: "Family"
         )
         let mapped = SempApprovalItem(item)
         XCTAssertEqual(mapped.descriptionKey, "approval.itemDelete")
@@ -142,6 +193,8 @@ final class SharedSempValueMappingTests: XCTestCase {
         XCTAssertEqual(mapped.decisionFailure, .unavailable)
         XCTAssertEqual(mapped.heartbeatName, "Weekly")
         XCTAssertTrue(mapped.breaksLink)
+        XCTAssertEqual(mapped.spaceId, "s1")
+        XCTAssertEqual(mapped.spaceName, "Family")
     }
 
     func testEveryApprovalEnumMaps() {
@@ -155,6 +208,23 @@ final class SharedSempValueMappingTests: XCTestCase {
                 .map(SempDecisionState.init),
             [.pending, .approving, .rejecting, .queued, .executed, .rejected, .conflict]
         )
+    }
+
+    func testAFindingMapsItsKindAndAnswers() {
+        for (shared, expected) in [
+            (SharedSDK.SempFindingKind.permission, SempFindingKind.permission),
+            (.behavior, .behavior)
+        ] {
+            let finding = SharedSDK.SempFinding(
+                id: "f1", kind: shared, claim: "Sends mail", blocking: true, canAllow: true, canForbid: false
+            )
+            XCTAssertEqual(
+                SempFinding(finding),
+                SempFinding(
+                    id: "f1", kind: expected, claim: "Sends mail", blocking: true, canAllow: true, canForbid: false
+                )
+            )
+        }
     }
 
     func testRunValuesMap() {

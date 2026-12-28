@@ -5,12 +5,16 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.AccountDevice
 import cz.alldots.app.domain.AccountRepository
 import cz.alldots.app.domain.AccountSummary
+import cz.alldots.app.domain.AccountTrashRepository
+import cz.alldots.app.domain.OfflineStatus
+import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SessionStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -71,6 +75,24 @@ class ProfileViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(ProfilePhase.CONTENT, vm.state.value.phase)
         assertEquals(FIGURES, vm.state.value.figures)
+        vm.close()
+    }
+
+    @Test fun `the changes that wait for the server are counted as they change`() = runTest(dispatcher) {
+        val status = MutableStateFlow(OfflineStatus(offline = true, waiting = 2, failed = 0))
+        val source = object : OfflineStatusSource {
+            override val status = status
+            override suspend fun forgetFailures() = Unit
+            override suspend fun retry(id: String) = Unit
+            override suspend fun discard(id: String) = Unit
+        }
+        val vm = accountFactory(ScriptedProfileAccount(), FakeAuthRepository(initial = signedIn), offline = source)
+            .profileViewModel()
+        runCurrent()
+        assertEquals(2, vm.state.value.unsentChanges)
+        status.value = OfflineStatus(offline = false, waiting = 0, failed = 0)
+        runCurrent()
+        assertEquals(0, vm.state.value.unsentChanges)
         vm.close()
     }
 
@@ -141,6 +163,37 @@ class ProfileViewModelTest : MainDispatcherTest() {
             assertEquals(3, vm.state.value.figures?.problemCount)
             vm.close()
         }
+
+    @Test fun `the number of deleted things adds what the shared projects hold`() = runTest(dispatcher) {
+        val trash = object : AccountTrashRepository by AccountUnusedTrash {
+            override suspend fun sharedCount() = 7
+        }
+        val vm = accountFactory(ScriptedProfileAccount(), FakeAuthRepository(initial = signedIn), trash = trash)
+            .profileViewModel()
+        runCurrent()
+
+        assertEquals(FIGURES.trashCount + 7, vm.state.value.figures?.trashCount)
+        vm.close()
+    }
+
+    @Test fun `a change of a shared tenant counts the deleted things again`() = runTest(dispatcher) {
+        val sharedChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        var deleted = 7
+        val trash = object : AccountTrashRepository by AccountUnusedTrash {
+            override suspend fun sharedCount() = deleted
+        }
+        val auth = FakeAuthRepository(initial = signedIn)
+        val vm = accountFactory(ScriptedProfileAccount(), auth, trash = trash, sharedChanges = sharedChanges)
+            .profileViewModel()
+        runCurrent()
+        deleted = 3
+
+        sharedChanges.emit(Unit)
+        runCurrent()
+
+        assertEquals(FIGURES.trashCount + 3, vm.state.value.figures?.trashCount)
+        vm.close()
+    }
 
     @Test fun `a change of the window reads the figures again and the new trash count replaces the old`() =
         runTest(dispatcher) {

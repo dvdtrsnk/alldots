@@ -2,19 +2,16 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The Apple Shortcuts triggers of this device with a switch each: a night's switch turns the shortcut off for that
-/// night only, so a morning automation does not run when the person does not want it.
+/// The Apple Shortcuts triggers the person set up with a switch each: a night's switch turns the shortcut off for that
+/// night only, so a morning automation does not run when the person does not want it. The switches show the shared
+/// state, which writes a change to the server at once.
 struct SleepNightTriggers: View {
 
     // MARK: - Dependencies
-    let night: String
+    let triggers: [SleepShortcutTrigger]
+    let skipped: Set<String>
     let alarmRings: Bool
-
-    // MARK: - State
-    @State private var triggers: [SleepShortcutTrigger] = []
-    @State private var skipped: Set<String> = []
-
-    private let store = SleepTriggerStore.standard
+    let send: (SleepAction) -> Void
 
     // MARK: - Body
     var body: some View {
@@ -38,20 +35,14 @@ struct SleepNightTriggers: View {
                     .padding(.horizontal, Theme.Spacing.medium)
             }
         }
-        .onAppear(perform: reload)
-        .onChange(of: night) { reload() }
     }
 
     // MARK: - Private
     private func row(_ trigger: SleepShortcutTrigger) -> some View {
         let rings = alarmRings || trigger.anchor != .alarm
-        return Toggle(isOn: Binding(
-            get: { rings && !skipped.contains(trigger.id) },
-            set: { isOn in
-                store.setSkipped(!isOn, id: trigger.id, night: night)
-                skipped = store.skips()[night] ?? []
-            }
-        )) {
+        return Toggle(isOn: SleepBindings.isOn(rings && !skipped.contains(trigger.id)) { isOn in
+            send(.triggers(.setSkipped(id: trigger.id, skipped: !isOn)))
+        }) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: SleepTriggerText.shortcutName(of: trigger))
                 Text(verbatim: trigger.code)
@@ -62,10 +53,5 @@ struct SleepNightTriggers: View {
         .disabled(!rings)
         .padding(Theme.Spacing.medium)
         .accessibilityIdentifier(SleepIdentifiers.nightTriggerPrefix + trigger.code)
-    }
-
-    private func reload() {
-        triggers = store.load()
-        skipped = store.skips()[night] ?? []
     }
 }

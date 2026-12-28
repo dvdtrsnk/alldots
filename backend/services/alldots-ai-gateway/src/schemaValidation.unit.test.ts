@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { compileResponseSchema } from "./schemaValidation.js";
+import { compileResponseSchema, InvalidResponseSchemaError } from "./schemaValidation.js";
 
 /**
  * Copy of the schema owned by `services/alldots-transcribe/src/transcriptSummary.ts`, which cannot be
@@ -67,5 +67,37 @@ describe("compileResponseSchema accepts the meetingNotes schema (issue #1695)", 
     ["a non-array of decisions", { ...NOTES, decisions: "Ship", actionItems: [] }],
   ])("rejects %s", (_label, content) => {
     expect(compileResponseSchema(MEETING_NOTES_RESPONSE_SCHEMA)(content)).toBe(false);
+  });
+});
+
+describe("compileResponseSchema compiles each request's schema on its own", () => {
+  it("accepts the same schema with an $id on every request", () => {
+    const text = JSON.stringify({ $id: "https://example.test/answer.json", type: "object" });
+    expect(() => compileResponseSchema(JSON.parse(text))).not.toThrow();
+    expect(() => compileResponseSchema(JSON.parse(text))).not.toThrow();
+  });
+});
+
+describe("compileResponseSchema nesting depth", () => {
+  function nested(depth: number, wrap: (inner: unknown) => unknown): unknown {
+    let node: unknown = { type: "string" };
+    for (let level = 0; level < depth; level += 1) node = wrap(node);
+    return node;
+  }
+
+  it.each([
+    ["array nesting", (inner: unknown) => [inner]],
+    ["object nesting", (inner: unknown) => ({ a: inner })],
+  ])("rejects %s deeper than the limit as an invalid schema, not a stack overflow", (_label, wrap) => {
+    const schema = { type: "object", properties: { deep: nested(5000, wrap) } };
+    expect(() => compileResponseSchema(schema)).toThrow(InvalidResponseSchemaError);
+    expect(() => compileResponseSchema(schema)).toThrow(/nested too deeply/);
+  });
+
+  it("compiles a schema nested about ten levels", () => {
+    const schema = nested(10, (inner) => ({ type: "object", properties: { child: inner } }));
+    const validate = compileResponseSchema(schema);
+    expect(validate({ child: { child: {} } })).toBe(true);
+    expect(validate({ child: { child: "x" } })).toBe(false);
   });
 });

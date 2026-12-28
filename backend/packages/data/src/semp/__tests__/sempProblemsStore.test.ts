@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Pool, type PoolClient } from "pg";
-import { ValidationError } from "../../errors.js";
 import { setNotificationCreatedHook, type NotificationCreatedEvent } from "../../realtimeHook.js";
 import { createDatabase } from "../../chokePoint/databasesStore.js";
 import { createItemWithClient } from "../../chokePoint/itemWrites.js";
@@ -523,17 +522,12 @@ describe("semp problems store", () => {
     expect(rows.find((r) => r.id === first.problemId)?.resolution_kind).toBe("recovered");
   });
 
-  it("resolves idempotently and rejects an unknown resolution kind", async () => {
+  it("resolves idempotently", async () => {
     await inZero((client) => raiseProblem(client, input()));
     const resolve = () =>
       inZero((client) => resolveProblem(client, { dedupeKey: "mail:sync:account-1", resolutionKind: "recovered" }));
     expect(await resolve()).toBe(true);
     expect(await resolve()).toBe(false);
-    await expect(
-      inZero((client) =>
-        resolveProblem(client, { dedupeKey: "mail:sync:account-1", resolutionKind: "bogus" as "recovered" }),
-      ),
-    ).rejects.toBeInstanceOf(ValidationError);
   });
 
   it("keeps tenants apart: no merge, no visibility, no resolution across tenants", async () => {

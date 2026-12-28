@@ -14,17 +14,24 @@ export interface ReindexItemSearchInput {
   text: string;
 }
 
+/**
+ * Code points of a message the search vector covers. Postgres refuses a tsvector over 1 MiB, and message and
+ * attachment text is unbounded, so without this a long body would make the storing statement fail. The text itself
+ * is stored whole.
+ */
+const MAIL_SEARCH_MAX_CODE_POINTS = 50_000;
+
 export async function reindexItemSearch(client: Queryable, input: ReindexItemSearchInput): Promise<void> {
   // Postgres text cannot hold U+0000, which text extracted from a PDF attachment can carry; it is no word.
   const text = input.text.replaceAll("\u0000", " ");
   // A repeat rebuild keeps the timestamp when both vector and database are unchanged.
   await client.query(
     `INSERT INTO item_search_index (item_id, database_id, search_vector, updated_at)
-     VALUES ($1, $2, to_tsvector('czech', $3) || to_tsvector('czech_simple', $3), now())
+     VALUES ($1, $2, to_tsvector('czech', left($3, $4)) || to_tsvector('czech_simple', left($3, $4)), now())
      ON CONFLICT (item_id) DO UPDATE SET search_vector = EXCLUDED.search_vector, database_id = EXCLUDED.database_id, updated_at = now()
      WHERE item_search_index.search_vector IS DISTINCT FROM EXCLUDED.search_vector
         OR item_search_index.database_id IS DISTINCT FROM EXCLUDED.database_id`,
-    [input.itemId, input.databaseId, text],
+    [input.itemId, input.databaseId, text, MAIL_SEARCH_MAX_CODE_POINTS],
   );
 }
 

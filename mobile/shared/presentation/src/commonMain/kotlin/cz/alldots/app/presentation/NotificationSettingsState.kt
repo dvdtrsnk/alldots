@@ -19,12 +19,16 @@ data class NotificationChoices(
     val badgeInbox: Boolean,
 )
 
-/** The notification settings; [writeFailure] is the last change the server refused, which was taken back. */
+/**
+ * The notification settings; [writeFailure] is the last change the server refused, which was taken back. [saving] is
+ * `true` while a change is being written.
+ */
 data class NotificationSettingsState(
     val phase: NotificationSettingsPhase = NotificationSettingsPhase.LOADING,
     val failure: FailureKind? = null,
     val choices: NotificationChoices? = null,
     val writeFailure: Failed? = null,
+    val saving: Boolean = false,
 )
 
 sealed interface NotificationSettingsAction {

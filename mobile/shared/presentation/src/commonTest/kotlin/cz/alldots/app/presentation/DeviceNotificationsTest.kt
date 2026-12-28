@@ -13,10 +13,13 @@ import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.LoadAppBadge
 import cz.alldots.app.domain.LoadDeviceReminders
-import cz.alldots.app.domain.LoadSleepMoments
+import cz.alldots.app.domain.LoadSleepSchedule
 import cz.alldots.app.domain.PushRepository
 import cz.alldots.app.domain.RegisterPushSubscription
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SleepShortcutTrigger
+import cz.alldots.app.domain.SleepTriggerAnchor
+import cz.alldots.app.domain.SleepTriggerKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
@@ -167,7 +170,97 @@ class DeviceNotificationsTest {
             mapOf("task_id" to "t1") to NotificationTarget.Task("t1"),
             mapOf("event_id" to "") to null,
             mapOf("notification_id" to "n1", "link_href" to "/approvals") to null,
+            mapOf("notification_id" to "n1", "link_href" to "?page=space-invitations") to NotificationTarget.Spaces,
+            mapOf("link_href" to "/?page=spaces", "space_id" to "s1", "space_name" to "Rodina") to
+                NotificationTarget.Spaces,
+            mapOf("link_href" to "/inbox?x=1&page=spaces") to NotificationTarget.Spaces,
+            mapOf("link_href" to "?page=devices") to null,
+            mapOf("link_href" to "?page=spaces-archive") to null,
+            mapOf("link_href" to "") to null,
+            mapOf("event_id" to "e1", "link_href" to "?page=spaces") to NotificationTarget.Event("e1"),
+            mapOf("event_id" to "e1", "space_id" to "S1") to NotificationTarget.Event("e1", "S1"),
+            mapOf("event_id" to "e1", "space_id" to " ") to NotificationTarget.Event("e1"),
+            mapOf("task_id" to "t1", "space_id" to "S1") to NotificationTarget.Task("t1", "S1"),
             emptyMap<String, String>() to null,
+        )
+        val notifications = notifications()
+        for ((payload, target) in cases) assertEquals(target, notifications.target(payload), "$payload")
+    }
+
+    @Test fun `a tapped assignment names the task and the space it is in`() {
+        val cases: List<Pair<Map<String, String>, NotificationTarget?>> = listOf(
+            mapOf(
+                "link_href" to "?page=task&id=T1",
+                "space_id" to "S1",
+                "space_name" to "Rodina",
+                "notification_id" to "n1",
+            ) to NotificationTarget.Task("T1", "S1"),
+            mapOf("link_href" to "/?x=1&id=T1&page=task", "space_id" to "S1") to NotificationTarget.Task("T1", "S1"),
+            mapOf("link_href" to "?page=task&id=T1") to NotificationTarget.Task("T1", null),
+            mapOf("link_href" to "?page=task&id=T1", "space_id" to "") to NotificationTarget.Task("T1", null),
+            mapOf("link_href" to "?page=task&id=T1", "space_id" to " ") to NotificationTarget.Task("T1", null),
+            mapOf("task_id" to "T2", "link_href" to "?page=task&id=T1", "space_id" to "S1") to
+                NotificationTarget.Task("T2", "S1"),
+            mapOf("link_href" to "?page=task", "space_id" to "S1") to null,
+            mapOf("link_href" to "?page=task&id=", "space_id" to "S1") to null,
+            mapOf("link_href" to "?page=tasks&id=T1", "space_id" to "S1") to null,
+        )
+        val notifications = notifications()
+        for ((payload, target) in cases) assertEquals(target, notifications.target(payload), "$payload")
+    }
+
+    @Test fun `a tapped link of the sharing names the invitations the project or the projects`() {
+        val cases: List<Pair<Map<String, String>, NotificationTarget?>> = listOf(
+            mapOf("link_href" to "?page=project-invitations") to NotificationTarget.ProjectInvitations,
+            mapOf("link_href" to "?page=project&id=P1&space=S1") to NotificationTarget.Project("P1", "S1"),
+            mapOf("link_href" to "/?space=S1&id=P1&page=project", "space_id" to "S9") to
+                NotificationTarget.Project("P1", "S1"),
+            mapOf("link_href" to "?page=projects") to NotificationTarget.Projects,
+            mapOf("link_href" to "?page=project&space=S1") to null,
+            mapOf("link_href" to "?page=project&id=P1") to null,
+            mapOf("link_href" to "?page=project&id=&space=S1") to null,
+            mapOf("link_href" to "?page=project&id=P1&space=") to null,
+            mapOf("link_href" to "?page=project&id= &space=S1") to null,
+            mapOf("link_href" to "?page=project") to null,
+            mapOf("link_href" to "?page=projects-archive") to null,
+            mapOf("link_href" to "?page=space-invitations") to NotificationTarget.Spaces,
+            mapOf("link_href" to "?page=spaces") to NotificationTarget.Spaces,
+            mapOf("event_id" to "e1", "link_href" to "?page=projects") to NotificationTarget.Event("e1"),
+            mapOf("link_href" to "?page=projects&approvalRequestId=A1") to NotificationTarget.Approval("A1"),
+        )
+        val notifications = notifications()
+        for ((payload, target) in cases) assertEquals(target, notifications.target(payload), "$payload")
+    }
+
+    @Test fun `a tapped link of an item names it its database and its space`() {
+        val cases: List<Pair<String, NotificationTarget?>> = listOf(
+            "?page=item&id=I1&database=events" to NotificationTarget.Item("I1", "events"),
+            "?page=item&id=I1&database=events&space=S1" to NotificationTarget.Item("I1", "events", "S1"),
+            "/?space=S1&database=files&id=I1&page=item" to NotificationTarget.Item("I1", "files", "S1"),
+            "?page=item&id=I1&database=events&space=" to NotificationTarget.Item("I1", "events"),
+            "?page=item&database=events" to null,
+            "?page=item&id=&database=events" to null,
+            "?page=item&id= &database=events" to null,
+            "?page=item&id=I1" to null,
+            "?page=item&id=I1&database=" to null,
+            "?page=item&id=I1&database= " to null,
+        )
+        val notifications = notifications()
+        for ((link, target) in cases) assertEquals(target, notifications.target(mapOf("link_href" to link)), link)
+    }
+
+    @Test fun `a tapped approval names the request and the space it is in`() {
+        val chat = "?page=semp-chats&tab=semp&approvalRequestId=A1"
+        val cases: List<Pair<Map<String, String>, NotificationTarget?>> = listOf(
+            mapOf("link_href" to chat, "notification_id" to "n1") to NotificationTarget.Approval("A1"),
+            mapOf("link_href" to chat, "space_id" to "S1", "space_name" to "Rodina") to
+                NotificationTarget.Approval("A1", "S1"),
+            mapOf("link_href" to "?page=inbox&approvalRequestId=A1") to NotificationTarget.Approval("A1"),
+            mapOf("link_href" to "?page=inbox&approvalRequestId=A1", "space_id" to "S1") to
+                NotificationTarget.Approval("A1", "S1"),
+            mapOf("link_href" to chat, "space_id" to " ") to NotificationTarget.Approval("A1"),
+            mapOf("link_href" to "?page=inbox&approvalRequestId=", "space_id" to "S1") to null,
+            mapOf("link_href" to "?page=inbox") to null,
         )
         val notifications = notifications()
         for ((payload, target) in cases) assertEquals(target, notifications.target(payload), "$payload")
@@ -179,6 +272,15 @@ class DeviceNotificationsTest {
         val task = DeviceReminder("t1:b", DeviceReminderKind.TASK, "t1", "Call", "f", "s")
         assertEquals(NotificationTarget.Event("e1"), notifications.target(notifications.payload(event)))
         assertEquals(NotificationTarget.Task("t1"), notifications.target(notifications.payload(task)))
+    }
+
+    @Test fun `the payload of a space reminder leads back to its item in the space`() {
+        val notifications = notifications()
+        val event = DeviceReminder("e1:a", DeviceReminderKind.EVENT, "e1", "Dinner", "f", "s", spaceId = "S1")
+        val task = DeviceReminder("t1:b", DeviceReminderKind.TASK, "t1", "Call", "f", "s", spaceId = "S1")
+        assertEquals("S1", notifications.payload(event)["space_id"])
+        assertEquals(NotificationTarget.Event("e1", "S1"), notifications.target(notifications.payload(event)))
+        assertEquals(NotificationTarget.Task("t1", "S1"), notifications.target(notifications.payload(task)))
     }
 
     @Test fun `a silent push asks for the reminders or the sleep alarms by its kind`() {
@@ -195,14 +297,16 @@ class DeviceNotificationsTest {
     }
 
     @Test fun `the planned nights come with their bedtime and wake time in the device's zone`() = runTest {
-        val night = sleepFridayNight()
+        val trigger = SleepShortcutTrigger("t1", SleepTriggerAnchor.ALARM, -15, "wind-down", SleepTriggerKind.CUSTOM)
+        val night = sleepFridayNight().copy(skippedTriggerIds = listOf("t1"))
+        val settings = sleepSettings().copy(turnsOffSleepFocus = true, shortcutTriggers = listOf(trigger))
         val withNight = FakeSleepRepository(
-            sleepContent(sleepOverview()),
+            sleepContent(sleepOverview(settings = settings)),
             nightsAnswer = RepositoryResult.Content(listOf(night)),
         )
-        val off = FakeSleepRepository(sleepContent(sleepOverview(settings = sleepSettings().copy(enabled = false))))
+        val off = FakeSleepRepository(sleepContent(sleepOverview(settings = settings.copy(enabled = false))))
         val failing = FakeSleepRepository(
-            sleepContent(sleepOverview()),
+            sleepContent(sleepOverview(settings = settings)),
             nightsAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE),
         )
         fun notifications(sleep: FakeSleepRepository) = DeviceNotifications(
@@ -211,22 +315,33 @@ class DeviceNotificationsTest {
             LoadAppBadge(ScriptedPush(), StoredPrefs),
             emptyFlow(),
             zone = { TimeZone.UTC },
-            loadSleepMoments = LoadSleepMoments(sleep),
+            loadSleepSchedule = LoadSleepSchedule(sleep),
+        )
+        val items = listOf(
+            SleepTriggerItem("t1", SleepTriggerMoment.ALARM, -15, "wind-down", SleepTriggerType.CUSTOM),
         )
 
-        val moment = notifications(withNight).sleepMoments("${night.night}T00:00:00Z").orEmpty().single()
+        val schedule = notifications(withNight).sleepSchedule("${night.night}T00:00:00Z")
 
-        val expected = DeviceSleepMoment(
+        val moment = DeviceSleepMoment(
             "${night.night}",
             "${night.night}T23:00:00Z",
             "${night.night.plusDays(1)}T06:45:00Z",
             true,
+            listOf("t1"),
         )
-        assertEquals(expected, moment)
-        assertEquals(emptyList(), notifications(off).sleepMoments("${night.night}T00:00:00Z"))
-        assertNull(notifications(withNight).sleepMoments("later"))
-        assertNull(notifications(failing).sleepMoments("${night.night}T00:00:00Z"))
-        assertEquals(emptyList(), notifications(withNight).sleepMoments("${night.night.plusDays(1)}T12:00:00Z"))
-        assertNull(notifications().sleepMoments("${night.night}T00:00:00Z"))
+        assertEquals(DeviceSleepSchedule(listOf(moment), items, true), schedule)
+        assertEquals(
+            DeviceSleepSchedule(emptyList(), items, true),
+            notifications(off).sleepSchedule("${night.night}T00:00:00Z"),
+            "the triggers and the focus switch come with the settings also while the plan is off",
+        )
+        assertNull(notifications(withNight).sleepSchedule("later"))
+        assertNull(notifications(failing).sleepSchedule("${night.night}T00:00:00Z"))
+        assertEquals(
+            emptyList(),
+            notifications(withNight).sleepSchedule("${night.night.plusDays(1)}T12:00:00Z")?.moments,
+        )
+        assertNull(notifications().sleepSchedule("${night.night}T00:00:00Z"))
     }
 }

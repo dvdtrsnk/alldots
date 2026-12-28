@@ -18,6 +18,7 @@ import { seedSystem } from "../../seed/seedSystem.js";
 import {
   createRuntimeRolePool,
   createTestTenant,
+  enableAppModulesForTest,
   getTestPool,
   resetDatabase,
   withTenantTransaction,
@@ -103,8 +104,12 @@ function world(tenantId: string) {
     return item.id;
   }
 
-  /** As the transcription process writes it: a user's write may not set `status`. */
+  /**
+   * As the transcription process writes it: a user's write may not set `status`. The Journal day lists a transcript
+   * only while the `transcripts` app module is on, so this switches it on.
+   */
   async function createTranscript(name: string, status: string): Promise<string> {
+    await inTenant(() => enableAppModulesForTest(dataPool, "transcripts"));
     const id = await databaseId("transcripts");
     const item = await inTenant(() =>
       withTransaction(dataPool, (client) =>

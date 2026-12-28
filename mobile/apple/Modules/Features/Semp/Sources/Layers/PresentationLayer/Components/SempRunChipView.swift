@@ -36,11 +36,7 @@ struct SempRunChipView: View {
 private extension SempRunChipView {
 
     var summary: String {
-        let steps = String(
-            format: String(localized: "semp.run.steps", bundle: .module),
-            locale: .current,
-            chip.stepCount
-        )
+        let steps = chip.stepsText
         let time = SempTime.duration(milliseconds: chip.durationMs)
         switch chip.state {
         case .ok: return "\(steps) · \(time)"
@@ -61,7 +57,7 @@ private extension SempRunChipView {
         VStack(alignment: .leading, spacing: 8) {
             switch chip.stepsPhase {
             case .none, .loading:
-                ProgressView().controlSize(.small)
+                EmptyView()
             case .error:
                 Text("semp.run.stepsFailed", bundle: .module).font(.footnote).foregroundStyle(.secondary)
             case .ready:

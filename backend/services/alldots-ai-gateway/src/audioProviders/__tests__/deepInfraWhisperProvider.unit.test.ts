@@ -55,6 +55,25 @@ describe("createDeepInfraWhisperProvider", () => {
     );
   });
 
+  it("cancels the body of an error response", async () => {
+    let cancelled = false;
+    const body = new ReadableStream({
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 500 })));
+
+    await expect(
+      createDeepInfraWhisperProvider("test-key").transcribe({
+        audio: new Uint8Array(),
+        filename: "chunk.opus",
+        mimeType: "audio/ogg",
+      }),
+    ).rejects.toThrow("DeepInfra responded with HTTP 500");
+    expect(cancelled).toBe(true);
+  });
+
   it("rejects a malformed provider shape", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ text: "missing segments" }))));
 

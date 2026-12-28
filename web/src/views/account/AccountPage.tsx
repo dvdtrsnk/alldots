@@ -1,121 +1,90 @@
 import { useState, type FormEvent } from "react";
-import { EmptyState, ErrorState, LoadingState } from "../../components/StateViews.js";
-import { useLocale, useTranslate } from "../../i18n/index.js";
-import type { Locale, MessageKey } from "../../i18n/messages.js";
-import { formatDateTime } from "../../i18n/format.js";
+import { useTranslate } from "../../i18n/index.js";
 import { OperationError, toOperationError } from "../../api/genericOperations.js";
-import type { AccountOperations, TenantExport, TenantExportStatus } from "../../api/accountOperations.js";
-import { useAsyncResource } from "../mailbox/useAsyncResource.js";
-
-const EXPORT_STATUS_KEYS: Record<TenantExportStatus, MessageKey> = {
-  pending: "account.exports.status.pending",
-  running: "account.exports.status.running",
-  ready: "account.exports.status.ready",
-  failed: "account.exports.status.failed",
-};
+import { SpaceOwnershipPendingError, type AccountOperations } from "../../api/accountOperations.js";
+import type { SharedProject, SharedProjectOperations } from "../../api/sharedProjectOperations.js";
+import { useAsyncResource, type AsyncResource } from "../mailbox/useAsyncResource.js";
+import { SharedProjectsSection } from "../sharedProjects/SharedProjectsSection.js";
+import { useRefreshableResource } from "../sharedProjects/useRefreshableResource.js";
+import { ExportSection } from "./ExportSection.js";
 
 /**
- * The caller's own account page (issue #1083): the data export and self-deletion. Export requests
+ * The caller's own account page: the data export, the shared projects and self-deletion. Export requests
  * and the download links go through `operations`; deleting the account re-checks the password on
  * the server, and a success hands control to `onAccountDeleted`, which ends the session. The page
- * never touches `window.location` itself.
+ * never touches `window.location` itself. `sharedProjectOperations` serves the shared projects: before the
+ * password is entered the page says what the deletion does to them, and after a deletion refused because the
+ * caller still shares projects with other members it names those projects.
  */
 export function AccountPage({
   operations,
+  sharedProjectOperations,
   onAccountDeleted,
 }: {
   operations: AccountOperations;
+  sharedProjectOperations: SharedProjectOperations;
   onAccountDeleted: () => void;
 }) {
-  return (
-    <section className="account-page">
-      <ExportSection operations={operations} />
-      <DeleteSection operations={operations} onAccountDeleted={onAccountDeleted} />
-    </section>
-  );
-}
-
-function ExportSection({ operations }: { operations: AccountOperations }) {
   const t = useTranslate();
-  const locale = useLocale();
-  const { resource, reload } = useAsyncResource(() => operations.listExports(), [operations]);
-  const [requesting, setRequesting] = useState(false);
-  const [requestError, setRequestError] = useState<string | null>(null);
+  const { resource: projects, reload } = useRefreshableResource(
+    () => sharedProjectOperations.listSharedProjects(),
+    [sharedProjectOperations],
+  );
+  const [refusedSpaceIds, setRefusedSpaceIds] = useState<readonly string[] | null>(null);
 
-  const onRequestExport = async () => {
-    setRequesting(true);
-    setRequestError(null);
-    try {
-      await operations.requestExport();
-      reload();
-    } catch (error) {
-      setRequestError(toOperationError(error).message);
-    } finally {
-      setRequesting(false);
-    }
+  const onChanged = () => {
+    setRefusedSpaceIds(null);
+    reload();
   };
 
   return (
-    <section className="account-exports">
-      <h2>{t("account.exports.title")}</h2>
-      <p>{t("account.exports.description")}</p>
-      <div className="account-exports__actions">
-        <button type="button" className="button" onClick={onRequestExport} disabled={requesting}>
-          {t("account.exports.request")}
-        </button>
-        <button type="button" className="button" onClick={reload}>
-          {t("account.exports.refresh")}
-        </button>
-      </div>
-      {requestError ? <p role="alert">{t("account.exports.requestFailed", { message: requestError })}</p> : null}
-
-      {resource.status === "loading" ? <LoadingState /> : null}
-      {resource.status === "failed" ? <ErrorState error={resource.error} onRetry={reload} /> : null}
-      {resource.status === "ready" && resource.value.length === 0 ? (
-        <EmptyState message={t("account.exports.empty")} />
-      ) : null}
-      {resource.status === "ready" && resource.value.length > 0 ? (
-        <ul className="account-exports__list">
-          {resource.value.map((item) => (
-            <ExportRow key={item.id} operations={operations} item={item} locale={locale} />
-          ))}
-        </ul>
-      ) : null}
+    <section className="account-page">
+      <ExportSection
+        operations={operations}
+        heading="h2"
+        description={t("account.exports.description")}
+        requestFailureMessage={(error) =>
+          t("account.exports.requestFailed", { message: toOperationError(error).message })
+        }
+      />
+      <SharedProjectsSection
+        projects={projects}
+        onRetry={reload}
+        operations={sharedProjectOperations}
+        onChanged={onChanged}
+      />
+      <DeleteSection
+        operations={operations}
+        sharedProjectOperations={sharedProjectOperations}
+        projects={projects}
+        refusedSpaceIds={refusedSpaceIds}
+        onAttempt={() => setRefusedSpaceIds(null)}
+        onRefused={(spaceIds) => {
+          setRefusedSpaceIds(spaceIds);
+          // The projects may have changed since they were read, so a refusal reads them again.
+          reload();
+        }}
+        onAccountDeleted={onAccountDeleted}
+      />
     </section>
-  );
-}
-
-function ExportRow({
-  operations,
-  item,
-  locale,
-}: {
-  operations: AccountOperations;
-  item: TenantExport;
-  locale: Locale;
-}) {
-  const t = useTranslate();
-  return (
-    <li className="account-exports__row">
-      <span>{t("account.exports.createdAt", { when: formatDateTime(locale, item.createdAt) })}</span>
-      <span>{t(EXPORT_STATUS_KEYS[item.status])}</span>
-      {item.status === "ready" ? (
-        <>
-          <a href={operations.exportDownloadUrl(item.id)} download>
-            {t("account.exports.download")}
-          </a>
-          <span>{t("account.exports.expiresAt", { when: formatDateTime(locale, item.expiresAt) })}</span>
-        </>
-      ) : null}
-    </li>
   );
 }
 
 function DeleteSection({
   operations,
+  sharedProjectOperations,
+  projects,
+  refusedSpaceIds,
+  onAttempt,
+  onRefused,
   onAccountDeleted,
 }: {
   operations: AccountOperations;
+  sharedProjectOperations: SharedProjectOperations;
+  projects: AsyncResource<SharedProject[]>;
+  refusedSpaceIds: readonly string[] | null;
+  onAttempt: () => void;
+  onRefused: (spaceIds: readonly string[]) => void;
   onAccountDeleted: () => void;
 }) {
   const t = useTranslate();
@@ -127,12 +96,17 @@ function DeleteSection({
     event.preventDefault();
     setPending(true);
     setMessage(null);
+    onAttempt();
     try {
       await operations.deleteAccount(password);
     } catch (error) {
       setPending(false);
       setPassword("");
-      setMessage(deleteFailureMessage(error, t));
+      if (error instanceof SpaceOwnershipPendingError) {
+        onRefused(error.spaceIds);
+      } else {
+        setMessage(deleteFailureMessage(error, t));
+      }
       return;
     }
     // The session ends with this call; the page is not shown again, so the pending flag is left set.
@@ -143,6 +117,7 @@ function DeleteSection({
     <section className="account-delete">
       <h2>{t("account.delete.title")}</h2>
       <p>{t("account.delete.warning")}</p>
+      <ProjectsOfDeletion projects={projects} operations={sharedProjectOperations} />
       <form onSubmit={onSubmit}>
         <label>
           {t("account.delete.password")}
@@ -159,7 +134,114 @@ function DeleteSection({
         </button>
       </form>
       {message ? <p role="alert">{message}</p> : null}
+      {refusedSpaceIds ? <RefusedForProjects spaceIds={refusedSpaceIds} projects={projects} /> : null}
     </section>
+  );
+}
+
+interface OwnProjects {
+  /** Without another active member; the server deletes them together with the account. */
+  alone: SharedProject[];
+  /** With other active members; the server refuses the deletion of the account while there is one. */
+  shared: SharedProject[];
+}
+
+async function readOwnProjects(
+  operations: SharedProjectOperations,
+  projects: readonly SharedProject[],
+): Promise<OwnProjects> {
+  const own = projects.filter((project) => project.role === "owner");
+  const read = await Promise.all(
+    own.map(async (project) => {
+      const active = (await operations.listMembers(project.spaceId)).filter((member) => member.state === "active");
+      // The caller is an active member of a project they own, so a second active member is somebody else.
+      return { project, shared: active.length > 1 };
+    }),
+  );
+  return {
+    alone: read.filter((entry) => !entry.shared).map((entry) => entry.project),
+    shared: read.filter((entry) => entry.shared).map((entry) => entry.project),
+  };
+}
+
+/**
+ * What deleting the account does to shared projects: the own ones deleted with it, the own ones that stand in its way
+ * and the ones of other people. Until the list and the members of the own projects are read, and when one of those
+ * reads fails, it says the same without names.
+ */
+function ProjectsOfDeletion({
+  projects,
+  operations,
+}: {
+  projects: AsyncResource<SharedProject[]>;
+  operations: SharedProjectOperations;
+}) {
+  const t = useTranslate();
+  const list = projects.status === "ready" ? projects.value : null;
+  const { resource } = useAsyncResource(
+    () => (list === null ? Promise.resolve(null) : readOwnProjects(operations, list)),
+    [operations, list],
+  );
+  const own = resource.status === "ready" ? resource.value : null;
+  const projectsLink = <a href="#shared-projects">{t("account.delete.projectsPending.open")}</a>;
+
+  return (
+    <div className="account-delete__projects">
+      {own ? (
+        <>
+          {own.alone.length > 0 ? (
+            <>
+              <p>{t("account.delete.projects.alone")}</p>
+              <ProjectNames projects={own.alone} />
+            </>
+          ) : null}
+          {own.shared.length > 0 ? (
+            <>
+              <p>{t("account.delete.projects.shared")}</p>
+              <ProjectNames projects={own.shared} />
+              {projectsLink}
+            </>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <p>{t("account.delete.projects.aloneUnnamed")}</p>
+          <p>{t("account.delete.projects.sharedUnnamed")}</p>
+          {projectsLink}
+        </>
+      )}
+      <p>{t("account.delete.projects.joined")}</p>
+    </div>
+  );
+}
+
+function ProjectNames({ projects }: { projects: readonly SharedProject[] }) {
+  return (
+    <ul>
+      {projects.map((project) => (
+        <li key={project.spaceId}>{project.name}</li>
+      ))}
+    </ul>
+  );
+}
+
+/** The refusal of a deletion while projects with other members are still shared: each by name, and the way to them. */
+function RefusedForProjects({
+  spaceIds,
+  projects,
+}: {
+  spaceIds: readonly string[];
+  projects: AsyncResource<SharedProject[]>;
+}) {
+  const t = useTranslate();
+  const refused = projects.status === "ready" ? projects.value.filter((p) => spaceIds.includes(p.spaceId)) : [];
+
+  return (
+    <div role="alert">
+      <p>{t("account.delete.projectsPending")}</p>
+      <ProjectNames projects={refused} />
+      <a href="#shared-projects">{t("account.delete.projectsPending.open")}</a>
+    </div>
   );
 }
 

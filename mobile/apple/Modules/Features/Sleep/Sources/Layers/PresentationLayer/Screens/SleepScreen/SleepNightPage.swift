@@ -27,9 +27,12 @@ struct SleepNightPage: View {
                     .padding(Theme.Spacing.medium)
                     .background(Theme.Colors.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                     .accessibilityIdentifier(SleepIdentifiers.alarm)
-                    if let night = state.night?.night {
-                        SleepNightTriggers(night: night, alarmRings: draft.alarm)
-                    }
+                    SleepNightTriggers(
+                        triggers: state.shortcutTriggers,
+                        skipped: Set(state.night?.skippedTriggerIds ?? []),
+                        alarmRings: draft.alarm,
+                        send: send
+                    )
                 }
                 Text(hint)
                     .font(.footnote)

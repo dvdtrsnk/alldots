@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import SharedSDK
 import XCTest
@@ -50,18 +51,14 @@ final class WakeDeviceTests: XCTestCase {
     // MARK: - The device services
     @MainActor
     func testFactoriesGivenTheSameDeviceServicesShareTheWakeSettingsAndOthersDoNot() throws {
-        let services = SharedDeviceNotifications(sessionStore: .memory).deviceServices
+        let services = SharedDeviceNotifications(memoryWakeCodes: ["123"]).deviceServices
         let first = SharedScreenModelFactory(sessionStore: .memory, deviceServices: services)
         let second = SharedScreenModelFactory(sessionStore: .memory, deviceServices: services)
         let apart = isolatedFactory()
-        let firstSettings = first.makeWakeSettings()
-        let secondSettings = second.makeWakeSettings()
-        let apartSettings = apart.makeWakeSettings()
 
-        firstSettings.send(.addCode("123"))
-
-        XCTAssertEqual(secondSettings.state.codes, ["123"])
-        XCTAssertEqual(apartSettings.state.codes, [])
+        XCTAssertEqual(first.makeWakeSettings().state.codes, ["123"])
+        XCTAssertEqual(second.makeWakeSettings().state.codes, ["123"])
+        XCTAssertEqual(apart.makeWakeSettings().state.codes, [])
     }
 
     // MARK: - The beep
@@ -93,6 +90,50 @@ final class WakeDeviceTests: XCTestCase {
         XCTAssertNotNil(beep.source)
         beep.stop()
         XCTAssertNil(beep.source)
+    }
+
+    @MainActor
+    func testTheBeepStartsAgainOnANewSourceWhenTheSystemStopsItsEngine() async throws {
+        let beep = DeviceAlarmBeep()
+        try XCTSkipUnless(beep.start(), "This host has no audio output to start the engine on")
+        beep.stop()
+        let playing = Task { await beep.play() }
+        while beep.source == nil { await Task.yield() }
+        let first = try XCTUnwrap(beep.source)
+
+        beep.engine.stop()
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: beep.engine)
+        try await waitUntil { beep.engine.isRunning && beep.source !== first }
+
+        XCTAssertTrue(beep.engine.isRunning, "The beep sounds again after the system stopped the engine")
+        XCTAssertNotNil(beep.source)
+        XCTAssertTrue(beep.source !== first, "The new output format needs a new source")
+
+        playing.cancel()
+        _ = await playing.value
+        XCTAssertNil(beep.source)
+        XCTAssertFalse(beep.engine.isRunning)
+    }
+
+    // MARK: - The camera's session
+    @MainActor
+    func testTheCameraIsUnavailableAfterASessionErrorAndWhileTheSystemInterruptsIt() async throws {
+        let scanner = DeviceCodeScanner()
+        let observers = scanner.observeSession()
+        defer { observers.forEach(NotificationCenter.default.removeObserver) }
+        XCTAssertEqual(scanner.state, .starting)
+
+        NotificationCenter.default.post(name: AVCaptureSession.runtimeErrorNotification, object: scanner.session)
+        try await waitUntil { scanner.state == .unavailable }
+        XCTAssertNil(scanner.frame)
+
+        #if os(iOS)
+        NotificationCenter.default.post(name: AVCaptureSession.interruptionEndedNotification, object: scanner.session)
+        try await waitUntil { scanner.state == .running }
+
+        NotificationCenter.default.post(name: AVCaptureSession.wasInterruptedNotification, object: scanner.session)
+        try await waitUntil { scanner.state == .unavailable }
+        #endif
     }
 
     // MARK: - The camera's codes
@@ -132,5 +173,14 @@ private extension WakeDeviceTests {
 
     static func isolatedDefaults() throws -> UserDefaults {
         try XCTUnwrap(UserDefaults(suiteName: "cz.alldots.tests.\(UUID().uuidString)"))
+    }
+
+    /// Notifications to a main-queue observer arrive on a later pass of the run loop.
+    @MainActor
+    func waitUntil(_ condition: @MainActor () -> Bool, line: UInt = #line) async throws {
+        for _ in 0..<300 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(condition(), "The state did not change in time", line: line)
     }
 }

@@ -1,48 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import {
-  withTransaction,
-  ChokePointError,
-  generateSchemaProjection,
-  toManifestLocale,
-  type SchemaDatabaseProjection,
-} from "@alldots/data";
-import type { ModuleDatabaseProjection } from "@alldots/module-registry";
+import { ChokePointError, toManifestLocale, describeModuleToolFailure } from "@alldots/data";
 import type { Pool } from "pg";
-import { toPublicErrorBody } from "./adapter/errorContract.js";
+import { toErrorResponseBody, toPublicErrorBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";
-import { runInTenant } from "@alldots/shared";
-import { authenticateRequest } from "./authHandler.js";
+import { openRequestScope } from "./adapter/requestScope.js";
+import { runFromEndedSpace } from "./adapter/movedPages.js";
 import { logger } from "./logger.js";
-
-/**
- * The declared facet bar property of each database, by key. A declaration is published only when the database has a
- * `select` or `multi_select` property of that key; any other declaration is a configuration error and throws naming
- * only the database key.
- */
-function resolveFacetBarProperties(
-  databases: readonly SchemaDatabaseProjection[],
-  declarations: readonly Pick<ModuleDatabaseProjection, "key" | "facetBarProperty">[],
-): Map<string, string> {
-  const declared = new Map(
-    declarations.flatMap(({ key, facetBarProperty }) =>
-      facetBarProperty === undefined ? [] : [[key, facetBarProperty] as const],
-    ),
-  );
-  const resolved = new Map<string, string>();
-  for (const database of databases) {
-    if (database.key === null) continue;
-    const propertyKey = declared.get(database.key);
-    if (propertyKey === undefined) continue;
-    const property = database.properties.find((candidate) => candidate.key === propertyKey);
-    if (property?.type !== "select" && property?.type !== "multi_select") {
-      throw new Error(
-        `The declared facet bar property of database '${database.key}' is not a select or multi_select property`,
-      );
-    }
-    resolved.set(database.key, propertyKey);
-  }
-  return resolved;
-}
+import { readSchemaBody, type ModuleRegistryOfSchema } from "./schemaBody.js";
 
 /**
  * The localized, system-wide projection of every database, property, option, view type and module
@@ -52,11 +16,8 @@ function resolveFacetBarProperties(
  * Locale comes only from the caller's `users.locale`; there is deliberately no parameter to
  * override it. Databases of a disabled app module, and the relation properties into them, are left out.
  */
-export function createSchemaRequestListener(
-  pool: Pool,
-  moduleRegistry: Parameters<typeof generateSchemaProjection>[1],
-) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+export function createSchemaRequestListener(pool: Pool, moduleRegistry: ModuleRegistryOfSchema) {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
 
     try {
@@ -65,9 +26,7 @@ export function createSchemaRequestListener(
         return;
       }
 
-      const identity = await authenticateRequest(pool, req);
-
-      await runInTenant(identity.tenantId, async () => {
+      const answer = async (identity: Awaited<ReturnType<typeof openRequestScope>>["identity"]) => {
         if (req.method !== "GET") {
           // RFC 7231 §6.5.5: a 405 response must include an Allow header.
           res.setHeader("Allow", "GET");
@@ -76,27 +35,26 @@ export function createSchemaRequestListener(
         }
 
         const locale = toManifestLocale(identity.user.locale);
-
-        const declarations = await moduleRegistry.getDatabases();
-        const projection = await withTransaction(pool, (client) =>
-          generateSchemaProjection(client, moduleRegistry, { locale, person: true }),
-        );
-        // Checked against the properties this response publishes; a refused declaration fails the request (500).
-        const facetBarProperties = resolveFacetBarProperties(projection.databases, declarations);
-        sendJson(res, 200, {
-          ...projection,
-          databases: projection.databases.map((db) => {
-            const facetBarProperty = db.key === null ? undefined : facetBarProperties.get(db.key);
-            return { ...db, ...(facetBarProperty === undefined ? {} : { facetBarProperty }) };
-          }),
-        });
-      });
-    } catch (err) {
-      if (err instanceof ChokePointError) {
-        sendJson(res, err.status, toPublicErrorBody(err));
+        sendJson(res, 200, await readSchemaBody(pool, moduleRegistry, locale));
+      };
+      let scope: Awaited<ReturnType<typeof openRequestScope>>;
+      try {
+        scope = await openRequestScope(pool, req, spaceId, "read");
+      } catch (error) {
+        await runFromEndedSpace(pool, { req, res, spaceId }, error, (session) => answer(session));
         return;
       }
-      logger.error({ err, method: req.method, path: url.pathname }, "Unexpected error handling request");
+      await scope.run(() => answer(scope.identity));
+    } catch (err) {
+      if (err instanceof ChokePointError) {
+        // A refusal in a space has the body every other route of the space form answers.
+        sendJson(res, err.status, spaceId === undefined ? toPublicErrorBody(err) : toErrorResponseBody(err));
+        return;
+      }
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: url.pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: "Internal server error" });
     }
   }
@@ -105,9 +63,9 @@ export function createSchemaRequestListener(
    * `http.createServer` discards the listener's return value, so an async rejection would exit the
    * process over one bad request.
    */
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the schema request listener");
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the schema request listener");
       if (res.headersSent) {
         res.end();
         return;

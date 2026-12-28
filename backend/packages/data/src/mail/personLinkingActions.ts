@@ -46,7 +46,7 @@ export function createPersonEmailReindexAction(pool: Pool): ActionHandler {
         await enqueueJob(
           client,
           CORE_TASK_NAMES.MAIL_LINK_PERSON_EMAILS,
-          { personId: person.id, addresses: claimed },
+          { personId: person.id },
           {
             jobKey: `mail-link-person-emails:${person.id}`,
           },

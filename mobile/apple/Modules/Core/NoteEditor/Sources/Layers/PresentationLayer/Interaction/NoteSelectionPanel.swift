@@ -169,59 +169,10 @@ struct NoteDragPreview: View {
     let width: CGFloat
 
     var body: some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.small) {
+        ReorderDragPreview(count: count, width: width) {
             Text(NoteText.attributed(block.runs))
                 .font(NoteBlockStyle.font(block.type))
                 .foregroundStyle(NoteBlockStyle.color(block))
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if count > 1 {
-                Text(verbatim: "\(count)")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Theme.Colors.accent, in: .capsule)
-            }
         }
-        .padding(.horizontal, Theme.Spacing.medium)
-        .padding(.vertical, Theme.Spacing.small)
-        .frame(width: max(width - 2 * Theme.Spacing.small, 0), alignment: .leading)
-        .background(Theme.Colors.card.opacity(0.45), in: .rect(cornerRadius: 8))
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-        .opacity(0.85)
-        .offset(x: Theme.Spacing.small)
-        .allowsHitTesting(false)
-    }
-}
-
-/// The line showing where blocks being moved go when the finger lifts.
-struct NoteDropLine: View {
-
-    /// Where in the blocks' space the line is.
-    let top: CGFloat
-    let inset: CGFloat
-    /// The level the dropped blocks take, which the line starts at.
-    let indent: Int
-    /// A drop inside a toggle starts the line with a small ring.
-    let insideToggle: Bool
-
-    var body: some View {
-        HStack(spacing: 0) {
-            if insideToggle {
-                Circle()
-                    .strokeBorder(Theme.Colors.accent, lineWidth: 2.5)
-                    .frame(width: 10, height: 10)
-            }
-            Capsule()
-                .fill(Theme.Colors.accent)
-                .frame(height: 3)
-        }
-        .frame(height: 10)
-        .padding(.leading, inset + CGFloat(indent) * NoteBlockStyle.indentWidth)
-        .padding(.trailing, inset)
-        .offset(y: top - 5)
-            .animation(.snappy(duration: 0.2), value: top)
-            .animation(.snappy(duration: 0.2), value: indent)
-            .allowsHitTesting(false)
     }
 }

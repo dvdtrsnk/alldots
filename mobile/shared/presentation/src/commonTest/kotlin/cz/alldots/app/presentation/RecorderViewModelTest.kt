@@ -15,12 +15,13 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private val TAKE = CapturedAudio("/tmp/take.m4a", "take.m4a", "audio/mp4", "2026-10-16T10:00:00+02:00", 42)
 
 /** A device recorder that logs every call; [allowed] and [starts] script the microphone, [stopped] the file. */
-private class LoggedRecorder(
+internal class LoggedRecorder(
     var allowed: Boolean = true,
     var starts: Boolean = true,
     var stopped: CapturedAudio? = TAKE,
@@ -29,9 +30,13 @@ private class LoggedRecorder(
     val log = mutableListOf<String>()
     var seconds = 0.0
 
+    /** Whether the person answers at once; the questions that wait are in [waiting]. */
+    var answers = true
+    val waiting = mutableListOf<(Boolean) -> Unit>()
+
     override fun requestPermission(answer: (Boolean) -> Unit) {
         log += "permission"
-        answer(allowed)
+        if (answers) answer(allowed) else waiting += answer
     }
 
     override fun start(): Boolean {
@@ -74,7 +79,7 @@ private class LoggedRecorder(
     }
 }
 
-private class UploadingRecordings(private val uploads: List<ScriptedStep<Unit>>) : RecordingsRepository {
+internal class UploadingRecordings(private val uploads: List<ScriptedStep<Unit>>) : RecordingsRepository {
     val calls = CallScript(uploads)
     val sent = mutableListOf<Pair<String, String?>>()
 
@@ -295,6 +300,57 @@ class RecorderViewModelTest : MainDispatcherTest() {
         assertEquals(listOf("permission", "start", "cancel"), recorder.log)
     }
 
+    @Test fun `discarding an upload stops it and deletes the file`() = runTest(dispatcher) {
+        val recorder = LoggedRecorder()
+        val gate = CompletableDeferred<Unit>()
+        val (vm, _) = viewModel(recorder, answersLate(gate, RepositoryResult.Failure(FailureKind.UNAVAILABLE)))
+        vm.onAction(RecorderAction.Start)
+        vm.onAction(RecorderAction.Stop)
+        runCurrent()
+        vm.onAction(RecorderAction.Discard)
+        assertEquals(RecorderState(), vm.state.value)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(RecorderState(), vm.state.value)
+        vm.close()
+        runCurrent()
+        assertEquals(listOf("permission", "start", "stop", "delete:take.m4a"), recorder.log)
+    }
+
+    @Test fun `an answer for the microphone that comes after a discard starts nothing`() = runTest(dispatcher) {
+        val recorder = LoggedRecorder().apply { answers = false }
+        val (vm, _) = viewModel(recorder)
+        vm.onAction(RecorderAction.Start)
+        vm.onAction(RecorderAction.Discard)
+        vm.onAction(RecorderAction.Start)
+        recorder.waiting[0](true)
+        assertEquals(RecorderState(), vm.state.value)
+        recorder.waiting[1](true)
+        assertEquals(RecorderPhase.RECORDING, vm.state.value.phase)
+        assertEquals(listOf("permission", "permission", "start"), recorder.log)
+        vm.close()
+    }
+
+    @Test fun `an answer for the microphone that comes after a discarded retry or an import starts nothing`() =
+        runTest(dispatcher) {
+            val recorder = LoggedRecorder().apply { answers = false }
+            val (vm, _) = viewModel(recorder)
+            vm.onAction(RecorderAction.Start)
+            recorder.waiting[0](false)
+            vm.onAction(RecorderAction.Retry)
+            assertEquals(RecorderPhase.FAILED, vm.state.value.phase)
+            vm.onAction(RecorderAction.Discard)
+            recorder.waiting[1](true)
+            assertEquals(RecorderState(), vm.state.value)
+
+            vm.onAction(RecorderAction.Start)
+            vm.onAction(RecorderAction.Import("/files/a.m4a"))
+            recorder.waiting[2](true)
+            assertEquals(RecorderPhase.UPLOADING, vm.state.value.phase)
+            assertFalse("start" in recorder.log)
+            vm.close()
+        }
+
     @Test fun `an imported file is uploaded and one that cannot be copied is an import problem`() =
         runTest(dispatcher) {
             val recorder = LoggedRecorder()
@@ -307,6 +363,10 @@ class RecorderViewModelTest : MainDispatcherTest() {
             recorder.imported = null
             vm.onAction(RecorderAction.Import("/files/b.m4a"))
             assertEquals(RecorderProblem.IMPORT_FAILED, vm.state.value.problem)
+            assertFalse(vm.state.value.canRetry)
+            vm.onAction(RecorderAction.Retry)
+            assertEquals(RecorderPhase.FAILED, vm.state.value.phase)
+            assertFalse("permission" in recorder.log, "a file that cannot be read does not open the microphone")
             assertEquals(1, repository.calls.calls)
             vm.close()
         }
@@ -332,7 +392,7 @@ class RecorderViewModelTest : MainDispatcherTest() {
         assertEquals(listOf("permission", "start", "pause", "cancel"), recorder.log)
     }
 
-    @Test fun `closing after a take was stopped does not cancel it`() = runTest(dispatcher) {
+    @Test fun `closing during the upload deletes the file without cancelling the microphone`() = runTest(dispatcher) {
         val recorder = LoggedRecorder()
         val (vm, _) = viewModel(recorder, neverAnswers<Unit>())
         vm.onAction(RecorderAction.Start)
@@ -340,7 +400,42 @@ class RecorderViewModelTest : MainDispatcherTest() {
         runCurrent()
         vm.close()
         runCurrent()
-        assertEquals(listOf("permission", "start", "stop"), recorder.log)
+        assertEquals(listOf("permission", "start", "stop", "delete:take.m4a"), recorder.log)
+    }
+
+    @Test fun `closing after a failed upload deletes the kept file once`() = runTest(dispatcher) {
+        val recorder = LoggedRecorder()
+        val (vm, _) = viewModel(recorder, { RepositoryResult.Failure(FailureKind.UNAVAILABLE) })
+        vm.onAction(RecorderAction.Start)
+        vm.onAction(RecorderAction.Stop)
+        runCurrent()
+        assertEquals(RecorderPhase.FAILED, vm.state.value.phase)
+        vm.close()
+        runCurrent()
+        vm.close()
+        runCurrent()
+        assertEquals(listOf("permission", "start", "stop", "delete:take.m4a"), recorder.log)
+    }
+
+    @Test fun `closing after the file was uploaded or discarded deletes nothing more`() = runTest(dispatcher) {
+        val uploaded = LoggedRecorder()
+        val (first, _) = viewModel(uploaded)
+        first.onAction(RecorderAction.Start)
+        first.onAction(RecorderAction.Stop)
+        runCurrent()
+        first.close()
+        runCurrent()
+        assertEquals(listOf("permission", "start", "stop", "delete:take.m4a"), uploaded.log)
+
+        val discarded = LoggedRecorder()
+        val (second, _) = viewModel(discarded, { RepositoryResult.Failure(FailureKind.REJECTED) })
+        second.onAction(RecorderAction.Start)
+        second.onAction(RecorderAction.Stop)
+        runCurrent()
+        second.onAction(RecorderAction.Discard)
+        second.close()
+        runCurrent()
+        assertEquals(listOf("permission", "start", "stop", "delete:take.m4a"), discarded.log)
     }
 
     @Test fun `a recording of a calendar event goes to the page the server names and asks for it once`() =

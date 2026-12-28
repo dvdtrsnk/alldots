@@ -17,15 +17,26 @@ public final class SharedScreenModelFactory {
         /// deployment. Tests use it, so that a session, a list or a deployment another build stored on the same device
         /// never reaches them.
         case memory
+
+        /// The store this process was launched for: `memory` for the host of the unit tests, else `keychain`.
+        public static var launched: SessionStore {
+            UITestLaunch.current.usesMemoryStore ? .memory : .keychain
+        }
     }
 
     // MARK: - Dependencies
     let sdk: SharedSDK.HomeSDK
+    /// Semp with what this window keeps for itself.
+    let semp: SharedSDK.SempSDK
+    /// Whether this is the factory of one window that shows the overview all the time.
+    private let isOfWindow: Bool
+    private let undo: SharedUndoModel
 
     // MARK: - Init
     /// `deviceServices` are the process's, which every scene's factory is given by the owner of the process's
     /// notifications; a factory creates none of its own.
-    public init(sessionStore: SessionStore = .keychain, deviceServices: DeviceServices) {
+    public init(sessionStore: SessionStore = .launched, deviceServices: DeviceServices) {
+        if sessionStore == .keychain { _ = UITestLaunch.endedStoredSession }
         let storage: any SharedSDK.SessionStorage = switch sessionStore {
         case .keychain: KeychainSessionStorage()
         case .memory: SharedSDK.InMemorySessionStorage()
@@ -42,6 +53,14 @@ public final class SharedScreenModelFactory {
         case .keychain: DefaultsServerEnvironmentStorage()
         case .memory: SharedSDK.InMemoryServerEnvironmentStorage()
         }
+        // Tests use the memory store and must not meet a preview that the build running them happens to carry.
+        // The address is looked up when the first request goes to the preview, off the main thread.
+        let previewServerUrl: (@Sendable () -> String)? = switch sessionStore {
+        case .keychain: PreviewConfiguration.current.map { built in
+            { @Sendable in (PreviewConfiguration.reachable ?? built).serverURL }
+        }
+        case .memory: nil
+        }
         let dataDirectory: String? = switch sessionStore {
         case .keychain: OfflineDirectory.path()
         case .memory: nil
@@ -57,13 +76,29 @@ public final class SharedScreenModelFactory {
             wake: deviceServices.wake,
             sleepAlarms: deviceServices.sleepAlarms,
             debugAlarms: deviceServices.debugAlarms,
-            serverEnvironments: environments
+            serverEnvironments: environments,
+            previewServerUrl: previewServerUrl,
+            offersSpaces: true
         )
+        semp = sdk.semp
+        isOfWindow = false
+        undo = SharedUndoModel(sdk.undo)
+    }
+
+    private init(windowOf other: SharedScreenModelFactory) {
+        sdk = other.sdk
+        semp = other.sdk.semp.forWindow()
+        isOfWindow = true
+        undo = other.undo
     }
 }
 
 // MARK: - Protocol conformance
 extension SharedScreenModelFactory: ScreenModelFactory {
+
+    public func forWindow() -> any ScreenModelFactory {
+        SharedScreenModelFactory(windowOf: self)
+    }
 
     public func startLiveUpdates() {
         sdk.sync.start()
@@ -75,6 +110,10 @@ extension SharedScreenModelFactory: ScreenModelFactory {
 
     public func makeSyncStatus() -> any SyncStatusScreenModel {
         SharedSyncStatusScreenModel(sdk.sync.statusViewModel())
+    }
+
+    public func makeUndo() -> any UndoModel {
+        undo
     }
 
     public func makeSession() -> any SessionScreenModel {
@@ -94,7 +133,7 @@ extension SharedScreenModelFactory: ScreenModelFactory {
     }
 
     public func makeOverview() -> any OverviewScreenModel {
-        SharedOverviewScreenModel(sdk.overviewViewModel())
+        SharedOverviewScreenModel(sdk.overviewViewModel(lasting: isOfWindow))
     }
 
     public func makeSearch() -> any SearchScreenModel {
@@ -102,12 +141,9 @@ extension SharedScreenModelFactory: ScreenModelFactory {
     }
 
     public func makeTasks(start: TasksStart) -> any TasksScreenModel {
-        let shared = SharedSDK.TasksStart(
-            tab: start.tab.shared,
-            hideDone: start.hideDone,
-            projectId: start.projectId
+        SharedTasksScreenModel(
+            sdk.tasksViewModel(today: { IsoDay.today() }, start: SharedTasksScreenModel.start(start))
         )
-        return SharedTasksScreenModel(sdk.tasksViewModel(today: { IsoDay.today() }, start: shared))
     }
 
     public func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {

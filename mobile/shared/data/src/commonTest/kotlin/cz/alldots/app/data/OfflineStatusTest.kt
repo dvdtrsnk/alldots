@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.ChangeKind
 import cz.alldots.app.domain.OfflineStatus
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -66,7 +67,9 @@ class OfflineStatusTest {
         sender.answer = ApiResponse.Failure(FailureKind.REJECTED, 400)
         layer.connected()
         runCurrent()
-        assertEquals(OfflineStatus(offline = false, waiting = 0, failed = 1), layer.status.first())
+        val refused = layer.status.first()
+        assertEquals(1, refused.failed)
+        assertEquals(listOf(ChangeKind.DELETED to FailureKind.REJECTED), refused.refused.map { it.kind to it.reason })
 
         layer.forgetFailures()
         assertEquals(OfflineStatus(offline = false, waiting = 0, failed = 0), layer.status.first())

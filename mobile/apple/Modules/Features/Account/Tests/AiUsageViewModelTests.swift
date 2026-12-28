@@ -54,12 +54,23 @@ final class AiUsageViewModelTests: XCTestCase {
         XCTAssertEqual(AiUsageFormat.pointLabel("soon", locale: english), "soon")
     }
 
+    /// 16 October 2026, UTC.
+    private let now = Date(timeIntervalSince1970: 1_792_152_000)
+
     func testAMonthIsNamedInTheLanguageOfTheLocale() {
-        XCTAssertEqual(AiUsageFormat.monthName("2026-10", locale: english), "October")
-        XCTAssertEqual(AiUsageFormat.monthName("2026-10", locale: czech), "Říjen")
-        XCTAssertNil(AiUsageFormat.monthName("2026-13", locale: english))
-        XCTAssertEqual(AiUsageFormat.chip(.month("2026-10"), locale: english), "October")
-        XCTAssertEqual(AiUsageFormat.chip(.month("garbage"), locale: english), "garbage")
+        XCTAssertEqual(AiUsageFormat.monthName("2026-10", locale: english, now: now), "October")
+        XCTAssertEqual(AiUsageFormat.monthName("2026-10", locale: czech, now: now), "Říjen")
+        XCTAssertNil(AiUsageFormat.monthName("2026-13", locale: english, now: now))
+        XCTAssertEqual(AiUsageFormat.chip(.month("2026-10"), locale: english, now: now), "October")
+        XCTAssertEqual(AiUsageFormat.chip(.month("garbage"), locale: english, now: now), "garbage")
+    }
+
+    func testAMonthOfAnEarlierYearNamesItsYear() {
+        XCTAssertEqual(AiUsageFormat.monthName("2025-10", locale: english, now: now), "October 2025")
+        XCTAssertEqual(AiUsageFormat.chip(.month("2025-10"), locale: english, now: now), "October 2025")
+        XCTAssertTrue(AiUsageFormat.chip(.month("2025-10"), locale: czech, now: now).hasSuffix("2025"))
+        let chips = ["2025-10", "2026-10"].map { AiUsageFormat.chip(.month($0), locale: english, now: now) }
+        XCTAssertEqual(Set(chips).count, 2)
     }
 
     func testPricesUnitsAndSharesFollowTheSeparatorsOfTheLocale() {
@@ -68,8 +79,21 @@ final class AiUsageViewModelTests: XCTestCase {
         XCTAssertEqual(AiUsageFormat.tokens(3_900_000, locale: english), "3.9 M")
         XCTAssertEqual(AiUsageFormat.tokens(3_900_000, locale: czech), "3,9 M")
         XCTAssertEqual(AiUsageFormat.tokens(12_600, locale: english), "13 k")
+        XCTAssertEqual(AiUsageFormat.tokens(850_000, locale: english), "850 k")
         XCTAssertEqual(AiUsageFormat.minutes(8040, locale: english), "134")
         XCTAssertEqual(AiUsageFormat.percent(0.62, locale: english), "62%")
+    }
+
+    func testAModelCountsItsCallsInTheSingularAndThePlural() {
+        func meta(calls: Int) -> String {
+            AiUsageFormat.meta(
+                of: UsageModelItem(
+                    name: "m", costUsd: 1, callCount: calls, inputTokens: nil, outputTokens: nil, audioSeconds: nil
+                )
+            )
+        }
+        XCTAssertEqual(meta(calls: 1), "1 call")
+        XCTAssertEqual(meta(calls: 3), "3 calls")
     }
 
     // MARK: - Helpers

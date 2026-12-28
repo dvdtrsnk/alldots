@@ -1,5 +1,8 @@
+import { assertCreateKeyNotMoved } from "../projectTransfer/movedCreateKeysStore.js";
 import { randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
 import { z } from "zod";
+import { currentActingUserId } from "@alldots/shared";
 import {
   appModuleClosedSql,
   appModuleSatelliteHiddenSql,
@@ -21,6 +24,8 @@ type ItemDbRow = {
   deleted_at: Date | null;
   /** `bigint`, which pg returns as a decimal string. */
   version: string;
+  created_by: string | null;
+  last_edited_by: string | null;
 };
 
 /**
@@ -46,6 +51,8 @@ function mapItemRow(row: ItemDbRow): ItemRow {
     updatedAt: row.updated_at.toISOString(),
     deletedAt: row.deleted_at ? row.deleted_at.toISOString() : null,
     version: row.version,
+    createdBy: row.created_by,
+    lastEditedBy: row.last_edited_by,
   };
 }
 
@@ -60,7 +67,7 @@ export async function visibleDatabaseIds(client: Queryable): Promise<string[]> {
 
 export async function getItemById(client: Queryable, databaseId: string, itemId: string): Promise<ItemRow | null> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE database_id = $1 AND id = $2`,
     [databaseId, itemId],
   );
@@ -69,7 +76,7 @@ export async function getItemById(client: Queryable, databaseId: string, itemId:
 
 export async function lockItemById(client: Queryable, databaseId: string, itemId: string): Promise<ItemRow | null> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE database_id = $1 AND id = $2 FOR NO KEY UPDATE`,
     [databaseId, itemId],
   );
@@ -97,7 +104,7 @@ export async function lockTrashedItemBefore(
   cutoff: Date,
 ): Promise<ItemRow | null> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE database_id = $1 AND id = $2 AND deleted_at IS NOT NULL AND deleted_at < $3 FOR UPDATE`,
     [databaseId, itemId, cutoff],
   );
@@ -111,7 +118,7 @@ export async function lockItemByIdNowait(
   itemId: string,
 ): Promise<ItemRow | null> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE database_id = $1 AND id = $2 FOR NO KEY UPDATE NOWAIT`,
     [databaseId, itemId],
   );
@@ -127,12 +134,16 @@ export async function lockItemByIdNowait(
         updated_at: z.date(),
         deleted_at: z.date().nullable(),
         version: z.string(),
+        created_by: z.string().nullable(),
+        last_edited_by: z.string().nullable(),
       })
       .parse(rows[0]),
   );
 }
 
 export interface InsertItemInput {
+  /** The id the row gets; a new one when absent. */
+  id?: string;
   databaseId: string;
   properties: Record<string, unknown>;
   idempotencyKey?: string;
@@ -158,7 +169,7 @@ export async function insertItemWithReplay(
   input: InsertItemInput,
   resolveCreateProperties?: () => Promise<Record<string, unknown>>,
 ): Promise<InsertItemResult> {
-  const generatedId = randomUUID();
+  const generatedId = input.id ?? randomUUID();
   const itemId: string = generatedId;
 
   if (input.idempotencyKey) {
@@ -206,17 +217,75 @@ export async function insertItemWithReplay(
       );
       // Cannot fail after the DELETE in this same transaction; kept as a defensive guard.
       requireAffectedRows(reReserve, `idempotency_keys row for key '${input.idempotencyKey}'`);
+    } else {
+      // The throw rolls the reservation back.
+      await assertCreateKeyNotMoved(client, input.idempotencyKey);
     }
   }
 
   // Defaults may read tenant settings; defer them until the reservation has ruled out a replay.
   const properties = resolveCreateProperties ? await resolveCreateProperties() : input.properties;
   const { rows } = await client.query<ItemDbRow>(
-    `INSERT INTO items (id, database_id, properties) VALUES ($1, $2, $3::jsonb)
-     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version`,
-    [itemId, input.databaseId, JSON.stringify(properties)],
+    `INSERT INTO items (id, database_id, properties, created_by, last_edited_by) VALUES ($1, $2, $3::jsonb, $4, $4)
+     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
+    [itemId, input.databaseId, JSON.stringify(properties), currentActingUserId()],
   );
   return { item: mapItemRow(requireSingleRow(rows, "items row")), created: true };
+}
+
+/**
+ * The live `notDone` items of a database whose `assignees` hold `userId`, locked in id order. A row changed by a
+ * transaction this waited for is read as it committed it.
+ */
+export async function lockOpenTasksAssignedTo(
+  client: PoolClient,
+  databaseId: string,
+  userId: string,
+): Promise<{ id: string; assignees: unknown }[]> {
+  const { rows } = await client.query<{ id: string; assignees: unknown }>(
+    `SELECT id, properties -> 'assignees' AS assignees FROM items
+      WHERE database_id = $1 AND deleted_at IS NULL AND properties ->> 'status' = 'notDone'
+        AND properties -> 'assignees' ? $2
+      ORDER BY id FOR NO KEY UPDATE`,
+    [databaseId, userId],
+  );
+  return rows;
+}
+
+/**
+ * Erasure of a user from the current tenant's items: clears `created_by` and `last_edited_by` that name them and
+ * removes their id from every `member` value, leaving the rest of each row and its `version` as they were. Returns how
+ * many rows each statement changed.
+ */
+export async function eraseUserFromItems(
+  client: Queryable,
+  userId: string,
+): Promise<{ attribution: number; memberValues: number }> {
+  const attribution = await client.query(
+    `UPDATE items
+        SET created_by = CASE WHEN created_by = $1 THEN NULL ELSE created_by END,
+            last_edited_by = CASE WHEN last_edited_by = $1 THEN NULL ELSE last_edited_by END
+      WHERE created_by = $1 OR last_edited_by = $1`,
+    [userId],
+  );
+  const attributionCleared = attribution.rowCount ?? 0;
+  const memberValues = await client.query(
+    `UPDATE items i
+        SET properties = i.properties || (
+          SELECT jsonb_object_agg(p.key, (
+            SELECT COALESCE(jsonb_agg(element), '[]'::jsonb)
+              FROM jsonb_array_elements(i.properties -> p.key) AS element
+             WHERE element <> to_jsonb($1::text)))
+            FROM properties p
+           WHERE p.database_id = i.database_id AND p.type = 'member'
+             AND jsonb_typeof(i.properties -> p.key) = 'array' AND i.properties -> p.key ? $1)
+      WHERE EXISTS (
+        SELECT 1 FROM properties p
+         WHERE p.database_id = i.database_id AND p.type = 'member'
+           AND jsonb_typeof(i.properties -> p.key) = 'array' AND i.properties -> p.key ? $1)`,
+    [userId],
+  );
+  return { attribution: attributionCleared, memberValues: memberValues.rowCount ?? 0 };
 }
 
 /** For callers (seeds, tests) that need not distinguish a replay from a fresh insert. */
@@ -251,12 +320,27 @@ export async function findIdempotentReplay(
   return item;
 }
 
+/** The idempotency key the item was created under; `null` when it has none, or when the key names another item by now. */
+export async function getItemIdempotencyKey(
+  client: Queryable,
+  databaseId: string,
+  itemId: string,
+): Promise<string | null> {
+  const { rows } = await client.query<{ key: string }>(
+    "SELECT key FROM idempotency_keys WHERE database_id = $1 AND item_id = $2 ORDER BY key LIMIT 1",
+    [databaseId, itemId],
+  );
+  return rows[0]?.key ?? null;
+}
+
 export interface UpdateItemInput {
   databaseId: string;
   itemId: string;
   propertiesPatch: Record<string, unknown>;
   /** The `version` the client last held; a mismatch is a conflict, not a silent overwrite. */
   ifVersion?: string;
+  /** Leaves `version` and `updated_at` as they are; see `UpdateItemWithClientOptions.keepVersion`. */
+  keepVersion?: boolean;
 }
 
 export interface UpdateItemResult extends ItemRow {
@@ -285,10 +369,19 @@ export async function updateItemProperties(client: Queryable, input: UpdateItemI
   }
 
   const { rows } = await client.query<ItemDbRow>(
-    `UPDATE items SET properties = properties || $3::jsonb, updated_at = now(), version = version + 1
+    `UPDATE items SET properties = properties || $3::jsonb,
+       updated_at = CASE WHEN $5::boolean THEN updated_at ELSE now() END,
+       version = CASE WHEN $5::boolean THEN version ELSE version + 1 END,
+       last_edited_by = COALESCE($4::uuid, last_edited_by)
      WHERE database_id = $1 AND id = $2
-     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version`,
-    [input.databaseId, input.itemId, JSON.stringify(input.propertiesPatch)],
+     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
+    [
+      input.databaseId,
+      input.itemId,
+      JSON.stringify(input.propertiesPatch),
+      currentActingUserId(),
+      input.keepVersion ?? false,
+    ],
   );
   const counts = propertyWriteCounts.get(client);
   const countKey = `${input.databaseId}/${input.itemId}`;
@@ -317,7 +410,7 @@ export async function softDeleteItem(
   const { rows } = await client.query<ItemDbRow>(
     `UPDATE items SET deleted_at = COALESCE($3::timestamptz, now())
       WHERE database_id = $1 AND id = $2 AND deleted_at IS NULL
-     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version`,
+     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
     [databaseId, itemId, deletedAtExact ?? null],
   );
   return rows[0] ? mapItemRow(rows[0]) : null;
@@ -343,7 +436,7 @@ export async function lockItemTrashEpoch(
 export async function restoreItem(client: Queryable, databaseId: string, itemId: string): Promise<ItemRow | null> {
   const { rows } = await client.query<ItemDbRow>(
     `UPDATE items SET deleted_at = NULL WHERE database_id = $1 AND id = $2 AND deleted_at IS NOT NULL
-     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version`,
+     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
     [databaseId, itemId],
   );
   return rows[0] ? mapItemRow(rows[0]) : null;
@@ -361,7 +454,7 @@ export async function lockItemsHoldingOption(
   optionKey: string,
 ): Promise<ItemRow[]> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by FROM items
       WHERE database_id = $1 AND (properties @> $2::jsonb OR properties @> $3::jsonb)
       ORDER BY id FOR NO KEY UPDATE`,
     [databaseId, JSON.stringify({ [propertyKey]: optionKey }), JSON.stringify({ [propertyKey]: [optionKey] })],
@@ -370,22 +463,29 @@ export async function lockItemsHoldingOption(
 }
 
 /**
- * Sets one key of a trashed row's `properties` and advances `updated_at` and `version`, in the caller's transaction.
- * Throws when the row is gone or live.
+ * Sets one key of a trashed row's `properties`, in the caller's transaction, and advances `updated_at` and `version`
+ * unless `keepVersion`, which People's `lastContact` (`UpdateItemWithClientOptions.keepVersion`) and the
+ * `occurrenceDate` an Event gets as it is trashed pass.
+ * Throws when the row is gone or live. It runs no hook, so only the owner of the key or a system write that no hook
+ * judges calls it, for a value that has to change while the row is in the trash: the option removal (a select value),
+ * People's derived `lastContact`, an ownership transfer disconnecting a space's MCP servers and a returned project's
+ * proposal results, and the day of a trashed exception.
  */
 export async function setTrashedItemProperty(
   client: Queryable,
   databaseId: string,
   itemId: string,
   key: string,
-  value: unknown[] | null,
+  value: unknown,
+  { keepVersion = false }: { keepVersion?: boolean } = {},
 ): Promise<void> {
   requireAffectedRows(
     await client.query(
-      `UPDATE items SET properties = jsonb_set(properties, ARRAY[$3]::text[], $4::jsonb), updated_at = now(),
-              version = version + 1
+      `UPDATE items SET properties = jsonb_set(properties, ARRAY[$3]::text[], $4::jsonb),
+              updated_at = CASE WHEN $5::boolean THEN updated_at ELSE now() END,
+              version = CASE WHEN $5::boolean THEN version ELSE version + 1 END
         WHERE database_id = $1 AND id = $2 AND deleted_at IS NOT NULL`,
-      [databaseId, itemId, key, JSON.stringify(value)],
+      [databaseId, itemId, key, JSON.stringify(value), keepVersion],
     ),
     "trashed item property write",
   );
@@ -394,7 +494,7 @@ export async function setTrashedItemProperty(
 /** Every row regardless of `deleted_at`: the cascade traversal must see live and trashed rows alike. */
 export async function getAllItemsInDatabase(client: Queryable, databaseId: string): Promise<ItemRow[]> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items WHERE database_id = $1`,
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by FROM items WHERE database_id = $1`,
     [databaseId],
   );
   return rows.map(mapItemRow);
@@ -406,7 +506,7 @@ export async function getAllItemsInDatabase(client: Queryable, databaseId: strin
  */
 export async function lockAllItemsInDatabaseForShare(client: Queryable, databaseId: string): Promise<ItemRow[]> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items WHERE database_id = $1
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by FROM items WHERE database_id = $1
      ORDER BY id FOR SHARE`,
     [databaseId],
   );
@@ -425,7 +525,7 @@ export async function listItemsByTextProperty(
   lock: boolean,
 ): Promise<ItemRow[]> {
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by FROM items
      WHERE database_id = $1 AND properties->>$2 = $3 ORDER BY id${lock ? " FOR NO KEY UPDATE" : ""}`,
     [databaseId, propertyKey, value],
   );
@@ -451,7 +551,7 @@ export async function findFileItemByBlobId(
     ? ` AND NOT ${appModuleSatelliteHiddenSql({ itemId: "items.id", databaseId: "items.database_id" })}`
     : "";
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by FROM items
      WHERE database_id = $1 AND deleted_at IS NULL AND properties -> 'file' ->> 'blobId' = $2${notSatellite}
      ORDER BY id ASC LIMIT 1`,
     params,
@@ -482,7 +582,7 @@ export async function findItemsDeletedBefore(
   const satellite = satelliteOfClosedDatabaseSql({ itemId: "i.id", databaseId: "i.database_id" });
   const underSatellite = itemUnderAppModuleSatelliteSql("i");
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items i
      WHERE deleted_at IS NOT NULL AND deleted_at < $1
        AND database_id = ANY($5::uuid[])
@@ -530,7 +630,7 @@ export async function hardDeleteItemsOfDatabase(
 ): Promise<ItemRow[]> {
   const { rows } = await client.query<ItemDbRow>(
     `DELETE FROM items WHERE database_id = $1 AND id = ANY($2::uuid[])
-     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version`,
+     RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
     [databaseId, itemIds],
   );
   return rows.map(mapItemRow);
@@ -554,7 +654,7 @@ export interface ListItemsOptions {
    */
   keyset?: {
     buildAfterSql: (params: unknown[]) => string | undefined;
-    encodeCursor: (last: ItemRow, exact: ExactItemTimestamps) => string;
+    encodeCursor: (last: ItemRow, exact: ExactItemTimestamps) => string | Promise<string>;
   };
 }
 
@@ -585,7 +685,7 @@ export async function listItems(
 
   const exactColumns = options.keyset ? `, ${EXACT_TIMESTAMP_COLUMNS}` : "";
   const { rows } = await client.query<ItemDbRow & Record<string, unknown>>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version${exactColumns}
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by${exactColumns}
      FROM items WHERE ${conditions.join(" AND ")} ORDER BY ${orderBySql} LIMIT $${params.length}`,
     params,
   );
@@ -597,7 +697,7 @@ export async function listItems(
   if (hasMore && last) {
     if (options.keyset) {
       const exact = exactTimestampsRow.parse(page[page.length - 1]);
-      nextCursor = options.keyset.encodeCursor(last, {
+      nextCursor = await options.keyset.encodeCursor(last, {
         createdAt: exact.created_at_exact,
         updatedAt: exact.updated_at_exact,
       });
@@ -777,7 +877,7 @@ export async function getItemsByIdsAmong(
     ? ` AND NOT ${appModuleSatelliteHiddenSql({ itemId: "items.id", databaseId: "items.database_id" })}`
     : "";
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE id = ANY($1::uuid[]) AND database_id = ANY($2::uuid[]) AND deleted_at IS NULL${notSatellite}`,
     [itemIds, databaseIds],
   );
@@ -791,8 +891,28 @@ export async function getItemsByIdsAmong(
 export async function getItemsByIdsIncludingDeleted(client: Queryable, itemIds: string[]): Promise<ItemRow[]> {
   if (itemIds.length === 0) return [];
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE id = ANY($1::uuid[]) AND database_id = ANY($2::uuid[])`,
+    [itemIds, await visibleDatabaseIds(client)],
+  );
+  return rows.map(mapItemRow);
+}
+
+/**
+ * The items of `itemIds` that are there, live or trashed, each held to the end of the transaction. For a writer that
+ * stores their ids where no foreign key ties them: it waits for a purge or a move of an item and then does not find it.
+ * With `skipLocked` it waits for nobody and does not find an item another transaction has locked.
+ */
+export async function holdItems(
+  client: PoolClient,
+  itemIds: readonly string[],
+  options: { skipLocked?: boolean } = {},
+): Promise<ItemRow[]> {
+  if (itemIds.length === 0) return [];
+  const { rows } = await client.query<ItemDbRow>(
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
+     FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND database_id = ANY($2::uuid[])
+     ORDER BY id FOR KEY SHARE${options.skipLocked === true ? " SKIP LOCKED" : ""}`,
     [itemIds, await visibleDatabaseIds(client)],
   );
   return rows.map(mapItemRow);
@@ -809,7 +929,7 @@ export async function getItemsByIdsInDatabaseIncludingDeleted(
 ): Promise<ItemRow[]> {
   if (itemIds.length === 0) return [];
   const { rows } = await client.query<ItemDbRow>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE database_id = $1 AND id = ANY($2::uuid[])`,
     [databaseId, itemIds],
   );

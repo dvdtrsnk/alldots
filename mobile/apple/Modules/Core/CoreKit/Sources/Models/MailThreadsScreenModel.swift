@@ -18,6 +18,8 @@ public struct MailThreadItem: Equatable, Sendable, Identifiable {
     public let projectName: String?
     public let companyName: String?
     public let hasSempDraft: Bool
+    /// The thread belongs to a project below the one the list is of, whose name `projectName` is.
+    public let fromSubproject: Bool
 
     public var id: String { threadId }
 
@@ -36,7 +38,8 @@ public struct MailThreadItem: Equatable, Sendable, Identifiable {
         mailboxNames: [String] = [],
         projectName: String? = nil,
         companyName: String? = nil,
-        hasSempDraft: Bool = false
+        hasSempDraft: Bool = false,
+        fromSubproject: Bool = false
     ) {
         self.threadId = threadId
         self.subject = subject
@@ -53,6 +56,7 @@ public struct MailThreadItem: Equatable, Sendable, Identifiable {
         self.projectName = projectName
         self.companyName = companyName
         self.hasSempDraft = hasSempDraft
+        self.fromSubproject = fromSubproject
     }
 }
 
@@ -81,19 +85,25 @@ public struct MailAccountNotice: Equatable, Sendable, Identifiable {
     }
 }
 
-/// A project of the filter sheet with the number of threads it holds.
+/// A project of the filter sheet with the number of threads it holds. `ancestors` are the names above it, the
+/// top-level project's first, so two projects of one name under different parents are told apart by their path.
 public struct MailFilterOption: Equatable, Sendable, Identifiable {
 
     public let id: String
     public let name: String
     public let color: String?
     public let count: Int
+    public let ancestors: [String]
 
-    public init(id: String, name: String, color: String?, count: Int) {
+    /// The names from the top-level project down to this one, itself last.
+    public var path: [String] { ancestors + [name] }
+
+    public init(id: String, name: String, color: String?, count: Int, ancestors: [String] = []) {
         self.id = id
         self.name = name
         self.color = color
         self.count = count
+        self.ancestors = ancestors
     }
 }
 
@@ -150,6 +160,7 @@ public enum MailThreadsPhase: Equatable, Sendable {
 /// The thread list. `actionFailed` says a refresh, a page or a read mark did not go through; the list stays.
 /// `actionRefusal` names the reason the server gave for refusing a read mark. While `search` is not empty the list is
 /// the answer of the mail search, and `remoteSearch` says what the provider search added; it is `nil` otherwise.
+/// `spaceProject` is the project of a space the list holds the linked threads of; such a list has no `projectId`.
 public struct MailThreadsState: Equatable, Sendable {
 
     public var phase: MailThreadsPhase
@@ -164,6 +175,9 @@ public struct MailThreadsState: Equatable, Sendable {
     public var folderId: String?
     public var projectId: String?
     public var projectName: String?
+    /// Whether the list of a project, and the counts of the filter sheet, include the threads of its subprojects.
+    public var includeSubprojects: Bool
+    public var spaceProject: MailSpaceProjectView?
     public var mailboxes: [MailMailboxChip]
     public var reauthorization: [MailAccountNotice]
     public var facets: MailFacetsState
@@ -184,6 +198,8 @@ public struct MailThreadsState: Equatable, Sendable {
         folderId: String? = nil,
         projectId: String? = nil,
         projectName: String? = nil,
+        includeSubprojects: Bool = true,
+        spaceProject: MailSpaceProjectView? = nil,
         mailboxes: [MailMailboxChip] = [],
         reauthorization: [MailAccountNotice] = [],
         facets: MailFacetsState = MailFacetsState(),
@@ -203,6 +219,8 @@ public struct MailThreadsState: Equatable, Sendable {
         self.folderId = folderId
         self.projectId = projectId
         self.projectName = projectName
+        self.includeSubprojects = includeSubprojects
+        self.spaceProject = spaceProject
         self.mailboxes = mailboxes
         self.reauthorization = reauthorization
         self.facets = facets
@@ -232,9 +250,18 @@ public enum MailThreadsAction: Equatable, Sendable {
     case selectMailbox(String)
     /// `nil` is every project.
     case setProject(String?)
+    /// Whether the list of a project, and the counts beside it, hold the threads of its subprojects (true) or only its
+    /// own (false, "Only this project").
+    case setIncludeSubprojects(Bool)
     case clearContext
     case toggleRead(threadId: String)
     case dismissFailure
+    /// Marks the shown threads read or unread, as one change.
+    case setRead(threadIds: [String], Bool)
+    /// Flags or unflags the shown threads, as one change.
+    case setFlagged(threadIds: [String], Bool)
+    /// Moves the shown threads to the archive or the trash, or back to the inbox, as one change.
+    case move(threadIds: [String], MailThreadMove)
     case open(MailThreadsEffect)
 }
 

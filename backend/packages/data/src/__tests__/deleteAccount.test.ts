@@ -118,8 +118,8 @@ async function seedTenantCredential(tenantId: string): Promise<string> {
         Buffer.from(`alldots:external-credential:v1:${tenantId}:${itemId}`, "utf8"),
       );
       await client.query(
-        `INSERT INTO external_credentials (item_id, credential_type, ciphertext, nonce, scheme)
-       VALUES ($1, 'api_key', $2, $3, 'tenant')`,
+        `INSERT INTO external_credentials (item_id, credential_type, ciphertext, nonce)
+       VALUES ($1, 'api_key', $2, $3)`,
         [itemId, sealed.ciphertext, sealed.nonce],
       );
     }),

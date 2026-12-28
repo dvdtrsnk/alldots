@@ -1,3 +1,4 @@
+import type { RiskClass } from "@alldots/shared";
 import type { PoolClient } from "pg";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import { ValidationError } from "../errors.js";
@@ -9,6 +10,7 @@ import {
   setProjectMcpGrant,
   type SetProjectMcpGrantInput,
 } from "./mcpGrantsAdminStore.js";
+import { holdLiveProject } from "../projects/projectHold.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import type { McpConnectionErrorReason } from "./mcpConnectionError.js";
 import {
@@ -96,7 +98,7 @@ export async function listMcpToolGrantsForProject(
        LEFT JOIN project_mcp_grants g ON g.mcp_tool_registration_id = r.id AND g.project_item_id = $2
        LEFT JOIN mcp_server_connection_state c ON c.mcp_server_item_id = r.mcp_server_item_id
       WHERE r.active = true
-      ORDER BY s.properties ->> 'name', r.tool_name`,
+      ORDER BY s.properties ->> 'name', r.tool_name, r.id`,
     [mcpServersDatabase.id, projectItemId],
   );
 
@@ -124,19 +126,20 @@ export async function listMcpToolGrantsForProject(
 }
 
 /**
- * The only route path to the `mcpGrantsAdminStore.ts` mutations: these wrappers are exported, the raw admin
- * functions are not, so `agent-runtime` has no importable path to them.
+ * A person's grant and classification reach the `mcpGrantsAdminStore.ts` mutations only through these wrappers: they
+ * are exported, the raw admin functions are not, so `agent-runtime` has no importable path to them.
  */
 export async function setProjectMcpGrantForAgentPage(
   client: PoolClient,
   input: SetProjectMcpGrantInput,
 ): Promise<ProjectMcpGrant> {
+  await holdLiveProject(client, input.projectItemId);
   return setProjectMcpGrant(client, input);
 }
 
 export interface ReclassifyMcpToolInput {
   mcpToolRegistrationId: string;
-  riskClass?: string;
+  riskClass?: RiskClass;
   requiresApproval?: boolean;
   /** An object sets the label, `null` clears it. */
   displayLabel?: McpToolDisplayLabel | null;

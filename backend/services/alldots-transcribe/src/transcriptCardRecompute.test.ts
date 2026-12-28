@@ -30,6 +30,7 @@ import {
   resetDatabase,
   reviseProposalWithClient,
   updateProposalValuesWithClient,
+  setAppModulesForTest,
 } from "@alldots/data/testSupport";
 import { createTranscriptCardRecomputeTask } from "./transcriptCardRecompute.js";
 
@@ -369,6 +370,7 @@ beforeEach(async () => {
   await resetDatabase(adminPool);
   tenant = await createTestTenant(adminPool);
   await runInTenant(tenant, () => seedSystem(dataPool));
+  await setAppModulesForTest(dataPool, tenant, { transcripts: true });
   gateway = new FakeCardGateway();
   observedLogs.chunks.length = 0;
 });

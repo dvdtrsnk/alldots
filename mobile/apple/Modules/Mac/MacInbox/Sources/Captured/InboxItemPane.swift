@@ -1,0 +1,209 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// An item captured today that has no card: where it stands, what it holds, and what its processing made. It can be
+/// changed or deleted once it is on the server; one that waits on the device only shows.
+struct InboxItemPane: View {
+
+    // MARK: - Dependencies
+    let item: JournalInboxItem
+    @ObservedObject var desk: InboxDesk
+    let perform: (InboxAct) -> Void
+
+    // MARK: - State
+    @State private var isPickingTime = false
+    @State private var picking: CaptureFilePicking?
+    @State private var isHovering = false
+    @State private var margin = InboxCardPane.margin(in: .infinity)
+    @Environment(\.macTextScale)
+    private var scale
+
+    // MARK: - Body
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: MacMetrics.Spacing.medium) {
+                header
+                source
+                if item.status == .waiting {
+                    Text("inbox.item.waiting.hint", bundle: .module)
+                        .font(MacTypography.body)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 2)
+                }
+                if item.target != nil {
+                    Button { perform(.openTarget) } label: {
+                        Label { Text("inbox.item.openTarget", bundle: .module) } icon: {
+                            Image(systemName: "arrow.up.forward")
+                        }
+                    }
+                    .macButton(.second())
+                    .accessibilityIdentifier(MacInboxIdentifiers.itemTarget)
+                }
+                if isEditable { properties.padding(.top, 4) }
+            }
+            .frame(maxWidth: InboxCardPane.width, alignment: .leading)
+            .padding(.horizontal, margin)
+            .padding(.top, 6)
+            .padding(.bottom, 28)
+            .frame(maxWidth: .infinity)
+        }
+        .macEdgeOnceScrolled()
+        .onGeometryChange(for: CGFloat.self) { InboxCardPane.margin(in: $0.size.width) } action: { margin = $0 }
+        .captureFilePickers($picking) { desk.writing.read($0, to: item.id) }
+        .task { desk.capture.send(.loadTypes) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(MacInboxIdentifiers.item)
+    }
+}
+
+// MARK: - Subviews
+private extension InboxItemPane {
+
+    var header: some View {
+        HStack(spacing: 8) {
+            InboxKindChip(
+                symbol: item.status.symbol,
+                title: item.status.title ?? inboxText("inbox.item.status.captured"),
+                tint: item.status.tint
+            )
+            Spacer(minLength: 0)
+            if isChanging { InboxDelayedSpinner() }
+            Menu {
+                InboxItemMenu(item: item, canEdit: isEditable, perform: perform)
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.button)
+            .macButton(.icon)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .macHelp(Text("inbox.more", bundle: .module))
+        }
+    }
+
+    var source: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let text = item.text, !text.isEmpty {
+                Text(verbatim: text)
+                    .font(MacTypography.reading(scale: scale))
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.trailing, isEditable ? 20 : 0)
+            }
+            if !item.attachments.isEmpty {
+                InboxAttachmentTiles(
+                    attachments: item.attachments,
+                    owner: .item(item.id),
+                    files: desk.attachments,
+                    remove: isEditable ? { attachment in
+                        change(.removeItemAttachment(itemId: item.id, attachmentId: attachment.id))
+                    } : nil
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.primary.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.medium))
+        .overlay(alignment: .topTrailing) {
+            if isEditable {
+                Button { perform(.editText) } label: { Image(systemName: "pencil") }
+                    .macButton(.icon)
+                    .macHelp(Text("inbox.item.edit", bundle: .module))
+                    .opacity(isHovering ? 1 : 0)
+                    .padding(6)
+                    .accessibilityIdentifier(MacInboxIdentifiers.itemEdit)
+            }
+        }
+        .macHover($isHovering)
+    }
+
+    // MARK: Properties
+    var properties: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            InboxFieldRow(field: property(inboxText("inbox.item.time"))) {
+                Button { isPickingTime = true } label: {
+                    Text(verbatim: timeText)
+                        .font(.system(size: 13.5))
+                        .monospacedDigit()
+                        .inboxValue(isActive: isPickingTime)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("inbox.item.time", bundle: .module))
+                .accessibilityValue(Text(verbatim: timeText))
+                .accessibilityIdentifier(MacInboxIdentifiers.itemTime)
+                .macPopover(isPresented: $isPickingTime, width: 190) {
+                    InboxTimeForm(time: item.time ?? ClockTime.string(from: .now)) { time in
+                        isPickingTime = false
+                        if time != item.time { change(.changeTime(itemId: item.id, time: time)) }
+                    }
+                }
+            }
+            InboxFieldRow(field: property(inboxText("inbox.capture.type"))) { typeMenu }
+            InboxFieldRow(field: property(inboxText("inbox.item.attachments"))) {
+                Menu { CapturePickerButtons(picking: $picking) } label: {
+                    Text("inbox.capture.attach", bundle: .module)
+                }
+                .menuStyle(.button)
+                .macButton(.quiet)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .padding(.leading, -12)
+                .accessibilityIdentifier(MacInboxIdentifiers.itemAttach)
+            }
+        }
+    }
+
+    var typeMenu: some View {
+        Menu {
+            Picker(selection: Binding(get: { item.typeId }, set: changeType)) {
+                ForEach(desk.capture.state.types) { type in
+                    Text(verbatim: "\(type.emoji) \(type.label)").tag(String?.some(type.id))
+                }
+            } label: {
+                Text("inbox.capture.type", bundle: .module)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Text(verbatim: typeText)
+        }
+        .menuStyle(.button)
+        .macButton(.quiet)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .padding(.leading, -12)
+        .accessibilityLabel(Text("inbox.capture.type", bundle: .module))
+        .accessibilityValue(Text(verbatim: typeText))
+        .accessibilityIdentifier(MacInboxIdentifiers.itemType)
+    }
+
+    var timeText: String { InboxFormatting.time(item.time) ?? inboxText("inbox.pickTime") }
+
+    var typeText: String {
+        let type = desk.capture.state.types.first { $0.id == item.typeId }
+        return type.map { "\($0.emoji) \($0.label)" } ?? item.emoji ?? inboxText("inbox.pick")
+    }
+
+    /// The name of a property as a field of a card has it.
+    func property(_ title: String) -> InboxField {
+        InboxField(key: title, type: .info, label: title)
+    }
+}
+
+// MARK: - Actions
+private extension InboxItemPane {
+
+    var isChanging: Bool { desk.writing.isChanging(item.id) }
+
+    var isEditable: Bool { desk.isChangeable(item) }
+
+    func change(_ action: InboxCaptureAction) { desk.writing.change(item.id, with: action) }
+
+    func changeType(_ typeId: String?) {
+        guard let typeId, typeId != item.typeId else { return }
+        change(.changeType(itemId: item.id, typeId: typeId))
+    }
+}

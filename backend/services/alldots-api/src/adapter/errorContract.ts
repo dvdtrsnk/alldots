@@ -51,6 +51,8 @@ export const ITEM_ERROR_CODES = [
   "foreign_key_violation",
   "check_violation",
   "transaction_conflict",
+  "item_link_elsewhere",
+  "item_moved",
 ] as const;
 
 export type ItemErrorCode = (typeof ITEM_ERROR_CODES)[number];
@@ -105,6 +107,8 @@ export const ITEM_ERROR_STATUS_BY_CODE: Readonly<Record<ItemErrorCode, number>> 
   foreign_key_violation: 409,
   check_violation: 400,
   transaction_conflict: 503,
+  item_link_elsewhere: 409,
+  item_moved: 410,
 };
 
 /** The SQLSTATEs answered by their own code; any other database error is a 500. */
@@ -157,7 +161,7 @@ export interface ErrorResponseBody {
  * Checks `current`'s required fields, not just its presence, so a `ConflictError` with unrelated
  * `details` falls through to the generic branch instead of being projected as an item.
  */
-function isVersionConflictDetails(details: unknown): details is { current: ItemRow } {
+export function isVersionConflictDetails(details: unknown): details is { current: ItemRow } {
   if (typeof details !== "object" || details === null || !("current" in details)) return false;
   const current = details.current;
   if (typeof current !== "object" || current === null) return false;
@@ -206,6 +210,16 @@ function isHeartbeatRunningDetails(details: unknown): details is HeartbeatRunnin
   return details.activeRun === null || isActiveRunSummary(details.activeRun);
 }
 
+function isSpaceIdsDetails(details: unknown): details is { spaceIds: string[] } {
+  return (
+    typeof details === "object" &&
+    details !== null &&
+    "spaceIds" in details &&
+    Array.isArray(details.spaceIds) &&
+    details.spaceIds.every((id) => typeof id === "string")
+  );
+}
+
 /**
  * `details` is `unknown`, so a call site could pass a raw row, a foreign key or a file path. Only a
  * flat record of primitives (the shape every documented `details` payload has) is served; anything
@@ -221,10 +235,31 @@ export function publicErrorDetails(details: unknown): Record<string, string | nu
     : undefined;
 }
 
+const isText = (value: unknown): value is string | null => value === null || typeof value === "string";
+
+/** `item_not_shareable`: the reason and the events that stand in the way, each field by field. */
+function toNotShareableDetails(details: unknown): { reason: string | null; events: unknown[] } | undefined {
+  if (typeof details !== "object" || details === null || !("reason" in details) || !("events" in details)) {
+    return undefined;
+  }
+  const { reason, events } = details;
+  if (!isText(reason) || !Array.isArray(events)) return undefined;
+  const shown = events.flatMap((event: unknown) => {
+    if (typeof event !== "object" || event === null) return [];
+    if (!("id" in event && "name" in event && "date" in event && "account" in event)) return [];
+    const { id, name, date, account } = event;
+    return typeof id === "string" && isText(name) && isText(date) && isText(account)
+      ? [{ id, name, date, account }]
+      : [];
+  });
+  return { reason, events: shown };
+}
+
 /**
  * `version_conflict` projects its `{ current }` row onto the public item envelope, and
  * `heartbeat_running` projects its nested `activeRun` field by field (`publicErrorDetails` would
- * drop it). Every other code's `details` passes through `publicErrorDetails`.
+ * drop it), `space_ownership_pending` serves its `spaceIds` list and `item_not_shareable` its `events`. Every other code's `details` passes through
+ * `publicErrorDetails`.
  */
 export function toErrorResponseBody(err: ChokePointError): ErrorResponseBody {
   if (err.code === "version_conflict" && isVersionConflictDetails(err.details)) {
@@ -246,6 +281,12 @@ export function toErrorResponseBody(err: ChokePointError): ErrorResponseBody {
             },
     };
     return { error: { code: err.code, details } };
+  }
+  if (err.code === "space_ownership_pending" && isSpaceIdsDetails(err.details)) {
+    return { error: { code: err.code, details: { spaceIds: [...err.details.spaceIds] } } };
+  }
+  if (err.code === "item_not_shareable") {
+    return { error: { code: err.code, details: toNotShareableDetails(err.details) } };
   }
   return { error: { code: err.code, details: publicErrorDetails(err.details) } };
 }

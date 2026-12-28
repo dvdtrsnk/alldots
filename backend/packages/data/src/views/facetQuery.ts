@@ -102,7 +102,7 @@ const GROUP_SELECT_KEYS: ReadonlySet<string> = new Set(["status", "type", "relat
 export type FacetTarget = { kind: "property"; key: string } | { kind: "path"; path: [string, string] };
 
 function isFacetCondition(node: FilterCondition, facet: FacetTarget): boolean {
-  if (node.type === "relation_path_contains") {
+  if (node.type === "relation_path_contains" || node.type === "relation_path_in_project_subtree") {
     return facet.kind === "path" && node.path[0] === facet.path[0] && node.path[1] === facet.path[1];
   }
   return facet.kind === "property" && node.property === facet.key;
@@ -120,9 +120,23 @@ function containsFacetCondition(node: FilterNode, facet: FacetTarget): boolean {
   }
 }
 
+/** Whether `node` is a condition on the facet itself or an `or` of nothing else: a choice of several of its values. */
+function isFacetSelection(node: FilterNode, facet: FacetTarget): boolean {
+  switch (node.type) {
+    case "or":
+      return node.nodes.every((child) => isFacetSelection(child, facet));
+    case "and":
+    case "not":
+      return false;
+    default:
+      return isFacetCondition(node, facet);
+  }
+}
+
 /**
- * `filter` without its conditions on the facet itself; `undefined` when nothing remains. Only conditions reached
- * from the root through `and` nodes are removed; one inside an `or` or `not` cannot be removed without changing
+ * `filter` without its conditions on the facet itself; `undefined` when nothing remains. Only what is reached from the
+ * root through `and` nodes is removed: a condition on the facet, or an `or` of nothing but those, which is how several
+ * targets of a relation are chosen. A condition inside any other `or` or a `not` cannot be removed without changing
  * what the rest matches, so it is refused.
  */
 export function excludeFacetConditions(filter: FilterNode, facet: FacetTarget): FilterNode | undefined {
@@ -136,6 +150,7 @@ export function excludeFacetConditions(filter: FilterNode, facet: FacetTarget): 
     }
     case "or":
     case "not":
+      if (isFacetSelection(filter, facet)) return undefined;
       if (containsFacetCondition(filter, facet)) {
         throw new ValidationError("A condition on the facet itself inside 'or' or 'not' cannot be left out", {
           field: "filter",
@@ -503,7 +518,8 @@ function emptyNumberCondition(propertyKey: string, matchZero: boolean): FilterNo
  * Computes the requested facets in the caller's transaction, one statement per facet, each counted under the
  * caller's filter minus its own conditions. Selects list held options (every option for `GROUP_SELECT_KEYS`), text
  * the top 20 values, checkbox `true`/`false` (false includes no value), date the matching relative presets, number
- * its stored presets, and a relation or path the top 20 reached items. Unresolvable keys are refused on `facets`.
+ * its stored presets, and a relation or path the top 20 reached items. A personal property of a space is left out of
+ * the answer. Unresolvable keys are refused on `facets`.
  */
 export async function computeDatabaseFacets(
   client: PoolClient,
@@ -547,6 +563,8 @@ export async function computeDatabaseFacets(
 
   const facets: DatabaseFacet[] = [];
   for (const facet of requested) {
+    // A personal property of a space has one value per member, so no count over the items describes it.
+    if (facet.kind === "property" && filterProperties.get(facet.key)?.personalSource !== undefined) continue;
     const scope: FacetScope = {
       databaseId: database.id,
       filterProperties,

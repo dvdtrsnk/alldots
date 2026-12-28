@@ -14,7 +14,13 @@ import { setInboxCardsInvalidationHook, type InboxCardsInvalidationEvent } from 
 import { createInboxItemWithClient } from "../inboxStore.js";
 import { createInboxTypeWithClient } from "../inboxTypesStore.js";
 import { publishInboxCardChange } from "../inboxCardsRealtime.js";
-import { confirmProposalWithClient, rejectProposalWithClient } from "../proposalActions.js";
+import {
+  confirmProposalWithClient,
+  rejectProposalWithClient,
+  resetProposalOverridesWithClient,
+  reviseProposalWithClient,
+  updateProposalValuesWithClient,
+} from "../proposalActions.js";
 import { createAlldotsTickAction, type ComputeAlldotsProposalFn } from "../inboxTickAction.js";
 
 let pool: Pool;
@@ -384,6 +390,84 @@ describe("inboxCards invalidations from the writers of Processing proposals card
       ).rejects.toThrow("Cannot reject a proposal that has already been confirmed");
 
       expect(events).toEqual([]);
+    });
+
+    describe("a manual edit, a revise and a reset", () => {
+      const config = () => ({ processingProposalsDatabaseId: proposalsId });
+      const editName = (cardId: string, name: string, ifVersion?: string) =>
+        withTransaction(pool, (client) =>
+          updateProposalValuesWithClient(client, config(), cardId, {
+            set: { primary: { name } },
+            ...(ifVersion === undefined ? {} : { ifVersion }),
+          }),
+        );
+      const revise = async (cardId: string, ifVersion?: string) => {
+        const tasksId = await databaseIdFor("tasks");
+        return withTransaction(pool, (client) =>
+          reviseProposalWithClient(client, config(), cardId, {
+            message: "Rename it",
+            entityKind: "database",
+            target: tasksId,
+            properties: { name: "Buy bread" },
+            ...(ifVersion === undefined ? {} : { ifVersion }),
+          }),
+        );
+      };
+      const reset = (cardId: string) =>
+        withTransaction(pool, (client) => resetProposalOverridesWithClient(client, config(), cardId, {}));
+
+      it.each([
+        ["a values edit", (cardId: string) => editName(cardId, "Buy oat milk")],
+        ["a revise", (cardId: string) => revise(cardId)],
+      ])("announces %s of a proposed card as updated", async (_name, write) => {
+        const cardId = await proposedCard();
+
+        await write(cardId);
+
+        expect(events).toEqual([{ op: "updated", cardId }]);
+      });
+
+      it("announces a reset of manual values as updated", async () => {
+        const cardId = await proposedCard();
+        await editName(cardId, "Buy oat milk");
+        events.length = 0;
+
+        await reset(cardId);
+
+        expect(events).toEqual([{ op: "updated", cardId }]);
+      });
+
+      it("announces nothing for a reset of a card nobody edited", async () => {
+        const cardId = await proposedCard();
+
+        await reset(cardId);
+
+        expect(events).toEqual([]);
+      });
+
+      it.each([
+        ["a values edit", (cardId: string) => editName(cardId, "Buy oat milk", "0")],
+        ["a revise", (cardId: string) => revise(cardId, "0")],
+      ])("announces nothing when %s is refused for a stale ifVersion", async (_name, write) => {
+        const cardId = await proposedCard();
+
+        await expect(write(cardId)).rejects.toThrow();
+
+        expect(events).toEqual([]);
+      });
+
+      it("announces nothing when the transaction of a values edit rolls back", async () => {
+        const cardId = await proposedCard();
+
+        await expect(
+          withTransaction(pool, async (client) => {
+            await updateProposalValuesWithClient(client, config(), cardId, { set: { primary: { name: "Buy tea" } } });
+            throw new Error("force rollback");
+          }),
+        ).rejects.toThrow("force rollback");
+
+        expect(events).toEqual([]);
+      });
     });
   });
 });

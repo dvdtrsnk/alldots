@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 // The wire shapes of `/api/mail/*`. Unknown fields are ignored; an unknown value of an enum is an unreadable answer.
 
@@ -114,6 +115,7 @@ internal data class MailMessageDto(
     val preview: String? = null,
     val read: Boolean = false,
     val attachments: List<MailAttachmentDto> = emptyList(),
+    val bodyHtml: String = "",
 )
 
 /** A project or a person of a task; a trashed one has [state] `trashed` and no name. */
@@ -149,7 +151,30 @@ internal data class MailThreadDetailDto(
     val links: MailThreadLinksDto = MailThreadLinksDto(),
     val messages: List<MailMessageDto> = emptyList(),
     val tasks: List<MailTaskDto> = emptyList(),
+    val spaceProject: MailSpaceProjectDto? = null,
+    val spaceProjects: List<MailSpaceProjectDto>? = null,
+    val suggestedProject: MailSpaceProjectDto? = null,
 )
+
+@Serializable
+internal data class MailSpaceProjectDto(val spaceId: String, val projectId: String)
+
+@Serializable
+internal data class MailSharePreviewAnswerDto(val preview: MailSharePreviewDto)
+
+@Serializable
+internal data class MailSharePreviewDto(
+    val messages: Int,
+    val attachments: Int,
+    val attachmentBytes: Long,
+    val attachmentsKnown: Boolean,
+)
+
+@Serializable
+internal data class MailSpaceTaskCreatedDto(val spaceId: String, val taskId: String)
+
+@Serializable
+internal data class MailSpaceFileCopiedDto(val spaceId: String, val fileItemId: String)
 
 @Serializable
 internal data class MailReadDto(val threadId: String, val unread: Boolean)
@@ -199,7 +224,25 @@ internal data class MailDraftDto(
     val sourceEmailId: String? = null,
     val createdBy: MailActorDto = MailActorDto.USER,
     val version: String,
+    val attachments: List<MailDraftAttachmentDto> = emptyList(),
+    val updatedAt: String = "",
+    val sentAt: String? = null,
+    val replyTo: MailDraftReplyDto? = null,
 )
+
+@Serializable
+internal data class MailDraftReplyDto(
+    val spaceId: String,
+    val emailId: String,
+    val projectIds: List<String> = emptyList(),
+)
+
+@Serializable
+internal data class MailDraftAttachmentDto(val fileItemId: String, val filename: String = "", val byteSize: Long = 0)
+
+/** The answer of `POST /api/files`, of which a draft needs the id of the stored file. */
+@Serializable
+internal data class MailUploadedFileDto(val id: String)
 
 @Serializable
 internal data class MailSentDto(val emailId: String, val threadId: String, val mailbox: MailNamedDto)
@@ -273,5 +316,9 @@ internal data class MailOauthCompleteDto(val mailboxId: String)
 @Serializable
 internal data class ApiErrorDto(val error: ApiErrorCodeDto? = null, val code: String? = null)
 
+/**
+ * The error of an error answer. [details] is whatever the route adds to it, kept as it came: a refusal with a reason
+ * of its own carries it as `details.code`, and a route whose details are not an object must not lose [code] by it.
+ */
 @Serializable
-internal data class ApiErrorCodeDto(val code: String? = null)
+internal data class ApiErrorCodeDto(val code: String? = null, val details: JsonElement? = null)

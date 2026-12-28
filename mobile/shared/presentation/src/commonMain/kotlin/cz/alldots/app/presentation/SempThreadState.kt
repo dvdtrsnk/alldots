@@ -35,6 +35,7 @@ data class SempChangeCard(
     val change: SempChangeType,
     val label: String?,
     val active: Boolean,
+    val spaceId: String? = null,
 )
 
 enum class SempStepsPhase { NONE, LOADING, READY, ERROR }
@@ -72,7 +73,9 @@ data class SempReplyFailure(val code: String, val message: String?)
 
 /**
  * One line of the conversation. [text] of an assistant message is Markdown. [systemKey] is the key of a system
- * message, which the app writes in its own words.
+ * message, which the app writes in its own words; the one that ends a hand-off also has its [handoff]. [createdAt] is
+ * when the server took the message, `null` for one it does not have yet. [notTaken] is a reply that has waited for its
+ * turn so long that the chat says nobody took the message up.
  */
 data class SempEntry(
     val id: String,
@@ -89,6 +92,9 @@ data class SempEntry(
     val failure: SempReplyFailure?,
     val incomplete: Boolean,
     val canRegenerate: Boolean,
+    val handoff: SempHandoffCard? = null,
+    val createdAt: String? = null,
+    val notTaken: Boolean = false,
 )
 
 /** The automatic task behind a tick thread. */
@@ -124,6 +130,8 @@ data class SempThreadState(
     val notice: SempNotice? = null,
     val actionFailed: Boolean = false,
     val actionFailure: FailureKind? = null,
+    /** Whether the chat asks for the awaited reply by itself; it gives up after a while, until it is refreshed. */
+    val asking: Boolean = false,
 )
 
 sealed interface SempThreadAction {
@@ -161,6 +169,9 @@ sealed interface SempThreadAction {
     sealed interface Open : SempThreadAction {
         data class Run(val runId: String, val messageId: String?) : Open
 
+        /** The run of the hand-off the message [messageId] reports. */
+        data class HandoffRun(val messageId: String) : Open
+
         data class Change(val itemId: String, val databaseKey: String?) : Open
 
         data object Approvals : Open
@@ -174,9 +185,10 @@ sealed interface SempThreadAction {
 }
 
 sealed interface SempThreadEffect {
-    data class OpenRun(val runId: String, val messageId: String?) : SempThreadEffect
+    /** The run [runId] of the space [spaceId], or one of the person's own. */
+    data class OpenRun(val runId: String, val messageId: String?, val spaceId: String? = null) : SempThreadEffect
 
-    data class OpenItem(val itemId: String, val databaseKey: String?) : SempThreadEffect
+    data class OpenItem(val itemId: String, val databaseKey: String?, val spaceId: String? = null) : SempThreadEffect
 
     data object OpenApprovals : SempThreadEffect
 

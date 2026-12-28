@@ -30,55 +30,15 @@ extension JournalPageRef {
     init(_ ref: SharedSDK.JournalPageRef) {
         self.init(kind: JournalPeriodKind(ref.kind), period: ref.period)
     }
-}
 
-// MARK: - JournalBlockKind
-extension JournalBlockKind {
-
-    init(_ kind: SharedSDK.JournalBlockKind) {
-        switch kind {
-        case .text: self = .text
-        case .h1: self = .heading1
-        case .h2: self = .heading2
-        case .h3: self = .heading3
-        case .bullet: self = .bullet
-        case .number: self = .number
-        case .todo: self = .todo
-        case .quote: self = .quote
-        case .page: self = .page
-        }
-    }
-}
-
-// MARK: - JournalRun
-extension JournalRun {
-
-    init(_ run: SharedSDK.JournalRun) {
-        self.init(text: run.text, bold: run.bold, italic: run.italic, code: run.code, link: run.link)
-    }
-}
-
-// MARK: - JournalBlock
-extension JournalBlock {
-
-    init(_ block: SharedSDK.JournalBlock) {
-        self.init(
-            index: Int(block.index),
-            kind: JournalBlockKind(block.kind),
-            indent: Int(block.indent),
-            done: block.done,
-            ordinal: Int(block.ordinal),
-            runs: block.runs.map(JournalRun.init),
-            pageId: block.pageId
-        )
-    }
+    var shared: SharedSDK.JournalPageRef { SharedSDK.JournalPageRef(kind: kind.shared, period: period) }
 }
 
 // MARK: - JournalPage
 extension JournalPage {
 
     init(_ page: SharedSDK.JournalPageState) {
-        self.init(ref: JournalPageRef(page.ref), blocks: page.blocks.map(JournalBlock.init))
+        self.init(ref: JournalPageRef(page.ref))
     }
 }
 
@@ -100,6 +60,13 @@ extension JournalSelection {
     init(_ selection: SharedSDK.JournalSelection) {
         self.init(kind: JournalPeriodKind(selection.kind), start: selection.start)
     }
+
+    var shared: SharedSDK.JournalSelection { SharedSDK.JournalSelection(kind: kind.shared, start: start) }
+
+    /// The page of the selected period; nil for a start that is no day.
+    public var page: JournalPageRef? {
+        SharedSDK.JournalPeriods.shared.page(selection: shared).map(JournalPageRef.init)
+    }
 }
 
 // MARK: - JournalAxisCell
@@ -118,6 +85,13 @@ extension JournalAxisCell {
             current: cell.current,
             today: cell.today
         )
+    }
+
+    /// The cell of `year` past the years the rows hold, which a wide axis shows, for the diary that shows `selection`
+    /// on the day `today`; nil for a year that is not written with four digits.
+    public static func year(_ year: Int, selection: JournalSelection, today: String) -> JournalAxisCell? {
+        SharedSDK.JournalPeriods.shared.axisYear(year: Int32(year), selection: selection.shared, today: today)
+            .map(JournalAxisCell.init)
     }
 }
 
@@ -162,7 +136,8 @@ extension JournalEvent {
             place: event.place,
             projectName: event.projectName,
             projectColor: event.projectColor,
-            hasTranscript: event.hasTranscript
+            hasTranscript: event.hasTranscript,
+            spaceId: event.spaceId
         )
     }
 }
@@ -221,7 +196,8 @@ extension JournalPeriodContent {
             quarters: content.quarters.map(JournalQuarter.init),
             events: content.events.map(JournalEvent.init),
             birthdays: content.birthdays.map(JournalBirthday.init),
-            inbox: content.inbox.map(JournalInboxItem.init)
+            inbox: content.inbox.map(JournalInboxItem.init),
+            unavailableProjects: content.unavailableProjects
         )
     }
 }

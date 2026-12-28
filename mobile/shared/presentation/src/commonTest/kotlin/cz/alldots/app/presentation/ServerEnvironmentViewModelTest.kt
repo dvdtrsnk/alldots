@@ -28,7 +28,7 @@ class ServerEnvironmentViewModelTest : MainDispatcherTest() {
         chosen.close()
     }
 
-    @Test fun `picking another deployment signs out and then keeps the choice`() = runTest(dispatcher) {
+    @Test fun `picking another deployment keeps the choice and signs out`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val auth = FakeAuthRepository(signOutGate = gate)
         val vm = menu(auth)
@@ -39,7 +39,7 @@ class ServerEnvironmentViewModelTest : MainDispatcherTest() {
             ServerEnvironmentState(ServerEnvironmentPhase.SWITCHING, ServerEnvironment.DEVELOPMENT),
             vm.state.value,
         )
-        assertNull(storage.load())
+        assertEquals("development", storage.load())
 
         gate.complete(Unit)
         runCurrent()
@@ -81,7 +81,7 @@ class ServerEnvironmentViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a closed menu ignores picks and publishes nothing of a running switch`() = runTest(dispatcher) {
+    @Test fun `a closed menu publishes nothing and a running switch still ends`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val auth = FakeAuthRepository(signOutGate = gate)
         val vm = menu(auth)
@@ -93,8 +93,8 @@ class ServerEnvironmentViewModelTest : MainDispatcherTest() {
         runCurrent()
         vm.onAction(ServerEnvironmentAction.Select(ServerEnvironment.PRODUCTION))
         runCurrent()
-        assertEquals(0, auth.signOuts)
-        assertNull(storage.load())
+        assertEquals(1, auth.signOuts)
+        assertEquals("development", storage.load())
         assertEquals(
             ServerEnvironmentState(ServerEnvironmentPhase.SWITCHING, ServerEnvironment.DEVELOPMENT),
             vm.state.value,

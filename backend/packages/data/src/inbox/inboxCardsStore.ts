@@ -2,18 +2,17 @@ import type { PoolClient } from "pg";
 import { resolveCatalogLabel, type ModuleCatalogs } from "@alldots/module-registry";
 import { getDatabase, getDatabaseByKey, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemsByIds, getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
-import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
+import { getPropertyByKey, listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItems, otherSide } from "../chokePoint/relationsStore.js";
-import { requireSingleRow } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { toManifestLocale, type ManifestLocale } from "../manifest/catalogResolution.js";
-import { countPendingApprovalRequests, type ApprovalRequestSourceKind } from "../mcp/approvalRequestsStore.js";
+import type { ApprovalRequestSourceKind } from "../mcp/approvalRequestsStore.js";
 import { listApprovalRequestsQueuePage } from "../mcp/approvalRequestsQueue.js";
 import { INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { FILES_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 import { parseOccurrenceId } from "../calendar/eventOccurrenceId.js";
-import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
+import { eventDateIsInstant } from "../calendar/eventTime.js";
 import { getInboxCatalogs } from "./inboxCatalogs.js";
 import { renderInvalidReason } from "./invalidReason.js";
 import { invalidReasonSchema, type InvalidReason } from "./inboxTickAction.js";
@@ -26,24 +25,23 @@ import {
 } from "./proposalEnvelope.js";
 import { describeUpdateSteps, type ProposalChange } from "./proposalChanges.js";
 import { listInboxAttachmentSummaries, type JournalInboxAttachmentSummary } from "./journalInboxCompute.js";
-import { listClosedProposalIds } from "./proposalClosedTargets.js";
+import {
+  APPROVAL_CARD_SOURCE_KINDS,
+  CARD_KINDS,
+  countApprovals,
+  countOpenCards,
+  listHiddenProposalCardIds,
+  OPEN_CARD_STATUSES,
+  visibleProposalCardsPredicate,
+  type OpenCardStatus,
+} from "./openInboxCount.js";
+import { readProposalTimezone } from "./proposalComputedUpdates.js";
+import { normalizeEnvelopeForWrite } from "./proposalHiddenFields.js";
+import { createdItemsOf, planSpaceConfirmation, type SpaceCreatedItem } from "./proposalSpaceFit.js";
 import { selectActiveSteps } from "./proposalStepGraph.js";
 
 /** `total` still counts every open card. */
 export const INBOX_CARDS_LIMIT = 200;
-
-const APPROVAL_CARD_SOURCE_KINDS: readonly ApprovalRequestSourceKind[] = ["tick", "mcp"];
-
-const OPEN_CARD_STATUSES = ["proposed", "computing", "computeFailed", "needsClarification", "invalid"] as const;
-type OpenCardStatus = (typeof OPEN_CARD_STATUSES)[number];
-
-/** Listed but not counted in `total`: they have no proposal to decide yet. */
-const UNCOUNTED_STATUSES: readonly OpenCardStatus[] = ["computing", "computeFailed"];
-const COUNTED_STATUSES: readonly OpenCardStatus[] = OPEN_CARD_STATUSES.filter(
-  (status) => !UNCOUNTED_STATUSES.includes(status),
-);
-
-const CARD_KINDS = ["inbox", "transcript"] as const;
 
 /** Nothing is written when it passes; the list only reports the card as failed (`isComputingTimedOut`). */
 export const COMPUTING_TIMEOUT_MS = 10 * 60 * 1000;
@@ -135,6 +133,11 @@ export interface InboxCard {
   invalidReason?: InboxCardInvalidReason;
   /** Absent without an active `update` step. Resolved on read, never stored. */
   changes?: ProposalChange[];
+  /**
+   * `null` for a card that may not be confirmed into a space, an approval request included; otherwise the keys of the
+   * values that would stay behind, and the items its confirmation as stored would create, the primary one first.
+   */
+  space: { omitted: string[]; created: SpaceCreatedItem[] } | null;
 }
 
 export interface InboxCardList {
@@ -220,38 +223,6 @@ function toCandidate(row: CandidateRow): Candidate {
   };
 }
 
-/** The open cards, before the ones that target a closed database are left out. The arguments are SQL placeholders. */
-function openProposalCardsPredicate(database: string, kinds: string, statuses: string): string {
-  return `p.database_id = ${database}::uuid AND p.deleted_at IS NULL
-        AND p.properties ->> 'kind' = ANY(${kinds}::text[])
-        AND p.properties ->> 'status' = ANY(${statuses}::text[])`;
-}
-
-/**
- * Shared by the list and the count so the filter cannot drift between them: the open cards except `hidden`, the ids
- * of those that target a closed database (`listHiddenProposalCardIds`). The arguments are SQL placeholders.
- */
-function visibleProposalCardsPredicate(database: string, kinds: string, statuses: string, hidden: string): string {
-  return `${openProposalCardsPredicate(database, kinds, statuses)}
-        AND p.id <> ALL(${hidden}::uuid[])`;
-}
-
-/**
- * The open cards whose stored envelope writes to a database of a disabled app module. Such a card is neither listed
- * nor counted, and nothing of it is changed: it is listed and counted again once the app module is switched on.
- * Reads the switches without a lock, and no envelope while no database is closed.
- */
-async function listHiddenProposalCardIds(client: PoolClient, proposalsDatabaseId: string): Promise<string[]> {
-  const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
-  if (closed.size === 0) return [];
-  const { rows } = await client.query<{ id: string; proposal: unknown }>(
-    `SELECT p.id, p.properties -> 'proposal' AS proposal FROM items p
-      WHERE ${openProposalCardsPredicate("$1", "$2", "$3")} AND jsonb_typeof(p.properties -> 'proposal') = 'object'`,
-    [proposalsDatabaseId, [...CARD_KINDS], [...OPEN_CARD_STATUSES]],
-  );
-  return [...(await listClosedProposalIds(client, rows, closed))];
-}
-
 async function relationDefinitionId(
   client: PoolClient,
   databaseId: string,
@@ -322,6 +293,7 @@ function stringOrNull(value: unknown): string | null {
 class DatabaseLookup {
   private readonly byId = new Map<string, DatabaseRow | null>();
   private readonly byKey = new Map<string, DatabaseRow | null>();
+  private readonly personalKeysByKey = new Map<string, ReadonlySet<string>>();
 
   constructor(private readonly client: PoolClient) {}
 
@@ -333,6 +305,18 @@ class DatabaseLookup {
   async key(key: string): Promise<DatabaseRow | null> {
     if (!this.byKey.has(key)) this.byKey.set(key, await getDatabaseByKey(this.client, key));
     return this.byKey.get(key) ?? null;
+  }
+
+  /** The personal properties of the databases with these keys, by database key. */
+  async personalKeys(keys: readonly string[]): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+    for (const key of keys) {
+      if (this.personalKeysByKey.has(key)) continue;
+      const database = await this.key(key);
+      const properties = database ? await listPropertiesByDatabase(this.client, database.id) : [];
+      const personal = properties.filter((property) => property.personal).map((property) => property.key);
+      this.personalKeysByKey.set(key, new Set(personal));
+    }
+    return this.personalKeysByKey;
   }
 }
 
@@ -356,6 +340,7 @@ function targetItemIdsOf(envelope: CardEnvelope, steps: ProposalStep[] | null): 
 }
 
 interface PageContext {
+  client: PoolClient;
   databases: DatabaseLookup;
   targetItems: Map<string, ItemRow>;
   catalogs: ModuleCatalogs;
@@ -418,6 +403,26 @@ async function ownerModuleIdOf(context: PageContext, envelope: CardEnvelope): Pr
     return page ? ((await context.databases.id(page.databaseId))?.ownerModuleId ?? null) : null;
   }
   return null;
+}
+
+/** Planned as a confirmation of the stored card plans it. Hidden fields decide nothing about whether it may go. */
+async function spaceFitOf(context: PageContext, card: ItemRow, envelope: CardEnvelope): Promise<InboxCard["space"]> {
+  if (!envelope || "unknownKind" in envelope || envelope.entityKind !== "database") return null;
+  const target = await context.databases.id(envelope.target);
+  const planOf = (written: ProposalEnvelope) =>
+    planSpaceConfirmation({
+      kind: card.properties.kind,
+      envelope: written,
+      targetDatabaseKey: target?.key ?? null,
+    });
+  if (planOf(envelope) === null) return null;
+  const plan = planOf(await normalizeEnvelopeForWrite(context.client, card, envelope, target));
+  if (plan === null) return null;
+  const personalKeys = await context.databases.personalKeys(plan.steps.map((step) => step.databaseKey));
+  const zone = plan.steps.some((step) => eventDateIsInstant(step.properties?.date))
+    ? await readProposalTimezone(context.client)
+    : undefined;
+  return { omitted: plan.omitted, created: createdItemsOf(plan, personalKeys, zone) };
 }
 
 /** One edge read and one item read for the whole page. */
@@ -505,6 +510,7 @@ async function buildProposalCards(
     (await getItemsByIds(client, [...targetItemIds])).map((item) => [item.id, item] as const),
   );
   const context: PageContext = {
+    client,
     databases: new DatabaseLookup(client),
     targetItems,
     catalogs: await getInboxCatalogs(),
@@ -559,6 +565,7 @@ async function buildProposalCards(
       targets: await buildTargets(context, baseKind, envelope, steps),
       envelope,
       ...(changes ? { changes } : {}),
+      space: await spaceFitOf(context, item, envelope),
       ...(candidate.status === "invalid"
         ? { invalidReason: await buildInvalidReason(item.properties.invalidReason, locale) }
         : {}),
@@ -599,50 +606,8 @@ async function listApprovalCards(client: PoolClient, input: ListInboxCardsInput)
     context: null,
     targets: [],
     envelope: null,
+    space: null,
   }));
-}
-
-export interface CountOpenInboxCardsInput {
-  ownerUserId: string;
-}
-
-function countApprovals(client: PoolClient, input: CountOpenInboxCardsInput): Promise<number> {
-  return countPendingApprovalRequests(client, {
-    ownerUserId: input.ownerUserId,
-    sourceKinds: APPROVAL_CARD_SOURCE_KINDS,
-  });
-}
-
-/** The pending approvals plus the counted open proposal cards that are not in `hiddenCardIds`. */
-async function countOpenCards(
-  client: PoolClient,
-  input: CountOpenInboxCardsInput,
-  proposalsDatabaseId: string,
-  hiddenCardIds: readonly string[],
-): Promise<number> {
-  const approvals = await countApprovals(client, input);
-  const { rows } = await client.query<{ count: number }>(
-    `SELECT count(*)::int AS count FROM items p WHERE ${visibleProposalCardsPredicate("$1", "$2", "$3", "$4")}`,
-    [proposalsDatabaseId, [...CARD_KINDS], [...COUNTED_STATUSES], hiddenCardIds],
-  );
-  return approvals + requireSingleRow(rows, "open Inbox proposal cards count").count;
-}
-
-/**
- * The single definition of the open Inbox count: pending tick/MCP approvals of `ownerUserId` plus open `inbox` and
- * `transcript` cards, excluding `computing` and `computeFailed` and the cards that target a database of a disabled
- * app module. The caller owns the tenant transaction.
- */
-export async function countOpenInboxCards(client: PoolClient, input: CountOpenInboxCardsInput): Promise<number> {
-  const proposalsDatabase = await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-  const inboxDatabase = await getDatabaseByModuleId(client, INBOX_MODULE_ID);
-  if (!proposalsDatabase || !inboxDatabase) return countApprovals(client, input);
-  return countOpenCards(
-    client,
-    input,
-    proposalsDatabase.id,
-    await listHiddenProposalCardIds(client, proposalsDatabase.id),
-  );
 }
 
 /**

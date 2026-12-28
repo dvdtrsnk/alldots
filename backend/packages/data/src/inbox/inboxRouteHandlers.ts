@@ -1,6 +1,5 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { currentTenantScope } from "@alldots/shared";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { withTransaction } from "../db/pool.js";
 import { getDatabaseByKey, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -22,9 +21,23 @@ import {
 } from "./proposalActions.js";
 import type { ProposalEntityKind } from "./proposalEnvelope.js";
 import type { KeptItem } from "./undoConfirmedProposal.js";
-import { hashIdempotentRequest, readIdempotencyKeyHeader, runIdempotent } from "./idempotentResponsesStore.js";
+import { confirmProposalIntoSpace, finishSpaceConfirmation, sharedDestinationOfCard } from "./spaceConfirm.js";
+import { readOwnSharedProjects } from "../projects/ownSharedProjects.js";
+import type { SpaceDestination } from "./spaceConfirmItems.js";
+import { CardInSpaceSignal } from "./spaceConfirmMark.js";
+import { reopenProposalFromSpace } from "./spaceReopen.js";
+import { readIdempotencyKeyHeader } from "../idempotency/idempotentResponsesStore.js";
+import {
+  idempotencyKeyOf,
+  itemCodec,
+  storedItemSchema,
+  withIdempotentTransaction,
+  type IdempotentCall,
+  type IdempotentCodec,
+} from "../idempotency/idempotentTransaction.js";
 import { listActiveInboxTypes, type InboxTypeSummary } from "./inboxTypesStore.js";
-import { countOpenInboxCards, listInboxCards } from "./inboxCardsStore.js";
+import { listInboxCards } from "./inboxCardsStore.js";
+import { countOpenInboxCards } from "./openInboxCount.js";
 import { listClosedInboxTargetKeys } from "./proposalOperations.js";
 import { resolveEditorSchema, type ResolvedEditorSchema } from "./editorSchema.js";
 import type { ProposalWarning } from "./editorSchema.js";
@@ -49,6 +62,7 @@ import {
   changeInboxItemTypeWithClient,
   lockActiveInboxType,
   type ChangeInboxItemTypeInput,
+  type ChangeInboxItemTypeResult,
 } from "./inboxTypeChange.js";
 import { CREDENTIAL_TYPES, type CredentialType } from "../credentials/externalCredentialsStore.js";
 import {
@@ -62,11 +76,13 @@ import type { ModuleRegistry } from "@alldots/module-registry";
 import { loadFullModuleRegistry } from "../manifest/fullModuleRegistry.js";
 import { UUID_RE } from "../docs/pageOwnerDatabase.js";
 import { NotFoundError, ValidationError } from "../errors.js";
-import { containsNul, MAX_REVISE_MESSAGE_LENGTH } from "./reviseInputChecks.js";
+import { containsUnstorableText, MAX_REVISE_MESSAGE_LENGTH } from "./reviseInputChecks.js";
 import type { ItemRow } from "../types.js";
 import { isProposalOptionField, listProposalOptions, PROPOSAL_OPTION_FIELDS } from "./proposalOptions.js";
 import { readItemOrigin } from "./itemOriginsStore.js";
 import type { CustomRouteResult, RouteParams, RouteBody, RouteUser, RouteLocale } from "../customRoute.js";
+import { itemShownTo } from "../chokePoint/writeAnswer.js";
+import { PERSON_READER } from "../agentGrants/agentDatabaseAccess.js";
 import { requestUrl, requireBodyObject } from "../customRoute.js";
 
 /** `identity` and `req` are optional on the card routes. */
@@ -143,25 +159,82 @@ function parseConfirmCredential(body: Record<string, unknown>): ConfirmProposalC
   return { credentialType: credentialType as CredentialType, plaintext };
 }
 
-/** Thin mapping: every confirmation rule lives in `confirmProposalWithClient`. */
+const spaceDestinationSchema = z.strictObject({ spaceId: z.uuid(), projectId: z.uuid() });
+
+/** The space and its project a card is confirmed into; absent for the card's own tenant. */
+function parseSpaceDestination(body: Record<string, unknown>): SpaceDestination | undefined {
+  if (body.space === undefined) return undefined;
+  const parsed = spaceDestinationSchema.safeParse(body.space);
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path[0];
+    throw new ValidationError("'space' must be { spaceId, projectId }", {
+      field: typeof field === "string" ? field : "space",
+    });
+  }
+  return { spaceId: parsed.data.spaceId.toLowerCase(), projectId: parsed.data.projectId.toLowerCase() };
+}
+
+/** Runs `inSpace` when `write` found a card whose confirmation is in a space, after `write` was rolled back. */
+async function orInSpace<T>(userId: string | undefined, write: Promise<T>, inSpace: (userId: string) => Promise<T>) {
+  try {
+    return await write;
+  } catch (error) {
+    if (!(error instanceof CardInSpaceSignal)) throw error;
+    return inSpace(requireUserId(userId));
+  }
+}
+
+function requireUserId(userId: string | undefined): string {
+  if (userId === undefined) throw new Error("A confirmation into a space needs the authenticated user");
+  return userId;
+}
+
+/** Thin mapping: every rule lives in `confirmProposalWithClient`, and with a `space` in `confirmProposalIntoSpace`. */
 export function createConfirmProposalRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const body = bodyObject(ctx.body);
     const credential = parseConfirmCredential(body);
     const ifVersion = parseIfVersion(body);
+    const requested = parseSpaceDestination(body);
+    const destination = requested ?? (await sharedDestinationOfCard(pool, proposalId)) ?? undefined;
     const actingUserId = ctx.identity?.user.id;
-    const item = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return confirmProposalWithClient(
-        client,
-        { processingProposalsDatabaseId },
-        proposalId,
-        credential,
-        actingUserId,
-        ifVersion,
-      );
-    });
+    const call: IdempotentCall = {
+      key: idempotencyKeyOf(ctx),
+      userId: actingUserId,
+      route: "POST /api/proposals/:id/confirm",
+      request: { proposalId, body: ctx.body },
+    };
+    const item =
+      destination === undefined
+        ? await orInSpace(
+            actingUserId,
+            withIdempotentTransaction(pool, call, itemCodec, async (client) => {
+              const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(
+                client,
+                PROCESSING_PROPOSALS_MODULE_ID,
+              );
+              return confirmProposalWithClient(
+                client,
+                { processingProposalsDatabaseId },
+                proposalId,
+                credential,
+                actingUserId,
+                ifVersion,
+              );
+            }),
+            (userId) => finishSpaceConfirmation(pool, { proposalId, userId, call }),
+          )
+        : await confirmProposalIntoSpace(pool, {
+            proposalId,
+            destination,
+            fromCard: requested === undefined,
+            credential,
+            userId: requireUserId(actingUserId),
+            ifVersion,
+            call,
+          });
     return { status: 200, item, results: readConfirmationResults(item.properties) };
   };
 }
@@ -179,6 +252,9 @@ function parseRejectMessage(body: Record<string, unknown>): string | undefined {
       field: "message",
     });
   }
+  if (containsUnstorableText(message)) {
+    throw new ValidationError("'message' must not contain NUL characters or unpaired surrogates", { field: "message" });
+  }
   return message;
 }
 
@@ -189,36 +265,53 @@ function parseRejectMessage(body: Record<string, unknown>): string | undefined {
 export function createRejectProposalRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const body = bodyObject(ctx.body);
     const message = parseRejectMessage(body);
     const ifVersion = parseIfVersion(body);
-    const item = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return rejectProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, message, ifVersion);
-    });
+    const item = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "POST /api/proposals/:id/reject",
+        request: { proposalId, body: ctx.body },
+      },
+      itemCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return rejectProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, message, ifVersion);
+      },
+    );
     return { status: 200, item };
   };
 }
 
 /**
- * Thin mapping over `reopenProposalWithClient`. Answers the card and `keptItems`, the items the undo of a confirmation
- * left in place (empty for any other reopen).
+ * Thin mapping over `reopenProposalWithClient`, and `reopenProposalFromSpace` for a card confirmed into a space. Answers
+ * the card and `keptItems`, the items the undo of a confirmation left in place (empty for any other reopen).
  */
 export function createReopenProposalRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const ifVersion = parseIfVersion(bodyObject(ctx.body));
     const actingUserId = ctx.identity?.user.id;
-    const { item, keptItems } = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return reopenProposalWithClient(
-        client,
-        { processingProposalsDatabaseId },
-        proposalId,
-        ifVersion === undefined ? {} : { ifVersion },
-        actingUserId,
-      );
-    });
+    const call: IdempotentCall = {
+      key: idempotencyKeyOf(ctx),
+      userId: actingUserId,
+      route: "POST /api/proposals/:id/reopen",
+      request: { proposalId, body: ctx.body },
+    };
+    const input = ifVersion === undefined ? {} : { ifVersion };
+    const { item, keptItems } = await orInSpace(
+      actingUserId,
+      withIdempotentTransaction(pool, call, reopenCodec, async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return reopenProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, input, actingUserId);
+      }),
+      (userId) => reopenProposalFromSpace(pool, { ...input, proposalId, userId, call, codec: reopenCodec }),
+    );
     return { status: 200, item, keptItems };
   };
 }
@@ -235,9 +328,9 @@ function requireNonEmptyString(value: unknown, field: string): string {
   if (typeof value !== "string" || value.length === 0) {
     throw new ValidationError(`'${field}' must be a non-empty string`, { field });
   }
-  // Postgres cannot store U+0000 in jsonb or text (22P05), so refuse it here as a 400 naming the field.
-  if (value.includes("\u0000")) {
-    throw new ValidationError(`'${field}' must not contain NUL characters`, { field });
+  // Postgres cannot store U+0000 or an unpaired surrogate in jsonb, so refuse it here as a 400 naming the field.
+  if (containsUnstorableText(value)) {
+    throw new ValidationError(`'${field}' must not contain NUL characters or unpaired surrogates`, { field });
   }
   return value;
 }
@@ -290,8 +383,10 @@ function parseReviseBody(body: unknown): ReviseProposalInput {
   if (typeof properties !== "object" || properties === null || Array.isArray(properties)) {
     throw new ValidationError("'properties' must be a JSON object", { field: "properties" });
   }
-  if (containsNul(properties)) {
-    throw new ValidationError("'properties' must not contain NUL characters", { field: "properties" });
+  if (containsUnstorableText(properties)) {
+    throw new ValidationError("'properties' must not contain NUL characters or unpaired surrogates", {
+      field: "properties",
+    });
   }
   return {
     entityKind,
@@ -306,12 +401,23 @@ function parseReviseBody(body: unknown): ReviseProposalInput {
 export function createReviseProposalRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const input = parseReviseBody(ctx.body);
     const actingUserId = ctx.identity?.user.id;
-    const item = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return reviseProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, input, actingUserId);
-    });
+    const item = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "POST /api/proposals/:id/revise",
+        request: { proposalId, body: ctx.body },
+      },
+      itemCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return reviseProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, input, actingUserId);
+      },
+    );
     return { status: 200, item };
   };
 }
@@ -354,6 +460,9 @@ function parseUpdateValuesBody(body: unknown): UpdateProposalValuesInput {
   if (set === undefined && relations === undefined && steps === undefined) {
     throw new ValidationError("The request must hold at least one of 'set', 'relations' and 'steps'", { field: "set" });
   }
+  if (containsUnstorableText(set)) {
+    throw new ValidationError("'set' must not contain NUL characters or unpaired surrogates", { field: "set" });
+  }
   if (ifVersion !== undefined && typeof ifVersion !== "string") {
     throw new ValidationError("'ifVersion' must be a string", { field: "ifVersion" });
   }
@@ -385,63 +494,58 @@ function parseUpdateValuesBody(body: unknown): UpdateProposalValuesInput {
   };
 }
 
-const storedCardSchema = z.object({
-  id: z.string(),
-  databaseId: z.string(),
-  properties: z.record(z.string(), z.unknown()),
-  computed: z.record(z.string(), z.unknown()),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-  deletedAt: z.string().nullable(),
-  version: z.string(),
-  fromInbox: z.boolean().optional(),
-});
-
 const storedUpdateSchema = z.object({
-  item: storedCardSchema,
+  item: storedItemSchema,
   warnings: z.array(z.object({ ref: z.string().optional(), field: z.string(), code: z.literal("required") })),
 });
 
-/** Stored as `idempotent_responses.route`. */
-const UPDATE_VALUES_ROUTE = "PATCH /api/proposals/:id/values";
+const updateValuesCodec: IdempotentCodec<UpdateProposalValuesResult> = {
+  store: (result) => ({ status: 200, body: result }),
+  replay: ({ body }) => storedUpdateSchema.parse(body),
+};
+
+const keptItemSchema = z.object({
+  itemId: z.string(),
+  databaseKey: z.string().nullable(),
+  label: z.string(),
+  reason: z.enum(["attachmentMovedToFiles", "spaceNotOwned"]),
+});
+
+const reopenCodec: IdempotentCodec<{ item: ItemRow; keptItems: KeptItem[] }> = {
+  store: (result) => ({ status: 200, body: result }),
+  replay: ({ body }) => z.object({ item: storedItemSchema, keptItems: z.array(keptItemSchema) }).parse(body),
+};
+
+const changeTypeCodec: IdempotentCodec<ChangeInboxItemTypeResult> = {
+  store: (result) => ({ status: 200, body: result }),
+  replay: ({ body }) =>
+    z.object({ itemId: z.string(), typeId: z.string(), card: storedItemSchema.nullable() }).parse(body),
+};
 
 /**
  * Thin mapping over `updateProposalValuesWithClient`, in one transaction opened here. Answers the card with its
- * required-field `warnings`.
- *
- * With an `Idempotency-Key` the update runs through `runIdempotent`: a repeat by the same user with the same card and
- * body replays the first answer and applies nothing; the same key with another card or body is `400`.
+ * required-field `warnings`. With an `Idempotency-Key` a repeat replays the first answer (`withIdempotentTransaction`).
  */
 export function createUpdateProposalValuesRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const input = parseUpdateValuesBody(ctx.body);
-    const idempotencyKey = readIdempotencyKeyHeader(ctx.req?.headers);
-    const update = async (client: PoolClient): Promise<UpdateProposalValuesResult> => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return updateProposalValuesWithClient(client, { processingProposalsDatabaseId }, proposalId, input);
-    };
-    if (idempotencyKey === undefined) {
-      const { item, warnings } = await withTransaction(pool, update);
-      return { status: 200, item, warnings };
-    }
-    const userId = ctx.identity?.user.id;
-    if (userId === undefined) throw new Error("An idempotent update of proposal values needs the authenticated user");
-    const response = await withTransaction(pool, (client) =>
-      runIdempotent(
-        client,
-        {
-          tenantScope: currentTenantScope(),
-          userId,
-          key: idempotencyKey,
-          route: UPDATE_VALUES_ROUTE,
-          requestHash: hashIdempotentRequest({ proposalId, body: ctx.body }),
-        },
-        async () => ({ status: 200, body: await update(client) }),
-      ),
+    const { item, warnings } = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "PATCH /api/proposals/:id/values",
+        request: { proposalId, body: ctx.body },
+      },
+      updateValuesCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return updateProposalValuesWithClient(client, { processingProposalsDatabaseId }, proposalId, input);
+      },
     );
-    const stored = storedUpdateSchema.parse(response.body);
-    return { status: response.status, item: stored.item, warnings: stored.warnings };
+    return { status: 200, item, warnings };
   };
 }
 
@@ -449,16 +553,27 @@ export function createUpdateProposalValuesRouteHandler(pool: Pool) {
 export function createResetProposalOverridesRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const ifVersion = parseIfVersion(bodyObject(ctx.body));
-    const item = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return resetProposalOverridesWithClient(
-        client,
-        { processingProposalsDatabaseId },
-        proposalId,
-        ifVersion === undefined ? {} : { ifVersion },
-      );
-    });
+    const item = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "POST /api/proposals/:id/reset-overrides",
+        request: { proposalId, body: ctx.body },
+      },
+      itemCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return resetProposalOverridesWithClient(
+          client,
+          { processingProposalsDatabaseId },
+          proposalId,
+          ifVersion === undefined ? {} : { ifVersion },
+        );
+      },
+    );
     return { status: 200, item };
   };
 }
@@ -477,13 +592,23 @@ export function createRecomputeProposalRouteHandler(pool: Pool) {
     }
     const ifVersion = parseIfVersion(body);
     const actingUserId = ctx.identity?.user.id;
-    const item = await withTransaction(pool, async (client) => {
-      const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-      return recomputeProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, {
-        ...(ifVersion === undefined ? {} : { ifVersion }),
-        ...(actingUserId === undefined ? {} : { actingUserId }),
-      });
-    });
+    const item = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "POST /api/proposals/:id/recompute",
+        request: { proposalId, body: ctx.body },
+      },
+      itemCodec,
+      async (client) => {
+        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+        return recomputeProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, {
+          ...(ifVersion === undefined ? {} : { ifVersion }),
+          ...(actingUserId === undefined ? {} : { actingUserId }),
+        });
+      },
+    );
     return { status: 200, item };
   };
 }
@@ -508,6 +633,7 @@ export function createProposalOptionsRouteHandler(pool: Pool) {
       throw new ValidationError(`'includeDone' must be ${INCLUDE_DONE_VALUE} when present`, { field: "includeDone" });
     }
     const locale = ctx.identity?.user.locale ?? "en";
+    const sharedProjects = field === "project" ? await readOwnSharedProjects(pool) : [];
     const options = await withTransaction(pool, async (client) =>
       listProposalOptions(
         client,
@@ -516,6 +642,7 @@ export function createProposalOptionsRouteHandler(pool: Pool) {
         field,
         locale,
         includeDone !== null,
+        sharedProjects,
       ),
     );
     return { status: 200, body: { options } };
@@ -576,18 +703,31 @@ export function createChangeInboxItemTypeRouteHandler(pool: Pool) {
     if (!UUID_RE.test(itemId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const input = parseChangeTypeBody(ctx.body);
     const actingUserId = ctx.identity?.user.id;
-    const result = await withTransaction(pool, async (client) =>
-      changeInboxItemTypeWithClient(
-        client,
-        {
-          inboxDatabaseId: await resolveDatabaseIdByModuleId(client, INBOX_MODULE_ID),
-          inboxItemTypesDatabaseId: await resolveDatabaseIdByModuleId(client, INBOX_ITEM_TYPES_MODULE_ID),
-          processingProposalsDatabaseId: await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
-        },
-        { itemId, ...input, ...(actingUserId === undefined ? {} : { actingUserId }) },
-      ),
+    const result = await withIdempotentTransaction(
+      pool,
+      {
+        key: idempotencyKeyOf(ctx),
+        userId: ctx.identity?.user.id,
+        route: "PUT /api/inbox/items/:id/type",
+        request: { itemId, body: ctx.body },
+      },
+      changeTypeCodec,
+      async (client) =>
+        changeInboxItemTypeWithClient(
+          client,
+          {
+            inboxDatabaseId: await resolveDatabaseIdByModuleId(client, INBOX_MODULE_ID),
+            inboxItemTypesDatabaseId: await resolveDatabaseIdByModuleId(client, INBOX_ITEM_TYPES_MODULE_ID),
+            processingProposalsDatabaseId: await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
+          },
+          { itemId, ...input, ...(actingUserId === undefined ? {} : { actingUserId }) },
+        ),
     );
-    return { status: 200, body: result };
+    // Projected after the idempotent write, so a repeated key is answered as the person may read the card now.
+    const { card } = result;
+    const shown =
+      card === null ? null : await withTransaction(pool, (client) => itemShownTo(client, PERSON_READER, card));
+    return { status: 200, body: { ...result, card: shown } };
   };
 }
 
@@ -604,7 +744,7 @@ const removeAttachmentIdsSchema = z
 const editBodySchema = z.strictObject({
   text: z
     .string()
-    .refine((text) => !containsNul(text))
+    .refine((text) => !containsUnstorableText(text))
     .optional(),
   date: z.string().refine(isCalendarDate).optional(),
   time: z.string().refine(isWallClockTime).optional(),
@@ -622,7 +762,7 @@ const editBodySchema = z.strictObject({
 type EditBodyKey = keyof z.infer<typeof editBodySchema>;
 
 const EDIT_FIELD_MESSAGES: Record<EditBodyKey, string> = {
-  text: "'text' must be a string without NUL characters",
+  text: "'text' must be a string without NUL characters or unpaired surrogates",
   date: "'date' must be a valid calendar date 'YYYY-MM-DD'",
   time: "'time' must be a valid time 'HH:mm'",
   typeId: "'typeId' must be a UUID string or null",
@@ -737,7 +877,8 @@ function parseCaptureBody(body: unknown): CaptureInput {
       field: "text",
     });
   }
-  if (containsNul(text)) throw new ValidationError("'text' must not contain NUL characters", { field: "text" });
+  if (containsUnstorableText(text))
+    throw new ValidationError("'text' must not contain NUL characters or unpaired surrogates", { field: "text" });
   if (typeof date !== "string") throw new ValidationError("'date' must be a string 'YYYY-MM-DD'", { field: "date" });
   if (typeof time !== "string") throw new ValidationError("'time' must be a string 'HH:mm'", { field: "time" });
   const source = parseCaptureSource(body);

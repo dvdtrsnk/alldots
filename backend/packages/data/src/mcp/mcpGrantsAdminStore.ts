@@ -1,3 +1,4 @@
+import type { RiskClass } from "@alldots/shared";
 import { requireSingleRow, type Queryable } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import {
@@ -12,19 +13,20 @@ import { rowToGrant, type ProjectMcpGrant, type ProjectMcpGrantRow } from "./mcp
 /**
  * The human writers of grants and of a tool's `risk_class`/`requires_approval`/`display_label`. The tool sync also
  * derives risk class and approval from annotations, but only while `classification_source` is `annotation`; the
- * mutations here set it to `manual` for good. Label suggestions fill only an empty `display_label`. See
+ * mutations here set it to `manual`, and only `resetMcpToolPermissions` sets it back. Label suggestions fill only an
+ * empty `display_label`. See
  * docs/architecture/agents-approvals-and-ai.md#capabilities-and-mcp-grants.
  *
  * Not re-exported from `index.ts` (nor is the sync's classifying upsert): agents, including proposal confirmation,
  * must have no write path to grants, and keeping these off the public surface makes them mechanically unreachable
- * from `agent-runtime`. Only route handlers inside `@alldots/data` import them by relative path.
+ * from `agent-runtime`. Only route handlers and the space transfer inside `@alldots/data` import them by relative path.
  */
 
 /** Marks the classification `manual`, so no sync rewrites it. */
 export async function setMcpToolRiskClass(
   client: Queryable,
   id: string,
-  riskClass: string,
+  riskClass: RiskClass,
 ): Promise<McpToolRegistration> {
   const result = await client.query<McpToolRegistrationRow>(
     `UPDATE mcp_tool_registrations SET risk_class = $2, classification_source = 'manual', updated_at = now() WHERE id = $1 RETURNING *`,
@@ -107,7 +109,7 @@ export async function setProjectMcpGrant(client: Queryable, input: SetProjectMcp
        )
        INSERT INTO project_mcp_grants (project_item_id, mcp_tool_registration_id, granted)
        SELECT $1, id, $3 FROM visible_registration
-       ON CONFLICT (project_item_id, mcp_tool_registration_id) DO UPDATE
+       ON CONFLICT (tenant_id, project_item_id, mcp_tool_registration_id) DO UPDATE
          SET granted = EXCLUDED.granted, updated_at = now()
        RETURNING *`,
     [input.projectItemId, input.mcpToolRegistrationId, input.granted],
@@ -118,4 +120,29 @@ export async function setProjectMcpGrant(client: Queryable, input: SetProjectMcp
   const grant = rowToGrant(requireSingleRow(rows, "project_mcp_grants upsert RETURNING"));
   publishProjectAgentInvalidation(client, grant.projectItemId);
   return grant;
+}
+
+/**
+ * Takes back what people decided about the tools of these servers: every grant of them is switched off, and a
+ * classification a person set returns to the unclassified default, which the next sync derives again. Display labels
+ * stay. Announces each project's agent setup change after commit.
+ */
+export async function resetMcpToolPermissions(client: Queryable, mcpServerItemIds: readonly string[]): Promise<void> {
+  const revoked = await client.query<{ project_item_id: string }>(
+    `UPDATE project_mcp_grants g SET granted = false, updated_at = now()
+       FROM mcp_tool_registrations r
+      WHERE r.id = g.mcp_tool_registration_id AND r.mcp_server_item_id = ANY($1::uuid[]) AND g.granted
+      RETURNING g.project_item_id`,
+    [mcpServerItemIds],
+  );
+  await client.query(
+    `UPDATE mcp_tool_registrations
+        SET risk_class = 'unclassified', requires_approval = true, classification_source = 'annotation',
+            updated_at = now()
+      WHERE mcp_server_item_id = ANY($1::uuid[]) AND classification_source = 'manual'`,
+    [mcpServerItemIds],
+  );
+  for (const projectItemId of new Set(revoked.rows.map((row) => row.project_item_id))) {
+    publishProjectAgentInvalidation(client, projectItemId);
+  }
 }

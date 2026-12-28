@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import Foundation
 
 /// The signed Apple Shortcuts bundled with the app, one per trigger code. Shortcuts takes only files Apple signed and
@@ -52,17 +53,6 @@ enum SleepShortcutFile {
 
     private static func stage(resource: String, as name: String) -> URL? {
         guard let source = Bundle.module.url(forResource: resource, withExtension: fileExtension) else { return nil }
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sleep-shortcuts", isDirectory: true)
-            .appendingPathComponent(resource, isDirectory: true)
-        let target = folder.appendingPathComponent(name).appendingPathExtension(fileExtension)
-        do {
-            try? FileManager.default.removeItem(at: folder)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: source, to: target)
-            return target
-        } catch {
-            return nil
-        }
+        return ShortcutImporter.stage(source, as: name, in: "sleep-shortcuts/\(resource)")
     }
 }

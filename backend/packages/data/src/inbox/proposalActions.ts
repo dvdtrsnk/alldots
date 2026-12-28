@@ -90,6 +90,8 @@ export async function resolveResultLabel(client: PoolClient, databaseId: string,
 export const confirmationResultSchema = z.object({
   ref: z.string(),
   itemId: z.string(),
+  /** Set for an item of a space, whose id means nothing in the card's own tenant. */
+  spaceId: z.uuid().optional(),
   databaseKey: z.string().nullable(),
   label: z.string(),
   role: z.enum(["primary", "secondary"]),
@@ -101,6 +103,32 @@ export const confirmationResultSchema = z.object({
   blockIds: z.array(z.string()),
 });
 export type ConfirmationResult = z.infer<typeof confirmationResultSchema>;
+
+/** The stored result of one written item, as the item is at the moment. */
+export async function confirmationResultOf(
+  client: PoolClient,
+  written: Pick<ConfirmationResult, "ref" | "role" | "linkLabels" | "followUp" | "blockIds"> & {
+    item: ItemRow;
+    database: DatabaseRow;
+  },
+): Promise<ConfirmationResult> {
+  const { ref, item, database, role, linkLabels, followUp, blockIds } = written;
+  const dateValue =
+    database.key === "events" ? item.properties.date : database.key === "journal" ? item.properties.period : null;
+  return {
+    ref,
+    itemId: item.id,
+    databaseKey: database.key,
+    label: await resolveResultLabel(client, database.id, item),
+    role,
+    date: typeof dateValue === "string" && /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(dateValue) ? dateValue.slice(0, 10) : null,
+    linkLabels,
+    followUp,
+    updatedAt: item.updatedAt,
+    version: item.version,
+    blockIds,
+  };
+}
 
 export function readConfirmationResults(properties: Record<string, unknown>): ConfirmationResult[] {
   return z.array(confirmationResultSchema).parse(properties.results ?? []);
@@ -499,8 +527,8 @@ export type ReviseProposalInput = { ifVersion?: string } & (
  * `sourceDeleted` cards; a fixable `invalid` card's reason is cleared in the same write. Without an envelope only a
  * transcript card accepts the call (`recordTranscriptCardInstruction`). A stale `ifVersion` is `version_conflict`,
  * checked after validation. Manual values follow `retainOverridesForEnvelope` (dropped ones get a `reset` entry,
- * always authored `user`); the new envelope becomes `aiProposal` and `proposal` the effective one. A card whose
- * stored envelope writes to a database of a disabled app module, and a new envelope that does, are refused with 403
+ * always authored `user`); the new envelope becomes `aiProposal` and `proposal` the effective one. A card that targets a
+ * closed database (`assertProposalTargetsOpen`), and a new envelope that writes to one, are refused with 403
  * `app_module_disabled` before anything is written.
  */
 export async function reviseProposalWithClient(
@@ -534,7 +562,7 @@ export async function reviseProposalWithClient(
   }
 
   // The caller supplies properties and relations only, so page sections and still-named new options are carried over.
-  const previousEnvelope = proposal.properties.aiProposal ?? proposal.properties.proposal;
+  const previousEnvelope = proposal.properties.aiProposal;
   const envelope = carryNewOptions(
     previousEnvelope,
     carryPageSections(previousEnvelope, {
@@ -589,6 +617,7 @@ export async function reviseProposalWithClient(
       actingUserId,
     },
   );
+  publishInboxCardChange(client, proposal.id, "updated");
   await enqueueJournalInboxRecomputeForProposal(client, proposal.id);
   return updated;
 }

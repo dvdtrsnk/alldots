@@ -25,7 +25,7 @@ extension FailureKind {
         return switch failure {
         case .rejected: String(localized: "mail.send.rejected", bundle: .module)
         case .unavailable: String(localized: "mail.send.unavailable", bundle: .module)
-        default: String(localized: "mail.send.failed", bundle: .module)
+        case .invalidData, .unauthorized, .notFound, nil: String(localized: "mail.send.failed", bundle: .module)
         }
     }
 }

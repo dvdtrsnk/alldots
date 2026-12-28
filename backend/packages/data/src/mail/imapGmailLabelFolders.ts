@@ -5,14 +5,14 @@ import { EMAILS_RELATION_CONTEXT } from "./emailsRelationContext.js";
 import { ensureFolderItem } from "./folderDiscovery.js";
 import type { ReconcileImapFolderParams } from "./imapReconcile.js";
 
-const GMAIL_LABEL_TO_PURPOSE: Record<string, string> = {
-  "\\Inbox": "inbox",
-  "\\Sent": "sent",
-  "\\Spam": "junk",
-  "\\Trash": "trash",
-  "\\Draft": "drafts",
-  "\\All": "all",
-};
+const GMAIL_LABEL_TO_PURPOSE = new Map([
+  ["\\Inbox", "inbox"],
+  ["\\Sent", "sent"],
+  ["\\Spam", "junk"],
+  ["\\Trash", "trash"],
+  ["\\Draft", "drafts"],
+  ["\\All", "all"],
+]);
 
 /**
  * Gmail over IMAP: derives label Folder edges from `X-GM-LABELS`, alongside the All Mail edge the
@@ -41,7 +41,7 @@ export async function syncGmailLabelFolders(
       providerId: label,
       name: label,
       behavior: "label",
-      specialPurpose: GMAIL_LABEL_TO_PURPOSE[label] ?? "none",
+      specialPurpose: GMAIL_LABEL_TO_PURPOSE.get(label) ?? "none",
     });
     mappedFolderIds.add(folderItemId);
     await createRelationWithClient(

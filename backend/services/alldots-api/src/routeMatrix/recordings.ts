@@ -8,5 +8,6 @@ export const RECORDINGS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
 ];

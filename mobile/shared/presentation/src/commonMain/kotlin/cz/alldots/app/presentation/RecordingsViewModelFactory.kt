@@ -1,7 +1,9 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.AudioPlayer
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.AudioRecorder
+import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.MeetingRepository
 import cz.alldots.app.domain.RecordingsRepository
@@ -14,7 +16,8 @@ import kotlin.native.HiddenFromObjC
 /**
  * Creates the recording, transcript and meeting screens, whose constructors are internal, for the SDK in the umbrella
  * module. Hidden from Objective-C and Swift so that the domain ports it takes stay out of the exported native API.
- * [recorder] and [player] are the device's microphone and speaker, shared by every screen the factory makes.
+ * [recorder] is the device's microphone, shared by every screen the factory makes; the transcripts open at once take
+ * turns on the device's speaker through [seats].
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
@@ -24,19 +27,30 @@ class RecordingsViewModelFactory(
     private val meetings: MeetingRepository,
     private val details: ItemRepository,
     private val recorder: AudioRecorder,
-    private val player: AudioPlayer,
+    private val seats: PlayerSeats,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    private val switchedOffAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    private val catalog: CatalogRepository? = null,
+    private val moves: ItemMoveRepository? = null,
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
-    fun recordingsViewModel(): RecordingsViewModel = RecordingsViewModel(recordings, changes)
+    fun recordingsViewModel(): RecordingsViewModel =
+        RecordingsViewModel(recordings.forScreen(), changes, switchedOffAppModules)
 
     /** The recorder; its recording belongs to the page of the calendar event [eventId] when one is named. */
     fun recorderViewModel(eventId: String?): RecorderViewModel =
         RecorderViewModel(eventId, recorder, recordings, meetings::page)
 
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
-        TranscriptViewModel(transcriptId, transcripts, player)
+        TranscriptViewModel(
+            transcriptId,
+            transcripts,
+            seats.seat(),
+            switchedOffAppModules,
+            projects = moveChoices(catalog, moves),
+        )
 
     fun meetingViewModel(eventId: String): MeetingViewModel =
-        MeetingViewModel(eventId, details, meetings, recordings, transcripts, changes)
+        MeetingViewModel(eventId, details, meetings, recordings, transcripts, changes, enabledAppModules)
 }

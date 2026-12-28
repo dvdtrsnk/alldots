@@ -14,6 +14,7 @@ import cz.alldots.app.domain.SleepRepository
 import cz.alldots.app.domain.SleepSettings
 import cz.alldots.app.domain.SleepSettingsChange
 import cz.alldots.app.domain.SleepSound
+import cz.alldots.app.domain.applyTo
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -41,7 +42,8 @@ fun sleepOverview(
 /**
  * A scripted sleep repository. Each [overview] call takes the next answer, then repeats the last one; writes answer
  * [writeAnswer] and are recorded in [writes]. When [gate] is set, every call waits for it even after the caller was
- * cancelled, which models a data layer that answers late.
+ * cancelled, which models a data layer that answers late. With [keepsSettingsWrites] a settings write that was
+ * accepted shows in the settings of every later overview, like a server that holds them.
  */
 class FakeSleepRepository(
     vararg answers: RepositoryResult<SleepOverview>,
@@ -49,8 +51,11 @@ class FakeSleepRepository(
     var gate: CompletableDeferred<Unit>? = null,
     var crash: Boolean = false,
     var nightsAnswer: RepositoryResult<List<SleepNight>> = RepositoryResult.Content(emptyList()),
+    private val keepsSettingsWrites: Boolean = false,
 ) : SleepRepository {
     private val script = answers.toList()
+    private var writtenSettings: SleepSettings? = null
+    val settingsWrites = mutableListOf<SleepSettingsChange>()
     val nightRanges = mutableListOf<Pair<CalendarDay, CalendarDay>>()
     var overviewCalls = 0
         private set
@@ -65,7 +70,12 @@ class FakeSleepRepository(
         val answer = script[minOf(overviewCalls, script.lastIndex)]
         overviewCalls += 1
         waitForGate()
-        return answer
+        val written = writtenSettings
+        return if (answer is RepositoryResult.Content && written != null) {
+            RepositoryResult.Content(answer.value.copy(settings = written))
+        } else {
+            answer
+        }
     }
 
     override suspend fun nights(from: CalendarDay, to: CalendarDay): RepositoryResult<List<SleepNight>> {
@@ -76,8 +86,15 @@ class FakeSleepRepository(
 
     override suspend fun updateSettings(itemId: String, change: SleepSettingsChange): RepositoryResult<Unit> {
         writes += "settings:$change"
+        settingsWrites += change
         waitForGate()
-        return writeAnswer
+        val answer = writeAnswer
+        if (keepsSettingsWrites && answer is RepositoryResult.Content) {
+            val served = script[minOf(maxOf(overviewCalls - 1, 0), script.lastIndex)]
+            val current = writtenSettings ?: (served as? RepositoryResult.Content)?.value?.settings
+            writtenSettings = current?.let { change.applyTo(it) }
+        }
+        return answer
     }
 
     override suspend fun createPlan(plan: NewSleepPlan): RepositoryResult<String> {

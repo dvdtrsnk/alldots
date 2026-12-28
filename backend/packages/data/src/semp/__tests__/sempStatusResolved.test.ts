@@ -9,7 +9,13 @@ import { withTransaction } from "../../db/pool.js";
 import { agentGuidanceDriftFindingsStore } from "../../guidanceDrift/agentGuidanceDriftFindingsStore.js";
 import { createHeartbeat } from "../../scheduler/schedulerStore.js";
 import { seedSystem } from "../../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import { createGuidanceProblemWriter, resolveGuidanceDriftProblem } from "../guidanceProblemWriter.js";
 import { raiseProblem, resolveProblem, type RaiseProblemInput } from "../sempProblemsStore.js";
 import { SEMP_RESOLVED_RECENT_LIMIT } from "../sempStatusResolved.js";
@@ -87,6 +93,7 @@ describe("Semp status resolvedRecent (issue gh-1919)", () => {
       [foreign, foreignUser],
     ] as const) {
       await runInTenant(tenantId, () => seedSystem(data));
+      await setAppModulesForTest(data, tenantId, { transcripts: true });
       // A tenant without a budget row lists `aiBudgetMissing` first; it is not under test here.
       await runAsSystem("resolved status test budget", () =>
         withTransaction(data, (client) =>

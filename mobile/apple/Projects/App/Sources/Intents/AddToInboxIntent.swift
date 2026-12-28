@@ -114,7 +114,7 @@ struct AddToInboxIntent: AppIntent {
             text = try await $text.requestValue("intent.addToInbox.text.request")
         }
         let now = Date.now
-        let failure = await capture.capture(
+        let failure = try await capture.capture(
             text: text,
             day: IsoDay.string(from: day ?? now),
             time: ClockTime.string(from: now),

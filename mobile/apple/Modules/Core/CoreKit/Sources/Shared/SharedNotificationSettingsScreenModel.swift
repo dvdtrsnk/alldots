@@ -51,7 +51,8 @@ extension SharedNotificationSettingsScreenModel {
             phase: phase(state.phase),
             failure: state.failure.map(FailureKind.init),
             choices: state.choices.map(choices),
-            writeFailure: state.writeFailure.map(Failed.init)
+            writeFailure: state.writeFailure.map(Failed.init),
+            saving: state.saving
         )
     }
 

@@ -55,6 +55,7 @@ extension SleepSwitch {
         case .muteSemp: .muteSemp
         case .alarmSnooze: .alarmSnooze
         case .prepReminder: .prepReminder
+        case .turnsOffSleepFocus: .turnsOffSleepFocus
         }
     }
 }
@@ -110,7 +111,8 @@ extension SleepNightItem {
             durationMinutes: Int(night.durationMinutes),
             alarm: night.alarm,
             changed: night.changed,
-            reminderMinutes: night.reminderMinutes.map(\.intValue)
+            reminderMinutes: night.reminderMinutes.map(\.intValue),
+            skippedTriggerIds: night.skippedTriggerIds
         )
     }
 }
@@ -134,5 +136,65 @@ extension SleepDraft {
             canDelete: draft.canDelete,
             stepMinutes: Int(draft.stepMinutes)
         )
+    }
+}
+
+// MARK: - Sleep shortcut triggers
+extension SleepShortcutTrigger {
+
+    init(_ item: SharedSDK.SleepTriggerItem) {
+        self.init(
+            id: item.id,
+            anchor: SleepTriggerAnchor(item.moment),
+            offsetMinutes: Int(item.offsetMinutes),
+            code: item.code,
+            kind: SleepTriggerKind(item.type)
+        )
+    }
+
+    var shared: SharedSDK.SleepTriggerItem {
+        SharedSDK.SleepTriggerItem(
+            id: id,
+            moment: anchor.shared,
+            offsetMinutes: Int32(clamping: offsetMinutes),
+            code: code,
+            type: kind.shared
+        )
+    }
+}
+
+// MARK: - Sleep trigger anchors
+extension SleepTriggerAnchor {
+
+    init(_ moment: SharedSDK.SleepTriggerMoment) {
+        switch moment {
+        case .bedtime: self = .bedtime
+        case .alarm: self = .alarm
+        }
+    }
+
+    var shared: SharedSDK.SleepTriggerMoment {
+        switch self {
+        case .bedtime: .bedtime
+        case .alarm: .alarm
+        }
+    }
+}
+
+// MARK: - Sleep trigger kinds
+extension SleepTriggerKind {
+
+    init(_ type: SharedSDK.SleepTriggerType) {
+        switch type {
+        case .custom: self = .custom
+        case .sleepModeOn: self = .sleepModeOn
+        }
+    }
+
+    var shared: SharedSDK.SleepTriggerType {
+        switch self {
+        case .custom: .custom
+        case .sleepModeOn: .sleepModeOn
+        }
     }
 }

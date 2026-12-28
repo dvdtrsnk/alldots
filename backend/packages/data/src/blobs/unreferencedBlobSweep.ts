@@ -31,7 +31,14 @@ export async function sweepUnreferencedBlobs(
         storageKey = await withTransaction(pool, (client) => deleteBlobIfUnreferenced(client, id));
       } catch (err) {
         failed += 1;
-        logger.error({ err, blobId: id }, "Failed to delete an unreferenced blob");
+        logger.error(
+          {
+            errorName: err instanceof Error ? err.name : typeof err,
+            errCode: err instanceof Error && "code" in err ? String(err.code) : undefined,
+            blobId: id,
+          },
+          "Failed to delete an unreferenced blob",
+        );
         continue;
       }
       if (storageKey === null) continue;

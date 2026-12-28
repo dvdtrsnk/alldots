@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AiGatewayClientPort } from "@alldots/shared";
 import {
   buildSpeakerSuggestionCheckpoint,
+  enqueueTranscriptSpeakerSuggestion,
   isSpeakerSuggestionCurrent,
   proposeSpeakerMappings,
   readSpeakerSuggestionContext,
@@ -54,6 +55,14 @@ export async function runSpeakerSuggestion(
       // The pipeline's own step reaches this with segments; a job of the task may come before them, and then has nothing to ask.
       if (!segments.success) return null;
       const source = await env.readSource(client, false);
+      // The pipeline's own step asks for a transcript it is still processing, with the binding current then; a job of
+      // the task that overlaps its call would pay for the same answer.
+      if (
+        !env.skipFinished &&
+        locked.properties.status === "processing" &&
+        source.computed[TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY] === undefined
+      )
+        return null;
       const context = await readSpeakerSuggestionContext(client, transcriptId);
       if (!context || isSpeakerSuggestionCurrent(source.computed[TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY], context))
         return null;
@@ -80,16 +89,20 @@ export async function runSpeakerSuggestion(
     if (!current || isSpeakerSuggestionCurrent(source.computed[TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY], current))
       return;
     const proposedSpeakers = await proposeSpeakerMappings(client, { transcriptId, suggestions });
+    const checkpoint = buildSpeakerSuggestionCheckpoint(
+      snapshot.context,
+      source.computed[TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY],
+      proposedSpeakers,
+    );
     await writeComputed(
       client,
       env.filesDatabaseId,
       env.fileItemId,
       TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY,
-      buildSpeakerSuggestionCheckpoint(
-        snapshot.context,
-        source.computed[TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY],
-        proposedSpeakers,
-      ),
+      checkpoint,
     );
+    // A change made while the call was out may have had its job end without a checkpoint to compare with.
+    if (!isSpeakerSuggestionCurrent(checkpoint, current))
+      await enqueueTranscriptSpeakerSuggestion(client, { transcriptId });
   });
 }

@@ -251,14 +251,14 @@ describe("agents problems of heartbeat ticks and runs (issue #1911)", () => {
       expect(await problemsOf(tenantA)).toEqual([]);
     });
 
-    it("leaves no problem, no notification and no failure record when the raise fails in that transaction", async () => {
+    it("keeps the failure record, with no problem and no notification, when the raise fails", async () => {
       const heartbeatId = await makeHeartbeat("noop");
       const registry = createActionRegistry();
       registry.set("noop", async () => {
         throw new Error("handler failure");
       });
       const task = createHeartbeatFireCoreTask(runtime, registry);
-      // A trigger fails the raise, the transaction's last write, after the notification and failure record were written.
+      // A trigger fails the raise, the last write of the notification transaction, which follows the failure record.
       await admin.query(
         `CREATE FUNCTION p1911_reject_problem() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected problem failure'; END $$`,
       );
@@ -270,7 +270,7 @@ describe("agents problems of heartbeat ticks and runs (issue #1911)", () => {
           inA(async () => {
             await task({ heartbeatId, itemId: projectItemId }, jobHelpers("job-core-3", 1, 1));
           }),
-        ).rejects.toThrow("injected problem failure");
+        ).rejects.toThrow("handler failure");
       } finally {
         await admin.query("DROP TRIGGER p1911_reject_problem ON semp_problems");
         await admin.query("DROP FUNCTION p1911_reject_problem()");
@@ -282,7 +282,7 @@ describe("agents problems of heartbeat ticks and runs (issue #1911)", () => {
         "SELECT last_error FROM project_heartbeats WHERE id = $1",
         [heartbeatId],
       );
-      expect(rows).toEqual([{ last_error: null }]);
+      expect(rows).toEqual([{ last_error: "handler failure" }]);
     });
   });
 

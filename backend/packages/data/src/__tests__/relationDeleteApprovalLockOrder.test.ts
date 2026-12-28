@@ -19,7 +19,13 @@ import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { ApprovalResourceBusyError } from "../errors.js";
 import { seedSystem } from "../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  enableAppModulesForTest,
+} from "../testSupport/testDb.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcription/transcriptionJob.js";
 import { handleLinkPropagation } from "../valueLinks/linkPropagation.js";
 
@@ -74,6 +80,7 @@ async function buildWorld(): Promise<World> {
   const scope = { tenant };
   const { databases, property } = await runInTenant(tenant, async () => {
     await seedSystem(fixture.pool, createViewTypeRegistry());
+    await enableAppModulesForTest(fixture.pool, "transcripts");
     const listed = await fixture.cp.listDatabases();
     const db = (moduleId: string): string => {
       const found = listed.find((database) => database.ownerModuleId === moduleId);

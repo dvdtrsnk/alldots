@@ -15,6 +15,7 @@ import { insertAgentRunEvent } from "../agentRuns/agentRunEventsStore.js";
 import { recordLoginAttempt } from "../auth/loginAttemptsStore.js";
 import { createPasswordResetToken } from "../auth/passwordResetStore.js";
 import { findExternalIdentity, insertExternalIdentity } from "../auth/externalIdentitiesStore.js";
+import { createExternalSignInCompletion } from "../auth/externalSignInCompletionsStore.js";
 import { createExternalSignInHandoff } from "../auth/externalSignInHandoffsStore.js";
 import { createExternalSignInState } from "../auth/externalSignInStatesStore.js";
 import { createSession } from "../auth/sessionsStore.js";
@@ -165,6 +166,16 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
       handoffChallenge: "A".repeat(43),
     });
     if (code === null) throw new Error("expected a handoff for the identity just linked");
+    await createExternalSignInCompletion(client, {
+      purpose: "reauthenticate",
+      provider: "google",
+      platform: "ios",
+      handoffChallenge: "A".repeat(43),
+      userId: user.id,
+      sessionId: session.id,
+      identity: { issuer: "https://accounts.google.com", subject, email: null },
+      refreshToken: null,
+    });
   });
   await recordLoginAttempt(adminPool, { email, ip: "10.1.2.3", succeeded: true });
   await recordLoginAttempt(adminPool, { email, ip: "10.1.2.4", succeeded: false });
@@ -603,7 +614,11 @@ describe("tenant purge (issue #1055)", () => {
 
     const identityRows = async (
       table:
-        "user_external_identities" | "external_sign_in_states" | "external_sign_in_handoffs" | "email_change_tokens",
+        | "user_external_identities"
+        | "external_sign_in_states"
+        | "external_sign_in_handoffs"
+        | "external_sign_in_completions"
+        | "email_change_tokens",
     ) => {
       const { rows } = await adminPool.query<Record<string, unknown>>(
         `SELECT count(*) AS n FROM ${escapeIdentifier(table)} WHERE user_id = $1`,
@@ -614,10 +629,23 @@ describe("tenant purge (issue #1055)", () => {
     expect(await identityRows("user_external_identities")).toBe(1);
     expect(await identityRows("external_sign_in_states")).toBe(1);
     expect(await identityRows("external_sign_in_handoffs")).toBe(1);
+    expect(await identityRows("external_sign_in_completions")).toBe(1);
     expect(await identityRows("email_change_tokens")).toBe(1);
+
+    const membershipsOf = async (tenantId: string): Promise<number> => {
+      const { rows } = await adminPool.query<Record<string, unknown>>(
+        "SELECT count(*) AS n FROM tenant_memberships WHERE tenant_id = $1",
+        [tenantId],
+      );
+      return countSchema.parse(rows[0]).n;
+    };
+    expect(await membershipsOf(tenantB)).toBe(1);
+    expect(await membershipsOf(tenantA)).toBe(1);
 
     await purge();
 
+    expect(await membershipsOf(tenantB)).toBe(0);
+    expect(await membershipsOf(tenantA)).toBe(1);
     expect(await nonEmptyTables(tenantB)).toEqual([]);
     for (const databaseId of b.databaseIds) expect(await databaseExists(databaseId)).toBe(false);
     for (const path of b.filePaths) expect(existsSync(path)).toBe(false);
@@ -626,6 +654,7 @@ describe("tenant purge (issue #1055)", () => {
 
     for (const [table, column, value] of [
       ["users", "id", b.userId],
+      ["tenant_memberships", "user_id", b.userId],
       ["sessions", "user_id", b.userId],
       ["push_subscriptions", "user_id", b.userId],
       ["password_reset_tokens", "user_id", b.userId],
@@ -633,6 +662,7 @@ describe("tenant purge (issue #1055)", () => {
       ["user_external_identities", "user_id", b.userId],
       ["external_sign_in_states", "user_id", b.userId],
       ["external_sign_in_handoffs", "user_id", b.userId],
+      ["external_sign_in_completions", "user_id", b.userId],
       ["external_sign_in_states", "invite_id", b.inviteId],
       ["login_attempts", "email", b.email],
       ["invites", "email", b.email],

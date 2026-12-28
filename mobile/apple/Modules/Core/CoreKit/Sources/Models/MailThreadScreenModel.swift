@@ -11,7 +11,8 @@ public enum MailAttachmentSavePhase: Equatable, Sendable {
 
 /// A file attached to a message; the project it is stored under follows the thread's until somebody changes it.
 /// `fileItemId` is the Files item it is saved as, which opens it; without one it can be saved. `saveFailure` and
-/// `saveUnavailable` say why the last save failed.
+/// `saveUnavailable` say why the last save failed. `spaceCopies` are its copies into the projects the thread is linked to,
+/// by project; a project without an entry has none.
 public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
 
     public let attachmentId: String
@@ -23,6 +24,7 @@ public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
     public let savePhase: MailAttachmentSavePhase
     public let saveFailure: FailureKind?
     public let saveUnavailable: MailContentUnavailable?
+    public let spaceCopies: [MailSpaceProjectRef: MailAttachmentCopy]
 
     public var id: String { attachmentId }
 
@@ -35,7 +37,8 @@ public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
         fileItemId: String? = nil,
         savePhase: MailAttachmentSavePhase = .idle,
         saveFailure: FailureKind? = nil,
-        saveUnavailable: MailContentUnavailable? = nil
+        saveUnavailable: MailContentUnavailable? = nil,
+        spaceCopies: [MailSpaceProjectRef: MailAttachmentCopy] = [:]
     ) {
         self.attachmentId = attachmentId
         self.filename = filename
@@ -46,6 +49,7 @@ public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
         self.savePhase = savePhase
         self.saveFailure = saveFailure
         self.saveUnavailable = saveUnavailable
+        self.spaceCopies = spaceCopies
     }
 }
 
@@ -59,8 +63,21 @@ public enum MailBodyPhase: Equatable, Sendable {
     case failed
 }
 
+/// The images of a message that lie on other servers, which learn from a request that the message was opened: there are
+/// none, `bodyHtml` leaves them out until the person asks for them, they are being asked for, `bodyHtml` names them, or
+/// they could not be asked for.
+public enum MailRemoteImages: Equatable, Sendable {
+
+    case none
+    case blocked
+    case loading
+    case shown
+    case failed
+}
+
 /// One message of the thread. `bodyText` is the body while `bodyPhase` is `.ready`, else empty; `preview` is the short
-/// snippet the server keeps for every message. `bodyFailure` and `bodyUnavailable` say why the body was not fetched.
+/// snippet the server keeps for every message. `bodyHtml` is the same body as sanitized HTML, nil for plain text.
+/// `bodyFailure` and `bodyUnavailable` say why the body was not fetched.
 public struct MailMessageItem: Equatable, Sendable, Identifiable {
 
     public let emailId: String
@@ -76,6 +93,11 @@ public struct MailMessageItem: Equatable, Sendable, Identifiable {
     public let bodyUnavailable: MailContentUnavailable?
     public let attachments: [MailAttachmentItem]
     public let expanded: Bool
+    public let ccNames: [String]
+    public let bodyHtml: String?
+    public let remoteImages: MailRemoteImages
+    /// Why a message of a project's mail has no text there; nil for one that has and for personal mail.
+    public let missing: ProjectMailMissing?
 
     public var id: String { emailId }
 
@@ -92,7 +114,11 @@ public struct MailMessageItem: Equatable, Sendable, Identifiable {
         bodyFailure: FailureKind? = nil,
         bodyUnavailable: MailContentUnavailable? = nil,
         attachments: [MailAttachmentItem] = [],
-        expanded: Bool = false
+        expanded: Bool = false,
+        ccNames: [String] = [],
+        bodyHtml: String? = nil,
+        remoteImages: MailRemoteImages = .none,
+        missing: ProjectMailMissing? = nil
     ) {
         self.emailId = emailId
         self.fromName = fromName
@@ -107,6 +133,10 @@ public struct MailMessageItem: Equatable, Sendable, Identifiable {
         self.bodyUnavailable = bodyUnavailable
         self.attachments = attachments
         self.expanded = expanded
+        self.ccNames = ccNames
+        self.bodyHtml = bodyHtml
+        self.remoteImages = remoteImages
+        self.missing = missing
     }
 }
 
@@ -154,6 +184,22 @@ public struct MailSempDraft: Equatable, Sendable {
     }
 }
 
+/// An unsent draft of the thread other than Semp's reply, to go on writing in the editor.
+public struct MailThreadDraft: Equatable, Sendable, Identifiable {
+
+    public let id: String
+    public let date: String?
+    public let toNames: [String]
+    public let preview: String
+
+    public init(id: String, date: String?, toNames: [String], preview: String) {
+        self.id = id
+        self.date = date
+        self.toNames = toNames
+        self.preview = preview
+    }
+}
+
 public enum MailThreadPhase: Equatable, Sendable {
 
     case loading
@@ -162,8 +208,9 @@ public enum MailThreadPhase: Equatable, Sendable {
 }
 
 /// One thread. `archivedOrTrashed` is true when the toolbar offers to restore it; `actionFailed` says a flag, move,
-/// task or reload did not go through. `sendRefusal` and `actionRefusal` name the reason the server gave for refusing
-/// the send or the flag or move.
+/// task, reload or a write of `space` whose sheet is closed did not go through. `sendRefusal` and `actionRefusal` name
+/// the reason the server gave for refusing the send or the flag or move. `space` is the thread's links to shared projects
+/// with what the person does through them.
 public struct MailThreadState: Equatable, Sendable {
 
     public var phase: MailThreadPhase
@@ -190,6 +237,12 @@ public struct MailThreadState: Equatable, Sendable {
     public var creatingTask: Bool
     public var actionFailed: Bool
     public var actionRefusal: MailRefusal?
+    public var space: MailThreadSpaceState
+    /// The drafts of the thread besides `draft`, oldest first.
+    public var otherDrafts: [MailThreadDraft]
+    /// The shared projects whose members will read `draft` once it is sent; a send that finds more of them shows them
+    /// and waits to be asked again.
+    public var seenIn: [String]
 
     public init(
         phase: MailThreadPhase = .loading,
@@ -215,7 +268,10 @@ public struct MailThreadState: Equatable, Sendable {
         acting: Bool = false,
         creatingTask: Bool = false,
         actionFailed: Bool = false,
-        actionRefusal: MailRefusal? = nil
+        actionRefusal: MailRefusal? = nil,
+        space: MailThreadSpaceState = MailThreadSpaceState(),
+        otherDrafts: [MailThreadDraft] = [],
+        seenIn: [String] = []
     ) {
         self.phase = phase
         self.refreshing = refreshing
@@ -241,6 +297,9 @@ public struct MailThreadState: Equatable, Sendable {
         self.creatingTask = creatingTask
         self.actionFailed = actionFailed
         self.actionRefusal = actionRefusal
+        self.space = space
+        self.otherDrafts = otherDrafts
+        self.seenIn = seenIn
     }
 }
 
@@ -251,43 +310,57 @@ public enum MailThreadMove: Equatable, Sendable {
     case restore
 }
 
-/// What the thread screen asks the app to show: Semp's draft or a reply in the editor, a task of the thread, or the
-/// Files item of a saved attachment.
+/// What the thread screen asks the app to show: a reply in the editor, a task of the thread, the Files item of a saved
+/// attachment, or the linked project, the task made last or a copied attachment in its space.
 public enum MailThreadTarget: Equatable, Sendable {
 
-    case draft
     case reply(MailReplyMode)
     case task(taskId: String)
     case file(fileItemId: String)
+    case inSpace(MailSpaceItem)
 }
 
 public enum MailThreadAction: Equatable, Sendable {
 
     case retry
     case refresh
+    /// Reads the thread again without marking it read, for a change nobody has seen yet.
+    case reload
     /// Opens or closes a message; opening one whose body is only at the mail provider fetches it.
     case toggleMessage(emailId: String)
-    /// Fetches the body of a message that is only at the mail provider again, after it failed.
-    case loadBody(emailId: String)
+    /// Fetches the body of a message that is only at the mail provider again, after it failed; `remoteImages` reads any
+    /// message again with the images that lie on other servers.
+    case loadBody(emailId: String, remoteImages: Bool = false)
+    /// Marks the thread unread and closes the screen, whose opening had marked it read.
+    case markUnread
     /// Saves an attachment of a message into Files.
     case saveAttachment(emailId: String, attachmentId: String)
+    /// Copies an attachment of a message into a project the thread is linked to.
+    case copyAttachment(emailId: String, attachmentId: String, project: MailSpaceProjectRef)
+    case space(MailThreadSpaceAction)
     case toggleFlag
     case move(MailThreadMove)
+    /// Offers the draft as Semp's reply, for one the thread does not name itself: the mail provider has not got it yet.
+    /// A draft of another thread or of the person's own is not offered, and one that is gone leaves the thread.
+    case showDraft(draftId: String)
     /// Sends Semp's draft with `body` as its text; a text other than the stored one is saved first.
     case sendDraft(body: String)
     case addTask
+    /// Opens Semp's draft in the editor; a `body` other than the stored text is saved first.
+    case editDraft(body: String)
     case open(MailThreadTarget)
     case dismissFailure
 }
 
 public enum MailThreadEffect: Equatable, Sendable {
 
-    /// The thread was moved away; the screen goes back.
+    /// The thread was moved away or is gone; the screen goes back.
     case close
     case compose(MailComposeStart)
     case openTask(taskId: String)
     /// Shows the Files item of a saved attachment, which previews the file and hands it to other apps.
     case openFile(fileItemId: String)
+    case openInSpace(MailSpaceItem)
 }
 
 public typealias MailThreadScreenModel = ScreenModel<MailThreadState, MailThreadAction, MailThreadEffect>

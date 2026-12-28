@@ -60,15 +60,20 @@ public enum SempScreenFactory {
     }
 
     // MARK: - Bubble
+    /// The symbol of Semp's button, the same on the bubble and in the place it docks in.
+    public static let buttonSymbol = "circle.fill"
+
     /// The bubble, over the whole area it is placed in. `registry` holds the objects it can be dragged onto, `dock` is
-    /// the place it is docked in (in global coordinates) or nil while it floats, `open` shows the chat, and
-    /// `reportFrame` is told where the bubble is (in global coordinates) whenever it moves.
+    /// the place it is docked in (in global coordinates) or nil while it floats, `isInFront` says whether the scene
+    /// is in the foreground with the chat closed, which is when requests that change the bubble's count are read
+    /// again, `open` shows the chat, and `reportFrame` is told where the bubble is (in global coordinates) whenever
+    /// it moves.
     public static func bubble(
         makeModel: @escaping @MainActor () -> any SempBubbleScreenModel,
         router: any SempRouting,
         registry: DropTargetRegistry,
         dock: CGRect? = nil,
-        zoom: Namespace.ID? = nil,
+        isInFront: Bool,
         open: @escaping () -> Void,
         reportFrame: @escaping (CGRect) -> Void = { _ in }
     ) -> some View {
@@ -76,12 +81,9 @@ public enum SempScreenFactory {
             viewModel: SempBubbleViewModel(model: makeModel(), router: router),
             registry: registry,
             dock: dock,
-            zoom: zoom,
+            isInFront: isInFront,
             open: open,
             reportFrame: reportFrame
         )
     }
-
-    /// The id under which the bubble is the source of the chat's zoom transition in the namespace given to `bubble`.
-    public static let bubbleTransitionID = "semp.bubble"
 }

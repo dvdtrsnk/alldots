@@ -85,7 +85,8 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
             is RepositoryResult.Content -> loaded.value
         }
         val query = buildList {
-            add("include" to "links,derived,relations")
+            // Asked for without names, the server expands every relation, and refuses a database with more than five.
+            add("include" to if (expand.isEmpty()) "links,derived" else "links,derived,relations")
             expand.forEach { add("relations.$it" to "") }
         }
         val response = api.send(HttpMethod.Get, "/api/items/${itemId.encodeURLPathPart()}", query = query)
@@ -95,9 +96,13 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
         }
     }
 
-    override suspend fun related(itemId: String): RepositoryResult<List<RelatedCollection>> {
+    override suspend fun related(
+        itemId: String,
+        includeSubprojects: Boolean,
+    ): RepositoryResult<List<RelatedCollection>> {
         val path = "/api/items/${itemId.encodeURLPathPart()}/related"
-        return when (val result = api.send(HttpMethod.Get, path).decode<List<RelatedDto>>()) {
+        val query = listOf("includeSubprojects" to includeSubprojects.toString())
+        return when (val result = api.send(HttpMethod.Get, path, query).decode<List<RelatedDto>>()) {
             is RepositoryResult.Failure -> result
             is RepositoryResult.Content -> RepositoryResult.Content(result.value.map(RelatedDto::toDomain))
         }
@@ -112,6 +117,14 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
     }
 
     override suspend fun page(itemId: String): RepositoryResult<PageContent> {
+        api.offline?.pages?.let { pages ->
+            return when (val read = pages.read(itemId, api.spaceId)) {
+                is RepositoryResult.Failure -> read
+                is RepositoryResult.Content -> RepositoryResult.Content(
+                    PageContent(read.value.markdown, read.value.etag.trim('"')),
+                )
+            }
+        }
         val path = "/api/items/${itemId.encodeURLPathPart()}/page.md"
         return when (val response = api.send(HttpMethod.Get, path)) {
             is ApiResponse.Failure -> RepositoryResult.Failure(response.kind)

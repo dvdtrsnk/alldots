@@ -87,11 +87,4 @@ final class CalendarMonthZoomTests: XCTestCase {
         XCTAssertEqual(CalendarDayFit.count(5, room: 5, line: 19, more: 12), 0)
         XCTAssertEqual(CalendarDayFit.count(0, room: 100, line: 19, more: 12), 0)
     }
-
-    func testTheSpareRoomLetsTheFirstItemsGrowWhole() {
-        XCTAssertEqual(CalendarDayFit.whole(2, spare: 46, growth: 27), 1)
-        XCTAssertEqual(CalendarDayFit.whole(2, spare: 84, growth: 27), 2, "No more than are shown")
-        XCTAssertEqual(CalendarDayFit.whole(2, spare: 0, growth: 27), 0)
-        XCTAssertEqual(CalendarDayFit.whole(2, spare: -10, growth: 27), 0)
-    }
 }

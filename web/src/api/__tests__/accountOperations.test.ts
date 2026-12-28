@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OperationError } from "../genericOperations.js";
-import { createAccountOperations } from "../accountOperations.js";
+import { SpaceOwnershipPendingError, createAccountOperations } from "../accountOperations.js";
 
 const EXPORT = {
   id: "export-1",
@@ -140,6 +140,30 @@ describe("account operations: deletion", () => {
       kind: "retryable",
       message: "last_admin",
     });
+  });
+
+  it("a 409 space_ownership_pending rejects with the uuids of the spaces still owned", async () => {
+    const spaceIds = ["0d0b2f55-8f7f-4a6f-9c2e-0a5a1d7f3c11", "5b6e8a54-1a52-4f5b-8d7a-6a2d3c9e4f22"];
+    const operations = failingWith(() =>
+      jsonResponse({ error: { code: "space_ownership_pending", details: { spaceIds } } }, 409),
+    );
+
+    const error = await operations.deleteAccount("pw").catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(SpaceOwnershipPendingError);
+    expect(error).toMatchObject({ kind: "retryable", status: 409, spaceIds });
+  });
+
+  it.each([
+    ["without details", { error: { code: "space_ownership_pending" } }],
+    ["with ids that are not uuids", { error: { code: "space_ownership_pending", details: { spaceIds: ["abc"] } } }],
+  ])("a 409 space_ownership_pending %s stays a plain refusal named by its code", async (_label, body) => {
+    const operations = failingWith(() => jsonResponse(body, 409));
+
+    const error = await operations.deleteAccount("pw").catch((caught: unknown) => caught);
+
+    expect(error).not.toBeInstanceOf(SpaceOwnershipPendingError);
+    expect(error).toMatchObject({ kind: "retryable", status: 409, message: "space_ownership_pending" });
   });
 
   it("a network failure rejects as retryable", async () => {

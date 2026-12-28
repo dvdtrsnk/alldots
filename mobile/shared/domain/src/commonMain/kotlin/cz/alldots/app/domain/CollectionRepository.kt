@@ -10,6 +10,12 @@ interface CollectionReads {
 
     suspend fun refreshSchema(): RepositoryResult<CollectionSchema>
 
+    /**
+     * [database] with the options the reads noted for it since [schema] answered, of the items of other tenants. It
+     * asks the server for nothing.
+     */
+    val withNotedOptions: (CollectionDatabase) -> CollectionDatabase get() = { it }
+
     suspend fun query(database: CollectionDatabase, query: CollectionQuery): RepositoryResult<CollectionPage>
 
     /** The choices of each property in [propertyKeys] under [query]'s filter, each facet ignoring its own selection. */
@@ -25,8 +31,16 @@ interface CollectionReads {
      */
     suspend fun item(itemId: String, expand: List<String>): RepositoryResult<CollectionItem>
 
-    /** The collections connected to the item, in the order the item's database declares. */
-    suspend fun related(itemId: String): RepositoryResult<List<RelatedCollection>>
+    /**
+     * The collections connected to the item, in the order the item's database declares. For a project,
+     * [includeSubprojects] counts and selects what is tied to the project or to any project below it; `false` is the
+     * project's own items. It changes nothing for any other item.
+     */
+    suspend fun related(itemId: String, includeSubprojects: Boolean): RepositoryResult<List<RelatedCollection>>
+
+    /** [related], with the shared projects whose part of it is missing. */
+    suspend fun relatedAnswer(itemId: String, includeSubprojects: Boolean): RepositoryResult<RelatedAnswer> =
+        related(itemId, includeSubprojects).map { RelatedAnswer(it) }
 
     /** What deleting the item would reach; it changes nothing. */
     suspend fun deleteImpact(itemId: String): RepositoryResult<DeleteImpact>
@@ -40,7 +54,7 @@ interface CollectionReads {
  * The writing half of the generic item API, with the choices of a property that the items' values pick from; each
  * method answers an expected failure as a value.
  */
-interface CollectionWrites : PropertyWrites {
+interface CollectionWrites : PropertyWrites, ProjectTreeWrites {
     /** Creates an item with its title and, optionally, one relation (a file of a project). */
     suspend fun create(
         database: CollectionDatabase,
@@ -48,19 +62,30 @@ interface CollectionWrites : PropertyWrites {
         relation: Pair<String, String>?,
     ): RepositoryResult<CollectionItem>
 
-    /** Writes the given values; a `null` value clears the property. [version] is the item's `version`. */
+    /**
+     * Writes the given values; a `null` value clears the property. [version] is the item's `version`. [over] holds what
+     * the person saw of the properties written, by key, passed when the item was read again since: in a space the
+     * change is refused when another member wrote one of them.
+     */
     suspend fun update(
         database: CollectionDatabase,
         itemId: String,
         version: String,
         changes: Map<String, FieldValue?>,
+        over: Map<String, FieldValue?>? = null,
     ): RepositoryResult<CollectionItem>
 
     /**
      * Makes [targetId] the one target of a single-valued relation, or clears it with `null`. A relation that holds
-     * several targets refuses it as `REJECTED`; [link] adds to those.
+     * several targets refuses it as `REJECTED`; [link] adds to those. [over] is the target the person saw: in a space
+     * the change is refused when another member picked a different one.
      */
-    suspend fun setRelation(itemId: String, propertyKey: String, targetId: String?): RepositoryResult<Unit>
+    suspend fun setRelation(
+        itemId: String,
+        propertyKey: String,
+        targetId: String?,
+        over: ShownTarget? = null,
+    ): RepositoryResult<Unit>
 
     /** Adds an edge from the item to [targetId] on the relation; an edge that exists is left as it is. */
     suspend fun link(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit>

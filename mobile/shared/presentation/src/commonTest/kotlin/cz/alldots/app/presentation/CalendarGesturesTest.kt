@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -19,6 +20,7 @@ private val INVOICE = entry("invoice", CalendarEntryKind.TASK, schedule("14:00",
 private val STANDUP =
     entry("series@2026-10-16", schedule = schedule("09:00", "09:30"), readOnly = true, seriesId = "series")
 private val HOLIDAY = entry("holiday", CalendarEntryKind.HOLIDAY, schedule(null, null), readOnly = true)
+private val LATE = entry("late", schedule = schedule("22:00", "02:00", endDay = DAY_ZERO.plusDays(1)))
 private val TRIP = entry("trip", schedule = schedule(null, null, endDay = DAY_ZERO.plusDays(2)))
 
 /** Taps, drags and drops, the checkboxes of tasks, and cutting, copying, pasting and deleting items. */
@@ -98,6 +100,62 @@ class CalendarGesturesTest : MainDispatcherTest() {
         val drag = vm.state.value.drag
         assertEquals(CalendarDrag("meeting", "2026-10-16", false, 14 * 60 + 15, 15 * 60 + 45, null, false), drag)
         assertEquals("meeting", vm.state.value.selectedItemId)
+        vm.close()
+    }
+
+    @Test fun `dragging or pasting an event over midnight keeps its schedule`() = runTest(dispatcher) {
+        serve(LATE)
+        val vm = loaded()
+        act(vm, CalendarAction.Gesture.DragMove("late", "2026-10-16", 10 * 60, false, null))
+        assertEquals(22 * 60, vm.state.value.drag?.startMinutes)
+        act(vm, CalendarAction.Gesture.DragResize("late", CalendarEdge.END, 3 * 60))
+        assertEquals(22 * 60, vm.state.value.drag?.startMinutes)
+        act(vm, CalendarAction.Edit.Copy("late"))
+        act(vm, CalendarAction.Edit.Paste("2026-10-18", 10 * 60, false))
+        assertEquals(LATE.schedule, repository.lastSchedule)
+        vm.close()
+    }
+
+    @Test fun `a pointer carries an event over midnight to another day and time`() = runTest(dispatcher) {
+        serve(LATE, TRIP, HOLIDAY)
+        val vm = loaded()
+        act(vm, CalendarAction.Gesture.DragToDay("late", "2026-10-18", 23 * 60 + 4))
+        assertEquals(
+            CalendarDrag("late", "2026-10-18", false, 23 * 60, 3 * 60, null, false, "2026-10-19"),
+            vm.state.value.drag,
+        )
+        act(vm, CalendarAction.Gesture.DragEdge("late", CalendarEdge.END, "2026-10-17", 60))
+        assertEquals("2026-10-17" to 60, vm.state.value.drag?.let { it.endDate to it.endMinutes })
+        act(vm, CalendarAction.Gesture.DragEdge("trip", CalendarEdge.START, "2026-10-17", null))
+        assertEquals("2026-10-17" to "2026-10-18", vm.state.value.drag?.let { it.date to it.endDate })
+        act(vm, CalendarAction.Gesture.DragToDay("trip", "2026-10-20", null))
+        act(vm, CalendarAction.Gesture.EndDrag(commit = true))
+        assertEquals("2026-10-20" to "2026-10-22", repository.lastSchedule?.let { "${it.date}" to "${it.endDate}" })
+        act(vm, CalendarAction.Gesture.DragToDay("holiday", "2026-10-20", null))
+        act(vm, CalendarAction.Gesture.DragEdge("late", CalendarEdge.END, "never", 60))
+        assertNull(vm.state.value.drag)
+        vm.close()
+    }
+
+    @Test fun `a copy or a paste of an event over midnight lands where the pointer put it`() = runTest(dispatcher) {
+        serve(LATE, TRIP)
+        val vm = loaded()
+        act(vm, CalendarAction.Edit.Cut("trip"))
+        act(vm, CalendarAction.Edit.CopyTo("late", "2026-10-18", 23 * 60, false))
+        assertEquals("2026-10-18" to "2026-10-19", repository.lastSchedule?.let { "${it.date}" to "${it.endDate}" })
+        assertEquals(CalendarClipboard(CalendarClipboardMode.CUT, TRIP.title), vm.state.value.clipboard)
+        act(vm, CalendarAction.Edit.Copy("late"))
+        act(vm, CalendarAction.Edit.PasteAt("2026-10-20", null))
+        assertEquals("2026-10-20 22:00", repository.lastSchedule?.let { "${it.date} ${it.timeFrom}" })
+        vm.close()
+    }
+
+    @Test fun `a repeating event dropped on another day asks which occurrences move`() = runTest(dispatcher) {
+        serve(STANDUP)
+        val vm = loaded()
+        act(vm, CalendarAction.Gesture.DragToDay("series@2026-10-16", "2026-10-17", null))
+        act(vm, CalendarAction.Gesture.EndDrag(commit = true))
+        assertEquals("series@2026-10-16", vm.state.value.askingScope)
         vm.close()
     }
 
@@ -251,6 +309,23 @@ class CalendarGesturesTest : MainDispatcherTest() {
         assertNull(vm.state.value.selectedItemId, "A task put into an event is no longer held on its own")
         vm.close()
     }
+
+    @Test fun `a task of a space is put into an event of its space and not into another tenant's`() =
+        runTest(dispatcher) {
+            val space = Tenant.Space("s1")
+            serve(MEETING.copy(tenant = space), INVOICE.copy(tenant = space), MEETING.copy(id = "own-meeting"))
+            val vm = loaded()
+            act(vm, CalendarAction.Gesture.Select("invoice"))
+            act(vm, CalendarAction.Gesture.DragMove("invoice", "2026-10-16", 10 * 60, false, "own-meeting"))
+            act(vm, CalendarAction.Gesture.EndDrag(true))
+            assertTrue(repository.calls.none { it.startsWith("host") }, "${repository.calls}")
+
+            act(vm, CalendarAction.Gesture.Select("invoice"))
+            act(vm, CalendarAction.Gesture.DragMove("invoice", "2026-10-16", 10 * 60, false, "meeting"))
+            act(vm, CalendarAction.Gesture.EndDrag(true))
+            assertTrue("host invoice meeting" in repository.calls, "${repository.calls}")
+            vm.close()
+        }
 
     @Test fun `dropping a repeating event somewhere else asks which occurrences it is for and writes nothing`() =
         runTest(dispatcher) {

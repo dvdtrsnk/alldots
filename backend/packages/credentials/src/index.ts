@@ -6,8 +6,7 @@ import sodium from "libsodium-wrappers";
  *
  * `sealSecret`/`openSecret` use XChaCha20-Poly1305 (IETF AEAD) with associated data binding a
  * ciphertext to its owner. A credential is sealed under its tenant's data key; the deployment
- * master key (`CREDENTIALS_MASTER_KEY`) only wraps and unwraps those data keys
- * (docs/architecture/tenancy-and-security.md#third-party-secrets).
+ * master key (`CREDENTIALS_MASTER_KEY`) only wraps and unwraps those data keys.
  */
 
 let readyPromise: Promise<typeof sodium> | null = null;

@@ -28,7 +28,9 @@ extension MailListStart {
             projectId: start.projectId,
             box: MailListBox(start.box),
             mailboxId: start.mailboxId,
-            folderId: start.folderId
+            folderId: start.folderId,
+            includeSubprojects: start.includeSubprojects,
+            spaceProject: start.spaceProject.map(MailSpaceProjectRef.init)
         )
     }
 
@@ -37,7 +39,9 @@ extension MailListStart {
             projectId: projectId,
             box: box.shared,
             mailboxId: mailboxId,
-            folderId: folderId
+            folderId: folderId,
+            includeSubprojects: includeSubprojects,
+            spaceProject: spaceProject?.shared
         )
     }
 }
@@ -62,6 +66,18 @@ extension MailReplyMode {
     }
 }
 
+// MARK: - Moves
+extension MailThreadMove {
+
+    var shared: SharedSDK.MailThreadMove {
+        switch self {
+        case .archive: .archive
+        case .trash: .trash
+        case .restore: .restore
+        }
+    }
+}
+
 // MARK: - Compose starts
 extension MailComposeStart {
 
@@ -75,6 +91,12 @@ extension MailComposeStart {
                 mode: MailReplyMode(reply.mode)
             )
         case .draft(let draft): self = .draft(draftId: draft.draftId)
+        case .projectReply(let reply):
+            self = .projectReply(
+                replyTo: SharedMailRef(spaceId: reply.replyTo.spaceId, emailId: reply.replyTo.emailId),
+                mode: MailReplyMode(reply.mode),
+                ownThreadId: reply.ownThreadId
+            )
         }
     }
 
@@ -84,6 +106,12 @@ extension MailComposeStart {
         case .reply(let sourceEmailId, let mailboxId, let mode):
             SharedSDK.MailComposeStartReply(sourceEmailId: sourceEmailId, mailboxId: mailboxId, mode: mode.shared)
         case .draft(let draftId): SharedSDK.MailComposeStartDraft(draftId: draftId)
+        case .projectReply(let replyTo, let mode, let ownThreadId):
+            SharedSDK.MailComposeStartProjectReply(
+                replyTo: SharedSDK.SharedMailRef(spaceId: replyTo.spaceId, emailId: replyTo.emailId),
+                mode: mode.shared,
+                ownThreadId: ownThreadId
+            )
         }
     }
 }

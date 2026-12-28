@@ -2,7 +2,8 @@ import DesignSystem
 import SwiftUI
 
 /// The days of a small month of the year view, drawn in one canvas rather than as a view per day: a year shows
-/// hundreds of them and the scroll lays a new year out as it comes into view. Today is a white number on red.
+/// hundreds of them and the scroll lays a new year out as it comes into view. Today is a bold number in the today
+/// colour.
 struct CalendarMiniMonthGrid: View {
 
     // MARK: - Dependencies

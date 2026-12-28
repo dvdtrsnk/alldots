@@ -56,25 +56,6 @@ class ListSempProjectRuns(private val repository: SempRunRepository) {
         repository.projectRuns(projectId)
 }
 
-/** The queue of approval requests, and what a decision on one of them turns it into. */
-class ListSempApprovals(private val repository: SempApprovalRepository) {
-    suspend operator fun invoke(pending: Boolean, cursor: String?): RepositoryResult<SempApprovalsPage> =
-        repository.list(pending, cursor)
-}
-
-class GetSempApproval(private val repository: SempApprovalRepository) {
-    suspend operator fun invoke(approvalId: String): RepositoryResult<SempApproval> = repository.get(approvalId)
-}
-
-class CountSempApprovals(private val repository: SempApprovalRepository) {
-    suspend operator fun invoke(): RepositoryResult<Int> = repository.pendingCount()
-}
-
-class DecideSempApproval(private val repository: SempApprovalRepository) {
-    suspend operator fun invoke(approvalId: String, approve: Boolean): RepositoryResult<SempApproval> =
-        repository.decide(approvalId, approve)
-}
-
 /** What a project's agent page reads and writes. */
 class LoadSempProjectAgent(private val repository: SempProjectAgentRepository) {
     suspend fun projectName(projectId: String) = repository.projectName(projectId)
@@ -84,13 +65,13 @@ class LoadSempProjectAgent(private val repository: SempProjectAgentRepository) {
     suspend fun drift(projectId: String) = repository.drift(projectId)
 
     suspend fun grants(projectId: String) = repository.grants(projectId)
-
-    suspend fun tasks(projectId: String) = repository.tasks(projectId)
 }
 
 class EditSempProjectAgent(private val repository: SempProjectAgentRepository) {
     suspend fun saveGuidance(projectId: String, guidance: SempGuidance, expectedUpdatedAt: String?) =
         repository.saveGuidance(projectId, guidance, expectedUpdatedAt)
+
+    suspend fun answerProposal(projectId: String, accept: Boolean) = repository.answerProposal(projectId, accept)
 
     suspend fun resolveDrift(
         projectId: String,
@@ -108,8 +89,4 @@ class EditSempProjectAgent(private val repository: SempProjectAgentRepository) {
 
     suspend fun setGrant(projectId: String, registrationId: String, granted: Boolean) =
         repository.setGrant(projectId, registrationId, granted)
-
-    suspend fun setTaskEnabled(taskId: String, enabled: Boolean) = repository.setTaskEnabled(taskId, enabled)
-
-    suspend fun runTask(taskId: String) = repository.runTask(taskId)
 }

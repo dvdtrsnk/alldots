@@ -531,13 +531,13 @@ describe("admin routes (issue #1037)", () => {
       expect(await inviteAuditEntries()).toEqual([{ action: "inviteCreated", details: { inviteId: body.invite.id } }]);
     });
 
-    it("answers 400 validation_failed on email for a malformed address or one that already has an account, writing nothing", async () => {
+    it("answers 400 validation_failed on email for a malformed address, one holding U+0000 or one that already has an account, writing nothing", async () => {
       const tenantId = await createTestTenant(pool);
       const admin = await signIn(`admin-${randomUUID()}@example.test`, tenantId, "admin");
       const takenEmail = `taken-${randomUUID()}@example.test`;
       await signIn(takenEmail, await createTestTenant(pool), "member");
 
-      for (const email of ["not-an-email", takenEmail]) {
+      for (const email of ["not-an-email", "new\u0000person@example.test", takenEmail]) {
         const res = await authed(admin.token, "POST", "/api/admin/invites", { email });
         expect(res.status, email).toBe(400);
         expect(await res.json(), email).toMatchObject({

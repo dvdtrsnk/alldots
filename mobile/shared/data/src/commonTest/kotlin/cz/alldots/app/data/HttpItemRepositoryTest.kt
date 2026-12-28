@@ -138,6 +138,66 @@ class HttpItemRepositoryTest {
         assertEquals("/api/items/ev1", requests.single().url.encodedPath)
     }
 
+    @Test fun `an event expands the relations an event has and not the parent of a task`() = runTest {
+        val repo = repository { json(task("ev1", "notDone", "2026-12-12").replace("db-task", "db-ev")) }
+        repo.load(ItemKind.EVENT, "ev1")
+
+        val expanded = requests.first().url.parameters.names().filter { it.startsWith("relations.") }.toSet()
+        assertEquals(
+            setOf(
+                "relations.project",
+                "relations.people",
+                "relations.files",
+                "relations.company",
+                "relations.calendar",
+            ),
+            expanded,
+        )
+        assertEquals("kind,readOnly", requests.first().url.parameters["relations.calendar"])
+    }
+
+    @Test fun `an event is on a writable account calendar only when its calendar is an account's that takes changes`() =
+        runTest {
+            val cases = listOf(
+                """{"kind":"account","readOnly":false}""" to true,
+                """{"kind":"account"}""" to true,
+                """{"kind":"account","readOnly":true}""" to false,
+                """{"kind":"own"}""" to false,
+                """{"kind":"subscription","readOnly":true}""" to false,
+            )
+            for ((properties, writable) in cases) {
+                val body = """{"id":"ev1","databaseId":"db-ev","version":"3","properties":{"name":"Meet"},""" +
+                    """"relations":{"calendar":[{"id":"c1","title":"Work","properties":$properties}]}}"""
+                val repo = repository { json(body) }
+                val item = assertIs<RepositoryResult.Content<WorkItem>>(repo.load(ItemKind.EVENT, "ev1")).value
+
+                assertEquals(writable, item.onWritableAccountCalendar, properties)
+            }
+        }
+
+    @Test fun `an event without a calendar relation is not on one`() = runTest {
+        val repo = repository { json(task("ev1", "notDone", "2026-12-12").replace("db-task", "db-ev")) }
+
+        val item = assertIs<RepositoryResult.Content<WorkItem>>(repo.load(ItemKind.EVENT, "ev1")).value
+
+        assertEquals(false, item.onWritableAccountCalendar)
+    }
+
+    @Test fun `an event the provider cancelled reads as cancelled and anything else does not`() = runTest {
+        val cases = listOf(
+            Triple(ItemKind.EVENT, """"cancelled":true""", true),
+            Triple(ItemKind.EVENT, """"cancelled":false""", false),
+            Triple(ItemKind.EVENT, """"other":1""", false),
+            Triple(ItemKind.TASK, """"cancelled":true""", false),
+        )
+        for ((kind, property, cancelled) in cases) {
+            val body = """{"id":"ev1","databaseId":"db-ev","version":"3","properties":{"name":"Meet",$property}}"""
+            val item = assertIs<RepositoryResult.Content<WorkItem>>(repository { json(body) }.load(kind, "ev1")).value
+
+            assertEquals(cancelled, item.cancelled, "$kind $property")
+        }
+    }
+
     private suspend fun changed(change: ItemChange): Pair<HttpRequestData, String> {
         val repo = repository { request ->
             if (request.url.encodedPath.startsWith("/api/tasks/")) {

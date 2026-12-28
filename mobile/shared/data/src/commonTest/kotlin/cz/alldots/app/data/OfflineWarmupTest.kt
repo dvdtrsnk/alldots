@@ -18,6 +18,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -26,6 +27,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -37,6 +39,7 @@ import kotlin.time.TestTimeSource
 
 private const val WARM_TODAY = "2026-11-23"
 private const val DIARY_ITEM = "day-20"
+private const val SETTLE_ROUNDS = 20
 private val WARM_SESSION = StoredSession("https://s.example", "tok")
 private val WARM_DATABASES = listOf(
     "tasks", "projects", "people", "calendars", "invitations", "events", "sleepSettings", "sleepPlans",
@@ -50,6 +53,18 @@ private const val WARM_PROJECT = """{"items":[{"id":"p1","databaseId":"db-projec
 private const val WARM_TIMELINE = """{"timezone":"Europe/Prague","today":"$WARM_TODAY",""" +
     """"now":{"date":"$WARM_TODAY","time":"08:00"},"from":"2026-09-21","to":"2027-02-15","items":[]}"""
 
+private const val RECIPES_SCHEMA =
+    """{"databaseId":"db-recipes","key":"recipes","name":"Recipes","quickFilters":[{"key":"all","label":"All"},""" +
+        """{"key":"favorites","label":"Favorites","isDefault":true,"filter":{"type":"equals","property":"favorite",""" +
+        """"value":true},"sort":[{"property":"name","direction":"asc"}]}],""" +
+        """"defaultSort":{"system":"createdAt","direction":"desc"}}"""
+
+private const val DATABASE_LIST_START = """{"databases":["""
+private const val RECIPES_DATABASE = """{"databases":[{"id":"db-recipes","key":"recipes","name":"Recipes"},"""
+private const val RECIPES_ITEMS =
+    """{"items":[{"id":"r1","databaseId":"db-recipes","properties":{"name":"Soup"},"relations":{}}]}"""
+private const val RECIPES_OVERVIEW = """{"collections":[{"databaseId":"db-recipes","ownerModuleId":"recipes"}]}"""
+
 /** A day of the diary: the 20th has a page, the other days none. */
 private fun diaryDay(day: String): String {
     val page = if (day == "2026-11-20") {
@@ -61,6 +76,8 @@ private fun diaryDay(day: String): String {
         """"item":$page,"inbox":[],"events":[],"birthdays":[]}"""
 }
 
+private val SPACE_FORM = Regex("^/api/spaces/([^/]+)(/api/.*)$")
+
 /**
  * A server answering every read of the warm-up; each request is recorded as `METHOD path?query body`. [reachable]
  * false makes every request go unanswered, and [failing] answers `500` on those paths. It answers on [dispatcher],
@@ -71,6 +88,15 @@ private class WarmServer(dispatcher: CoroutineDispatcher) {
     var reachable = true
     val failing = mutableSetOf<String>()
 
+    /** The shared projects `GET /api/spaces` lists; their space forms answer as the personal routes do. */
+    var spaces = listOf<String>()
+
+    /** The space a read of whose project item finds it lost. */
+    var losing: String? = null
+
+    /** The overview lists the recipes collection, and the schema describes it. */
+    var listsRecipes = false
+
     val engine = MockEngine(
         MockEngineConfig().apply {
             this.dispatcher = dispatcher
@@ -78,24 +104,56 @@ private class WarmServer(dispatcher: CoroutineDispatcher) {
         },
     )
 
+    var onRequest: (String) -> Unit = {}
+
     private suspend fun MockRequestHandleScope.answer(request: HttpRequestData): HttpResponseData {
         check(reachable) { "no network" }
         val path = request.url.encodedPath
         val query = request.url.encodedQuery.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
         val body = request.body.toByteArray().decodeToString().takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()
         requests += "${request.method.value} $path$query$body"
+        onRequest(path)
         val json = headersOf(HttpHeaders.ContentType, "application/json")
+        val space = SPACE_FORM.matchEntire(path)
+        return when {
+            path == "/api/spaces" -> respond(spacesAnswer(), HttpStatusCode.OK, json)
+            space != null -> answerForSpace(space.groupValues[1], space.groupValues[2], json)
+            else -> answerFor(path, json)
+        }
+    }
+
+    private fun MockRequestHandleScope.answerForSpace(id: String, inner: String, json: Headers): HttpResponseData {
+        if (id == losing && inner == "/api/items/p1") spaces = spaces - id
+        return if (id in spaces) answerFor(inner, json) else respond("{}", HttpStatusCode.NotFound, json)
+    }
+
+    private fun spacesAnswer() = """{"spaces":[""" + spaces.joinToString(",") {
+        """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en",""" +
+            """"project":{"id":"p1","name":"Garden"}}"""
+    } + "]}"
+
+    private fun MockRequestHandleScope.answerFor(path: String, json: Headers): HttpResponseData {
         return when {
             path in failing -> respond("{}", HttpStatusCode.InternalServerError, json)
             path == "/api/items/$DIARY_ITEM/page.md" ->
                 respond("Friday", HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"v1\""))
+            path == "/api/items/p1/page.md" ->
+                respond("Notes of the garden", HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"v2\""))
             path.startsWith("/api/journal/periods/day/") ->
                 respond(diaryDay(path.substringAfterLast('/')), HttpStatusCode.OK, json)
             else -> respond(answerOf(path), HttpStatusCode.OK, json)
         }
     }
 
-    private fun answerOf(path: String): String = when (path) {
+    private fun recipesAnswerOf(path: String): String? = when (path) {
+        "/api/schema" -> WARM_SCHEMA.replace("]}", ",$RECIPES_SCHEMA]}")
+        "/api/databases" -> WARM_DATABASE_LIST.replace(DATABASE_LIST_START, RECIPES_DATABASE)
+        "/api/overview" -> RECIPES_OVERVIEW
+        "/api/databases/db-recipes/query" -> RECIPES_ITEMS
+        else -> null
+    }
+
+    private fun answerOf(path: String): String = recipesAnswerOf(path).takeIf { listsRecipes } ?: when (path) {
         "/api/schema" -> WARM_SCHEMA
         "/api/databases" -> WARM_DATABASE_LIST
         "/api/databases/db-projects/query" -> WARM_PROJECT
@@ -150,7 +208,7 @@ class OfflineWarmupTest {
         val expected = listOf(
             "GET /api/schema",
             "GET /api/databases?limit=200",
-            "POST /api/databases/db-projects/query {\"limit\":200}",
+            "POST /api/databases/db-projects/query {\"include\":{\"relations\":{\"parent\":[]}},\"limit\":200}",
             "POST /api/databases/db-people/query {\"limit\":200}",
             "POST /api/databases/db-calendars/query {\"include\":{\"relations\":{\"account\":[\"addresses\"]}}}",
             "POST /api/databases/db-invitations/query {}",
@@ -171,12 +229,36 @@ class OfflineWarmupTest {
                 "GET /api/sleep/nights?from=2026-11-23&to=2026-11-23",
                 "GET /api/inbox/cards",
                 "GET /api/inbox-types",
+                "GET /api/transcripts?limit=100",
+                "GET /api/mail/threads/facets?includeSubprojects=true",
+                "GET /api/mail/mailboxes",
+                "GET /api/items/p1?include=links%2Cderived",
+                "GET /api/items/p1/related?includeSubprojects=true",
+                "GET /api/items/p1/page",
+                "GET /api/items/p1/page.md",
             )
         val tasks = server.requests.filter { it.startsWith("POST /api/databases/db-tasks/query") }
         assertEquals(TaskScope.entries.size, tasks.distinct().size)
-        // The reads of one screen go out together, so only which requests went out, each once, is fixed.
-        assertEquals(expected.sorted(), (server.requests - tasks.toSet()).sorted())
+        // The reads of one screen go out together, so only which requests went out, each once, is fixed. The server
+        // has no batch route, so the first batch is refused and every read of it goes out alone.
+        val batches = server.requests.filter { it.startsWith("POST /api/batch-read") }
+        assertEquals(1, batches.size)
+        assertEquals(expected.sorted(), (server.requests - tasks.toSet() - batches.toSet()).sorted())
         assertEquals(0, server.count("GET /api/inbox/cards/count"))
+    }
+
+    @Test fun `a warm-up keeps the first page of a collection under the query its screen opens with`() = runTest {
+        val layer = layer()
+        server.listsRecipes = true
+        val api = api(layer)
+        OfflineWarmup(api) { WARM_TODAY }.run { true }
+        server.reachable = false
+
+        val reads = HttpCollectionReads(api)
+        val recipes = reads.schema().content().databaseById("db-recipes")
+        checkNotNull(recipes)
+        val page = reads.query(recipes, recipes.openingQuery()).content()
+        assertEquals(listOf("r1"), page.items.map { it.id })
     }
 
     @Test fun `after a warm-up the screens open without a connection`() = runTest {
@@ -197,6 +279,8 @@ class OfflineWarmupTest {
         TaskScope.entries.forEach { scope -> work.tasks.tasks(scope).content() }
         HttpOverviewRepository(api).load().content()
         assertEquals(listOf("Garden"), work.catalog.projects().content().map { it.title })
+        assertEquals("Notes of the garden", HttpCollectionReads(api).page("p1").content().markdown)
+        HttpNotePageRepository(api, journal).info("p1").content()
     }
 
     @Test fun `a read that fails is left as it is and the next ones go on`() = runTest {
@@ -233,19 +317,19 @@ class OfflineWarmupTest {
     @Test fun `a window that starts with a session warms up and again only after 30 minutes`() = runTest {
         val layer = layer()
         layer.warmUpWith(OfflineWarmup(api(layer)) { WARM_TODAY })
-        runCurrent()
+        settle()
         assertEquals(1, server.count("GET /api/overview"))
 
         layer.connected()
-        runCurrent()
+        settle()
         time += 29.minutes
         layer.connected()
-        runCurrent()
+        settle()
         assertEquals(1, server.count("GET /api/overview"))
 
         time += 1.minutes
         layer.connected()
-        runCurrent()
+        settle()
         assertEquals(2, server.count("GET /api/overview"))
     }
 
@@ -265,7 +349,7 @@ class OfflineWarmupTest {
             assertEquals(0, server.count("GET /api/overview"))
 
             layer.observed(ApiResponse.Success(200, "{}"))
-            runCurrent()
+            settle()
             assertEquals(1, server.count("GET /api/overview"))
         }
 
@@ -280,5 +364,106 @@ class OfflineWarmupTest {
         val delete = server.requests.indexOf("DELETE /api/items/t1")
         assertTrue(delete >= 0)
         assertTrue(delete < server.requests.indexOf("GET /api/schema"))
+    }
+
+    /** Lets a warm-up of the window run to its end, its batches included. */
+    private fun TestScope.settle() {
+        repeat(SETTLE_ROUNDS) {
+            runCurrent()
+            advanceTimeBy(50)
+        }
+    }
+
+    private suspend fun TestScope.warmedUpFor(api: AuthenticatedApi, layer: OfflineLayer) {
+        api.spaces.refresh()
+        layer.warmUpWith(OfflineWarmup(api) { WARM_TODAY })
+        settle()
+    }
+
+    private fun spaceRequests(space: String) = server.requests.filter { "/api/spaces/$space/" in it }
+
+    @Test fun `offline after one warm-up both shared projects open in their tenant`() = runTest {
+        val layer = layer()
+        val api = api(layer)
+        server.spaces = listOf(SPACE_A, SPACE_B)
+        warmedUpFor(api, layer)
+        server.reachable = false
+
+        listOf(SPACE_A, SPACE_B).forEach { space ->
+            val tenant = api.inSpace(space)
+            val collections = HttpCollectionReads(tenant)
+            collections.schema().content()
+            val work = WorkData(tenant)
+            TaskScope.entries.forEach { scope -> work.tasks.tasks(scope).content() }
+            HttpCalendarRepository(tenant, CalendarChanges())
+                .window(CalendarDay(2026, 11, 23), CalendarDay(2027, 1, 18)).content()
+            HttpCalendarAgendaRepository(tenant).page(CalendarDay(2026, 11, 23), null).content()
+            assertEquals("Notes of the garden", collections.page("p1").content().markdown)
+            HttpNotePageRepository(tenant, HttpJournalRepository(tenant)).info("p1").content()
+            listOf("journal", "sleep", "inbox", "transcripts", "mail").forEach { personal ->
+                assertTrue(spaceRequests(space).none { personal in it }, personal)
+            }
+        }
+    }
+
+    @Test fun `a second warm-up within 30 minutes reads only a project that is new`() = runTest {
+        val layer = layer()
+        val api = api(layer)
+        server.spaces = listOf(SPACE_A)
+        warmedUpFor(api, layer)
+        val before = spaceRequests(SPACE_A).size
+
+        server.spaces = listOf(SPACE_A, SPACE_B)
+        api.spaces.refresh()
+        time += 1.minutes
+        layer.connected()
+        settle()
+
+        assertEquals(before, spaceRequests(SPACE_A).size)
+        assertTrue(spaceRequests(SPACE_B).any { it.startsWith("GET /api/spaces/$SPACE_B/api/schema") })
+        assertEquals(1, server.count("GET /api/overview"))
+    }
+
+    @Test fun `a project lost and joined again within 30 minutes is read again`() = runTest {
+        val layer = layer()
+        val api = api(layer)
+        server.spaces = listOf(SPACE_A)
+        warmedUpFor(api, layer)
+
+        server.spaces = emptyList()
+        api.spaces.refresh()
+        server.spaces = listOf(SPACE_A)
+        api.spaces.refresh()
+        server.requests.clear()
+        time += 1.minutes
+        layer.connected()
+        settle()
+
+        assertTrue(spaceRequests(SPACE_A).any { it.startsWith("GET /api/spaces/$SPACE_A/api/schema") })
+    }
+
+    @Test fun `a project lost halfway stops its own reads only`() = runTest {
+        val layer = layer()
+        val api = api(layer)
+        server.spaces = listOf(SPACE_A, SPACE_B)
+        server.losing = SPACE_A
+        warmedUpFor(api, layer)
+
+        assertTrue(spaceRequests(SPACE_A).none { "page.md" in it || "tasks" in it || "calendar" in it })
+        assertTrue(spaceRequests(SPACE_B).any { "page.md" in it })
+        assertTrue(spaceRequests(SPACE_B).any { "calendar/agenda" in it })
+    }
+
+    @Test fun `the reads of a project stop once another account signs in`() = runTest {
+        val layer = layer()
+        val api = api(layer)
+        server.spaces = listOf(SPACE_A)
+        server.onRequest = { path ->
+            if (path.endsWith("/$SPACE_A/api/schema")) storage.save(StoredSession("https://s.example", "other"))
+        }
+
+        warmedUpFor(api, layer)
+
+        assertEquals(1, spaceRequests(SPACE_A).size)
     }
 }

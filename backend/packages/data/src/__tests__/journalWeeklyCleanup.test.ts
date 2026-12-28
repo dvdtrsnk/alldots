@@ -14,7 +14,6 @@ import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import {
   createJournalWeeklyCleanupAction,
-  ensureJournalWeeklyCleanupHeartbeat,
   findDuplicatedJournalPeriods,
   JOURNAL_WEEKLY_CLEANUP_ACTION_ID,
   MAX_LISTED_DUPLICATED_PERIODS,
@@ -295,18 +294,6 @@ describe("the weekly Journal cleanup heartbeat (issue #1883)", () => {
         const heartbeats = await cleanupHeartbeats(tenant);
         expect(heartbeats).toHaveLength(1);
         expect(heartbeats[0]?.action_config).toEqual({ task: EN_TASK });
-      },
-      SEEDING_TEST_TIMEOUT_MS,
-    );
-
-    it(
-      "creates none on a second call and says so",
-      async () => {
-        const tenant = await seededTenant();
-        const project = await alldotsProjectId(tenant);
-        const created = await inTenant(tenant, (client) => ensureJournalWeeklyCleanupHeartbeat(client, project));
-        expect(created).toBe(false);
-        expect(await cleanupHeartbeats(tenant)).toHaveLength(1);
       },
       SEEDING_TEST_TIMEOUT_MS,
     );

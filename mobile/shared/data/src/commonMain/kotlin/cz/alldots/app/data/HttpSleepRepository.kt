@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.NewSleepPlan
 import cz.alldots.app.domain.RepositoryResult
@@ -19,7 +20,11 @@ import kotlinx.serialization.json.put
 private const val SETTINGS_KEY = "sleepSettings"
 private const val PLANS_KEY = "sleepPlans"
 private const val EMPTY_JSON_OBJECT = "{}"
-/** The ids of the sleep databases of the tenant, found once through `GET /api/schema` by their canonical keys. */
+
+/**
+ * The ids of the sleep databases of the tenant, found through `GET /api/schema` by their canonical keys and kept for
+ * the session they were read in.
+ */
 private data class SleepDatabases(val settings: String, val plans: String)
 
 /**
@@ -29,7 +34,7 @@ private data class SleepDatabases(val settings: String, val plans: String)
  * version the change is made against.
  */
 class HttpSleepRepository(private val api: AuthenticatedApi) : SleepRepository {
-    private var databases: SleepDatabases? = null
+    private var databases: Pair<StoredSession, SleepDatabases>? = null
 
     override suspend fun overview(night: CalendarDay?): RepositoryResult<SleepOverview> =
         when (val found = databaseIds()) {
@@ -76,7 +81,8 @@ class HttpSleepRepository(private val api: AuthenticatedApi) : SleepRepository {
     }
 
     private suspend fun databaseIds(): RepositoryResult<SleepDatabases> {
-        val known = databases
+        val session = api.session()
+        val known = databases?.takeIf { it.first == session }?.second
         if (known != null) return RepositoryResult.Content(known)
         return when (val schema = api.send(HttpMethod.Get, "/api/schema").decode<SleepSchemaResponse>()) {
             is RepositoryResult.Failure -> schema
@@ -87,7 +93,9 @@ class HttpSleepRepository(private val api: AuthenticatedApi) : SleepRepository {
                 if (settings == null || plans == null) {
                     RepositoryResult.Failure(FailureKind.NOT_FOUND)
                 } else {
-                    RepositoryResult.Content(SleepDatabases(settings, plans).also { databases = it })
+                    val ids = SleepDatabases(settings, plans)
+                    if (session != null) databases = session to ids
+                    RepositoryResult.Content(ids)
                 }
             }
         }

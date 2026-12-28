@@ -6,12 +6,17 @@ import cz.alldots.app.core.MailRefusal
 import cz.alldots.app.domain.MailLink
 import cz.alldots.app.domain.MailLinkKind
 import cz.alldots.app.domain.MailNamedRef
+import cz.alldots.app.domain.MailOutcome
 import cz.alldots.app.domain.MailSentDraft
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadTask
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.SyncTopic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -25,7 +30,8 @@ class MailThreadViewModelTest : MainDispatcherTest() {
     private fun viewModel(
         mail: ScriptedMailRepository = ScriptedMailRepository(),
         drafts: ScriptedMailDraftRepository = ScriptedMailDraftRepository(),
-    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail).threadViewModel("t1")
+    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail, mailSpaces())
+        .threadViewModel("t1")
 
     private val withDraft = mailDetail(
         messages = listOf(
@@ -34,6 +40,75 @@ class MailThreadViewModelTest : MainDispatcherTest() {
             mailMessage("dr", purpose = "drafts"),
         ),
     )
+
+    @Test fun `a reload keeps the draft of Semp that it could not read and drops one that is gone`() =
+        runTest(dispatcher) {
+            val drafts = ScriptedMailDraftRepository(
+                read = MailCall(
+                    mailContent(mailDraft()),
+                    mailFailure(FailureKind.UNAVAILABLE),
+                    crashes(),
+                    mailFailure(FailureKind.NOT_FOUND),
+                ),
+            )
+            val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))), drafts)
+            runCurrent()
+            val shown = (1..3).map {
+                vm.onAction(MailThreadAction.Reload)
+                runCurrent()
+                vm.state.value.draft?.id
+            }
+            assertEquals(listOf("d1", "d1", null), shown)
+            vm.close()
+        }
+
+    @Test fun `a thread that stays open follows its changes without marking itself read`() = runTest(dispatcher) {
+        for ((follows, reads) in listOf(true to 2, false to 1)) {
+            val sync = SyncChanges()
+            val unread = mailDetail(unread = true)
+            val mail = ScriptedMailRepository(thread = MailCall(mailContent(mailDetail()), mailContent(unread)))
+            val vm = MailViewModelFactory(
+                mail,
+                mail,
+                ScriptedMailDraftRepository(),
+                ScriptedMailboxRepository(),
+                mail,
+                mail,
+                mailSpaces(),
+                sync = sync,
+            ).threadViewModel("t1", followsChanges = follows)
+            runCurrent()
+            val marks = mail.read.count
+            sync.raise(setOf(SyncTopic.MAIL_THREADS))
+            advanceTimeBy(REMOTE_REFRESH_DELAY_MILLIS + 1)
+            runCurrent()
+            assertEquals(reads, mail.thread.count)
+            assertEquals(marks, mail.read.count)
+            vm.close()
+        }
+    }
+
+    @Test fun `a quiet reload tells no failure and closes a thread that is gone`() = runTest(dispatcher) {
+        val mail = ScriptedMailRepository(
+            thread = MailCall(
+                mailContent(mailDetail()),
+                mailFailure(FailureKind.UNAVAILABLE),
+                mailFailure(FailureKind.NOT_FOUND),
+            ),
+        )
+        val vm = viewModel(mail)
+        val effects = collectEffects(vm)
+        runCurrent()
+        vm.onAction(MailThreadAction.Reload)
+        runCurrent()
+        assertEquals(MailThreadPhase.CONTENT, vm.state.value.phase)
+        assertFalse(vm.state.value.actionFailed || vm.state.value.refreshing)
+        assertEquals(emptyList(), effects)
+        vm.onAction(MailThreadAction.Reload)
+        runCurrent()
+        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Close), effects)
+        vm.close()
+    }
 
     @Test fun `shows the thread with the last message open and the drafts left out of the messages`() =
         runTest(dispatcher) {
@@ -259,7 +334,8 @@ class MailThreadViewModelTest : MainDispatcherTest() {
         vm.onAction(MailThreadAction.Move(MailThreadMove.TRASH))
         runCurrent()
         assertEquals(listOf("archive:t1", "trash:t1"), mail.moved)
-        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Close, MailThreadEffect.Close), effects)
+        // The screen is told to close once.
+        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Close), effects)
         assertFalse(vm.state.value.acting)
         vm.close()
     }
@@ -381,22 +457,97 @@ class MailThreadViewModelTest : MainDispatcherTest() {
         without.close()
     }
 
-    @Test fun `editing and replying open the editor from the right message`() = runTest(dispatcher) {
+    @Test fun `the card of the reply of Semp names who will read it`() = runTest(dispatcher) {
+        val linked = withDraft.copy(
+            spaceProjects = listOf(MailSpaceProject("s1", "p1"), MailSpaceProject("s2", "t0")),
+        )
+        val cases = listOf(linked to listOf("Rodina", "Tým"), withDraft to emptyList(), mailDetail() to emptyList())
+        for ((detail, expected) in cases) {
+            val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(detail))))
+            runCurrent()
+            assertEquals(expected, vm.state.value.seenIn)
+            vm.close()
+        }
+    }
+
+    @Test fun `a project added before the reply of Semp is sent is shown and waits for one more press`() =
+        runTest(dispatcher) {
+            val linked = withDraft.copy(spaceProjects = listOf(MailSpaceProject("s1", "p1")))
+            val drafts = ScriptedMailDraftRepository()
+            val mail = ScriptedMailRepository(thread = MailCall(mailContent(withDraft), mailContent(linked)))
+            val vm = viewModel(mail, drafts)
+            runCurrent()
+            assertEquals(emptyList(), vm.state.value.seenIn)
+            vm.onAction(MailThreadAction.SendDraft("Nový text"))
+            runCurrent()
+            assertEquals(listOf("Rodina"), vm.state.value.seenIn)
+            assertEquals(MailSendPhase.IDLE, vm.state.value.sendPhase)
+            assertEquals(0, drafts.update.count + drafts.send.count)
+            vm.onAction(MailThreadAction.SendDraft("Nový text"))
+            runCurrent()
+            assertEquals(listOf("d1"), drafts.send.asked)
+            assertEquals(MailSendPhase.SENT, vm.state.value.sendPhase)
+            vm.close()
+        }
+
+    @Test fun `replying opens the editor from the right message and a task opens its page`() = runTest(dispatcher) {
         val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))))
         val effects = collectEffects(vm)
         runCurrent()
-        vm.onAction(MailThreadAction.Open(MailThreadTarget.Draft))
         vm.onAction(MailThreadAction.Open(MailThreadTarget.Reply(MailReplyMode.FORWARD)))
         vm.onAction(MailThreadAction.Open(MailThreadTarget.Task("k1")))
         runCurrent()
         assertEquals(
             listOf(
-                MailThreadEffect.Compose(MailComposeStart.Draft("d1")),
                 MailThreadEffect.Compose(MailComposeStart.Reply("e1", "m1", MailReplyMode.FORWARD)),
                 MailThreadEffect.OpenTask("k1"),
             ),
             effects,
         )
+        vm.close()
+    }
+
+    @Test fun `editing a changed draft saves it with the version before the editor opens`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository()
+        val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))), drafts)
+        val effects = collectEffects(vm)
+        runCurrent()
+        vm.onAction(MailThreadAction.EditDraft("Nový text"))
+        assertEquals(MailSendPhase.SENDING, vm.state.value.sendPhase)
+        assertTrue(effects.isEmpty())
+        runCurrent()
+        val (id, version, fields) = drafts.update.asked.single()
+        assertEquals("d1", id)
+        assertEquals("v1", version)
+        assertEquals("Nový text", fields.body)
+        assertEquals(0, drafts.send.count)
+        assertEquals(MailSendPhase.IDLE, vm.state.value.sendPhase)
+        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Compose(MailComposeStart.Draft("d1"))), effects)
+        vm.close()
+    }
+
+    @Test fun `editing the unchanged draft opens the editor without saving`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository()
+        val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))), drafts)
+        val effects = collectEffects(vm)
+        runCurrent()
+        vm.onAction(MailThreadAction.EditDraft("Dobrý den"))
+        runCurrent()
+        assertEquals(0, drafts.update.count)
+        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Compose(MailComposeStart.Draft("d1"))), effects)
+        vm.close()
+    }
+
+    @Test fun `a refused save keeps the editor closed and says why`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository(update = MailCall(mailFailure(FailureKind.REJECTED)))
+        val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))), drafts)
+        val effects = collectEffects(vm)
+        runCurrent()
+        vm.onAction(MailThreadAction.EditDraft("Změněno"))
+        runCurrent()
+        assertEquals(MailSendPhase.FAILED, vm.state.value.sendPhase)
+        assertEquals(FailureKind.REJECTED, vm.state.value.sendFailure)
+        assertTrue(effects.isEmpty())
         vm.close()
     }
 
@@ -463,5 +614,25 @@ class MailThreadViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertTrue(vm.isClosed)
         assertEquals(1, mail.thread.cancellations)
+    }
+
+    @Test fun `a thread found gone while it is put away closes the screen once`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val mail = ScriptedMailRepository(
+            thread = MailCall(mailContent(mailDetail()), mailFailure(FailureKind.NOT_FOUND)),
+            moves = MailCall(answersLate(gate, RepositoryResult.Content(MailOutcome.Done(Unit)))),
+        )
+        val vm = viewModel(mail)
+        val effects = collectEffects(vm)
+        runCurrent()
+        vm.onAction(MailThreadAction.Move(MailThreadMove.ARCHIVE))
+        runCurrent()
+        vm.onAction(MailThreadAction.Reload)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Close), effects)
+        vm.close()
     }
 }

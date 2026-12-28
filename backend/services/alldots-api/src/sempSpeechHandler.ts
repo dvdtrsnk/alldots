@@ -155,11 +155,10 @@ export function createSempSpeechRequestListener(
             );
             if (!exists) await storage.delete(key);
           } catch (cleanupError) {
-            throw new AggregateError([operationFailure, cleanupError], "Speech fill and cleanup failed", {
-              // The fill failure remains primary; the caught cleanup failure is retained in errors.
-              // eslint-disable-next-line preserve-caught-error
-              cause: operationFailure,
-            });
+            logger.error(
+              { errorName: cleanupError instanceof Error ? cleanupError.name : typeof cleanupError },
+              "Speech staging cleanup failed after the fill failed",
+            );
           }
         }
         throw operationFailure instanceof Error

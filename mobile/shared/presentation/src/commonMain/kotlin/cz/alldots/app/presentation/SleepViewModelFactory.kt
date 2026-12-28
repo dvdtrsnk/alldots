@@ -6,6 +6,8 @@ import cz.alldots.app.domain.EditSleepPlans
 import cz.alldots.app.domain.EditSleepSettings
 import cz.alldots.app.domain.LoadSleep
 import cz.alldots.app.domain.SleepRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -15,7 +17,10 @@ import kotlin.native.HiddenFromObjC
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
-class SleepViewModelFactory(private val repository: SleepRepository) {
+class SleepViewModelFactory(
+    private val repository: SleepRepository,
+    private val changes: Flow<Unit> = emptyFlow(),
+) {
     /**
      * One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [night] is the evening `YYYY-MM-DD` the
      * sheet is about, `null` for none or one that is not a date; with [startOnNight] the sheet opens on that night.
@@ -27,5 +32,6 @@ class SleepViewModelFactory(private val repository: SleepRepository) {
         editSettings = EditSleepSettings(repository),
         editPlans = EditSleepPlans(repository),
         editNight = EditSleepNight(repository),
+        changes = changes,
     )
 }

@@ -4,7 +4,7 @@ import type { PropertyRow } from "../types.js";
 import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { PAGES_MODULE_ID } from "../seed/pagesModuleKey.js";
 import { FILES_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { APP_MODULES } from "./appModuleCatalog.js";
+import { APP_MODULES, APP_MODULES_WITH_DATABASES } from "./appModuleCatalog.js";
 
 /**
  * `" FOR SHARE"` makes the expression lock the switch row it reads until the transaction ends, so a `PATCH` that
@@ -20,11 +20,11 @@ export function sqlLiteral(value: string): string {
 /**
  * A boolean SQL expression: true when the database aliased `databaseAlias` is owned by a disabled app module, i.e. its
  * `owner_module_id` belongs to a catalog app module whose `tenant_app_modules` row is absent or off. A database of no
- * app module is never true here. What hangs under such a database is not (`databaseClosedSql` adds it). Both arguments
- * are module constants, never values.
+ * app module is never true here, and an app module that owns no database closes nothing. What hangs under such a
+ * database is not (`databaseClosedSql` adds it). Both arguments are module constants, never values.
  */
 export function appModuleClosedSql(databaseAlias: string, lock: AppModuleSwitchLock): string {
-  const branches = APP_MODULES.map(
+  const branches = APP_MODULES_WITH_DATABASES.map(
     ({ key, databaseModuleIds }) =>
       `WHEN ${databaseAlias}.owner_module_id IN (${databaseModuleIds.map(sqlLiteral).join(", ")})
         THEN NOT COALESCE((SELECT m.enabled FROM tenant_app_modules m

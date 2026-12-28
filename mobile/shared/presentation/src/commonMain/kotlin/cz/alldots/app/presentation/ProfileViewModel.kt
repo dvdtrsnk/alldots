@@ -5,13 +5,21 @@ import cz.alldots.app.domain.ACCOUNT_LOCALES
 import cz.alldots.app.domain.AccountRepository
 import cz.alldots.app.domain.AccountSummary
 import cz.alldots.app.domain.AuthRepository
+import cz.alldots.app.domain.NoOfflineStatus
+import cz.alldots.app.domain.OfflineStatusSource
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RequestPasswordReset
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SignOut
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 /**
@@ -22,7 +30,9 @@ import kotlinx.coroutines.launch
  * (docs/adr/2026-11-16-open-mobile-screens-reload-after-any-write-of-their-window.md): they include the switch of an
  * app module made here and one made anywhere, which changes the trash count the server reports, as the profile stays
  * open under the page that switches it. A newer read supersedes an older one, so an answer that was read before the
- * latest event and arrives after it is dropped. A quiet read that fails keeps the figures on screen.
+ * latest event and arrives after it is dropped. A quiet read that fails keeps the figures on screen. The changes of the
+ * device that wait for the server are counted from [offline] as they change, so the sign-out can say they would be
+ * lost.
  */
 class ProfileViewModel internal constructor(
     private val account: AccountRepository,
@@ -30,11 +40,22 @@ class ProfileViewModel internal constructor(
     private val requestReset: RequestPasswordReset,
     private val signOut: SignOut,
     changes: Flow<Unit> = emptyFlow(),
+    offline: OfflineStatusSource = NoOfflineStatus,
+    /** How many deleted items the shared projects hold, which the row of the trash counts in. */
+    private val sharedDeleted: suspend () -> Int = { 0 },
 ) : ScreenViewModel<ProfileState, ProfileAction, ProfileEffect>(identity(auth)) {
     private var loadJob: Job? = null
 
+    /** The count of the shared tenants as last read, shown until the next read of it ends. */
+    private var sharedTrash = 0
+
     init {
         reloadOnChanges(changes) { load(quietly = true) }
+        offline.status
+            .map { it.waiting }
+            .distinctUntilChanged()
+            .onEach { waiting -> update { it.copy(unsentChanges = waiting) } }
+            .launchIn(viewModelScope)
         load(quietly = false)
     }
 
@@ -56,14 +77,22 @@ class ProfileViewModel internal constructor(
         val keepShown = quietly && state.value.phase == ProfilePhase.CONTENT
         if (!keepShown) update { it.copy(phase = ProfilePhase.LOADING, failure = null) }
         loadJob = viewModelScope.launch {
+            val count = async { answer { RepositoryResult.Content(sharedDeleted()) } }
             val result = answer { account.summary() }
             ensureActive()
             update {
                 when (result) {
-                    is Answer.Done -> it.copy(phase = ProfilePhase.CONTENT, figures = result.value.toFigures())
+                    is Answer.Done ->
+                        it.copy(phase = ProfilePhase.CONTENT, figures = result.value.toFigures(sharedTrash))
                     is Answer.Rejected ->
                         if (keepShown) it else it.copy(phase = ProfilePhase.ERROR, failure = result.kind)
                 }
+            }
+            val counted = count.await()
+            ensureActive()
+            if (result is Answer.Done && counted is Answer.Done) {
+                sharedTrash = counted.value
+                update { it.copy(figures = result.value.toFigures(sharedTrash)) }
             }
         }
     }
@@ -110,11 +139,11 @@ private fun identity(auth: AuthRepository): ProfileState {
     )
 }
 
-private fun AccountSummary.toFigures() = ProfileFigures(
+private fun AccountSummary.toFigures(sharedTrash: Int) = ProfileFigures(
     activeSessions = activeSessions,
     mailAccountCount = mailAccountCount,
     mailAccountsNeedingReauth = mailAccountsNeedingReauth,
-    trashCount = trashItems + trashDatabases,
+    trashCount = trashItems + trashDatabases + sharedTrash,
     problemCount = problemCount,
     aiCostMonthUsd = aiCostMonthUsd,
 )

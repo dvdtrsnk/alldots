@@ -9,9 +9,9 @@ import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { getRelationDefinitionByPropertyId } from "../chokePoint/relationsStore.js";
 import { requireAffectedRows } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
-import { resolveMailModuleIds } from "./mailModuleIds.js";
 import { lockMailThreadMutation } from "./mailThreadMutationGuard.js";
-import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
+import { EMAILS_MODULE_ID, THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
+import { FILES_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { BlobStorageWriter } from "./blobStorage.js";
 import { EMAILS_RELATION_CONTEXT } from "./emailsRelationContext.js";
 import { extractAttachmentText, isTextExtractableContentType } from "./attachmentTextExtraction.js";
@@ -57,13 +57,20 @@ export interface IngestAttachmentsInput {
   storageKeyPrefix: string;
 }
 
+/** The key's last path component is a UUID, a dash and this name, and a filesystem refuses more than 255 bytes. */
+const MAX_STORAGE_FILENAME_LENGTH = 200;
+
 /**
  * `filename` is attacker-controlled. It is fine as display text, but a storage key becomes a
- * filesystem path component, so separators and traversal sequences are stripped.
+ * filesystem path component, so separators and traversal sequences are stripped and the length is
+ * capped, keeping the tail so the extension survives.
  */
 export function safeStorageFilename(filename: string): string {
   const base = filename.replace(/^.*[/\\]/, "");
-  const safe = base.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
+  const safe = base
+    .replace(/[^A-Za-z0-9._-]/g, "_")
+    .slice(-MAX_STORAGE_FILENAME_LENGTH)
+    .replace(/^\.+/, "");
   return safe.length > 0 ? safe : "attachment";
 }
 
@@ -151,7 +158,17 @@ export async function ingestAttachments(
         // Extraction needs the whole file in memory; bounded by the adapters' MAX_ATTACHMENT_BYTES.
         const buffered = await bufferStream(source);
         // Best-effort: a corrupt or encrypted file must not fail the ingest.
-        const extractedText = await extractAttachmentText(attachment.contentType, buffered).catch(() => null);
+        const extractedText = await extractAttachmentText(attachment.contentType, buffered).catch((error: unknown) => {
+          logger.warn(
+            {
+              messageItemId: input.messageItemId,
+              contentType: attachment.contentType,
+              errName: error instanceof Error ? error.name : "unknown",
+            },
+            "Attachment text extraction failed; the attachment is stored without searchable text",
+          );
+          return null;
+        });
         if (extractedText) extractedTexts.push(extractedText);
         source = Readable.from(buffered);
       }
@@ -237,12 +254,22 @@ export async function recordIndexedAttachments(
   );
 }
 
+/** Without the Folders and Mailboxes databases, which a space that keeps mail does not have. */
+async function requireAttachmentDatabaseIds(
+  client: PoolClient,
+): Promise<{ emailsDatabaseId: string; filesDatabaseId: string }> {
+  const emails = await getDatabaseByModuleId(client, EMAILS_MODULE_ID);
+  const files = await getDatabaseByModuleId(client, FILES_MODULE_ID);
+  if (!emails || !files) throw new Error("The tenant has no Emails or Files database");
+  return { emailsDatabaseId: emails.id, filesDatabaseId: files.id };
+}
+
 /** The live Files item the Email links over `attachments` for a stored attachment (same blob and name), if any. */
 export async function findAttachmentFileItem(
   client: PoolClient,
   input: { messageItemId: string; blobId: string; filename: string },
 ): Promise<string | null> {
-  const { emailsDatabaseId, filesDatabaseId } = await resolveMailModuleIds(client);
+  const { emailsDatabaseId, filesDatabaseId } = await requireAttachmentDatabaseIds(client);
   const property = await getPropertyByKey(client, emailsDatabaseId, "attachments");
   const definition = property ? await getRelationDefinitionByPropertyId(client, property.id) : null;
   if (!definition) throw new Error("Emails.attachments is not seeded");
@@ -280,7 +307,7 @@ export async function saveMailAttachmentFile(
   input: { messageItemId: string; attachmentId: string; fetched: FetchedAttachmentBytes | null },
 ): Promise<{ fileItemId: string; fetchedKeyUsed: boolean }> {
   await lockMailThreadMutation(client);
-  const { emailsDatabaseId, filesDatabaseId } = await resolveMailModuleIds(client);
+  const { emailsDatabaseId, filesDatabaseId } = await requireAttachmentDatabaseIds(client);
   const { rows } = await client.query<{
     blob_id: string | null;
     filename: string;

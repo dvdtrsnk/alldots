@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -25,6 +26,22 @@ class ItemFilterMatchTest {
 
     private fun matches(filter: String, on: JsonObject = task, today: CalendarDay = FILTER_TODAY) =
         ItemFilterMatch.matches(node(filter), on, today)
+
+    @Test fun `in matches a list property when any of its members is listed`() {
+        val cases = listOf(
+            """["a","b"]""" to listOf("""["b"]""" to true, """["c"]""" to false, """["c","a"]""" to true),
+            "[]" to listOf("""["a"]""" to false),
+            "null" to listOf("""["a"]""" to false),
+        )
+        for ((assignees, filters) in cases) {
+            val assigned = item("""{"id":"t1","properties":{"assignees":$assignees}}""")
+            for ((listed, expected) in filters) {
+                val filter = """{"type":"in","property":"assignees","value":$listed}"""
+                assertEquals(expected, matches(filter, assigned), "$assignees in $listed")
+            }
+        }
+        assertFalse(matches("""{"type":"in","property":"assignees","value":["a"]}""", item("""{"id":"t1"}""")))
+    }
 
     @Test fun `no filter matches every item`() {
         assertTrue(ItemFilterMatch.matches(null, task, FILTER_TODAY))
@@ -126,6 +143,37 @@ class ItemFilterMatchTest {
         assertTrue(matches("""{"type":"relation_is_empty","property":"missing"}"""))
         assertTrue(matches("""{"type":"relation_is_not_empty","property":"project"}"""))
         assertFalse(matches("""{"type":"relation_is_not_empty","property":"people"}"""))
+    }
+
+    @Test fun `the project subtree node matches the project the item is tied to`() {
+        assertTrue(matches("""{"type":"relation_in_project_subtree","property":"project","value":"p1"}"""))
+    }
+
+    @Test fun `the project subtree node does not match another project or a missing relation`() {
+        assertFalse(matches("""{"type":"relation_in_project_subtree","property":"project","value":"p2"}"""))
+        assertFalse(matches("""{"type":"relation_in_project_subtree","property":"people","value":"p1"}"""))
+        assertFalse(matches("""{"type":"relation_in_project_subtree","property":"missing","value":"p1"}"""))
+    }
+
+    @Test fun `the project subtree node without a text value matches nothing`() {
+        assertFalse(matches("""{"type":"relation_in_project_subtree","property":"project","value":{"id":"p1"}}"""))
+        assertFalse(matches("""{"type":"relation_in_project_subtree","property":"project"}"""))
+    }
+
+    @Test fun `the path subtree node matches nothing even when its project is the items own`() {
+        val path = """{"type":"relation_path_in_project_subtree","path":["project","company"],"value":"p1"}"""
+        val own = """{"type":"relation_in_project_subtree","property":"project","value":"p1"}"""
+        assertFalse(matches(path))
+        assertFalse(matches("""{"type":"and","nodes":[$own,$path]}"""))
+        assertTrue(matches("""{"type":"or","nodes":[$path,$own]}"""))
+    }
+
+    @Test fun `a task made inside a project matches the subtree collection of that project`() {
+        val made = item(
+            """{"properties":{"name":"Water","status":"notDone"},"relations":{"project":[{"id":"p1"}]}}""",
+        )
+        val subtree = """{"type":"relation_in_project_subtree","property":"project","value":"p1"}"""
+        assertTrue(matches(subtree, made))
     }
 
     @Test fun `a node it does not know and a node without a property match nothing`() {

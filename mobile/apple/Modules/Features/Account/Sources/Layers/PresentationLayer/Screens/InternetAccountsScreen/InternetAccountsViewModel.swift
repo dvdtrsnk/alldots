@@ -14,6 +14,8 @@ final class InternetAccountsViewModel: ObservableObject {
     private let router: any AccountRouting
     /// The browser of the last sign-in that was started; the shared ViewModel asks to open its page.
     private var browser: BrowserSignIn?
+    /// The browser page shown for the waiting sign-in; it is cancelled when this model goes away.
+    private var shownSignIn: Task<Void, Never>?
 
     // MARK: - Published Properties
     @Published private(set) var state: InternetAccountsState
@@ -25,6 +27,10 @@ final class InternetAccountsViewModel: ObservableObject {
         self.model = model
         self.router = router
         state = model.state
+    }
+
+    deinit {
+        shownSignIn?.cancel()
     }
 
     // MARK: - Methods
@@ -77,8 +83,10 @@ private extension InternetAccountsViewModel {
             model.send(.signInFailed)
             return
         }
-        Task { [weak self] in
+        shownSignIn?.cancel()
+        shownSignIn = Task { [weak self] in
             let outcome = await browser.open(url)
+            guard !Task.isCancelled else { return }
             switch outcome {
             case .returned(let callback): self?.model.send(.signInReturned(callbackUrl: callback.absoluteString))
             case .cancelled: self?.model.send(.signInCancelled)

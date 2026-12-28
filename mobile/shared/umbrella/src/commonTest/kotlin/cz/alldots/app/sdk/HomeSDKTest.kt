@@ -38,6 +38,10 @@ class HomeSDKTest {
             sdk.detailViewModel("item-1") to sdk.detailViewModel("item-1"),
             sdk.settingsViewModel() to sdk.settingsViewModel(),
             sdk.serverEnvironment.viewModel() to sdk.serverEnvironment.viewModel(),
+            sdk.spaces.spacesViewModel() to sdk.spaces.spacesViewModel(),
+            sdk.spaces.spaceSettingsViewModel("s1") to sdk.spaces.spaceSettingsViewModel("s1"),
+            sdk.sharing.sharingViewModel("p1") to sdk.sharing.sharingViewModel("p1"),
+            sdk.sharing.invitationsViewModel() to sdk.sharing.invitationsViewModel(),
             sdk.passwordReset.viewModel("https://alldots.app", "t") to
                 sdk.passwordReset.viewModel("https://alldots.app", "t"),
         )
@@ -98,7 +102,7 @@ class HomeSDKTest {
         val statuses = sync.statusViewModel() to sync.statusViewModel()
         runCurrent()
         assertNotSame(statuses.first, statuses.second)
-        assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 0), statuses.first.state.value)
+        assertEquals(SyncStatusState(known = true), statuses.first.state.value)
         listOf(statuses.first, statuses.second).forEach { it.close() }
     }
 

@@ -14,8 +14,6 @@ export const TRANSCRIPTION_ASR_COMPUTED_KEY = "asr";
 export const TRANSCRIPT_SEGMENTS_COMPUTED_KEY = "segments";
 /** `null` when Whisper reported none. */
 export const TRANSCRIPT_LANGUAGE_COMPUTED_KEY = "language";
-/** Legacy per-instruction summaries; no longer written, stored values are kept. */
-export const TRANSCRIPT_SUMMARY_BY_INSTRUCTION_COMPUTED_KEY = "summaryByInstruction";
 /**
  * Written once. Speakers appear only as `{SPEAKER_NN}` tokens (rendered by `renderMeetingNotes`). An
  * action item's id is its array position, so the array is never rewritten or reordered.

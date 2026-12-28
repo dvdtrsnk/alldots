@@ -91,6 +91,52 @@ final class SempFormatTests: XCTestCase {
         XCTAssertEqual(SempMarkdownBlock.parse("   \n  "), [])
     }
 
+    // MARK: - Hand-offs
+    func testAHandoffSaysHowItEndedWhereAndWhyItFailed() {
+        func card(
+            _ state: SempHandoffState,
+            space: String? = nil,
+            project: String? = nil,
+            code: String? = nil
+        ) -> SempHandoffCard {
+            SempHandoffCard(
+                state: state,
+                spaceId: "s1",
+                spaceName: space,
+                projectName: project,
+                runId: "r1",
+                errorCode: code
+            )
+        }
+        XCTAssertEqual(card(.done).title, "Work in a shared project is done")
+        XCTAssertEqual(card(.failed).title, "Work in a shared project failed")
+        XCTAssertEqual(card(.done, space: "Family", project: "Holiday").place, "Holiday")
+        XCTAssertNil(card(.done, space: "Family").place)
+        XCTAssertNil(card(.done).place)
+        let reasons = [
+            "budgetExceeded": "The AI budget is used up.",
+            "modelError": "The AI model did not answer.",
+            "cancelled": "The run was cancelled.",
+            "interrupted": "The run was interrupted."
+        ]
+        for (code, reason) in reasons { XCTAssertEqual(card(.failed, code: code).failureReason, reason) }
+        XCTAssertNil(card(.failed, code: "internal").failureReason)
+        XCTAssertNil(card(.done).failureReason)
+    }
+
+    func testEverySystemMessageOfTheServerHasAWordingAndAnUnknownOneHasNone() {
+        let texts = [
+            "approval.outcome.executed": "Approved and done",
+            "approval.outcome.rejected": "Rejected",
+            "approval.outcome.conflict": "Not done: the data changed meanwhile",
+            "handoff.outcome.done": "Work in a shared project is done",
+            "handoff.outcome.error": "Work in a shared project failed"
+        ]
+        for (key, text) in texts { XCTAssertEqual(SempSystemText.text(for: key), text) }
+        XCTAssertNil(SempSystemText.text(for: "something.new"))
+        XCTAssertNil(SempSystemText.text(for: nil))
+    }
+
     // MARK: - Approvals
     func testAnApprovalIsDescribedFromItsTemplateAndNames() {
         let item = SempApprovalItem(
@@ -129,6 +175,47 @@ final class SempFormatTests: XCTestCase {
         XCTAssertEqual(
             SempApprovalItem(id: "a", decision: .conflict, conflictKey: "approval.conflict.deleted").outcomeLabel,
             "Not done \u{2013} the item was deleted meanwhile"
+        )
+    }
+
+    func testEachConflictReasonTheServerSendsHasItsOwnWording() {
+        let reasons: [String: String] = [
+            "approval.conflict.toolUnavailable": "Not done \u{2013} the tool is no longer available",
+            "approval.outcome.failed": "Not done \u{2013} the tool call failed",
+            "approval.conflict.changed": "Not done \u{2013} the data changed meanwhile",
+            "approval.conflict.other": "Not done \u{2013} the data changed meanwhile"
+        ]
+        for (key, label) in reasons {
+            let item = SempApprovalItem(id: "a", decision: .conflict, conflictKey: key)
+            XCTAssertEqual(item.outcomeLabel, label, key)
+        }
+    }
+
+    // MARK: - Run counts
+    func testTheCountsOfARunTakeTheNounFormTheirNumberNeeds() {
+        let steps: [Int: String] = [1: "1 step", 2: "2 steps"]
+        for (count, text) in steps {
+            let chip = SempRunChip(
+                runId: "r", messageId: "m", stepCount: count, durationMs: 0, state: .ok, expanded: false,
+                stepsPhase: .none, steps: []
+            )
+            XCTAssertEqual(chip.stepsText, text)
+        }
+        let approvals: [Int: String] = [1: "1 request", 2: "2 requests"]
+        for (count, text) in approvals {
+            XCTAssertEqual(run(approvals: count, pending: 0).approvalsText, text)
+        }
+        XCTAssertEqual(run(approvals: 2, pending: 1).approvalsText, "Requests: 2, waiting: 1")
+        let usage = SempUsageRow(modelName: "m", calls: 1, inputTokens: 10, outputTokens: 20, costUsd: 0)
+        XCTAssertEqual(usage.detailText, "Calls: 1 \u{00B7} 10 input / 20 output tokens")
+    }
+
+    private func run(approvals: Int, pending: Int) -> SempRunView {
+        SempRunView(
+            id: "r", title: "t", display: .done, trigger: .user, threadId: nil, projectName: nil,
+            startedAt: "2026-10-21T13:24:02.000Z", durationMs: nil, approvalCount: approvals,
+            pendingApprovalCount: pending, errorSummary: nil, canRetry: false, totalCostUsd: 0,
+            costIsEstimate: false, usage: []
         )
     }
 

@@ -16,6 +16,12 @@ import cz.alldots.app.domain.SempStepStatus
 import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempTimeline
+import cz.alldots.app.domain.spaceId
+import kotlinx.datetime.Instant
+import kotlin.time.Duration.Companion.seconds
+
+/** How long a message may wait for its turn before the chat says that nobody has taken it up. */
+private val TURN_PATIENCE = 60.seconds
 
 /** A message of the person on its way to the server, or one that did not get there. */
 internal data class SempLocalMessage(
@@ -34,6 +40,8 @@ internal data class SempOpenedRun(val phase: SempStepsPhase, val steps: List<Sem
  * Everything a chat screen is made of, as the ViewModel holds it: the server's answers, the messages that are still
  * on their way, and what the person opened. [render] turns it into the state the screen shows; keeping the two apart
  * makes every change a plain copy of this value.
+ *
+ * [spaces] says of the spaces of the hand-offs whether the person has them; one that is not there is not known.
  */
 internal data class SempThreadData(
     val phase: SempThreadPhase = SempThreadPhase.LOADING,
@@ -57,6 +65,12 @@ internal data class SempThreadData(
     val closedNotices: Set<String> = emptySet(),
     val actionFailed: Boolean = false,
     val actionFailure: FailureKind? = null,
+    val spaces: Map<String, Boolean> = emptyMap(),
+    val asking: Boolean = false,
+    /** When the server last told about the thread, on the clock of the device. */
+    val askedAt: Instant? = null,
+    /** When each reply that waits for its turn was first read, on the same clock as [askedAt]; the server's may differ. */
+    val queuedSince: Map<String, Instant> = emptyMap(),
 ) {
     /** The messages a person sees: the newest page over the older pages already read. */
     val messages: List<SempMessage>
@@ -65,6 +79,12 @@ internal data class SempThreadData(
     val awaitsReply: Boolean get() = SempTimeline.awaitsReply(messages) || tickRunning
 
     val threadId: String? get() = thread?.id
+
+    /** Whether the reply [message] has waited for its turn longer than the chat finds usual. */
+    fun isNotTaken(message: SempMessage): Boolean {
+        val since = queuedSince[message.id]
+        return askedAt != null && since != null && askedAt - since >= TURN_PATIENCE
+    }
 }
 
 internal fun SempThreadData.render(): SempThreadState {
@@ -90,6 +110,7 @@ internal fun SempThreadData.render(): SempThreadState {
         notice = summary?.toNotice(closedNotices),
         actionFailed = actionFailed,
         actionFailure = actionFailure,
+        asking = asking,
     )
 }
 
@@ -139,6 +160,9 @@ private fun SempMessage.toEntry(data: SempThreadData, isLastAssistant: Boolean):
     failure = error?.let { SempReplyFailure(it.code, it.message) },
     incomplete = incomplete,
     canRegenerate = role == SempRole.ASSISTANT && status == SempMessageStatus.DONE && isLastAssistant,
+    handoff = handoff?.toCard(data.spaces),
+    createdAt = createdAt,
+    notTaken = data.isNotTaken(this),
 )
 
 private fun SempMessage.toRunChip(data: SempThreadData): SempRunChip? {
@@ -192,6 +216,7 @@ private fun SempChange.toCard() = SempChangeCard(
     },
     label = label,
     active = active,
+    spaceId = tenant?.spaceId,
 )
 
 private fun SempContextRef.toChip() = SempChip(
@@ -208,19 +233,23 @@ private fun SempContextRef.toChip() = SempChip(
 )
 
 /** The kind of object the items of a database are, from the canonical key of that database. */
-internal fun targetKindOf(databaseKey: String?): SempTargetKind = when (databaseKey) {
-    "tasks" -> SempTargetKind.TASK
-    "events" -> SempTargetKind.EVENT
-    "projects" -> SempTargetKind.PROJECT
-    "people" -> SempTargetKind.PERSON
-    "companies" -> SempTargetKind.COMPANY
-    "files" -> SempTargetKind.FILE
-    "journal" -> SempTargetKind.JOURNAL
-    "healthRecords" -> SempTargetKind.HEALTH
-    "inbox" -> SempTargetKind.INBOX
-    "transcripts" -> SempTargetKind.RECORDING
-    else -> SempTargetKind.OTHER
-}
+fun targetKindOf(databaseKey: String?): SempTargetKind = TARGET_KINDS[databaseKey] ?: SempTargetKind.OTHER
+
+private val TARGET_KINDS: Map<String?, SempTargetKind> = mapOf(
+    "tasks" to SempTargetKind.TASK,
+    "events" to SempTargetKind.EVENT,
+    "projects" to SempTargetKind.PROJECT,
+    "people" to SempTargetKind.PERSON,
+    "companies" to SempTargetKind.COMPANY,
+    "files" to SempTargetKind.FILE,
+    "journal" to SempTargetKind.JOURNAL,
+    "healthRecords" to SempTargetKind.HEALTH,
+    "inbox" to SempTargetKind.INBOX,
+    "transcripts" to SempTargetKind.RECORDING,
+    "recipes" to SempTargetKind.RECIPE,
+    "books" to SempTargetKind.BOOK,
+    "movies" to SempTargetKind.MOVIE,
+)
 
 internal fun SempThreadKind.toType(): SempThreadType = when (this) {
     SempThreadKind.CHAT -> SempThreadType.CHAT

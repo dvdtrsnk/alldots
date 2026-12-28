@@ -2,10 +2,10 @@ package cz.alldots.app.core.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -13,14 +13,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import cz.alldots.app.android.core.ui.R
 
-/** A screen's loading, empty or error state, centered in the space the content would take. */
+/**
+ * A screen's loading, empty or error state, centered in the space the content would take. Loading shows nothing: data
+ * is fetched in the background and the screen fills in when it arrives.
+ */
 @Composable
 fun StatusView(status: Status, modifier: Modifier = Modifier) {
     Column(
@@ -29,12 +30,7 @@ fun StatusView(status: Status, modifier: Modifier = Modifier) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         when (status) {
-            Status.Loading -> {
-                val description = stringResource(R.string.state_loading)
-                CircularProgressIndicator(
-                    Modifier.testTag(StatusTestTags.LOADING).semantics { contentDescription = description },
-                )
-            }
+            Status.Loading -> Spacer(Modifier.testTag(StatusTestTags.LOADING))
             is Status.Empty -> StatusMessage(status.message)
             is Status.Error -> {
                 StatusMessage(status.message)

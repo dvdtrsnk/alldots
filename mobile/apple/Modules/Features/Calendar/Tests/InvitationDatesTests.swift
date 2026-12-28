@@ -56,19 +56,10 @@ final class InvitationDatesTests: XCTestCase {
         )
     }
 
-    func testAnAllDayInvitationShowsItsDaysWithoutTheExclusiveEnd() {
-        XCTAssertEqual(
-            when("2026-10-27T23:00:00Z", "2026-10-28T23:00:00Z", zone: "Europe/Prague", allDay: true, locale: czech),
-            "st 28. 10. · all day"
-        )
-        XCTAssertEqual(
-            when("2026-10-27T23:00:00Z", "2026-10-30T23:00:00Z", zone: "Europe/Prague", allDay: true, locale: czech),
-            "st 28. 10. – pá 30. 10. · all day"
-        )
-        XCTAssertEqual(
-            when("2026-10-27T23:00:00Z", nil, zone: "Europe/Prague", allDay: true, locale: czech),
-            "st 28. 10. · all day"
-        )
+    func testAnAllDayInvitationShowsItsDays() {
+        XCTAssertEqual(allDay("2026-10-28", "2026-10-28"), "st 28. 10. · all day")
+        XCTAssertEqual(allDay("2026-10-28", "2026-10-30"), "st 28. 10. – pá 30. 10. · all day")
+        XCTAssertNil(allDay(nil, nil))
     }
 
     func testAnUnknownZoneFallsBackToTheDevicesZone() {
@@ -93,13 +84,17 @@ final class InvitationDatesTests: XCTestCase {
         _ start: String?,
         _ end: String?,
         zone: String?,
-        allDay: Bool = false,
         locale: Locale
     ) -> String? {
-        InvitationDates.when(
-            startsAt: start, endsAt: end, timeZone: zone, allDay: allDay, allDayText: "all day", locale: locale
-        )
-        .map { text in String(text.map { Self.breakingSpaces.contains($0) ? " " : $0 }) }
+        InvitationDates.when(startsAt: start, endsAt: end, timeZone: zone, locale: locale).map(plain)
+    }
+
+    private func allDay(_ first: String?, _ last: String?) -> String? {
+        InvitationDates.allDay(firstDay: first, lastDay: last, allDayText: "all day", locale: czech).map(plain)
+    }
+
+    private func plain(_ text: String) -> String {
+        String(text.map { Self.breakingSpaces.contains($0) ? " " : $0 })
     }
 
     /// The non-breaking spaces the formatters put between the parts of a date and a time, read as spaces.

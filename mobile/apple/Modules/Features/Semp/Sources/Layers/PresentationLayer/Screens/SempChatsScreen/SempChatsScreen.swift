@@ -61,9 +61,10 @@ private extension SempChatsScreen {
             }
             if state.hasMore {
                 Button { viewModel.send(.loadMore) } label: {
-                    if state.loadingMore { ProgressView() } else { Text("semp.chats.more", bundle: .module) }
+                    Text("semp.chats.more", bundle: .module)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
+                .listRowButton()
             }
             if state.rows.isEmpty { empty }
         }
@@ -164,13 +165,7 @@ private extension SempChatsScreen {
     }
 
     func preview(_ row: SempChatRow) -> String? {
-        if let text = row.previewText { return text }
-        switch row.previewSystemKey {
-        case "approval.outcome.executed": return String(localized: "semp.system.executed", bundle: .module)
-        case "approval.outcome.rejected": return String(localized: "semp.system.rejected", bundle: .module)
-        case "approval.outcome.conflict": return String(localized: "semp.system.conflict", bundle: .module)
-        default: return nil
-        }
+        row.previewText ?? SempSystemText.text(for: row.previewSystemKey)
     }
 }
 

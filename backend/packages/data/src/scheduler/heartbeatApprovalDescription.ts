@@ -9,7 +9,7 @@
 // For `update` and `setEnabled`, `heartbeatName` is the current name.
 import { loadModuleCatalogs, resolveCatalogLabel } from "@alldots/module-registry";
 import type { PoolClient } from "pg";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import type { ApprovalDescription } from "../mcp/approvalRequestsStore.js";
@@ -77,7 +77,7 @@ async function heartbeatOfRun(client: PoolClient, agentRunId: string, heartbeatI
 }
 
 async function loadLabels(client: PoolClient): Promise<(key: string) => string> {
-  const locale = toManifestLocale((await getTenantUserLocale(client)) ?? "cs");
+  const locale = toManifestLocale((await getTenantLocale(client)) ?? "cs");
   const catalogs = await loadModuleCatalogs(new URL("../seed/systemDatabasesModuleManifest.js", import.meta.url).href);
   return (key) => resolveCatalogLabel(null, catalogs[locale], catalogs.en, key);
 }

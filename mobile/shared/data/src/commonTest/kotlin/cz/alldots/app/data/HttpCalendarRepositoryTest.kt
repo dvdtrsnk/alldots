@@ -16,6 +16,7 @@ import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TraceOutcome
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -25,14 +26,21 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -82,21 +90,26 @@ private const val CALENDARS =
         """"color":"#34C759","hidden":true,"kind":"subscription"}},{"id":"cal-x","version":"3",""" +
         """"properties":{"color":"#000000"}}]}"""
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class HttpCalendarRepositoryTest {
     private val requests = mutableListOf<HttpRequestData>()
     private val bodies = mutableListOf<String>()
     private val changes = CalendarChanges()
 
-    private fun repository(
+    /** The engine answers on the test's scheduler, so the parallel reads of a window are recorded one after another. */
+    private fun TestScope.repository(
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
     ): HttpCalendarRepository {
         val storage = InMemorySessionStorage().apply { save(StoredSession(SERVER, "tok")) }
-        val engine = MockEngine { request ->
-            requests += request
-            bodies += request.body.toByteArray().decodeToString()
-            handler(request)
+        val config = MockEngineConfig().apply {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { request ->
+                requests += request
+                bodies += request.body.toByteArray().decodeToString()
+                handler(request)
+            }
         }
-        return HttpCalendarRepository(AuthenticatedApi(ApiClient(engine), storage) {}, changes)
+        return HttpCalendarRepository(AuthenticatedApi(ApiClient(MockEngine(config)), storage) {}, changes)
     }
 
     private fun MockRequestHandleScope.json(body: String, status: HttpStatusCode = HttpStatusCode.OK) =
@@ -126,6 +139,12 @@ class HttpCalendarRepositoryTest {
         id, kind, "T", null, DAY, null, ClockTime(600), ClockTime(660), ClockTime(660), false, null, null, readOnly,
         "4", seriesId = seriesId, occurrenceDate = DAY,
     )
+
+    @Test fun `a window without a session fails without waiting for the decoding thread`() = runTest {
+        val api = AuthenticatedApi(ApiClient(MockEngine { error("no request") }), InMemorySessionStorage()) {}
+        val repository = HttpCalendarRepository(api, CalendarChanges(), decoding = NeverRuns)
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAUTHORIZED), repository.window(DAY, DAY))
+    }
 
     @Test fun `the window asks for the range and carries the calendars and the badge`() = runTest {
         val window = repository { reads(it) }.loaded()
@@ -476,6 +495,60 @@ class HttpCalendarRepositoryTest {
         assertTrue(requests.none { it.method == HttpMethod.Put })
     }
 
+    @Test fun `a new item of a project names the project in the one create`() = runTest {
+        val schedule = CalendarSchedule(DAY, null, null, null)
+        listOf(
+            Triple(CalendarEntryKind.EVENT, "db-ev", """{"propertyKey":"calendar","targetItemIds":["cal-w"]},"""),
+            Triple(CalendarEntryKind.TASK, "db-task", ""),
+        ).forEach { (kind, database, calendar) ->
+            requests.clear()
+            bodies.clear()
+            val draft =
+                NewCalendarItem(kind, "Lunch", schedule, null, "cal-w", submissionKey = "k", projectId = "house")
+
+            assertEquals(RepositoryResult.Content("new1"), repository { reads(it) }.create(draft))
+
+            val create = requests.indexOfFirst { it.path() == "/api/databases/$database/items" }
+            assertEquals(
+                Json.parseToJsonElement("""[$calendar{"propertyKey":"project","targetItemIds":["house"]}]"""),
+                sent(create)["relations"],
+                "$kind",
+            )
+            assertTrue(requests.none { it.method == HttpMethod.Put }, "$kind")
+        }
+    }
+
+    @Test fun `a new task sends its chosen assignees and none without a choice`() = runTest {
+        val schedule = CalendarSchedule(DAY, null, null, null)
+        listOf(null, listOf("eva", "me"), emptyList()).forEach { assignees ->
+            requests.clear()
+            bodies.clear()
+            val draft = NewCalendarItem(
+                CalendarEntryKind.TASK, "Pay", schedule, null, null, submissionKey = "k", assignees = assignees,
+            )
+
+            assertEquals(RepositoryResult.Content("new1"), repository { reads(it) }.create(draft))
+
+            val create = requests.indexOfFirst { it.path() == "/api/databases/db-task/items" }
+            val properties = sent(create).getValue("properties").jsonObject
+            assertEquals(assignees, properties["assignees"]?.jsonArray?.map { it.jsonPrimitive.content })
+        }
+    }
+
+    @Test fun `the entry of an item made on the device names its project without a colour`() {
+        fun made(relations: String) = Json.parseToJsonElement(
+            """{"id":"i1","version":"v","properties":{"name":"Lunch","date":"$DAY"},"relations":{$relations}}""",
+        ).jsonObject
+
+        val named = entryOf(made(""""project":[{"id":"house","title":"House"}]"""), "event")
+        val plain = entryOf(made(""), "event")
+
+        assertEquals(Json.parseToJsonElement("""{"id":"house","name":"House"}"""), named["project"])
+        assertEquals(null, plain["project"])
+        val entry = named.toEntryDto()?.toEntry(emptyMap())
+        assertEquals(listOf("house", null), listOf(entry?.projectId, entry?.projectColor))
+    }
+
     @Test fun `each create sends the key of its submission`() = runTest {
         val schedule = CalendarSchedule(DAY, null, null, null)
         val repository = repository { reads(it) }
@@ -624,3 +697,8 @@ class HttpCalendarRepositoryTest {
 }
 
 private val EVENT = CalendarEntryKind.EVENT
+
+/** A thread that never gets to what is sent to it. */
+private object NeverRuns : CoroutineDispatcher() {
+    override fun dispatch(context: CoroutineContext, block: Runnable) = Unit
+}

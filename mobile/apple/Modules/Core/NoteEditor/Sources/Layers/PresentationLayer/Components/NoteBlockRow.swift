@@ -72,8 +72,10 @@ private extension NoteBlockRow {
                 onSelection: onSelection,
                 onBlur: onBlur
             )
+            .transition(.identity)
         } else {
             NoteBlockText(block: block, placeholder: placeholder, onTap: onBeginEditing)
+                .transition(.identity)
         }
     }
 

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
+import * as propertiesStore from "../chokePoint/propertiesStore.js";
+import { assertNoPersonalValueWrite, spacePersonalKeys } from "../personalValues/personalWriteGuard.js";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -118,7 +120,8 @@ async function openOccurrenceIds(
  * Merges the patch into the template and writes it through the Tasks write path to the current occurrence (if
  * open) and those occurrences; an occurrence's own `date` is never written.
  *
- * Unknown, inactive and foreign series are not found alike. 409 when the series advanced while waiting, or when
+ * Unknown, inactive and foreign series are not found alike. In a space a patch naming a personal property
+ * (`notifications`, `alarm`) is refused with 400: each member sets their own on the series' task. 409 when the series advanced while waiting, or when
  * the re-read under the series lock finds an open occurrence the edit did not lock. Responds with `seriesId`,
  * `template`, and the current occurrence's `recurrence` and id.
  */
@@ -130,6 +133,11 @@ export function createTaskSeriesPatchRouteHandler(pool: Pool) {
       const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);
       const found = tasks ? await getTaskRecurrenceBySeriesId(client, seriesId) : null;
       if (!tasks || !found || !found.active) throw new NotFoundError(`Series ${seriesId} not found`);
+      const personalKeys = await spacePersonalKeys(
+        client,
+        await propertiesStore.listPropertiesByDatabase(client, tasks.id),
+      );
+      assertNoPersonalValueWrite(personalKeys, Object.keys(patch));
       const current = await itemsStore.lockItemById(client, tasks.id, found.itemId);
       if (!current || current.deletedAt) throw new ConflictError("The series has no current occurrence", { seriesId });
       const others = await openOccurrenceIds(client, tasks.id, seriesId, current, true);

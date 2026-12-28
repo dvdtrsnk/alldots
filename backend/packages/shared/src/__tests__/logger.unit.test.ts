@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import pino from "pino";
-import { createLogger, installFatalHandlers } from "../logger.js";
+import { createLogger, errorName, installFatalHandlers } from "../logger.js";
 import { runAsSystem, runInTenant } from "../tenantScope.js";
 import { withTraceContext } from "../traceContext.js";
 
@@ -344,5 +344,17 @@ describe("installFatalHandlers", () => {
     expect(records[0]!.level).toBe(60);
     expect((records[0]!.err as { message: string }).message).toBe("rejected");
     expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+});
+
+describe("errorName", () => {
+  it.each([
+    ["an Error", new Error("secret"), "Error"],
+    ["a subclass", new RangeError("secret"), "RangeError"],
+    ["a thrown string", "secret", "string"],
+    ["a thrown object", { message: "secret" }, "object"],
+    ["undefined", undefined, "undefined"],
+  ])("names %s by its class only", (_label, thrown, expected) => {
+    expect(errorName(thrown)).toBe(expected);
   });
 });

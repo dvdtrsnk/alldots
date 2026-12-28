@@ -14,6 +14,8 @@ export interface RemoteCalendar {
   readOnly: boolean;
   /** CalDAV `getctag` or an equivalent collection version, when the provider has one. */
   ctag: string | null;
+  /** Whether the account sees the details of the calendar's private Events; absent where the provider does not say. */
+  canViewPrivateItems?: boolean;
 }
 
 /** What a calendar's last applied fetch left for the next one; `null` before its first fetch. */
@@ -89,6 +91,23 @@ export interface RemoteEvent {
   selfStatus?: string | null;
   /** Whether attendees may add guests (Google's `guestsCanInviteOthers`); absent for providers without the setting. */
   guestsCanInviteOthers?: boolean | null;
+  /**
+   * The account may not see the Event's details, so the provider left them out: what is missing or empty here says
+   * nothing about the Event. Its schedule, alert and identity are the provider's. In a stored version: nobody saw the
+   * details yet.
+   */
+  detailsHidden?: true;
+  /**
+   * Only in an answer of `getEvent` for a series, never stored: its ETag also stands for live overrides that the answer
+   * does not name, for CalDAV keeps a series and its overrides in one resource. Stored with the series, the ETag says
+   * that they were read, so whoever stores the answer keeps the former one (`mergedEtagOf`).
+   */
+  hasUnreadOverrides?: true;
+  /**
+   * Only in an answer of `getEvent` for an exception, never stored with it: the provider's own text of the exception,
+   * which `putEvent` takes for a new one. CalDAV alone gives it.
+   */
+  component?: string;
 }
 
 /** An answer to an invitation, as the account's attendee gives it at the provider. */
@@ -123,9 +142,9 @@ export interface SeriesOccurrence {
 }
 
 /**
- * The result of one fetch. With `full`, `upserts` is every Event of the calendar in the window, and a stored Event
- * missing from it is treated as deleted; without it, `upserts` and `deletions` (remote ids) are the changes since the
- * cursor. `nextSyncState` is stored only when the apply commits.
+ * The result of one fetch. With `full`, `upserts` is every Event of the calendar in the window the adapter could read,
+ * and a stored Event missing from it is not deleted for that: the pass asks for it with `getEvent`. Without it, `upserts`
+ * and `deletions` (remote ids) are the changes since the cursor. `nextSyncState` is stored only when the apply commits.
  */
 export interface CalendarChanges {
   full: boolean;
@@ -141,9 +160,49 @@ export interface RemoteEventRef {
   etag: string | null;
 }
 
-/** `ref` is `null` for an Event the provider does not have yet. */
-export interface PutRemoteEventInput {
-  ref: RemoteEventRef | null;
+/** What a `RemoteEvent.href` is compared by: a server may percent-encode a path differently from one answer to the next. */
+export function remoteAddressKey(href: string): string {
+  const { origin, pathname } = new URL(href);
+  try {
+    return `${origin}${decodeURIComponent(pathname)}`;
+  } catch (error) {
+    // A stray `%` that is no escape: the path is compared as sent.
+    if (error instanceof URIError) return href;
+    throw error;
+  }
+}
+
+/** Where a written Event is at the provider now, and the UID the provider holds it under when its answer names it. */
+export interface PutRemoteEventResult extends RemoteEventRef {
+  icalUid?: string | null;
+}
+
+/** The longest `component` an adapter answers with; a longer one is left out. */
+export const MAX_EVENT_COMPONENT_LENGTH = 1_000_000;
+
+const MAX_ICAL_UID_LENGTH = 2048;
+
+/** The UID of a write's answer as a read reports it: `null` for a missing one or one longer than a sync stores. */
+export function reportedIcalUid(uid: string | null | undefined): string | null {
+  return uid && uid.length <= MAX_ICAL_UID_LENGTH ? uid : null;
+}
+
+/**
+ * `ref` is `null` for an Event the provider does not have yet, which is sent whole. For one it has, `base` is the
+ * provider's fields as last read or written: Google and Graph get only the properties whose modelled value differs from
+ * it, since the model holds less than the provider does (a text rendering of a body, one reminder), and nothing at all
+ * when none does. A new override (`seriesRef`) changes an instance Google and Graph have already, which still has its
+ * series' content: `seriesRef` is the series' Event, whose occurrence at `fields.recurrenceId` changes, and `base` the
+ * series' fields. CalDAV compares with its resource instead.
+ */
+export type PutRemoteEventInput = RemoteEventContent &
+  (
+    | { ref: null; seriesRef?: undefined; base?: undefined }
+    | { ref: null; seriesRef: RemoteEventRef; base: RemoteEventFields }
+    | { ref: RemoteEventRef; seriesRef?: undefined; base: RemoteEventFields }
+  );
+
+interface RemoteEventContent {
   fields: RemoteEventFields;
   /**
    * The iCalendar UID a new Event is created with (Google `iCalUID`, the CalDAV resource's `UID`); ignored when `ref`
@@ -158,10 +217,10 @@ export interface PutRemoteEventInput {
    */
   createKey?: string | null;
   /**
-   * For a new override (`ref` `null`, `fields.recurrenceId` set): its series' Event at the provider, whose
-   * occurrence at `recurrenceId` the override changes.
+   * For a new override (`seriesRef`): the `component` a `getEvent` once answered for an exception of this occurrence,
+   * whose content beside `fields` the new one keeps. Providers that give no such text ignore it.
    */
-  seriesRef?: RemoteEventRef | null;
+  component?: string | null;
 }
 
 /**
@@ -176,8 +235,11 @@ export interface CalendarSyncAdapter {
    */
   delegatedServerUrl?(): string | null;
   /**
-   * A `null` cursor asks for a full fetch of `window`. `known` is the calendar's Events as `event_remote_state` holds
-   * them (remote id, href, ETag), for a provider that compares its resources' ETags against them.
+   * A `null` cursor asks for a full fetch of `window`. `known` is the calendar's stored Events, those bound to a space
+   * included (remote id, href, ETag): CalDAV compares its resources' ETags against them, and Microsoft sends an
+   * occurrence among them as an override, though it is a plain occurrence of its series again. After a pass that did not
+   * store everything, or while another pass is storing, all their ETags are `null`: a CalDAV server whose
+   * resources are compared by ETags is then asked for every one it lists, unless its ctag did not change.
    */
   fetchChanges(
     calendar: RemoteCalendar,
@@ -185,14 +247,20 @@ export interface CalendarSyncAdapter {
     options: { window: CalendarSyncWindow; signal: AbortSignal; known: readonly RemoteEventRef[] },
   ): Promise<CalendarChanges>;
   /**
-   * Creates the Event, or replaces it when `ref` is set (conditional on `ref.etag` when the provider supports it). A
-   * conditional write the provider refuses throws `CalendarSyncEventConflictError`.
+   * Creates the Event, or writes `fields` onto it when `ref` is set (conditional on `ref.etag` when the provider
+   * supports it). A conditional write the provider refuses throws `CalendarSyncEventConflictError`, and so does a new
+   * override of an occurrence that has a version of its own there. A new Event's answer names the UID it has at the
+   * provider, which is not always the one it was sent with.
    */
-  putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<RemoteEventRef>;
+  putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<PutRemoteEventResult>;
   deleteEvent(calendar: RemoteCalendar, event: RemoteEventRef, signal: AbortSignal): Promise<void>;
   /**
-   * The provider's current version of one Event (a series master with the exception dates of `window`), or `null`
-   * when the provider no longer has it.
+   * The provider's current version of one Event. `null` only when the provider answers that it no longer has the Event
+   * or that it is cancelled, for an exception also when its series is gone, cancelled or no longer a series: callers
+   * take it for a deletion while the account lists the calendar. Google's adapter answers an exception as long as Google has it, whatever became of its
+   * series. A version the adapter cannot read throws the provider error `invalidResponse`. `window` bounds only the
+   * exception dates of a series master; an Event outside it is answered like any other. A series whose ETag also stands
+   * for overrides is marked (`hasUnreadOverrides`).
    */
   getEvent(
     calendar: RemoteCalendar,
@@ -279,7 +347,8 @@ export class CalendarSyncConsentRequiredError extends Error {
 
 /**
  * A conditional write found the Event changed or gone at the provider (HTTP 412, or an ETag other than the one the
- * sync stored). Not a sync failure: the caller fetches the provider's version and decides again.
+ * sync stored), or a new override met a version of its occurrence that is there already. Not a sync failure: the caller
+ * fetches the provider's version and decides again, or waits for the pass that brings it.
  */
 export class CalendarSyncEventConflictError extends Error {
   constructor(message = "The Event changed at the provider since it was last synced") {

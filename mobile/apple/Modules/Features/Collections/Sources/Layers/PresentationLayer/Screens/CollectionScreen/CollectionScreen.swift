@@ -1,21 +1,36 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// One collection of any database: a list, gallery or board of its items with search, quick filters, order and a
 /// filter sheet. A heading of the list collapses its rows when tapped, and where the list is sectioned by its
-/// database's section property (a project's tags) a row is moved to another section by dragging it there. Projects,
-/// People, Companies, Events and Files are this screen over different targets.
+/// database's section property (a project's tags) a row is moved to another section by dragging it there. The whole of
+/// Projects keeps those sections and nests its projects inside them, where a project is put under another by dragging
+/// it there or by "Move under...". Projects, People, Companies, Events and Files are this screen over different
+/// targets.
 struct CollectionScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: CollectionViewModel
+    private let target: CollectionTarget
 
     // MARK: - State
-    @State private var query = ""
+    @State var query = ""
+    @State var isSearching = false
+    @State var isClosingSearch = false
+    @State var isKeyboardVisible = false
+    @State private var keyboardLift: CGFloat = 0
+    @FocusState var searchFocused: Bool
+    /// Whether the search field held the keyboard when a result was opened, and takes it back on return.
+    @State var returnsToSearchField = false
+    @Environment(\.accessibilityReduceMotion)
+    var reduceMotion
     @State private var isNaming = false
     @State private var isImporting = false
+    /// A picked file whose bytes could not be read.
+    @State private var isUnreadable = false
     @State private var hasAppeared = false
     /// The ids of the list's sections whose rows are hidden.
     @State private var collapsed: Set<String> = []
@@ -23,15 +38,25 @@ struct CollectionScreen: View {
     @State private var editedArea: CollectionSection?
 
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> CollectionViewModel) {
+    init(viewModel: @autoclosure @escaping () -> CollectionViewModel, target: CollectionTarget) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.target = target
     }
 
     // MARK: - Body
     var body: some View {
         content
-            .navigationTitle(viewModel.state.header?.name ?? "")
-            .navigationSubtitle(selectedQuickFilterLabel)
+            .navigationTitle(title)
+            .navigationSubtitle(subtitle)
+            .environment(\.spaceControls, controls)
+            // The bar belongs to the screen, not to its loaded content, so the title and the buttons are there from
+            // the first frame of the push and the bar of the screen it comes from turns into them.
+            .collectionSearchNavigationHidden(isSearching)
+            .trailingBarItems(barItems(viewModel.state))
+            .onChange(of: viewModel.state.header) { _, header in rememberTitle(header) }
+            // Only the table says whose a shared health record is, so the list asks for it.
+            .onChange(of: viewModel.state.header?.key, initial: true) { viewModel.showOwners() }
+            .onChange(of: selectedQuickFilterLabel) { _, _ in rememberTitle(viewModel.state.header) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.collectionScreen)
             .observing(leavingWhen: viewModel.isClosing) { await viewModel.observe() }
@@ -44,32 +69,69 @@ private extension CollectionScreen {
 
     @ViewBuilder var content: some View {
         switch viewModel.state.phase {
-        case .loading:
+        case .loading where !isSearching:
             StatusView(.loading)
         case .error:
             StatusView(.failure(
                 message: Text(FailureKind.message(for: viewModel.state.failure)),
                 retry: { viewModel.send(.retry) }
             ))
-        case .content, .empty:
+        case .loading, .content, .empty:
             loaded
         }
     }
 
     var loaded: some View {
         let state = viewModel.state
+        let isDimmed = isSearching && query.isEmpty && !isClosingSearch
         return items(state)
-            .searchable(
-                text: $query,
-                placement: Self.searchPlacement,
-                prompt: Text(state.header?.searchPlaceholder ?? "")
-            )
-            .onSubmit(of: .search) { viewModel.send(.search(query)) }
-            .onChange(of: query) { _, text in
-                if text.isEmpty { viewModel.send(.search("")) }
+            .readOnlyNotice(controls)
+            .overlay {
+                if isSearching && !query.isEmpty && state.phase == .empty {
+                    ContentUnavailableView.search(text: query)
+                }
             }
-            .refreshable { viewModel.send(.refresh) }
-            .toolbar { toolbar(state) }
+            .overlay {
+                Color.black
+                    .opacity(isDimmed ? Theme.Opacity.selectedFill : 0)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(isDimmed)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isDimmed)
+            }
+            .safeAreaInset(edge: .bottom) {
+                if isSearching {
+                    CollectionSearchBar(
+                        query: $query,
+                        focus: $searchFocused,
+                        isClosing: isClosingSearch,
+                        placeholder: state.header?.searchPlaceholder ?? "",
+                        submit: { viewModel.send(.search(query)) },
+                        close: closeSearch
+                    )
+                    .padding(.bottom, keyboardLift)
+                    .transition(.opacity)
+                } else if (state.canCreate || state.canUpload) && controls.canEdit {
+                    HStack {
+                        Spacer()
+                        addButton(state)
+                    }
+                    .padding(Theme.Spacing.medium)
+                }
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .onCollectionKeyboardLift { lift, duration in
+                withAnimation(reduceMotion ? nil : .timingCurve(0.17, 0.84, 0.44, 1, duration: duration)) {
+                    keyboardLift = lift
+                }
+            }
+            .onCollectionKeyboardVisibilityChange { visible in
+                isKeyboardVisible = visible
+                if !visible && isClosingSearch { finishClosingSearch() }
+            }
+            .onChange(of: query) { _, text in
+                viewModel.send(.search(text))
+            }
+            .refreshesInBackground(every: nil) { viewModel.send(.refresh) }
             .sheet(isPresented: filterSheetBinding) {
                 if let sheet = state.filterSheet {
                     FilterSheetView(sheet: sheet, hasActiveFilters: state.activeFilterCount > 0, send: viewModel.send)
@@ -82,7 +144,11 @@ private extension CollectionScreen {
                     .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $isNaming) {
-                NewItemSheet(databaseKey: state.header?.key, databaseName: state.header?.name ?? "") { title in
+                NewItemSheet(
+                    databaseKey: state.header?.key,
+                    databaseName: state.header?.name ?? "",
+                    initialName: viewModel.refusedName
+                ) { title in
                     viewModel.send(.write(.create(title: title)))
                 }
             }
@@ -90,7 +156,7 @@ private extension CollectionScreen {
             .alert(
                 Text("collection.writeFailed", bundle: .module),
                 isPresented: writeFailureBinding,
-                presenting: state.writeFailure
+                presenting: state.writeFailure ?? state.uploadFailure
             ) { _ in
                 Button { viewModel.send(.dismissWriteFailure) } label: {
                     Text("collection.writeFailed.ok", bundle: .module)
@@ -98,20 +164,55 @@ private extension CollectionScreen {
             } message: { failure in
                 Text(FailureKind.message(for: failure.kind))
             }
+            .projectTreeDialogs(state.tree, send: viewModel.send)
+            .holdsScreen(isNaming || editedArea != nil || state.filterSheet != nil || searchFocused)
+            .itemMoveQuestion(
+                state.move,
+                isReady: !isShowingSheet,
+                confirm: { viewModel.send(.confirmMove) },
+                dismiss: { viewModel.send(.dismissMove) }
+            )
+            .bringQuestion(
+                state.bring,
+                isReady: !isShowingSheet && state.writeFailure == nil && state.uploadFailure == nil,
+                confirm: { viewModel.send(.confirmBring) },
+                onlyMe: { viewModel.send(.linkOnlyForMe) },
+                cancel: { viewModel.send(.dismissBring) }
+            )
+            .alert(Text("collection.writeFailed", bundle: .module), isPresented: $isUnreadable) {
+                Button(role: .cancel) {} label: { Text("collection.writeFailed.ok", bundle: .module) }
+            } message: {
+                Text(FailureKind.message(for: nil))
+            }
     }
 
     @ViewBuilder
     func items(_ state: CollectionState) -> some View {
         let appearance = appearance(state)
-        if state.phase == .empty && state.sections.allSatisfy({ $0.rows.isEmpty }) && state.layout != .board {
+        if state.phase == .empty && state.sections.allSatisfy({ $0.rows.isEmpty }) && state.layout != .board
+            && state.unavailableProjects.isEmpty && !isSearching {
             StatusView(.empty(message: Text("collection.empty", bundle: .module), systemImage: "tray"))
         } else {
             switch state.layout {
             case .list: list(state, appearance)
             case .gallery:
-                CollectionGalleryView(sections: state.sections, appearance: appearance, open: open)
+                CollectionGalleryView(
+                    sections: state.sections,
+                    appearance: appearance,
+                    hasMore: state.hasMore,
+                    unavailableProjects: state.unavailableProjects,
+                    open: open,
+                    send: viewModel.send
+                )
             case .board:
-                CollectionBoardView(sections: state.sections, appearance: appearance, open: open)
+                CollectionBoardView(
+                    sections: state.sections,
+                    appearance: appearance,
+                    hasMore: state.hasMore,
+                    unavailableProjects: state.unavailableProjects,
+                    open: open,
+                    send: viewModel.send
+                )
             }
         }
     }
@@ -123,14 +224,12 @@ private extension CollectionScreen {
                 sections: state.sections,
                 appearance: appearance,
                 hasMore: state.hasMore,
+                unavailableProjects: state.unavailableProjects,
                 collapsed: $collapsed,
                 open: open,
                 edit: { editedArea = $0 },
                 send: viewModel.send
             )
-            .overlay(alignment: .top) {
-                if state.refreshing { ProgressView().padding(.top, Theme.Spacing.small) }
-            }
         } else {
             systemList(state, appearance)
         }
@@ -150,14 +249,14 @@ private extension CollectionScreen {
                 }
             }
             if state.hasMore {
-                ProgressView()
+                Color.clear.frame(height: 1)
                     .frame(maxWidth: .infinity)
                     .onAppear { viewModel.send(.loadMore) }
                     .accessibilityIdentifier(CollectionsIdentifiers.loadMore)
             }
-        }
-        .overlay(alignment: .top) {
-            if state.refreshing { ProgressView().padding(.top, Theme.Spacing.small) }
+            if !state.unavailableProjects.isEmpty {
+                Section { UnavailableProjectsRow(names: state.unavailableProjects) }
+            }
         }
     }
 
@@ -181,44 +280,23 @@ private extension CollectionScreen {
         ) { toggle(section) }
     }
 
-    @ToolbarContentBuilder
-    func toolbar(_ state: CollectionState) -> some ToolbarContent {
-        if state.header != nil || !state.quickFilters.isEmpty {
-            PlainToolbarItem(placement: .primaryAction) {
-                CollectionFilterMenu(state: state, send: viewModel.send)
-            }
+    func barItems(_ state: CollectionState) -> [BarItem] {
+        var items: [BarItem] = []
+        if state.phase != .error {
+            items.append(CollectionFilterMenu.item(state: state, send: viewModel.send))
         }
-        PlainToolbarItem(placement: .primaryAction) {
-            Menu {
-                if state.layouts.count > 1 {
-                    Picker(selection: layoutBinding(state)) {
-                        ForEach(state.layouts, id: \.self) { layout in
-                            Label { layoutName(layout) } icon: { Image(systemName: layoutSymbol(layout)) }.tag(layout)
-                        }
-                    } label: { Text("collection.layout", bundle: .module) }
-                }
-                if !state.sorts.isEmpty {
-                    Section {
-                        ForEach(state.sorts) { sort in
-                            Button { viewModel.send(.selectSort(sort.axis)) } label: {
-                                Label(sort.name, systemImage: sortSymbol(sort.axis, state))
-                            }
-                        }
-                    } header: {
-                        Text("collection.sort", bundle: .module)
-                    }
-                }
-            } label: {
-                Image(systemName: layoutSymbol(state.layout))
-            }
-            .accessibilityLabel(Text("collection.options", bundle: .module))
-            .accessibilityIdentifier(CollectionsIdentifiers.layoutMenu)
-        }
-        if state.canCreate || state.canUpload {
-            PlainToolbarItem(placement: .primaryAction) {
-                addButton(state)
-            }
-        }
+        items.append(.menu(
+            id: CollectionsIdentifiers.layoutMenu,
+            label: String(localized: "collection.options", bundle: .module),
+            systemImage: layoutSymbol(state.layout),
+            entries: optionEntries(state, send: viewModel.send)
+        ))
+        items.append(.button(
+            id: CollectionsIdentifiers.searchButton,
+            label: String(localized: "picker.search", bundle: .module),
+            systemImage: "magnifyingglass"
+        ) { openSearch() })
+        return items
     }
 
     @ViewBuilder
@@ -226,8 +304,13 @@ private extension CollectionScreen {
         Button {
             if state.canUpload { isImporting = true } else { isNaming = true }
         } label: {
-            if state.creating { ProgressView() } else { Image(systemName: "plus") }
+            Image(systemName: "plus")
+                .font(.title.weight(.light))
+                .foregroundStyle(.white)
+                .frame(width: Theme.Layout.buttonHeight, height: Theme.Layout.buttonHeight)
         }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(Theme.Colors.appAccent).interactive(), in: .circle)
         .disabled(state.creating)
         .accessibilityLabel(Text(state.canUpload ? "collection.upload" : "collection.new", bundle: .module))
         .accessibilityIdentifier(CollectionsIdentifiers.addButton)
@@ -237,13 +320,12 @@ private extension CollectionScreen {
 // MARK: - Actions
 private extension CollectionScreen {
 
-    /// On iPhone the search field stays under the title, as the design draws it, instead of hiding until a pull.
-    static var searchPlacement: SearchFieldPlacement {
-        #if os(iOS)
-        .navigationBarDrawer(displayMode: .always)
-        #else
-        .automatic
-        #endif
+    var controls: SpaceControls { SpaceControls(viewModel.state) }
+
+    /// Whether a sheet of the screen is shown.
+    var isShowingSheet: Bool {
+        let state = viewModel.state
+        return isNaming || isImporting || editedArea != nil || state.filterSheet != nil || state.tree?.picker != nil
     }
 
     func expansion(of section: CollectionSection) -> Binding<Bool> {
@@ -262,10 +344,16 @@ private extension CollectionScreen {
     }
 
     func appearance(_ state: CollectionState) -> CollectionAppearance {
-        CollectionAppearance(databaseKey: state.header?.key, color: state.header?.color)
+        CollectionAppearance(
+            databaseKey: state.header?.key,
+            color: state.header?.color,
+            sharedRecords: state.table?.sharedRecords ?? [:]
+        )
     }
 
     func open(_ row: CollectionRow) {
+        CollectionTitleHints.rememberItem(id: row.id, title: row.title)
+        returnsToSearchField = searchFocused
         viewModel.send(.openItem(id: row.id))
     }
 
@@ -273,24 +361,44 @@ private extension CollectionScreen {
     func refreshWhenReturning() {
         viewModel.takeCurrentState()
         if hasAppeared { viewModel.send(.refresh) } else { hasAppeared = true }
+        returnToSearchField()
     }
 
     func upload(_ result: Result<URL, Error>) {
         guard case .success(let url) = result else { return }
         Task {
-            let picked = try? await Task.detached { try UploadFile.read(url) }.value
-            if let picked {
+            do {
+                let picked = try await Task.detached { try UploadFile.read(url) }.value
                 viewModel.send(
                     .write(.upload(filename: picked.filename, mimeType: picked.mimeType, base64: picked.base64))
                 )
+            } catch {
+                isUnreadable = true
             }
         }
     }
 
     /// The quick filter the collection is narrowed by, shown under the title.
     var selectedQuickFilterLabel: String {
-        let state = viewModel.state
-        return state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? ""
+        viewModel.state.quickFilters.first { $0.key == viewModel.state.selectedQuickFilter }?.label ?? ""
+    }
+
+    /// The name of the collection, or the one it had when it was last seen while its first read is still out.
+    var title: String {
+        viewModel.state.header?.name ?? CollectionTitleHints.title(for: target) ?? ""
+    }
+
+    var subtitle: String {
+        viewModel.state.header == nil ? CollectionTitleHints.subtitle(for: target) ?? "" : selectedQuickFilterLabel
+    }
+
+    func rememberTitle(_ header: CollectionHeader?) {
+        guard let header else { return }
+        CollectionTitleHints.remember(
+            title: header.name,
+            subtitle: selectedQuickFilterLabel,
+            keys: [header.key, header.databaseId]
+        )
     }
 
     var filterSheetBinding: Binding<Bool> {
@@ -302,33 +410,8 @@ private extension CollectionScreen {
 
     var writeFailureBinding: Binding<Bool> {
         Binding(
-            get: { viewModel.state.writeFailure != nil },
+            get: { (viewModel.state.writeFailure ?? viewModel.state.uploadFailure) != nil },
             set: { if !$0 { viewModel.send(.dismissWriteFailure) } }
         )
-    }
-
-    func layoutBinding(_ state: CollectionState) -> Binding<CollectionLayout> {
-        Binding(get: { state.layout }, set: { viewModel.send(.selectLayout($0)) })
-    }
-
-    func layoutName(_ layout: CollectionLayout) -> Text {
-        switch layout {
-        case .list: Text("collection.layout.list", bundle: .module)
-        case .gallery: Text("collection.layout.gallery", bundle: .module)
-        case .board: Text("collection.layout.board", bundle: .module)
-        }
-    }
-
-    func layoutSymbol(_ layout: CollectionLayout) -> String {
-        switch layout {
-        case .list: "list.bullet"
-        case .gallery: "square.grid.2x2"
-        case .board: "rectangle.split.3x1"
-        }
-    }
-
-    func sortSymbol(_ axis: SortAxis, _ state: CollectionState) -> String {
-        guard state.selectedSort == axis else { return "" }
-        return state.descending ? "arrow.down" : "arrow.up"
     }
 }

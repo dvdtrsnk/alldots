@@ -330,7 +330,8 @@ export async function raiseAtProject(
  * as the lists a reader shows.
  */
 export function raisedIdsOf(raised: {
-  project: RaisedAtProject;
+  /** The project that failed, if any; without one only `heartbeats` and `replies` raised something. */
+  project: RaisedAtProject | null;
   heartbeats?: readonly RaisedAtHeartbeat[];
   /** Replies that failed in a thread of no heartbeat, such as a chat thread. */
   replies?: readonly RaisedAtReply[];
@@ -349,31 +350,34 @@ export function raisedIdsOf(raised: {
   notificationSources: Array<{ sourceTable: string; sourceId: string }>;
 } {
   const { project, heartbeats = [], replies = [] } = raised;
-  const failing = [project.heartbeat, ...heartbeats];
+  const failing = [...(project ? [project.heartbeat] : []), ...heartbeats];
   const problems = [
     ...failing.flatMap((heartbeat) => [heartbeat.problem, heartbeat.reply.problem]),
-    project.run.problem,
-    project.finding.problem,
+    ...(project ? [project.run.problem, project.finding.problem] : []),
     ...replies.map((reply) => reply.problem),
   ];
+  const dismissed = project ? [project.dismissed.problem] : [];
   return {
     activeProblems: problems.map(({ problemId }) => problemId),
-    resolvedProblems: [project.dismissed.problem.problemId],
+    resolvedProblems: dismissed.map(({ problemId }) => problemId),
     notifications: [
       ...failing.flatMap((heartbeat) => [heartbeat.heartbeatErrorId, heartbeat.runErrorId]),
-      project.run.runErrorId,
-      project.finding.driftId,
-      project.dismissed.driftId,
-      ...(project.dismissed.resolutionId === null ? [] : [project.dismissed.resolutionId]),
+      ...(project
+        ? [
+            project.run.runErrorId,
+            project.finding.driftId,
+            project.dismissed.driftId,
+            ...(project.dismissed.resolutionId === null ? [] : [project.dismissed.resolutionId]),
+          ]
+        : []),
       ...problems.map(({ notificationId }) => notificationId),
-      project.dismissed.problem.notificationId,
+      ...dismissed.map(({ notificationId }) => notificationId),
     ],
-    problemNotifications: [...problems, project.dismissed.problem].map(({ notificationId }) => notificationId),
+    problemNotifications: [...problems, ...dismissed].map(({ notificationId }) => notificationId),
     sources: [
       ...failing.flatMap((heartbeat) => [heartbeat.heartbeatId, heartbeat.threadId, heartbeat.runId]),
       ...failing.map((heartbeat) => heartbeat.reply.messageId),
-      project.run.runId,
-      project.finding.findingId,
+      ...(project ? [project.run.runId, project.finding.findingId] : []),
       ...replies.flatMap((reply) => [reply.threadId, reply.messageId]),
     ],
     notificationSources: [
@@ -381,10 +385,14 @@ export function raisedIdsOf(raised: {
         { sourceTable: "project_heartbeats", sourceId: heartbeat.heartbeatId },
         { sourceTable: "agent_runs", sourceId: heartbeat.runId },
       ]),
-      { sourceTable: "agent_runs", sourceId: project.run.runId },
-      { sourceTable: "agent_guidance_drift_findings", sourceId: project.finding.findingId },
-      { sourceTable: "agent_guidance_drift_findings", sourceId: project.dismissed.findingId },
-      ...[...problems, project.dismissed.problem].map(({ problemId }) => ({
+      ...(project
+        ? [
+            { sourceTable: "agent_runs", sourceId: project.run.runId },
+            { sourceTable: "agent_guidance_drift_findings", sourceId: project.finding.findingId },
+            { sourceTable: "agent_guidance_drift_findings", sourceId: project.dismissed.findingId },
+          ]
+        : []),
+      ...[...problems, ...dismissed].map(({ problemId }) => ({
         sourceTable: "semp_problems",
         sourceId: problemId,
       })),

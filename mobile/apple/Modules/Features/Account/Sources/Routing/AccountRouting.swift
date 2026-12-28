@@ -10,6 +10,9 @@ public protocol AccountRouting: AnyObject {
     /// One internet account; `accountId` is the id of its Mailboxes item.
     func showInternetAccount(accountId: String)
 
+    /// The settings of App blocking, which the app modules page offers while that app module is on.
+    func showAppBlockingSettings()
+
     /// The person turned a notification or an account's Calendars on: the app asks for the permission to notify,
     /// unless it was answered.
     func requestNotificationPermission()
@@ -23,6 +26,8 @@ final class PreviewAccountRouter: AccountRouting {
     func show(_ page: AccountPage) {}
 
     func showInternetAccount(accountId: String) {}
+
+    func showAppBlockingSettings() {}
 
     func requestNotificationPermission() {}
 }

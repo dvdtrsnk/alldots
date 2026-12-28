@@ -17,7 +17,8 @@ enum class InvitationReply { ACCEPT, TENTATIVE, DECLINE, ACKNOWLEDGE }
 
 /**
  * One invitation. [startsAt] and [endsAt] are ISO instants, [timeZone] the zone to show them in; the screen turns
- * them into a day and a time of day.
+ * them into a day and a time of day. An [allDay] invitation takes place from [firstDay] to [lastDay] (`YYYY-MM-DD`, the
+ * same for a single day) in every zone; both are `null` for a timed one.
  */
 data class InvitationItem(
     val id: String,
@@ -30,6 +31,8 @@ data class InvitationItem(
     val allDay: Boolean,
     val place: String?,
     val organizerName: String?,
+    val firstDay: String? = null,
+    val lastDay: String? = null,
 )
 
 /**

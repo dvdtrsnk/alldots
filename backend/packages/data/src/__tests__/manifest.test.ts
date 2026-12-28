@@ -14,6 +14,7 @@ import {
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
+import { readInBothHeapOrders } from "../testSupport/heapOrder.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
 import * as permissionManifest from "../manifest/permissionManifest.js";
@@ -31,6 +32,7 @@ import { hashPassword } from "../auth/passwordHash.js";
 import { getSystemSettingsDatabaseId, getSystemSettingsItemId } from "../systemSettings.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { parseFilterNode, type FilterNode } from "../views/filterTree.js";
 import type { PropertyRow } from "../types.js";
 
@@ -312,6 +314,65 @@ describe("permission manifest and drift check", () => {
     ]);
   });
 
+  it("lists databases, heartbeats and MCP tools that tie by their id, however the rows are stored", async () => {
+    await seedSystem(pool, createViewTypeRegistry());
+    const mcpServers = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "mcpServers"));
+    if (!mcpServers) throw new Error("mcpServers was not seeded");
+    const projects = await chokePoint.createDatabase({ name: "Projects" });
+    const project = await chokePoint.createItem({ databaseId: projects.id, properties: {} });
+    const created = { databases: [] as string[], heartbeats: [] as string[], tools: [] as string[] };
+    for (let index = 0; index < 5; index += 1) {
+      created.databases.push((await chokePoint.createDatabase({ name: "Same", ownerProjectItemId: project.id })).id);
+      const server = await withTransaction(pool, (client) =>
+        itemsStore.insertItem(client, { databaseId: mcpServers.id, properties: { name: "Server", active: true } }),
+      );
+      const registration = await upsertMcpToolRegistration(pool, {
+        mcpServerItemId: server.id,
+        toolName: "same_tool",
+        toolSchema: {},
+      });
+      await setProjectMcpGrant(pool, {
+        projectItemId: project.id,
+        mcpToolRegistrationId: registration.id,
+        granted: true,
+      });
+      created.tools.push(registration.id);
+    }
+    await withTransaction(pool, async (client) => {
+      for (let index = 0; index < 5; index += 1)
+        created.heartbeats.push(
+          (
+            await createHeartbeat(client, {
+              projectItemId: project.id,
+              name: "Same",
+              rule: { kind: "interval", minutes: 1 },
+              actionId: "noop",
+            })
+          ).id,
+        );
+    });
+
+    const { ascending, descending } = await readInBothHeapOrders(
+      pool,
+      ["databases", "project_heartbeats", "mcp_tool_registrations"],
+      async () => {
+        const manifest = await withTransaction(pool, (client) => generatePermissionManifest(client, project.id));
+        return {
+          databases: manifest.databases.map((database) => database.databaseId),
+          heartbeats: manifest.heartbeats.map((heartbeat) => heartbeat.id),
+          tools: manifest.agentTools.map((tool) => tool.mcpToolRegistrationId),
+        };
+      },
+    );
+
+    expect(ascending).toEqual({
+      databases: created.databases.sort(),
+      heartbeats: created.heartbeats.sort(),
+      tools: created.tools.sort(),
+    });
+    expect(descending).toEqual(ascending);
+  });
+
   it("finds owner:'system' properties with no owner_process as orphaned", async () => {
     const db = await chokePoint.createDatabase({ name: "D" });
     await chokePoint.createProperty({ databaseId: db.id, key: "userField", name: "User field", type: "text" });
@@ -540,6 +601,40 @@ describe("permission manifest and drift check", () => {
     expect(rows[0].payload.orphanedOwnerProcess).toHaveLength(1);
   });
 
+  it("the drift check action keeps one open finding while an orphan persists, resolves it once repaired and reports a new orphan again", async () => {
+    const project = await chokePoint.createDatabase({ name: "Projects4" });
+    const projectItem = await chokePoint.createItem({ databaseId: project.id, properties: {} });
+    const db = await chokePoint.createDatabase({ name: "Owned4", ownerProjectItemId: projectItem.id });
+    const orphan = await chokePoint.createProperty({
+      databaseId: db.id,
+      key: "orphan",
+      name: "Orphan",
+      type: "text",
+      owner: "system",
+    });
+    const run = (): Promise<void> =>
+      createDriftCheckAction(pool)({}, { heartbeatId: "hb", projectItemId: projectItem.id });
+    const findings = async (): Promise<Array<{ resolved: boolean }>> => {
+      const { rows } = await pool.query<{ resolved: boolean }>(
+        `SELECT resolved_at IS NOT NULL AS resolved FROM manifest_drift_findings
+          WHERE kind = 'agent_manifest_drift' ORDER BY created_at`,
+      );
+      return rows;
+    };
+
+    await run();
+    await run();
+    expect(await findings()).toEqual([{ resolved: false }]);
+
+    await pool.query("UPDATE properties SET owner_process = 'known' WHERE id = $1", [orphan.id]);
+    await run();
+    expect(await findings()).toEqual([{ resolved: true }]);
+
+    await pool.query("UPDATE properties SET owner_process = NULL WHERE id = $1", [orphan.id]);
+    await run();
+    expect(await findings()).toEqual([{ resolved: true }, { resolved: false }]);
+  });
+
   it("the drift check action runs cleanly against a real user's locale, live, with no throw across a locale change (issue #147 AC #9/#10)", async () => {
     const project = await chokePoint.createDatabase({ name: "Projects3" });
     const projectItem = await chokePoint.createItem({ databaseId: project.id, properties: {} });
@@ -739,7 +834,8 @@ describe("number filter presets in the schema projection (issue #1622)", () => {
 function filterKeys(node: FilterNode): string[][] {
   if (node.type === "and" || node.type === "or") return node.nodes.flatMap(filterKeys);
   if (node.type === "not") return filterKeys(node.node);
-  if (node.type === "relation_path_contains") return [[node.path[0]], [node.path[0], node.path[1]]];
+  if (node.type === "relation_path_contains" || node.type === "relation_path_in_project_subtree")
+    return [[node.path[0]], [node.path[0], node.path[1]]];
   if (node.type === "date_relative" && node.endProperty !== undefined) return [[node.property], [node.endProperty]];
   return [[node.property]];
 }

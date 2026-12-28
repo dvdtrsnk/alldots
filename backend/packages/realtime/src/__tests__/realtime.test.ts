@@ -418,6 +418,8 @@ describe("realtime", () => {
 
   it("wireRealtimeHooks turns a notification-created event into a thin, user-scoped Postgres NOTIFY (issue #161)", async () => {
     wireRealtimeHooks(pool);
+    // The change log stores the recipient as a uuid, as a users row id always is.
+    const userId = randomUUID();
 
     const listenClient = await pool.connect();
     try {
@@ -426,14 +428,14 @@ describe("realtime", () => {
         listenClient.once("notification", resolve);
       });
 
-      notifyNotificationCreated({ userId: "user-1", notificationId: "notif-1" });
+      notifyNotificationCreated({ userId, notificationId: "notif-1" });
 
       const notification = await received;
       expect(JSON.parse(notification.payload ?? "{}")).toEqual({
         tenantId: getTenantZeroId(),
         message: {
           type: "notification_created",
-          userId: "user-1",
+          userId,
           notificationId: "notif-1",
         },
       });

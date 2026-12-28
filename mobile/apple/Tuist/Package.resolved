@@ -1,5 +1,5 @@
 {
-  "originHash" : "a6a109a41b75dc5ae2a1f0906f2f6acfc9afb8c3c32e99b985b23e69da32d1d8",
+  "originHash" : "53b3f490ff39260abb7520562a2e02ff33ffd503b123c189c720eb32c9a19fc1",
   "pins" : [
     {
       "identity" : "factory",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/hmlongco/Navigator",
       "state" : {
-        "revision" : "0d4afab37211a4b23ada5db5820e233568ee28b9",
-        "version" : "1.4.6"
+        "revision" : "57e46bc04fff7223353071861526c625be268c5d",
+        "version" : "2.1.5"
       }
     }
   ],

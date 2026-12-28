@@ -31,6 +31,10 @@ fun deviceMinutes(now: () -> Instant = { Clock.System.now() }): Flow<Instant> = 
     }
 }
 
+/** The day it is on this device, `yyyy-MM-dd`. */
+internal fun deviceToday(): String =
+    Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
+
 /** Where a moment of the device's clock falls against the server's today. */
 internal sealed interface ClockReading {
     /** On today, [minutes] into it. */

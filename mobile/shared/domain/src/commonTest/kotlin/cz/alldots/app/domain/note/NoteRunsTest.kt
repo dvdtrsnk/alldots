@@ -80,4 +80,13 @@ class NoteRunsTest {
         val page = listOf(block("p", "Page", PageBlockType.PAGE, pageId = "p1"))
         assertEquals(page, NotePaste.paste(page, NoteCaret("p", 1), "x", TestIds().newId).blocks)
     }
+
+    @Test fun `one web address and nothing else is an address`() {
+        val cases = mapOf(
+            "https://a.cz/x?y=1" to true, "http://a" to true, "HTTPS://a.cz" to true, "https://" to false,
+            "https:///x" to false, "https://a.cz b" to false, "ftp://a.cz" to false, "mailto:a@b.cz" to false,
+            "a.cz" to false, "" to false,
+        )
+        for ((text, isAddress) in cases) assertEquals(isAddress, NoteWords.isWebAddress(text), text)
+    }
 }

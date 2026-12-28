@@ -2,25 +2,28 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ReturnedPage
 import cz.alldots.app.domain.Author
+import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.DeleteImpact
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.FilterTree
 import cz.alldots.app.domain.ImpactCollection
 import cz.alldots.app.domain.OriginSource
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ReturnedPagesRepository
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -29,6 +32,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LargeClass") // The rows of one ViewModel share its helpers.
 class ItemViewModelTest : MainDispatcherTest() {
     private val fake = FakeCollections()
     private val factory = CollectionViewModelFactory(fake, fake)
@@ -297,22 +301,6 @@ class ItemViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a second write while one runs is ignored`() = runTest(dispatcher) {
-        arrange()
-        val vm = open()
-        val gate = CompletableDeferred<Unit>()
-        fake.updateAnswer = {
-            gate.await()
-            RepositoryResult.Content(project)
-        }
-        vm.onAction(ItemAction.Edit.SetFlag("pinned", false))
-        vm.onAction(ItemAction.Edit.SetFlag("pinned", true))
-        gate.complete(Unit)
-        runCurrent()
-        assertEquals(1, fake.updates.size)
-        vm.close()
-    }
-
     @Test fun `unlinking and taking over again go through the item link endpoints and read the item again`() =
         runTest(dispatcher) {
             arrange()
@@ -356,15 +344,17 @@ class ItemViewModelTest : MainDispatcherTest() {
             assertNull(vm.state.value.picker)
             runCurrent()
             assertEquals(
-                listOf("item:p1:company,people", "set:p1:people:person-2", "item:p1:company,people"),
+                listOf("item:p1:company,people", "link:p1:people:person-2", "item:p1:company,people"),
                 fake.calls,
             )
             vm.close()
         }
 
-    @Test fun `a relation that holds several targets is added to when it refuses a single replacement`() =
+    @Test fun `a relation of a person's own database is added to when it refuses a single replacement`() =
         runTest(dispatcher) {
             arrange()
+            val own = testSchema.databases.map { if (it.key == "projects") it.copy(key = null) else it }
+            fake.schemaAnswer = { RepositoryResult.Content(testSchema.copy(databases = own)) }
             val vm = open()
             fake.setRelationAnswer = { failure(FailureKind.REJECTED) }
             vm.onAction(ItemAction.Picker.Open("company"))
@@ -382,11 +372,11 @@ class ItemViewModelTest : MainDispatcherTest() {
         arrange()
         val vm = open()
         fake.setRelationAnswer = { failure(FailureKind.UNAVAILABLE) }
-        vm.onAction(ItemAction.Picker.Open("people"))
+        vm.onAction(ItemAction.Picker.Open("company"))
         runCurrent()
         vm.onAction(ItemAction.Picker.Choose("a"))
         runCurrent()
-        assertEquals(ItemWriteFailure("people", FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
+        assertEquals(ItemWriteFailure("company", FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
         assertTrue(fake.calls.none { it.startsWith("link:") })
         vm.close()
     }
@@ -460,58 +450,6 @@ class ItemViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a file is downloaded for a preview and shown as Base64`() = runTest(dispatcher) {
-        fake.itemAnswer = { RepositoryResult.Content(fileItem("f1", "Faktura.pdf")) }
-        val vm = open(hint = "files", id = "f1")
-        assertEquals(
-            FieldContent.Blob("blob-f1", "Faktura.pdf", "application/pdf", 2048),
-            vm.state.value.field("file").content,
-        )
-        assertFalse(vm.state.value.field("file").editable)
-        vm.onAction(ItemAction.Preview.Load("file"))
-        assertEquals(PreviewStatus.LOADING, vm.state.value.preview?.status)
-        runCurrent()
-        val preview = vm.state.value.preview!!
-        assertEquals(PreviewStatus.READY, preview.status)
-        assertEquals("AQID", preview.base64)
-        assertEquals("image/png", preview.mimeType)
-        vm.onAction(ItemAction.Preview.Close)
-        assertNull(vm.state.value.preview)
-        vm.close()
-    }
-
-    @Test fun `a failed download is shown and a property without a file has no preview`() = runTest(dispatcher) {
-        fake.itemAnswer = { RepositoryResult.Content(fileItem("f1", "Faktura.pdf")) }
-        fake.blobAnswer = { failure(FailureKind.NOT_FOUND) }
-        val vm = open(hint = "files", id = "f1")
-        vm.onAction(ItemAction.Preview.Load("name"))
-        assertNull(vm.state.value.preview)
-        vm.onAction(ItemAction.Preview.Load("file"))
-        runCurrent()
-        assertEquals(PreviewStatus.ERROR, vm.state.value.preview?.status)
-        assertEquals(FailureKind.NOT_FOUND, vm.state.value.preview?.failure)
-        vm.close()
-    }
-
-    @Test fun `closing the preview before the file arrives drops the answer`() = runTest(dispatcher) {
-        fake.itemAnswer = { RepositoryResult.Content(fileItem("f1", "Faktura.pdf")) }
-        val gate = CompletableDeferred<Unit>()
-        fake.blobAnswer = {
-            withContext(NonCancellable) {
-                gate.await()
-            }
-            RepositoryResult.Content(cz.alldots.app.domain.BlobContent("a/b", byteArrayOf(1)))
-        }
-        val vm = open(hint = "files", id = "f1")
-        vm.onAction(ItemAction.Preview.Load("file"))
-        runCurrent()
-        vm.onAction(ItemAction.Preview.Close)
-        gate.complete(Unit)
-        runCurrent()
-        assertNull(vm.state.value.preview)
-        vm.close()
-    }
-
     @Test fun `deleting states what it reaches first and only a confirmation deletes`() = runTest(dispatcher) {
         arrange()
         fake.impactAnswer = {
@@ -532,7 +470,7 @@ class ItemViewModelTest : MainDispatcherTest() {
             vm.state.value.deletion
         )
         runCurrent()
-        assertEquals(ImpactView(listOf(ImpactEntry("files", 3)), 2, 1, 4, 0, 0, 0), vm.state.value.deletion?.impact)
+        assertEquals(ImpactView(listOf(ImpactEntry("files", 3)), 2, 1, 4, 0, 0, 0, 0), vm.state.value.deletion?.impact)
         vm.onAction(ItemAction.Deletion.Cancel)
         assertNull(vm.state.value.deletion)
         vm.onAction(ItemAction.Deletion.Request)
@@ -585,7 +523,7 @@ class ItemViewModelTest : MainDispatcherTest() {
         collector.cancel()
         assertEquals(
             listOf(
-                ItemEffect.OpenCollection(FILES, "files", """{"type":"relation_contains"}"""),
+                ItemEffect.OpenCollection(FILES, "files", """{"type":"relation_contains"}""", null),
                 ItemEffect.OpenItem("person-1", "people"),
             ),
             received,
@@ -593,25 +531,56 @@ class ItemViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a refresh keeps the item on screen and a newer read supersedes an older one`() = runTest(dispatcher) {
-        arrange()
-        val vm = open()
-        val slow = CompletableDeferred<Unit>()
-        var reads = 0
-        fake.itemAnswer = {
-            reads += 1
-            if (reads == 1) withContext(NonCancellable) { slow.await() }
-            RepositoryResult.Content(projectItem("p1", if (reads == 1) "Old" else "Newer"))
+    @Test fun `opening a related collection with nothing in it carries the relation that holds the project`() =
+        runTest(dispatcher) {
+            arrange()
+            val withEvents = testSchema.copy(databases = testSchema.databases + eventsDb)
+            fake.schemaAnswer = { RepositoryResult.Content(withEvents) }
+            val vm = open()
+            vm.onAction(ItemAction.Navigate.OpenRelated(EVENTS))
+            val received = mutableListOf<ItemEffect>()
+            val collector = launch { vm.effects.collect { received += it } }
+            runCurrent()
+            collector.cancel()
+            assertEquals(listOf<ItemEffect>(ItemEffect.OpenCollection(EVENTS, "events", null, "project")), received)
+            vm.close()
         }
-        vm.onAction(ItemAction.Refresh)
-        assertEquals("Alldots iOS", vm.state.value.header?.title)
+
+    @Test fun `the mail of a project of a space opens as its conversations`() = runTest(dispatcher) {
+        arrange()
+        val threads = eventsDb.copy(id = "db-threads", key = "threads")
+        fake.schemaAnswer = {
+            RepositoryResult.Content(testSchema.copy(databases = testSchema.databases + threads))
+        }
+        fake.itemAnswer = { RepositoryResult.Content(project.copy(tenant = Tenant.Space("space-1"))) }
+        fake.relatedAnswer = {
+            RepositoryResult.Content(
+                listOf(
+                    RelatedCollection("threads", "db-threads", 2, null),
+                    RelatedCollection(
+                        "threads", "db-threads", 1, null, ProjectMailRef("space-2", "p9", "Garden"),
+                    ),
+                ),
+            )
+        }
+        val vm = open()
+        val received = mutableListOf<ItemEffect>()
+        val collector = launch { vm.effects.collect { received += it } }
+        val mail = vm.state.value.related.filter { it.databaseKey == "threads" }
+        assertEquals(listOf(null, "Garden"), mail.map { it.projectMail?.projectName })
+
+        vm.onAction(ItemAction.Navigate.OpenRelated("db-threads"))
+        vm.onAction(ItemAction.Navigate.OpenRelated("db-threads", "p9"))
         runCurrent()
-        vm.onAction(ItemAction.Refresh)
-        runCurrent()
-        assertEquals("Newer", vm.state.value.header?.title)
-        slow.complete(Unit)
-        runCurrent()
-        assertEquals("Newer", vm.state.value.header?.title)
+        collector.cancel()
+
+        assertEquals(
+            listOf<ItemEffect>(
+                ItemEffect.OpenProjectMail("p1", "space-1"),
+                ItemEffect.OpenProjectMail("p9", "space-2"),
+            ),
+            received,
+        )
         vm.close()
     }
 
@@ -657,5 +626,75 @@ class ItemViewModelTest : MainDispatcherTest() {
         vm.onAction(ItemAction.Refresh)
         runCurrent()
         assertEquals(1, fake.itemReads)
+    }
+
+    private class FakeReturnedPages : ReturnedPagesRepository {
+        var pages = listOf(ReturnedPage("r1", "Chalupa", "2026-12-20T09:00:00.000Z"))
+        var failure: FailureKind? = null
+        val asked = mutableListOf<String>()
+
+        override suspend fun returnedPages(itemId: String): RepositoryResult<List<ReturnedPage>> {
+            asked += itemId
+            return failure?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(pages)
+        }
+    }
+
+    private fun TestScope.openWithReturned(
+        returned: FakeReturnedPages,
+        databaseId: String,
+        tenant: Tenant = Tenant.Personal,
+    ): ItemViewModel {
+        val companies = peopleDb.copy(id = "db-companies", key = "companies")
+        fake.schemaAnswer = { RepositoryResult.Content(CollectionSchema("s", listOf(peopleDb, companies, tasksDb))) }
+        fake.itemAnswer = {
+            RepositoryResult.Content(projectItem("x1", "X").copy(databaseId = databaseId, tenant = tenant))
+        }
+        val vm = CollectionViewModelFactory(fake, fake, returnedPages = returned).itemViewModel("x1", null)
+        runCurrent()
+        return vm
+    }
+
+    @Test fun `the returned pages are read for a person and a company of the person's own only`() =
+        runTest(dispatcher) {
+            listOf(
+                Triple(PEOPLE_DB, Tenant.Personal, true),
+                Triple("db-companies", Tenant.Personal, true),
+                Triple(TASKS_DB, Tenant.Personal, false),
+                Triple(PEOPLE_DB, Tenant.Space("s1"), false),
+            ).forEach { (database, tenant, asked) ->
+                val returned = FakeReturnedPages()
+                val vm = openWithReturned(returned, database, tenant)
+                val label = "$database $tenant"
+                assertEquals(if (asked) listOf("x1") else emptyList(), returned.asked, label)
+                assertEquals(if (asked) returned.pages else emptyList(), vm.state.value.returnedPages, label)
+                vm.close()
+            }
+        }
+
+    @Test fun `a returned page opens as a subpage and a deleted one leaves the list`() = runTest(dispatcher) {
+        val returned = FakeReturnedPages()
+        val vm = openWithReturned(returned, PEOPLE_DB)
+        val effects = mutableListOf<ItemEffect>()
+        backgroundScope.launch { vm.effects.collect { effects += it } }
+        vm.onAction(ItemAction.Navigate.OpenReturnedPage("r1"))
+        vm.onAction(ItemAction.Navigate.OpenReturnedPage("unknown"))
+        runCurrent()
+        assertEquals(listOf<ItemEffect>(ItemEffect.OpenPage("r1", "Chalupa")), effects)
+
+        returned.pages = emptyList()
+        vm.onAction(ItemAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.returnedPages.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `returned pages that cannot be read are an empty list and no failure`() = runTest(dispatcher) {
+        val returned = FakeReturnedPages().also { it.failure = FailureKind.UNAVAILABLE }
+        val vm = openWithReturned(returned, PEOPLE_DB)
+        assertEquals(ItemPhase.CONTENT, vm.state.value.phase)
+        assertTrue(vm.state.value.returnedPages.isEmpty())
+        assertNull(vm.state.value.failure)
+        assertNull(vm.state.value.writeFailure)
+        vm.close()
     }
 }

@@ -34,6 +34,7 @@ const nightSchema = z
     wakeTime: z.string(),
     alarm: z.boolean(),
     changed: z.boolean(),
+    skippedTriggerIds: z.array(z.string()),
     bedAt: z.string(),
     wakeAt: z.string(),
     durationMinutes: z.number(),
@@ -282,6 +283,66 @@ describe("PUT /api/sleep/nights/:night (issue gh-1835)", () => {
     expect(night).toMatchObject({ bedTime: "23:30", wakeTime: "08:30", changed: true });
   });
 
+  describe("the shortcut triggers turned off for the night", () => {
+    it("creates the exception for a skipped trigger and leaves the night following its plan", async () => {
+      const night = await putNight(tenant.tenantId, NIGHT, { skippedTriggerIds: ["a", "b"] });
+
+      expect(night).toMatchObject({ planId: tenant.weekend.id, changed: false, skippedTriggerIds: ["a", "b"] });
+      expect((await soleException(tenant, NIGHT)).properties).toEqual({ night: NIGHT, skippedTriggerIds: ["a", "b"] });
+    });
+
+    it("keeps the times of the exception while the skipped triggers change, and the other way round", async () => {
+      await put(tenant.tenantId, NIGHT, { wakeTime: "07:30" });
+
+      expect(await putNight(tenant.tenantId, NIGHT, { skippedTriggerIds: ["a"] })).toMatchObject({
+        wakeTime: "07:30",
+        changed: true,
+        skippedTriggerIds: ["a"],
+      });
+      expect(await putNight(tenant.tenantId, NIGHT, { wakeTime: null })).toMatchObject({
+        wakeTime: "08:30",
+        skippedTriggerIds: ["a"],
+      });
+    });
+
+    it("turns a trigger on again by sending the list without it, and keeps the exception with an empty list", async () => {
+      await put(tenant.tenantId, NIGHT, { skippedTriggerIds: ["a", "b"] });
+      const created = await soleException(tenant, NIGHT);
+
+      const night = await putNight(tenant.tenantId, NIGHT, { skippedTriggerIds: [] });
+
+      expect(night.skippedTriggerIds).toEqual([]);
+      const kept = await soleException(tenant, NIGHT);
+      expect(kept.id).toBe(created.id);
+      expect(kept.properties).toEqual({ night: NIGHT, skippedTriggerIds: [] });
+    });
+
+    it("repeats an id once, and writes nothing for the same list in another order", async () => {
+      await put(tenant.tenantId, NIGHT, { skippedTriggerIds: ["a", "b", "a"] });
+      const before = await soleException(tenant, NIGHT);
+      expect(before.properties).toEqual({ night: NIGHT, skippedTriggerIds: ["a", "b"] });
+
+      await put(tenant.tenantId, NIGHT, { skippedTriggerIds: ["b", "a"] });
+
+      expect(await soleException(tenant, NIGHT)).toEqual(before);
+    });
+
+    it("creates no item for a night without one when the list is empty", async () => {
+      expect(await putNight(tenant.tenantId, NIGHT, { skippedTriggerIds: [] })).toMatchObject({
+        changed: false,
+        skippedTriggerIds: [],
+      });
+      expect(await exceptionsOf(tenant, NIGHT)).toEqual([]);
+    });
+
+    it("answers no skipped trigger for a night of another tenant that skipped one", async () => {
+      const other = await seededTenant();
+      await put(other.tenantId, NIGHT, { skippedTriggerIds: ["a"] });
+
+      expect(await putNight(tenant.tenantId, NIGHT, {})).toMatchObject({ skippedTriggerIds: [] });
+    });
+  });
+
   it("creates no item for a night without one when every field is null", async () => {
     const night = await putNight(tenant.tenantId, NIGHT, { bedTime: null, wakeTime: null, alarm: null });
 
@@ -371,6 +432,40 @@ describe("PUT /api/sleep/nights/:night (issue gh-1835)", () => {
 
     expect(night).toMatchObject({ bedTime: "21:00", wakeTime: "07:30" });
     expect((await soleException(tenant, NIGHT)).id).toBe(created.id);
+  });
+
+  it("patches the later live exception of a night, the one the resolver reads, when a restore left two", async () => {
+    const create = (properties: Record<string, unknown>) =>
+      runInTenant(tenant.tenantId, () =>
+        createChokePoint(dataPool).createItem(
+          { databaseId: tenant.nightsDatabaseId, properties },
+          undefined,
+          undefined,
+          USER,
+        ),
+      );
+    const first = await create({ night: NIGHT, bedTime: "21:00", wakeTime: "06:00" });
+    await trash(tenant, tenant.nightsDatabaseId, first.id);
+    const second = await create({ night: NIGHT, bedTime: "22:00", wakeTime: "07:00" });
+    await runInTenant(tenant.tenantId, () =>
+      createChokePoint(dataPool).restoreItem(tenant.nightsDatabaseId, first.id, undefined, USER),
+    );
+    const later = first.id > second.id ? first : second;
+    const earlier = later === first ? second : first;
+
+    const night = await putNight(tenant.tenantId, NIGHT, { bedTime: "20:30" });
+
+    expect(night).toMatchObject({ bedTime: "20:30" });
+    const rows = await exceptionsOf(tenant, NIGHT);
+    expect(rows.find((row) => row.id === later.id)?.properties).toMatchObject({ bedTime: "20:30" });
+    expect(rows.find((row) => row.id === earlier.id)?.properties).not.toMatchObject({ bedTime: "20:30" });
+
+    const cleared = await putNight(tenant.tenantId, NIGHT, { bedTime: null });
+
+    expect(cleared.bedTime).toBe("00:00");
+    expect((await exceptionsOf(tenant, NIGHT)).find((row) => row.id === later.id)?.properties).toMatchObject({
+      bedTime: null,
+    });
   });
 
   it("leaves one item when two PUTs for the same night run at once, and applies both of them", async () => {
@@ -555,6 +650,9 @@ describe("PUT /api/sleep/nights/:night (issue gh-1835)", () => {
     ["a numeric bedtime", { bedTime: 2300 }, "bedTime"],
     ["a string alarm", { alarm: "true" }, "alarm"],
     ["an alarm of 1", { alarm: 1 }, "alarm"],
+    ["skipped triggers that are not a list", { skippedTriggerIds: "a" }, "skippedTriggerIds"],
+    ["a skipped trigger that is not a string", { skippedTriggerIds: [1] }, "skippedTriggerIds"],
+    ["an empty skipped trigger id", { skippedTriggerIds: [""] }, "skippedTriggerIds"],
     ["a key that is not a field", { wakeTime: "07:30", note: "x" }, "note"],
     ["a null body", null, "body"],
     ["an array body", [], "body"],

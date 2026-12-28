@@ -24,7 +24,7 @@ class SleepSDK internal constructor(
     sleepAlarms: SleepAlarmSync? = null,
 ) {
     private val repository = HttpSleepRepository(api)
-    private val viewModels = SleepViewModelFactory(repository)
+    private val viewModels = SleepViewModelFactory(repository, api.changes.events)
     private val wakeMissions = wake ?: WakeMissions(InMemoryWakeStorage(), UnavailableDeviceAlarms())
     private val wakeViewModels = WakeViewModelFactory(
         wakeMissions,
@@ -34,6 +34,8 @@ class SleepSDK internal constructor(
             InMemorySleepAlarmLedger(),
             wakeMissions,
         ).sleepAlarmSync(),
+        repository,
+        api.changes.events,
     )
 
     /** The sleep sheet for the evening [night] (`YYYY-MM-DD`, or `null`); [startOnNight] opens it on that night. */

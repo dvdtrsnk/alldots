@@ -244,12 +244,24 @@ export async function listSessionsForUser(client: Pool | PoolClient, userId: str
   return rows.map(mapRow);
 }
 
+const ACTIVE_SESSIONS_LIST_LIMIT = 100;
+
+/** The most recently seen sessions first, at most `ACTIVE_SESSIONS_LIST_LIMIT` of them. */
 export async function listActiveSessionsForUser(client: Pool | PoolClient, userId: string): Promise<SessionRow[]> {
   const { rows } = await client.query<SessionDbRow>(
     `SELECT ${SELECT_COLUMNS} FROM sessions
      WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
-     ORDER BY last_seen_at DESC, id`,
-    [userId],
+     ORDER BY last_seen_at DESC, id
+     LIMIT $2`,
+    [userId, ACTIVE_SESSIONS_LIST_LIMIT],
   );
   return rows.map(mapRow);
+}
+
+export async function countActiveSessionsForUser(client: Pool | PoolClient, userId: string): Promise<number> {
+  const { rows } = await client.query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM sessions WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()`,
+    [userId],
+  );
+  return requireSingleRow(rows, "active sessions count").count;
 }

@@ -8,6 +8,7 @@ import {
   getTraceId,
   mintTraceId,
   runAsSystem,
+  runMemberlessContentWork,
   runInTenant,
   TenantScopeMissingError,
   withTraceContext,
@@ -32,6 +33,12 @@ export const queueJobEnvelopeSchema = z.object({
 });
 export type QueueJobEnvelope = z.infer<typeof queueJobEnvelopeSchema>;
 
+export function requireStringPayloadField(payload: unknown, field: string): string {
+  const value = (payload as Record<string, unknown> | null)?.[field];
+  if (typeof value !== "string") throw new Error(`Job payload missing string field '${field}'`);
+  return value;
+}
+
 /** Task identifiers owned by core; module task names are merged in at runtime by the module registry. */
 export const CORE_TASK_NAMES = {
   ITEM_SEARCH_BACKFILL: "itemSearchBackfill",
@@ -51,8 +58,6 @@ export const CORE_TASK_NAMES = {
   ROLLUP_RECOMPUTE_FULL: "rollupRecomputeFull",
   PROPERTY_TYPE_MIGRATION: "propertyTypeMigration",
   DOC_COMPACTION_SWEEP: "docCompactionSweep",
-  // Declared so the affinity catalog is complete; no handler or enqueue routing exists yet.
-  DOC_HISTORY_SQUASH: "docHistorySquash",
   DOC_HISTORY_CLEANUP: "docHistoryCleanup",
   LIBRARY_METADATA_PROCESS: "processLibraryMetadata",
   MAIL_ACCOUNT_SYNC: "mailAccountSync",
@@ -75,8 +80,6 @@ export const CORE_TASK_NAMES = {
   ITEM_TRASH_PURGE_SWEEP: "itemTrashPurgeSweep",
   // Every-minute internal-degradation check (process staleness, backlog, failed jobs, mailbox sync staleness).
   OBSERVABILITY_CHECK_SYSTEM: "observabilityCheckSystem",
-  // The daily trash purge crontab entry, scheduled alongside `itemTrashPurgeSweep`.
-  TRASH_PURGE: "trashPurge",
   // Enqueued for a standalone audio Files item or `POST /api/transcriptions`.
   TRANSCRIPTION_JOB: "transcriptionJob",
   TRANSCRIPTION_CREATE: "transcriptionCreate",
@@ -99,12 +102,20 @@ export const CORE_TASK_NAMES = {
   MAIL_OAUTH_STATES_SWEEP: "mailOauthStatesSweep",
   // Deletes external sign-in states and app handoff codes expired for over an hour.
   EXTERNAL_SIGN_IN_STATES_SWEEP: "externalSignInStatesSweep",
+  // Deletes password reset and email change tokens expired for over a day, and the login attempts of email+IP pairs idle
+  // for 90 days.
+  AUTH_RECORDS_SWEEP: "authRecordsSweep",
   // Deletes the bodies of older messages fetched on demand once their seven days are over.
   MAIL_CONTENT_CACHE_SWEEP: "mailContentCacheSweep",
   // Deletes pre-checkpoint agent_run_events rows past retention.
   AGENT_RUN_EVENTS_RETENTION: "agentRunEventsRetention",
   SEMP_PROBLEMS_PRUNE: "sempProblemsPrune",
   SEMP_THREAD_TITLE: "sempThreadTitle",
+  // Reports the end of a space run that a Semp chat handed off to the chat's thread; runs in the space.
+  SEMP_SPACE_HANDOFF_REPORT: "sempSpaceHandoffReport",
+  // Finishes the confirmation of an Inbox card into a space whose request died; keyed by the card, runs in the user's
+  // personal tenant.
+  INBOX_SPACE_CONFIRM_SETTLE: "inboxSpaceConfirmSettle",
   // Deletes permanently-failed graphile_worker.jobs rows past retention.
   QUEUE_FAILED_JOBS_PRUNE: "queueFailedJobsPrune",
   // Builds one tenant export archive; the sweep removes expired exports' rows and files.
@@ -112,12 +123,32 @@ export const CORE_TASK_NAMES = {
   TENANT_EXPORT_EXPIRY_SWEEP: "tenantExportExpirySweep",
   // Erases every `deleting` tenant and records a tombstone.
   TENANT_PURGE: "tenantPurge",
+  // One run of a project's transfer between its owner's personal tenant and its own space; job key
+  // `project-transfer:<transferId>`.
+  PROJECT_TRANSFER: "projectTransfer",
+  // Enqueues every unfinished transfer that nobody works on and whose pause is over.
+  PROJECT_TRANSFER_SWEEP: "projectTransferSweep",
+  // Brings a shared project's copy of one person or company up to its original; queued by writes of the original.
+  SYNC_SHARED_COPY: "syncSharedCopy",
+  // Queues that for every copy a member brought into a space in which they can write again.
+  SYNC_SHARED_COPIES_OF_MEMBER: "syncSharedCopiesOfMember",
+  // Deletes from disk the bytes of a shared project's copy of a health record that was erased.
+  DELETE_SHARED_HEALTH_BYTES: "deleteSharedHealthBytes",
+  // Erases from a space the health record copies of a member whose account is deleted.
+  ERASE_SHARED_HEALTH_OF_ACCOUNT: "eraseSharedHealthOfAccount",
+  // Takes a member's places of a shared project's projects away, in the member's personal tenant.
+  FORGET_SHARED_PROJECT_PLACES: "forgetSharedProjectPlaces",
+  // Writes the pointers from a diary entry to the events of shared projects its page links to.
+  LINK_JOURNAL_SHARED_EVENTS: "linkJournalSharedEvents",
   // Deletes standalone upload blobs nothing references 24 hours after creation.
   BLOBS_UNREFERENCED_SWEEP: "blobsUnreferencedSweep",
   // Recomputes one person's derived `lastContact`; the sweep queues people whose linked source's date fell in
   // the last 24 hours.
   PEOPLE_LAST_CONTACT_RECOMPUTE: "peopleLastContactRecompute",
   PEOPLE_LAST_CONTACT_SWEEP: "peopleLastContactSweep",
+  // Recomputes `lastContact` of every person a transcript names, after the `transcripts` app module was switched;
+  // job key `people-last-contact-transcripts:<tenantId>`.
+  PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE: "peopleLastContactTranscriptsRecompute",
   // Announces a project's items after its company edge changed (they show it as a derived value).
   DERIVED_VALUES_INVALIDATE: "derivedValuesInvalidate",
   // Sends Pages items no document references any more to the Trash.
@@ -130,6 +161,9 @@ export const CORE_TASK_NAMES = {
   // Silent push that makes the phone re-read the reminders feed; job key `reminders-resync:<tenantId>`, 30-second
   // debounce.
   REMINDERS_RESYNC: "remindersResync",
+  // Takes a person whose account is deleted out of the open tasks of a space; job key
+  // `former-member-unassign:<spaceId>:<userId>`.
+  FORMER_MEMBER_UNASSIGN: "formerMemberUnassign",
   // Requests every subscription calendar's feed once per run, with the last consumed feed's validators.
   CALENDAR_SUBSCRIPTION_SWEEP: "calendarSubscriptionSweep",
   // One calendar sync pass of an internet account; job key `calendar-account-sync:<accountItemId>`.
@@ -142,16 +176,36 @@ export const CORE_TASK_NAMES = {
   // Brings a user's or agent's change of an account calendar Event to its provider; job key
   // `calendar-event-push:<eventItemId>`, replaced by every newer change.
   CALENDAR_EVENT_PUSH: "calendarEventPush",
+  // Brings a change of a space Event bound to a member's account calendar Event to that member's provider; job key
+  // `calendar-bound-event-push:<eventItemId>`, replaced by every newer change.
+  CALENDAR_BOUND_EVENT_PUSH: "calendarBoundEventPush",
+  // Pairs the members' existing personal copies of a space Event, or of every space Event, with their bindings; runs in
+  // the space, job key `calendar-space-event-pairing:<spaceId>:event:<eventId>` or `...:user:<userId>`.
+  CALENDAR_SPACE_EVENT_PAIRING: "calendarSpaceEventPairing",
+  // Pairs the personal Events a calendar sync batch created that are copies of a space Event, and proposes merges of the
+  // others with space Events that look like them.
+  CALENDAR_MERGE_PROPOSALS: "calendarMergeProposals",
+  // Sends an attendee member's `response` to a space Event (or one occurrence) through the member's own account; runs
+  // in the space, job key `calendar-bound-event-reply:<eventItemId>:<userId>`, replaced by a newer answer.
+  CALENDAR_BOUND_EVENT_REPLY: "calendarBoundEventReply",
   // Answers an invitation of a synced Event through the account's provider; job key
   // `calendar-invitation-respond:<invitationId>`, replaced by a newer answer.
   CALENDAR_INVITATION_RESPOND: "calendarInvitationRespond",
   // Invites and removes attendees of a synced Event through the account's provider; queue
   // `calendar-attendees:<eventItemId>`, so the changes of one Event reach the provider in order.
   CALENDAR_ATTENDEES_CHANGE: "calendarAttendeesChange",
+  CALENDAR_BOUND_ATTENDEES_CHANGE: "calendarBoundAttendeesChange",
   // Creates, renews and stops one account's calendar push channels; job key `calendar-push-channels:<accountItemId>`.
   CALENDAR_PUSH_CHANNELS: "calendarPushChannels",
   // Queues that maintenance for every account that has a push channel or could have one.
   CALENDAR_PUSH_CHANNELS_SWEEP: "calendarPushChannelsSweep",
+  // Brings a space's copy of a thread of the personal tenant up to date; job key `share-mail:<tenant>:<space>:<thread>`.
+  SHARE_MAIL_THREAD: "shareMailThread",
+  SHARE_MAIL_REPLY: "shareMailReply",
+  // Unlinks and deletes the removed sources of a space's kept mail.
+  SHARED_MAIL_SETTLE: "sharedMailSettle",
+  // Deletes files of a space's kept mail that no blob names.
+  SHARED_MAIL_BYTES: "sharedMailBytes",
 } as const;
 export type CoreTaskName = (typeof CORE_TASK_NAMES)[keyof typeof CORE_TASK_NAMES];
 
@@ -173,7 +227,6 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.ROLLUP_RECOMPUTE_FULL]: "api",
   [CORE_TASK_NAMES.PROPERTY_TYPE_MIGRATION]: "api",
   [CORE_TASK_NAMES.DOC_COMPACTION_SWEEP]: "api",
-  [CORE_TASK_NAMES.DOC_HISTORY_SQUASH]: "api",
   [CORE_TASK_NAMES.DOC_HISTORY_CLEANUP]: "api",
   [CORE_TASK_NAMES.LIBRARY_METADATA_PROCESS]: "api",
   [CORE_TASK_NAMES.MAIL_ACCOUNT_SYNC]: "api",
@@ -187,7 +240,6 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.PUSH_BADGE_REFRESH]: "api",
   [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: "api",
   [CORE_TASK_NAMES.OBSERVABILITY_CHECK_SYSTEM]: "api",
-  [CORE_TASK_NAMES.TRASH_PURGE]: "api",
   [CORE_TASK_NAMES.TRANSCRIPTION_JOB]: "transcribe",
   [CORE_TASK_NAMES.TRANSCRIPTION_CREATE]: "transcribe",
   [CORE_TASK_NAMES.TRANSCRIPT_CARD_RECOMPUTE]: "transcribe",
@@ -199,31 +251,53 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.MCP_SERVER_SYNC]: "api",
   [CORE_TASK_NAMES.MAIL_OAUTH_STATES_SWEEP]: "api",
   [CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP]: "api",
+  [CORE_TASK_NAMES.AUTH_RECORDS_SWEEP]: "api",
   [CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP]: "api",
   [CORE_TASK_NAMES.AGENT_RUN_EVENTS_RETENTION]: "api",
   [CORE_TASK_NAMES.SEMP_PROBLEMS_PRUNE]: "api",
   [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: "api",
+  [CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT]: "api",
+  [CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]: "api",
   [CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE]: "api",
   [CORE_TASK_NAMES.TENANT_EXPORT]: "api",
   [CORE_TASK_NAMES.TENANT_EXPORT_EXPIRY_SWEEP]: "api",
   [CORE_TASK_NAMES.TENANT_PURGE]: "api",
+  [CORE_TASK_NAMES.PROJECT_TRANSFER]: "api",
+  [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "api",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "api",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "api",
+  [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: "api",
+  [CORE_TASK_NAMES.ERASE_SHARED_HEALTH_OF_ACCOUNT]: "api",
+  [CORE_TASK_NAMES.FORGET_SHARED_PROJECT_PLACES]: "api",
+  [CORE_TASK_NAMES.LINK_JOURNAL_SHARED_EVENTS]: "api",
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: "api",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: "api",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: "api",
+  [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE]: "api",
   [CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE]: "api",
   [CORE_TASK_NAMES.PAGE_ORPHAN_SWEEP]: "api",
   [CORE_TASK_NAMES.TASK_HOST_EVENT_ENDED]: "api",
   [CORE_TASK_NAMES.AI_BUDGET_RESET]: "api",
   [CORE_TASK_NAMES.REMINDERS_RESYNC]: "api",
+  [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: "api",
   [CORE_TASK_NAMES.CALENDAR_SUBSCRIPTION_SWEEP]: "api",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC]: "api",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC_SWEEP]: "api",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_CLEANUP]: "api",
   [CORE_TASK_NAMES.CALENDAR_EVENT_PUSH]: "api",
+  [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH]: "api",
+  [CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING]: "api",
+  [CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS]: "api",
+  [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY]: "api",
   [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: "api",
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "api",
+  [CORE_TASK_NAMES.CALENDAR_BOUND_ATTENDEES_CHANGE]: "api",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "api",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS_SWEEP]: "api",
+  [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: "api",
+  [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: "api",
+  [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: "api",
+  [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: "api",
 };
 
 /** The closed set of task names the agents runtime may run. */
@@ -255,7 +329,6 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.ROLLUP_RECOMPUTE_FULL]: "tenant",
   [CORE_TASK_NAMES.PROPERTY_TYPE_MIGRATION]: "tenant",
   [CORE_TASK_NAMES.DOC_COMPACTION_SWEEP]: "system",
-  [CORE_TASK_NAMES.DOC_HISTORY_SQUASH]: "tenant",
   [CORE_TASK_NAMES.DOC_HISTORY_CLEANUP]: "system",
   [CORE_TASK_NAMES.LIBRARY_METADATA_PROCESS]: "tenant",
   [CORE_TASK_NAMES.MAIL_ACCOUNT_SYNC]: "tenant",
@@ -269,7 +342,6 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.PUSH_BADGE_REFRESH]: "tenant",
   [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: "system",
   [CORE_TASK_NAMES.OBSERVABILITY_CHECK_SYSTEM]: "system",
-  [CORE_TASK_NAMES.TRASH_PURGE]: "system",
   [CORE_TASK_NAMES.TRANSCRIPTION_JOB]: "tenant",
   [CORE_TASK_NAMES.TRANSCRIPTION_CREATE]: "tenant",
   [CORE_TASK_NAMES.TRANSCRIPT_CARD_RECOMPUTE]: "tenant",
@@ -281,31 +353,53 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.MCP_SERVER_SYNC]: "tenant",
   [CORE_TASK_NAMES.MAIL_OAUTH_STATES_SWEEP]: "system",
   [CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP]: "system",
+  [CORE_TASK_NAMES.AUTH_RECORDS_SWEEP]: "system",
   [CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP]: "system",
   [CORE_TASK_NAMES.AGENT_RUN_EVENTS_RETENTION]: "system",
   [CORE_TASK_NAMES.SEMP_PROBLEMS_PRUNE]: "system",
   [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: "tenant",
+  [CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT]: "tenant",
+  [CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]: "tenant",
   [CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE]: "system",
   [CORE_TASK_NAMES.TENANT_EXPORT]: "tenant",
   [CORE_TASK_NAMES.TENANT_EXPORT_EXPIRY_SWEEP]: "system",
   [CORE_TASK_NAMES.TENANT_PURGE]: "system",
+  [CORE_TASK_NAMES.PROJECT_TRANSFER]: "system",
+  [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "system",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "tenant",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "tenant",
+  [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: "tenant",
+  [CORE_TASK_NAMES.ERASE_SHARED_HEALTH_OF_ACCOUNT]: "tenant",
+  [CORE_TASK_NAMES.FORGET_SHARED_PROJECT_PLACES]: "tenant",
+  [CORE_TASK_NAMES.LINK_JOURNAL_SHARED_EVENTS]: "tenant",
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: "system",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: "tenant",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: "system",
+  [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE]: "tenant",
   [CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE]: "tenant",
   [CORE_TASK_NAMES.PAGE_ORPHAN_SWEEP]: "system",
   [CORE_TASK_NAMES.TASK_HOST_EVENT_ENDED]: "tenant",
   [CORE_TASK_NAMES.AI_BUDGET_RESET]: "tenant",
   [CORE_TASK_NAMES.REMINDERS_RESYNC]: "tenant",
+  [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_SUBSCRIPTION_SWEEP]: "system",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC_SWEEP]: "system",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_CLEANUP]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_EVENT_PUSH]: "tenant",
+  [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH]: "tenant",
+  [CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING]: "tenant",
+  [CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS]: "tenant",
+  [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "tenant",
+  [CORE_TASK_NAMES.CALENDAR_BOUND_ATTENDEES_CHANGE]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS_SWEEP]: "system",
+  [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: "tenant",
+  [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: "tenant",
+  [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: "tenant",
+  [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: "tenant",
   [AGENT_TASK_NAMES.HEARTBEAT_FIRE_AGENT]: "tenant",
   [AGENT_TASK_NAMES.AGENT_RUN]: "tenant",
   [AGENT_TASK_NAMES.DELEGATED_AGENT_RUN]: "tenant",
@@ -631,7 +725,7 @@ async function runInTaskScope(
     );
     return;
   }
-  await runInTenant(tenantId, () => handler(payload, helpers));
+  await runMemberlessContentWork(() => runInTenant(tenantId, () => handler(payload, helpers)));
 }
 
 /**

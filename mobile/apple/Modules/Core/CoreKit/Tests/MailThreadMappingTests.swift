@@ -57,6 +57,13 @@ final class MailThreadMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testThreadMapsWhoWillReadTheReplyOfSemp() {
+        let read = SharedMailThreadScreenModel.state(threadState(.content, seenIn: ["Rodina"]))
+        XCTAssertEqual(read.seenIn, ["Rodina"])
+        XCTAssertEqual(SharedMailThreadScreenModel.state(threadState(.content)).seenIn, [])
+    }
+
+    @MainActor
     func testThreadMapsEveryBodyPhaseWithItsPreviewAndWhyItFailed() {
         let phases: [(SharedSDK.MailBodyPhase, CoreKit.MailBodyPhase)] = [
             (.ready, .ready), (.remote, .remote), (.loading, .loading), (.failed, .failed)
@@ -148,6 +155,10 @@ final class MailThreadMappingTests: XCTestCase {
             SharedMailThreadScreenModel.action(.sendDraft(body: "Text")) as? SharedSDK.MailThreadActionSendDraft
         )
         XCTAssertEqual(send.body, "Text")
+        let edit = try XCTUnwrap(
+            SharedMailThreadScreenModel.action(.editDraft(body: "Edited")) as? SharedSDK.MailThreadActionEditDraft
+        )
+        XCTAssertEqual(edit.body, "Edited")
         let load = try XCTUnwrap(
             SharedMailThreadScreenModel.action(.loadBody(emailId: "e2")) as? SharedSDK.MailThreadActionLoadBody
         )
@@ -171,7 +182,6 @@ final class MailThreadMappingTests: XCTestCase {
 
     @MainActor
     func testThreadTargetsMapToKotlin() throws {
-        XCTAssertTrue(SharedMailThreadScreenModel.sharedTarget(.draft) is SharedSDK.MailThreadTargetDraft)
         let task = try XCTUnwrap(
             SharedMailThreadScreenModel.sharedTarget(.task(taskId: "k1")) as? SharedSDK.MailThreadTargetTask
         )
@@ -190,8 +200,10 @@ final class MailThreadMappingTests: XCTestCase {
             XCTAssertEqual(reply.mode, kotlin)
             XCTAssertEqual(CoreKit.MailReplyMode(kotlin), mode)
         }
-        let open = try XCTUnwrap(SharedMailThreadScreenModel.action(.open(.draft)) as? SharedSDK.MailThreadActionOpen)
-        XCTAssertTrue(open.target is SharedSDK.MailThreadTargetDraft)
+        let open = try XCTUnwrap(
+            SharedMailThreadScreenModel.action(.open(.task(taskId: "k1"))) as? SharedSDK.MailThreadActionOpen
+        )
+        XCTAssertEqual((open.target as? SharedSDK.MailThreadTargetTask)?.taskId, "k1")
     }
 
     @MainActor

@@ -55,18 +55,82 @@ extension SempPhase {
 // MARK: - Targets
 extension SempTargetKind {
 
-    /// The kinds are matched by name (`TASK` is `task`), so a kind the app does not know reads as `other`.
+    /// The kind of object the items of the database with the canonical key `databaseKey` are.
+    public init(databaseKey: String?) {
+        self.init(SharedSDK.SempThreadDataKt.targetKindOf(databaseKey: databaseKey))
+    }
+
     init(_ kind: SharedSDK.SempTargetKind) {
-        self = SempTargetKind(rawValue: kind.name.lowercased()) ?? .other
+        self = kind.native
     }
 
     var shared: SharedSDK.SempTargetKind {
-        SharedSDK.SempTargetKind.allCases.first { $0.name.lowercased() == rawValue } ?? .other
+        switch self {
+        case .task: .task
+        case .event: .event
+        case .mail: .mail
+        case .inbox: .inbox
+        case .journal: .journal
+        case .project: .project
+        case .person: .person
+        case .company: .company
+        case .file: .file
+        case .note: .note
+        case .recording: .recording
+        case .finance: .finance
+        case .health: .health
+        case .recipe: .recipe
+        case .book: .book
+        case .movie: .movie
+        case .run: .run
+        case .other: .other
+        }
+    }
+}
+
+// MARK: - Kotlin targets
+extension SharedSDK.SempTargetKind {
+
+    /// The Swift value of the kind, case by case, so that a new Kotlin case fails the build here.
+    var native: CoreKit.SempTargetKind {
+        switch self {
+        case .task: .task
+        case .event: .event
+        case .mail: .mail
+        case .inbox: .inbox
+        case .journal: .journal
+        case .project: .project
+        case .person: .person
+        case .company: .company
+        case .file: .file
+        case .note: .note
+        case .recording: .recording
+        case .finance: .finance
+        case .health: .health
+        case .recipe: .recipe
+        case .book: .book
+        case .movie: .movie
+        case .run: .run
+        case .other: .other
+        }
     }
 }
 
 // MARK: - SempTarget
 extension SempTarget {
+
+    init(_ target: SharedSDK.SempTarget) {
+        self.init(
+            kind: SempTargetKind(target.kind),
+            title: target.title,
+            meta: target.meta,
+            itemId: target.itemId,
+            databaseId: target.databaseId,
+            mailThreadId: target.mailThreadId,
+            runId: target.runId,
+            spaceId: target.spaceId
+        )
+    }
 
     var shared: SharedSDK.SempTarget {
         SharedSDK.SempTarget(
@@ -76,9 +140,13 @@ extension SempTarget {
             itemId: itemId,
             databaseId: databaseId,
             mailThreadId: mailThreadId,
-            runId: runId
+            runId: runId,
+            spaceId: spaceId
         )
     }
+
+    /// The `id` of the attachment this object is staged as; nil when it cannot be sent.
+    public var attachmentKey: String? { shared.attachmentKey }
 }
 
 // MARK: - SempAttachment
@@ -116,7 +184,9 @@ extension SempApprovalItem {
             decision: SempDecisionState(item.decision),
             conflictKey: item.conflictKey,
             decisionFailed: item.decisionFailed,
-            decisionFailure: item.decisionFailure.map(FailureKind.init)
+            decisionFailure: item.decisionFailure.map(FailureKind.init),
+            spaceId: item.spaceId,
+            spaceName: item.spaceName
         )
     }
 }

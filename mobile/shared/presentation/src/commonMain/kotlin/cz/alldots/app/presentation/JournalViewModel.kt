@@ -1,18 +1,19 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.InboxAttachment
 import cz.alldots.app.domain.JournalInboxEntry
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodPage
-import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.LoadJournalPeriod
 import cz.alldots.app.domain.OpenInboxAttachment
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.journalAxis
 import cz.alldots.app.domain.journalAxisWindowContains
+import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.startOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -20,9 +21,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
-
-/** Used when the host passes a day that is not `YYYY-MM-DD`; the first answer of the server then names today. */
-private val FALLBACK_DAY = CalendarDay(2000, 1, 1)
 
 /**
  * The diary: the selected period of the time axis with its note, and for a day its events, birthdays and Inbox. A
@@ -36,15 +34,17 @@ private val FALLBACK_DAY = CalendarDay(2000, 1, 1)
  * background and kept, with a few read before them: selecting a kept period shows it at once, and the period is
  * read again behind it, its answer replacing the kept one. A write elsewhere drops what is kept.
  *
- * Once the server has named today, an answer that names another day means the date changed while the diary stayed
+ * Once the server has named today, an answer that names a later day means the date changed while the diary stayed
  * open (the app came back to the front on a later day): the diary then drops what it keeps, which was read for the
- * day before, and selects the new today, whatever period was selected.
+ * day before, and selects the new today, whatever period was selected. An answer that names an earlier day was kept on
+ * the device before the date changed: its period shows, and today stays.
  */
 class JournalViewModel internal constructor(
     initialDay: String,
     private val loadPeriod: LoadJournalPeriod,
     openAttachment: OpenInboxAttachment,
     changes: Flow<Unit> = emptyFlow(),
+    enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<JournalState, JournalAction, JournalEffect>(initialState(initialDay)) {
     private var loadJob: Job? = null
     private var prefetchJob: Job? = null
@@ -62,9 +62,12 @@ class JournalViewModel internal constructor(
     private var serverToday: CalendarDay? = null
 
     /** The day the windows of the axis lie around. */
-    private var around: CalendarDay = CalendarDay.parse(state.value.selection.start) ?: FALLBACK_DAY
+    private var around: CalendarDay = CalendarDay.parse(state.value.selection.start) ?: JOURNAL_FALLBACK_DAY
 
     init {
+        followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS) { enabled ->
+            update { it.copy(transcriptsEnabled = enabled) }
+        }
         // After a write elsewhere in the window, what the shown period lists around its page (its weeks, quarters,
         // events, birthdays and Inbox) is read again. The page and the axis stay as they are, and a load already running is
         // not interrupted.
@@ -85,10 +88,12 @@ class JournalViewModel internal constructor(
                     }
                     ensureActive()
                     if (result is RepositoryResult.Content && state.value.selection.toPeriod() == period) {
-                        keep(period, result.value)
-                        shownInbox = result.value.inbox
-                        update { it.around(result.value) }
-                        prefetchAround(state.value.selection)
+                        if (!showsNewDay(period, result.value)) {
+                            keep(period, result.value)
+                            shownInbox = result.value.inbox
+                            update { it.around(result.value) }
+                            prefetchAround(state.value.selection)
+                        }
                     }
                 }
             }
@@ -100,21 +105,18 @@ class JournalViewModel internal constructor(
         if (isClosed) return
         when (action) {
             JournalAction.Retry -> load(keepsContent = state.value.phase == JournalPhase.CONTENT)
-            is JournalAction.Select -> select(action.kind, action.start)
+            is JournalAction.Move -> state.value.target(action)?.let { (kind, start) -> select(kind, start) }
             is JournalAction.ShowAxisAround -> showAxisAround(action.day)
-            JournalAction.GoToday -> select(JournalPeriodKind.DAY, state.value.today)
-            is JournalAction.Turn -> state.value.selection.let { select(it.kind, it.shifted(action.steps).toString()) }
-            is JournalAction.OpenEvent -> emit(JournalEffect.OpenEvent(action.id))
+            is JournalAction.OpenEvent -> emit(
+                JournalEffect.OpenEvent(action.id, state.value.events.firstOrNull { it.id == action.id }?.spaceId),
+            )
             JournalAction.OpenInbox -> emit(JournalEffect.OpenInbox)
-            is JournalAction.OpenInboxTarget -> openTarget(action.entryId)
+            is JournalAction.OpenInboxTarget ->
+                shownInbox.firstOrNull { it.id == action.entryId }?.target
+                    ?.let { emit(JournalEffect.OpenItem(it.itemId, it.databaseKey, it.tenant.spaceId)) }
             is JournalAction.OpenAttachment -> previews.open(action.attachmentId, attachment(action))
             JournalAction.CloseAttachment -> previews.close()
         }
-    }
-
-    private fun openTarget(entryId: String) {
-        val target = shownInbox.firstOrNull { it.id == entryId }?.target ?: return
-        emit(JournalEffect.OpenItem(target.itemId, target.databaseKey))
     }
 
     /** The attachment of an entry the diary shows, or of one it keeps beside it. */
@@ -178,18 +180,10 @@ class JournalViewModel internal constructor(
             ensureActive()
             when {
                 result is RepositoryResult.Content -> {
-                    val dayChanged = serverToday != null && serverToday != result.value.today
-                    serverToday = result.value.today
-                    if (dayChanged) {
-                        // What is kept was read for the day before.
-                        prefetchJob?.cancel()
-                        kept.clear()
-                    }
-                    keep(period, result.value)
-                    show(result.value, selection)
-                    if (dayChanged) {
-                        select(JournalPeriodKind.DAY, result.value.today.toString())
-                    } else {
+                    if (!showsNewDay(period, result.value)) {
+                        serverToday = serverToday ?: result.value.today
+                        keep(period, result.value)
+                        show(result.value, selection)
                         prefetchAround(selection)
                     }
                 }
@@ -198,6 +192,24 @@ class JournalViewModel internal constructor(
                 else -> update { failed(it, around, null) }
             }
         }
+    }
+
+    /**
+     * Whether [page] of [period], the selected one, names a later today than the answers before it: the date changed,
+     * and the diary goes to the new today. A page that names an earlier one was kept on the device before that.
+     */
+    private fun showsNewDay(period: JournalPeriod, page: JournalPeriodPage): Boolean {
+        val isNewDay = serverToday?.let { page.today > it } ?: false
+        if (isNewDay) {
+            serverToday = page.today
+            // What is kept was read for the day before.
+            prefetchJob?.cancel()
+            kept.clear()
+            keep(period, page)
+            show(page, state.value.selection)
+            select(JournalPeriodKind.DAY, page.today.toString())
+        }
+        return isNewDay
     }
 
     /** Reads the periods beside [selection] that are not kept yet, one after the other, and keeps them. */
@@ -230,20 +242,22 @@ class JournalViewModel internal constructor(
 
     private fun show(page: JournalPeriodPage, selection: JournalSelection) {
         val content = page.toContent(selection)
+        val today = (serverToday?.takeIf { it > page.today } ?: page.today).toString()
         shownInbox = page.inbox
         update {
             it.copy(
                 phase = JournalPhase.CONTENT,
                 failure = null,
                 shown = selection,
-                today = page.today.toString(),
-                axis = axisFor(it.selection, page.today.toString(), around),
+                today = today,
+                axis = axisFor(it.selection, today, around),
                 page = content.page,
                 weeks = content.weeks,
                 quarters = content.quarters,
                 events = content.events,
                 birthdays = content.birthdays,
                 inbox = content.inbox,
+                unavailableProjects = content.unavailableProjects,
             ).withNeighbours()
         }
     }
@@ -270,53 +284,25 @@ private fun JournalPeriodPage.toContent(selection: JournalSelection): JournalPer
         events = events.map { event -> event.toState() },
         birthdays = birthdays.map { birthday -> JournalBirthdayState(birthday.id, birthday.personName) },
         inbox = inbox.map { entry -> entry.toState() },
+        unavailableProjects = unavailableProjects,
     )
 }
 
 private fun initialState(initialDay: String): JournalState {
-    val day = CalendarDay.parse(initialDay) ?: FALLBACK_DAY
+    val day = CalendarDay.parse(initialDay) ?: JOURNAL_FALLBACK_DAY
     val selection = JournalSelection(JournalPeriodKind.DAY, day.toString())
     return JournalState(JournalPhase.LOADING, selection, day.toString(), axisFor(selection, day.toString()))
 }
 
 /** How many periods read are kept: the shown one, its neighbours and a few shown before them. */
 private const val KEPT_PERIODS = 9
-private const val MONTHS_IN_YEAR = 12
-
-/** The period after the selected one and the one before it, of the same kind. */
-private fun JournalSelection.neighbours(): List<JournalPeriod> =
-    neighbourStarts().map { day -> JournalPeriod.containing(kind.toType(), day) }
-
-/** The first days of the period after the selected one and of the one before it, of the same kind. */
-private fun JournalSelection.neighbourStarts(): List<CalendarDay> = listOf(shifted(1), shifted(-1))
-
-/** The first day of the period of the selected kind [steps] periods after the selected one, before it when negative. */
-private fun JournalSelection.shifted(steps: Int): CalendarDay {
-    val type = kind.toType()
-    val start = (CalendarDay.parse(start) ?: FALLBACK_DAY).startOf(type)
-    return when (type) {
-        JournalPeriodType.DAY -> start.plusDays(steps)
-        JournalPeriodType.WEEK -> start.plusDays(steps * DAYS_IN_WEEK)
-        JournalPeriodType.MONTH -> start.plusMonths(steps)
-        JournalPeriodType.QUARTER -> start.plusMonths(steps * MONTHS_IN_QUARTER)
-        JournalPeriodType.YEAR -> start.plusMonths(steps * MONTHS_IN_YEAR)
-    }
-}
-
-private const val DAYS_IN_WEEK = 7
-private const val MONTHS_IN_QUARTER = 3
-
-private fun JournalSelection.toPeriod(): JournalPeriod {
-    val day = CalendarDay.parse(start) ?: FALLBACK_DAY
-    return JournalPeriod.containing(kind.toType(), day)
-}
 
 private fun axisFor(
     selection: JournalSelection,
     today: String,
     around: CalendarDay? = null,
 ): List<JournalAxisRowState> {
-    val start = CalendarDay.parse(selection.start) ?: FALLBACK_DAY
+    val start = CalendarDay.parse(selection.start) ?: JOURNAL_FALLBACK_DAY
     val todayDay = CalendarDay.parse(today) ?: start
     return journalAxis(selection.kind.toType(), start, todayDay, around ?: start).toState()
 }
@@ -334,6 +320,7 @@ private fun loading(state: JournalState, around: CalendarDay) = state.copy(
     events = emptyList(),
     birthdays = emptyList(),
     inbox = emptyList(),
+    unavailableProjects = emptyList(),
 )
 
 private fun failed(state: JournalState, around: CalendarDay, failure: FailureKind?) =
@@ -346,4 +333,5 @@ private fun JournalState.around(page: JournalPeriodPage) = copy(
     events = page.events.map { event -> event.toState() },
     birthdays = page.birthdays.map { birthday -> JournalBirthdayState(birthday.id, birthday.personName) },
     inbox = page.inbox.map { entry -> entry.toState() },
+    unavailableProjects = page.unavailableProjects,
 )

@@ -564,6 +564,20 @@ describe("createApprovalRequestsRequestListener", () => {
       expect(await ids(session.headers, "?status=pending")).toHaveLength(2);
     });
 
+    it("answers at most the oldest 100 pending requests without parameters and leaves the rest to the paged form", async () => {
+      const session = await authSession();
+      const created: string[] = [];
+      for (let index = 0; index < 101; index += 1) created.push(await createPendingRequest(session.userId));
+
+      const unpaged = await read(session.headers, "/api/approval-requests");
+      expect(unpaged).toEqual({ rows: created.slice(0, 100).map((id) => expect.objectContaining({ id })) });
+
+      const firstPage = await listPage(session, "?order=asc&limit=100");
+      expect(firstPage.nextCursor).not.toBeNull();
+      const rest = await listPage(session, `?order=asc&limit=100&cursor=${firstPage.nextCursor}`);
+      expect(rest.rows.map((row) => row.id)).toEqual(created.slice(100));
+    });
+
     it("pages pending requests newest first, 50 to a page unless limit says otherwise", async () => {
       const session = await authSession();
       const created: string[] = [];

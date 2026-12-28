@@ -1,4 +1,4 @@
-/// Accessibility identifiers of the Auth feature's elements; each equals the Android test tag of the same element.
+/// Accessibility identifiers of the Auth feature's elements; Apple-only until Android builds the screens.
 enum AuthIdentifiers {
 
     static let loginScreen = "login.screen"
@@ -14,6 +14,7 @@ enum AuthIdentifiers {
     static let serverEnvironmentScreen = "serverEnvironment.screen"
     static let serverEnvironmentProduction = "serverEnvironment.production"
     static let serverEnvironmentDevelopment = "serverEnvironment.development"
+    static let serverEnvironmentPreview = "serverEnvironment.preview"
     static let serverEnvironmentDone = "serverEnvironment.done"
 
     static let passwordResetScreen = "passwordReset.screen"

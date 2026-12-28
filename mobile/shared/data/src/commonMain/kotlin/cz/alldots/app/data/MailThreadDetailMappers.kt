@@ -3,12 +3,13 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.MailAttachment
 import cz.alldots.app.domain.MailContentState
 import cz.alldots.app.domain.MailMessage
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.MailThreadTask
 
 private const val TRASHED = "trashed"
 
-private fun MailAttachmentDto.toDomain() = MailAttachment(
+internal fun MailAttachmentDto.toDomain() = MailAttachment(
     attachmentId = attachmentId,
     filename = filename,
     contentType = contentType,
@@ -38,9 +39,10 @@ private fun MailMessageDto.toDomain() = MailMessage(
     preview = preview,
     read = read,
     attachments = attachments.map { it.toDomain() },
+    bodyHtml = bodyHtml,
 )
 
-private fun MailTaskDto.toDomain() = MailThreadTask(
+internal fun MailTaskDto.toDomain() = MailThreadTask(
     id = id,
     name = name,
     date = date,
@@ -67,4 +69,8 @@ internal fun MailThreadDetailDto.toDomain() = MailThreadDetail(
     companyLink = links.company.toMailLink(),
     messages = messages.map { it.toDomain() },
     tasks = tasks.map { it.toDomain() },
+    spaceProjects = (spaceProjects ?: listOfNotNull(spaceProject)).map { it.toDomain() },
+    suggestedProject = suggestedProject?.toDomain(),
 )
+
+private fun MailSpaceProjectDto.toDomain() = MailSpaceProject(spaceId, projectId)

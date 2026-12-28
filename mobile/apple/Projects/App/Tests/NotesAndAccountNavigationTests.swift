@@ -1,3 +1,4 @@
+import Combine
 import CoreKit
 import XCTest
 
@@ -59,7 +60,7 @@ final class NotesAndAccountNavigationTests: XCTestCase {
 
     @MainActor
     func testTheRealSceneOpensTheProfileSheetOnTheModulesPage() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -117,10 +118,36 @@ final class NotesAndAccountNavigationTests: XCTestCase {
             dismissSheet: { dismissals += 1 },
             requestPermission: {}
         )
+        var requested: [AppTab] = []
+        let subscription = context.tabRequests.sink { requested.append($0) }
         router.show(.sempStatus)
         XCTAssertEqual(dismissals, 1)
         XCTAssertEqual(overview.pushed, [.sempStatus])
+        XCTAssertEqual(requested, [.overview], "The Overview tab must be shown, whichever tab the sheet covered")
         XCTAssertTrue(path.pages.isEmpty, "The status is not a page of the sheet's own stack")
+        subscription.cancel()
+    }
+
+    @MainActor
+    func testTheModuleRowClosesTheSheetAndOpensTheAppBlockingSettingsOnTheOverviewStack() {
+        let context = NavigationContext()
+        let overview = RouteStackSpy()
+        context.register(overview, for: .overview)
+        let path = AccountPath(pages: [.page(.modules)])
+        var dismissals = 0
+        let router = AppAccountRouter(
+            path: path,
+            context: context,
+            dismissSheet: { dismissals += 1 },
+            requestPermission: {}
+        )
+        var requested: [AppTab] = []
+        let subscription = context.tabRequests.sink { requested.append($0) }
+        router.showAppBlockingSettings()
+        XCTAssertEqual(dismissals, 1)
+        XCTAssertEqual(overview.pushed, [.appBlockingSettings])
+        XCTAssertEqual(requested, [.overview])
+        subscription.cancel()
     }
 }
 

@@ -24,6 +24,7 @@ export const PROPERTY_TYPES = [
   "url",
   "image",
   "json",
+  "member",
 ] as const;
 export type PropertyType = (typeof PROPERTY_TYPES)[number];
 
@@ -61,6 +62,7 @@ export interface Property {
   owner: PropertyOwner;
   ownerProcess: string | null;
   migrationStatus: MigrationStatus;
+  personal: boolean;
 }
 
 export interface View {
@@ -106,6 +108,8 @@ export interface ExpandedRelationTarget extends ReducedRelationTarget {
   metadata: Record<string, unknown>;
   properties?: Record<string, unknown>;
   blobs?: Record<string, { blobId: string; byteSize: number; mimeType: string; filename: string | null }>;
+  /** In a space, as at an item. */
+  sharedRecord?: SharedRecordMark | null;
 }
 /**
  * A relation target in a database the reading agent's project may not read: its id only. A target in a closed app-module
@@ -115,8 +119,22 @@ export interface HiddenRelationTarget {
   id: string;
   hidden: true;
 }
+/** A target of a person's own item in a shared project: the client reads its title in that tenant. */
+export interface SpaceRelationTarget {
+  id: string;
+  spaceId: string;
+}
 /** One target of an expanded relation property. */
-export type ItemRelationTarget = ExpandedRelationTarget | HiddenRelationTarget;
+export type ItemRelationTarget = ExpandedRelationTarget | HiddenRelationTarget | SpaceRelationTarget;
+
+export interface SharedRecordMark {
+  /** The member the record belongs to, who changes the original. */
+  userId: string;
+  displayName: string | null;
+  mine: boolean;
+  /** Whether the caller may take it out of a project. */
+  canRemove: boolean;
+}
 
 export interface Item {
   automation?: {
@@ -149,8 +167,14 @@ export interface Item {
   deletedAt: string | null;
   /** The optimistic-concurrency token a patch passes back as `ifVersion`; a decimal integer string. */
   version: string;
+  /** The user id of the member who created the item; `null` for a create with no acting member. */
+  createdBy: string | null;
+  /** The user id of the member whose write last changed the properties; `null` when none did or it had no acting member. */
+  lastEditedBy: string | null;
   /** Present on item reads and queries: true exactly when the item was created from an Inbox proposal. */
   fromInbox?: boolean;
+  /** On an item answered from a shared project: whose health record it is a copy or a part of, else `null`. */
+  sharedRecord?: SharedRecordMark | null;
   relations?: Record<string, ItemRelationTarget[]>;
   relationsTruncated?: string[];
   /** Present only when the read asked for `include: ["links"]`; keyed by property key, empty when the item has no link. */

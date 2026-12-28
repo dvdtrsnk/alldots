@@ -1,31 +1,39 @@
 import Foundation
 
 /// The boxes of the mail thread list; a folder or an account narrows one of them.
-public enum MailListBox: Equatable, Hashable, Sendable {
+public enum MailListBox: Equatable, Hashable, Codable, Sendable {
 
     case inbox
     case flagged
     case sempDrafts
 }
 
-/// The thread list a screen starts with: everything of the person, or the threads of a project, a folder.
-public struct MailListStart: Equatable, Hashable, Sendable {
+/// The thread list a screen starts with: everything of the person, or the threads of a project, a folder. The list of
+/// a project holds the threads of its subprojects too unless `includeSubprojects` is false. `spaceProject` starts with
+/// the threads linked to that project of a space, instead of those of a `projectId`.
+public struct MailListStart: Equatable, Hashable, Codable, Sendable {
 
     public var projectId: String?
     public var box: MailListBox
     public var mailboxId: String?
     public var folderId: String?
+    public var includeSubprojects: Bool
+    public var spaceProject: MailSpaceProjectRef?
 
     public init(
         projectId: String? = nil,
         box: MailListBox = .inbox,
         mailboxId: String? = nil,
-        folderId: String? = nil
+        folderId: String? = nil,
+        includeSubprojects: Bool = true,
+        spaceProject: MailSpaceProjectRef? = nil
     ) {
         self.projectId = projectId
         self.box = box
         self.mailboxId = mailboxId
         self.folderId = folderId
+        self.includeSubprojects = includeSubprojects
+        self.spaceProject = spaceProject
     }
 }
 
@@ -66,7 +74,7 @@ public struct MailLinkedValue: Equatable, Sendable {
     }
 }
 
-public enum MailReplyMode: Equatable, Sendable {
+public enum MailReplyMode: Equatable, Hashable, Codable, Sendable {
 
     case reply
     case replyAll
@@ -74,12 +82,15 @@ public enum MailReplyMode: Equatable, Sendable {
 }
 
 /// What a compose screen starts from: a blank message, the reply to a message, or a saved draft.
-public enum MailComposeStart: Equatable, Hashable, Sendable {
+public enum MailComposeStart: Equatable, Hashable, Codable, Sendable {
 
     case new
     /// A reply, reply-all or forward of `sourceEmailId`, sent from the mailbox `mailboxId` that received it.
     case reply(sourceEmailId: String, mailboxId: String, mode: MailReplyMode)
     case draft(draftId: String)
+    /// A reply, reply-all or forward of a message of a shared project's mail; `ownThreadId` is the person's own thread
+    /// when they added the conversation themselves.
+    case projectReply(replyTo: SharedMailRef, mode: MailReplyMode, ownThreadId: String?)
 }
 
 /// The progress of sending a message; `failed` keeps the draft so that sending again is possible.

@@ -9,6 +9,7 @@ struct NewItemSheet: View {
     // MARK: - Dependencies
     let databaseKey: String?
     let databaseName: String
+    var initialName = ""
     let create: (String) -> Void
     @Environment(\.dismiss)
     private var dismiss
@@ -45,7 +46,10 @@ struct NewItemSheet: View {
             }
         }
         .presentationDetents([.medium])
-        .onAppear { focused = true }
+        .onAppear {
+            name = initialName
+            focused = true
+        }
         .accessibilityIdentifier(CollectionsIdentifiers.newItemSheet)
     }
 }
@@ -57,7 +61,11 @@ private extension NewItemSheet {
         switch databaseKey {
         case DatabaseKey.books: Text("collection.add.book", bundle: .module)
         case DatabaseKey.movies: Text("collection.add.movie", bundle: .module)
-        default: Text(String(format: String(localized: "collection.add.item", bundle: .module), databaseName))
+        default: Text(String(
+            format: String(localized: "collection.add.item", bundle: .module),
+            locale: .current,
+            databaseName
+        ))
         }
     }
 

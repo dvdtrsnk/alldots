@@ -69,12 +69,30 @@ describe("findHttpsUrl", () => {
     expect(findHttpsUrl(text)).toBe(expected);
   });
 
+  it("finds a link ending in a long run of punctuation in linear time", () => {
+    const text = `https://${".".repeat(200_000)}a`;
+    const startedAt = Date.now();
+
+    expect(findHttpsUrl(text)).toBe(text);
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+  });
+
   it.each([
     ["no link", "Goulash with dumplings"],
     ["an http link", "http://recipes.example.com/goulash"],
     ["an empty text", ""],
   ])("finds nothing in %s", (_label, text) => {
     expect(findHttpsUrl(text)).toBeNull();
+  });
+
+  it.each([
+    ["a long run of punctuation inside the link", `https://a${".".repeat(60_000)}x`, `https://a${".".repeat(60_000)}x`],
+    ["a long run of trailing punctuation", `see https://a${".".repeat(60_000)}`, "https://a"],
+  ])("returns promptly for %s", (_label, text, expected) => {
+    const started = performance.now();
+
+    expect(findHttpsUrl(text)).toBe(expected);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 
@@ -141,6 +159,22 @@ describe("readPage", () => {
   it("skips an og:image content that is not a URL against the page and finds none when no tag is left", () => {
     // `new URL` refuses a relative reference against a base that is not a URL.
     expect(readPage(`<meta property="og:image" content="/a.jpg">`, "not a base").imageUrl).toBeNull();
+  });
+
+  it("reads the og:image tag and not a <metadata> tag in front of it", () => {
+    const page = readPage(
+      `<metadata property="og:image" content="/wrong.jpg"><meta property="og:image" content="/right.jpg">`,
+      "https://recipes.example.com/",
+    );
+
+    expect(page.imageUrl).toBe("https://recipes.example.com/right.jpg");
+  });
+
+  it("returns promptly for a page of unterminated meta tags", () => {
+    const started = performance.now();
+
+    expect(readPage("<meta ".repeat(30_000), "https://recipes.example.com/").imageUrl).toBeNull();
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 

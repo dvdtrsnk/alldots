@@ -8,7 +8,7 @@ extension SmokeFlowTests {
     @MainActor
     func testAProjectMovesBetweenTheSectionsOfProjectsByDragAndDrop() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Projects")
         let allProjects = app.descendants(matching: .any)[OverviewIdentifiers.rowPrefix + "allProjects"].firstMatch
@@ -17,12 +17,12 @@ extension SmokeFlowTests {
 
         let headings = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", CollectionsIdentifiers.sectionPrefix))
-        XCTAssertTrue(headings.firstMatch.waitForExistence(timeout: 15), "Projects must be sectioned by their tags")
-        try XCTSkipUnless(headings.count >= 2, "Projects have a single section")
         let firstRow = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", CollectionsIdentifiers.rowPrefix))
             .firstMatch
-        try XCTSkipUnless(firstRow.waitForExistence(timeout: 10), "Projects hold no project")
+        try XCTSkipUnless(firstRow.waitForExistence(timeout: 15), "Projects hold no project")
+        XCTAssertTrue(headings.firstMatch.waitForExistence(timeout: 15), "Projects must be sectioned by their tags")
+        try XCTSkipUnless(headings.count >= 2, "Projects have a single section")
         let row = app.descendants(matching: .any)[firstRow.identifier].firstMatch
         let origin = try XCTUnwrap(Self.section(of: row, among: headings), "The project must sit in a section")
         let target = try XCTUnwrap(
@@ -46,15 +46,16 @@ extension SmokeFlowTests {
     }
 
     // MARK: - Helpers
-    /// Lifts `element` with a long press and drops it on `target`, holding over it so the drop lands there.
+    /// Lifts `element` with a long press and drops it on `target`, holding over it so the drop lands there. A project
+    /// row has a context menu too, which a hold of a second or more opens instead of lifting the row.
     @MainActor
-    private static func drag(_ element: XCUIElement, onto target: XCUIElement) {
-        element.press(forDuration: 1.2, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 1)
+    static func drag(_ element: XCUIElement, onto target: XCUIElement) {
+        element.press(forDuration: 0.6, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 1)
     }
 
     /// The identifier of the section heading right above `row`; nil when no heading is above it.
     @MainActor
-    private static func section(of row: XCUIElement, among headings: XCUIElementQuery) -> String? {
+    static func section(of row: XCUIElement, among headings: XCUIElementQuery) -> String? {
         guard row.exists else { return nil }
         let top = row.frame.minY
         return headings.allElementsBoundByIndex
@@ -65,7 +66,7 @@ extension SmokeFlowTests {
 
     /// Whether `condition` holds within fifteen seconds, checked every half second.
     @MainActor
-    private static func waitUntil(_ condition: () -> Bool) -> Bool {
+    static func waitUntil(_ condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             if condition() { return true }

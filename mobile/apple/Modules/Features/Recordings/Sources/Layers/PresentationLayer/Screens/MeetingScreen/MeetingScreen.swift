@@ -4,9 +4,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The page of an event: when and where it is, the tasks it hosts and the ones its transcripts suggest, a way to its
-/// notes, its recordings with the way to record or import one, its people, and its project and company. What the
-/// person records here belongs to the event. The app shows it beside the event's Podrobnosti, and the switch between
-/// the two edits the event.
+/// notes, its recordings with the way to record or import one, its people outside a shared project, and its project and
+/// company. What the person records here belongs to the event. The app shows it beside the event's Podrobnosti, and the
+/// switch between the two edits the event. The suggestions, the recordings and the recorder belong to the Transcripts app module and
+/// are left out while it is switched off (`MeetingState.showsRecordings`, `MeetingState.showsRecorder(_:)`), except a
+/// recorder that holds a take, which stays until the take ends.
 struct MeetingScreen: View {
 
     // MARK: - Dependencies
@@ -35,11 +37,13 @@ struct MeetingScreen: View {
             .inlineNavigationTitle()
             .navigationBarBackButtonHidden(recorder.state.busy)
             .safeAreaInset(edge: .bottom) {
-                RecorderPanel(
-                    recorder: recorder,
-                    context: .event(title: viewModel.state.title),
-                    showsRecordButton: false
-                )
+                if state.showsRecorder(recorder.state) {
+                    RecorderPanel(
+                        recorder: recorder,
+                        context: .event(title: viewModel.state.title),
+                        showsRecordButton: false
+                    )
+                }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie]) { result in
                 if case .success(let url) = result { recorder.sendImport(of: url) }
@@ -57,6 +61,7 @@ struct MeetingScreen: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.meetingScreen)
+            .holdsScreen(recorder.state.phase != .idle || importing || !draft.isEmpty)
             .task { await viewModel.observe() }
             .task { await recorder.observe { viewModel.send(.refresh) } }
     }
@@ -80,12 +85,12 @@ extension MeetingScreen {
                 headerSection
                 tasksSection
                 notesSection
-                recordingsSection
-                peopleSection
+                if state.showsRecordings { recordingsSection }
+                if state.showsPeople { peopleSection }
                 contextSection
             }
             .groupedListStyle()
-            .refreshable { await viewModel.refresh() }
+            .refreshesInBackground { await viewModel.refresh() }
         }
     }
 
@@ -144,10 +149,12 @@ extension MeetingScreen {
                                 due: "2026-10-30",
                                 busy: false
                             )
-                        ]
+                        ],
+                        transcriptsEnabled: true
                     )
                 ),
-                router: PreviewRecordingsRouter()
+                router: PreviewRecordingsRouter(),
+                pageRefused: {}
             ),
             recorder: RecorderViewModel(model: ScriptedRecorderScreenModel(state: RecorderState()))
         )

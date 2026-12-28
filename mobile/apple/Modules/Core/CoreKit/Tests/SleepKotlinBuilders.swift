@@ -13,6 +13,7 @@ enum SleepKotlin {
         var night: SharedSDK.SleepNightItem?
         var editor: SharedSDK.SleepDraft?
         var nightDraft: SharedSDK.SleepDraft?
+        var triggers: [SharedSDK.SleepTriggerItem] = []
     }
 
     static func plan() -> SharedSDK.SleepPlanItem {
@@ -22,10 +23,11 @@ enum SleepKotlin {
         )
     }
 
-    static func night(reminder: Int32?) -> SharedSDK.SleepNightItem {
+    static func night(reminder: Int32?, skippedTriggerIds: [String] = []) -> SharedSDK.SleepNightItem {
         SharedSDK.SleepNightItem(
             night: "2026-10-16", planName: "Weekdays", bedMinutes: 1380, wakeMinutes: 405,
-            durationMinutes: 465, alarm: true, changed: false, reminderMinutes: reminder.map { KotlinInt(int: $0) }
+            durationMinutes: 465, alarm: true, changed: false, reminderMinutes: reminder.map { KotlinInt(int: $0) },
+            skippedTriggerIds: skippedTriggerIds
         )
     }
 
@@ -65,6 +67,8 @@ enum SleepKotlin {
             goalMinutes: 480,
             prepReminder: true,
             prepReminderMinutes: 30,
+            turnsOffSleepFocus: true,
+            shortcutTriggers: parts.triggers,
             goalOptions: [450, 480],
             reminderLeadOptions: [30, 45],
             plans: parts.plans,

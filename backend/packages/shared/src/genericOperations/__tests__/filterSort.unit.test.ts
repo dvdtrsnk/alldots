@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { filterNodeSchema, sortSpecSchema, type FilterNode } from "../filterSort.js";
 import { DatabaseQueryInputSchema } from "../schemas.js";
+import { validationIssueField } from "../validationIssueField.js";
 
 function buildNotChain(depth: number): FilterNode {
   let node: FilterNode = { type: "equals", property: "status", value: "done" };
@@ -88,6 +89,90 @@ describe("relation emptiness schema", () => {
       expect(filterNodeSchema.safeParse({ type: "relation_is_empty", property: "projects", ...override }).success).toBe(
         false,
       );
+    },
+  );
+});
+
+describe("relation_in_project_subtree schema", () => {
+  const value = "11111111-1111-4111-8111-111111111111";
+
+  it("accepts a relation property and a project id, also nested in a group", () => {
+    const node = { type: "relation_in_project_subtree", property: "project", value };
+    expect(filterNodeSchema.parse(node)).toEqual(node);
+    expect(filterNodeSchema.safeParse({ type: "and", nodes: [node, { type: "not", node }] }).success).toBe(true);
+  });
+
+  it.each([
+    { value: undefined },
+    { value: "not-a-uuid" },
+    { value: 1 },
+    { value: ["11111111-1111-4111-8111-111111111111"] },
+    { property: undefined },
+    { property: "" },
+    { property: 1 },
+    { path: ["project", "company"] },
+    { extra: true },
+  ])("rejects the malformed condition %j", (override) => {
+    expect(
+      filterNodeSchema.safeParse({ type: "relation_in_project_subtree", property: "project", value, ...override })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe("relation_path_in_project_subtree schema", () => {
+  const value = "11111111-1111-4111-8111-111111111111";
+  const valid = { type: "relation_path_in_project_subtree", path: ["event", "project"], value };
+
+  it("accepts exactly two relation keys and a project id, also nested in a group", () => {
+    expect(filterNodeSchema.parse(valid)).toEqual(valid);
+    expect(filterNodeSchema.safeParse({ type: "and", nodes: [valid, { type: "not", node: valid }] }).success).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    { path: [] },
+    { path: ["event"] },
+    { path: ["event", "project", "company"] },
+    { path: ["", "project"] },
+    { path: ["event", ""] },
+    { path: [42, "project"] },
+    { path: ["event", null] },
+    { path: "event.project" },
+    { path: undefined },
+    { value: undefined },
+    { value: "not-a-uuid" },
+    { value: 1 },
+    { value: null },
+    { property: "project" },
+    { extra: true },
+  ])("rejects the malformed condition %j", (override) => {
+    expect(filterNodeSchema.safeParse({ ...valid, ...override }).success).toBe(false);
+  });
+
+  it.each([
+    { path: [] },
+    { path: ["event"] },
+    { path: ["event", "project", "company"] },
+    { path: [42, "project"] },
+    { path: "event.project" },
+    { path: undefined },
+    { value: "not-a-uuid" },
+    { value: undefined },
+    { extra: true },
+  ])(
+    "names filter for the malformed condition %j, as the other path condition does, also inside a group",
+    (override) => {
+      for (const filter of [
+        { ...valid, ...override },
+        { type: "not", node: { type: "and", nodes: [{ ...valid, ...override }] } },
+      ]) {
+        const parsed = filterNodeSchema.safeParse(filter);
+        expect(parsed.success).toBe(false);
+        if (parsed.success) throw new Error("Expected the condition to be refused");
+        expect(validationIssueField(parsed.error.issues)).toBe("filter");
+      }
     },
   );
 });

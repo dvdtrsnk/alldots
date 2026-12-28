@@ -1,10 +1,13 @@
 import CoreKit
 import DesignSystem
+import NoteEditor
 import SwiftUI
 
-/// The layout of a project over the generic item: its status, title, deadline and tags, its notes, the agent that
-/// works in it, its tasks and the collections connected to it. The tasks, the mail, the notes and the agent are
-/// screens of other features, reached through the router.
+/// The layout of a project over the generic item, as the diary lays out a day: sections straight on the page. Its
+/// title is in the navigation bar and everything else the project has is in its settings. The page holds the entry to
+/// its tasks, on a project of a space the mail of the project, the projects below it, the collections that can
+/// point at it, and its notes edited in place. The tasks, the mail and the agent are screens of other features, reached
+/// through the router.
 struct ProjectContent: View {
 
     // MARK: - Dependencies
@@ -12,44 +15,70 @@ struct ProjectContent: View {
     let header: ItemHeader
     let send: (ItemAction) -> Void
     let show: (ProjectDestination) -> Void
+    let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    /// Opens the subpages linked from the notes.
+    let noteRouter: any NoteEditorRouting
+    /// The screen's, which shows the check that ends the editing in its bar.
+    let noteFocus: NoteEditorFocus
+    /// The screen's, whose bar has the settings button.
+    @Binding var isShowingSettings: Bool
 
     // MARK: - State
-    @State private var titleDraft = ""
-    @FocusState private var isEditingTitle: Bool
-    @State private var isShowingSettings = false
+    /// The sections the person opened or closed from what the page shows by default.
+    @State private var flipped: Set<PageSection> = []
+    /// Counts the sections the person opened or closed, for their haptic.
+    @State private var folds = 0
+    @Environment(\.spaceControls)
+    private var controls
+
+    /// The sections that open and close.
+    enum PageSection: Hashable {
+        case subprojects, related, personalLinks
+
+        var isOpenByDefault: Bool { self != .related }
+    }
 
     // MARK: - Body
     var body: some View {
-        List {
-            Section { titleBlock.listRowBackground(Color.clear) }
-            Section(header: Text("project.notes", bundle: .module)) {
-                PagePanel(page: state.page, placeholder: "project.notes.placeholder", send: send)
-                destination("project.notes.open", symbol: "doc.text", to: .notes)
-            }
-            Section {
-                destination("project.agent", symbol: "sparkles", to: .agent)
-            }
-            Section(header: Text("project.tasks", bundle: .module)) {
-                destination("project.tasks.all", symbol: "checkmark.circle", to: .tasks)
-            }
-            RelatedSection(related: state.related, send: send)
-            // A project of a system module (it carries `systemActive`) is deactivated in its settings, never deleted.
-            if field("systemActive")?.content ?? .empty == .empty {
-                Section {
-                    Button(role: .destructive) { send(.deletion(.request)) } label: {
-                        Text("item.delete", bundle: .module)
-                    }
-                    .accessibilityIdentifier(CollectionsIdentifiers.deleteButton)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Spacing.large) {
+                if header.isShared {
+                    SharedProjectLine { show(.sharing) }
                 }
+                if let parent = state.project?.parent {
+                    ProjectParentButton(parent: parent) { show(.project(parent)) }
+                }
+                ProjectLinkHeading(
+                    title: "project.tasks",
+                    identifier: CollectionsIdentifiers.projectTasks,
+                    open: { show(.tasks) }
+                )
+                if state.inSpace {
+                    ProjectLinkHeading(
+                        title: "project.linkedMail",
+                        identifier: CollectionsIdentifiers.projectLinkedMail,
+                        open: { show(.linkedMail) }
+                    )
+                }
+                relatedSection
+                if !state.personalLinks.isEmpty {
+                    PersonalLinksSection(
+                        groups: state.personalLinks,
+                        related: state.related,
+                        isOpen: binding(.personalLinks),
+                        send: send
+                    )
+                }
+                contentSection
+                AttributionSection(state: state)
             }
+            .padding(.horizontal, Theme.Spacing.medium)
+            .padding(.vertical, Theme.Spacing.medium)
         }
-        .toolbar {
-            PlainToolbarItem(placement: .primaryAction) {
-                Button { isShowingSettings = true } label: { Image(systemName: "slider.horizontal.3") }
-                    .accessibilityLabel(Text("project.settings", bundle: .module))
-                    .accessibilityIdentifier(CollectionsIdentifiers.projectSettings)
-            }
-        }
+        .scrollDismissesKeyboard(.interactively)
+        .foldFeedback(folds)
+        .noteFormatBar(noteFocus)
+        .closeOfferAlert(state.project, isEnabled: !isShowingSettings, send: send)
         .sheet(isPresented: $isShowingSettings) {
             ProjectSettingsSheet(
                 state: state,
@@ -58,82 +87,128 @@ struct ProjectContent: View {
                 openMailSignals: {
                     isShowingSettings = false
                     show(.mailSignals)
+                },
+                openAgent: {
+                    isShowingSettings = false
+                    show(.agent)
                 }
             )
         }
-        .onAppear { titleDraft = header.title }
-        .onChange(of: header.title) { _, title in titleDraft = title }
     }
 }
 
-// MARK: - Subviews
+// MARK: - Names
+extension ProjectContent {
+
+    /// The mail of a shared project below a personal one is named after that project, beside the person's own.
+    static func title(of collection: RelatedView) -> String {
+        collection.projectMail.map { "\(collection.name) \u{00B7} \($0.projectName)" } ?? collection.name
+    }
+}
+
+// MARK: - Sections
 private extension ProjectContent {
 
-    var titleBlock: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-            statusButton
-            TextField(text: $titleDraft, axis: .vertical) { Text("item.title.placeholder", bundle: .module) }
-                .font(.largeTitle.bold())
-                .focused($isEditingTitle)
-                .singleLineTitle($titleDraft) { renameTitle() }
-                .accessibilityIdentifier(CollectionsIdentifiers.itemTitle)
-            if let deadline {
-                Text(deadline)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.Colors.secondaryText)
-            }
-            tagChips
+    /// The collections that can point at the project, each with the number of its items there; the tasks and the
+    /// subprojects are in a group of their own.
+    var collections: [RelatedView] {
+        state.related.filter {
+            $0.databaseKey != DatabaseKey.tasks && $0.databaseKey != DatabaseKey.projects
         }
     }
 
-    /// The project's tags as chips; nothing while it has none.
-    @ViewBuilder var tagChips: some View {
-        if case .choices(let tags) = field("tags")?.content {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Theme.Spacing.small) {
-                    ForEach(tags, id: \.key) { tag in
-                        let color = Color(hex: tag.color) ?? Theme.Colors.accent
-                        FilterChip(title: tag.label, color: color) { EmptyView() }
+    var hasSubprojects: Bool { !(state.project?.subprojects.isEmpty ?? true) }
+
+    @ViewBuilder var relatedSection: some View {
+        if !collections.isEmpty || hasSubprojects {
+            ProjectSection(
+                title: "item.related",
+                isOpen: binding(.related),
+                identifier: CollectionsIdentifiers.projectRelated
+            ) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+                    if let project = state.project {
+                        SubprojectsSection(
+                            project: project,
+                            isOpen: binding(.subprojects),
+                            send: send,
+                            open: { show(.project($0)) }
+                        )
                     }
+                    ForEach(collections) { collection in relatedRow(collection) }
                 }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(CollectionsIdentifiers.projectTags)
         }
     }
 
-    /// Return in the title ends its editing and renames the item.
-    func renameTitle() {
-        isEditingTitle = false
-        send(.edit(.rename(titleDraft)))
+    /// What the badge of a related collection shows: its number of items, nothing for a collection with none.
+    static func badge(of total: Int) -> Int? {
+        total == 0 ? nil : total
     }
 
-    @ViewBuilder var statusButton: some View {
-        if case .choices(let options) = field("status")?.content, let status = options.first {
-            Button { isShowingSettings = true } label: { StatusPill(option: status) }.buttonStyle(.plain)
+    func relatedRow(_ collection: RelatedView) -> some View {
+        ProjectLinkHeading(
+            heading: ProjectHeading(
+                verbatim: Self.title(of: collection),
+                count: Self.badge(of: collection.count),
+                level: .two
+            ),
+            identifier: CollectionsIdentifiers.relatedPrefix + collection.databaseId
+        ) { send(
+                .navigate(
+                    .openRelated(databaseId: collection.databaseId, projectId: collection.projectMail?.projectId)
+                )
+            ) }
+    }
+
+    /// The notes of the project, edited in place under a divider.
+    var contentSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+            Divider()
+            NoteEditorFactory.editor(
+                variant: .light,
+                focus: noteFocus,
+                makeModel: { makeNote(.page(itemId: header.itemId, titleEditable: false)) },
+                router: noteRouter
+            )
+            .id(header.itemId)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// "until 31. 1." for a project with a deadline.
-    var deadline: String? {
-        guard case .day(let iso) = field("date")?.content else { return nil }
-        return String(format: String(localized: "project.deadline", bundle: .module), FieldFormat().day(iso))
-    }
-
-    func field(_ key: String) -> FieldView? {
-        state.fields.first { $0.propertyKey == key }
-    }
-
-    func destination(_ title: LocalizedStringKey, symbol: String, to destination: ProjectDestination) -> some View {
-        Button { show(destination) } label: {
-            HStack {
-                Label { Text(title, bundle: .module) } icon: { Image(systemName: symbol) }
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+    /// Whether `section` is open: as the page shows it by default, unless the person flipped it.
+    func binding(_ section: PageSection) -> Binding<Bool> {
+        Binding(
+            get: { flipped.contains(section) != section.isOpenByDefault },
+            set: { isOpen in
+                folds += 1
+                if isOpen == section.isOpenByDefault { flipped.remove(section) } else { flipped.insert(section) }
             }
-            .contentShape(Rectangle())
-        }
-        .listRowButton()
-        .foregroundStyle(.primary)
+        )
+    }
+}
+
+// MARK: - Preview
+#Preview("Project of an owned space") {
+    let header = ItemHeader(
+        itemId: "p1",
+        databaseId: "projects",
+        databaseKey: "projects",
+        databaseName: "Projects",
+        icon: nil,
+        color: nil,
+        title: "Garden"
+    )
+    NavigationStack {
+        ProjectContent(
+            state: ItemState(phase: .content, header: header, inSpace: true, ownsSpace: true),
+            header: header,
+            send: { _ in },
+            show: { _ in },
+            makeNote: { _ in ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .content, maxIndent: 6)) },
+            noteRouter: NoSubpagesRouter(),
+            noteFocus: NoteEditorFocus(),
+            isShowingSettings: .constant(false)
+        )
     }
 }

@@ -50,7 +50,8 @@ extension SharedAppModulesSettingsScreenModel {
         AppModulesSettingsState(
             phase: phase(state.phase),
             failure: state.failure.map(FailureKind.init),
-            modules: state.modules.map(module)
+            modules: state.modules.map(module),
+            saving: state.saving
         )
     }
 
@@ -71,6 +72,10 @@ extension SharedAppModulesSettingsScreenModel {
         case .books: .books
         case .movies: .movies
         case .recipes: .recipes
+        case .transcripts: .transcripts
+        case .finance: .finance
+        case .habits: .habits
+        case .appBlocking: .appBlocking
         }
     }
 
@@ -79,6 +84,10 @@ extension SharedAppModulesSettingsScreenModel {
         case .books: .books
         case .movies: .movies
         case .recipes: .recipes
+        case .transcripts: .transcripts
+        case .finance: .finance
+        case .habits: .habits
+        case .appBlocking: .appBlocking
         }
     }
 

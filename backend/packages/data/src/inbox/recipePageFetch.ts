@@ -32,11 +32,17 @@ export interface FetchCappedOptions {
   timeoutMs: number;
 }
 
+const TRAILING_PUNCTUATION = ".,;:!?)]}";
+
 /** The first `https:` URL in `text`, without surrounding sentence punctuation, or `null`. */
 export function findHttpsUrl(text: string): string | null {
   const match = /https:\/\/[^\s<>"'`]+/i.exec(text);
   if (!match) return null;
-  return match[0].replace(/[.,;:!?)\]}]+$/, "");
+  const url = match[0];
+  let end = url.length;
+  // A loop, not a `$`-anchored replace: that retries from every punctuation character and is quadratic on a long run.
+  while (end > 0 && TRAILING_PUNCTUATION.includes(url.charAt(end - 1))) end -= 1;
+  return url.slice(0, end);
 }
 
 /** Releases an unread response body; a failure is logged by name and dropped. */
@@ -134,7 +140,14 @@ function decodeEntities(text: string): string {
 }
 
 function findImageUrl(html: string, pageUrl: string): string | null {
-  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+  // Each tag ends at the next `>`; once none is left no later `<meta` has one either, so the scan stops instead of
+  // rescanning the rest of the page from every unterminated `<meta`.
+  const metaStart = /<meta\b/gi;
+  for (let found = metaStart.exec(html); found !== null; found = metaStart.exec(html)) {
+    const end = html.indexOf(">", found.index);
+    if (end === -1) break;
+    const tag = html.slice(found.index, end + 1);
+    metaStart.lastIndex = end + 1;
     if (!/\bproperty\s*=\s*["']og:image["']/i.test(tag)) continue;
     const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
     const value = content?.[1] ?? content?.[2];
@@ -149,14 +162,8 @@ function findImageUrl(html: string, pageUrl: string): string | null {
   return null;
 }
 
-/** Tags that start a new line of text: the text on either side is never one word. */
-const BLOCK_TAG =
-  /<(\/?)(p|div|br|hr|li|ul|ol|dl|dt|dd|h[1-6]|tr|td|th|table|section|article|header|footer|blockquote|pre)\b/gi;
-
 /** A page's visible text for the model (cut at `MAX_PAGE_TEXT_CHARS`) and its absolute `og:image` URL, or `null`. */
 export function readPage(html: string, pageUrl: string): { text: string; imageUrl: string | null } {
-  // Stripping a tag leaves no space behind, so a space goes in front of every block tag first.
-  const spaced = html.replace(BLOCK_TAG, " <$1$2");
-  const text = decodeEntities(htmlToPlainText(spaced)).replace(/\s+/g, " ").trim().slice(0, MAX_PAGE_TEXT_CHARS);
+  const text = htmlToPlainText(html).replace(/\s+/g, " ").trim().slice(0, MAX_PAGE_TEXT_CHARS);
   return { text, imageUrl: findImageUrl(html, pageUrl) };
 }

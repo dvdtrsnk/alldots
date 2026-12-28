@@ -137,15 +137,13 @@ try {
     withTransaction(pool, (client) => getItemById(client, filesId, id)),
   );
   const transcriptId = z.uuid().parse(source?.computed.create);
-  const prepare = z
-    .object({ normalizedBlobId: z.uuid(), playbackBlobId: z.uuid().optional() })
-    .parse(source?.computed.prepare);
+  const prepare = z.object({ normalizedBlobId: z.uuid(), playbackBlobId: z.uuid() }).parse(source?.computed.prepare);
   const result = {
     mode: request.mode,
     fileItemId: id,
     transcriptId,
     normalizedBlobId: prepare.normalizedBlobId,
-    ...(prepare.playbackBlobId ? { playbackBlobId: prepare.playbackBlobId } : {}),
+    playbackBlobId: prepare.playbackBlobId,
     diarizeCalls,
     transcribeCalls,
     summaryCalls,

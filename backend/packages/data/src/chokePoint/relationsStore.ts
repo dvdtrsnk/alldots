@@ -147,6 +147,8 @@ export async function listRelationPropertiesTargetingDatabase(
 }
 
 export interface CreateItemRelationInput {
+  /** The id a new edge of `insertItemRelationIfAbsent` gets; a new one when absent. */
+  id?: string;
   relationDefinitionId: string;
   itemA: string;
   itemB: string;
@@ -200,11 +202,11 @@ export async function insertItemRelationIfAbsent(
   if (!definition) throw new NotFoundError(`Relation definition ${input.relationDefinitionId} not found`);
   try {
     const { rows } = await client.query<ItemRelationDbRow>(
-      `INSERT INTO item_relations (relation_definition_id, item_a, item_b, metadata)
-       VALUES ($1, $2, $3, $4::jsonb)
+      `INSERT INTO item_relations (id, relation_definition_id, item_a, item_b, metadata)
+       VALUES (coalesce($5::uuid, gen_random_uuid()), $1, $2, $3, $4::jsonb)
        ON CONFLICT (relation_definition_id, item_a, item_b) DO NOTHING
        RETURNING id, relation_definition_id, item_a, item_b, metadata`,
-      [input.relationDefinitionId, input.itemA, input.itemB, JSON.stringify(input.metadata ?? {})],
+      [input.relationDefinitionId, input.itemA, input.itemB, JSON.stringify(input.metadata ?? {}), input.id ?? null],
     );
     return rows[0] ? mapItemRelationRow(rows[0]) : null;
   } catch (err) {
@@ -262,6 +264,14 @@ export async function tryLockRelationDefinition(client: PoolClient, definitionId
   );
   if (typeof rows[0]?.locked !== "boolean") throw new Error("Missing relation admission result");
   return rows[0].locked;
+}
+
+/**
+ * The lock `enforce_relation_cardinality` takes on every edge insert, taken blocking and held to the end of the
+ * transaction, for a writer that must hold it before it reads what the insert depends on.
+ */
+export async function lockRelationDefinition(client: PoolClient, definitionId: string): Promise<void> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [definitionId]);
 }
 
 /** Locks the addressed source side of a relation snapshot in deterministic edge order. */

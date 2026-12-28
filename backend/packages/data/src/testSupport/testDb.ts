@@ -16,15 +16,17 @@ export {
   bindToTenantZero,
   createRuntimeRolePool,
   createTenantZeroUser,
+  createTestSpace,
   createTestTenant,
   getTenantZeroId,
   inTenantZero,
   setTenantAiBudget,
+  setTestTenantStatus,
   tenantForNextTestUser,
   tenantZeroSessionOptions,
   withTenantTransaction,
 } from "./tenantFixtures.js";
-export { enableAppModulesForTest, setAppModulesForTest } from "./appModuleFixtures.js";
+export { allAppModules, enableAppModulesForTest, setAppModulesForTest } from "./appModuleFixtures.js";
 export { readSchemaState, type SchemaState } from "./schemaStateFixtures.js";
 export {
   seedAppModuleLeakData,
@@ -38,6 +40,16 @@ export { recordingTransport, sendAdapters, transportFor } from "./mailSendFakes.
 export { stubDnsLookup, type DnsLookupStub } from "./dnsLookupStub.js";
 export { writePageTextBlocks } from "./pageFixtures.js";
 export { createSeriesOccurrence, startTaskSeries } from "./taskSeriesFixtures.js";
+export { createTranscriptRecord } from "./transcriptFixtures.js";
+export {
+  TRANSCRIPTION_ASR_TEXT,
+  TRANSCRIPTION_CHECKPOINT_COMPUTED_KEYS,
+  TRANSCRIPTION_RECOMMENDATION_REASON,
+  UNRELATED_COMPUTED_KEY,
+  UNRELATED_COMPUTED_VALUE,
+  transcriptionCheckpointKeysOf,
+  writeTranscriptionCheckpoints,
+} from "./transcriptionCheckpointFixtures.js";
 export { finishTickRunWithMessage, getOrCreateTickThread } from "../semp/sempTickThreadStore.js";
 export {
   registerItemCreateHook,
@@ -92,7 +104,7 @@ export async function resetDatabase(pool: Pool): Promise<void> {
       EXECUTE 'TRUNCATE ' || tables || ' RESTART IDENTITY CASCADE';
     END $$;
   `);
-  await pool.query("INSERT INTO tenants (id, status) VALUES ($1, 'active')", [getTenantZeroId()]);
+  await pool.query("INSERT INTO tenants (id, kind, status) VALUES ($1, 'personal', 'active')", [getTenantZeroId()]);
   await pool.query(`TRUNCATE graphile_worker._private_jobs RESTART IDENTITY CASCADE`);
 }
 

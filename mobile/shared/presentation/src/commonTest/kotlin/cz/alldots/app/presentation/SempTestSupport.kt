@@ -1,6 +1,9 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.SempTaskRule
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApproval
 import cz.alldots.app.domain.SempApprovalCall
@@ -10,6 +13,7 @@ import cz.alldots.app.domain.SempApprovalRepository
 import cz.alldots.app.domain.SempApprovalRisk
 import cz.alldots.app.domain.SempApprovalSource
 import cz.alldots.app.domain.SempApprovalStatus
+import cz.alldots.app.domain.SempApprovalTenants
 import cz.alldots.app.domain.SempApprovalsPage
 import cz.alldots.app.domain.SempChange
 import cz.alldots.app.domain.SempChangeKind
@@ -19,12 +23,15 @@ import cz.alldots.app.domain.SempDriftChoice
 import cz.alldots.app.domain.SempGuidance
 import cz.alldots.app.domain.SempGuidanceDocument
 import cz.alldots.app.domain.SempGuidanceSave
+import cz.alldots.app.domain.SempHandoff
+import cz.alldots.app.domain.SempHandoffOutcome
 import cz.alldots.app.domain.SempMessage
 import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempMessagesPage
 import cz.alldots.app.domain.SempProjectAgentRepository
 import cz.alldots.app.domain.SempProjectRun
 import cz.alldots.app.domain.SempProjectTask
+import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
 import cz.alldots.app.domain.SempRepository
@@ -45,6 +52,10 @@ import cz.alldots.app.domain.SempStatusSummary
 import cz.alldots.app.domain.SempStep
 import cz.alldots.app.domain.SempStepApproval
 import cz.alldots.app.domain.SempStepStatus
+import cz.alldots.app.domain.SempTaskChange
+import cz.alldots.app.domain.SempTaskDraft
+import cz.alldots.app.domain.SempTaskTrigger
+import cz.alldots.app.domain.SempTaskWrite
 import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadRow
@@ -52,9 +63,17 @@ import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempThreadsQuery
 import cz.alldots.app.domain.SempTickHeader
 import cz.alldots.app.domain.SempToolGrant
+import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
 
 fun sempContent(): RepositoryResult.Content<Unit> = RepositoryResult.Content(Unit)
 
@@ -83,6 +102,14 @@ fun sempUser(id: String, text: String, at: String, context: List<SempContextRef>
     steps = emptyList(),
     incomplete = false,
     error = null,
+)
+
+/** The system message that ends a hand-off to the space [spaceId]. */
+fun sempHandoff(id: String, at: String, outcome: SempHandoffOutcome, spaceId: String) = sempUser(id, "", at).copy(
+    role = SempRole.SYSTEM,
+    text = null,
+    systemKey = "handoff.outcome",
+    handoff = SempHandoff(outcome, spaceId, "Rodina", "Trip", "r-$id"),
 )
 
 fun sempReply(
@@ -122,8 +149,8 @@ fun sempStep(
     approval: SempStepApproval? = null,
 ) = SempStep(status, durationMs, approvalId, approval)
 
-fun sempChange(label: String? = "Send invoice") =
-    SempChange("i1", "d1", SempChangeKind.UPDATED, label, "tasks", active = true)
+fun sempChange(label: String? = "Send invoice", tenant: Tenant? = null) =
+    SempChange("i1", "d1", SempChangeKind.UPDATED, label, "tasks", active = true, tenant = tenant)
 
 fun sempChip(label: String = "Send invoice") = SempContextRef(SempRefKind.ITEM, "i1", "d1", "tasks", label, true)
 
@@ -177,8 +204,17 @@ class FakeSempRepository(
     private var messageIndex = 0
     private var sendIndex = 0
 
+    /** The next list of threads waits for it and then answers what the server held when it was asked. */
+    var holdNextThreads: CompletableDeferred<Unit>? = null
+
     override suspend fun threads(query: SempThreadsQuery): RepositoryResult<SempThreadsPage> {
         threadQueries += query
+        holdNextThreads?.let { gate ->
+            holdNextThreads = null
+            val asked = threadsAnswer
+            gate.await()
+            return asked
+        }
         return threadsAnswer
     }
 
@@ -223,8 +259,19 @@ class FakeSempStatusRepository(
 ) : SempStatusRepository {
     var reportCalls = 0
 
+    /** The next read waits until this completes before it answers; it takes it, so the reads after answer at once. */
+    var holdNextReport: CompletableDeferred<Unit>? = null
+
+    /** While set, a read throws it, an exception the repository did not expect, instead of answering. */
+    var reportError: Exception? = null
+
     override suspend fun report(): RepositoryResult<SempStatusReport> {
         reportCalls += 1
+        holdNextReport?.let { gate ->
+            holdNextReport = null
+            gate.await()
+        }
+        reportError?.let { throw it }
         return reportAnswer
     }
 
@@ -274,6 +321,7 @@ fun sempRun(status: SempRunStatus = SempRunStatus.DONE, trigger: SempRunTrigger 
     approvalCount = 0,
     pendingApprovalCount = 0,
     errorSummary = null,
+    result = "The invoice is moved.",
     retriedByRunId = null,
     totalCostUsd = 0.021,
     costIsEstimate = false,
@@ -283,53 +331,188 @@ fun sempRun(status: SempRunStatus = SempRunStatus.DONE, trigger: SempRunTrigger 
 fun sempRunStep(id: String, title: String = "Step $id") =
     SempRunStep(id, SempRunStepKind.TOOL, SempRunStepState.OK, "t", 300, title, "summary", null, null)
 
+/** The spaces of the person, with the approval requests of each. */
+class FakeSempSpaces(vararg spaces: Space) {
+    var answer: RepositoryResult<List<Space>> = RepositoryResult.Content(spaces.toList())
+    var reads = 0
+
+    /** What the device tells when it finds a space gone. */
+    val lost = MutableSharedFlow<String>()
+    private val approvals = mutableMapOf<String, FakeSempApprovalRepository>()
+
+    /** The spaces whose requests were asked for. */
+    val asked: Set<String> get() = approvals.keys
+
+    /** While set, the list is not answered. */
+    var gate: CompletableDeferred<Unit>? = null
+
+    suspend fun list(): RepositoryResult<List<Space>> {
+        reads += 1
+        val listed = answer
+        gate?.await()
+        return listed
+    }
+
+    fun approvalsOf(spaceId: String): FakeSempApprovalRepository =
+        approvals.getOrPut(spaceId) { FakeSempApprovalRepository().apply { pending.clear() } }
+
+    /** The person has the space [spaceId] no longer, and the device tells it. */
+    suspend fun lose(spaceId: String) {
+        answer = RepositoryResult.Content((answer as RepositoryResult.Content).value.filterNot { it.id == spaceId })
+        lost.emit(spaceId)
+    }
+}
+
 class FakeSempApprovalRepository : SempApprovalRepository {
     var pending = mutableListOf(sempApproval())
     var decided = mutableListOf<SempApproval>()
     var listAnswer: RepositoryResult<SempApprovalsPage>? = null
+    var countAnswer: RepositoryResult<Int>? = null
+    var decideGate: CompletableDeferred<Unit>? = null
     var decideAnswer: RepositoryResult<SempApproval> =
         RepositoryResult.Content(
             sempApproval(status = SempApprovalStatus.APPROVED, execution = SempApprovalExecution.QUEUED),
         )
     val getAnswers = mutableListOf<RepositoryResult<SempApproval>>()
     var getCalls = 0
+
+    /** The next read of one request waits for it before it answers. */
+    var holdNextGet: CompletableDeferred<Unit>? = null
     val decisions = mutableListOf<Pair<String, Boolean>>()
     val listCalls = mutableListOf<Pair<Boolean, String?>>()
+    var listDelay = 0L
+
+    /** The next list, or count, waits for it and then answers what the server held when it was asked. */
+    var holdNextList: CompletableDeferred<Unit>? = null
+    var holdNextCount: CompletableDeferred<Unit>? = null
 
     override suspend fun list(pending: Boolean, cursor: String?): RepositoryResult<SempApprovalsPage> {
         listCalls += pending to cursor
-        return listAnswer ?: RepositoryResult.Content(SempApprovalsPage(if (pending) this.pending else decided, null))
+        holdNextList?.let { gate ->
+            holdNextList = null
+            val asked = answer(pending)
+            gate.await()
+            return asked
+        }
+        delay(listDelay)
+        return answer(pending)
     }
 
-    override suspend fun pendingCount(): RepositoryResult<Int> = RepositoryResult.Content(pending.size)
+    private fun answer(pending: Boolean): RepositoryResult<SempApprovalsPage> = listAnswer
+        ?: RepositoryResult.Content(SempApprovalsPage((if (pending) this.pending else decided).toList(), null))
+
+    override suspend fun pendingCount(): RepositoryResult<Int> {
+        val asked = pending.size
+        holdNextCount?.let { gate ->
+            holdNextCount = null
+            gate.await()
+        }
+        return countAnswer ?: RepositoryResult.Content(asked)
+    }
 
     override suspend fun get(approvalId: String): RepositoryResult<SempApproval> {
         val answer = getAnswers.getOrNull(getCalls) ?: getAnswers.lastOrNull()
             ?: RepositoryResult.Content(pending.first { it.id == approvalId })
         getCalls += 1
+        holdNextGet?.let { gate ->
+            holdNextGet = null
+            gate.await()
+        }
         return answer
     }
 
+    override suspend fun current(approvalId: String): RepositoryResult<SempApproval> = get(approvalId)
+
     override suspend fun decide(approvalId: String, approve: Boolean): RepositoryResult<SempApproval> {
         decisions += approvalId to approve
+        decideGate?.await()
         return decideAnswer
     }
 }
 
-class FakeSempProjectAgentRepository : SempProjectAgentRepository {
+@Suppress("LongParameterList") // Every field of a task a test names.
+fun sempTask(
+    id: String,
+    name: String = "Task $id",
+    enabled: Boolean = true,
+    thread: String? = "th-$id",
+    task: String = "Do $id",
+    rule: SempTaskRule? = SempTaskRule.DailyTime("08:30"),
+    label: String = "Daily",
+    onEvent: Boolean = false,
+) = SempProjectTask(
+    id = id,
+    name = name,
+    ruleLabel = label,
+    enabled = enabled,
+    threadId = thread,
+    lastAt = "2026-10-21T08:30:00.000Z",
+    lastFailed = false,
+    lastWaiting = false,
+    lastErrorSummary = null,
+    task = task,
+    rule = rule,
+    onEvent = onEvent,
+)
+
+fun SempSections.text(section: SempSection): String = when (section) {
+    SempSection.PURPOSE -> purpose
+    SempSection.ALLOWED -> allowed
+    SempSection.NOT_ALLOWED -> notAllowed
+    SempSection.GENERAL -> general
+}
+
+/** Leaves the field of [section] with [text] typed over [from], which is what the page shows unless a test says so. */
+fun SempProjectAgentViewModel.leave(
+    section: SempSection,
+    text: String,
+    from: String = state.value.sections.text(section),
+) = onAction(SempProjectAgentAction.SaveSection(section, from, text))
+
+class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTaskRepository {
     var guidanceAnswer: RepositoryResult<SempGuidanceDocument> =
         RepositoryResult.Content(SempGuidanceDocument(SempGuidance("Help", "- read", "", "Czech"), "v1"))
     var saveAnswer: RepositoryResult<SempGuidanceSave>? = null
+
+    /** The answers of the next saves, before [saveAnswer]; each save waits for its own. */
+    val heldSaves = ArrayDeque<CompletableDeferred<RepositoryResult<SempGuidanceSave>>>()
     var driftAnswer: RepositoryResult<SempDrift> = RepositoryResult.Content(SempDrift("v1", emptyList()))
     var resolveAnswer: RepositoryResult<SempGuidanceSave>? = null
+
+    /** Holds the answer to a finding until it completes. */
+    var resolveGate: CompletableDeferred<Unit>? = null
     var grantsAnswer: RepositoryResult<List<SempToolGrant>> = RepositoryResult.Content(emptyList())
     var tasksAnswer: RepositoryResult<List<SempProjectTask>> = RepositoryResult.Content(emptyList())
     var writeAnswer: RepositoryResult<Unit> = sempContent()
+
+    /** The answers of the next writes of a switch, before [writeAnswer]; each write waits for its own. */
+    val heldWrites = ArrayDeque<CompletableDeferred<RepositoryResult<Unit>>>()
+    var runAnswer: RepositoryResult<SempTaskTrigger> = RepositoryResult.Content(SempTaskTrigger.STARTED)
     val saves = mutableListOf<Pair<SempGuidance, String?>>()
     val resolutions = mutableListOf<Triple<String, SempDriftChoice, String?>>()
+    var proposalAnswer: RepositoryResult<SempGuidanceDocument>? = null
+
+    /** Holds the answer to a proposal until it completes. */
+    var proposalGate: CompletableDeferred<Unit>? = null
+    val proposalAnswers = mutableListOf<Boolean>()
     val grantWrites = mutableListOf<Triple<String, String, Boolean>>()
     val taskWrites = mutableListOf<Pair<String, Boolean>>()
     val ran = mutableListOf<String>()
+
+    /** Answers a new task as the draft says when it is `null`. */
+    var createAnswer: RepositoryResult<SempTaskWrite<SempProjectTask>>? = null
+    var editAnswer: RepositoryResult<SempTaskWrite<Unit>> = RepositoryResult.Content(SempTaskWrite.Done(Unit))
+    val created = mutableListOf<Pair<String, SempTaskDraft>>()
+    val edited = mutableListOf<Pair<String, SempTaskChange>>()
+
+    /** How often the tools were asked for, which only the owner of a space may. */
+    var grantReads = 0
+
+    /** Runs before the tools are answered, for a refusal the server also tells the access of the space. */
+    var onGrants: () -> Unit = {}
+
+    /** Runs before a run on request is answered, for a refusal the server also tells the access of the space. */
+    var onRunTask: () -> Unit = {}
 
     override suspend fun projectName(projectId: String): RepositoryResult<String?> =
         RepositoryResult.Content("Alldots iOS")
@@ -342,9 +525,15 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository {
         expectedUpdatedAt: String?,
     ): RepositoryResult<SempGuidanceSave> {
         saves += guidance to expectedUpdatedAt
-        return saveAnswer ?: RepositoryResult.Content(
+        return heldSaves.removeFirstOrNull()?.await() ?: saveAnswer ?: RepositoryResult.Content(
             SempGuidanceSave.Saved(SempGuidanceDocument(guidance, "v${saves.size + 1}")),
         )
+    }
+
+    override suspend fun answerProposal(projectId: String, accept: Boolean): RepositoryResult<SempGuidanceDocument> {
+        proposalAnswers += accept
+        proposalGate?.await()
+        return proposalAnswer ?: guidanceAnswer
     }
 
     override suspend fun drift(projectId: String) = driftAnswer
@@ -356,28 +545,55 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository {
         expectedGuidanceUpdatedAt: String?,
     ): RepositoryResult<SempGuidanceSave> {
         resolutions += Triple(findingId, choice, expectedGuidanceUpdatedAt)
+        resolveGate?.await()
         return resolveAnswer ?: RepositoryResult.Content(
             SempGuidanceSave.Saved(SempGuidanceDocument(SempGuidance("Help", "- read\n- tasks", "", "Czech"), "v9")),
         )
     }
 
-    override suspend fun grants(projectId: String) = grantsAnswer
+    override suspend fun grants(projectId: String): RepositoryResult<List<SempToolGrant>> {
+        grantReads += 1
+        onGrants()
+        return grantsAnswer
+    }
 
     override suspend fun setGrant(projectId: String, registrationId: String, granted: Boolean): RepositoryResult<Unit> {
         grantWrites += Triple(projectId, registrationId, granted)
-        return writeAnswer
+        return heldWrites.removeFirstOrNull()?.await() ?: writeAnswer
     }
 
-    override suspend fun tasks(projectId: String) = tasksAnswer
+    /** Runs before the tasks are answered, to hold the rest of a load. */
+    var beforeTasks: suspend () -> Unit = {}
+
+    override suspend fun tasks(projectId: String): RepositoryResult<List<SempProjectTask>> {
+        beforeTasks()
+        return tasksAnswer
+    }
 
     override suspend fun setTaskEnabled(taskId: String, enabled: Boolean): RepositoryResult<Unit> {
         taskWrites += taskId to enabled
-        return writeAnswer
+        return heldWrites.removeFirstOrNull()?.await() ?: writeAnswer
     }
 
-    override suspend fun runTask(taskId: String): RepositoryResult<Unit> {
+    override suspend fun runTask(taskId: String): RepositoryResult<SempTaskTrigger> {
         ran += taskId
-        return writeAnswer
+        onRunTask()
+        return runAnswer
+    }
+
+    override suspend fun createTask(
+        projectId: String,
+        draft: SempTaskDraft,
+    ): RepositoryResult<SempTaskWrite<SempProjectTask>> {
+        created += projectId to draft
+        return createAnswer ?: RepositoryResult.Content(
+            SempTaskWrite.Done(sempTask("new", name = draft.name, task = draft.task, rule = draft.rule)),
+        )
+    }
+
+    override suspend fun editTask(taskId: String, change: SempTaskChange): RepositoryResult<SempTaskWrite<Unit>> {
+        edited += taskId to change
+        return editAnswer
     }
 }
 
@@ -401,4 +617,31 @@ fun sempFactory(
     approvals: FakeSempApprovalRepository = FakeSempApprovalRepository(),
     agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
     session: SempSession = SempSession(),
-) = SempViewModelFactory(chats, status, runs, approvals, agent, session)
+    enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    changes: Flow<Unit> = emptyFlow(),
+    spaces: FakeSempSpaces = FakeSempSpaces(),
+    approvalChanges: Flow<Unit> = emptyFlow(),
+    now: () -> Instant = { Clock.System.now() },
+    tenants: ItemTenants = ItemTenants(),
+) = SempViewModelFactory(
+    chats,
+    status,
+    runs,
+    SempApprovalTenants(approvals, spaces::list, refreshSpace = {}, spaces::approvalsOf),
+    agent,
+    session,
+    enabledAppModules,
+    changes,
+    spaces::list,
+    spaces.lost,
+    approvalChanges,
+    now,
+    tenants,
+)
+
+/** Makes the page of a project's agent and of a run; [space] for the agent of a space's project. */
+fun sempAgentFactory(
+    agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
+    runs: FakeSempRunRepository = FakeSempRunRepository(),
+    space: SempSpace? = null,
+) = SempProjectAgentViewModelFactory(agent, agent, runs, space)

@@ -37,6 +37,13 @@ final class MailComposeAccountMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testComposeMapsWhoWillReadTheMessage() {
+        let read = SharedMailComposeScreenModel.state(composeState(.editing, seenIn: ["Rodina", "Tým"]))
+        XCTAssertEqual(read.seenIn, ["Rodina", "Tým"])
+        XCTAssertEqual(SharedMailComposeScreenModel.state(composeState(.editing)).seenIn, [])
+    }
+
+    @MainActor
     func testComposeMapsEachActionAndEffect() throws {
         XCTAssertTrue(SharedMailComposeScreenModel.action(.retry) is SharedSDK.MailComposeActionRetry)
         XCTAssertTrue(SharedMailComposeScreenModel.action(.cancel) is SharedSDK.MailComposeActionCancel)
@@ -58,6 +65,12 @@ final class MailComposeAccountMappingTests: XCTestCase {
                 as? SharedSDK.MailComposeActionRemoveRecipient
         )
         XCTAssertEqual(remove.address, "p@x.cz")
+        XCTAssertNil(remove.field)
+        let removeCopy = try XCTUnwrap(
+            SharedMailComposeScreenModel.action(.removeRecipient(address: "p@x.cz", field: .blindCopy))
+                as? SharedSDK.MailComposeActionRemoveRecipient
+        )
+        XCTAssertEqual(removeCopy.field, .bcc)
         let sender = try XCTUnwrap(
             SharedMailComposeScreenModel.action(.selectSender(mailboxId: "m2"))
                 as? SharedSDK.MailComposeActionSelectSender
@@ -123,7 +136,14 @@ final class MailComposeAccountMappingTests: XCTestCase {
                 as? SharedSDK.MailFoldersActionOpenFolder
         )
         XCTAssertEqual([folder.mailboxId, folder.folderId], ["m1", "f1"])
-        let start = SharedSDK.MailListStart(projectId: "p", box: .sempDrafts, mailboxId: "m", folderId: "f")
+        let start = SharedSDK.MailListStart(
+            projectId: "p",
+            box: .sempDrafts,
+            mailboxId: "m",
+            folderId: "f",
+            includeSubprojects: true,
+            spaceProject: nil
+        )
         XCTAssertEqual(
             SharedMailFoldersScreenModel.effect(SharedSDK.MailFoldersEffectOpenList(start: start, title: "Klienti")),
             .openList(
@@ -135,5 +155,18 @@ final class MailComposeAccountMappingTests: XCTestCase {
         let accounts = SharedSDK.MailFoldersEffectOpenAccounts.shared
         XCTAssertEqual(SharedMailFoldersScreenModel.effect(accounts), .openAccounts)
         XCTAssertEqual(CoreKit.MailListStart(start).shared.folderId, "f")
+        XCTAssertTrue(CoreKit.MailListStart(start).includeSubprojects)
+        XCTAssertTrue(CoreKit.MailListStart(start).shared.includeSubprojects)
+        let own = SharedSDK.MailListStart(
+            projectId: "p",
+            box: .inbox,
+            mailboxId: nil,
+            folderId: nil,
+            includeSubprojects: false,
+            spaceProject: nil
+        )
+        XCTAssertFalse(CoreKit.MailListStart(own).includeSubprojects)
+        XCTAssertFalse(CoreKit.MailListStart(own).shared.includeSubprojects)
+        XCTAssertFalse(CoreKit.MailListStart(projectId: "p", includeSubprojects: false).shared.includeSubprojects)
     }
 }

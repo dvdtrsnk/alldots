@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.RecordingStatus
 import cz.alldots.app.core.TranscriptActionState
 
@@ -8,8 +9,24 @@ enum class TranscriptPhase { LOADING, CONTENT, ERROR }
 
 enum class TranscriptTab { SUMMARY, TRANSCRIPT }
 
-/** A project, company or person of the transcript; [inherited] is true while it follows the event. */
-data class TranscriptContextItem(val id: String, val name: String, val inherited: Boolean)
+/**
+ * A project, company or person of the transcript; [inherited] is true while it follows the event and [isShared] marks
+ * the root of a shared project.
+ */
+data class TranscriptContextItem(
+    val id: String,
+    val name: String,
+    val inherited: Boolean,
+    val isShared: Boolean = false,
+)
+
+enum class TranscriptProjectsPhase { LOADING, READY, ERROR }
+
+/** The choice of the project of a transcript: the projects the person may write to. */
+data class TranscriptProjectPicker(
+    val projects: List<ProjectRef> = emptyList(),
+    val phase: TranscriptProjectsPhase = TranscriptProjectsPhase.LOADING,
+)
 
 /** One action item of the notes; [busy] while a request about it runs. */
 data class TranscriptActionRow(
@@ -49,11 +66,16 @@ data class TranscriptPlayer(
 /**
  * A transcript. [segments] are the ones that match [query] (all without one) and [matchCount] is how many. While
  * [speakerMenu] names a voice, [candidates] are the people it can be given to. [working] is true while a change runs
- * and [writeFailure] is the last one that failed.
+ * and [writeFailure] is the last one that failed. [refreshing] is true while a [TranscriptAction.Refresh] reads again
+ * with the transcript on screen. [readable] is whether there is something to read: the recording is done or some of its
+ * words are known, whatever [query] keeps of them. [inSpace] is a transcript of a shared space, and [readOnly] a member
+ * of it who can only read. While [canSetProject] the person can change the project: [picker] is the open choice and
+ * [move] the move it led to.
  */
 data class TranscriptState(
     val phase: TranscriptPhase = TranscriptPhase.LOADING,
     val failure: FailureKind? = null,
+    val refreshing: Boolean = false,
     val title: String = "",
     val date: String? = null,
     val durationSeconds: Int? = null,
@@ -73,15 +95,32 @@ data class TranscriptState(
     val matchCount: Int = 0,
     val speakerMenu: String? = null,
     val candidates: List<TranscriptCandidateRow> = emptyList(),
+    /** In a shared project, the person's own people that have no copy there, listed after [candidates]. */
+    val ownCandidates: List<TranscriptCandidateRow> = emptyList(),
+    /** The question before one of [ownCandidates] is brought into the shared project and given the voice. */
+    val bring: BringQuestion? = null,
+    /** Whether the [candidates] of the open menu are still being asked for. */
+    val candidatesLoading: Boolean = false,
     val player: TranscriptPlayer = TranscriptPlayer(),
     val working: Boolean = false,
     val writeFailure: Failed? = null,
+    val readable: Boolean = false,
+    val inSpace: Boolean = false,
+    val readOnly: Boolean = false,
+    val picker: TranscriptProjectPicker? = null,
+    val move: ItemMoveView = ItemMoveView(),
+    val canSetProject: Boolean = false,
 )
 
 sealed interface TranscriptAction {
+    /** Brings the person of [TranscriptState.bring] into the shared project and gives them the voice. */
+    data object ConfirmBring : TranscriptAction
+
+    data object DismissBring : TranscriptAction
+
     data object Retry : TranscriptAction
 
-    /** Reads again in place; the transcript stays on screen. */
+    /** Reads again in place; the transcript stays on screen. While a change runs it waits for its end. */
     data object Refresh : TranscriptAction
 
     data class SelectTab(val tab: TranscriptTab) : TranscriptAction
@@ -107,6 +146,9 @@ sealed interface TranscriptAction {
 
         data object CloseMenu : Speaker
 
+        /** Searches the person's own people for the open speaker menu. */
+        data class SearchOwnPeople(val text: String) : Speaker
+
         /** Gives the open voice to [personId], or takes the assignment back with `null`. */
         data class Assign(val personId: String?) : Speaker
     }
@@ -120,6 +162,23 @@ sealed interface TranscriptAction {
     /** Takes back the task or the following of the action item [itemId]. */
     data class Undo(val itemId: Int) : TranscriptAction
 
+    /** What the person does with the project of the transcript. */
+    sealed interface Project : TranscriptAction {
+        data object OpenPicker : Project
+
+        /** Reads the projects of the open picker again. */
+        data object Retry : Project
+
+        /** Gives the transcript the project [projectId] of the picker, or takes it out of any with `null`. */
+        data class Pick(val projectId: String?) : Project
+
+        data object ClosePicker : Project
+
+        data object ConfirmMove : Project
+
+        data object DismissMove : Project
+    }
+
     data object OpenEvent : TranscriptAction
 
     data object DismissFailure : TranscriptAction
@@ -127,4 +186,7 @@ sealed interface TranscriptAction {
 
 sealed interface TranscriptEffect {
     data class OpenEvent(val eventId: String) : TranscriptEffect
+
+    /** The screen is done: Transcripts is switched off, so the host takes it off its stack. */
+    data object Close : TranscriptEffect
 }

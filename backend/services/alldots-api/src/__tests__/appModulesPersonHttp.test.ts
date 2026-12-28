@@ -6,7 +6,18 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  TRANSCRIPTION_ASR_TEXT,
+  TRANSCRIPTION_CHECKPOINT_COMPUTED_KEYS,
+  UNRELATED_COMPUTED_KEY,
+  UNRELATED_COMPUTED_VALUE,
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  transcriptionCheckpointKeysOf,
+  writeTranscriptionCheckpoints,
+} from "@alldots/data/testSupport";
 import {
   createChokePoint,
   createUser,
@@ -16,6 +27,7 @@ import {
   LocalFsBlobStorageWriter,
   recomputeRollupCell,
   seedSystem,
+  withTransaction,
   type ChokePoint,
 } from "@alldots/data";
 import { runInTenant } from "@alldots/shared";
@@ -103,7 +115,7 @@ async function ok<T>(schema: z.ZodType<T>, method: string, path: string, body?: 
 }
 
 /** The production write of the switches. */
-async function setModules(modules: Partial<typeof ALL_OFF>): Promise<void> {
+async function setModules(modules: Partial<typeof ALL_OFF & { transcripts: boolean }>): Promise<void> {
   expect((await call("PATCH", "/api/app-modules", { modules })).status).toBe(200);
 }
 
@@ -805,5 +817,79 @@ describe("switching an app module on again", () => {
     for (const key of ["books", "movies", "recipes"]) expect(openKeys).toContain(key);
     expect((await call("GET", `/api/items/${dunes.itemId}`)).status).toBe(200);
     expect((await call("GET", `/api/items/${heat.itemId}`)).status).toBe(200);
+  });
+});
+
+describe("the transcription checkpoints of a Files item", () => {
+  // The Files item of a recording keeps what the pipeline stored in `computed`, among it the text of the transcript. It
+  // is an item of an open database that no relation edge ties to the transcript, so it stays listed while Transcripts is
+  // off, and the answers below that carry it leave the checkpoints out.
+  const fileBody = z.object({ id: z.string(), computed: z.record(z.string(), z.unknown()) });
+  const filesPageBody = z.object({ items: z.array(fileBody) });
+  const trashPageBody = z.object({ items: z.array(z.object({ item: fileBody })) });
+
+  async function uploadRecording(bytes: string): Promise<Answer> {
+    const response = await fetch(`${base}/api/files`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "text/plain", "X-Filename": "standup.txt" },
+      body: bytes,
+      duplex: "half",
+    });
+    return { status: response.status, body: await response.json() };
+  }
+
+  async function transcribedFile(bytes: string): Promise<string> {
+    const uploaded = await uploadRecording(bytes);
+    expect(uploaded.status).toBe(201);
+    const { id } = fileBody.parse(uploaded.body);
+    const filesDatabaseId = await chokePointDatabase("files");
+    await inTenant(() =>
+      withTransaction(runtime, (client) => writeTranscriptionCheckpoints(client, filesDatabaseId, id)),
+    );
+    return id;
+  }
+
+  it("are served with the item while transcripts is on, and left out of every answer while it is off", async () => {
+    await setModules({ transcripts: true });
+    const bytes = `A transcribed recording ${randomUUID()}`;
+    const fileId = await transcribedFile(bytes);
+    const trashedId = await transcribedFile(`A trashed recording ${randomUUID()}`);
+    expect((await call("DELETE", `/api/items/${trashedId}`)).status).toBe(200);
+    const filesDatabaseId = await chokePointDatabase("files");
+
+    /** The `computed` of the Files item in each answer that carries it, with the item itself still served. */
+    const answers = async (): Promise<Record<string, z.infer<typeof fileBody>["computed"]>> => {
+      const read = await ok(fileBody, "GET", `/api/items/${fileId}`);
+      const queried = await ok(filesPageBody, "POST", `/api/databases/${filesDatabaseId}/query`, {});
+      const reused = await uploadRecording(bytes);
+      expect(reused.status).toBe(200);
+      const trash = await ok(trashPageBody, "GET", "/api/trash/items?limit=200");
+      const found = (entry: { id: string }, id: string) => entry.id === id;
+      const listed = queried.items.find((entry) => found(entry, fileId));
+      const trashed = trash.items.find(({ item }) => found(item, trashedId));
+      if (!listed || !trashed) throw new Error("The Files item or the trashed one is not listed");
+      return {
+        "GET /api/items/:id": read.computed,
+        "POST /api/databases/:id/query": listed.computed,
+        "POST /api/files with the same bytes": fileBody.parse(reused.body).computed,
+        "GET /api/trash/items": trashed.item.computed,
+      };
+    };
+
+    const opened = await answers();
+    for (const [name, computed] of Object.entries(opened)) {
+      expect(transcriptionCheckpointKeysOf(computed), name).toEqual(TRANSCRIPTION_CHECKPOINT_COMPUTED_KEYS);
+      expect(JSON.stringify(computed), name).toContain(TRANSCRIPTION_ASR_TEXT);
+    }
+
+    await setModules({ transcripts: false });
+    const closed = await answers();
+    for (const [name, computed] of Object.entries(closed)) {
+      expect(transcriptionCheckpointKeysOf(computed), name).toEqual([]);
+      expect(computed, name).toEqual({ [UNRELATED_COMPUTED_KEY]: UNRELATED_COMPUTED_VALUE });
+    }
+
+    await setModules({ transcripts: true });
+    expect(await answers()).toEqual(opened);
   });
 });

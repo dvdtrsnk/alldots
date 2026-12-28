@@ -10,11 +10,14 @@ struct MediaItemContent: View {
     // MARK: - Dependencies
     let state: ItemState
     let header: ItemHeader
+    @Binding var isEditingPage: Bool
     let send: (ItemAction) -> Void
 
     // MARK: - State
     @State private var titleDraft = ""
     @FocusState private var isEditingTitle: Bool
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
@@ -43,9 +46,16 @@ struct MediaItemContent: View {
                     }
                 }
             }
-            Section {
-                Button(role: .destructive) { send(.deletion(.request)) } label: { Text("item.delete", bundle: .module) }
+            AttributionSection(state: state)
+            if controls.canEdit {
+                Section {
+                    Button(role: .destructive) { send(.deletion(.request)) } label: {
+                        Text("item.delete", bundle: .module)
+                    }
+                    .listRowButton()
+                    .foregroundStyle(Theme.Colors.destructive)
                     .accessibilityIdentifier(CollectionsIdentifiers.deleteButton)
+                }
             }
         }
         .onAppear { titleDraft = header.title }
@@ -63,7 +73,11 @@ private extension MediaItemContent {
                 TextField(text: $titleDraft, axis: .vertical) { Text("item.title.placeholder", bundle: .module) }
                     .font(.title2.weight(.semibold))
                     .focused($isEditingTitle)
-                    .singleLineTitle($titleDraft) { renameTitle() }
+                    .disabled(!controls.canEdit)
+                    .singleLineTitle($titleDraft) { isEditingTitle = false }
+                    .sendsTitle($titleDraft, saved: header.title, isEditing: isEditingTitle) {
+                        send(.edit(.rename($0)))
+                    }
                     .accessibilityIdentifier(CollectionsIdentifiers.itemTitle)
                 if let meta {
                     Text(meta).font(.subheadline).foregroundStyle(Theme.Colors.secondaryText)
@@ -74,12 +88,6 @@ private extension MediaItemContent {
             }
         }
         .padding(.vertical, Theme.Spacing.small)
-    }
-
-    /// Return in the title ends its editing and renames the item.
-    func renameTitle() {
-        isEditingTitle = false
-        send(.edit(.rename(titleDraft)))
     }
 
     func statusPicker(_ status: FieldView) -> some View {
@@ -113,7 +121,12 @@ private extension MediaItemContent {
         if let field = field(MediaKeys.notes) {
             NotesField(field: field, send: send)
         } else {
-            PagePanel(page: state.page, placeholder: "item.media.notes.placeholder", send: send)
+            PagePanel(
+                page: state.page,
+                placeholder: "item.media.notes.placeholder",
+                isEditing: $isEditingPage,
+                send: send
+            )
         }
     }
 }
@@ -138,7 +151,7 @@ private extension MediaItemContent {
     }
 
     func stars(of field: FieldView) -> Int {
-        if case .number(let value) = field.content { return Int(value.rounded()) }
+        if case .number(let value) = field.content { return Self.whole(value) ?? 0 }
         return 0
     }
 
@@ -155,18 +168,35 @@ private extension MediaItemContent {
 
     /// The rating of the source Semp took a film's details from, with its site.
     var sourceRating: String? {
-        guard let rating = field(MediaKeys.sourceRating), case .number(let value) = rating.content else { return nil }
-        var text = String(format: String(localized: "item.media.sourceRating", bundle: .module), Int(value.rounded()))
+        guard
+            let rating = field(MediaKeys.sourceRating),
+            case .number(let value) = rating.content,
+            let whole = Self.whole(value)
+        else { return nil }
+        var text = String(
+            format: String(localized: "item.media.sourceRating", bundle: .module),
+            locale: .current,
+            whole
+        )
         if case .link(let url)? = field(MediaKeys.sourceUrl)?.content, let host = URL(string: url)?.host() {
             text += " · " + host.replacingOccurrences(of: "www.", with: "")
         }
         return text
     }
+}
+
+// MARK: - Formatting
+extension MediaItemContent {
+
+    /// A stored number as a whole number, nil when it is not finite or does not fit an `Int`.
+    static func whole(_ value: Double) -> Int? {
+        Int(exactly: value.rounded())
+    }
 
     static func text(of field: FieldView) -> String? {
         switch field.content {
         case .text(let text): text.isEmpty ? nil : text
-        case .number(let value): String(Int(value.rounded()))
+        case .number(let value): whole(value).map { String($0) }
         case .choices(let options): options.first?.label
         default: nil
         }

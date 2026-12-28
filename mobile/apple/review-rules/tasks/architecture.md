@@ -11,19 +11,14 @@ Check for architecture and ownership violations:
    style nitpick).
 4. A module/feature reaching into another module's internals instead of its
    declared public interface — high severity.
-5. A `Project.swift` dependency or an import that makes a feature depend on
-   another feature, the app or `SharedSDK`, or a core module depend on a
+5. A `Project.swift` dependency or an import that makes a feature or a Mac area
+   depend on another one, the app or `SharedSDK`, or a core module depend on a
    feature — `ARCH-DEPENDENCY`, high.
-6. A project-owned target that does not use `AlldotsProject.destinations` and
-   `AlldotsProject.deploymentTargets`, a minimum version or architecture set
+6. A project-owned target that does not take its destinations and minimum from an
+   `AlldotsProject.Platform`, a minimum version or architecture set
    outside `Tuist/ProjectDescriptionHelpers/`, or a package linked to a target
-   that does not use it — `ARCH-DEPENDENCY`, medium: every target must build
-   for the same destinations, minimums and arm64 slices as the Kotlin
-   framework. The one exception is the XCUITest bundle `AlldotsUITests`,
-   which builds for `[.iPhone, .iPad]` with `.iOS(ProjectConfiguration.iosMinimum)`
-   because macOS XCUITest needs the Accessibility permission; another target
-   with its own destinations, or that bundle with other destinations or a
-   literal minimum, is still this item.
+   that does not use it — `ARCH-DEPENDENCY`, medium: the
+   minimums and arm64 slices are those of the Kotlin framework.
 7. A feature exposing more than its `<Feature>ScreenFactory` and routing
    protocol — a screen, a screen ViewModel or a helper made `public` — without
    a consumer outside the module — `ARCH-DEPENDENCY`, medium: the app would

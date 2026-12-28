@@ -5,6 +5,7 @@ import cz.alldots.app.presentation.SleepPhase
 import cz.alldots.app.presentation.SleepScreen
 import cz.alldots.app.presentation.WakeGuardPhase
 import cz.alldots.app.presentation.WakeSettingsAction
+import cz.alldots.app.presentation.WakeSettingsFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -47,7 +48,7 @@ class SleepSDKTest {
             vm.close()
         }
 
-    @Test fun `every call returns a new wake ViewModel and they work without the process's services`() =
+    @Test fun `every call returns a new wake ViewModel and without a session a code is refused and kept nowhere`() =
         runTest(dispatcher) {
             val sdk = HomeSDK()
             val settings = sdk.sleep.wakeSettingsViewModel()
@@ -58,7 +59,8 @@ class SleepSDKTest {
             settings.onAction(WakeSettingsAction.AddCode("123"))
             runCurrent()
 
-            assertEquals(listOf("123"), settings.state.value.codes)
+            assertEquals(emptyList(), settings.state.value.codes)
+            assertEquals(WakeSettingsFailure.SAVE_FAILED, settings.state.value.failure)
             assertEquals(WakeGuardPhase.IDLE, guard.state.value.phase)
             settings.close()
             guard.close()

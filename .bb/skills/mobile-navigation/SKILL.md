@@ -1,6 +1,6 @@
 ---
 name: mobile-navigation
-description: "Who navigates in the mobile apps and how - a shared ViewModel only emits an effect, the feature maps it to a router it declares, and the app implements the router and owns every tab, stack and sheet: on Android through type-safe routes and the SceneNavigation queue that runs each command once across recreation and process death, on iOS and macOS through NavigationContext and one NavigatorUI stack per tab. Load this BEFORE adding or changing a route, router, tab, sheet, back behaviour or navigation command. Triggers on: any *Router or *Routing, router::handle, route(_:), SceneNavigation, NavigationCommand, QueuedNavigation, acknowledge(, AppSceneState, AppRoutes, DetailRoute, toRoute, launchSingleTop, NavHost, NavHostController, navigate(, popBackStack, BackHandler, AboutSheet, AppTab, NavigationContext, StackNavigating, AppDestination, ManagedNavigationStack, NavigatorUI, onNavigationProvidedView, navigationRoot, a deep link, onOpenURL, onContinueUserActivity, a universal link, associated-domains, PasswordResetLink. Skip only when no navigation changes."
+description: "Who navigates in the mobile apps and how - a shared ViewModel only emits an effect, the feature maps it to a router it declares, and the app implements the router and owns every tab, stack and sheet: on Android through type-safe routes and the SceneNavigation queue that runs each command once across recreation and process death, on iPhone and iPad through NavigationContext and one NavigatorUI stack per tab, on the Mac through MacNavigator, which every page calls itself. Load this BEFORE adding or changing a route, router, tab, sheet, back behaviour or navigation command. Triggers on: any *Router or *Routing, router::handle, route(_:), SceneNavigation, NavigationCommand, QueuedNavigation, acknowledge(, AppSceneState, AppRoutes, DetailRoute, toRoute, launchSingleTop, NavHost, NavHostController, navigate(, popBackStack, BackHandler, AboutSheet, AppTab, NavigationContext, StackNavigating, AppDestination, ManagedNavigationStack, NavigatorUI, onNavigationProvidedView, navigationRoot, MacNavigator, MacDestination, MacAreaPages, a deep link, onOpenURL, onContinueUserActivity, a universal link, associated-domains, PasswordResetLink. Skip only when no navigation changes."
 ---
 
 # The app navigates. Features ask. Shared ViewModels only emit effects.
@@ -14,6 +14,11 @@ rule of `mobile/scripts/architecture.mjs` fails an `androidx.navigation` import
 or a `NavController`/`NavHostController` in any Gradle module but `:android:app`
 and in any ViewModel file there, and a NavigatorUI import in any Apple target
 but the app and its tests (`AlldotsTests`) and in any `*ViewModel.swift`.
+
+On Apple the router and NavigatorUI rules below are the iPhone and iPad app's. The
+Mac app has no router protocols and no NavigatorUI: its pages open other pages with
+the environment's `MacNavigator`, and each window owns its own navigation
+(`apple-swiftui` §0, and "The Mac app" in `mobile/docs/architecture.md`).
 
 ## 1. The chain of one navigation
 
@@ -144,19 +149,21 @@ that enqueues it. A new destination also needs its `@Serializable` route in
 
 ## 3. Apple: one stack per tab, one context per scene
 
-`AppScene` (`mobile/apple/Projects/App/Sources/AppScene.swift`) shows a
-`TabView(selection:)` with one `Tab(…, value:)` per `AppTab`, and each tab one
-NavigatorUI `ManagedNavigationStack`. The selected tab is `AppScene`'s
-`@State`; the window opens on `.home` unless `init(composition:selectedTab:)`
-names another tab, which the app's tests use. When a tab's root appears, it
+`AppScene` (`mobile/apple/Projects/App/Sources/AppScene.swift`) shows
+`SceneTabs` (`SceneTabs.swift` beside it) while a person is signed in: a
+`TabView(selection:)` with one `Tab(value: SceneTab.area(…))` per `AppTab`, and
+in each tab a `TabStack` around one NavigatorUI `ManagedNavigationStack`. The
+selected tab is `AppScene`'s `@State`; the window opens on `.overview` unless
+`init(composition:selectedTab:)` names another tab, which the app's tests use. When a tab's root appears, it
 calls `composition.navigation.register(navigator, for:)` on the scene's
 `NavigationContext`, which wraps the stack's `Navigator` in a
 `NavigatorStackAdapter`, and keeps the adapter already registered for the same
 navigator (the same `navigator.id`): the root registers on every `onAppear`,
 and a new adapter would forget what the stack holds.
 
-- `AppDestination` (`detail(itemId:)`, `about`) lists every pushed or presented
-  screen. `AppScene` provides the views in
+- `AppDestination` lists every pushed or presented screen; `presentsAsSheet`
+  says which ones are sheets. `AppScene.destinationView` builds the views and
+  `SceneTabs` provides them in
   `.onNavigationProvidedView(AppDestination.self) { destination in … }` in
   closure form, because a method reference there crashed the Swift 6.2.1
   compiler.
@@ -181,15 +188,20 @@ and a new adapter would forget what the stack holds.
   yet, and the registration of another navigator replaces the earlier one.
 - Each window's `AppScene` creates its own `AppComposition`, so each window has
   its own `NavigationContext` and windows never navigate each other.
-- `AppScene` holds the root `Navigator` in its own `@State`
-  (`.navigationRoot(rootNavigator)`); `AppComposition` never holds it.
-  `homeTab`, `settingsTab` and `destinationView` are `static`, every closure
-  in `body` captures only the composition, never `self`, and the
+- `SceneTabs`, the view of the tabs of a signed-in session, holds the root
+  `Navigator` in its own `@State` (`.navigationRoot(rootNavigator)`);
+  `AppScene` and `AppComposition` never hold it. So it lives as long as the
+  tabs of one session. Never replace it while the tabs are on screen, and never
+  keep it for the next session: NavigatorUI registers the provider of
+  `.onNavigationProvidedView` once, with the root navigator of that moment, so
+  under another one every page misses its provider, and a second provider for
+  the same navigator crashes.
+  `tabs`, `stack` and `AppScene.destinationView` are `static`, every closure
+  handed to NavigatorUI captures only the composition, never `self`, and the
   `.onNavigationProvidedView` provider captures it `[weak composition]`. Why:
   NavigatorUI keeps the provider in the root navigation state, with no way to
   unregister it, for as long as that state lives. Capturing `self` reaches the
-  `@State` and `@StateObject` storage that hold that state, so the state keeps
-  itself alive. And on macOS AppKit kept a closed window's tab bar
+  `@State` storage that holds that state, so the state keeps itself alive. And on macOS AppKit kept a closed window's tab bar
   environment, root navigator included, alive, so a provider that holds the
   composition strongly keeps it alive too. Either way every closed window would
   leak its composition and its Kotlin `HomeSDK`; `SceneLifetimeTests` checks
@@ -219,13 +231,15 @@ the OAuth callback `alldots://oauth`, which the browser sign-in's own session
 catches, and the universal link
 `https://alldots.app/?page=password-reset#token=<token>` (Associated Domains
 `applinks:alldots.app` in the iOS entitlements and in the macOS Release
-entitlements `Alldots-Release.entitlements`; the macOS Debug build, signed ad
-hoc without a profile, claims no domain). `PasswordResetLinks`, a
+entitlements `Projects/MacApp/Entitlements/AlldotsMac-Release.entitlements`; the macOS Debug build, signed ad
+hoc without a profile, claims no domain). In the iPhone and iPad app `PasswordResetLinks`, a
 modifier of `AppScene`, reads `onOpenURL` and `onContinueUserActivity`
 (`NSUserActivityTypeBrowsingWeb`) through the strict `PasswordResetLink`
 parser and opens the Auth feature's "Set a new password" sheet over the
 window; every other URL is ignored, and so is a link while the wake guard
-blocks navigation. Another scheme, domain or path is a new entry point and
+blocks navigation. In the Mac app `MacAppDelegate` hands the link to
+`MacAppComposition.openLink`, through the same parser, and `MacWindows` shows
+`MacPasswordResetView` in the window in front, once the windows are open. Another scheme, domain or path is a new entry point and
 needs its own ADR, with the same strict parsing.
 
 Android has no URL scheme, no `VIEW` intent filter, no `deepLink` in a
@@ -270,4 +284,6 @@ the device tests on a reserved emulator and simulator (`mobile-verify`).
 - [ ] No deep link, URL scheme or universal link was added without an ADR, and `MainActivity` still
       replaces its launch intent and every new intent with
       `withoutLaunchContent()` before anything reads them.
+- [ ] A new pushed Apple screen lists the trailing items of its navigation bar with `.trailingBarItems(...)` on its
+      root `body` (`apple-swiftui`), not with `.toolbar`, so its icons are there from the first frame of the push.
 - [ ] The navigation tests of each touched platform cover the change.

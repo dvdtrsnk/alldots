@@ -4,13 +4,21 @@ import SwiftUI
 
 /// A file of a message: the type, the name, the size and the project it is stored under, with Save to Files while it
 /// has no Files item and Open once it has one. A save in progress shows its progress, a failed one says why and can be
-/// asked for again.
+/// asked for again. On a linked thread the copy into the space has a line of its own under them.
 struct MailAttachmentRow: View {
 
     // MARK: - Dependencies
     let file: MailAttachmentItem
-    let save: () -> Void
-    let open: (String) -> Void
+    /// The linked projects the file can be copied into.
+    let copyTargets: [MailSpaceProjectView]
+    /// Nil for a person who may not save the file to Files.
+    let save: (() -> Void)?
+    let copy: (MailSpaceProjectRef) -> Void
+    let open: (MailThreadTarget) -> Void
+    /// Whether the chip with the file's project is shown.
+    var showsProject = true
+    /// Shows the file in the system's preview when its name is tapped.
+    var preview: (() -> Void)?
 
     // MARK: - Body
     var body: some View {
@@ -21,7 +29,13 @@ struct MailAttachmentRow: View {
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
                     .background(Color.red.opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
-                description
+                if let preview {
+                    Button(action: preview) { description.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(MailIdentifiers.attachmentPreviewPrefix + file.attachmentId)
+                } else {
+                    description
+                }
                 Spacer(minLength: 0)
                 action
             }
@@ -30,6 +44,14 @@ struct MailAttachmentRow: View {
                     .font(.caption)
                     .foregroundStyle(Theme.Colors.destructive)
                     .accessibilityIdentifier(MailIdentifiers.attachmentFailurePrefix + file.attachmentId)
+            }
+            ForEach(copyTargets, id: \.project) { target in
+                MailAttachmentCopyRow(
+                    file: file,
+                    target: target,
+                    copy: { copy(target.project) },
+                    open: { open(.inSpace($0)) }
+                )
             }
         }
         .padding(Theme.Spacing.small)
@@ -47,7 +69,7 @@ private extension MailAttachmentRow {
             HStack(spacing: 6) {
                 Text(verbatim: MailFormatting.fileSize(file.byteSize)).font(.caption)
                     .foregroundStyle(Theme.Colors.secondaryText)
-                MailLinkChip(text: projectText, link: file.project.link)
+                if showsProject { MailLinkChip(text: projectText, link: file.project.link) }
             }
         }
         .accessibilityElement(children: .combine)
@@ -56,7 +78,7 @@ private extension MailAttachmentRow {
     @ViewBuilder var action: some View {
         if let fileItemId = file.fileItemId {
             VStack(alignment: .trailing, spacing: 2) {
-                Button { open(fileItemId) } label: { Text("mail.attachment.open", bundle: .module) }
+                Button { open(.file(fileItemId: fileItemId)) } label: { Text("mail.attachment.open", bundle: .module) }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .accessibilityIdentifier(MailIdentifiers.attachmentOpenPrefix + file.attachmentId)
@@ -68,12 +90,11 @@ private extension MailAttachmentRow {
             }
         } else if file.savePhase == .saving {
             HStack(spacing: Theme.Spacing.small / 2) {
-                ProgressView().controlSize(.small)
                 Text("mail.attachment.saving", bundle: .module).font(.caption)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(MailIdentifiers.attachmentSavingPrefix + file.attachmentId)
-        } else {
+        } else if let save {
             Button(action: save) {
                 Label { Text("mail.attachment.save", bundle: .module) } icon: {
                     Image(systemName: "square.and.arrow.down")

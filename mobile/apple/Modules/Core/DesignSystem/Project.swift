@@ -6,8 +6,8 @@ let project = Project(
     options: .options(automaticSchemesOptions: .disabled),
     settings: AlldotsProject.moduleSettings(loadsKotlinFramework: false),
     targets: [
-        AlldotsProject.framework("DesignSystem", resources: ["Resources/**"]),
-        AlldotsProject.tests("DesignSystemTests", for: "DesignSystem"),
+        AlldotsProject.framework("DesignSystem", platform: .all, resources: ["Resources/**"]),
+        AlldotsProject.tests("DesignSystemTests", for: "DesignSystem", platform: .all),
     ],
     resourceSynthesizers: []
 )

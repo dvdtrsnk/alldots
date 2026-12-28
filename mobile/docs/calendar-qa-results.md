@@ -443,3 +443,117 @@ Drag, second round: the drag gesture moved from each item to the day view, so a 
 | U06 | NOT RUN |  |
 | U07 | NOT RUN |  |
 | U08 | NOT RUN |  |
+
+
+## Run 2 (2026-12-18): day view indications after turning the day (section V)
+
+Build: the branch at its head, Debug, ad hoc signed, on the iPhone 18 Pro #2 simulator (iOS 27.0), against this thread's preview backend T13. Data: the preview user's seeded nights of sleep and four events made through the app (Event A 16:00 and B 19:00 on Fri 18, C 16:00 on Sat 19, D 19:00 on Sun 20); no tasks or all-day items. Method: `bb device-lab tap --hold`, `swipe` and the screen recording; each scenario starts from a fresh launch, and the recording is read by a colour detector (the new-event block, the highlighted band, the highlighted event), at 30 fps for the short highlights. Where an automatic result looked wrong it was re-run or read by eye.
+
+Summary: PASS 25, NOT RUN 75 of 100 scenarios. **The defect was not reproduced on the simulator** (it was found later on a device with a flight log, see the end of this run) in any of the 25 scenarios, including every one that combines a swipe, a flick, the week strip, Today and the back button to the month. The sleep plan of the seed changed between 14:10 and 14:25 (Sat 19 lost its morning band and Sun 20 has one only to 01:15), so the band checks after 14:25 on those days were aimed at empty space; they are listed as not checked, not as failures, and two runs that first looked like failures (a missing block after a swipe) passed on a second look.
+
+Still open, so not claimed: everything in V3 beyond the above (V45, V46, V53, V56 to V63), V4 (swipe while something is held or selected, edge turn, pinch), V5 (geometry at other scroll positions and hour heights), V6 (dark mode, text size, Reduce Motion, VoiceOver, languages), V7 (repeat counts, interrupted touches), tasks and all-day items. The pinch cannot be sent by the tool (BLOCKED). A physical phone was not used, which is where the defect was seen.
+
+Defect found on a device: after Today from another day, the page of the shown day could stay on the state of an earlier pass. It then drew no highlight of a sleep card or event and did not report its frame, so the long press refused or misplaced the new event. A flight log showed the page of the shown day taking itself for a day that was not shown. `CalendarPager` now makes the pages again after a slide through a stand-in ends. Not reproducible on the simulator in ten Today attempts at different delays, confirmed on the device.
+
+| ID | Result | Evidence |
+|----|--------|----------|
+| V01 | PASS | fresh launch, Fri 18, long press: block "New Event" drawn (14 frames of the recording) |
+| V02 | NOT RUN |  |
+| V03 | NOT RUN |  |
+| V04 | PASS | release opened the new-event sheet at the block's time (08:00-09:00 / 17:00-18:00) |
+| V05 | NOT RUN |  |
+| V06 | NOT RUN |  |
+| V07 | NOT RUN |  |
+| V08 | NOT RUN |  |
+| V09 | NOT RUN |  |
+| V10 | NOT RUN |  |
+| V11 | PASS | tap on Event A: full colour shown, then the sheet (2 frames at 10 fps) |
+| V12 | PASS | tap on the morning band of Fri 18: highlight, then the sheet "Night" |
+| V13 | PASS | morning band of Sat 19 (seen at 14:05-14:11): highlight, then the sheet |
+| V14 | NOT RUN |  |
+| V15 | NOT RUN |  |
+| V16 | NOT RUN |  |
+| V17 | NOT RUN |  |
+| V20 | PASS | swipe to Sat 19, long press: block drawn |
+| V21 | NOT RUN |  |
+| V22 | NOT RUN |  |
+| V23 | PASS | swipe to Thu 17: block drawn (re-run twice), band highlighted |
+| V24 | PASS | after one swipe the band highlighted and the sheet opened (recording frame by frame) |
+| V25 | PASS | after one swipe a tap on Event C: full colour (7 frames at 30 fps, re-run twice) |
+| V26 | NOT RUN |  |
+| V27 | NOT RUN |  |
+| V28 | PASS | swipe next and back to Fri 18: block, band highlight and event highlight all drawn |
+| V29 | PASS | 3 swipes next and 3 back: block, band highlight, event highlight |
+| V30 | PASS | 10 swipes next: block and band highlight |
+| V31 | PASS | 30 swipes 0.25 s apart: block and band highlight; no stuck selection |
+| V32 | NOT RUN |  |
+| V33 | PASS | morning band after a swipe (Sat 19, 14:05): highlight, then the sheet |
+| V34 | NOT RUN |  |
+| V35 | NOT RUN |  |
+| V36 | NOT RUN |  |
+| V37 | NOT RUN |  |
+| V38 | NOT RUN |  |
+| V40 | PASS | a 1.2 s drag turned to Sat 19: block (re-run twice), band highlight, event highlight |
+| V41 | PASS | a fast flick to Sat 19: block and event highlight; the band highlight was not checked, the night data had changed by then |
+| V42 | PASS | a fast flick back to Thu 17: block and band highlight |
+| V43 | PASS | a short drag that springs back: block, band highlight, event highlight |
+| V44 | NOT RUN |  |
+| V45 | NOT RUN |  |
+| V46 | NOT RUN |  |
+| V47 | PASS | two swipes 0.25 s apart, Sun 20: block drawn (re-run twice); event highlight and band not checked |
+| V48 | PASS | tap on Sat in the strip: block and event highlight; the band was not checked, the night data had changed |
+| V49 | PASS | tap on Mon in the strip (4 days away, stand-in slide): block and band highlight |
+| V50 | PASS | swipe of the strip to the next week: block and band highlight |
+| V51 | PASS | Today from Tue 22 to Fri 18 (stand-in slide): band highlight and sheet; the long press was not repeated |
+| V52 | NOT RUN |  |
+| V53 | NOT RUN |  |
+| V54 | PASS | back button to the month, tap on a day: block and event highlight; the band was not checked, the night data had changed |
+| V55 | PASS | back to the month, a day, one swipe (also in the order swipe, month, day and month, day, swipe, swipe): block and band highlight |
+| V56 | NOT RUN |  |
+| V57 | NOT RUN |  |
+| V58 | NOT RUN |  |
+| V59 | NOT RUN |  |
+| V60 | NOT RUN |  |
+| V61 | NOT RUN |  |
+| V62 | NOT RUN |  |
+| V63 | NOT RUN |  |
+| V70 | NOT RUN |  |
+| V71 | NOT RUN |  |
+| V72 | NOT RUN |  |
+| V73 | NOT RUN |  |
+| V74 | NOT RUN |  |
+| V75 | NOT RUN |  |
+| V76 | NOT RUN |  |
+| V77 | NOT RUN |  |
+| V78 | NOT RUN |  |
+| V79 | NOT RUN |  |
+| V80 | NOT RUN |  |
+| V90 | NOT RUN |  |
+| V91 | NOT RUN |  |
+| V92 | NOT RUN |  |
+| V93 | NOT RUN |  |
+| V94 | NOT RUN |  |
+| V95 | NOT RUN |  |
+| V96 | NOT RUN |  |
+| V97 | NOT RUN |  |
+| V98 | NOT RUN |  |
+| V99 | NOT RUN |  |
+| V100 | NOT RUN |  |
+| V101 | NOT RUN |  |
+| V102 | NOT RUN |  |
+| V103 | NOT RUN |  |
+| V110 | NOT RUN |  |
+| V111 | NOT RUN |  |
+| V112 | NOT RUN |  |
+| V113 | NOT RUN |  |
+| V114 | NOT RUN |  |
+| V115 | NOT RUN |  |
+| V116 | NOT RUN |  |
+| V117 | NOT RUN |  |
+| V120 | NOT RUN |  |
+| V121 | NOT RUN |  |
+| V122 | NOT RUN |  |
+| V123 | NOT RUN |  |
+| V124 | NOT RUN |  |
+| V125 | NOT RUN |  |
+| V126 | NOT RUN |  |

@@ -53,7 +53,7 @@ final class SharedSempScreenModelTests: XCTestCase {
         let chats = factory.makeSempChats()
         let status = factory.makeSempStatus()
         let run = factory.makeSempRun(runId: "r1", messageId: nil)
-        let approvals = factory.makeSempApprovals()
+        let approvals = factory.makeSempApprovals(approvalId: nil, spaceId: nil)
         let agent = factory.makeSempProjectAgent(projectId: "p1")
         let failed = SempPhase.failure(.unauthorized)
         let results = [
@@ -86,6 +86,9 @@ final class SharedSempScreenModelTests: XCTestCase {
             meta: nil
         )
         XCTAssertEqual(other.state.attachments, [], "Another window does not see what this window staged")
+        let sibling = factory.forWindow()
+            .makeSempThread(start: .new, threadId: nil, inboxItemId: nil, title: nil, meta: nil)
+        XCTAssertEqual(sibling.state.attachments, [], "Nor does another window over the same data")
     }
 
     func testDroppingAnInboxItemRaisesTheEffectToOpenItsThread() async {
@@ -114,7 +117,7 @@ final class SharedSempScreenModelTests: XCTestCase {
             if received.count == 3 { break }
         }
 
-        XCTAssertEqual(received, [.openHistory, .openRun(runId: "r", messageId: "m"), .openNewChat])
+        XCTAssertEqual(received, [.openHistory, .openRun(runId: "r", messageId: "m", spaceId: nil), .openNewChat])
     }
 
     func testReleasingABridgeClosesItsKotlinViewModel() throws {

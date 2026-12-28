@@ -134,6 +134,14 @@ describe("Semp status services", () => {
     expect(JSON.stringify(report)).not.toContain(foreign.id);
     expect(JSON.stringify(report)).not.toContain(foreignProblem.problemId);
   });
+  it.each(["Work $& $' $` $$", "Mine {provider} {name}"])(
+    "names a mailbox service with the literal mailbox name %s",
+    async (name) => {
+      const created = await mailbox(own, name, "gmail");
+      const report = await runInTenant(own, () => getSempStatusReport(data));
+      expect(report.services.find((service) => service.key === `mail:${created.id}`)?.name).toBe(`${name} - Gmail`);
+    },
+  );
   it("exposes the latest restore outcome without operator failure detail", async () => {
     await runAsSystem("record restore tests", async () => {
       await recordRestoreTestResult(data, { status: "passed", runId: "20260101T000000Z-1" });

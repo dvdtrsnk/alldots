@@ -1,15 +1,19 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.core.StoredSession
+import cz.alldots.app.core.InMemorySessionStorage
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -24,77 +28,12 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
 
-private val QUEUE_SESSION = StoredSession("https://s.example", "tok")
-private val UNANSWERED = ApiResponse.Failure(FailureKind.UNAVAILABLE, null)
-private const val QUEUED_AT = "2026-11-23T10:00:00Z"
-
-private fun success(body: String = "{}", status: Int = 200) = ApiResponse.Success(status, body)
-
-private fun failure(status: Int, kind: FailureKind) = ApiResponse.Failure(kind, status)
-
-/** Refuses a `DELETE` as invalid and accepts every other write. */
-private fun refusingDeletes(request: ApiRequest): ApiResponse =
-    if (request.method == HttpMethod.Delete) failure(400, FailureKind.REJECTED) else success()
-
-/**
- * Sends queued writes as the window's sender would, answering each with [answer], and records what it sent. Like the
- * window, it forgets the session when an answer is `401`.
- */
-private class FakeSender(private var account: String?) : QueueSender {
-    val sent = mutableListOf<ApiRequest>()
-    var answer: suspend (ApiRequest) -> ApiResponse = { success() }
-
-    override fun account(): String? = account
-
-    override fun session(): StoredSession? = account?.let { QUEUE_SESSION }
-
-    override suspend fun send(request: ApiRequest): ApiResponse {
-        sent += request
-        return answer(request).also { if (it is ApiResponse.Failure && it.status == 401) account = null }
-    }
-
-    override suspend fun upload(path: String, body: RawBody): ApiResponse = error("No queued write uploads")
-}
+private const val APP_MODULE_DISABLED =
+    """{"error":{"code":"app_module_disabled","message":"Database d1 is closed."}}"""
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class QueueReplayTest {
-    private val directory = newTestDirectory()
-    private val account = accountKey(QUEUE_SESSION)
-    private var lastId = 0
-
-    private fun TestScope.layer() = OfflineLayer(
-        OfflineStore(directory, StandardTestDispatcher(testScheduler)),
-        backgroundScope,
-        TestTimeSource(),
-        QueueClock(now = { QUEUED_AT }, random = { 0.0 }, today = { "2026-11-23" }),
-        newId = { "n${++lastId}" },
-    )
-
-    private val patch =
-        ApiRequest(HttpMethod.Patch, "/api/items/i1", body = """{"properties":{"name":"A"},"ifVersion":"v1"}""")
-    private val create =
-        ApiRequest(HttpMethod.Post, "/api/databases/d1/items", body = """{"properties":{"name":"T"}}""")
-
-    private suspend fun OfflineLayer.write(
-        request: ApiRequest,
-        transmit: suspend (ApiRequest) -> ApiResponse = { UNANSWERED },
-    ): ApiResponse = write(QUEUE_SESSION, checkNotNull(QueuedRoute.of(request.method, request.path)), request, transmit)
-
-    private suspend fun OfflineLayer.queued(): QueueState = checkNotNull(store.queue.state(account))
-
-    /** Makes [layer] offline, as a request without an answer does. */
-    private suspend fun offline(layer: OfflineLayer) = layer.observed(UNANSWERED)
-
-    /** Counts what [OfflineLayer.keptMayHaveChanged] emits while the test runs. */
-    private fun TestScope.signals(layer: OfflineLayer): () -> Int {
-        var count = 0
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
-            layer.keptMayHaveChanged.collect { count += 1 }
-        }
-        return { count }
-    }
+class QueueReplayTest : QueueReplayFixture() {
 
     @Test fun `a write that reached the server or waits in the queue tells an owner without a window`() = runTest {
         val layer = layer()
@@ -110,27 +49,41 @@ class QueueReplayTest {
     @Test fun `a refused direct write tells an owner without a window nothing`() = runTest {
         val layer = layer()
         val owner = signals(layer)
-        layer.write(patch) { failure(400, FailureKind.REJECTED) }
+        layer.write(direct) { failure(400, FailureKind.REJECTED) }
         assertEquals(0, owner())
     }
 
     @Test fun `a write sent directly returns the server's answer and queues nothing`() = runTest {
         val layer = layer()
-        val answer = success("""{"id":"i1","databaseId":"d1","version":"v2"}""")
-        assertEquals(answer, layer.write(patch) { answer })
+        val answer = success("""{"server":true}""")
+        assertEquals(answer, layer.write(direct) { answer })
         assertTrue(layer.queued().writes.isEmpty())
     }
 
     @Test fun `a refused direct write is returned as it came and queues nothing`() = runTest {
         val layer = layer()
         val refused = failure(400, FailureKind.REJECTED)
-        assertEquals(refused, layer.write(patch) { refused })
+        assertEquals(refused, layer.write(direct) { refused })
         assertTrue(layer.queued().writes.isEmpty())
     }
 
     @Test fun `a direct write without an answer waits in the queue and answers the made-up answer`() = runTest {
         val layer = layer()
-        val answer = assertIs<ApiResponse.Success>(layer.write(patch))
+        assertEquals(success(), layer.write(direct))
+        assertEquals(listOf(direct.path), layer.queued().writes.map { it.path })
+        assertEquals(1, layer.writes.status.value.waiting)
+    }
+
+    @Test fun `a write the device shows is queued and answered at once with a connection`() = runTest {
+        val layer = layer()
+        var transmitted = 0
+        val answer = assertIs<ApiResponse.Success>(
+            layer.write(patch) {
+                transmitted += 1
+                success()
+            },
+        )
+        assertEquals(0, transmitted)
         assertEquals("i1", Json.parseToJsonElement(answer.body).jsonObject.getValue("id").jsonPrimitive.content)
         assertEquals(listOf("/api/items/i1"), layer.queued().writes.map { it.path })
         assertEquals(1, layer.writes.status.value.waiting)
@@ -138,8 +91,8 @@ class QueueReplayTest {
 
     @Test fun `a direct write answered with a server error or a throttle waits in the queue`() = runTest {
         val layer = layer()
-        layer.write(patch) { failure(503, FailureKind.UNAVAILABLE) }
-        layer.write(patch) { failure(429, FailureKind.UNAVAILABLE) }
+        layer.write(direct) { failure(503, FailureKind.UNAVAILABLE) }
+        layer.write(direct) { failure(429, FailureKind.UNAVAILABLE) }
         assertEquals(2, layer.queued().writes.size)
     }
 
@@ -172,11 +125,11 @@ class QueueReplayTest {
         layer.writes.attach(sender)
         layer.observed(success())
         runCurrent()
-        val second = async { layer.write(patch) }
+        val second = async { layer.write(direct) }
         runCurrent()
         gate.complete(Unit)
         assertEquals(success("""{"server":true}"""), second.await())
-        assertEquals(listOf("/api/databases/d1/items", "/api/items/i1"), sender.sent.map { it.path })
+        assertEquals(listOf("/api/databases/d1/items", direct.path), sender.sent.map { it.path })
     }
 
     @Test fun `a caller waiting behind others gets the made-up answer after ten seconds`() = runTest {
@@ -187,7 +140,7 @@ class QueueReplayTest {
         layer.writes.attach(sender)
         layer.observed(success())
         runCurrent()
-        val second = async { layer.write(patch) }
+        val second = async { layer.write(direct) }
         advanceTimeBy(QUEUED_WRITE_WAIT - 1.milliseconds)
         assertTrue(second.isActive)
         advanceTimeBy(2.milliseconds)
@@ -210,7 +163,7 @@ class QueueReplayTest {
         layer.writes.attach(sender)
         layer.observed(success())
         runCurrent()
-        val second = async { layer.write(patch) }
+        val second = async { layer.write(direct) }
         runCurrent()
         gate.complete(Unit)
         runCurrent()
@@ -290,6 +243,62 @@ class QueueReplayTest {
         assertEquals(0, layer.queued().writes.single().attempts)
     }
 
+    @Test fun `writes without an answer in a row are sent again after a growing delay that an answer resets`() =
+        runTest {
+            val layer = layer(random = { 1.0 })
+            offline(layer)
+            layer.write(patch)
+            val start = testScheduler.currentTime
+            val sentAt = mutableListOf<Long>()
+            var answered = false
+            val sender = FakeSender(account).apply {
+                answer = {
+                    sentAt += testScheduler.currentTime - start
+                    if (answered) success() else UNANSWERED
+                }
+            }
+            layer.writes.attach(sender)
+            advanceTimeBy(7.seconds + 1.milliseconds)
+            assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L), sentAt)
+            answered = true
+            advanceTimeBy(8.seconds)
+            assertTrue(layer.queued().writes.isEmpty())
+            sentAt.clear()
+            answered = false
+            val second = testScheduler.currentTime - start
+            layer.write(patch)
+            advanceTimeBy(1.seconds + 1.milliseconds)
+            assertEquals(listOf(second, second + 1_000L), sentAt)
+        }
+
+    @Test fun `a replay that ends in a retry job still runs what follows a replay`() = runTest {
+        val layer = layer()
+        offline(layer)
+        layer.write(patch)
+        layer.write(ApiRequest(HttpMethod.Patch, "/api/items/i2", body = patch.body))
+        var ran = 0
+        layer.writes.afterReplay = { ran += 1 }
+        var firstPass = true
+        val sender = FakeSender(account).apply {
+            answer = { request ->
+                when {
+                    firstPass -> UNANSWERED
+                    request.path == "/api/items/i1" -> success()
+                    else -> failure(503, FailureKind.UNAVAILABLE)
+                }
+            }
+        }
+        layer.writes.attach(sender)
+        runCurrent()
+        assertEquals(1, ran)
+        firstPass = false
+
+        advanceTimeBy(1.seconds + 1.milliseconds)
+
+        assertEquals(2, ran)
+        assertEquals(listOf("/api/items/i2"), layer.queued().writes.map { it.path })
+    }
+
     @Test fun `a write answered with server errors is dropped after eight attempts`() = runTest {
         val layer = layer()
         offline(layer)
@@ -324,6 +333,70 @@ class QueueReplayTest {
         assertTrue(layer.queued().failures.isEmpty())
     }
 
+    /**
+     * Replays what [layer] holds through the window's own sender and the real client, against a server that answers
+     * the paths in [refused] with 403 and [APP_MODULE_DISABLED], and every other with 200; returns what it sent.
+     * The replay is over when the queue's status shows nothing waiting; the engine answers on its own threads, and the
+     * test scheduler is told when each answer is back, so nothing here waits for a stretch of time.
+     */
+    private suspend fun replayedAgainst(
+        layer: OfflineLayer,
+        refused: Set<String>,
+    ): List<String> {
+        // The status starts at nothing waiting, so a replay is told by it falling from what the queue holds.
+        check(layer.writes.status.value.waiting > 0) { "Nothing waits in the queue to be replayed." }
+        val sent = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            sent += "${request.method.value} ${request.url.encodedPath}"
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+            if (request.url.encodedPath in refused) {
+                respond(APP_MODULE_DISABLED, HttpStatusCode.Forbidden, json)
+            } else {
+                respond("{}", HttpStatusCode.OK, json)
+            }
+        }
+        AuthenticatedApi(ApiClient(engine), InMemorySessionStorage().apply { save(QUEUE_SESSION) }, offline = layer) {}
+        layer.writes.status.first { it.waiting == 0 }
+        return sent
+    }
+
+    @Test fun `a write that a switched-off app module refuses is dropped as not found and the replay goes on`() =
+        runTest {
+            val layer = layer()
+            offline(layer)
+            layer.write(patch)
+            layer.write(ApiRequest(HttpMethod.Patch, "/api/items/i2", body = """{"properties":{"name":"B"}}"""))
+
+            val sent = replayedAgainst(layer, refused = setOf("/api/items/i1"))
+
+            assertEquals(listOf("PATCH /api/items/i1", "PATCH /api/items/i2"), sent)
+            assertTrue(layer.queued().writes.isEmpty())
+            assertEquals(FailureKind.NOT_FOUND, layer.queued().failures.single().kind)
+        }
+
+    @Test fun `with the app module on the same writes are done and nothing fails`() = runTest {
+        val layer = layer()
+        offline(layer)
+        layer.write(patch)
+
+        val sent = replayedAgainst(layer, refused = emptySet())
+
+        assertEquals(listOf("PATCH /api/items/i1"), sent)
+        assertTrue(layer.queued().writes.isEmpty())
+        assertTrue(layer.queued().failures.isEmpty())
+    }
+
+    @Test fun `a delete that a switched-off app module refuses is not counted as done`() = runTest {
+        val layer = layer()
+        offline(layer)
+        layer.write(ApiRequest(HttpMethod.Delete, "/api/items/i1"))
+
+        replayedAgainst(layer, refused = setOf("/api/items/i1"))
+
+        assertTrue(layer.queued().writes.isEmpty())
+        assertEquals(FailureKind.NOT_FOUND, layer.queued().failures.single().kind)
+    }
+
     @Test fun `changing an item that is gone is dropped as not found`() = runTest {
         val layer = layer()
         offline(layer)
@@ -334,106 +407,32 @@ class QueueReplayTest {
         assertEquals(FailureKind.NOT_FOUND, layer.queued().failures.single().kind)
     }
 
-    @Test fun `a stale version is read again and the change sent once more against it`() = runTest {
+    @Test fun `a create gets the id it answers as its idempotency key and its replay sends it`() = runTest {
         val layer = layer()
-        offline(layer)
-        layer.write(patch)
-        var patches = 0
-        val sender = FakeSender(account).apply {
-            answer = { request ->
-                when (request.method) {
-                    HttpMethod.Get -> success("""{"id":"i1","version":"v9"}""")
-                    else -> if (++patches == 1) failure(409, FailureKind.REJECTED) else success()
-                }
-            }
-        }
-        layer.writes.attach(sender)
-        runCurrent()
-        assertEquals(listOf(HttpMethod.Patch, HttpMethod.Get, HttpMethod.Patch), sender.sent.map { it.method })
-        val resent = Json.parseToJsonElement(checkNotNull(sender.sent.last().body)).jsonObject
-        assertEquals("v9", resent.getValue("ifVersion").jsonPrimitive.content)
-        assertEquals("A", resent.getValue("properties").jsonObject.getValue("name").jsonPrimitive.content)
-        assertTrue(layer.queued().writes.isEmpty())
-        assertTrue(layer.queued().failures.isEmpty())
-    }
-
-    @Test fun `a version stale twice is dropped`() = runTest {
-        val layer = layer()
-        offline(layer)
-        layer.write(patch)
-        val sender = FakeSender(account).apply {
-            answer = { request ->
-                when (request.method) {
-                    HttpMethod.Get -> success("""{"version":"v9"}""")
-                    else -> failure(409, FailureKind.REJECTED)
-                }
-            }
-        }
-        layer.writes.attach(sender)
-        runCurrent()
-        assertEquals(3, sender.sent.size)
-        assertEquals(FailureKind.REJECTED, layer.queued().failures.single().kind)
-    }
-
-    @Test fun `a conflict of a change without a version is dropped without reading the item`() = runTest {
-        val layer = layer()
-        offline(layer)
-        layer.write(ApiRequest(HttpMethod.Patch, "/api/items/i1", body = """{"properties":{}}"""))
-        val sender = FakeSender(account).apply { answer = { failure(409, FailureKind.REJECTED) } }
-        layer.writes.attach(sender)
-        runCurrent()
-        assertEquals(1, sender.sent.size)
-        assertEquals(1, layer.queued().failures.size)
-    }
-
-    @Test fun `a stale version whose item cannot be read is dropped`() = runTest {
-        val layer = layer()
-        offline(layer)
-        layer.write(patch)
-        val sender = FakeSender(account).apply {
-            answer = { request ->
-                when (request.method) {
-                    HttpMethod.Get -> failure(404, FailureKind.NOT_FOUND)
-                    else -> failure(409, FailureKind.REJECTED)
-                }
-            }
-        }
-        layer.writes.attach(sender)
-        runCurrent()
-        assertEquals(FailureKind.REJECTED, layer.queued().failures.single().kind)
-    }
-
-    @Test fun `a create gets an idempotency key that its replay keeps`() = runTest {
-        val layer = layer()
-        var direct: ApiRequest? = null
-        layer.write(create) {
-            direct = it
-            UNANSWERED
-        }
-        val key = checkNotNull(direct).extraHeaders.single { it.first == "Idempotency-Key" }.second
+        val made = assertIs<ApiResponse.Success>(layer.write(create))
+        val id = Json.parseToJsonElement(made.body).jsonObject.getValue("id").jsonPrimitive.content
         val sender = FakeSender(account).apply { answer = { success("""{"id":"s1"}""", 201) } }
         layer.writes.attach(sender)
         runCurrent()
-        assertEquals(key, sender.sent.single().extraHeaders.single { it.first == "Idempotency-Key" }.second)
+        assertEquals(id, sender.sent.single().extraHeaders.single { it.first == "Idempotency-Key" }.second)
     }
 
     @Test fun `a create that carries its own idempotency key keeps it`() = runTest {
         val layer = layer()
-        var direct: ApiRequest? = null
-        layer.write(create.copy(extraHeaders = listOf("Idempotency-Key" to "own"))) {
-            direct = it
-            success("""{"id":"s1"}""", 201)
-        }
-        assertEquals(listOf("Idempotency-Key" to "own"), checkNotNull(direct).extraHeaders)
+        layer.write(create.copy(extraHeaders = listOf("Idempotency-Key" to "own")))
+        val sender = FakeSender(account).apply { answer = { success("""{"id":"s1"}""", 201) } }
+        layer.writes.attach(sender)
+        runCurrent()
+        assertEquals(listOf("Idempotency-Key" to "own"), sender.sent.single().extraHeaders)
     }
 
     @Test fun `a write that creates nothing gets no idempotency key`() = runTest {
-        var direct: ApiRequest? = null
-        layer().write(patch) {
-            direct = it
-            success()
-        }
-        assertTrue(checkNotNull(direct).extraHeaders.isEmpty())
+        val layer = layer()
+        layer.write(patch)
+        val sender = FakeSender(account)
+        layer.writes.attach(sender)
+        runCurrent()
+        assertTrue(sender.sent.single().extraHeaders.isEmpty())
     }
 
     @Test fun `a create answered without an id drops what names it`() = runTest {

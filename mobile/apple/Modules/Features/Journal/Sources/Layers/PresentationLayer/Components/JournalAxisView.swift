@@ -2,15 +2,12 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The time axis of the diary: a row of years, months and days that move together, three horizontal scroll views and
-/// nothing more. All rows show the same moment in their middle, each at its own scale, so a day sits under its month
-/// and the month under its year.
+/// The time axis of the diary: a row of years, months and days that move together. All rows show the same moment in
+/// their middle, each at its own scale, so a day sits under its month and the month under its year.
 ///
-/// One row moves at a time and the other two follow it, frame by frame: the row the person scrolls by hand, or the row
-/// that scrolls itself with the system's scroll animation to a period the person tapped (or to the selection, after
-/// Today). Every period a row shows has its days in the row of days, so a scroll never runs past the end of another
-/// row. The rows keep their identity whatever is selected. A scroll that comes to rest near the edge of the windows
-/// asks for windows around the day it reached (`onMove`); the cells change only then, at rest.
+/// On iOS the rows are UIKit scroll views that follow one another synchronously and are moved to a period by Core
+/// Animation, which plays them in the render server whatever the main thread is doing (`JournalAxisUIView`). On macOS
+/// they are SwiftUI scroll views (`JournalAxisSwiftUIView`).
 ///
 /// The axis draws no background of its own: the screen lays it on glass. A divider ends it under the last row.
 struct JournalAxisView: View {
@@ -24,153 +21,56 @@ struct JournalAxisView: View {
     /// Told `true` when a row starts to move the axis and `false` when the axis comes to rest.
     let onMoving: (Bool) -> Void
 
-    // MARK: - State
-    @Binding var motion: JournalAxisMotion
-    /// The rows' tracks, worked out once for each window rather than on every frame of a scroll.
-    @State private var tracks = JournalAxisTracks()
-
     // MARK: - Body
     var body: some View {
-        // The rows lie one under another at fixed places.
-        ZStack(alignment: .top) {
-            ForEach(rows) { row in
-                JournalAxisRowView(
-                    row: row,
-                    track: tracks.track(for: row),
-                    cursor: motion.cursor ?? anchor,
-                    motion: $motion,
-                    onSelect: onSelect,
-                    onRest: settle
-                )
-                .accessibilityAdjustableAction { direction in adjust(row: row, direction: direction) }
-                .padding(.vertical, Self.rowSpacing / 2)
-                .padding(.bottom, dividerGap(under: row.kind))
-                .padding(.top, top(of: row.kind))
-            }
-        }
+        #if os(iOS)
+        JournalAxisHost(
+            rows: rows,
+            selectionStart: selectionStart,
+            selectionKind: selectionKind,
+            onSelect: onSelect,
+            onMove: onMove,
+            onMoving: onMoving
+        )
         .overlay(alignment: .bottom) { JournalDivider() }
         // The periods sit in cells of a fixed size, so their text may grow only as far as the cells hold it.
-        .dynamicTypeSize(...Self.largestText)
+        .dynamicTypeSize(...JournalAxisLayout.largestText)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("journal.axis.label", bundle: .module))
-        .onChange(of: windowStart) { _, _ in returnIfOutside() }
-        .onChange(of: selectionStart) { _, _ in follow() }
-        .onChange(of: selectionKind) { _, _ in follow() }
-        .onChange(of: motion.driver != nil) { _, moving in onMoving(moving) }
+        #else
+        JournalAxisSwiftUIView(
+            rows: rows,
+            selectionStart: selectionStart,
+            selectionKind: selectionKind,
+            onSelect: onSelect,
+            onMove: onMove,
+            onMoving: onMoving
+        )
+        #endif
     }
+}
 
-    /// The moment the axis rests on for the selection: the middle of the selected period's cell.
-    private var anchor: Double {
-        if let row = rows.first(where: { $0.kind == selectionKind }),
-           let index = row.cells.firstIndex(where: { $0.start == selectionStart }) {
-            return tracks.track(for: row).middle(of: index)
-        }
-        return (JournalAxisTrack.epochDay(selectionStart) ?? 0) + 0.5
-    }
+// MARK: - Layout
+/// The sizes the axis is laid out with, on both platforms.
+enum JournalAxisLayout {
 
-    /// How far down the axis the row of `kind` lies: under the rows of the wider levels.
-    private func top(of kind: JournalPeriodKind) -> CGFloat {
-        rows.prefix { $0.kind != kind }.reduce(0) { $0 + height(of: $1.kind) }
-    }
-
-    /// The height a row takes on the axis, with the room above the divider under the last row.
-    private func height(of kind: JournalPeriodKind) -> CGFloat {
-        kind.height + Self.rowSpacing + dividerGap(under: kind)
-    }
-
+    /// The space around each row.
+    static let rowSpacing: CGFloat = 2
     /// The room between the last row and the divider under it, as between the calendar's week strip and its divider.
-    private func dividerGap(under kind: JournalPeriodKind) -> CGFloat {
-        kind == rows.last?.kind ? Self.dividerGap : 0
-    }
-
-    /// The first day of the windows, which changes only when the windows move.
-    private var windowStart: String? {
-        rows.last?.cells.first?.start
-    }
-}
-
-// MARK: - Motion
-/// Where the axis stands, which row moves it and the scroll the selected row is asked to make.
-struct JournalAxisMotion: Equatable {
-
-    /// The moment in the middle of every row, in days since 1970 (a fraction is a part of the day). `nil` until a row
-    /// first moves: the rows then rest on the selection.
-    var cursor: Double?
-    /// The row that moves the axis, by hand or by its own scroll animation; the other rows follow it. `nil` at rest.
-    var driver: JournalPeriodKind?
-    /// The animated scroll a row is asked to make to a moment, such as the selection after Today.
-    var request: JournalAxisScrollRequest?
-}
-
-/// A request to the row of `kind` to scroll itself, animated, until `target` is in its middle. `id` tells two
-/// requests to the same target apart.
-struct JournalAxisScrollRequest: Equatable {
-
-    let id: Int
-    let kind: JournalPeriodKind
-    let target: Double
-}
-
-// MARK: - Movement
-private extension JournalAxisView {
-
-    /// Scrolls the selected row, animated, until the selected period is in the middle; the other rows follow it.
-    func center() {
-        let next = (motion.request?.id ?? 0) + 1
-        motion.request = JournalAxisScrollRequest(id: next, kind: selectionKind, target: anchor)
-    }
-
-    /// The selection changed. A tap already scrolls its own row to the period; any other change (Today) scrolls the
-    /// selected row to it.
-    func follow() {
-        guard motion.driver == nil else { return }
-        center()
-    }
-
-    /// The windows moved: when the cursor is no longer inside them (Today far away), the axis stands on the selection.
-    func returnIfOutside() {
-        guard let cursor = motion.cursor, let range = cursorRange, !range.contains(cursor) else { return }
-        motion.driver = nil
-        motion.cursor = anchor
-    }
-
-    /// A scroll came to rest: near the edge of the windows, they move around the moment it reached.
-    func settle() {
-        guard let cursor = motion.cursor, let range = cursorRange else { return }
-        if cursor - range.lowerBound < Self.edgeDays || range.upperBound - cursor < Self.edgeDays {
-            onMove(JournalAxisTrack.key(cursor))
-        }
-    }
-
-    func adjust(row: JournalAxisRow, direction: AccessibilityAdjustmentDirection) {
-        let step = row.kind.typicalSpan
-        let cursor = motion.cursor ?? anchor
-        motion.driver = nil
-        switch direction {
-        case .increment: motion.cursor = clamped(cursor + step)
-        case .decrement: motion.cursor = clamped(cursor - step)
-        @unknown default: break
-        }
-    }
-
-    func clamped(_ value: Double) -> Double {
-        guard let range = cursorRange else { return value }
-        return min(max(value, range.lowerBound), range.upperBound)
-    }
-
-    /// Where every row has periods under the cursor.
-    var cursorRange: ClosedRange<Double>? {
-        let bounds = rows.compactMap { row in tracks.track(for: row).bounds }
-        guard let lower = bounds.map(\.lowerBound).max(), let upper = bounds.map(\.upperBound).min(),
-              lower < upper else { return nil }
-        return lower...upper
-    }
-
-    static var rowSpacing: CGFloat { 2 }
-    static var dividerGap: CGFloat { 3 }
+    static let dividerGap: CGFloat = 3
     /// The largest text size whose periods still fit their cells.
-    static var largestText: DynamicTypeSize { .xxLarge }
+    static let largestText: DynamicTypeSize = .xxLarge
     /// How close to the edge of the windows a scroll may rest before they move: a year, so that the periods around
     /// the one in the middle are always there.
-    static var edgeDays: Double { 365 }
+    static let edgeDays: Double = 365
+
+    /// How tall the axis is for rows of `kinds`, one under another.
+    static func height(of kinds: [JournalPeriodKind]) -> CGFloat {
+        kinds.reduce(0) { $0 + $1.height + rowSpacing } + (kinds.isEmpty ? 0 : dividerGap)
+    }
+
+    /// Where the row at `index` of `kinds` starts, from the top of the axis.
+    static func top(ofRow index: Int, in kinds: [JournalPeriodKind]) -> CGFloat {
+        kinds.prefix(index).reduce(0) { $0 + $1.height + rowSpacing } + rowSpacing / 2
+    }
 }

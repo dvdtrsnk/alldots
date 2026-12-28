@@ -37,7 +37,7 @@ export async function createInboxCardThread(
   tenantId: string,
   envelope: { target: string; properties: Record<string, unknown>; entityKind?: "database" | "pageContent" },
 ): Promise<InboxCardThread> {
-  return runInTenant(tenantId, async () => {
+  const { sourceId, cardId } = await runInTenant(tenantId, async () => {
     const { inbox, types, proposals } = await withTransaction(pool, async (client) => ({
       inbox: await getDatabaseByModuleId(client, INBOX_MODULE_ID),
       types: await getDatabaseByModuleId(client, INBOX_ITEM_TYPES_MODULE_ID),
@@ -73,9 +73,27 @@ export async function createInboxCardThread(
         ...envelope,
       }),
     );
+    return { sourceId: source.id, cardId };
+  });
+  return openInboxCardThread(pool, tenantId, { sourceId, cardId });
+}
+
+/**
+ * The item thread of the Inbox item `sourceId` about its card `cardId`, with a run whose reply is running, for a card
+ * that already exists (one the tick wrote, for example). Everything is written through the production stores, in
+ * `tenantId`.
+ */
+export async function openInboxCardThread(
+  pool: Pool,
+  tenantId: string,
+  input: { sourceId: string; cardId: string },
+): Promise<InboxCardThread> {
+  return runInTenant(tenantId, async () => {
+    const inbox = await withTransaction(pool, (client) => getDatabaseByModuleId(client, INBOX_MODULE_ID));
+    if (!inbox?.ownerProjectItemId) throw new Error("The Inbox pipeline was not seeded");
     const turn = await withTransaction(pool, (client) =>
       sendSempMessage(client, {
-        subject: { inboxItemId: source.id, proposalId: cardId },
+        subject: { inboxItemId: input.sourceId, proposalId: input.cardId },
         text: "It is something else",
         context: [],
         hasContext: false,
@@ -95,8 +113,8 @@ export async function createInboxCardThread(
       await startSempMessageTurn(client, turn.assistantMessageId, run.id, "1");
     });
     return {
-      sourceId: source.id,
-      cardId,
+      sourceId: input.sourceId,
+      cardId: input.cardId,
       threadId: turn.threadId,
       runId: run.id,
       messageId: turn.assistantMessageId,

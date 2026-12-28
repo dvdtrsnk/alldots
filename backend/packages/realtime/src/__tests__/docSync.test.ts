@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
@@ -7,6 +8,7 @@ import type { Pool, PoolClient } from "pg";
 import {
   createChokePoint,
   createDocStore,
+  createSpace,
   loadYDoc,
   withTransaction,
   type ChokePoint,
@@ -14,12 +16,13 @@ import {
 } from "@alldots/data";
 import {
   createRuntimeRolePool,
+  createTenantZeroUser,
   createTestTenant,
   getTenantZeroId,
   getTestPool,
   resetDatabase,
 } from "@alldots/data/testSupport";
-import { runInTenant } from "@alldots/shared";
+import { runInTenant, type SpaceMember } from "@alldots/shared";
 import { createDocSyncRegistry, type DocSyncRegistry } from "../docSync.js";
 import { appendClientUpdateId, decodeDocId, parseBinaryFrame } from "../protocolV1.js";
 
@@ -584,6 +587,36 @@ describe("createDocSyncRegistry doc:ack (issue #1362)", () => {
     expect(acks(peer)).toEqual([]);
   });
 
+  it("names the socket's user as the last editor of the page, and leaves the editor as it was without one", async () => {
+    const user = await createTenantZeroUser(pool);
+    const writer = new AckSocket();
+    await registry.handleOpen(writer as unknown as never, tenantA, docId);
+    const editor = async () =>
+      (
+        await pool.query<{ last_edited_by_user: string | null }>(`SELECT last_edited_by_user FROM docs WHERE id = $1`, [
+          docId,
+        ])
+      ).rows[0]?.last_edited_by_user;
+    expect(await editor()).toBeNull();
+
+    await registry.handleBinaryFrame(
+      writer as unknown as never,
+      tenantA,
+      docId,
+      frame(updateBytes("by a user"), "edit-user"),
+      user.id,
+    );
+    expect(await editor()).toBe(user.id);
+
+    await registry.handleBinaryFrame(
+      writer as unknown as never,
+      tenantA,
+      docId,
+      frame(updateBytes("by none"), "edit-none"),
+    );
+    expect(await editor()).toBe(user.id);
+  });
+
   it("does not acknowledge before the update transaction commits", async () => {
     const socket = new FakeSocket();
     const peer = new FakeSocket();
@@ -842,5 +875,85 @@ describe("createDocSyncRegistry doc:ack (issue #1362)", () => {
       throw error;
     }
     if (failure) throw failure.error;
+  });
+});
+
+describe("createDocSyncRegistry in a space", () => {
+  let runtimePool: Pool;
+  let registry: DocSyncRegistry;
+  let spaceId: string;
+  let docId: string;
+  let member: SpaceMember;
+
+  beforeEach(async () => {
+    pool ??= getTestPool();
+    await resetDatabase(pool);
+    // RLS applies only to a runtime role, which also provisions the space.
+    runtimePool = await createRuntimeRolePool(pool, "alldots_data");
+    registry = createDocSyncRegistry(runtimePool);
+    const owner = await createTenantZeroUser(pool);
+    spaceId = await createSpace(runtimePool, { ownerUserId: owner.id, name: "Docs space" });
+    member = { userId: owner.id, role: "owner" };
+    docId = await runInTenant(spaceId, async () => {
+      const db = await createChokePoint(runtimePool).createDatabase({ name: "Pages" });
+      const item = await createChokePoint(runtimePool).createItem({ databaseId: db.id, properties: {} });
+      const store = createDocStore(runtimePool);
+      await store.putBlock(item.id, { id: "root", flavour: "page" }, "user");
+      const doc = await store.getDoc(item.id);
+      return doc!.id;
+    });
+  });
+
+  afterEach(async () => {
+    await runtimePool.end();
+  });
+
+  it("neither stores nor acknowledges an update of the page of a health record's copy", async () => {
+    const socket = new FakeSocket();
+    await registry.handleOpen(socket as unknown as never, spaceId, docId, member);
+    // Only the sharing of a project makes a copy; the row alone is what the database guards the page by.
+    await pool.query(
+      `INSERT INTO shared_health_records (tenant_id, item_id, user_id, source_item_id)
+       SELECT tenant_id, item_id, $2, gen_random_uuid() FROM docs WHERE id = $1`,
+      [docId, member.userId],
+    );
+    const updates = async () => (await pool.query("SELECT 1 FROM doc_updates WHERE doc_id = $1", [docId])).rowCount;
+    const before = await updates();
+    const sent = socket.sent.length;
+    const ydoc = new Y.Doc();
+    ydoc.getText("body").insert(0, "typed by a member");
+
+    await registry.handleBinaryFrame(
+      socket as unknown as never,
+      randomUUID(),
+      docId,
+      Buffer.from(appendClientUpdateId(encodeClientUpdate(Y.encodeStateAsUpdate(ydoc)), "copy")),
+      member.userId,
+      () => member,
+    );
+
+    expect(socket.sent).toHaveLength(sent);
+    expect(await updates()).toBe(before);
+  });
+
+  it("subscribes a socket whose open finishes while the member still holds the space", async () => {
+    const socket = new FakeSocket();
+    await registry.handleOpen(socket as unknown as never, spaceId, docId, member);
+    expect(socket.sent).toHaveLength(1);
+  });
+
+  it("does not subscribe a socket that loses the space while its open is still being checked", async () => {
+    const socket = new FakeSocket();
+    const opening = registry.handleOpen(socket as unknown as never, spaceId, docId, member);
+    void registry.closeSpaceDocs(socket as unknown as never, spaceId, undefined);
+    await opening;
+    expect(socket.sent).toHaveLength(0);
+
+    // Nothing is subscribed or reserved: the socket receives no update of the document and may open it again.
+    const { rows } = await pool.query<{ id: string }>(`SELECT id FROM doc_updates WHERE doc_id = $1 LIMIT 1`, [docId]);
+    if (rows[0]) await registry.fanOutDocUpdate(spaceId, docId, rows[0].id);
+    expect(socket.sent).toHaveLength(0);
+    await registry.handleOpen(socket as unknown as never, spaceId, docId, member);
+    expect(socket.sent).toHaveLength(1);
   });
 });

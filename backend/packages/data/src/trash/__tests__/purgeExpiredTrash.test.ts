@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import { getTestPool, resetDatabase, enableAppModulesForTest } from "../../testSupport/testDb.js";
 import { createChokePoint, type ChokePoint } from "../../chokePoint/chokePoint.js";
 import * as itemsStore from "../../chokePoint/itemsStore.js";
 import * as databasesStore from "../../chokePoint/databasesStore.js";
@@ -441,6 +441,7 @@ describe("purgeExpiredTrash (issue #156)", () => {
     });
 
     it("removes the action item states of a purged transcript and keeps another transcript's (issue #1754)", async () => {
+      await enableAppModulesForTest(pool, "transcripts");
       const db = await chokePoint.createDatabase({
         name: "Transcripts",
         ownerModuleId: TRANSCRIPTS_MODULE_ID,

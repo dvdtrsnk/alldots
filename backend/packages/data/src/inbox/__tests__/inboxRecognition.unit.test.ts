@@ -5,6 +5,7 @@ import {
   clarificationTypes,
   recognitionClarificationReason,
   withoutClosedTargetTypes,
+  capReason,
   RECOGNITION_CONFIDENCE_THRESHOLD,
   type RecognitionType,
 } from "../inboxRecognition.js";
@@ -133,5 +134,13 @@ describe("Inbox recognition", () => {
     expect(await recognitionClarificationReason("en", 2, "  Model reason  ")).toBe("Model reason");
     expect(await recognitionClarificationReason("en", 2)).toBe("Choose an item type.");
     expect(RECOGNITION_CONFIDENCE_THRESHOLD).toBe(0.7);
+  });
+  it("cuts a clarification reason by code point, so an emoji at the 500th position stays whole", async () => {
+    const capped = await recognitionClarificationReason("en", 2, `${"x".repeat(499)}\u{1F600}\u{1F600}`);
+    expect(capped).toBe(`${"x".repeat(499)}\u{1F600}`);
+  });
+  it("trims a reason and cuts it at 500 code points", () => {
+    expect(capReason("  Model reason  ")).toBe("Model reason");
+    expect(capReason(`${"x".repeat(499)}\u{1F600}\u{1F600}`)).toBe(`${"x".repeat(499)}\u{1F600}`);
   });
 });

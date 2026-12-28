@@ -37,7 +37,7 @@ struct JournalAxisCellLabel: View {
     private var pill: some View {
         let isSelected = cell.current
         return Capsule()
-            .fill(Theme.Colors.selection)
+            .fill(cell.today ? Theme.Colors.today : Theme.Colors.selection)
             .scaleEffect(isSelected ? 1 : Self.shrunk)
             .animation(.easeInOut(duration: Self.duration), value: isSelected)
             .opacity(isSelected ? 1 : 0)
@@ -76,10 +76,14 @@ extension JournalAxisCell {
     var title: String {
         switch kind {
         case .year: String(year)
-        case .quarter: "Q\(quarter) \(String(format: "%02d", year % 100))"
+        case .quarter: quarterName
         case .month: JournalDates.monthShort(month)
         case .day, .week: "\(JournalDates.weekdayShort(weekday)) \(day)"
         }
+    }
+
+    private var quarterName: String {
+        String(format: String(localized: "journal.quarter", bundle: .module), locale: .current, quarter)
     }
 
     var identifier: String {
@@ -89,9 +93,9 @@ extension JournalAxisCell {
     var accessibilityTitle: String {
         switch kind {
         case .year: String(year)
-        case .quarter: "Q\(quarter) \(year)"
+        case .quarter: "\(quarterName) \(year)"
         case .month: JournalDates.monthTitle(start)
-        case .day, .week: "\(JournalDates.dayTitle(start)) \(year)"
+        case .day, .week: JournalDates.dayTitle(start)
         }
     }
 }

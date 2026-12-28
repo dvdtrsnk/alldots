@@ -111,4 +111,18 @@ describe("runMigrations", () => {
       },
     );
   });
+
+  it("reports the migration's own error when the connection died, and discards that connection", async () => {
+    await withMigrationsDir(
+      { "0001_kills_its_connection.sql": "SELECT pg_terminate_backend(pg_backend_pid())" },
+      async (dir) => {
+        await withScratchSchema(async (pool) => {
+          // A checked-out client has no error listener, so the killed connection would be an uncaught exception.
+          pool.on("connect", (client) => client.on("error", () => {}));
+          await expect(runMigrations(pool, dir)).rejects.toThrow(/terminating connection/);
+          await expect(pool.query("SELECT 1 AS ok")).resolves.toMatchObject({ rows: [{ ok: 1 }] });
+        });
+      },
+    );
+  });
 });

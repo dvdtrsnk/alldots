@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { runAsSystem } from "@alldots/shared";
+import { errorName, runAsSystem } from "@alldots/shared";
 import { logger } from "./logger.js";
 
 /**
@@ -54,10 +54,6 @@ function parseCancelPayload(payload: string): SempTurnCancelRequest | null {
   if (typeof tenantId !== "string" || !UUID_PATTERN.test(tenantId)) return null;
   if (typeof assistantMessageId !== "string" || !UUID_PATTERN.test(assistantMessageId)) return null;
   return { tenantId: tenantId.toLowerCase(), assistantMessageId: assistantMessageId.toLowerCase() };
-}
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
 }
 
 export interface SempTurnCancelListener {

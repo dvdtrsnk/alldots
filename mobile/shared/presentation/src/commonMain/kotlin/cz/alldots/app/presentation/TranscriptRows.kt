@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.RecordingStatus
 import cz.alldots.app.domain.TranscriptCandidate
 import cz.alldots.app.domain.TranscriptContextValue
 import cz.alldots.app.domain.TranscriptDetail
@@ -12,11 +13,13 @@ internal fun TranscriptDetail.toState(current: TranscriptState): TranscriptState
     return current.copy(
         phase = TranscriptPhase.CONTENT,
         failure = null,
+        refreshing = false,
         title = name,
         date = date,
         durationSeconds = durationSeconds,
         language = language,
         status = status,
+        readable = status == RecordingStatus.DONE || segments.isNotEmpty(),
         eventId = event?.id,
         eventName = event?.name,
         project = context.project?.toItem(),

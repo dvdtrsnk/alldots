@@ -1,6 +1,7 @@
 import Combine
 import CoreGraphics
 import CoreKit
+import DesignSystem
 
 /// A swipe under way on one block: how far it went and the step it reached. It is `frozen` while the finger is off
 /// the block choosing from the step's menu; the swipe then stays as it was.
@@ -12,10 +13,12 @@ struct NoteSwipeState: Equatable {
     var frozen = false
     /// The least indent the block may be outdented to (`NoteFolding.indentFloor`).
     var indentFloor = 0
+    /// The deepest indent the block may be indented to (`NoteEditorState.maxIndent`).
+    var indentCeiling = Int.max
 
     /// Whether the step reached can apply to `block`.
     func isValid(for block: NoteEditorBlock) -> Bool {
-        step?.isValid(for: block, indentFloor: indentFloor) ?? false
+        step?.isValid(for: block, indentFloor: indentFloor, indentCeiling: indentCeiling) ?? false
     }
 }
 
@@ -100,7 +103,8 @@ final class NoteInteraction: ObservableObject {
         by translation: CGSize,
         at location: CGPoint,
         editing: Bool = false,
-        indentFloor: Int = 0
+        indentFloor: Int = 0,
+        indentCeiling: Int = .max
     ) {
         guard held == nil else { return }
         if selecting {
@@ -127,7 +131,8 @@ final class NoteInteraction: ObservableObject {
                 blockId: block.id,
                 translation: translation.width,
                 step: step,
-                indentFloor: indentFloor
+                indentFloor: indentFloor,
+                indentCeiling: indentCeiling
             )
         }
     }
@@ -210,7 +215,9 @@ final class NoteInteraction: ObservableObject {
             holdStart = location
             return
         }
-        if drag != nil || abs(location.y - start.y) > 8 { moved(block, to: location, in: blocks) }
+        if drag != nil || abs(location.y - start.y) > DragReorder.moveThreshold {
+            moved(block, to: location, in: blocks)
+        }
     }
 
     /// The finger holding a block lifted: a block that did not move is selected, one that moved goes where the finger
@@ -308,10 +315,7 @@ final class NoteInteraction: ObservableObject {
     /// The index in the note before which blocks dropped at `location` go: before the first other block whose middle
     /// is below the finger, or at the end.
     func target(at location: CGPoint, moving ids: [String], in blocks: [NoteEditorBlock]) -> Int {
-        for (index, block) in blocks.enumerated() where !ids.contains(block.id) {
-            if let frame = rowFrames[block.id], frame.midY > location.y { return index }
-        }
-        return blocks.count
+        DragReorder.target(at: location.y, in: blocks.map(\.id), frames: rowFrames, moving: Set(ids))
     }
 }
 

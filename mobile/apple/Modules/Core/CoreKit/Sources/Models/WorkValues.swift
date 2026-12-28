@@ -3,7 +3,7 @@ import Foundation
 // The vocabulary of tasks and events that the Tasks screen and the Podrobnosti sheet share.
 
 /// What a Podrobnosti sheet shows: a task, or an event of the calendar.
-public enum ItemKind: Equatable, Hashable, Sendable {
+public enum ItemKind: Equatable, Hashable, Codable, Sendable {
 
     case task
     case event
@@ -16,6 +16,14 @@ public enum TaskReminder: Equatable, Hashable, Sendable, CaseIterable {
     case off
     case notification
     case alarm
+}
+
+/// A member's own answer to an event of a shared space: nobody else sees or changes it.
+public enum EventResponse: Equatable, Hashable, Sendable, CaseIterable {
+
+    case accepted
+    case tentative
+    case declined
 }
 
 /// How a task repeats: one of the server's presets, or `custom`, a rule the person composed (see `RepeatRule`).
@@ -59,17 +67,61 @@ public struct EntityRef: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// A project a task or an event can be tied to.
+/// A project a task or an event can be tied to. `parentId` is the project it is nested under, nil for a top-level
+/// project; `ancestors` are the names above it, the top-level project's first and its parent's last, empty for a
+/// top-level project, so that a list can tell two projects of one name apart ("Parent > Child").
 public struct ProjectRef: Equatable, Hashable, Sendable, Identifiable {
 
     public let id: String
     public let title: String
     public let color: String?
+    public let parentId: String?
+    public let ancestors: [String]
+    /// The shared space the project lives in, nil for the person's own.
+    public let spaceId: String?
+    /// The root of a shared project, which carries the mark; its subprojects do not.
+    public let isShared: Bool
+    /// The person can only read what the project holds.
+    public let readOnly: Bool
+    /// The colour the calendar draws the events of a shared project in; nil for a personal one.
+    public let eventColor: String?
 
-    public init(id: String, title: String, color: String? = nil) {
+    public init(
+        id: String,
+        title: String,
+        color: String? = nil,
+        parentId: String? = nil,
+        ancestors: [String] = [],
+        spaceId: String? = nil,
+        isShared: Bool = false,
+        readOnly: Bool = false,
+        eventColor: String? = nil
+    ) {
         self.id = id
         self.title = title
         self.color = color
+        self.parentId = parentId
+        self.ancestors = ancestors
+        self.spaceId = spaceId
+        self.isShared = isShared
+        self.readOnly = readOnly
+        self.eventColor = eventColor
+    }
+
+    /// The names from the top-level project down to this one, itself last.
+    public var path: [String] { ancestors + [title] }
+}
+
+/// A project's path of names, the way every place that shows projects words it: "Parent > Child". Searching by path
+/// is the shared layer's: `matches(_:search:)` asks it.
+public enum ProjectPath {
+
+    /// What tells the names above a project from its own.
+    public static let separator = " > "
+
+    /// The names joined for display.
+    public static func text(_ path: [String]) -> String {
+        path.joined(separator: separator)
     }
 }
 

@@ -16,6 +16,7 @@ import { ROUTE_MATRIX, type RouteMatrixEntry } from "../routeMatrix.js";
 interface MountedRoute {
   method: string;
   path: string;
+  space?: "read" | "write" | "owner" | undefined;
 }
 
 /** As in `adapterTenantScope.test.ts`: a `:param` segment is one non-empty segment. */
@@ -41,9 +42,73 @@ function findUnmatchedRoutes(
     .map(({ method, path }) => ({ method, path }));
 }
 
-function entry(method: string, path: string, surface: RouteMatrixEntry["surface"] = "api"): RouteMatrixEntry {
-  return { name: `${method} ${path}`, method, path, surface, public: false, tenancy: "tenant" };
+/**
+ * Routes whose `space` differs from that of a `surface: "api"` entry they answer. An entry is answered by the first
+ * declared route that matches it, so a static route is not also held against a later `:param` one.
+ */
+function findSpaceDisagreements(
+  definitions: readonly MountedRoute[],
+  matrix: readonly RouteMatrixEntry[],
+): MountedRoute[] {
+  const patterns = definitions.map((definition) => ({ definition, pattern: pathPatternToRegExp(definition.path) }));
+  const disagreeing = new Set<MountedRoute>();
+  for (const candidate of matrix.filter((entry) => entry.surface === "api")) {
+    const path = candidate.path.split("?")[0]!;
+    const answering = patterns.find(
+      ({ definition, pattern }) => definition.method === candidate.method && pattern.test(path),
+    )?.definition;
+    if (answering && answering.space !== candidate.space) disagreeing.add(answering);
+  }
+  return definitions
+    .filter((definition) => disagreeing.has(definition))
+    .map(({ method, path, space }) => ({ method, path, space }));
 }
+
+function entry(
+  method: string,
+  path: string,
+  surface: RouteMatrixEntry["surface"] = "api",
+  space?: RouteMatrixEntry["space"],
+): RouteMatrixEntry {
+  return {
+    name: `${method} ${path}`,
+    method,
+    path,
+    surface,
+    public: false,
+    tenancy: "tenant",
+    ...(space === undefined ? {} : { space }),
+  };
+}
+
+describe("findSpaceDisagreements", () => {
+  it.each([
+    ["no space on either side", undefined, undefined, false],
+    ["the same space on both sides", "read", "read", false],
+    ["a route without space and an entry with one", undefined, "read", true],
+    ["a route with space and an entry without", "write", undefined, true],
+    ["a read route and a write entry", "read", "write", true],
+  ] as const)("%s", (_label, routeSpace, entrySpace, disagrees) => {
+    const found = findSpaceDisagreements(
+      [{ method: "GET", path: "/api/x/:id", space: routeSpace }],
+      [entry("GET", "/api/x/1", "api", entrySpace)],
+    );
+
+    expect(found.length > 0).toBe(disagrees);
+  });
+
+  it("holds an entry only against the first declared route that matches it", () => {
+    const found = findSpaceDisagreements(
+      [
+        { method: "GET", path: "/api/x/static", space: undefined },
+        { method: "GET", path: "/api/x/:id", space: "read" },
+      ],
+      [entry("GET", "/api/x/static"), entry("GET", "/api/x/1", "api", "read")],
+    );
+
+    expect(found).toEqual([]);
+  });
+});
 
 describe("findUnmatchedRoutes", () => {
   it("does not report a definition that has a matching entry", () => {
@@ -124,6 +189,7 @@ describe("ROUTE_MATRIX coverage of the mounted routes", () => {
       () => resolveModuleRuleKinds(moduleRegistry),
       createGenericApplicationService(pool, resolver),
       resolver,
+      () => {},
     );
   });
 
@@ -138,6 +204,10 @@ describe("ROUTE_MATRIX coverage of the mounted routes", () => {
 
   it("has a surface api entry for every mounted module custom route and resource route", () => {
     expect(findUnmatchedRoutes([...customRoutes, ...resourceRoutes], ROUTE_MATRIX)).toEqual([]);
+  });
+
+  it("declares in each entry the space attribute of its mounted route", () => {
+    expect(findSpaceDisagreements([...customRoutes, ...resourceRoutes], ROUTE_MATRIX)).toEqual([]);
   });
 
   it("names a module custom route whose entry is missing", () => {

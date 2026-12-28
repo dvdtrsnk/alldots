@@ -53,13 +53,15 @@ extension SharedSempApprovalsScreenModel {
             pendingCount: Int(state.pendingCount),
             hasMore: state.hasMore,
             loadingMore: state.loadingMore,
-            expanded: Set(state.expanded)
+            expanded: Set(state.expanded),
+            unavailableSpaces: state.unavailableSpaces
         )
     }
 
     static func action(_ action: SempApprovalsAction) -> any SharedSDK.SempApprovalsAction {
         switch action {
         case .retry: SharedSDK.SempApprovalsActionRetry.shared
+        case .refresh: SharedSDK.SempApprovalsActionRefresh.shared
         case .setTab(let tab): SharedSDK.SempApprovalsActionSetTab(tab: tab.shared)
         case .loadMore: SharedSDK.SempApprovalsActionLoadMore.shared
         case .decide(let approvalId, let approve):
@@ -73,7 +75,7 @@ extension SharedSempApprovalsScreenModel {
     static func effect(_ effect: any SharedSDK.SempApprovalsEffect) -> SempApprovalsEffect {
         switch onEnum(of: effect) {
         case .openThread(let open): .openThread(threadId: open.threadId)
-        case .openRun(let open): .openRun(runId: open.runId)
+        case .openRun(let open): .openRun(runId: open.runId, spaceId: open.spaceId)
         }
     }
 }

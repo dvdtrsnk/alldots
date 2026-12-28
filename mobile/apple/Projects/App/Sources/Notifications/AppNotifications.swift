@@ -15,6 +15,11 @@ import UserNotifications
 /// while after the kept data may have changed, when the device's clock or time zone changes, when a silent push asks,
 /// from the background refresh task and from the Shortcuts actions. Runs never overlap: a request while one runs makes
 /// it run once more.
+///
+/// Everything it schedules belongs to the person who is signed in. When the session ends, `signedOut()` removes it all
+/// and, until a signed-in scene reports a person with `signedIn(as:)`, no reconcile runs; a person who signs in as
+/// someone else than the device's last owner (the removal was missed, for example because the app was quit during it)
+/// gets the removal first. A reconcile always waits for a removal that is in progress.
 @MainActor
 final class AppNotifications {
 
@@ -27,14 +32,19 @@ final class AppNotifications {
     static let reminderPrefix = "reminder."
 
     // MARK: - Dependencies
-    private let service: any DeviceNotificationService
+    let service: any DeviceNotificationService
     private let alarms: any SleepAlarmService
     private let taskAlarms: any TaskAlarmService
-    private let center: any LocalNotificationCenter
+    private let preferences: any AppPreferencesService
+    let center: any LocalNotificationCenter
+    /// The device's copy of the Sleep Focus switch, which the alarm's Stop button reads without a connection.
+    private let modeOff: SleepModeOff
     /// The wake missions and the sleep alarm sync of the device, which this owner gives to every scene.
     let deviceServices: DeviceServices
     private let environment: PushEnvironment
-    private let now: @MainActor () -> Date
+    let now: @MainActor () -> Date
+    /// Where the device remembers whose data its notifications and alarms are.
+    private let defaults: UserDefaults
     /// How long a change of the kept data waits for the next before the reminders follow, so a burst of writes or
     /// frames plans once.
     private let changeDelay: Duration
@@ -62,24 +72,35 @@ final class AppNotifications {
     private var running: Task<Bool, Never>?
     /// Whether `reconcile()` was asked for while `running` ran, so it runs once more.
     private var runsAgain = false
-    /// Whether this process asked APNs for the device's token since someone signed in.
+    /// Whether this process asked APNs for the device's token since someone signed in and the upload was not refused.
     private var askedForToken = false
+    /// Whether nobody is signed in, as far as this process has seen: from `signedOut()` until a scene reports a person.
+    /// While it is set nothing is read, planned or scheduled.
+    private(set) var isSignedOut = false
+    /// The removal of what the person who signed out left on the device, while it runs. It belongs to this object, not
+    /// to the screen that asked for it, so leaving that screen does not cancel it.
+    private var removal: Task<Void, Never>?
+    /// Tells a run from the ones that came before it, so an ended run does not forget the one that replaced it.
+    private var runGeneration = 0
     /// What listens for changes of the kept data and of the device's clock, once `watchForChanges()` started it.
     private var watchers: [Task<Void, Never>] = []
     private var clockChanges: AnyCancellable?
-    /// What listens for the person's changes of the shortcut triggers.
-    private var triggerChanges: AnyCancellable?
     /// The wait after the last change of the kept data.
     private var pendingChange: Task<Void, Never>?
+    /// The wait after the last change of the preferences the device holds.
+    private var pendingPreferences: Task<Void, Never>?
 
     // MARK: - Init
     init(
         service: any DeviceNotificationService,
         alarms: any SleepAlarmService,
         taskAlarms: any TaskAlarmService,
+        preferences: any AppPreferencesService,
         center: any LocalNotificationCenter,
         environment: PushEnvironment,
         deviceServices: DeviceServices,
+        modeOff: SleepModeOff = .standard,
+        defaults: UserDefaults = .standard,
         changeDelay: Duration = .seconds(2),
         keepRunning: @escaping @MainActor (Task<Bool, Never>) -> Void = {
             BackgroundActivity.keepRunning(until: $0, reason: "Reconcile notifications")
@@ -90,8 +111,11 @@ final class AppNotifications {
         self.service = service
         self.alarms = alarms
         self.taskAlarms = taskAlarms
+        self.preferences = preferences
         self.center = center
         self.environment = environment
+        self.modeOff = modeOff
+        self.defaults = defaults
         self.changeDelay = changeDelay
         self.keepRunning = keepRunning
         self.now = now
@@ -100,6 +124,7 @@ final class AppNotifications {
     isolated deinit {
         watchers.forEach { $0.cancel() }
         pendingChange?.cancel()
+        pendingPreferences?.cancel()
     }
 
     // MARK: - Methods
@@ -120,14 +145,13 @@ final class AppNotifications {
         watchers.append(Task { [weak self] in
             for await _ in changes { self?.dataChanged() }
         })
+        let preferenceChanges = preferences.appPreferenceChanges()
+        watchers.append(Task { [weak self] in
+            for await _ in preferenceChanges { self?.preferencesChanged() }
+        })
         let center = NotificationCenter.default
         clockChanges = center.publisher(for: .NSSystemTimeZoneDidChange)
             .merge(with: center.publisher(for: .NSSystemClockDidChange))
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                MainActor.assumeIsolated { _ = self?.reconcile() }
-            }
-        triggerChanges = center.publisher(for: SleepTriggerStore.didChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 MainActor.assumeIsolated { _ = self?.reconcile() }
@@ -155,21 +179,30 @@ final class AppNotifications {
     /// planned; a plan that could not be read keeps the reminders the device holds.
     @discardableResult
     func reconcile() -> Task<Bool, Never> {
+        // Nobody is signed in: there is nothing to plan, and a registration asked for now would be taken for the next
+        // person's.
+        guard !isSignedOut else { return Task { false } }
         if let running {
             runsAgain = true
             return running
         }
         // A request made before the run's first pass starts counts as one made during the run: it runs once more.
         runsAgain = false
+        runGeneration += 1
+        let generation = runGeneration
         let run = Task { @MainActor in
-            var planned: Bool
+            // What a person who signed out left is removed before anything is planned for the next one.
+            await self.removal?.value
+            var planned = false
             var again: Bool
             repeat {
                 planned = await self.reconcileOnce()
+                // A run that was cancelled belongs to a session that ended; the flags are the next run's.
+                if Task.isCancelled { return planned }
                 again = self.runsAgain
                 self.runsAgain = false
             } while again
-            self.running = nil
+            if self.runGeneration == generation { self.running = nil }
             return planned
         }
         running = run
@@ -185,45 +218,55 @@ final class AppNotifications {
         return run
     }
 
-    /// Reconciles in the background and waits for it at most `limit`, as a Shortcuts action that must answer does;
-    /// the run goes on after the wait ends.
-    func reconcile(within limit: Duration) async {
-        await Self.wait(for: reconcileInBackground(), atMost: limit)
-    }
-
-    /// Waits for `run` at most `limit`; `run` goes on after the wait ends.
-    static func wait(for run: Task<Bool, Never>, atMost limit: Duration) async {
-        let (ended, end) = AsyncStream<Void>.makeStream()
-        let waiter = Task {
-            _ = await run.value
-            end.finish()
-        }
-        let deadline = Task {
-            try? await Task.sleep(for: limit)
-            end.finish()
-        }
-        for await _ in ended {}
-        waiter.cancel()
-        deadline.cancel()
-    }
-
-    /// Nobody is signed in: the reminders, the number and the sleep and task alarms of the person who was are removed.
+    /// Nobody is signed in: the reminders, the delivered notifications, the number and the sleep and task alarms of the
+    /// person who was are removed, and so is the device's copy of their preferences and of their Sleep Focus switch;
+    /// a notification they tapped no longer leads anywhere. Answers when the removal ended. It runs to its end even
+    /// when the caller is cancelled, as the screen that asked for it is when someone signs in at once, and a caller
+    /// that comes while it runs, or after it, waits for the same one.
     func signedOut() async {
-        askedForToken = false
-        let held = await scheduledReminders() + scheduledTriggers()
-        center.removePending(held.map(\.identifier))
-        await center.setBadge(0)
-        await alarms.removeSleepAlarms()
-        await taskAlarms.removeTaskAlarms()
+        if !isSignedOut {
+            isSignedOut = true
+            // Nobody owns what the device holds now, and whoever signs in next starts clean.
+            owner = nil
+            // A removal already in progress, for a person who was replaced, removes it all.
+            if removal == nil { beginRemoval() } else { forgetPerson() }
+        }
+        await removal?.value
     }
 
-    /// APNs issued `deviceToken` for this device.
+    /// A scene shows the tabs of `account`, whose notifications and alarms this device now holds. Whoever signed out
+    /// before is forgotten; a device that still holds another person's (`signedOut()` never ran to its end) has them
+    /// removed before this person's are planned. Call it before `reconcile()`.
+    func signedIn(as account: String) {
+        if isSignedOut {
+            isSignedOut = false
+            askedForToken = false
+        }
+        if let held = owner, held != account, removal == nil {
+            beginRemoval()
+        }
+        owner = account
+    }
+
+    /// The identity of the person `user` is, as the device tells their notifications apart from another person's.
+    nonisolated static func account(of user: SessionUser) -> String {
+        "\(user.serverUrl)|\(user.email.lowercased())"
+    }
+
+    /// APNs refused to issue a token, so the next reconcile asks again instead of waiting for one that never arrives.
+    func didFailToRegister() {
+        askedForToken = false
+    }
+
+    /// APNs issued `deviceToken` for this device. When the upload fails, the next reconcile asks for the token again.
     func didRegister(deviceToken: Data) async {
-        _ = await service.register(deviceToken: deviceToken, environment: environment)
+        let registered = await service.register(deviceToken: deviceToken, environment: environment)
+        if !registered { askedForToken = false }
     }
 
     /// A silent push arrived; answers whether it brought new data.
     func didReceiveRemoteNotification(_ payload: [String: String]) async -> Bool {
+        guard !isSignedOut else { return false }
         switch service.resync(of: payload) {
         case .reminders: return await reconcile().value
         case .sleepAlarms: return await alarms.syncSleepAlarms() == .synced
@@ -245,47 +288,83 @@ final class AppNotifications {
     }
 }
 
-// MARK: - Build
-extension AppNotifications {
-
-    /// The notifications of the process over the shared layer, which serves as the notification service and as the
-    /// sleep and task alarm services, and over the system's notification center.
-    convenience init(shared: SharedDeviceNotifications) {
-        self.init(
-            service: shared,
-            alarms: shared,
-            taskAlarms: shared,
-            center: SystemNotificationCenter(),
-            environment: AppNotifications.buildEnvironment(),
-            deviceServices: shared.deviceServices
-        )
-    }
-
-    /// Debug builds get their tokens from the APNs sandbox, Release builds from production, as the build's Info.plist
-    /// says under `AlldotsApnsEnvironment`.
-    nonisolated static func buildEnvironment(bundle: Bundle = .main) -> PushEnvironment {
-        let value = bundle.object(forInfoDictionaryKey: "AlldotsApnsEnvironment") as? String
-        return value.flatMap(PushEnvironment.init(rawValue:)) ?? .production
-    }
-}
-
 // MARK: - Private
 private extension AppNotifications {
 
+    /// The person the notifications and alarms the device holds belong to, kept across launches; nil when it holds
+    /// none.
+    var owner: String? {
+        get { defaults.string(forKey: Self.ownerKey) }
+        set { defaults.set(newValue, forKey: Self.ownerKey) }
+    }
+
+    static var ownerKey: String { "cz.alldots.notifications.owner" }
+
+    /// Forgets what the notifications keep in memory of the person who is gone and stops the run in progress, which
+    /// belongs to their session; answers it, for the removal to wait for it, so it cannot schedule anything after the
+    /// removal.
+    @discardableResult
+    func forgetPerson() -> Task<Bool, Never>? {
+        pendingChange?.cancel()
+        pendingPreferences?.cancel()
+        pendingTarget = nil
+        modeOff.reset()
+        askedForToken = false
+        runsAgain = false
+        let ended = running
+        running = nil
+        ended?.cancel()
+        return ended
+    }
+
+    /// Starts the removal of what the person who is gone scheduled on the device.
+    func beginRemoval() {
+        let ended = forgetPerson()
+        removal = Task { @MainActor in
+            _ = await ended?.value
+            let held = await self.scheduledReminders() + self.scheduledTriggers()
+            self.center.removePending(held.map(\.identifier))
+            self.center.removeAllDelivered()
+            await self.center.setBadge(0)
+            await self.alarms.removeSleepAlarms()
+            await self.taskAlarms.removeTaskAlarms()
+            await self.preferences.forgetAppPreferences()
+            self.removal = nil
+        }
+    }
+
     func reconcileOnce() async -> Bool {
         var planned = false
+        await preferences.syncAppPreferences()
         let ringing = await taskAlarms.syncTaskAlarms()?.ringing ?? []
+        let schedule = await service.sleepSchedule(from: now())
+        // A schedule that cannot be read leaves `modeOff` as the last schedule read set it, whatever the preferences
+        // sync above did; the alarm reads it without a connection.
+        if let schedule, modeOff.isEnabled != schedule.turnsOffSleepFocus {
+            modeOff.isEnabled = schedule.turnsOffSleepFocus
+        }
         if await center.isAuthorized() {
             if !askedForToken {
                 askedForToken = true
                 registerForRemoteNotifications?()
             }
             planned = await resyncReminders(except: ringing)
-            await resyncTriggers()
+            if let schedule { await resyncTriggers(of: schedule) }
             await updateBadge()
         }
         await alarms.syncSleepAlarms()
         return planned
+    }
+
+    /// Writes the preferences the person changed on this device a short while after their last change, so a pinch or a
+    /// drag writes once.
+    func preferencesChanged() {
+        pendingPreferences?.cancel()
+        let delay = changeDelay
+        pendingPreferences = Task { [weak self] in
+            guard (try? await Task.sleep(for: delay)) != nil else { return }
+            await self?.preferences.syncAppPreferences()
+        }
     }
 
     func dataChanged() {
@@ -295,86 +374,5 @@ private extension AppNotifications {
             guard (try? await Task.sleep(for: delay)) != nil else { return }
             self?.reconcile()
         }
-    }
-
-    /// Schedules the reminders planned now that the device does not hold yet and removes the ones it holds that are
-    /// no longer planned or have changed; keeps them all when the plan could not be read. A reminder in `ringing` rings
-    /// as an alarm, so it is not scheduled as a notification too.
-    func resyncReminders(except ringing: Set<String>) async -> Bool {
-        let start = now()
-        guard let reminders = await service.reminders(from: start) else { return false }
-        let planned = reminders
-            .filter { $0.fireAt > start && !ringing.contains($0.identifier) }
-            .map(notification(for:))
-        let held = await scheduledReminders()
-        let stale = held.filter { !planned.contains($0) }.map(\.identifier)
-        if !stale.isEmpty { center.removePending(stale) }
-        for notification in planned where !held.contains(notification) {
-            await center.schedule(notification)
-        }
-        return true
-    }
-
-    /// Posts a notification for each night of each shortcut trigger the person set up, so an Apple Shortcut with a
-    /// Notification trigger can react to its code; keeps the ones it holds when the nights could not be read.
-    func resyncTriggers() async {
-        let start = now()
-        let triggers = SleepTriggerStore.standard.load()
-        var planned: [LocalNotification] = []
-        if !triggers.isEmpty {
-            guard let moments = await service.sleepMoments(from: start) else { return }
-            planned = SleepTriggerPlan.fires(
-                of: triggers,
-                for: moments,
-                after: start,
-                skipped: SleepTriggerStore.standard.skips()
-            ).map { fire in
-                LocalNotification(
-                    identifier: fire.identifier,
-                    title: SleepTriggerText.notificationTitle,
-                    body: SleepTriggerText.body(of: fire.trigger),
-                    userInfo: [:],
-                    date: fire.date
-                )
-            }
-        }
-        let held = await scheduledTriggers()
-        let stale = held.filter { !planned.contains($0) }.map(\.identifier)
-        if !stale.isEmpty { center.removePending(stale) }
-        for notification in planned where !held.contains(notification) {
-            await center.schedule(notification)
-        }
-    }
-
-    func scheduledTriggers() async -> [LocalNotification] {
-        await center.pending().filter { $0.identifier.hasPrefix(SleepTriggerPlan.identifierPrefix) }
-    }
-
-    func updateBadge() async {
-        guard let badge = await service.badge() else { return }
-        await center.setBadge(badge)
-    }
-
-    func scheduledReminders() async -> [LocalNotification] {
-        await center.pending().filter { $0.identifier.hasPrefix(Self.reminderPrefix) }
-    }
-
-    /// Its date is whole seconds, as the system's calendar trigger holds it, so a reminder the device already holds
-    /// compares equal to the one planned and is not scheduled again.
-    func notification(for reminder: DeviceReminder) -> LocalNotification {
-        let sameDay = Calendar.current.isDate(reminder.startsAt, inSameDayAs: reminder.fireAt)
-        let time = reminder.startsAt.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
-        let (title, key): (String, String.LocalizationValue) = switch reminder.kind {
-        case .event: (reminder.title, "reminder.event.body")
-        case .task: (reminder.title, "reminder.task.body")
-        case .bedtime: (String(localized: "reminder.bedtime.title"), "reminder.bedtime.body")
-        }
-        return LocalNotification(
-            identifier: Self.reminderPrefix + reminder.identifier,
-            title: title,
-            body: String(format: String(localized: key), locale: .current, time),
-            userInfo: service.userInfo(of: reminder),
-            date: Date(timeIntervalSince1970: reminder.fireAt.timeIntervalSince1970.rounded(.down))
-        )
     }
 }

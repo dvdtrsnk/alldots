@@ -67,30 +67,38 @@ const ALLOWED_STYLES = {
   },
 };
 
+/** A URL as sanitize-html's own check reads it: without U+0000-U+0020. */
+function withoutWhitespace(url: string): string {
+  return Array.from(url)
+    .filter((character) => (character.codePointAt(0) ?? 0) > 0x20)
+    .join("");
+}
+
+/**
+ * sanitize-html strips `<!-- -->` comments from a URL one at a time, rescanning it after each, so a URL made of many
+ * costs time quadratic in its length. No real URL carries a comment: such a URL is dropped before that check runs.
+ */
+function withoutCommentedUrl(attribs: sanitizeHtml.Attributes, name: "href" | "src"): sanitizeHtml.Attributes {
+  const url = attribs[name];
+  if (url === undefined || !withoutWhitespace(url).includes("<!--")) return attribs;
+  const { [name]: _commented, ...rest } = attribs;
+  return rest;
+}
+
 /**
  * Protocol-relative sources (`//host`, any mix of `/` and `\`) name a remote host the scheme
  * allowlist never sees. Mirrors sanitize-html 2.17.7 / launder 1.7.1 normalization (drop
- * U+0000-U+0020 and `<!-- -->` comments), which is their current behavior, not a stable API.
+ * U+0000-U+0020), which is their current behavior, not a stable API.
  */
 function isProtocolRelativeSource(src: string): boolean {
-  let value = Array.from(src)
-    .filter((character) => (character.codePointAt(0) ?? 0) > 0x20)
-    .join("");
-  for (;;) {
-    const start = value.indexOf("<!--");
-    if (start === -1) break;
-    const end = value.indexOf("-->", start + 4);
-    if (end === -1) break;
-    value = value.slice(0, start) + value.slice(end + 3);
-  }
-  return /^[/\\]{2}/.test(value);
+  return /^[/\\]{2}/.test(withoutWhitespace(src));
 }
 
 export function sanitizeMailHtml(html: string, options: SanitizeMailHtmlOptions = {}): string {
   return sanitizeHtml(html, {
     allowedTags: ALLOWED_TAGS,
     allowedAttributes: {
-      a: ["href", "title", "target"],
+      a: ["href", "title", "target", "rel"],
       img: ["src", "alt", "width", "height"],
       font: ["color", "size", "face"],
       "*": ["style"],
@@ -101,12 +109,16 @@ export function sanitizeMailHtml(html: string, options: SanitizeMailHtmlOptions 
     disallowedTagsMode: "discard",
     allowedSchemes: ["http", "https", "mailto"],
     transformTags: {
-      a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer", target: "_blank" }),
+      a: (tagName, attribs) => ({
+        tagName,
+        attribs: { ...withoutCommentedUrl(attribs, "href"), rel: "noopener noreferrer", target: "_blank" },
+      }),
       // Runs before attribute filtering; drops protocol-relative image sources.
       img: (tagName, attribs) => {
-        if (options.allowRemoteImages || typeof attribs.src !== "string" || !isProtocolRelativeSource(attribs.src))
-          return { tagName, attribs };
-        const { src: _remote, ...rest } = attribs;
+        const checked = withoutCommentedUrl(attribs, "src");
+        if (options.allowRemoteImages || checked.src === undefined || !isProtocolRelativeSource(checked.src))
+          return { tagName, attribs: checked };
+        const { src: _remote, ...rest } = checked;
         return { tagName, attribs: rest };
       },
     },

@@ -14,26 +14,34 @@ enum InvitationDates {
     }
 
     // MARK: - Formatting
-    /// The day and the time of an invitation, or `nil` when it has no readable start. An all-day invitation shows its
-    /// day (or its first and last day) followed by `allDay`; its end is the exclusive midnight after its last day. An
-    /// unknown zone falls back to the device's zone.
+    /// The days of an all-day invitation (`YYYY-MM-DD`) followed by `allDayText`, a single one once; `nil`
+    /// without them.
+    static func allDay(
+        firstDay: String?,
+        lastDay: String?,
+        allDayText: String,
+        locale: Locale = .current
+    ) -> String? {
+        guard let first = firstDay.flatMap(utcMidnight), let last = lastDay.flatMap(utcMidnight) else { return nil }
+        let style = Style(zone: .gmt, locale: locale)
+        let days = first == last ? style.day(first) : "\(style.day(first)) – \(style.day(last))"
+        return "\(days) · \(allDayText)"
+    }
+
+    private static func utcMidnight(of day: String) -> Date? { instant("\(day)T00:00:00Z") }
+
+    /// The day and the time of a timed invitation, or `nil` when it has no readable start. An unknown zone falls back
+    /// to the device's zone.
     static func when(
         startsAt: String?,
         endsAt: String?,
         timeZone: String?,
-        allDay: Bool,
-        allDayText: String,
         locale: Locale = .current
     ) -> String? {
         guard let start = startsAt.flatMap(instant) else { return nil }
         let zone = timeZone.flatMap(TimeZone.init(identifier:)) ?? .current
         let style = Style(zone: zone, locale: locale)
         let end = endsAt.flatMap(instant).flatMap { $0 > start ? $0 : nil }
-        if allDay {
-            let last = end.map { $0.addingTimeInterval(-1) } ?? start
-            guard !style.sameDay(start, last) else { return "\(style.day(start)) · \(allDayText)" }
-            return "\(style.day(start)) – \(style.day(last)) · \(allDayText)"
-        }
         guard let end else { return "\(style.day(start)) · \(style.time(start))" }
         guard style.sameDay(start, end) else {
             return "\(style.day(start)) · \(style.time(start)) – \(style.day(end)) \(style.time(end))"

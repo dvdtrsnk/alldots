@@ -19,6 +19,15 @@ data class SearchResult(
     val snippet: String?,
     val journalType: String?,
     val journalPeriod: String?,
+    /** The tenant the match is in; a match of a space is named by [spaceName]. */
+    val tenant: Tenant = Tenant.Personal,
+    val spaceName: String? = null,
+    /** The match is the root of a shared project. */
+    val shared: Boolean = false,
+    /** The `Message-ID` of the message a mail match names with its [itemId]. */
+    val messageId: String? = null,
+    /** The person's own thread of a mail match of a space, when they added the conversation themselves. */
+    val mine: String? = null,
 )
 
 /** The matches of one kind: [total] counts every match, [results] the ones listed. */

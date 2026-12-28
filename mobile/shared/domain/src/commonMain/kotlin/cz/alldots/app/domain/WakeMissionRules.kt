@@ -23,6 +23,14 @@ object WakeCodes {
     fun active(settings: WakeSettings): List<String> =
         if (settings.requiresCode) normalize(settings.codes) else emptyList()
 
+    /** The most codes the settings keep, and the longest one. */
+    const val MAX_CODES: Int = 50
+    const val MAX_CODE_LENGTH: Int = 2048
+
+    /** Whether [codes] can be stored: trimmed, without blanks and repeats, and within the limits. */
+    fun isStorable(codes: List<String>): Boolean =
+        codes == normalize(codes) && codes.size <= MAX_CODES && codes.all { it.length <= MAX_CODE_LENGTH }
+
     /** Whether two lists name the same codes, whatever their order. */
     fun sameCodes(first: List<String>, second: List<String>): Boolean = first.toSet() == second.toSet()
 }

@@ -17,20 +17,55 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private fun modules(books: Boolean = false, movies: Boolean = false, recipes: Boolean = false) = listOf(
+private fun modules(
+    books: Boolean = false,
+    movies: Boolean = false,
+    recipes: Boolean = false,
+    transcripts: Boolean = false,
+    finance: Boolean = false,
+    habits: Boolean = false,
+    appBlocking: Boolean = false,
+) = listOf(
     AppModule(AppModuleKey.BOOKS, books),
     AppModule(AppModuleKey.MOVIES, movies),
     AppModule(AppModuleKey.RECIPES, recipes),
+    AppModule(AppModuleKey.TRANSCRIPTS, transcripts),
+    AppModule(AppModuleKey.FINANCE, finance),
+    AppModule(AppModuleKey.HABITS, habits),
+    AppModule(AppModuleKey.APP_BLOCKING, appBlocking),
 )
 
-private fun switches(books: Boolean = false, movies: Boolean = false, recipes: Boolean = false) = listOf(
+private fun switches(
+    books: Boolean = false,
+    movies: Boolean = false,
+    recipes: Boolean = false,
+    transcripts: Boolean = false,
+    finance: Boolean = false,
+    habits: Boolean = false,
+    appBlocking: Boolean = false,
+) = listOf(
     AppModuleSwitch(AppModuleKey.BOOKS, books),
     AppModuleSwitch(AppModuleKey.MOVIES, movies),
     AppModuleSwitch(AppModuleKey.RECIPES, recipes),
+    AppModuleSwitch(AppModuleKey.TRANSCRIPTS, transcripts),
+    AppModuleSwitch(AppModuleKey.FINANCE, finance),
+    AppModuleSwitch(AppModuleKey.HABITS, habits),
+    AppModuleSwitch(AppModuleKey.APP_BLOCKING, appBlocking),
 )
 
-private fun content(list: List<AppModuleSwitch>) =
-    AppModulesSettingsState(AppModulesSettingsPhase.CONTENT, null, list)
+private fun everyModuleOn() =
+    modules(
+        books = true,
+        movies = true,
+        recipes = true,
+        transcripts = true,
+        finance = true,
+        habits = true,
+        appBlocking = true,
+    )
+
+private fun content(list: List<AppModuleSwitch>, saving: Boolean = false) =
+    AppModulesSettingsState(AppModulesSettingsPhase.CONTENT, null, list, saving)
 
 private class ScriptedAppModules(
     load: List<ScriptedStep<List<AppModule>>> = listOf({ RepositoryResult.Content(modules()) }),
@@ -169,7 +204,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
             runCurrent()
 
             vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.BOOKS, enabled = true))
-            assertEquals(content(switches(books = true)), vm.state.value)
+            assertEquals(content(switches(books = true), saving = true), vm.state.value)
             assertTrue(repository.writes.isEmpty(), "nothing went out before the dispatcher ran")
             runCurrent()
 
@@ -223,7 +258,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
 
             moviesGate.complete(Unit)
             runCurrent()
-            assertEquals(content(switches(books = true, movies = true)), vm.state.value)
+            assertEquals(content(switches(books = true, movies = true), saving = true), vm.state.value)
             booksGate.complete(Unit)
             runCurrent()
 
@@ -264,8 +299,8 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
 
     @Test fun `every app module is switched under its own key and off again`() = runTest(dispatcher) {
         val repository = ScriptedAppModules(
-            load = listOf({ RepositoryResult.Content(modules(books = true, movies = true, recipes = true)) }),
-            write = { RepositoryResult.Content(modules(books = true, movies = true, recipes = true)) },
+            load = listOf({ RepositoryResult.Content(everyModuleOn()) }),
+            write = { RepositoryResult.Content(everyModuleOn()) },
         )
         val vm = viewModel(repository)
         runCurrent()
@@ -277,7 +312,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
                 vm.state.value.modules.single { it.key == key }.enabled,
                 "$key shows its change",
             )
-            assertEquals(2, vm.state.value.modules.count { it.key != key && it.enabled })
+            assertEquals(AppModuleKey.entries.size - 1, vm.state.value.modules.count { it.key != key && it.enabled })
             runCurrent()
         }
 
@@ -296,7 +331,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
 
         vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.BOOKS, enabled = true))
         vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.MOVIES, enabled = false))
-        assertEquals(content(switches(books = true, movies = false)), vm.state.value)
+        assertEquals(content(switches(books = true, movies = false), saving = true), vm.state.value)
         runCurrent()
 
         assertEquals(content(switches(movies = true)), vm.state.value)
@@ -357,7 +392,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
         runCurrent()
         vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.BOOKS, enabled = false))
         runCurrent()
-        assertEquals(content(switches(books = true)), vm.state.value)
+        assertEquals(content(switches(books = true), saving = true), vm.state.value)
         gate.complete(Unit)
         runCurrent()
 
@@ -452,7 +487,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
 
         changes.emit(Unit)
         runCurrent()
-        assertEquals(content(switches(books = true, movies = true)), vm.state.value)
+        assertEquals(content(switches(books = true, movies = true), saving = true), vm.state.value)
         gate.complete(Unit)
         runCurrent()
 
@@ -579,7 +614,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
             gate.complete(Unit)
             runCurrent()
 
-            assertEquals(content(switches(books = true)), vm.state.value)
+            assertEquals(content(switches(books = true), saving = true), vm.state.value)
             assertTrue(effects.isEmpty())
         }
 }

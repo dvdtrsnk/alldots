@@ -9,6 +9,7 @@ export const HEARTBEATS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "set heartbeat enabled",
@@ -17,5 +18,6 @@ export const HEARTBEATS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
 ];

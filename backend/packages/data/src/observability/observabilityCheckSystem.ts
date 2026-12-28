@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { withTransaction } from "../db/pool.js";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import {
   FIXED_PROCESS_NAMES,
@@ -24,6 +24,7 @@ import { raiseProblem, resolveProblem } from "../semp/sempProblemsStore.js";
 import { AGENTS_PROCESS_PROBLEM_KEY, mailProblemKey } from "../semp/sourceProblemKeys.js";
 import { resolveOperatorAlertProblems, writeOperatorAlert } from "./operatorAlerts.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
+import { readUnsettledSince } from "../projectTransfer/transferStore.js";
 import { FAILED_JOB_RETENTION_MS } from "./queueFailedJobsPrune.js";
 
 export interface ObservabilityCheckSystemHelpers {
@@ -52,7 +53,7 @@ function mailboxCheckStatus(
 }
 
 /**
- * Skips when the tenant has no bound user, or when `otherCheckKey`, the mailbox's other stall check, is alerting
+ * Skips when the tenant has no owner, or when `otherCheckKey`, the mailbox's other stall check, is alerting
  * already: that check notified for this episode. Must run inside the tenant's transaction, after the mailbox's sync
  * state row was locked, which both checks lock before their own row.
  */
@@ -65,7 +66,7 @@ async function notifyMailSyncStalled(
   detail: Record<string, unknown>,
 ): Promise<void> {
   if ((await getTenantObservabilityCheckStatus(client, otherCheckKey)) === "alerting") return;
-  const userId = await getTenantUserId(client);
+  const userId = await getTenantOwnerUserId(client);
   if (!userId) return;
   await writeNotification(client, {
     userId,
@@ -80,7 +81,7 @@ async function notifyMailSyncStalled(
 
 /**
  * Uses the same `mail:<mailboxItemId>` key as the sync job so the two reports merge. Skipped
- * without a bound user. Must run inside the tenant's transaction.
+ * without a tenant owner. Must run inside the tenant's transaction.
  */
 async function raiseMailSyncProblem(
   client: PoolClient,
@@ -88,7 +89,7 @@ async function raiseMailSyncProblem(
   checkKey: string,
   account: MailAccountSyncStateRow,
 ): Promise<void> {
-  const userId = await getTenantUserId(client);
+  const userId = await getTenantOwnerUserId(client);
   if (!userId) return;
   await raiseProblem(client, {
     userId,
@@ -103,6 +104,21 @@ async function raiseMailSyncProblem(
   });
 }
 
+/** Runs every stage even when an earlier one throws, then rethrows all failures together so the task still fails. */
+async function runAllStages(stages: ReadonlyArray<() => Promise<void>>, message: string): Promise<void> {
+  const errors: unknown[] = [];
+  for (const stage of stages) {
+    try {
+      await stage();
+    } catch (err) {
+      errors.push(err);
+    }
+  }
+  if (errors.length > 0) {
+    throw new AggregateError(errors, `${message}: ${errors.length} of ${stages.length} failed`);
+  }
+}
+
 const FIXED_PROCESS_NAME_SET: ReadonlySet<string> = new Set(FIXED_PROCESS_NAMES);
 
 function isFixedProcessStatus(processStatus: ProcessHeartbeatStatus): boolean {
@@ -115,7 +131,7 @@ function isFixedProcessStatus(processStatus: ProcessHeartbeatStatus): boolean {
  */
 async function checkProcessHeartbeats(pool: Pool, helpers: ObservabilityCheckSystemHelpers): Promise<void> {
   const statuses = await withTransaction(pool, (client) => getExpectedProcessHeartbeatStatuses(client));
-  for (const processStatus of statuses.filter(isFixedProcessStatus)) {
+  const stages = statuses.filter(isFixedProcessStatus).map((processStatus) => async () => {
     const checkKey = `process:${processStatus.process}`;
     await withTransaction(pool, async (client) => {
       const transition = await transitionObservabilityCheck(client, checkKey, () => ({
@@ -149,7 +165,8 @@ async function checkProcessHeartbeats(pool: Pool, helpers: ObservabilityCheckSys
         await resolveOperatorAlertProblems(pool, client, AGENTS_PROCESS_PROBLEM_KEY);
       }
     });
-  }
+  });
+  await runAllStages(stages, "checkProcessHeartbeats");
 }
 
 const MAIL_SYNC_PROCESS_CHECK_PREFIX = "process:mailsync:";
@@ -207,16 +224,20 @@ async function checkMailSyncLiveness(pool: Pool, helpers: ObservabilityCheckSyst
 }
 
 interface QueueBacklogSnapshot {
+  /** Jobs that are due, unlocked and not permanently failed; a job scheduled for later is not pending. */
   pending: number;
   /** `now() - oldest pending job's run_at`, or `null` when nothing is pending. */
   oldestAgeMs: number | null;
 }
 
-/** Excludes permanently failed jobs (checked separately) so dead jobs do not look like a backlog. */
+/**
+ * Excludes permanently failed jobs (checked separately) so dead jobs do not look like a backlog, and jobs scheduled
+ * for later, which are waiting by design.
+ */
 async function getQueueBacklogSnapshot(client: PoolClient): Promise<QueueBacklogSnapshot> {
   const { rows } = await client.query<{ pending: string; oldest_run_at: Date | null }>(
-    `SELECT count(*) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts) AS pending,
-            min(run_at) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts) AS oldest_run_at
+    `SELECT count(*) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts AND run_at <= now()) AS pending,
+            min(run_at) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts AND run_at <= now()) AS oldest_run_at
      FROM graphile_worker.jobs`,
   );
   const row = rows[0];
@@ -300,6 +321,29 @@ async function checkPermanentlyFailedJobs(pool: Pool, helpers: ObservabilityChec
 }
 
 /**
+ * Alerts while a shared project has moved but what is left to do has failed as often as a transfer in preparation may:
+ * the project is usable, its search, files or invitations may be behind. The transfer itself is tried for ever.
+ */
+async function checkProjectTransfers(pool: Pool, helpers: ObservabilityCheckSystemHelpers): Promise<void> {
+  const checkKey = "projectTransfers";
+  await withTransaction(pool, async (client) => {
+    const unsettledSince = await readUnsettledSince(client);
+    const transition = await transitionObservabilityCheck(client, checkKey, () => ({
+      status: unsettledSince === null ? "ok" : "alerting",
+      detail: { progressAt: unsettledSince },
+    }));
+    if (transition.transitionedToAlerting) {
+      await writeOperatorAlert(pool, client, {
+        kind: "process_stale",
+        checkId: transition.id,
+        transitionInstance: `${helpers.job.id}:${checkKey}`,
+        payload: { process: "projectTransfer", beatAt: unsettledSince },
+      });
+    }
+  });
+}
+
+/**
  * Alerts on a `next_expected_activity_at` overdue by more than the grace or a non-null `last_error`, with no
  * provider-specific branch. Must run inside a tenant scope. Tenant check rows may carry the
  * provider's `lastError` in `detail`; the user-facing notification never does (only a failure kind).
@@ -341,7 +385,8 @@ async function checkMailSync(pool: Pool, helpers: ObservabilityCheckSystemHelper
 
 /**
  * Every-minute cron task. Global families write content-free `observability_checks` rows; mailbox
- * checks run per active tenant. A failing tenant rejects only after every tenant was attempted.
+ * checks run per active personal tenant, as a space has no mailbox. A failing check or tenant rejects only after every other check and tenant was
+ * attempted.
  *
  * State lives in Postgres, so a sustained fault notifies once per ok -> alerting transition, even
  * across restarts. Exception: a failed operator-alert write rolls the transition back, so the next
@@ -351,11 +396,23 @@ export async function handleObservabilityCheckSystemTask(
   pool: Pool,
   helpers: ObservabilityCheckSystemHelpers,
 ): Promise<void> {
-  await checkProcessHeartbeats(pool, helpers);
-  await checkQueueBacklog(pool, helpers);
-  await checkPermanentlyFailedJobs(pool, helpers);
-  await forEachActiveTenant(pool, async () => {
-    await checkMailSync(pool, helpers);
-    await checkMailSyncLiveness(pool, helpers);
-  });
+  await runAllStages(
+    [
+      () => checkProcessHeartbeats(pool, helpers),
+      () => checkQueueBacklog(pool, helpers),
+      () => checkPermanentlyFailedJobs(pool, helpers),
+      () => checkProjectTransfers(pool, helpers),
+      () =>
+        forEachActiveTenant(
+          pool,
+          () =>
+            runAllStages(
+              [() => checkMailSync(pool, helpers), () => checkMailSyncLiveness(pool, helpers)],
+              "tenant mailbox checks",
+            ),
+          { personalOnly: true },
+        ),
+    ],
+    "observability check tick",
+  );
 }

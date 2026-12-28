@@ -10,18 +10,25 @@ import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SearchCalendar
 import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SearchGroup
 import cz.alldots.app.domain.SearchRepository
 import cz.alldots.app.domain.SearchResult
 import cz.alldots.app.domain.SearchSubtitlePart
+import cz.alldots.app.domain.SpaceZones
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -81,8 +88,15 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
 
     private val search = ScriptedCalendarSearch()
 
+    /** The person has no space, so a search that asks for a zone fails. */
+    private val noZones = SpaceZones({ error("No space is asked for") }, { error("No zone is asked for") })
+    private val searchCalendar = SearchCalendar(SearchEverywhere(SearchEverything(search)), noZones)
+
     private fun viewModel(from: String = "2026-11-16") =
-        CalendarAgendaViewModel(from, agenda, SearchEverything(search))
+        CalendarAgendaViewModel(from, agenda, searchCalendar)
+
+    private fun followingViewModel(changes: Flow<Unit>) =
+        CalendarAgendaViewModel("2026-11-16", agenda, searchCalendar, changes)
 
     @Test fun `the first page shows its events and tasks by day`() = runTest(dispatcher) {
         val vm = viewModel()
@@ -186,6 +200,26 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
                 ),
                 marks,
             )
+            vm.close()
+        }
+
+    @Test fun `an item listed as the person's own and then as a space's is listed once as the space has it`() =
+        runTest(dispatcher) {
+            val mine = agendaEntry("moved", CalendarEntryKind.EVENT, AGENDA_MONDAY, "14:00")
+            val theirs = mine.copy(title = "Theirs", tenant = Tenant.Space("s1"))
+            val task = agendaEntry("task", CalendarEntryKind.TASK, AGENDA_MONDAY).copy(tenant = Tenant.Space("s1"))
+            agenda.onPage = { cursor ->
+                val entries = if (cursor == null) listOf(mine) else listOf(theirs, task)
+                RepositoryResult.Content(CalendarAgendaPage(entries, "next".takeIf { cursor == null }))
+            }
+            val vm = viewModel()
+            runCurrent()
+
+            vm.onAction(CalendarAgendaAction.LoadMore)
+            runCurrent()
+
+            val listed = vm.state.value.days.flatMap { it.entries }
+            assertEquals(listOf("TASK", "Theirs"), listed.map { it.title })
             vm.close()
         }
 
@@ -306,7 +340,7 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
 
     @Test fun `a write elsewhere in the window reads the agenda again from its first day`() = runTest(dispatcher) {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-        val vm = CalendarAgendaViewModel("2026-11-16", agenda, SearchEverything(search), changes)
+        val vm = followingViewModel(changes)
         runCurrent()
         agenda.onPage = {
             RepositoryResult.Content(
@@ -395,7 +429,7 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
             val done = SearchSubtitlePart(SearchSubtitleKind.STATUS, CalendarEntry.STATUS_DONE, null)
             search.groups = mapOf(SearchGroupType.TASK to listOf(match("t-open", "2026-12-11")))
             val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-            val vm = CalendarAgendaViewModel("2026-11-16", agenda, SearchEverything(search), changes)
+            val vm = followingViewModel(changes)
             runCurrent()
             vm.onAction(CalendarAgendaAction.Search("u-c01"))
             advanceUntilIdle()
@@ -419,7 +453,7 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
     @Test fun `a match opens its details and a new read of the agenda keeps the search`() = runTest(dispatcher) {
         search.groups = mapOf(SearchGroupType.EVENT to listOf(match("e-past", "2026-11-02")))
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-        val vm = CalendarAgendaViewModel("2026-11-16", agenda, SearchEverything(search), changes)
+        val vm = followingViewModel(changes)
         val seen = mutableListOf<CalendarAgendaEffect>()
         backgroundScope.launch { vm.effects.collect { seen += it } }
         runCurrent()
@@ -438,7 +472,7 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
     }
 }
 
-private fun match(id: String, date: String?, vararg parts: SearchSubtitlePart) = SearchResult(
+internal fun match(id: String, date: String?, vararg parts: SearchSubtitlePart) = SearchResult(
     itemId = id,
     threadId = null,
     databaseKey = null,
@@ -449,11 +483,16 @@ private fun match(id: String, date: String?, vararg parts: SearchSubtitlePart) =
     journalPeriod = null,
 )
 
-/** Search answers a test sets by kind; every query is recorded with its kind. */
-private class ScriptedCalendarSearch : SearchRepository {
+/**
+ * Search answers a test sets by kind; every query is recorded with its kind. While [gate] is set, an answer is what it
+ * was when it was asked for and comes once the gate opens, also when nobody waits for it any more.
+ */
+internal class ScriptedCalendarSearch : SearchRepository {
     val queries = mutableListOf<Pair<String, SearchGroupType?>>()
     var groups: Map<SearchGroupType, List<SearchResult>> = emptyMap()
     var failure: FailureKind? = null
+    var failures: Map<SearchGroupType, FailureKind> = emptyMap()
+    var gate: CompletableDeferred<Unit>? = null
 
     override suspend fun search(
         query: String,
@@ -461,8 +500,13 @@ private class ScriptedCalendarSearch : SearchRepository {
         perGroupLimit: Int,
     ): RepositoryResult<List<SearchGroup>> {
         queries += query to scope
-        failure?.let { return RepositoryResult.Failure(it) }
+        val refused = failure ?: failures[scope]
         val found = groups.filterKeys { scope == null || it == scope }
-        return RepositoryResult.Content(found.map { (type, results) -> SearchGroup(type, results.size, results) })
+        gate?.let { withContext(NonCancellable) { it.await() } }
+        return if (refused != null) {
+            RepositoryResult.Failure(refused)
+        } else {
+            RepositoryResult.Content(found.map { (type, results) -> SearchGroup(type, results.size, results) })
+        }
     }
 }

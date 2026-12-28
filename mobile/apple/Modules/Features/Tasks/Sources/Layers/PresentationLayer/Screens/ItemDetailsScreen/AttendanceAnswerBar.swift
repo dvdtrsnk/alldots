@@ -42,6 +42,7 @@ struct AttendanceAnswerBar: View {
             }
             .accessibilityIdentifier(TasksIdentifiers.attendanceAllEvents)
         }
+        .holdsScreen(asking != nil)
     }
 
     // MARK: - Methods

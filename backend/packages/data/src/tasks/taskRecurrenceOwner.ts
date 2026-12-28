@@ -1,5 +1,5 @@
 import { loadModuleCatalogs, resolveCatalogLabel } from "@alldots/module-registry";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { isDeepStrictEqual } from "node:util";
 import { DateTime } from "luxon";
@@ -16,13 +16,17 @@ import {
   type TaskRecurrenceRule,
   type Weekday,
 } from "./taskRecurrenceRule.js";
+import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 import { firstStartOnOrAfter } from "./nextDueDate.js";
+import { lockStoredDaysBeforeAdvance } from "./taskOccurrenceFollow.js";
+import { isTaskInTree } from "./taskTree.js";
 import {
   createTaskRecurrence,
   deactivateTaskRecurrenceSeries,
   getTaskRecurrence,
   getTaskRecurrenceBySeriesId,
   replaceTaskRecurrenceRule,
+  parseTaskRecurrenceTemplate,
   restartTaskRecurrence,
   type TaskRecurrenceTemplate,
 } from "./taskRecurrenceStore.js";
@@ -100,7 +104,7 @@ export function resolveRule(request: RecurrenceRequest, date: string): TaskRecur
 }
 
 /** A new series' template, taken from the task it starts from; a value of the wrong type is stored as its default. */
-export function templateOf(properties: Record<string, unknown>): TaskRecurrenceTemplate {
+function templateOf(properties: Record<string, unknown>): TaskRecurrenceTemplate {
   const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
   return {
     name: text(properties.name),
@@ -111,6 +115,15 @@ export function templateOf(properties: Record<string, unknown>): TaskRecurrenceT
     flagged: properties.flagged === true,
     description: text(properties.description),
   };
+}
+
+/** `templateOf` without the personal properties of the database when the tenant in scope is a space. */
+export async function seriesTemplateOf(
+  client: PoolClient,
+  databaseId: string,
+  properties: Record<string, unknown>,
+): Promise<TaskRecurrenceTemplate> {
+  return parseTaskRecurrenceTemplate(await withoutSpacePersonalValues(client, databaseId, templateOf(properties)));
 }
 
 export function validateRecurrenceCommand(value: unknown): void {
@@ -143,6 +156,19 @@ export function prepareRecurrenceCommand(value: unknown, stored: ItemRow, patch:
   return { intent, preconditions: { date: previousDate, recurrence: previousRecurrence } };
 }
 
+/**
+ * Before a command locks the series row: the locks of the advance that the same patch starts when it closes the task.
+ * The command can move the series' start back to the day the task has or is given, so the occurrences count from there.
+ */
+async function lockStoredDaysBeforeCommand(
+  client: PoolClient,
+  task: ItemRow,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const date = Object.hasOwn(patch, "date") ? patch.date : task.properties.date;
+  await lockStoredDaysBeforeAdvance(client, task, patch, isCalendarDate(date) ? date : undefined);
+}
+
 export async function applyRecurrenceCommand(
   client: PoolClient,
   task: ItemRow,
@@ -152,6 +178,7 @@ export async function applyRecurrenceCommand(
   preserveRouteWrite = false,
 ): Promise<Record<string, unknown>> {
   const seriesId = typeof task.properties.seriesId === "string" ? task.properties.seriesId : null;
+  await lockStoredDaysBeforeCommand(client, task, patch);
   const series = seriesId
     ? await getTaskRecurrenceBySeriesId(client, seriesId, true)
     : await getTaskRecurrence(client, task.id, true);
@@ -200,7 +227,20 @@ export async function applyRecurrenceCommand(
       recurrence: { preset: request.preset, mode: request.mode, rule },
     };
   }
-  const input = { itemId: task.id, mode: request.mode, rule, anchorDate: date, template: templateOf(properties) };
+  // The caller holds the task's row lock, which an edge writer of the task tree waits for before it checks the task.
+  if (await isTaskInTree(client, task.id)) {
+    throw new ValidationError("A subtask or a task with subtasks cannot repeat", {
+      field: "recurrence",
+      code: "taskTreeNotRecurring",
+    });
+  }
+  const input = {
+    itemId: task.id,
+    mode: request.mode,
+    rule,
+    anchorDate: date,
+    template: await seriesTemplateOf(client, task.databaseId, properties),
+  };
   const created =
     series === null
       ? await createTaskRecurrence(client, input)
@@ -219,6 +259,7 @@ export async function applyRecurrenceCommand(
 export async function projectRecurrenceApproval(client: PoolClient, task: ItemRow, patch: Record<string, unknown>) {
   if (!Object.hasOwn(patch, "recurrence")) return null;
   const seriesId = typeof task.properties.seriesId === "string" ? task.properties.seriesId : null;
+  await lockStoredDaysBeforeCommand(client, task, patch);
   const series = seriesId ? await getTaskRecurrenceBySeriesId(client, seriesId, true) : null;
   if (!series || !series.active || series.itemId !== task.id)
     throw new ValidationError("Series changed before approval", { field: "recurrence" });
@@ -234,7 +275,7 @@ export async function projectRecurrenceApproval(client: PoolClient, task: ItemRo
   const to = request ? resolveRule(request, date) : null;
   if (request && series.mode === request.mode && isDeepStrictEqual(series.rule, to))
     throw new ValidationError("Series changed before approval", { field: "recurrence" });
-  const locale = toManifestLocale((await getTenantUserLocale(client)) ?? "cs");
+  const locale = toManifestLocale((await getTenantLocale(client)) ?? "cs");
   const catalogs = await loadModuleCatalogs(new URL("../seed/systemDatabasesModuleManifest.js", import.meta.url).href);
   const end = resolveCatalogLabel(null, catalogs[locale], catalogs.en, "approval.recurrence.end");
   return {

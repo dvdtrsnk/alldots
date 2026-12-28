@@ -85,7 +85,7 @@ describe("bounded Inbox proposal workspace context", () => {
     const read = (captureDate: unknown) =>
       runInTenant(a, () =>
         withTransaction(runtime, (client) =>
-          readProposalWorkspaceContext(client, { projectItemId, captureDate, limitPerKind: 20 }),
+          readProposalWorkspaceContext(client, { projectItemId, captureDate, limitPerKind: 20, sharedProjects: [] }),
         ),
       );
     const context = await read("2026-08-28");
@@ -139,7 +139,12 @@ describe("bounded Inbox proposal workspace context", () => {
       await runtime.query("UPDATE items SET updated_at = '2026-08-02T00:00:00Z' WHERE id = $1", [ids[0]]);
       const projectItemId = await createTestProjectItem(runtime);
       const context = await withTransaction(runtime, (client) =>
-        readProposalWorkspaceContext(client, { projectItemId, captureDate: "2026-08-28", limitPerKind: 20 }),
+        readProposalWorkspaceContext(client, {
+          projectItemId,
+          captureDate: "2026-08-28",
+          limitPerKind: 20,
+          sharedProjects: [],
+        }),
       );
       const people = context.find((group) => group.moduleId === "people");
       expect(people?.items).toHaveLength(20);
@@ -177,7 +182,12 @@ describe("bounded Inbox proposal workspace context", () => {
       });
       const projectItemId = await createTestProjectItem(runtime);
       const context = await withTransaction(runtime, (client) =>
-        readProposalWorkspaceContext(client, { projectItemId, captureDate: "2026-08-28", limitPerKind: 20 }),
+        readProposalWorkspaceContext(client, {
+          projectItemId,
+          captureDate: "2026-08-28",
+          limitPerKind: 20,
+          sharedProjects: [],
+        }),
       );
       const ids = context.find((group) => group.moduleId === "events")?.items.map((item) => item.id);
       expect(ids).toEqual([first.id, ...sameDate.sort().slice(0, 19)]);
@@ -215,7 +225,12 @@ describe("bounded Inbox proposal workspace context", () => {
       return runInTenant(fixture.tenant, () =>
         withTransaction(runtime, async (client) => {
           await client.query("SET TRANSACTION READ ONLY");
-          return readProposalWorkspaceContext(client, { projectItemId, captureDate: "2026-08-28", limitPerKind });
+          return readProposalWorkspaceContext(client, {
+            projectItemId,
+            captureDate: "2026-08-28",
+            limitPerKind,
+            sharedProjects: [],
+          });
         }),
       );
     }

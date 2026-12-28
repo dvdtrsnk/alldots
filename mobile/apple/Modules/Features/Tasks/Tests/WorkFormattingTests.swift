@@ -58,39 +58,54 @@ final class WorkFormattingTests: XCTestCase {
     }
 
     // MARK: - Rows
-    func testALineNamesTheTimeTheProjectAndTheRepeat() {
+    func testALineNamesTheTimeAndTheRepeatAndLeavesTheProjectToItsLabel() {
         let row = TaskRow(
             id: "t", title: "A", date: "2026-10-22", timeFrom: "10:00", timeTo: "12:00",
             projectTitle: "Půlmaraton", repeats: .daily
         )
-        XCTAssertEqual(plain(meta(row, .week)), "čt 22. 10. 10:00–12:00 · Půlmaraton · ↻ every day")
+        XCTAssertEqual(plain(meta(row, .week)), "čt 22. 10. 10:00–12:00 · ↻ every day")
+        let when = WorkFormatting.whenText(for: row, in: .week, today: today, calendar: calendar, locale: czech)
+        XCTAssertEqual(plain(when), "čt 22. 10. 10:00–12:00")
+        XCTAssertEqual(WorkFormatting.repeatText(for: row, calendar: calendar, locale: czech), "↻ every day")
+    }
+
+    func testATaskThatDoesNotRepeatHasNoRepeatText() {
+        XCTAssertEqual(WorkFormatting.repeatText(for: TaskRow(id: "t", title: "A", projectTitle: "Painting")), "")
+        XCTAssertEqual(meta(TaskRow(id: "t", title: "A", projectTitle: "Painting"), .noDate), "")
     }
 
     func testTheGroupAlreadySaysTodayOrTomorrow() {
-        let row = TaskRow(
-            id: "t", title: "A", date: today, timeFrom: "14:00", timeTo: "15:30", projectTitle: "Účetnictví"
-        )
-        XCTAssertEqual(meta(row, .today), "14:00–15:30 · Účetnictví")
+        let row = TaskRow(id: "t", title: "A", date: today, timeFrom: "14:00", timeTo: "15:30")
+        XCTAssertEqual(meta(row, .today), "14:00–15:30")
         let tomorrow = TaskRow(id: "t", title: "A", date: "2026-10-17", timeFrom: "10:00")
         XCTAssertEqual(meta(tomorrow, .tomorrow), "10:00")
         XCTAssertEqual(meta(tomorrow, .week), "Tomorrow 10:00")
     }
 
     func testATaskMovedForwardSaysFromWhenInsteadOfItsTime() {
-        let fromYesterday = TaskRow(id: "t", title: "A", date: today, movedFrom: "2026-10-15", projectTitle: "Zdraví")
-        XCTAssertEqual(meta(fromYesterday, .today), "moved from yesterday · Zdraví")
+        let fromYesterday = TaskRow(id: "t", title: "A", date: today, timeFrom: "10:00", movedFrom: "2026-10-15")
+        XCTAssertEqual(meta(fromYesterday, .today), "moved from yesterday")
         let older = TaskRow(id: "t", title: "A", date: today, movedFrom: "2026-10-13")
         XCTAssertEqual(plain(meta(older, .today)), "moved from út 13. 10.")
     }
 
-    func testATaskWithoutADayOrAProjectHasNoLine() {
+    func testATaskWithoutADayHasNoLine() {
         XCTAssertEqual(meta(TaskRow(id: "t", title: "A"), .noDate), "")
+        XCTAssertEqual(WorkFormatting.whenText(for: TaskRow(id: "t", title: "A"), in: .noDate, today: today), "")
     }
 
     func testEveryRepeatHasItsOwnTitle() {
         let titles = TaskRepeat.allCases.map(WorkFormatting.repeatTitle)
         XCTAssertEqual(Set(titles).count, TaskRepeat.allCases.count)
         XCTAssertFalse(titles.contains { $0.hasPrefix("repeat.") })
+    }
+
+    func testADayIsGregorianWhateverCalendarTheRegionUses() throws {
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = calendar.timeZone
+        let day = try XCTUnwrap(WorkFormatting.date("2026-10-16", calendar: buddhist))
+        XCTAssertEqual(day, WorkFormatting.date("2026-10-16", calendar: calendar))
+        XCTAssertEqual(calendar.dateComponents([.year, .month, .day], from: day).year, 2026)
     }
 }
 

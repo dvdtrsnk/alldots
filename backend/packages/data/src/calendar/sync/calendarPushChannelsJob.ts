@@ -36,6 +36,7 @@ import {
   deleteGraphCalendarSubscription,
   renewGraphCalendarSubscription,
 } from "./graphCalendarSubscriptions.js";
+import { errorName } from "@alldots/shared";
 
 /** A channel this close to its expiry is replaced or extended. */
 export const CALENDAR_PUSH_RENEW_BEFORE_MS = 24 * 60 * 60 * 1000;
@@ -145,10 +146,6 @@ function newestFirst(channels: CalendarPushChannel[]): CalendarPushChannel[] {
 
 function expiresSoon(channel: CalendarPushChannel, now: number): boolean {
   return channel.expiresAt.getTime() - now <= CALENDAR_PUSH_RENEW_BEFORE_MS;
-}
-
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
 }
 
 /** Builds each provider's HTTP client once, on first use, over a token refreshed through the stored credential. */
@@ -363,14 +360,18 @@ export async function handleCalendarPushChannelsTask(
   return result;
 }
 
-/** Queues the maintenance of every account that has a channel or could have one, each tenant in its own scope. */
+/** Queues the maintenance of every account that has a channel or could have one, each personal tenant in its scope. */
 export async function handleCalendarPushChannelsSweepTask(pool: Pool): Promise<void> {
   const current = runtime;
   const syncModes = (["google", "graph"] as const)
     .filter((provider) => hostedProvider(current, provider))
     .map((provider) => SYNC_MODE_OF_PROVIDER[provider]);
-  await forEachActiveTenant(pool, async () => {
-    const accounts = await withTransaction(pool, (client) => listCalendarPushAccounts(client, syncModes));
-    for (const accountItemId of accounts) await enqueueCalendarPushChannels(pool, accountItemId);
-  });
+  await forEachActiveTenant(
+    pool,
+    async () => {
+      const accounts = await withTransaction(pool, (client) => listCalendarPushAccounts(client, syncModes));
+      for (const accountItemId of accounts) await enqueueCalendarPushChannels(pool, accountItemId);
+    },
+    { personalOnly: true },
+  );
 }

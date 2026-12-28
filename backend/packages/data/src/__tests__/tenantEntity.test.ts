@@ -56,10 +56,10 @@ describe("tenant entity (issue #968)", () => {
       expect(byId.get(c.id)).toMatchObject({ tenant_id: tenantId, role: "admin" });
     });
 
-    it("createUser without a tenant is refused by users.tenant_id NOT NULL (issue #1067)", async () => {
-      await expect(createUser(pool, { email: "a@example.com", passwordHash: "x" })).rejects.toMatchObject({
-        code: "23502",
-      });
+    it("a users row without a tenant is refused by users.tenant_id NOT NULL", async () => {
+      await expect(
+        pool.query("INSERT INTO users (email, password_hash) VALUES ($1, $2)", ["a@example.com", "x"]),
+      ).rejects.toMatchObject({ code: "23502" });
       const { rows } = await pool.query<{ count: string }>("SELECT count(*)::text AS count FROM users");
       expect(rows).toEqual([{ count: "0" }]);
     });

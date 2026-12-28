@@ -6,6 +6,10 @@
   "property.sleepSettings.muteSemp.name": "Ztlumit Sempa během spánku",
   "property.sleepSettings.alarmSnooze.name": "Odložení budíku",
   "property.sleepSettings.showInCalendar.name": "Zobrazit v kalendáři",
+  "property.sleepSettings.wakeRequiresCode.name": "Budík jde vypnout jen naskenovaným kódem",
+  "property.sleepSettings.turnsOffSleepFocus.name": "Po vypnutí budíku vypnout režim Spánek",
+  "property.sleepSettings.wakeCodes.name": "Kódy pro vypnutí budíku",
+  "property.sleepSettings.shortcutTriggers.name": "Spouštěče zkratek",
   "property.sleepSettings.goalMinutes.name": "Cíl spánku (minuty)",
   "property.sleepSettings.prepReminderMinutes.name": "Připomenout před večerkou (minuty)",
   "property.sleepSettings.alarmSound.name": "Zvuk budíku",
@@ -35,6 +39,7 @@
   "property.sleepNights.bedTime.name": "Večerka",
   "property.sleepNights.wakeTime.name": "Buzení",
   "property.sleepNights.alarm.name": "Budík",
+  "property.sleepNights.skippedTriggerIds.name": "Vypnuté spouštěče zkratek",
 
   "seed.sleepPlans.weekdays.name": "Pracovní dny",
   "seed.sleepPlans.weekend.name": "Víkend"

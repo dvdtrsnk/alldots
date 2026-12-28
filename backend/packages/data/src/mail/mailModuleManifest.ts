@@ -7,14 +7,23 @@ export { createMailContactsRouteHandler } from "./mailContactsRoute.js";
 export {
   createMailThreadArchiveRouteHandler,
   createMailThreadChangesRouteHandler,
-  createMailThreadDetailRouteHandler,
+  createMailThreadDetailOrSpaceRouteHandler,
   createMailThreadFacetsRouteHandler,
   createMailThreadFlagRouteHandler,
-  createMailThreadListRouteHandler,
+  createMailThreadListOrSpaceRouteHandler,
+  createMailThreadProjectRemoveRouteHandler,
   createMailThreadReadRouteHandler,
   createMailThreadRestoreRouteHandler,
   createMailThreadTrashRouteHandler,
 } from "./mailThreadRoutes.js";
+export {
+  createMailThreadSpaceProjectClearRouteHandler,
+  createMailThreadSpaceProjectSetRouteHandler,
+} from "./mailThreadSpaceProjectRoutes.js";
+export {
+  createMailAttachmentCopyToSpaceRouteHandler,
+  createMailThreadSpaceTaskRouteHandler,
+} from "./mailThreadSpaceCopyRoutes.js";
 export { createMailThreadTaskCreateRouteHandler } from "./mailThreadTaskRouteHandlers.js";
 export { threadCompanyLinkResolver, threadProjectLinkResolver } from "./threadLinkRules.js";
 export { threadProjectSignalsLinkResolver } from "./projectMailSignals.js";
@@ -90,7 +99,6 @@ import { THREAD_SIGNALS_PROJECT_LINK_RULE_KEY } from "./projectMailSignals.js";
 import { MAIL_SYNC_THREAD_TASK_PEOPLE_TASK } from "./threadTaskPeople.js";
 import { MAIL_HISTORY_MAX_BODY_BYTES } from "./mailHistoryUpload.js";
 
-export { createNoopMailLiveSyncLifecycleFactory } from "./mailLiveSyncRoot.js";
 export { createMailboxRemovalImpactRouteHandler } from "./mailboxRemovalImpact.js";
 export { createMailboxRemovalRouteHandler } from "./mailboxRemoval.js";
 
@@ -104,9 +112,6 @@ export { createMailboxRemovalRouteHandler } from "./mailboxRemoval.js";
  * generic deferral would add a second approval. Over `/mcp` a human session runs the `mcp` handler as its user and a
  * run credential runs the regular handler as its run. `mail.thread.proposeTask` only writes an Inbox card; the user's
  * confirm creates the task.
- *
- * `workers` declares one per-mailbox sync worker per active Mailboxes row, hosting that account's lifecycle
- * (`createNoopMailLiveSyncLifecycleFactory`); this manifest only declares it.
  */
 export const manifest: ModuleManifest = {
   id: "mailSync",
@@ -191,7 +196,6 @@ export const manifest: ModuleManifest = {
   ],
   viewTypes: [MAILBOX_CLIENT_VIEW_TYPE],
   heartbeatActions: [MAIL_REINDEX_PERSON_EMAILS_ACTION_ID, MAIL_LINK_EMAIL_TO_PEOPLE_ACTION_ID],
-  workers: [{ name: "alldots-mailsync", handlerExport: "createNoopMailLiveSyncLifecycleFactory" }],
   linkRules: [
     // A task made from a thread takes over the thread's project. Ownership handoff: `Tasks.project` stays
     // `owner: user`; `valueLinks` writes it only while the task's value link is `on`. Runs in the transaction that
@@ -286,7 +290,8 @@ export const manifest: ModuleManifest = {
       name: "mailThreadList",
       method: "GET",
       path: "/api/mail/threads",
-      handlerExport: "createMailThreadListRouteHandler",
+      handlerExport: "createMailThreadListOrSpaceRouteHandler",
+      space: "read",
       justification: "single-consumer-read",
     },
     {
@@ -318,7 +323,8 @@ export const manifest: ModuleManifest = {
       name: "mailThreadDetail",
       method: "GET",
       path: "/api/mail/threads/:threadId",
-      handlerExport: "createMailThreadDetailRouteHandler",
+      handlerExport: "createMailThreadDetailOrSpaceRouteHandler",
+      space: "read",
       justification: "single-consumer-read",
     },
     {
@@ -333,6 +339,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/mail/threads/:threadId/tasks",
       handlerExport: "createMailThreadTaskCreateRouteHandler",
+      space: "write",
       // Names the task through the AI gateway outside any transaction, then checks the thread did not change and
       // writes the task, its edge and inherited values in one transaction.
       justification: "transactional-semantics",
@@ -363,6 +370,40 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/mail/threads/:threadId/restore",
       handlerExport: "createMailThreadRestoreRouteHandler",
+      justification: "transactional-semantics",
+    },
+    {
+      name: "mailThreadSpaceProjectSet",
+      method: "PUT",
+      path: "/api/mail/threads/:threadId/space-project",
+      handlerExport: "createMailThreadSpaceProjectSetRouteHandler",
+      // Personal only: checks the project in the named space as its owner, then writes a row of the module's own table
+      // under the mail thread guard with the membership held.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "mailThreadSpaceProjectClear",
+      method: "DELETE",
+      path: "/api/mail/threads/:threadId/space-project",
+      handlerExport: "createMailThreadSpaceProjectClearRouteHandler",
+      justification: "transactional-semantics",
+    },
+    {
+      name: "mailThreadProjectRemove",
+      method: "DELETE",
+      path: "/api/mail/threads/:threadId/project",
+      handlerExport: "createMailThreadProjectRemoveRouteHandler",
+      // Space only: the owner or an editor takes a kept thread out of a project, which erases what only it held.
+      justification: "transactional-semantics",
+      space: "write",
+    },
+    {
+      name: "mailThreadSpaceTaskCreate",
+      method: "POST",
+      path: "/api/mail/threads/:threadId/space-tasks",
+      handlerExport: "createMailThreadSpaceTaskRouteHandler",
+      // Personal only: reads the thread's link, which must be the target the body names, then enters the linked space
+      // as its owner and writes the task, its project and the answer to the idempotency key there in one transaction.
       justification: "transactional-semantics",
     },
     {
@@ -482,6 +523,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/mail/messages/:emailId/content",
       handlerExport: "createMailMessageContentRouteHandler",
+      space: "read",
       // Reads one message's body; for an older message it is fetched from the provider and kept in the module's own
       // cache table, no item is written.
       justification: "single-consumer-read",
@@ -491,8 +533,19 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/mail/messages/:emailId/attachments/:attachmentId/save",
       handlerExport: "createMailAttachmentSaveRouteHandler",
+      space: "write",
       // Records the fetched bytes on the attachment row and creates the Files item with its Email and Thread edges in
       // one transaction.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "mailAttachmentCopyToSpace",
+      method: "POST",
+      path: "/api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space",
+      handlerExport: "createMailAttachmentCopyToSpaceRouteHandler",
+      // Personal only: copies the attachment's bytes into the space the thread is linked to, which must be the target
+      // the body names, entered as its owner, and creates or reuses the Files item there with its project in one
+      // transaction.
       justification: "transactional-semantics",
     },
     {

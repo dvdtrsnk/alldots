@@ -17,9 +17,15 @@ import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxRepository
 import cz.alldots.app.domain.InboxRevision
 import cz.alldots.app.domain.InboxSchema
+import cz.alldots.app.domain.InboxSpaceConfirmation
+import cz.alldots.app.domain.InboxSpaceDecisions
+import cz.alldots.app.domain.InboxSpaceProject
+import cz.alldots.app.domain.InboxSpaceReopening
+import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.InboxStack
 import cz.alldots.app.domain.InboxType
 import cz.alldots.app.domain.InboxValue
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.applying
 
@@ -48,6 +54,8 @@ internal class ScriptedInbox(vararg stacks: ScriptedStep<InboxStack>) : InboxRep
         { card -> RepositoryResult.Content(card.copy(editedKeys = emptySet(), version = "v${++versions}")) }
     var onConfirm: suspend (InboxCard, String?) -> RepositoryResult<InboxOutcome?> =
         { _, _ -> RepositoryResult.Content(InboxOutcome("Task", "tasks", "item-1")) }
+    var onOutcome: suspend (String) -> RepositoryResult<InboxOutcome?> =
+        { RepositoryResult.Content(InboxOutcome("Task", "tasks", "item-$it")) }
     var onUnit: suspend () -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
 
     override suspend fun stack(): RepositoryResult<InboxStack> = stackScript.next().also { calls += "stack" }
@@ -84,6 +92,9 @@ internal class ScriptedInbox(vararg stacks: ScriptedStep<InboxStack>) : InboxRep
         return onConfirm(card, credential)
     }
 
+    override suspend fun outcome(cardId: String): RepositoryResult<InboxOutcome?> =
+        onOutcome(cardId).also { calls += "outcome $cardId" }
+
     override suspend fun reject(card: InboxCard): RepositoryResult<Unit> {
         calls += "reject ${card.id}"
         return onUnit()
@@ -104,6 +115,39 @@ internal class ScriptedInbox(vararg stacks: ScriptedStep<InboxStack>) : InboxRep
         return onUnit()
     }
 }
+
+/** The decisions that reach a space, recorded in [calls] and answered by the lambda that a test replaces. */
+internal class ScriptedInboxSpaceDecisions : InboxSpaceDecisions {
+    val calls = mutableListOf<String>()
+    var onConfirm: InboxWrite<InboxSpaceConfirmation> = {
+        RepositoryResult.Content(InboxSpaceConfirmation.Confirmed(InboxOutcome("Task", "tasks", "item-9", "s1")))
+    }
+    var onReject: InboxWrite<Unit> = { RepositoryResult.Content(Unit) }
+    var onReopen: InboxWrite<InboxSpaceReopening> =
+        { RepositoryResult.Content(InboxSpaceReopening.Reopened(emptyList())) }
+
+    override suspend fun confirm(
+        card: InboxCard,
+        project: InboxSpaceProject?,
+    ): RepositoryResult<InboxSpaceConfirmation> {
+        calls += "confirm ${card.id} ${card.version} ${project?.let { "${it.spaceId}/${it.projectId}" }}"
+        return onConfirm()
+    }
+
+    override suspend fun reject(card: InboxCard): RepositoryResult<Unit> {
+        calls += "reject ${card.id} ${card.version}"
+        return onReject()
+    }
+
+    override suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening> {
+        calls += "reopen $cardId"
+        return onReopen()
+    }
+}
+
+/** The spaces of a person who owns none. */
+internal fun noInboxSpaces() =
+    InboxSpaces(FakeSharedProjects(emptyList()), ScriptedInboxSpaceDecisions(), ItemTenants())
 
 private val inboxTaskSchema = InboxSchema(
     "task",
@@ -178,4 +222,17 @@ internal fun inboxClarifyCard(id: String) = InboxCard(
 )
 
 internal fun inboxFactory(repository: ScriptedInbox, attachments: FakeAttachmentFiles = FakeAttachmentFiles()) =
-    InboxViewModelFactory(repository, repository, attachments)
+    InboxViewModelFactory(repository, repository, attachments, noInboxSpaces())
+
+/** A request of Semp. */
+internal fun inboxApprovalCard(id: String) = InboxCard(
+    id = id,
+    kind = InboxCardKind.APPROVAL,
+    baseKind = InboxCardKind.APPROVAL,
+    status = InboxCardStatus.PENDING,
+    version = null,
+    origin = InboxOrigin.Run("tick", null, "Weekly summary", null),
+    targets = emptyList(),
+    envelope = null,
+    schema = null,
+)

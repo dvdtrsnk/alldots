@@ -17,7 +17,9 @@ internal object WorkKeys {
     const val END_DATE = "endDate"
     const val TIME_FROM = "timeFrom"
     const val TIME_TO = "timeTo"
+    const val TIME_ZONE = "timeZone"
     const val FLAGGED = "flagged"
+    const val MANUAL_ORDER = "manualOrder"
     const val NOTIFICATIONS = "notifications"
     const val ALARM = "alarm"
     const val DESCRIPTION = "description"
@@ -29,19 +31,38 @@ internal object WorkKeys {
     const val RECURRENCE = "recurrence"
     const val RECURRENCE_END = "recurrenceEnd"
     const val COLOR = "color"
+    const val TAGS = "tags"
     const val PROJECT = "project"
+    const val PARENT = "parent"
     const val FILES = "files"
     const val HOST_EVENTS = "hostEvents"
     const val COMPANY = "company"
+    const val CALENDAR = "calendar"
+    const val KIND = "kind"
+    const val READ_ONLY = "readOnly"
+    const val ASSIGNEES = "assignees"
+    const val ALERT_MINUTES = "alertMinutes"
+    const val TRAVEL_MINUTES = "travelMinutes"
+    const val URL = "url"
+    const val RESPONSE = "response"
+    const val PRIVATE_NOTE = "privateNote"
+    const val TIMELINE_VISIBILITY = "timelineVisibility"
+    const val CANCELLED = "cancelled"
 
     fun databaseKey(kind: ItemKind): String = if (kind == ItemKind.TASK) TASKS else EVENTS
 
-    /** The relations a task list expands: the project. */
-    val listRelations: Map<String, List<String>> = mapOf(PROJECT to emptyList())
+    /** The relations a task list expands: the project and the parent task. */
+    val listRelations: Map<String, List<String>> = mapOf(PROJECT to emptyList(), PARENT to emptyList())
 
-    /** The relations the Podrobnosti sheet expands. */
+    /** The relations the Podrobnosti sheet expands. Events have no parent: the server refuses a relation they lack. */
     fun detailRelations(kind: ItemKind): Map<String, List<String>> = when (kind) {
         ItemKind.TASK -> listRelations + mapOf(PEOPLE to emptyList(), FILES to emptyList(), HOST_EVENTS to emptyList())
-        ItemKind.EVENT -> listRelations + mapOf(PEOPLE to emptyList(), FILES to emptyList(), COMPANY to emptyList())
+        ItemKind.EVENT -> mapOf(
+            PROJECT to emptyList(),
+            PEOPLE to emptyList(),
+            FILES to emptyList(),
+            COMPANY to emptyList(),
+            CALENDAR to listOf(KIND, READ_ONLY),
+        )
     }
 }

@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import type { CalendarLock } from "./eventCalendarFactsStore.js";
 import type { WallClock } from "../calendarTime.js";
 import type { EventTaskCounts, EventTaskRow, EventTaskState } from "../tasks/taskStateInEvent.js";
 import type { CalendarTimelineLookups } from "./timelineLookups.js";
@@ -26,6 +27,8 @@ export interface CalendarTimelineItem {
   kind: "event" | "task";
   id: string;
   databaseId: string;
+  /** Of an Event in a space: why the reader may not change its calendar fields; `null` when they may. */
+  calendarLock?: CalendarLock | null;
   title: string;
   type: string | null;
   date: string;
@@ -57,7 +60,7 @@ export interface CalendarTimelineItem {
   place: string | null;
   project: { id: string; name: string; color: string | null } | null;
   people: { id: string; name: string }[];
-  /** Of several live transcripts, the first in relation order. */
+  /** Of several live transcripts, the first in relation order; `null` while the `transcripts` app module is off. */
   transcript: { id: string; status: string | null } | null;
   hostEvent: CalendarTimelineHostEvent | null;
   /**
@@ -203,6 +206,11 @@ export interface CalendarTimelineContext {
   at: Date;
   /** `false` for a caller without access to the sensitive sleep databases (an ungranted run, an `/mcp` session). */
   includeSleep: boolean;
+  /**
+   * How many entries of one Event series are kept, earliest first; `MAX_OCCURRENCES_PER_SERIES` when absent. A series
+   * that reaches a number given here is logged.
+   */
+  maxEntriesPerSeries?: number;
   lookups: CalendarTimelineLookups;
 }
 

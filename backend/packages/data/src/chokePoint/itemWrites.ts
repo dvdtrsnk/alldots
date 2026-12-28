@@ -11,13 +11,15 @@ import { z } from "zod";
 // `read`/`flagged`.
 import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
-import { runAfterCommit, withTransaction } from "../db/pool.js";
+import { assertMemberMayWrite, runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 import * as databasesStore from "./databasesStore.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as itemsStore from "./itemsStore.js";
+import { lockActiveMemberUserIds } from "../tenancy/membershipsStore.js";
+import { assertNoPersonalValueWrite, spacePersonalKeys } from "../personalValues/personalWriteGuard.js";
 import * as relationsStore from "./relationsStore.js";
 import { findDependenciesBySources } from "../rollup/dependencies.js";
 import { enqueueRollupRecompute } from "../rollup/recompute.js";
@@ -89,6 +91,37 @@ function assertMarkdownValues(properties: PropertyRow[], values: Record<string, 
     } catch (error) {
       if (error instanceof BlockInputError) throw new ValidationError("Invalid Markdown value", { field: key });
       throw error;
+    }
+  }
+}
+
+const memberValueSchema = z.array(z.uuid().refine((id) => id === id.toLowerCase(), "must be lowercase")).nullable();
+
+/**
+ * A `member` value is `null` or a list of distinct user ids, each an active member of the tenant. The membership rows
+ * are read `FOR SHARE` in the write's own transaction, so a member who leaves or is removed after the check waits for
+ * the write and a later write is refused. Only keys in the write are checked.
+ */
+async function assertMemberValuesActive(
+  client: PoolClient,
+  properties: PropertyRow[],
+  values: Record<string, unknown>,
+): Promise<void> {
+  const byKey = new Map(properties.map((property) => [property.key, property]));
+  const named = new Map<string, string[]>();
+  for (const [key, value] of Object.entries(values)) {
+    if (byKey.get(key)?.type !== "member") continue;
+    const parsed = memberValueSchema.safeParse(value);
+    if (!parsed.success || (parsed.data !== null && new Set(parsed.data).size !== parsed.data.length)) {
+      throw new ValidationError(`Property '${key}' must be a list of distinct user ids or null`, { field: key });
+    }
+    if (parsed.data !== null) named.set(key, parsed.data);
+  }
+  if (named.size === 0) return;
+  const active = await lockActiveMemberUserIds(client, [...new Set([...named.values()].flat())]);
+  for (const [key, userIds] of named) {
+    if (userIds.some((userId) => !active.has(userId))) {
+      throw new ValidationError(`Property '${key}' names a user who is not an active member`, { field: key });
     }
   }
 }
@@ -381,6 +414,8 @@ async function assertDatabaseWritableForCreate(
 }
 
 export interface CreateItemWithClientOptions extends AssertWritablePropertiesOptions {
+  /** The id the item gets, for a system writer that recorded it beforehand. */
+  itemId?: string;
   /** Routes the onItemEvent heartbeat-fire job, by the matched heartbeat's action id. */
   queueAffinity?: ActionQueueAffinity;
   /** Absent for a system/background caller; see `InvalidationEvent`. */
@@ -420,7 +455,11 @@ export async function createItemReportingReplay(
   options: CreateItemWithClientOptions,
   initialRelations?: readonly ItemCreateInitialRelation[],
 ): Promise<{ item: ItemRow; created: boolean }> {
+  assertMemberMayWrite();
   const writer = options.writer ?? SYSTEM_WRITER;
+  if (options.itemId !== undefined && writer.writerKind !== "system") {
+    throw new Error("Only the system writer gives the id of a new item");
+  }
   // Both checks also apply to an idempotent replay.
   if (writer.writerKind !== "system") await assertDatabaseAppModuleOpen(client, input.databaseId);
   await assertWriterDatabaseAccess(client, options.writer, input.databaseId, "write");
@@ -435,6 +474,8 @@ export async function createItemReportingReplay(
   }
   const properties = await propertiesStore.listPropertiesByDatabase(client, input.databaseId);
   assertWritableProperties(properties, Object.keys(input.properties ?? {}), options);
+  const personalKeys = await spacePersonalKeys(client, properties);
+  assertNoPersonalValueWrite(personalKeys, Object.keys(input.properties ?? {}));
   assertCallerMayWriteDatabase(database, properties, writer, options);
   assertColorValues(properties, input.properties ?? {});
   assertMarkdownValues(properties, input.properties ?? {});
@@ -444,7 +485,12 @@ export async function createItemReportingReplay(
   const moduleId = database.ownerModuleId;
   const { item: inserted, created } = await itemsStore.insertItemWithReplay(
     client,
-    { databaseId: input.databaseId, properties: itemProperties, idempotencyKey: input.idempotencyKey },
+    {
+      id: options.itemId,
+      databaseId: input.databaseId,
+      properties: itemProperties,
+      idempotencyKey: input.idempotencyKey,
+    },
     async () => {
       if (moduleId !== null && hasItemPreWriteTransform(moduleId)) {
         itemProperties = await applyItemPreWriteTransforms(
@@ -463,8 +509,14 @@ export async function createItemReportingReplay(
       itemProperties = { ...itemProperties };
       let today: string | undefined;
       for (const property of properties) {
-        // Only a key absent after the caller and transforms takes its default.
-        if (Object.hasOwn(itemProperties, property.key) || !Object.hasOwn(property.config, "default")) continue;
+        // Only a key absent after the caller and transforms takes its default; a personal one is read as its default.
+        if (
+          Object.hasOwn(itemProperties, property.key) ||
+          !Object.hasOwn(property.config, "default") ||
+          personalKeys.has(property.key)
+        ) {
+          continue;
+        }
         const value = property.config.default;
         defaultedKeys.add(property.key);
         if (property.type === "date" && value === "today") {
@@ -478,8 +530,10 @@ export async function createItemReportingReplay(
           itemProperties[property.key] = value;
         }
       }
+      assertNoPersonalValueWrite(personalKeys, Object.keys(itemProperties));
       assertColorValues(properties, itemProperties);
       assertMarkdownValues(properties, itemProperties);
+      await assertMemberValuesActive(client, properties, itemProperties);
       assertTitlePresent(properties, itemProperties, database.ownerModuleId, writer, "create");
       // A defaulted value is not a caller value: its option key was checked when the default was written,
       // and a multi_select default is stored as a bare key.
@@ -566,6 +620,11 @@ export interface UpdateItemWithClientOptions extends AssertWritablePropertiesOpt
    * `recordObservedMailMessageFlags` already derives the sync state for it.
    */
   skipMailDesiredStateRecording?: boolean;
+  /**
+   * Leaves the item's `version` and `updated_at` as they are, for a derived value that is no edit of the item: a
+   * client's `ifVersion` and the undo of a confirmation stay valid. Set only by People's `lastContact`.
+   */
+  keepVersion?: boolean;
 }
 
 /**
@@ -577,6 +636,7 @@ export async function updateItemWithClient(
   input: UpdateItemInput,
   options: UpdateItemWithClientOptions = {},
 ): Promise<itemsStore.UpdateItemResult> {
+  assertMemberMayWrite();
   const writer = options.writer ?? SYSTEM_WRITER;
   if (writer.writerKind !== "system") {
     await assertDatabaseAppModuleOpen(client, input.databaseId);
@@ -606,6 +666,8 @@ export async function updateItemWithClient(
       ? { ...options, allowedSystemKeys: [...(options.allowedSystemKeys ?? []), command.key] }
       : options;
   assertWritableProperties(properties, patchKeys, writeOptions);
+  const personalKeys = await spacePersonalKeys(client, properties);
+  assertNoPersonalValueWrite(personalKeys, patchKeys);
   assertCallerMayWriteDatabase(database, properties, writer, writeOptions);
   assertColorValues(properties, input.propertiesPatch);
   assertMarkdownValues(properties, input.propertiesPatch);
@@ -620,6 +682,7 @@ export async function updateItemWithClient(
       database,
       itemId: input.itemId,
       patch: input.propertiesPatch,
+      writerKind: writer.writerKind,
     });
   }
   const valueLinksHandoff = options.systemOwnerProcess === VALUE_LINKS_OWNER_PROCESS;
@@ -658,6 +721,7 @@ export async function updateItemWithClient(
     assertTitlePresent(properties, propertiesPatch, database.ownerModuleId, writer, "patch");
   }
   assertSelectValuesKnown(properties, propertiesPatch, stored?.properties ?? null, writer);
+  await assertMemberValuesActive(client, properties, propertiesPatch);
   if (hasCommand && command && moduleId && stored) {
     command.validate(input.propertiesPatch[command.key]);
     const generated = await command.consume(
@@ -672,6 +736,7 @@ export async function updateItemWithClient(
   // Every key written, transform-added included, counts for value links, rollup dependencies and the
   // timezone check; `patchKeys` (the caller's) stays the basis of `previous`.
   const writtenKeys = Object.keys(propertiesPatch);
+  assertNoPersonalValueWrite(personalKeys, writtenKeys);
   if (valueLinksHandoff) {
     const userKeys = new Set(
       properties.filter((property) => property.owner === "user").map((property) => property.key),
@@ -687,6 +752,7 @@ export async function updateItemWithClient(
     itemId: input.itemId,
     propertiesPatch,
     ifVersion: input.ifVersion,
+    keepVersion: options.keepVersion,
   });
   const ownWriteCount = itemsStore.itemPropertyWriteCount(client, written.databaseId, written.id);
   // A user or agent write that changes a linked value ends its link here. An agent under a run asks
@@ -850,6 +916,8 @@ export function createItemWriteOps(deps: Pick<ChokePointDeps, "pool" | "queueAff
                   updatedAt: z.string(),
                   deletedAt: z.string().nullable(),
                   version: z.string(),
+                  createdBy: z.string().nullable(),
+                  lastEditedBy: z.string().nullable(),
                 })
                 .passthrough(),
             })

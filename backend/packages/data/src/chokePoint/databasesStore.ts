@@ -6,13 +6,12 @@ import type { DatabaseRow } from "../types.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import { deleteRollupDependenciesBySourceDatabase } from "../rollup/dependencies.js";
 import { RETENTION_DAYS } from "../trashRetention.js";
-import { getItemsByIds } from "./itemsStore.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isUniqueViolation(err: unknown, constraint: string): boolean {
-  const pgErr = err as { code?: string; constraint?: string };
-  return pgErr?.code === "23505" && pgErr?.constraint === constraint;
+  if (typeof err !== "object" || err === null) return false;
+  return "code" in err && err.code === "23505" && "constraint" in err && err.constraint === constraint;
 }
 
 type DatabaseDbRow = {
@@ -72,6 +71,18 @@ export interface CreateDatabaseInput {
   sensitive?: boolean;
 }
 
+/**
+ * Holds the live item until the transaction ends against its hard delete; `false` when there is none. `parent_item_id`
+ * has no foreign key, so without the lock a purge could delete the item and miss the uncommitted database.
+ */
+async function holdLiveParentItem(client: PoolClient, itemId: string): Promise<boolean> {
+  const { rows } = await client.query<{ id: string }>(
+    "SELECT id FROM items WHERE id = $1 AND deleted_at IS NULL FOR KEY SHARE",
+    [itemId],
+  );
+  return rows.length === 1;
+}
+
 export async function createDatabase(client: PoolClient, input: CreateDatabaseInput): Promise<DatabaseRow> {
   if (!input.system && !input.name) {
     throw new ValidationError("name is required for a non-system database", { field: "name" });
@@ -94,9 +105,7 @@ export async function createDatabase(client: PoolClient, input: CreateDatabaseIn
   if (input.parentItemId !== undefined) {
     // Foreign, soft-deleted, missing and malformed ids fail identically (no id in the message), so the
     // error is no existence oracle across tenants.
-    const parentExists =
-      UUID_RE.test(input.parentItemId) && (await getItemsByIds(client, [input.parentItemId])).length > 0;
-    if (!parentExists) {
+    if (!UUID_RE.test(input.parentItemId) || !(await holdLiveParentItem(client, input.parentItemId))) {
       throw new ValidationError("'parentItemId' does not reference an existing item", { field: "parentItemId" });
     }
   }
@@ -196,7 +205,7 @@ export async function getDatabasesByModuleIds(
 /** Every non-archived database, including system databases, which no project-scoped query sees. */
 export async function listAllDatabases(client: PoolClient): Promise<DatabaseRow[]> {
   const { rows } = await client.query<DatabaseDbRow>(
-    `SELECT ${DATABASE_COLUMNS} FROM databases WHERE archived_at IS NULL ORDER BY key, name`,
+    `SELECT ${DATABASE_COLUMNS} FROM databases WHERE archived_at IS NULL ORDER BY key, name, id`,
   );
   return rows.map(mapDatabaseRow);
 }

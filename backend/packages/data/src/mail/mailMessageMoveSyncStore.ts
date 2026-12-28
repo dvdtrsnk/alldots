@@ -6,10 +6,13 @@ import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
 import { requireAffectedRows } from "../db/pool.js";
 import { lockMailThreadMutation } from "./mailThreadMutationGuard.js";
+import { replaceProviderMessageId } from "./mailMessageMetaStore.js";
 
 export const MAIL_MOVE_PURPOSES = ["archive", "trash", "inbox", "sent"] as const;
 export type MailMovePurpose = (typeof MAIL_MOVE_PURPOSES)[number];
 export type MailMoveFailureReason = "messageMissing" | "providerRejected" | "unsupportedCapability";
+
+const MAX_MOVE_ATTEMPTS = 5;
 
 const providerId = z.string().min(1).max(1024);
 const uid = z.number().int().positive().max(4_294_967_295);
@@ -337,7 +340,7 @@ export async function markMoveAttemptFailed(
   messageItemId: string,
   revision: string,
   reason: MailMoveFailureReason,
-  limit = 5,
+  limit = MAX_MOVE_ATTEMPTS,
 ): Promise<boolean> {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid mail move attempt limit");
   await lockMailThreadMutation(client);
@@ -374,13 +377,13 @@ export async function completeGraphMove(
   )
     throw new Error("Mail move operation is no longer owned");
   const evidence = { ...row.operation_evidence, resultId };
-  const metadata = await client.query(
-    `UPDATE mail_message_meta SET provider_message_id = $4
-     WHERE tenant_id = app_tenant_default() AND item_id = $1 AND mailbox_item_id = $2
-       AND provider_message_id = $3`,
-    [row.message_item_id, row.mailbox_item_id, evidence.sourceId, resultId],
-  );
-  if (metadata.rowCount !== 1) {
+  const replaced = await replaceProviderMessageId(client, {
+    itemId: row.message_item_id,
+    mailboxItemId: row.mailbox_item_id,
+    from: evidence.sourceId,
+    to: resultId,
+  });
+  if (!replaced) {
     requireAffectedRows(
       await client.query(
         `UPDATE mail_message_move_sync_state SET operation_phase = 'uncertain', operation_evidence = $3::jsonb,
@@ -605,14 +608,14 @@ export async function refuseClaimedImapCapability(
   const result = await client.query(
     `UPDATE mail_message_move_sync_state SET
        attempts = CASE WHEN desired_revision = captured_revision THEN attempts + 1 ELSE attempts END,
-       status = CASE WHEN desired_revision = captured_revision AND attempts + 1 >= 5 THEN 'failed' ELSE 'pending' END,
-       failure_reason = CASE WHEN desired_revision = captured_revision AND attempts + 1 >= 5 THEN 'unsupportedCapability' ELSE NULL END,
+       status = CASE WHEN desired_revision = captured_revision AND attempts + 1 >= $3 THEN 'failed' ELSE 'pending' END,
+       failure_reason = CASE WHEN desired_revision = captured_revision AND attempts + 1 >= $3 THEN 'unsupportedCapability' ELSE NULL END,
        operation_token = NULL, captured_revision = NULL, captured_purpose = NULL, operation_phase = NULL,
        operation_step = NULL, operation_evidence = NULL, updated_at = now()
      WHERE tenant_id = app_tenant_default() AND message_item_id = $1 AND operation_token = $2::uuid
        AND operation_phase = 'in_flight' AND operation_step IN ('move', 'copy')
        AND NOT (operation_evidence ? 'targetUid')`,
-    [messageItemId, token],
+    [messageItemId, token, MAX_MOVE_ATTEMPTS],
   );
   return result.rowCount === 1;
 }

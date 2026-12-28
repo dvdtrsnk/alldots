@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { logger } from "../auth/logger.js";
 import { hashPassword, verifyPassword } from "../auth/passwordHash.js";
 import { generateOpaqueToken, hashToken, secureCompare } from "../auth/token.js";
 
 describe("hashPassword / verifyPassword", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("hashes with Argon2id and verifies the original password against it", async () => {
     const passwordHash = await hashPassword("correct horse battery staple");
 
@@ -16,8 +21,16 @@ describe("hashPassword / verifyPassword", () => {
     await expect(verifyPassword(passwordHash, "wrong password")).resolves.toBe(false);
   });
 
-  it("rejects a malformed hash instead of throwing", async () => {
+  it("rejects a malformed hash instead of throwing, and logs only the error's name", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
     await expect(verifyPassword("not-a-real-hash", "anything")).resolves.toBe(false);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      { errorName: "Error" },
+      "Password verification failed to run; treated as a mismatch",
+    );
   });
 
   it("salts independently, so hashing the same password twice yields different hashes", async () => {

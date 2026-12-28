@@ -9,8 +9,8 @@ import io.ktor.http.HttpMethod
 import kotlinx.serialization.encodeToString
 
 /**
- * The invitations of the person: the stored items of the Invitations database, newest event first, and the one
- * write the server offers, `POST /api/calendar/invitations/:id/respond`, which also creates or removes the event
+ * The invitations of the person: the stored items of the Invitations database, oldest event first (one with no
+ * start before the dated ones), and the one write the server offers, `POST /api/calendar/invitations/:id/respond`, which also creates or removes the event
  * the answer implies. A successful answer raises [changes], so the calendar shows the event at once.
  */
 class HttpInvitationRepository(

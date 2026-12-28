@@ -8,13 +8,14 @@ let project = Project(
     targets: [
         AlldotsProject.framework(
             "CoreKit",
+            platform: .all,
             resources: ["Resources/**"],
             scripts: [AlldotsProject.kotlinFrameworkScript(.build)],
             settings: AlldotsProject.kotlinFrameworkScriptSettings.merging([
                 "OTHER_LDFLAGS": .string("$(inherited) -framework \(ProjectConfiguration.frameworkName)"),
             ]) { _, new in new }
         ),
-        AlldotsProject.tests("CoreKitTests", for: "CoreKit"),
+        AlldotsProject.tests("CoreKitTests", for: "CoreKit", platform: .all),
     ],
     resourceSynthesizers: []
 )

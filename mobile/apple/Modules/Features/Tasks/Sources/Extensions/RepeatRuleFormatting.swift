@@ -23,7 +23,7 @@ enum RepeatRuleFormatting {
              .yearly where rule.frequency == .yearly:
             guard let day = presetDay(rule, calendar: calendar, locale: locale) else { return preset }
             return "\(preset) (\(day))"
-        default:
+        case .never, .daily, .weekdays, .weekly, .monthly, .yearly:
             return preset
         }
     }

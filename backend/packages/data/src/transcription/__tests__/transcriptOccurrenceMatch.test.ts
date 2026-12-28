@@ -8,12 +8,18 @@ import { materializeEventOccurrence } from "../../calendar/materializeEventOccur
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { createItemWithClient } from "../../chokePoint/itemWrites.js";
 import * as itemsStore from "../../chokePoint/itemsStore.js";
-import type { WriterIdentity } from "../../chokePoint/writerKind.js";
+import { CALENDAR_SYNC_WRITER, type WriterIdentity } from "../../chokePoint/writerKind.js";
 import { withTransaction } from "../../db/pool.js";
 import { CardinalityViolationError } from "../../errors.js";
 import { confirmProposalWithClient } from "../../inbox/proposalActions.js";
 import { seedSystem } from "../../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcriptionJob.js";
 import {
   createTranscriptEventCard,
@@ -54,6 +60,7 @@ async function seededTenant(): Promise<{ tenantId: string; userId: string }> {
     locale: "en",
   });
   await runInTenant(tenantId, () => seedSystem(runtime));
+  await setAppModulesForTest(runtime, tenantId, { transcripts: true });
   return { tenantId, userId: user.id };
 }
 
@@ -311,6 +318,28 @@ describe("matching a recording to a virtual occurrence of a recurring Event (iss
       expect(await f.match(transcript)).toEqual({
         outcome: "ambiguous",
         candidates: [{ seriesId: series, occurrenceDate: "2026-10-12" }],
+      });
+    }));
+
+  it("offers neither an excluded first day nor the series Event for it, and still offers the next date", () =>
+    runInTenant(tenant, async () => {
+      const f = await setup();
+      const series = await withTransaction(runtime, (client) =>
+        createItemWithClient(
+          client,
+          {
+            databaseId: f.db("events"),
+            properties: { ...STANDUP, date: "2026-10-14", exceptionDates: ["2026-10-14T09:00"] },
+          },
+          { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: ["exceptionDates"] },
+        ),
+      );
+
+      const excluded = await f.match(await f.transcript(WEDNESDAY_9_01));
+      expect(excluded).toBe("suggested");
+      expect(await f.match(await f.transcript("2026-10-15T07:01:00.000Z"))).toEqual({
+        outcome: "ambiguous",
+        candidates: [{ seriesId: series.id, occurrenceDate: "2026-10-15" }],
       });
     }));
 

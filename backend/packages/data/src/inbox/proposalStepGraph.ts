@@ -1,5 +1,5 @@
 import { ValidationError } from "../errors.js";
-import type { ProposalStep } from "./inboxTickAction.js";
+import type { ProposalStep } from "./proposalEnvelope.js";
 
 /** Step-graph checks for multi-step proposal envelopes: ref uniqueness, the primary step, optional-step pruning and ref cycles. */
 

@@ -9,9 +9,11 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -112,6 +114,19 @@ class LoadedAppModulesTest {
 
         assertEquals(0, api.appModuleSwitches())
         assertTrue(api.overviewIsKept())
+    }
+
+    @Test fun `the app modules count as loaded once a list is read or when nothing is kept offline`() = runTest {
+        val api = api()
+        val loaded = mutableListOf<Boolean>()
+        backgroundScope.launch { api.appModulesLoaded.collect { loaded += it } }
+        runCurrent()
+        assertEquals(listOf(false), loaded)
+        api.loadedAppModules.refresh()
+        runCurrent()
+        assertEquals(listOf(false, true), loaded)
+
+        assertTrue(api(offline = null).appModulesLoaded.first())
     }
 
     @Test fun `a list that differs from the loaded one is applied as a switch`() = runTest {

@@ -12,7 +12,13 @@ import { withTransaction } from "../../db/pool.js";
 import { ChokePointError } from "../../errors.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { setSelfPersonId } from "../../selfPerson.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import { listTranscriptActionItems } from "../transcriptActionItems.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcriptionJob.js";
 import {
@@ -339,7 +345,10 @@ describe("transcript action items (issue #1767)", () => {
     await resetDatabase(admin);
     tenant = await createTestTenant(admin);
     foreign = await createTestTenant(admin);
-    for (const id of [tenant, foreign]) await runInTenant(id, () => seedSystem(runtime));
+    for (const id of [tenant, foreign]) {
+      await runInTenant(id, () => seedSystem(runtime));
+      await setAppModulesForTest(runtime, id, { transcripts: true });
+    }
   });
 
   afterAll(async () => {

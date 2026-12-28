@@ -4,6 +4,9 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpMethod
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 
 /** The canonical keys of the databases the calendar reads and writes. */
 internal object CalendarDatabaseKeys {
@@ -47,18 +50,37 @@ internal class CalendarDatabases(private val api: AuthenticatedApi) {
     }
 
     /**
-     * Reads every item of the database `key` (one query; the databases read here are small). [query] is the body of
-     * the query, for example the relations to expand.
+     * Reads the items of the database `key`, following the pages of the query up to [MAX_ITEMS] items. [query] is the
+     * body of the query, for example the relations to expand. The first page is asked for with [query] as it is, so
+     * the answer a device kept for it is the one the offline layer finds; the next pages ask for [PAGE_SIZE] items.
      */
     suspend fun items(key: String, query: String = "{}"): RepositoryResult<List<CalendarStoredItem>> =
         when (val database = id(key)) {
             is RepositoryResult.Failure -> database
             is RepositoryResult.Content -> {
-                val response = api.send(HttpMethod.Post, "/api/databases/${database.value}/query", body = query)
-                when (val list = response.decode<CalendarItemList>()) {
-                    is RepositoryResult.Failure -> list
-                    is RepositoryResult.Content -> RepositoryResult.Content(list.value.items)
-                }
+                val base = ApiJson.parseToJsonElement(query).jsonObject
+                val items = mutableListOf<CalendarStoredItem>()
+                var body = query
+                do {
+                    val response = api.send(HttpMethod.Post, "/api/databases/${database.value}/query", body = body)
+                    val list = when (val decoded = response.decode<CalendarItemList>()) {
+                        is RepositoryResult.Failure -> return decoded
+                        is RepositoryResult.Content -> decoded.value
+                    }
+                    items += list.items
+                    val cursor = list.nextCursor
+                    if (cursor != null) {
+                        body = JsonObject(
+                            base + ("limit" to JsonPrimitive(PAGE_SIZE)) + ("cursor" to JsonPrimitive(cursor)),
+                        ).toString()
+                    }
+                } while (cursor != null && items.size < MAX_ITEMS)
+                RepositoryResult.Content(items.take(MAX_ITEMS))
             }
         }
+
+    private companion object {
+        const val PAGE_SIZE = 200
+        const val MAX_ITEMS = 1_000
+    }
 }

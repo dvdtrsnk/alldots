@@ -27,6 +27,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Task { await AppNotifications.shared.didRegister(deviceToken: deviceToken) }
     }
 
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        Task { @MainActor in AppNotifications.shared.didFailToRegister() }
+    }
+
     func application(
         _ application: UIApplication,
         didReceiveRemoteNotification userInfo: [AnyHashable: Any]

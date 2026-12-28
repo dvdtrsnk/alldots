@@ -25,6 +25,7 @@ import {
   startExternalSignIn,
   completeExternalSignIn,
   exchangeExternalSignInHandoff,
+  finishExternalSignIn,
   startAppleNativeSignIn,
   completeAppleNativeSignIn,
   appleNativeFullName,
@@ -52,6 +53,7 @@ import {
   type ExternalSignInOutcome,
   type ExternalSignInStartOwner,
   type ExternalSignInStateClient,
+  describeModuleToolFailure,
 } from "@alldots/data";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import type { Pool } from "pg";
@@ -119,6 +121,8 @@ const CLEAR_EXTERNAL_SIGN_IN_COOKIE = `${EXTERNAL_SIGN_IN_COOKIE_NAME}=; ${EXTER
 const EXTERNAL_SIGN_IN_START_PATH = "/api/auth/external/start";
 const EXTERNAL_SIGN_IN_CALLBACK_PATH = "/api/auth/external/callback";
 const EXTERNAL_SIGN_IN_HANDOFF_PATH = "/api/auth/external/handoff";
+/** Where an app finishes the link or re-authentication its callback verified. */
+const EXTERNAL_SIGN_IN_FINISH_PATH = "/api/auth/external/finish";
 /** Where an app completes its own Sign in with Apple sheet. */
 const APPLE_NATIVE_SIGN_IN_PATH = "/api/auth/external/apple/native";
 /** Far above an Apple identity token (about 1 KiB) and authorization code. */
@@ -290,12 +294,25 @@ const NATIVE_DEVICE_KINDS: Record<Exclude<SessionPlatform, "web">, readonly Sess
   android: ["androidPhone", "androidTablet"],
 };
 
-/** An absent field yields `null`. */
+/** An address Postgres cannot index or store would fail the request after the credential check or the lookup. */
+function requireStorableEmail(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new ValidationError("'email' must be a non-empty string");
+  }
+  if (value.length > MAX_EMAIL_LENGTH || value.includes("\u0000")) {
+    throw new ValidationError(`'email' must be at most ${MAX_EMAIL_LENGTH} characters without a NUL`, {
+      field: "email",
+    });
+  }
+  return value;
+}
+
+/** An absent field yields `null`. Postgres refuses a NUL in a text value. */
 function optionalDeviceString(value: unknown, field: string, maxLength: number): string | null {
   if (value === undefined) return null;
   const trimmed = typeof value === "string" ? value.trim() : "";
-  if (trimmed.length === 0 || trimmed.length > maxLength) {
-    throw new ValidationError(`'${field}' must be a string of 1-${maxLength} characters`, { field });
+  if (trimmed.length === 0 || trimmed.length > maxLength || trimmed.includes("\u0000")) {
+    throw new ValidationError(`'${field}' must be a string of 1-${maxLength} characters without a NUL`, { field });
   }
   return trimmed;
 }
@@ -416,8 +433,8 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
   }
 
   /**
-   * An app's callback sets and clears no cookie: the app gets `handoff=<code>` for a sign-in, `result=linked` for a
-   * link, `result=reauthenticated` for a re-authentication, or `error=<code>` with the web callback's codes.
+   * An app's callback sets and clears no cookie: the app gets `handoff=<code>` for a sign-in, `completion=<code>` for a
+   * link or a re-authentication, or `error=<code>` with the web callback's codes.
    */
   function redirectExternalSignInToApp(res: ServerResponse, outcome: ExternalSignInOutcome): void {
     const location = new URL(APP_SIGN_IN_URL);
@@ -425,13 +442,14 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
       case "handoff":
         location.searchParams.set("handoff", outcome.code);
         break;
+      case "completionPending":
+        location.searchParams.set("completion", outcome.code);
+        break;
       case "linked":
       case "reauthenticated":
-        location.searchParams.set("result", outcome.result);
-        break;
       case "signedIn":
       case "invitationAccepted":
-        throw new Error("A web session token is never sent to an app");
+        throw new Error(`An app's callback never answers ${outcome.result}`);
       default:
         location.searchParams.set("error", outcome.result);
     }
@@ -468,22 +486,14 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         let result: Awaited<ReturnType<typeof login>>;
         try {
           const raw = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
-          if (typeof raw.email !== "string" || raw.email.length === 0) {
-            throw new ValidationError("'email' must be a non-empty string");
-          }
-          // An address Postgres cannot index or store would fail the attempt record after the Argon2 check.
-          if (raw.email.length > MAX_EMAIL_LENGTH || raw.email.includes("\u0000")) {
-            throw new ValidationError(`'email' must be at most ${MAX_EMAIL_LENGTH} characters without a NUL`, {
-              field: "email",
-            });
-          }
+          const email = requireStorableEmail(raw.email);
           if (typeof raw.password !== "string" || raw.password.length === 0) {
             throw new ValidationError("'password' must be a non-empty string");
           }
           if (!isSessionPlatform(raw.platform)) {
             throw new ValidationError(`'platform' must be one of: ${SESSION_PLATFORMS.join(", ")}`);
           }
-          body = { email: raw.email, password: raw.password, platform: raw.platform };
+          body = { email, password: raw.password, platform: raw.platform };
 
           const userAgentHeader = req.headers["user-agent"];
           const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : null;
@@ -729,6 +739,28 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         return;
       }
 
+      // An app finishes its link or re-authentication with the Bearer session that started it and the verifier whose
+      // challenge it sent: the code only the browser sheet that completed the provider's page received is not enough.
+      if (req.method === "POST" && url.pathname === EXTERNAL_SIGN_IN_FINISH_PATH) {
+        const identity = await authenticateRequest(pool, req);
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
+        const platform = requireKnownField(body, "platform", NATIVE_EXTERNAL_SIGN_IN_PLATFORMS);
+        if (identity.session.platform !== platform) throw new UnauthorizedError();
+        const outcome = await finishExternalSignIn(pool, externalIdentityNoticeMailer, {
+          completion: requireHandoffField(body, "completion"),
+          handoffVerifier: requireHandoffField(body, "handoffVerifier"),
+          platform,
+          userId: identity.user.id,
+          sessionId: identity.session.id,
+        });
+        if (outcome.result === "linked" || outcome.result === "reauthenticated") {
+          sendJson(res, 200, { ok: true });
+        } else {
+          sendJson(res, 400, { error: { code: outcome.result } });
+        }
+        return;
+      }
+
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/request") {
         const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
         const reservation = acquireOrRefuse(res, "passwordResetRequest", ip);
@@ -736,10 +768,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         let email: string;
         try {
           const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
-          if (typeof body.email !== "string" || body.email.length === 0) {
-            throw new ValidationError("'email' must be a non-empty string");
-          }
-          email = body.email;
+          email = requireStorableEmail(body.email);
         } catch (err) {
           // Every accepted request counts; one that failed body read or validation does not.
           reservation.release();
@@ -916,7 +945,10 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         sendJson(res, err.status, toPublicErrorBody(err));
         return;
       }
-      logger.error({ err, method: req.method, path: url.pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: url.pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: "Internal server error" });
     }
   }
@@ -929,7 +961,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     // Authentication starts as system work; person reads/writes enter the verified tenant scope.
     runAsSystem("auth", () => handleRequest(req, res)).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;

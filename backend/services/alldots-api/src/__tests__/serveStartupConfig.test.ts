@@ -53,6 +53,25 @@ describe("serve.ts startup SMTP_PORT check", () => {
   });
 });
 
+/** The gateway client is built at module top, so an invalid `AI_GATEWAY_PORT` fails before any database work. */
+describe("serve.ts startup AI_GATEWAY_PORT check", () => {
+  const ORIGINAL_ENV = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+    vi.resetModules();
+  });
+
+  it.each(["abc", "", "0", "65536"])("rejects an AI_GATEWAY_PORT of %j", async (value) => {
+    process.env.ALLDOTS_API_DATABASE_URL = "postgres://localhost/unused";
+    process.env.SETUP_TOKEN = "test-setup-token";
+    process.env.AI_GATEWAY_INTERNAL_TOKEN = "test-gateway-internal-token";
+    process.env.AI_GATEWAY_PORT = value;
+
+    await expect(import("../serve.js")).rejects.toThrow(`AI_GATEWAY_PORT is not a valid port number: ${value}`);
+  });
+});
+
 /**
  * Refuses a superuser database role before touching the pool: the superuser `TEST_DATABASE_URL` must reject with
  * `RuntimeRoleAssertionError` and leave no `process_heartbeats` row.

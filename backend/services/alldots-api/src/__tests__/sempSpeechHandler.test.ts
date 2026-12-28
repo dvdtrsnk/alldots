@@ -646,6 +646,33 @@ describe("message speech HTTP", () => {
     );
   });
 
+  it("still maps the budget refusal when removing the staged blob fails too, and logs the cleanup failure", async () => {
+    const value = await turn("Budget refusal and cleanup failure");
+    const blobDirectory = join(directory, tenant, "blobs");
+    await mkdir(blobDirectory, { recursive: true });
+    const originalMode = (await stat(blobDirectory)).mode & 0o777;
+    await setTenantAiBudget(admin, tenant, { dailyCapUsd: 0, monthlyCapUsd: 0 });
+    const observedLog = vi.spyOn(logger, "error");
+    await withCleanup(
+      async () => {
+        await chmod(blobDirectory, 0);
+        const response = await post(value.threadId, value.messageId);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({ error: { code: "budget_exceeded" } });
+        expect(observedLog).toHaveBeenCalledWith(
+          { errorName: expect.any(String) },
+          "Speech staging cleanup failed after the fill failed",
+        );
+        expect(observedLog).not.toHaveBeenCalledWith(expect.anything(), "Speech request failed");
+      },
+      async () => {
+        observedLog.mockRestore();
+        await chmod(blobDirectory, originalMode);
+        await setTenantAiBudget(admin, tenant, { dailyCapUsd: 100, monthlyCapUsd: 100 });
+      },
+    );
+  });
+
   it("uniformly refuses an own message paired with the wrong thread without effects", async () => {
     const first = await turn("First thread");
     const second = await turn("Second thread");
@@ -712,7 +739,11 @@ describe("message speech HTTP", () => {
         const response = await post(value.threadId, value.messageId);
         expect(response.status).toBe(500);
         expect(await response.json()).toEqual({ error: { code: "internal_error" } });
-        expect(observedLog).toHaveBeenCalledWith({ errorName: "AggregateError" }, "Speech request failed");
+        expect(observedLog).toHaveBeenCalledWith({ errorName: "AiGatewayFailedError" }, "Speech request failed");
+        expect(observedLog).toHaveBeenCalledWith(
+          { errorName: expect.any(String) },
+          "Speech staging cleanup failed after the fill failed",
+        );
         await vi.waitFor(() => expect(providerCalls()).toBe(calls + 1), { timeout: 5000 });
         const after = await accounting();
         const newRows = after.rows.filter((row) => !before.rows.some((old) => old.id === row.id));
@@ -1034,8 +1065,9 @@ describe("message speech HTTP", () => {
     { fails: true, primary: undefined },
     { fails: true, primary: false },
     { fails: true, primary: 0 },
+    { fails: true, primary: new Error("Synthetic work failure") },
     { fails: false, primary: undefined },
-  ])("preserves synthetic work and cleanup failure order: %s", async ({ fails, primary }) => {
+  ])("keeps the work failure over cleanup failures: $fails, $primary", async ({ fails, primary }) => {
     const databaseUrl = z.object({ connectionString: z.string() }).parse(pool.options).connectionString;
     const guardPool = new Pool({ connectionString: databaseUrl, max: 2 });
     const unlockFailure = new Error("Synthetic unlock failure");
@@ -1086,10 +1118,21 @@ describe("message speech HTTP", () => {
       } catch (error) {
         caught = error;
       }
-      expect(caught).toBeInstanceOf(AggregateError);
-      if (!(caught instanceof AggregateError)) throw new Error("Missing aggregate failure");
-      expect(caught.errors).toEqual(fails ? [primary, unlockFailure, releaseFailure] : [unlockFailure, releaseFailure]);
-      expect(caught.cause).toBe(fails ? primary : unlockFailure);
+      if (fails) {
+        // The cleanup failures never replace the work's failure, which a caller classifies by type.
+        expect(caught).not.toBeInstanceOf(AggregateError);
+        if (primary instanceof Error) expect(caught).toBe(primary);
+        else {
+          expect(caught).toBeInstanceOf(Error);
+          if (!(caught instanceof Error)) throw new Error("Missing failure");
+          expect(caught.cause).toBe(primary);
+        }
+      } else {
+        expect(caught).toBeInstanceOf(AggregateError);
+        if (!(caught instanceof AggregateError)) throw new Error("Missing aggregate failure");
+        expect(caught.errors).toEqual([unlockFailure, releaseFailure]);
+        expect(caught.cause).toBe(unlockFailure);
+      }
       expect(releases).toBe(1);
       expect(listenersSettled).toBe(true);
       guardPool.connect = originalConnect;

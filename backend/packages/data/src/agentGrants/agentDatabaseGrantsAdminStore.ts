@@ -1,5 +1,5 @@
 import type { Queryable } from "../db/pool.js";
-import { NotFoundError } from "../errors.js";
+import { ForbiddenError, NotFoundError } from "../errors.js";
 import { parseAgentDatabaseAccess, type AgentDatabaseAccess } from "./agentDatabaseGrantsStore.js";
 
 // User-only writes of `agent_database_grants`. Deliberately not exported from `index.ts`: `agent-runtime` depends on
@@ -23,6 +23,7 @@ export async function setAgentDatabaseGrant(
   client: Queryable,
   input: SetAgentDatabaseGrantInput,
 ): Promise<AgentDatabaseAccess> {
+  if (input.access !== "none") await assertGrantCanBeGiven(client, input.databaseId);
   const { rows } = await client.query<AgentDatabaseGrantAccessRow>(
     `INSERT INTO agent_database_grants (project_item_id, database_id, access)
        SELECT $1, id, $3 FROM databases WHERE id = $2
@@ -34,6 +35,22 @@ export async function setAgentDatabaseGrant(
   const row = rows[0];
   if (!row) throw new NotFoundError(`Database ${input.databaseId} not found`, { resource: "database" });
   return parseAgentDatabaseAccess(row.access);
+}
+
+/** A shared project's agents get no sensitive database: what is there belongs to one member and is seen by all. */
+async function assertGrantCanBeGiven(client: Queryable, databaseId: string): Promise<void> {
+  const { rows } = await client.query(
+    `SELECT 1 FROM databases d JOIN tenants t ON t.id = d.tenant_id AND t.kind = 'space'
+      WHERE d.tenant_id = app_tenant_default() AND d.id = $1 AND d.sensitive`,
+    [databaseId],
+  );
+  if (rows.length > 0) {
+    throw new ForbiddenError(
+      "No agent can get access to a sensitive database of a shared project",
+      { databaseId },
+      "sensitive_database_shared",
+    );
+  }
 }
 
 /** Returns whether a row existed; removing a never-made decision is not an error. */

@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-07
 area: [mobile]
 supersedes: [2026-11-23-mobile-answers-from-the-device-at-once-and-reads-again-behind]
-superseded-by: null
+superseded-by: 2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect
 ---
 
 # The mobile apps answer from the device at once, and a frame of the sync socket ends the offline state

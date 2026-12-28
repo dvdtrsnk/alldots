@@ -1,3 +1,4 @@
+#if os(macOS)
 import CoreKit
 import DesignSystem
 import SwiftUI
@@ -153,32 +154,4 @@ struct JournalAxisCells: View, Equatable {
         lhs.signature == rhs.signature
     }
 }
-
-/// A row in brief: its window (consecutive periods, so the first one and their count) and the cells that stand out,
-/// the only ones a change of selection or of today changes.
-struct JournalAxisRowSignature: Equatable, Sendable {
-
-    let kind: JournalPeriodKind
-    let first: String?
-    let count: Int
-    let current: Int?
-    let onPath: Int?
-    let today: Int?
-
-    init(row: JournalAxisRow) {
-        kind = row.kind
-        first = row.cells.first?.start
-        count = row.cells.count
-        var current: Int?
-        var onPath: Int?
-        var today: Int?
-        for (index, cell) in row.cells.enumerated() {
-            if cell.current { current = index }
-            if cell.onPath { onPath = index }
-            if cell.today { today = index }
-        }
-        self.current = current
-        self.onPath = onPath
-        self.today = today
-    }
-}
+#endif

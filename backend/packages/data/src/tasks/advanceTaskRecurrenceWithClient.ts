@@ -5,20 +5,25 @@ import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import * as relationsStore from "../chokePoint/relationsStore.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
+import { TASK_SERIES_WRITER, type WriterIdentity } from "../chokePoint/writerKind.js";
 import type { SystemRelationWriteContext } from "../chokePoint/relationEdgeContext.js";
 import { moveValueLinkItemSources } from "../chokePoint/valueLinksStore.js";
 import { assertValidTimezone } from "../timezone.js";
 import type { ItemRow } from "../types.js";
+import { carriedAssignees } from "./carriedAssignees.js";
 import { firstOccurrenceAfter, occurrenceDatesInRange } from "./nextDueDate.js";
+import { followSeriesMove, lockStoredDaysOfSeriesTask } from "./taskOccurrenceFollow.js";
 import {
   countSeriesOccurrences,
   getTaskRecurrenceBySeriesId,
+  getTaskRecurrenceSkippedDates,
   addTaskRecurrenceSkippedDates,
   findSeriesOccurrence,
   moveTaskRecurrenceToItem,
   type TaskRecurrenceTemplate,
 } from "./taskRecurrenceStore.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 
 const TASKS_RELATION_CONTEXT: SystemRelationWriteContext = { ownerProcess: TASKS_MODULE_ID };
 
@@ -30,7 +35,7 @@ const CARRIED_RELATION_KEYS: readonly string[] = ["project", "people", "files"];
 
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Stored closed occurrences ahead of the current one that the advance passes over before it gives up. */
+/** Stored closed occurrences and skipped dates ahead of the current one that the advance passes over before it gives up. */
 export const MAX_CLOSED_AHEAD = 1000;
 
 export interface AdvanceTaskRecurrenceInput {
@@ -46,7 +51,7 @@ export interface AdvanceTaskRecurrenceInput {
 export type CreateTaskInstance = (
   client: PoolClient,
   input: { databaseId: string; properties: Record<string, unknown> },
-  options: { allowedSystemKeys: readonly string[]; systemOwnerProcess: string },
+  options: { allowedSystemKeys: readonly string[]; systemOwnerProcess: string; writer: WriterIdentity },
 ) => Promise<ItemRow>;
 
 function isCalendarDate(value: unknown): value is string {
@@ -58,7 +63,9 @@ function isCalendarDate(value: unknown): value is string {
  * the next occurrence commit or roll back together. The old occurrence is left to the caller's write.
  *
  * - No `seriesId`, or a missing or inactive series row: no-op.
- * - Locks the item first, then the series row.
+ * - Locks the item first, then in a space the stored occurrences that are open or later than it
+ *   (`lockStoredDaysOfSeriesTask`), then the series row, then the memberships of the assignees the next instance takes
+ *   over. A caller that locks the series row itself locks those occurrences before it (`lockStoredDaysBeforeAdvance`).
  * - Only the occurrence the locked row points at advances; any other occurrence is a no-op beyond its own write.
  * - The next date is the rule's first date after the occurrence, not before today in `input.timezone`. An
  *   occurrence moved later counts from the day it was moved to; a fixed series records the rule dates it passed as
@@ -66,11 +73,14 @@ function isCalendarDate(value: unknown): value is string {
  *   rule counts from `completedOn`, or today without one (`wontDo`).
  * - A series past its end (`until`, a fixed `count`, its last listed date, or a floating `count` its stored
  *   occurrences have reached) gets no next instance: the completed occurrence is its last.
- * - A stored done or won't-do occurrence on that date (closed ahead in the calendar) is passed over to the date
- *   after it. A stored open one becomes the current occurrence and nothing is created, so at most one per date.
- * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template `name`/times/`notifications`/`alarm`
- *   and the completed occurrence's `flagged`/`description`. The series row, carried edges and value-link sources
- *   move to it; the template is unchanged.
+ * - A stored done or won't-do occurrence on that date (closed ahead in the calendar) and a date the series skips are
+ *   passed over to the date after it. A stored open one becomes the current occurrence and nothing is created, so at
+ *   most one per date; in a space the other stored occurrences that are open or later than it then take a member's
+ *   value on it where the member's was still the one of the closed task (`followSeriesMove`).
+ * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template
+ *   `name`/times/`notifications`/`alarm` (in a space, which has no template `notifications` and `alarm`, none) and the
+ *   completed occurrence's `flagged`/`description` and those of its `assignees` who are still active members, who are
+ *   not notified of it. The series row, carried edges and value-link sources move to it; the template is unchanged.
  *
  * All writes go through the choke point's own functions, so idempotency, ownership checks, triggers and rollup
  * recomputes happen as through the public API.
@@ -85,6 +95,7 @@ export async function advanceTaskRecurrenceWithClient(
   const seriesId = current.properties.seriesId;
   if (typeof seriesId !== "string") return null;
 
+  const storedDays = await lockStoredDaysOfSeriesTask(client, current);
   const series = await getTaskRecurrenceBySeriesId(client, seriesId, true);
   if (!series || !series.active || series.itemId !== current.id) return null;
   const occurrenceDate = current.properties.occurrenceDate;
@@ -111,14 +122,21 @@ export async function advanceTaskRecurrenceWithClient(
   if (series.mode === "floating" && count !== undefined) {
     if ((await countSeriesOccurrences(client, input.databaseId, seriesId)) >= count) return null;
   }
+  const skippedDates = await getTaskRecurrenceSkippedDates(client, seriesId);
   let nextDate: string | null = null;
   for (let step = 0; step <= MAX_CLOSED_AHEAD; step++) {
     nextDate = firstOccurrenceAfter(series.rule, after, today, floatingBase, anchorDate);
     if (nextDate === null) return null;
     const stored = await findSeriesOccurrence(client, input.databaseId, seriesId, nextDate);
-    if (stored === null) break;
-    if (stored.status === "notDone") {
-      await moveTaskRecurrenceToItem(client, seriesId, stored.id);
+    if (stored === null && !skippedDates.has(nextDate)) break;
+    if (stored?.status === "notDone") {
+      await moveTaskRecurrenceToItem(client, seriesId, stored.id, input.itemId);
+      await followSeriesMove(client, {
+        databaseId: input.databaseId,
+        fromItemId: input.itemId,
+        to: { id: stored.id, occurrenceDate: nextDate },
+        storedDays,
+      });
       return null;
     }
     after = nextDate;
@@ -130,19 +148,20 @@ export async function advanceTaskRecurrenceWithClient(
     client,
     {
       databaseId: input.databaseId,
-      properties: {
+      properties: await withoutSpacePersonalValues(client, input.databaseId, {
         ...templateProperties(series.template),
         ...completedOccurrenceProperties(current.properties),
+        ...(await carriedAssignees(client, current.properties.assignees)),
         status: "notDone",
         date: nextDate,
         seriesId,
         occurrenceDate: nextDate,
         recurrence: current.properties.recurrence ?? null,
-      },
+      }),
     },
-    { allowedSystemKeys: SERIES_PROPERTY_KEYS, systemOwnerProcess: TASKS_MODULE_ID },
+    { allowedSystemKeys: SERIES_PROPERTY_KEYS, systemOwnerProcess: TASKS_MODULE_ID, writer: TASK_SERIES_WRITER },
   );
-  await moveTaskRecurrenceToItem(client, seriesId, newItem.id);
+  await moveTaskRecurrenceToItem(client, seriesId, newItem.id, input.itemId);
   await copyCarriedRelationEdges(client, input.databaseId, input.itemId, newItem.id);
   await moveValueLinkItemSources(client, input.itemId, newItem.id);
   return newItem;

@@ -12,7 +12,7 @@ import {
   readIdempotencyKeyHeader,
   runIdempotent,
   type IdempotentResponse,
-} from "../inbox/idempotentResponsesStore.js";
+} from "../idempotency/idempotentResponsesStore.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -433,6 +433,12 @@ describe("hashIdempotentRequest", () => {
     expect(hashIdempotentRequest({ proposalId: "p", body: { set: { primary: { a: 1, b: 3 } } } })).not.toBe(hash);
     expect(hashIdempotentRequest({ proposalId: "q", body: { set: { primary: { a: 1, b: 2 } } } })).not.toBe(hash);
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("counts an undefined field as left out", () => {
+    expect(hashIdempotentRequest({ title: "a", parent: { id: "p", at: undefined }, body: undefined })).toBe(
+      hashIdempotentRequest({ parent: { id: "p" }, title: "a" }),
+    );
   });
 });
 

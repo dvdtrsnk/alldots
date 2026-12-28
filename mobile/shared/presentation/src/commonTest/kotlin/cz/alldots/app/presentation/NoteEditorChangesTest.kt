@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.PageWrite
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -65,6 +67,18 @@ class NoteEditorChangesTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `a page that could not be reached is read again after a reconnect`() = runTest(dispatcher) {
+        pages.failing = "read"
+        val vm = following()
+        assertEquals(NoteEditorPhase.ERROR, vm.state.value.phase)
+        pages.failing = null
+        itemChanges.emit(Unit)
+        runCurrent()
+        assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+        assertEquals("Plan", vm.texts().first())
+        vm.close()
+    }
+
     @Test fun `the version this device wrote is not applied again`() = runTest(dispatcher) {
         val vm = following()
         typed(vm, 1, "Mine")
@@ -90,6 +104,44 @@ class NoteEditorChangesTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `a text whose write failed stays when a change was announced during the write`() =
+        runTest(dispatcher) {
+            val vm = following()
+            val written = CompletableDeferred<Unit>()
+            pages.replaceHold = written
+            pages.failing = "replace"
+            typed(vm, 1, "Mine")
+            pages.put("p1", "$NOTE_PAGE\n\nTheirs")
+            pageChanges.emit("p1")
+            written.complete(Unit)
+            runCurrent()
+            assertEquals("Mine", vm.texts()[1])
+            assertEquals(NoteEditorProblem.FAILED, vm.state.value.problem)
+            vm.close()
+        }
+
+    @Test fun `what was typed during a refused write is merged into the page read for a change announced then`() =
+        runTest(dispatcher) {
+            val vm = following()
+            val written = CompletableDeferred<Unit>()
+            val refusedText = NOTE_PAGE.replace("First idea", "Mine")
+            pages.replaceHold = written
+            pages.writeAnswer = { _, _ -> PageWrite.Refused(FailureKind.REJECTED) }
+            typed(vm, 1, "Mine")
+            vm.onAction(NoteEditorAction.SetRuns(vm.block(1).id, listOf(NoteEditorRun("Mine and more"))))
+            pages.kept["p1"] = "$refusedText\n\nTheirs"
+            pages.put("p1", "$NOTE_PAGE\n\nTheirs")
+            pageChanges.emit("p1")
+            written.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("Mine and more", "Theirs"), listOf(vm.texts()[1], vm.texts().last()))
+
+            pages.writeAnswer = null
+            settle()
+            assertEquals("$refusedText\n\nTheirs".replace("Mine", "Mine and more"), pages.markdown["p1"])
+            vm.close()
+        }
+
     @Test fun `a page the server no longer has ends the screen when it is read again after a module went off`() =
         runTest(dispatcher) {
             val vm = following()
@@ -113,6 +165,22 @@ class NoteEditorChangesTest : NoteEditorTest() {
             itemChanges.emit(Unit)
             pageChanges.emit("p1")
             vm.onAction(NoteEditorAction.Refresh)
+            runCurrent()
+            assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+            assertEquals(before, vm.texts())
+            assertTrue(received.isEmpty())
+            assertTrue(!vm.isClosed)
+            vm.close()
+        }
+
+    @Test fun `a page that is gone was deleted when only an app module that owns no database went off`() =
+        runTest(dispatcher) {
+            val vm = following()
+            val received = effects(vm)
+            val before = vm.texts()
+            switched.switchOff(AppModuleKey.FINANCE)
+            pages.gone += "p1"
+            itemChanges.emit(Unit)
             runCurrent()
             assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
             assertEquals(before, vm.texts())
@@ -300,6 +368,39 @@ class NoteEditorChangesTest : NoteEditorTest() {
         assertEquals("Typed", (received.single() as NoteEditorEffect.TextChanged).markdown)
         vm.close()
     }
+
+    @Test fun `a change of a text names the owner's text it was typed over when the owner has another one`() =
+        runTest(dispatcher) {
+            // The owner's text as it is stored, which the editor writes in another form.
+            val opened = "Note\n\n\n\nSecond"
+            val vm = loaded(NoteEditorSource.Text(opened))
+            val received = effects(vm)
+            fun change(text: String, vararg owners: String) {
+                received.clear()
+                vm.onAction(NoteEditorAction.SetRuns(vm.block(0).id, listOf(NoteEditorRun(text))))
+                owners.forEach { vm.onAction(NoteEditorAction.ShowText(it)) }
+                settle()
+            }
+            fun shown() = (received.single() as NoteEditorEffect.TextChanged).shown
+
+            change("Mine")
+            assertNull(shown())
+            val handed = (received.single() as NoteEditorEffect.TextChanged).markdown
+            vm.onAction(NoteEditorAction.ShowText(handed))
+            change("Mine again", "Eva's", "Eva's too")
+            assertEquals(handed, shown())
+            change("Last")
+            assertNull(shown())
+            vm.close()
+
+            val again = loaded(NoteEditorSource.Text(opened))
+            val texts = effects(again)
+            again.onAction(NoteEditorAction.SetRuns(again.block(0).id, listOf(NoteEditorRun("Mine"))))
+            again.onAction(NoteEditorAction.ShowText("Eva's"))
+            settle()
+            assertEquals(opened, (texts.single() as NoteEditorEffect.TextChanged).shown)
+            again.close()
+        }
 
     @Test fun `text of the owner leaves a page alone`() = runTest(dispatcher) {
         val vm = following()

@@ -9,7 +9,13 @@ import { writeComputed } from "../../chokePoint/itemsStore.js";
 import { createRelationWithClient } from "../../chokePoint/relationOps.js";
 import { withTransaction } from "../../db/pool.js";
 import { seedSystem } from "../../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcriptionJob.js";
 import { TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY } from "../transcriptionComputedKeys.js";
 import { createTranscriptDetailRouteHandler, createTranscriptListRouteHandler } from "../transcriptionRouteHandlers.js";
@@ -68,6 +74,7 @@ describe("meeting notes rendered at read time (issue #1695)", () => {
     await resetDatabase(admin);
     tenant = await createTestTenant(admin);
     await runInTenant(tenant, () => seedSystem(runtime));
+    await setAppModulesForTest(runtime, tenant, { transcripts: true });
   });
 
   afterAll(async () => {

@@ -22,8 +22,13 @@ final class AppModulesSettingsMappingTests: XCTestCase {
                 modules: [
                     SharedSDK.AppModuleSwitch(key: .books, enabled: true),
                     SharedSDK.AppModuleSwitch(key: .movies, enabled: false),
-                    SharedSDK.AppModuleSwitch(key: .recipes, enabled: true)
-                ]
+                    SharedSDK.AppModuleSwitch(key: .recipes, enabled: true),
+                    SharedSDK.AppModuleSwitch(key: .transcripts, enabled: false),
+                    SharedSDK.AppModuleSwitch(key: .finance, enabled: true),
+                    SharedSDK.AppModuleSwitch(key: .habits, enabled: false),
+                    SharedSDK.AppModuleSwitch(key: .appBlocking, enabled: true)
+                ],
+                saving: true
             )
         )
         XCTAssertEqual(
@@ -34,22 +39,25 @@ final class AppModulesSettingsMappingTests: XCTestCase {
                 modules: [
                     AppModuleSwitch(key: .books, enabled: true),
                     AppModuleSwitch(key: .movies, enabled: false),
-                    AppModuleSwitch(key: .recipes, enabled: true)
-                ]
+                    AppModuleSwitch(key: .recipes, enabled: true),
+                    AppModuleSwitch(key: .transcripts, enabled: false),
+                    AppModuleSwitch(key: .finance, enabled: true),
+                    AppModuleSwitch(key: .habits, enabled: false),
+                    AppModuleSwitch(key: .appBlocking, enabled: true)
+                ],
+                saving: true
             )
         )
+        XCTAssertFalse(SharedAppModulesSettingsScreenModel.state(sharedState(phase: .loading)).saving)
         XCTAssertNil(SharedAppModulesSettingsScreenModel.state(sharedState(phase: .loading)).failure)
         XCTAssertEqual(SharedAppModulesSettingsScreenModel.state(sharedState(phase: .loading)).modules, [])
     }
 
     @MainActor
     func testEveryAppModuleKeyMapsBothWays() {
-        let keys: [(CoreKit.AppModuleKey, SharedSDK.AppModuleKey)] = [
-            (.books, .books), (.movies, .movies), (.recipes, .recipes)
-        ]
-        XCTAssertEqual(keys.count, CoreKit.AppModuleKey.allCases.count)
-        XCTAssertEqual(keys.count, SharedSDK.AppModuleKey.allCases.count)
-        for (swift, shared) in keys {
+        XCTAssertEqual(keyPairs.count, CoreKit.AppModuleKey.allCases.count)
+        XCTAssertEqual(keyPairs.count, SharedSDK.AppModuleKey.allCases.count)
+        for (swift, shared) in keyPairs {
             XCTAssertEqual(SharedAppModulesSettingsScreenModel.key(shared), swift)
             XCTAssertEqual(SharedAppModulesSettingsScreenModel.sharedKey(swift), shared)
         }
@@ -70,10 +78,7 @@ final class AppModulesSettingsMappingTests: XCTestCase {
     @MainActor
     func testEveryActionMapsToItsKotlinAction() throws {
         XCTAssertTrue(SharedAppModulesSettingsScreenModel.action(.retry) is SharedSDK.AppModulesSettingsActionRetry)
-        let pairs: [(CoreKit.AppModuleKey, SharedSDK.AppModuleKey)] = [
-            (.books, .books), (.movies, .movies), (.recipes, .recipes)
-        ]
-        for (swift, shared) in pairs {
+        for (swift, shared) in keyPairs {
             for enabled in [true, false] {
                 let toggle = try XCTUnwrap(
                     SharedAppModulesSettingsScreenModel.action(
@@ -88,10 +93,19 @@ final class AppModulesSettingsMappingTests: XCTestCase {
 }
 
 // MARK: - Kotlin values
+/// Every app module key as Swift and as Kotlin, in the order the server lists them.
+private var keyPairs: [(CoreKit.AppModuleKey, SharedSDK.AppModuleKey)] {
+    [
+        (.books, .books), (.movies, .movies), (.recipes, .recipes), (.transcripts, .transcripts),
+        (.finance, .finance), (.habits, .habits), (.appBlocking, .appBlocking)
+    ]
+}
+
 private func sharedState(
     phase: SharedSDK.AppModulesSettingsPhase,
     failure: SharedSDK.FailureKind? = nil,
-    modules: [SharedSDK.AppModuleSwitch] = []
+    modules: [SharedSDK.AppModuleSwitch] = [],
+    saving: Bool = false
 ) -> SharedSDK.AppModulesSettingsState {
-    SharedSDK.AppModulesSettingsState(phase: phase, failure: failure, modules: modules)
+    SharedSDK.AppModulesSettingsState(phase: phase, failure: failure, modules: modules, saving: saving)
 }

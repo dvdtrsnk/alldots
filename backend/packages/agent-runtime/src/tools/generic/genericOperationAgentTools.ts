@@ -5,8 +5,15 @@ import {
   ChokePointError,
   createChokePoint,
   generatePermissionManifest,
+  findSpaceHandoffCaller,
   getAgentRun,
+  holdsDraftQuotingKeptMail,
+  idsNamedIn,
+  inProjectTenant,
+  markRunReadSharedText,
+  markSharedJson,
   readItemPatchChangeMetadata,
+  runsInSharedProject,
   resolvePageOwner,
   sensitiveSourceDatabaseIdsByItem,
   withTransaction,
@@ -21,6 +28,7 @@ import {
 } from "@alldots/shared";
 import { createGenericOperationGateway, type GenericOperationGateway } from "@alldots/application";
 import { logger } from "../../logger.js";
+import { invokeForChat, type ChatAnswer, type ChatOperationContext } from "./chatOperations.js";
 import type { ToolResultChange } from "../../toolEventPayload.js";
 
 /** Shaped like a pi-agent-core `tool_result` payload. */
@@ -316,6 +324,8 @@ export type GenericOperationAgentTool = (
 interface AgentContext {
   actor: AuthenticatedActor;
   grantedCapabilities: Set<CapabilityId>;
+  /** The person of the chat the run is on, `null` for a run that is on none. */
+  chatUserId: string | null;
 }
 
 /**
@@ -331,15 +341,22 @@ async function resolveAgentContext(
   const projectItemId = run?.projectItemId;
   if (!run || !projectItemId) return null;
 
-  const manifest = await withTransaction(pool, (client) =>
-    generatePermissionManifest(client, projectItemId, { moduleRegistry }),
-  );
+  const { manifest, caller } = await withTransaction(pool, async (client) => ({
+    manifest: await generatePermissionManifest(client, projectItemId, { moduleRegistry }),
+    caller: await findSpaceHandoffCaller(client, currentRunId),
+  }));
 
   return {
-    actor: { userId: run.actorUserId, runId: run.id, agentProjectItemId: projectItemId },
+    actor: {
+      userId: run.actorUserId,
+      runId: run.id,
+      agentProjectItemId: projectItemId,
+      ...(caller === null ? {} : { requestedByUserId: caller.userId }),
+    },
     grantedCapabilities: new Set(
       CAPABILITY_IDS.filter((capability) => manifest.grantedCapabilities.includes(capability)),
     ),
+    chatUserId: caller?.userId ?? null,
   };
 }
 
@@ -365,6 +382,35 @@ function toolResultFromError(err: unknown, operation: GenericOperationName): Gen
   return { error: true, result: err instanceof Error ? err.message : String(err) };
 }
 
+/** Whether one of the tenants' answers is content of a sensitive database, each decided in its own tenant. */
+async function isSensitiveChatAnswer(
+  chokePoint: ChokePoint,
+  pool: Pool,
+  operation: GenericOperationName,
+  userId: string,
+  answer: ChatAnswer,
+  currentRunId: string,
+): Promise<boolean> {
+  for (const { project, args, output } of answer.answers) {
+    const mark = () => markSensitiveAnswer(chokePoint, pool, operation, args, output, currentRunId);
+    if (await (project === null ? mark() : inProjectTenant(userId, project, mark))) return true;
+  }
+  return false;
+}
+
+/** Whether an answer of the person's own tenant names a draft that quotes mail of a shared project. */
+async function quotesKeptMail(pool: Pool, answer: ChatAnswer): Promise<boolean> {
+  const named = answer.answers.filter(({ project }) => project === null).map(({ output }) => JSON.stringify(output));
+  return holdsDraftQuotingKeptMail(pool, idsNamedIn(named.join(" ")));
+}
+
+/** The text of an answer as the model reads it: marked as a whole when it holds text of others. */
+async function answerText(pool: Pool, runId: string, json: string, shared: boolean): Promise<string> {
+  if (!shared) return json;
+  await markRunReadSharedText(pool, runId);
+  return markSharedJson(json);
+}
+
 function createTool(
   gateway: GenericOperationGateway,
   chokePoint: ChokePoint,
@@ -373,24 +419,52 @@ function createTool(
   operation: GenericOperationName,
 ): GenericOperationAgentTool {
   return async function invoke(currentRunId, args, options) {
+    let chat: ChatOperationContext | undefined;
     try {
       const context = await resolveAgentContext(pool, moduleRegistry, currentRunId);
       if (!context) {
         return { error: true, result: "owner_violation: no persisted run context for this agent tool call" };
       }
-      const output = await gateway.invoke(operation, context.actor, context.grantedCapabilities, args ?? {}, options);
+      const { actor, grantedCapabilities, chatUserId } = context;
+      let answer: ChatAnswer;
+      if (chatUserId === null) {
+        const output = await gateway.invoke(operation, actor, grantedCapabilities, args ?? {}, options);
+        answer = { output, answers: [{ project: null, args, output }], namesProjects: false };
+      } else {
+        chat = { userId: chatUserId, runId: currentRunId, reachedProject: false };
+        answer = await invokeForChat(pool, gateway, chat, {
+          operation,
+          actor,
+          capabilities: grantedCapabilities,
+          args: args ?? {},
+          options,
+        });
+      }
+      const { output } = answer;
       const changes = operation === "item.patch" ? buildPatchChanges(output, args) : undefined;
       const createdItemId = operation === "item.create" ? answeredItemId(output) : undefined;
-      const sensitive = await markSensitiveAnswer(chokePoint, pool, operation, args, output, currentRunId);
+      const sensitive =
+        chatUserId === null
+          ? await markSensitiveAnswer(chokePoint, pool, operation, args, output, currentRunId)
+          : await isSensitiveChatAnswer(chokePoint, pool, operation, chatUserId, answer, currentRunId);
+      const shared =
+        chat?.reachedProject === true ||
+        answer.namesProjects ||
+        (await runsInSharedProject(pool)) ||
+        (await quotesKeptMail(pool, answer));
       return {
         error: false,
-        result: JSON.stringify(output),
+        result: await answerText(pool, currentRunId, JSON.stringify(output), shared),
         ...(changes ? { changes } : {}),
         ...(createdItemId ? { createdItemId } : {}),
         ...(sensitive ? { sensitive: true as const } : {}),
       };
     } catch (err) {
-      return toolResultFromError(err, operation);
+      const failure = toolResultFromError(err, operation);
+      // A refusal of a shared project can quote what it holds.
+      const shared = chat?.reachedProject === true || (await runsInSharedProject(pool));
+      if (!shared || failure.approvalRequestId !== undefined) return failure;
+      return { ...failure, result: await answerText(pool, currentRunId, failure.result, true) };
     }
   };
 }

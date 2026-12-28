@@ -197,6 +197,24 @@ describe("password reset actions (issue #142)", () => {
       expect(Number(rows[0]!.count)).toBe(PASSWORD_RESET_MAX_REQUESTS_PER_WINDOW);
     });
 
+    it("holds the per-window cap when requests for one account run concurrently", async () => {
+      const user = await makeUser();
+      const mailer = fakeMailer();
+
+      await Promise.all(
+        Array.from({ length: 2 * PASSWORD_RESET_MAX_REQUESTS_PER_WINDOW + 2 }, () =>
+          requestPasswordReset(pool, mailer, { email: user.email, appBaseUrl: APP_BASE_URL }),
+        ),
+      );
+
+      const { rows } = await pool.query<{ count: string }>(
+        `SELECT count(*) FROM password_reset_tokens WHERE user_id = $1`,
+        [user.id],
+      );
+      expect(Number(rows[0]!.count)).toBe(PASSWORD_RESET_MAX_REQUESTS_PER_WINDOW);
+      expect(mailer.sent).toHaveLength(PASSWORD_RESET_MAX_REQUESTS_PER_WINDOW);
+    });
+
     it("resolves after the timing floor without waiting for the mail send to finish", async () => {
       const user = await makeUser();
       const sent: SendPasswordResetEmailInput[] = [];

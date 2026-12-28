@@ -4,9 +4,13 @@ import kotlinx.serialization.Serializable
 
 // The wire shapes of `/api/mail/messages/:emailId/*`. Unknown fields are ignored.
 
-/** The answer of `GET …/content`; the app shows the plain text, so the HTML body and the cache times are not read. */
+/** The answer of `GET …/content`; its cache times are not read. */
 @Serializable
-internal data class MailMessageContentDto(val emailId: String, val bodyText: String = "")
+internal data class MailMessageContentDto(
+    val emailId: String,
+    val bodyText: String = "",
+    val bodyHtml: String = "",
+)
 
 /** The answer of `POST …/attachments/:attachmentId/save`. */
 @Serializable

@@ -37,7 +37,11 @@ struct CalendarItemGestures: ViewModifier {
                 isEnabled: enabled && selected
             )
         #if os(iOS)
-        tappable
+        if let lock = item.calendarLock {
+            tappable.modifier(CalendarLockedMenu(lock: lock) { handlers.tap(item) })
+        } else {
+            tappable
+        }
         #else
         if item.kind == .event || item.kind == .task {
             tappable
@@ -48,6 +52,22 @@ struct CalendarItemGestures: ViewModifier {
             tappable
         }
         #endif
+    }
+}
+
+/// The menu of an event whose calendar decides: it does not lift and offers no change, so the menu begins with the
+/// disabled line of the reason.
+private struct CalendarLockedMenu: ViewModifier {
+
+    let lock: EventLock
+    let open: () -> Void
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            Button {} label: { Text(verbatim: lock.text) }
+                .disabled(true)
+            Button(action: open) { Text("calendar.menu.showDetails", bundle: .module) }
+        }
     }
 }
 

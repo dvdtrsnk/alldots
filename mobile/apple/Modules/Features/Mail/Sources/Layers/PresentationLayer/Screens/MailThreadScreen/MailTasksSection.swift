@@ -11,6 +11,10 @@ struct MailTasksSection: View {
     let creating: Bool
     let open: (String) -> Void
     let add: () -> Void
+    /// Whether the person may make a task from the conversation.
+    var canAdd = true
+    /// Whether the line about what a task takes from a thread of one's own is shown.
+    var showsFooter = true
 
     // MARK: - Body
     var body: some View {
@@ -22,15 +26,17 @@ struct MailTasksSection: View {
             VStack(spacing: 0) {
                 ForEach(tasks) { task in
                     row(task)
-                    Divider().padding(.leading, 50)
+                    if task.id != tasks.last?.id || canAdd { Divider().padding(.leading, 50) }
                 }
-                addButton
+                if canAdd { addButton }
             }
             .background(Theme.Colors.card, in: RoundedRectangle(cornerRadius: Theme.Radius.card))
-            Text("mail.tasks.footer", bundle: .module)
-                .font(.footnote)
-                .foregroundStyle(Theme.Colors.secondaryText)
-                .padding(.horizontal, Theme.Spacing.small)
+            if showsFooter {
+                Text("mail.tasks.footer", bundle: .module)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Colors.secondaryText)
+                    .padding(.horizontal, Theme.Spacing.small)
+            }
         }
     }
 }
@@ -66,7 +72,7 @@ private extension MailTasksSection {
     var addButton: some View {
         Button(action: add) {
             HStack {
-                if creating { ProgressView() } else { Image(systemName: "plus") }
+                Image(systemName: "plus")
                 Text(creating ? "mail.tasks.adding" : "mail.tasks.add", bundle: .module)
                 Spacer(minLength: 0)
             }
@@ -83,10 +89,7 @@ private extension MailTasksSection {
     }
 
     func dueText(_ task: MailTaskItem) -> String {
-        guard let date = task.date, let day = try? Date(date, strategy: .iso8601.year().month().day()) else {
-            return String(localized: "mail.tasks.noDate", bundle: .module)
-        }
-        return day.formatted(.dateTime.weekday(.abbreviated).day().month())
+        MailFormatting.dueDay(task.date) ?? String(localized: "mail.tasks.noDate", bundle: .module)
     }
 
     /// The people of the conversation the task follows: none, the name of one, or how many.

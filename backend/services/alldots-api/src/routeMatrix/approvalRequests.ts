@@ -9,6 +9,7 @@ export const APPROVAL_REQUESTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "owner",
   },
   {
     name: "approval decision",
@@ -17,6 +18,7 @@ export const APPROVAL_REQUESTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "owner",
   },
   {
     name: "approval request detail",
@@ -25,6 +27,7 @@ export const APPROVAL_REQUESTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "owner",
   },
   {
     name: "approval request count",
@@ -33,5 +36,6 @@ export const APPROVAL_REQUESTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "owner",
   },
 ];

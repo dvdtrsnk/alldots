@@ -10,7 +10,7 @@ public enum SempPhase: Equatable, Sendable {
 
 /// What kind of object a person drops on the Semp bubble or an object a message is about; each has its own icon and
 /// colour on screen.
-public enum SempTargetKind: String, CaseIterable, Equatable, Hashable, Sendable {
+public enum SempTargetKind: CaseIterable, Equatable, Hashable, Codable, Sendable {
 
     case task
     case event
@@ -33,7 +33,7 @@ public enum SempTargetKind: String, CaseIterable, Equatable, Hashable, Sendable 
 }
 
 /// An object dropped on the bubble: what it is, how it is named, and how the server names it.
-public struct SempTarget: Equatable, Sendable {
+public struct SempTarget: Equatable, Hashable, Codable, Sendable {
 
     public let kind: SempTargetKind
     public let title: String
@@ -42,6 +42,8 @@ public struct SempTarget: Equatable, Sendable {
     public let databaseId: String?
     public let mailThreadId: String?
     public let runId: String?
+    /// The space the object is in, nil for the person's own.
+    public let spaceId: String?
 
     public init(
         kind: SempTargetKind,
@@ -50,7 +52,8 @@ public struct SempTarget: Equatable, Sendable {
         itemId: String? = nil,
         databaseId: String? = nil,
         mailThreadId: String? = nil,
-        runId: String? = nil
+        runId: String? = nil,
+        spaceId: String? = nil
     ) {
         self.kind = kind
         self.title = title
@@ -59,6 +62,7 @@ public struct SempTarget: Equatable, Sendable {
         self.databaseId = databaseId
         self.mailThreadId = mailThreadId
         self.runId = runId
+        self.spaceId = spaceId
     }
 }
 
@@ -108,7 +112,8 @@ public enum SempDecisionState: Equatable, Sendable {
 }
 
 /// One approval request. The description is a template key with its parameters (names and counts); the app writes it
-/// in its own words.
+/// in its own words. A request of a space the person owns has its `spaceId` and `spaceName`, and no thread: its run is
+/// what the person can open.
 public struct SempApprovalItem: Equatable, Identifiable, Sendable {
 
     public let id: String
@@ -129,6 +134,8 @@ public struct SempApprovalItem: Equatable, Identifiable, Sendable {
     public let conflictKey: String?
     public let decisionFailed: Bool
     public let decisionFailure: FailureKind?
+    public let spaceId: String?
+    public let spaceName: String?
 
     public init(
         id: String,
@@ -148,7 +155,9 @@ public struct SempApprovalItem: Equatable, Identifiable, Sendable {
         decision: SempDecisionState = .pending,
         conflictKey: String? = nil,
         decisionFailed: Bool = false,
-        decisionFailure: FailureKind? = nil
+        decisionFailure: FailureKind? = nil,
+        spaceId: String? = nil,
+        spaceName: String? = nil
     ) {
         self.id = id
         self.descriptionKey = descriptionKey
@@ -168,6 +177,8 @@ public struct SempApprovalItem: Equatable, Identifiable, Sendable {
         self.conflictKey = conflictKey
         self.decisionFailed = decisionFailed
         self.decisionFailure = decisionFailure
+        self.spaceId = spaceId
+        self.spaceName = spaceName
     }
 }
 

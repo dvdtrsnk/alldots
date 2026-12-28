@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The settings of one calendar inside the calendars sheet: its name, colour and notifications, and deleting it. The
 /// typed name stays here and is sent when the field is submitted, loses focus or the page is left. An account
-/// calendar is renamed and recoloured here only, can go back to the provider's colour and is not deleted.
+/// calendar is renamed and recoloured here only, can go back to the provider's colour and is not deleted. A calendar of
+/// a shared space is neither renamed, recoloured nor deleted: only shown, hidden and muted.
 struct CalendarDetailPage: View {
 
     // MARK: - Dependencies
@@ -30,7 +31,9 @@ struct CalendarDetailPage: View {
     var body: some View {
         Form {
             nameSection
-            colorSection
+            if calendar.canRecolor {
+                colorSection
+            }
             notifySection
             if calendar.canDelete {
                 Section {
@@ -49,6 +52,12 @@ struct CalendarDetailPage: View {
         .accessibilityIdentifier(CalendarSheetIdentifiers.calendarsDetail)
         .onChange(of: nameFocused) { _, focused in
             if !focused { commitName() }
+        }
+        // A name stored elsewhere replaces a draft the person is not editing, so leaving sends nothing over it.
+        .onChange(of: calendar.name) { _, stored in
+            guard !nameFocused else { return }
+            name = stored
+            sentName = nil
         }
         .onDisappear(perform: commitName)
     }
@@ -109,6 +118,7 @@ private extension CalendarDetailPage {
                     .contentShape(Rectangle())
                 }
                 .listRowButton()
+                .disabled(busy)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier(CalendarSheetIdentifiers.calendarColor(swatch.key))
             }
@@ -138,7 +148,7 @@ private extension CalendarDetailPage {
             .contentShape(Rectangle())
         }
         .listRowButton()
-        .disabled(calendar.usesRemoteColor)
+        .disabled(busy || calendar.usesRemoteColor)
         .accessibilityAddTraits(calendar.usesRemoteColor ? .isSelected : [])
         .accessibilityIdentifier(CalendarSheetIdentifiers.calendarsRemoteColor)
     }
@@ -148,6 +158,7 @@ private extension CalendarDetailPage {
             Toggle(isOn: notify) {
                 Text("calendars.detail.notify", tableName: "Sheets", bundle: .module)
             }
+            .disabled(busy)
             .accessibilityLabel(Text("calendars.detail.notify.a11y", tableName: "Sheets", bundle: .module))
             .accessibilityIdentifier(CalendarSheetIdentifiers.calendarsNotify)
         } footer: {

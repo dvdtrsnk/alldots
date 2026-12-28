@@ -16,13 +16,16 @@ final class SceneWindow {
     #endif
 
     // MARK: - Init
-    init() throws {
+    /// The window is closed when `test` ends, whatever its outcome, so a test that fails before it closes the window
+    /// itself leaves none behind for the next ones.
+    init(closedAfter test: XCTestCase) throws {
         #if !os(macOS)
             windowScene = try XCTUnwrap(
                 UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
                 "The test host must have a window scene"
             )
         #endif
+        test.addTeardownBlock { @MainActor [self] in close() }
     }
 
     // MARK: - Methods
@@ -48,7 +51,7 @@ final class SceneWindow {
         #else
             let window = UIWindow(windowScene: windowScene)
             window.rootViewController = UIHostingController(rootView: root)
-            window.isHidden = false
+            window.makeKeyAndVisible()
         #endif
         self.window = window
         let deadline = ContinuousClock.now + .seconds(5)
@@ -57,7 +60,9 @@ final class SceneWindow {
         try await Task.sleep(for: .milliseconds(300))
     }
 
-    /// Closes the window and drops its view, as closing a window or discarding a scene does.
+    /// Closes the window and drops its view, as closing a window or discarding a scene does. SwiftUI tells the views
+    /// they disappeared a little later, so the run loop runs here: what they do on disappearing, such as the sleep
+    /// sheet writing its triggers to the device's store, is over before the next test starts.
     func close() {
         #if os(macOS)
             window?.contentViewController = nil
@@ -67,6 +72,7 @@ final class SceneWindow {
             window?.rootViewController = nil
         #endif
         window = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
     }
 }
 
@@ -99,6 +105,38 @@ extension SceneWindow {
             var presented = window?.rootViewController?.presentedViewController
             while let next = presented?.presentedViewController { presented = next }
             return presented.flatMap(Self.firstNavigationController)?.topViewController?.navigationItem.title
+        }
+
+        /// How light the window's picture is on average, from 0 (black) to 1 (white).
+        func brightness() throws -> Double {
+            let window = try XCTUnwrap(window, "The window must be shown")
+            let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ))
+            try context.draw(XCTUnwrap(picture.cgImage), in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let average = try XCTUnwrap(context.data).load(as: UInt8.self)
+            return Double(average) / 255
+        }
+
+        /// The place of the selected tab in the tab bar.
+        var selectedTabIndex: Int? {
+            window?.rootViewController.flatMap(Self.firstTabBarController)?.selectedIndex
+        }
+
+        /// Presses the button the tab bar draws apart from the others for its prominent tab, as VoiceOver does.
+        func pressProminentTab() throws {
+            let tabs = try XCTUnwrap(window?.rootViewController.flatMap(Self.firstTabBarController))
+            let button = Self.controls(in: tabs.tabBar)
+                .max { $0.convert($0.bounds, to: nil).midX < $1.convert($1.bounds, to: nil).midX }
+            try XCTUnwrap(button, "The tab bar must show its buttons").sendActions(for: .touchUpInside)
+        }
+
+        private static func controls(in view: UIView) -> [UIControl] {
+            (view as? UIControl).map { [$0] } ?? view.subviews.flatMap(controls)
         }
 
         /// The navigation controller of the selected tab; SwiftUI builds a tab view and its stacks from UIKit
@@ -154,6 +192,61 @@ extension SceneWindow {
         }
     #endif
 }
+
+#if os(macOS)
+    // MARK: - Accessibility
+    extension SceneWindow {
+
+        /// The accessibility identifiers of what the window shows, with what a sheet it presents shows too. Only macOS
+        /// answers: iOS builds the accessibility tree of a SwiftUI view for an assistive client only, so a test finds
+        /// nothing there.
+        var accessibilityIdentifiers: Set<String> {
+            Set(accessibilityElements().keys)
+        }
+
+        /// Presses the element with `identifier`; false when the window shows none.
+        @discardableResult
+        func press(_ identifier: String) -> Bool {
+            let element = accessibilityElements()[identifier] as? any NSAccessibilityProtocol
+            guard let element else { return false }
+            return element.accessibilityPerformPress()
+        }
+
+        private func accessibilityElements() -> [String: NSObject] {
+            var found: [String: NSObject] = [:]
+            for root in [window?.contentView, window?.attachedSheet?.contentView].compactMap({ $0 }) {
+                Self.collect(root, into: &found, depth: 0)
+            }
+            return found
+        }
+
+        private static func collect(_ object: NSObject, into found: inout [String: NSObject], depth: Int) {
+            guard depth < 60 else { return }
+            let element = object as? any NSAccessibilityProtocol
+            if let identifier = element?.accessibilityIdentifier(), !identifier.isEmpty, found[identifier] == nil {
+                found[identifier] = object
+            }
+            let children = (element?.accessibilityChildren() ?? []).compactMap { $0 as? NSObject }
+            for child in children + ((object as? NSView)?.subviews ?? []) {
+                collect(child, into: &found, depth: depth + 1)
+            }
+        }
+    }
+#endif
+
+#if !os(macOS)
+    extension SceneWindow {
+        /// The text field of the window whose text is `text`, however deep it lies.
+        func textField(reading text: String) -> UITextField? {
+            var views: [UIView] = window.map { [$0] } ?? []
+            while let view = views.popLast() {
+                if let field = view as? UITextField, field.text == text { return field }
+                views += view.subviews
+            }
+            return nil
+        }
+    }
+#endif
 
 /// Whether the shown view appeared.
 @MainActor

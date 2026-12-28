@@ -9,6 +9,7 @@ import cz.alldots.app.domain.CalendarItemEditStep
 import cz.alldots.app.domain.CalendarWindow
 import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -64,6 +65,7 @@ internal fun initialCalendarState(initialDay: String): CalendarState {
  *
  * Between answers, the time of the present moves with the device's clock (see [start]).
  */
+@Suppress("TooManyFunctions") // The one owner of the window: each way it changes is a function.
 abstract class CalendarWindowViewModel internal constructor(
     initialDay: String,
     private val loadWindow: LoadCalendarWindow,
@@ -128,6 +130,29 @@ abstract class CalendarWindowViewModel internal constructor(
             }
         }
     }
+
+    /**
+     * The person is no member of [spaceId] any more: its entries leave the screen at once, and the window is read
+     * again without them.
+     */
+    internal fun dropSpace(spaceId: String) {
+        val owner = Tenant.Space(spaceId)
+        entries = entries.filterValues { it.tenant != owner }
+        hosted = hosted.filterValues { it.tenant != owner }
+        writesShown.forget(owner)
+        update { current ->
+            current.copy(
+                days = current.days.map { day -> day.copy(items = day.items.filterNot { it.spaceId == spaceId }) },
+                selectedItemId = current.selectedItemId?.takeIf { it in entries },
+                drag = current.drag?.takeIf { it.itemId in entries },
+                unavailableSpaces = emptyList(),
+            )
+        }
+        reload()
+    }
+
+    /** The ticks and skips of a space's tasks that the window does not show yet. */
+    internal val answered = AnsweredWrites()
 
     /** The entry with [id]: one of the window, or a task that is listed inside one of its events. */
     internal fun entryOf(id: String): CalendarEntry? = entries[id] ?: hosted[id]
@@ -215,6 +240,7 @@ abstract class CalendarWindowViewModel internal constructor(
                 timezone = timeline.timezone,
                 days = days,
                 pendingInvitations = window.pendingInvitations,
+                unavailableSpaces = window.unavailableSpaces,
                 selectedItemId = it.selectedItemId?.takeIf { id -> id in entries },
                 drag = null,
                 sleepDrag = null,
@@ -222,6 +248,7 @@ abstract class CalendarWindowViewModel internal constructor(
                 askingScope = null,
             )
         }
+        answered.windowShown()
         val dayChanged = serverToday != null && serverToday != timeline.today
         serverToday = timeline.today
         if (dayChanged && state.value.zoom == CalendarZoom.DAY) navigate(CalendarZoom.DAY, timeline.today)

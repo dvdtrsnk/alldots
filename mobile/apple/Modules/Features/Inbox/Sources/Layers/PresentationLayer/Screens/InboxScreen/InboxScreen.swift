@@ -24,11 +24,7 @@ struct InboxScreen: View {
             .navigationTitle(Text("inbox.title", bundle: .module))
             .navigationSubtitle(subtitle)
             .inlineNavigationTitle()
-            .toolbar {
-                PlainToolbarItem(placement: .primaryAction) {
-                    if noteFocus.isActive { NoteFocusDoneButton(focus: noteFocus) } else { undoButton }
-                }
-            }
+            .trailingBarItems(barItems)
             .environment(\.inboxNoteFocus, noteFocus)
             .noteFormatBar(noteFocus)
             .accessibilityElement(children: .contain)
@@ -47,11 +43,14 @@ private extension InboxScreen {
         case .failure(let failure):
             StatusView(.failure(message: Text(FailureKind.message(for: failure))) { viewModel.send(.retry) })
         case .content(let content):
-            if content.cards.isEmpty {
-                InboxEmptyView(handled: content.handled, dropped: content.dropped)
-            } else {
-                InboxDeckView(content: content, send: viewModel.send)
+            Group {
+                if content.cards.isEmpty {
+                    InboxEmptyView(handled: content.handled, dropped: content.dropped)
+                } else {
+                    InboxDeckView(content: content, send: viewModel.send)
+                }
             }
+            .overlay(alignment: .top) { InboxNoticesView(content: content, send: viewModel.send) }
         }
     }
 
@@ -68,14 +67,14 @@ private extension InboxScreen {
         return content.canUndo && !content.busy
     }
 
-    var undoButton: some View {
-        Button {
-            viewModel.send(.undo)
-        } label: {
-            Label { Text("inbox.undo", bundle: .module) } icon: { Image(systemName: "arrow.uturn.backward") }
-        }
-        .disabled(!canUndo)
-        .accessibilityIdentifier(InboxIdentifiers.undo)
+    var barItems: [BarItem] {
+        if noteFocus.isActive { return [noteFocus.doneBarItem()] }
+        return [.button(
+            id: InboxIdentifiers.undo,
+            label: String(localized: "inbox.undo", bundle: .module),
+            systemImage: "arrow.uturn.backward",
+            isEnabled: canUndo
+        ) { viewModel.send(.undo) }]
     }
 }
 

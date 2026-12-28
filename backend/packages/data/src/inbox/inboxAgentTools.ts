@@ -14,7 +14,7 @@ import { parseStoredProposalEnvelope, proposalEnvelopeSchema } from "./proposalE
 import { proposalHistoryEntrySchema } from "./proposalHistory.js";
 import { lockInboxSource } from "./inboxSourceGuard.js";
 import { MAX_SPLIT_CARDS, splitInboxSourceWithClient } from "./proposalSplit.js";
-import { containsNul, MAX_REVISE_MESSAGE_LENGTH } from "./reviseInputChecks.js";
+import { containsUnstorableText, MAX_REVISE_MESSAGE_LENGTH } from "./reviseInputChecks.js";
 
 // Re-exported here because `index.ts` exports this file whole and has no line left under the ESLint line cap.
 export { loadInboxCardThreadContext, renderInboxCardThreadContext } from "./threadCardContext.js";
@@ -70,8 +70,8 @@ async function findOwnThreadCard(
 }
 
 /**
- * A card whose stored envelope writes to a database of a disabled app module is answered as a missing one, since the
- * agent must not be told what it holds. The check reads the app modules' switch rows `FOR SHARE`.
+ * A card that targets a closed database (`isProposalTargetClosed`) is answered as a missing one, since the agent must
+ * not be told what it holds. The check reads the app modules' switch rows `FOR SHARE`.
  */
 export function createInboxProposalGetTool(pool: Pool) {
   return async (runId: string, rawArgs: unknown): Promise<{ error: boolean; result: string }> => {
@@ -164,8 +164,8 @@ function refusal(error: ChokePointError): { error: true; result: string } {
  * confirm creates anything.
  *
  * Any other id (another card, another tenant, nothing) gets the read tool's answer, so existence is not leaked.
- * Confirmed/rejected cards, invalid envelopes, `version_conflict` and a card or a revision that writes to a database
- * of a disabled app module (`app_module_disabled`) write nothing. The card invalidation is published after commit;
+ * Confirmed/rejected cards, invalid envelopes, `version_conflict` and a card that targets a closed database or a
+ * revision that writes to one (`app_module_disabled`) write nothing. The card invalidation is published after commit;
  * the result carries the new `version` for a second revision in the same turn.
  *
  * Lock order: the card `FOR UPDATE`, then its `sourceInbox` edge `FOR SHARE`, then the app modules' switch rows `FOR
@@ -178,8 +178,10 @@ export function createInboxProposalReviseTool(pool: Pool) {
     const args = parsed.data;
     if (!z.string().uuid().safeParse(runId).success || currentTenantScope()?.kind !== "tenant") return notFound;
     for (const field of ["properties", "target", "message"] as const) {
-      if (containsNul(args[field])) {
-        return refusal(new ValidationError(`'${field}' must not contain NUL characters`, { field }));
+      if (containsUnstorableText(args[field])) {
+        return refusal(
+          new ValidationError(`'${field}' must not contain NUL characters or unpaired surrogates`, { field }),
+        );
       }
     }
     try {
@@ -286,8 +288,12 @@ export function createInboxProposalSplitTool(pool: Pool) {
     if (!parsed.success) return { error: true, result: "Invalid arguments" };
     const args = parsed.data;
     if (!z.string().uuid().safeParse(runId).success || currentTenantScope()?.kind !== "tenant") return notFound;
-    if (containsNul(args.cards) || containsNul(args.message)) {
-      return refusal(new ValidationError("'cards' and 'message' must not contain NUL characters", { field: "cards" }));
+    if (containsUnstorableText(args.cards) || containsUnstorableText(args.message)) {
+      return refusal(
+        new ValidationError("'cards' and 'message' must not contain NUL characters or unpaired surrogates", {
+          field: "cards",
+        }),
+      );
     }
     try {
       return await withTransaction(pool, async (client) => {

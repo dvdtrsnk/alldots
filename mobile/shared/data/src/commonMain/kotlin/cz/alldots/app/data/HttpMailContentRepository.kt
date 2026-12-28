@@ -12,7 +12,7 @@ import io.ktor.http.encodeURLPathPart
 private const val SEARCH_LIMIT = "50"
 
 /** The bound of a request the server answers only after it asked the mail provider. */
-private const val PROVIDER_TIMEOUT_MILLIS = 120_000L
+internal const val PROVIDER_TIMEOUT_MILLIS = 120_000L
 
 /**
  * The mail routes that may ask the mail provider: `GET /api/mail/messages/:emailId/content`,
@@ -22,9 +22,16 @@ private const val PROVIDER_TIMEOUT_MILLIS = 120_000L
 class HttpMailContentRepository(private val api: AuthenticatedApi) : MailContentRepository {
     override suspend fun messageContent(
         emailId: String,
+        allowRemoteImages: Boolean,
     ): RepositoryResult<MailContentOutcome<MailMessageContent>> =
-        api.send(HttpMethod.Get, "${messagePath(emailId)}/content", requestTimeoutMillis = PROVIDER_TIMEOUT_MILLIS)
-            .mailContentOutcome { decode<MailMessageContentDto>().map { MailMessageContent(it.emailId, it.bodyText) } }
+        api.send(
+            HttpMethod.Get,
+            "${messagePath(emailId)}/content",
+            if (allowRemoteImages) listOf("allowRemoteImages" to "true") else emptyList(),
+            requestTimeoutMillis = PROVIDER_TIMEOUT_MILLIS,
+        ).mailContentOutcome {
+            decode<MailMessageContentDto>().map { MailMessageContent(it.emailId, it.bodyText, it.bodyHtml) }
+        }
 
     override suspend fun saveAttachment(
         emailId: String,

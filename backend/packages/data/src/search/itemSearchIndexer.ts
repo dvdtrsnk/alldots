@@ -1,17 +1,39 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import type { ModuleRegistry } from "@alldots/module-registry";
 import type { ItemCreateHook, ItemUpdateHook } from "../chokePoint/hooks.js";
 import { visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { requireAffectedRows } from "../db/pool.js";
-import { createCatalogResolver, toManifestLocale } from "../manifest/catalogResolution.js";
+import { createCatalogResolver, toManifestLocale, type CatalogResolver } from "../manifest/catalogResolution.js";
 import { loadFullModuleRegistry } from "../manifest/fullModuleRegistry.js";
 import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { buildItemSearchBody, buildItemSearchDocument } from "./itemSearchDocument.js";
 
-const SEARCH_VECTOR_SQL = "to_tsvector('czech', $3) || to_tsvector('czech_simple', $3)";
+/**
+ * Code points of the search document the vector covers. Postgres refuses a tsvector over 1 MiB and a text
+ * property is unbounded, so without this a long pasted text would make the storing statement fail. The page
+ * text (at most 100,000 characters) and the properties around it fit. The stored properties and `body` stay whole.
+ */
+const ITEM_SEARCH_MAX_CODE_POINTS = 150_000;
+const INDEXED_DOCUMENT_SQL = `left($3::text, ${ITEM_SEARCH_MAX_CODE_POINTS})`;
+const SEARCH_VECTOR_SQL = `to_tsvector('czech', ${INDEXED_DOCUMENT_SQL}) || to_tsvector('czech_simple', ${INDEXED_DOCUMENT_SQL})`;
 const jsonObject = z.record(z.string(), z.unknown());
+
+let searchRegistryPromise: Promise<{ registry: ModuleRegistry; catalogResolver: CatalogResolver }> | undefined;
+
+/** Built once per process; a failed load is not cached, so the next call retries. */
+function getSearchRegistry(): Promise<{ registry: ModuleRegistry; catalogResolver: CatalogResolver }> {
+  searchRegistryPromise ??= loadFullModuleRegistry()
+    .then(async (registry) => ({ registry, catalogResolver: await createCatalogResolver(registry) }))
+    .catch((error: unknown) => {
+      searchRegistryPromise = undefined;
+      throw error;
+    });
+  return searchRegistryPromise;
+}
 
 interface SearchItemDbRow {
   id: string;
@@ -27,7 +49,12 @@ interface RelatedTitleDbRow {
   title: unknown;
 }
 
-/** Batches both directions using the property on the source item's side of the definition. */
+/**
+ * Batches both directions using the property on the source item's side of the definition. The join order is fixed,
+ * because a planner without statistics would start from the tenant's items: `MATERIALIZED` reads the source items'
+ * edges first, through one index per direction, and `OFFSET 0` looks each linked item up by its id. An edge from an
+ * item to itself is only in the first half.
+ */
 async function relatedTitles(
   client: PoolClient,
   sourceIds: string[],
@@ -37,20 +64,31 @@ async function relatedTitles(
 ): Promise<RelatedTitleDbRow[]> {
   if (sourceIds.length === 0) return [];
   const { rows } = await client.query<RelatedTitleDbRow>(
-    `SELECT target.id, target_db.owner_module_id, target.properties -> title_property.key AS title
-     FROM items source
-     JOIN item_relations edge ON edge.item_a = source.id OR edge.item_b = source.id
+    `WITH edge AS MATERIALIZED (
+       SELECT source.id AS source_id, source.database_id AS source_database_id,
+              own.relation_definition_id, own.item_b AS target_id, true AS from_side_a
+       FROM items source JOIN item_relations own ON own.item_a = source.id
+       WHERE source.id = ANY($1::uuid[]) AND source.database_id = ANY($2::uuid[]) AND source.deleted_at IS NULL
+       UNION ALL
+       SELECT source.id, source.database_id, own.relation_definition_id, own.item_a, false
+       FROM items source JOIN item_relations own ON own.item_b = source.id AND own.item_a <> own.item_b
+       WHERE source.id = ANY($1::uuid[]) AND source.database_id = ANY($2::uuid[]) AND source.deleted_at IS NULL
+     )
+     SELECT target.id, target_db.owner_module_id, target.properties -> title_property.key AS title
+     FROM edge
+     CROSS JOIN LATERAL (
+       SELECT linked.id, linked.database_id, linked.properties FROM items linked
+       WHERE linked.id = edge.target_id AND linked.database_id = ANY($2::uuid[]) AND linked.deleted_at IS NULL
+       OFFSET 0
+     ) target
      JOIN relation_definitions definition ON definition.id = edge.relation_definition_id
      JOIN properties source_property
-       ON source_property.id = CASE WHEN edge.item_a = source.id THEN definition.property_id_a ELSE definition.property_id_b END
-       AND source_property.database_id = source.database_id AND source_property.type = 'relation'
-     JOIN items target ON target.id = CASE WHEN edge.item_a = source.id THEN edge.item_b ELSE edge.item_a END
-       AND target.database_id = ANY($2::uuid[]) AND target.deleted_at IS NULL
+       ON source_property.id = CASE WHEN edge.from_side_a THEN definition.property_id_a ELSE definition.property_id_b END
+       AND source_property.database_id = edge.source_database_id AND source_property.type = 'relation'
      JOIN databases target_db ON target_db.id = target.database_id
      JOIN properties title_property ON title_property.database_id = target.database_id AND title_property.type = 'title'
-     WHERE source.id = ANY($1::uuid[]) AND source.database_id = ANY($2::uuid[]) AND source.deleted_at IS NULL
-       AND (source_property.key = ANY($3::text[]) OR target_db.owner_module_id = ANY($4::text[]))
-     ORDER BY source.id, source_property.key, target.id, title_property.key`,
+     WHERE source_property.key = ANY($3::text[]) OR target_db.owner_module_id = ANY($4::text[])
+     ORDER BY edge.source_id, source_property.key, target.id, title_property.key`,
     [sourceIds, databaseIds, declaredFields, includedModuleIds],
   );
   return rows;
@@ -89,14 +127,11 @@ export async function indexItem(
   const item = rows[0];
   if (!item) return;
 
-  const registry = await loadFullModuleRegistry();
+  const { registry, catalogResolver } = await getSearchRegistry();
   const descriptor = (await registry.getDatabases()).find((db) => db.key === item.owner_module_id);
   const properties = await listPropertiesByDatabase(client, item.database_id);
-  const { rows: users } = await client.query<{ locale: string }>(
-    `SELECT locale FROM users WHERE tenant_id = (SELECT app_tenant_default()) ORDER BY created_at, id LIMIT 1`,
-  );
-  const locale = toManifestLocale(users[0]?.locale ?? "cs");
-  const catalogs = await (await createCatalogResolver(registry)).getCatalogsForDbKey(item.owner_module_id);
+  const locale = toManifestLocale((await getTenantLocale(client)) ?? "cs");
+  const catalogs = await catalogResolver.getCatalogsForDbKey(item.owner_module_id);
   const linked = await relatedTitles(client, [itemId], databaseIds, descriptor?.searchFields ?? [], [
     PROJECTS_MODULE_ID,
     PEOPLE_MODULE_ID,

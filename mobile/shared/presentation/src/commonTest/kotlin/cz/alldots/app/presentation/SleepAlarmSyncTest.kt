@@ -9,6 +9,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.HeldDeviceAlarm
 import cz.alldots.app.core.InMemorySleepAlarmLedger
 import cz.alldots.app.core.InMemoryWakeStorage
+import cz.alldots.app.core.WakeSettings
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.LoadSleepAlarmNights
 import cz.alldots.app.domain.RepositoryResult
@@ -199,14 +200,21 @@ class SleepAlarmSyncTest : MainDispatcherTest() {
         assertEquals(before, ledger.load())
     }
 
-    @Test fun `a device without alarms is not asked and the plan is not read`() = runTest(dispatcher) {
+    @Test fun `a device without alarms rings nothing and still keeps the wake settings`() = runTest(dispatcher) {
         device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
-        val repository = repository(night(SYNC_TODAY))
+        val settings = sleepSettings().copy(wakeRequiresCode = true, wakeCodes = listOf("123"))
+        val repository = FakeSleepRepository(
+            sleepContent(sleepOverview(settings = settings)),
+            nightsAnswer = RepositoryResult.Content(listOf(night(SYNC_TODAY))),
+        )
 
         assertEquals(SleepAlarmSyncResult.UNSUPPORTED, sync(repository).sync())
-        assertEquals(SleepAlarmSyncResult.UNSUPPORTED, sync(repository).signedOut())
-
         assertEquals(0, repository.overviewCalls)
+        assertTrue(sync(repository).readWakeSettings())
+        assertEquals(WakeSettings(true, listOf("123")), wake.settings.value)
+        assertEquals(SleepAlarmSyncResult.UNSUPPORTED, sync(repository).signedOut())
+        assertEquals(WakeSettings(), wake.settings.value)
+
         assertEquals(0, device.heldReads)
         assertTrue(device.scheduledAt.isEmpty())
     }

@@ -2,8 +2,8 @@ import AccountFeature
 import CoreKit
 
 /// Routes of the Account feature, inside the profile sheet. Its pages, the internet accounts and each account among
-/// them, are pushed onto the sheet's own stack; the Semp status lives on a stack of the Overview tab, so its row closes
-/// the sheet and opens it there.
+/// them, are pushed onto the sheet's own stack; the Semp status and the App blocking settings live on a stack of the
+/// Overview tab, so their rows close the sheet and open them there.
 @MainActor
 final class AppAccountRouter {
 
@@ -33,14 +33,19 @@ final class AppAccountRouter {
 extension AppAccountRouter: AccountRouting {
 
     /// Pushes `page` onto the sheet's stack, unless it already is the page on top (a second tap that arrived with the
-    /// first).
+    /// first). The Semp status row closes the sheet, shows the Overview and opens the status there.
     func show(_ page: AccountPage) {
         if page == .sempStatus {
             dismissSheet()
-            context.push(.sempStatus, in: .overview)
+            context.whenShown(.overview) { $0.push(.sempStatus, in: .overview) }
             return
         }
         push(.page(page))
+    }
+
+    func showAppBlockingSettings() {
+        dismissSheet()
+        context.whenShown(.overview) { $0.push(.appBlockingSettings, in: .overview) }
     }
 
     func showInternetAccount(accountId: String) {

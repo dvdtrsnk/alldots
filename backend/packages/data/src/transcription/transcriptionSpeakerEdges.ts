@@ -123,6 +123,11 @@ export interface TranscriptSpeaker {
   person: { id: string; name: string | null } | null;
 }
 
+/** What the speakers of a transcript answer for one that is unknown, trashed or another tenant's. */
+export function transcriptItemNotFound(transcriptId: string): NotFoundError {
+  return new NotFoundError(`Transcripts item '${transcriptId}' not found`, { resource: "item", itemId: transcriptId });
+}
+
 /**
  * Composed at read time from the edges; `null` (unmapped) is a normal state. An edge to a since-deleted
  * person leaves its key unmapped.
@@ -141,7 +146,7 @@ export async function listTranscriptSpeakers(
     transcript.databaseId !== transcripts.id ||
     transcript.deletedAt
   ) {
-    throw new NotFoundError(`Transcripts item '${transcriptId}' not found`, { resource: "item", itemId: transcriptId });
+    throw transcriptItemNotFound(transcriptId);
   }
 
   const property = await propertiesStore.getPropertyByKey(client, transcripts.id, TRANSCRIPT_SPEAKERS_PROPERTY_KEY);

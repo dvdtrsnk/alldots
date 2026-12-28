@@ -1,12 +1,14 @@
 import { appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
 import type { Queryable } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
+import { PROJECT_SUBPROJECTS_KEY, projectSubtreeIdsSql } from "../projects/projectTree.js";
 import { closedDatabaseRefusal } from "./closedDatabaseRefusal.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import type { PropertyType } from "../types.js";
 import type { FilterCondition, FilterNode } from "./filterTree.js";
 import { resolveDayRange, type FilterCompileContext } from "./relativeDates.js";
 import { guardedDateTime } from "./storedValueGuards.js";
+import { jsonSqlAsText, personalJsonSql, type PersonalValueSource } from "../personalValues/personalValueSql.js";
 
 export type { FilterCompileContext } from "./relativeDates.js";
 
@@ -18,24 +20,35 @@ export interface FilterProperty {
   relationDefinitionId?: string;
   relationSide?: "a" | "b";
   targetDatabaseId?: string;
+  /** The relation's target database is the system Projects database. */
+  targetIsProjects?: boolean;
   targetRelationProperties?: FilterProperties;
   /** A rollup whose value is a number (any aggregation but `earliest`/`latest`). */
   numericRollup?: boolean;
   /** A rollup's source database (`rollup_dependencies.source_database_id`). */
   sourceDatabaseId?: string;
+  /** A personal property of a space: its value is the reading member's row, not `items.properties`. */
+  personalSource?: PersonalValueSource;
+  /** The value is withheld from the reader, so every item reads as one without it. */
+  withheld?: boolean;
 }
 
 export type FilterProperties = Map<string, FilterProperty>;
 
 type RelationCondition = Extract<FilterCondition, { type: "relation_contains" | "relation_not_contains" }>;
 type RelationEmptinessCondition = Extract<FilterCondition, { type: "relation_is_empty" | "relation_is_not_empty" }>;
+type ProjectSubtreeCondition = Extract<FilterCondition, { type: "relation_in_project_subtree" }>;
+type PathCondition = Extract<FilterCondition, { type: "relation_path_contains" | "relation_path_in_project_subtree" }>;
 
-function isRelationCondition(node: FilterCondition): node is RelationCondition | RelationEmptinessCondition {
+function isRelationCondition(
+  node: FilterCondition,
+): node is RelationCondition | RelationEmptinessCondition | ProjectSubtreeCondition {
   return (
     node.type === "relation_contains" ||
     node.type === "relation_not_contains" ||
     node.type === "relation_is_empty" ||
-    node.type === "relation_is_not_empty"
+    node.type === "relation_is_not_empty" ||
+    node.type === "relation_in_project_subtree"
   );
 }
 
@@ -137,16 +150,86 @@ function compileRelationCondition(
 }
 
 /**
- * Two registered relations with a live intermediate item of its own database. For a reader neither the intermediate
- * item nor the item the second relation ends on may be a satellite of a disabled app module.
+ * The id of the `Projects.subprojects` relation definition that the relation property `property` leads to. The property
+ * must be a registered relation to Projects whose `targetRelationProperties` hold that relation on side A, else
+ * `ValidationError` naming `field`; `description` says what was meant to point at Projects.
  */
-function compileRelationPathCondition(
-  node: Extract<FilterCondition, { type: "relation_path_contains" }>,
-  properties: FilterProperties,
+function projectTreeDefinitionOf(property: FilterProperty, field: string, description: string): string {
+  const tree = property.targetRelationProperties?.get(PROJECT_SUBPROJECTS_KEY);
+  if (
+    !property.relationDefinitionId ||
+    !property.relationSide ||
+    !property.targetDatabaseId ||
+    property.targetIsProjects !== true ||
+    tree?.type !== "relation" ||
+    !tree.relationDefinitionId ||
+    tree.relationSide !== "a" ||
+    tree.targetDatabaseId !== property.targetDatabaseId
+  ) {
+    throw new ValidationError(`${description} is not a relation to projects`, { field });
+  }
+  return tree.relationDefinitionId;
+}
+
+/**
+ * An existence check over `item_relations`: the item's relation holds the project `node.value` or a live project below
+ * it. The subtree is one uncorrelated `ARRAY(...)`, so Postgres evaluates it once per statement, from the
+ * `subprojects` relation of the Projects database that the property points at (`targetRelationProperties`). The
+ * property must point at Projects, else `validation_failed` on it. Only the `a`/`b` sides from the registered
+ * definitions are interpolated. For a reader the edge does not exist when its target is a satellite of a disabled app
+ * module.
+ */
+function compileProjectSubtreeCondition(
+  node: ProjectSubtreeCondition,
+  property: FilterProperty,
   params: unknown[],
-  closedDatabaseIds: ReadonlySet<string> | undefined,
   hideSatellites: boolean,
 ): string {
+  const treeDefinitionId = projectTreeDefinitionOf(property, node.property, `Property '${node.property}'`);
+  const ownSide = property.relationSide === "a" ? "item_a" : "item_b";
+  const targetSide = property.relationSide === "a" ? "item_b" : "item_a";
+  params.push(property.relationDefinitionId);
+  const definitionParam = params.length;
+  params.push(treeDefinitionId);
+  const treeParam = params.length;
+  params.push(node.value);
+  const rootParam = params.length;
+  const visibleOnly = hideSatellites
+    ? `AND EXISTS (SELECT 1 FROM items sat_target
+         WHERE sat_target.tenant_id = app_tenant_default() AND sat_target.id = r.${targetSide}
+         ${notSatellite(true, { itemId: "sat_target.id", databaseId: "sat_target.database_id" })})`
+    : "";
+  return `EXISTS (SELECT 1 FROM item_relations r
+    WHERE r.tenant_id = app_tenant_default() AND r.relation_definition_id = $${definitionParam}
+      AND r.${ownSide} = items.id
+      AND r.${targetSide} = ANY(ARRAY(${projectSubtreeIdsSql(treeParam, rootParam)}))
+      ${visibleOnly})`;
+}
+
+/** The two relations of a path, resolved from the registered definitions; nothing here comes from the filter node. */
+interface ResolvedRelationPath {
+  /** The second hop, which the caller may check further. */
+  second: FilterProperty;
+  firstDefinitionId: string;
+  /** The database of the intermediate items: where the first relation ends and the second begins. */
+  intermediateDatabaseId: string;
+  secondDefinitionId: string;
+  firstOwn: "item_a" | "item_b";
+  firstTarget: "item_a" | "item_b";
+  secondOwn: "item_a" | "item_b";
+  secondTarget: "item_a" | "item_b";
+}
+
+/**
+ * The two registered relations of `node.path`, else `ValidationError` on `filter`. Either hop can reach a closed
+ * database (the intermediate items, or the item the second hop ends on), which is refused for an agent that may not
+ * read it.
+ */
+function resolveRelationPath(
+  node: PathCondition,
+  properties: FilterProperties,
+  closedDatabaseIds: ReadonlySet<string> | undefined,
+): ResolvedRelationPath {
   const first = properties.get(node.path[0]);
   const second = first?.targetRelationProperties?.get(node.path[1]);
   if (
@@ -160,18 +243,37 @@ function compileRelationPathCondition(
   ) {
     throw new ValidationError("Filter requires a resolvable two-relation path", { field: "filter" });
   }
-  // Either hop can reach the closed database: the intermediate items, or the item the second hop ends on.
   assertPropertyNotClosed(node.path[0], first, closedDatabaseIds);
   assertPropertyNotClosed(node.path[1], second, closedDatabaseIds);
-  const firstOwn = first.relationSide === "a" ? "item_a" : "item_b";
-  const firstTarget = first.relationSide === "a" ? "item_b" : "item_a";
-  const secondOwn = second.relationSide === "a" ? "item_a" : "item_b";
-  const secondTarget = second.relationSide === "a" ? "item_b" : "item_a";
-  params.push(first.relationDefinitionId);
+  return {
+    second,
+    firstDefinitionId: first.relationDefinitionId,
+    intermediateDatabaseId: first.targetDatabaseId,
+    secondDefinitionId: second.relationDefinitionId,
+    firstOwn: first.relationSide === "a" ? "item_a" : "item_b",
+    firstTarget: first.relationSide === "a" ? "item_b" : "item_a",
+    secondOwn: second.relationSide === "a" ? "item_a" : "item_b",
+    secondTarget: second.relationSide === "a" ? "item_b" : "item_a",
+  };
+}
+
+/**
+ * Two registered relations with a live intermediate item of its own database. For a reader neither the intermediate
+ * item nor the item the second relation ends on may be a satellite of a disabled app module.
+ */
+function compileRelationPathCondition(
+  node: Extract<FilterCondition, { type: "relation_path_contains" }>,
+  properties: FilterProperties,
+  params: unknown[],
+  closedDatabaseIds: ReadonlySet<string> | undefined,
+  hideSatellites: boolean,
+): string {
+  const path = resolveRelationPath(node, properties, closedDatabaseIds);
+  params.push(path.firstDefinitionId);
   const firstParam = params.length;
-  params.push(first.targetDatabaseId);
+  params.push(path.intermediateDatabaseId);
   const databaseParam = params.length;
-  params.push(second.relationDefinitionId);
+  params.push(path.secondDefinitionId);
   const secondParam = params.length;
   params.push(node.value);
   const valueParam = params.length;
@@ -180,7 +282,7 @@ function compileRelationPathCondition(
     databaseId: "intermediate.database_id",
   });
   const visibleEnd = hideSatellites
-    ? `AND EXISTS (SELECT 1 FROM items path_end WHERE path_end.id = path_second.${secondTarget}
+    ? `AND EXISTS (SELECT 1 FROM items path_end WHERE path_end.id = path_second.${path.secondTarget}
          ${notSatellite(true, { itemId: "path_end.id", databaseId: "path_end.database_id" })})`
     : "";
   return `EXISTS (
@@ -188,18 +290,83 @@ function compileRelationPathCondition(
     CROSS JOIN LATERAL (
       SELECT intermediate.id FROM items intermediate
       WHERE intermediate.database_id = $${databaseParam}::uuid
-        AND intermediate.id = path_first.${firstTarget}
+        AND intermediate.id = path_first.${path.firstTarget}
         AND intermediate.deleted_at IS NULL
         ${visibleIntermediate}
       OFFSET 0
     ) path_intermediate
     WHERE path_first.relation_definition_id = $${firstParam}
-      AND path_first.${firstOwn} = items.id
+      AND path_first.${path.firstOwn} = items.id
       AND EXISTS (
         SELECT 1 FROM item_relations path_second
         WHERE path_second.relation_definition_id = $${secondParam}
-          AND path_second.${secondOwn} = path_intermediate.id
-          AND path_second.${secondTarget} = $${valueParam}::uuid
+          AND path_second.${path.secondOwn} = path_intermediate.id
+          AND path_second.${path.secondTarget} = $${valueParam}::uuid
+          ${visibleEnd}
+      )
+  )`;
+}
+
+/**
+ * `compileRelationPathCondition` with the end of the path widened to a project subtree: the item's first relation
+ * reaches a live intermediate item whose second relation holds the project `node.value` or a live project below it.
+ * The second relation must point at Projects, else `validation_failed` on `filter`. The subtree is one uncorrelated
+ * `ARRAY(...)`, evaluated once per statement. The tenant is restated on the relation and item tables of the path and of
+ * the walk, next to row-level security. An intermediate item related to several projects of the subtree matches once,
+ * since the match is an `EXISTS` on the item.
+ */
+function compileRelationPathSubtreeCondition(
+  node: Extract<FilterCondition, { type: "relation_path_in_project_subtree" }>,
+  properties: FilterProperties,
+  params: unknown[],
+  closedDatabaseIds: ReadonlySet<string> | undefined,
+  hideSatellites: boolean,
+): string {
+  const path = resolveRelationPath(node, properties, closedDatabaseIds);
+  const treeDefinitionId = projectTreeDefinitionOf(
+    path.second,
+    "filter",
+    `The second relation of the path ('${node.path[1]}')`,
+  );
+  params.push(path.firstDefinitionId);
+  const firstParam = params.length;
+  params.push(path.intermediateDatabaseId);
+  const databaseParam = params.length;
+  params.push(path.secondDefinitionId);
+  const secondParam = params.length;
+  params.push(treeDefinitionId);
+  const treeParam = params.length;
+  params.push(node.value);
+  const rootParam = params.length;
+  const visibleIntermediate = notSatellite(hideSatellites, {
+    itemId: "intermediate.id",
+    databaseId: "intermediate.database_id",
+  });
+  const visibleEnd = hideSatellites
+    ? `AND EXISTS (SELECT 1 FROM items path_end
+         WHERE path_end.tenant_id = app_tenant_default() AND path_end.id = path_second.${path.secondTarget}
+         ${notSatellite(true, { itemId: "path_end.id", databaseId: "path_end.database_id" })})`
+    : "";
+  return `EXISTS (
+    SELECT 1 FROM item_relations path_first
+    CROSS JOIN LATERAL (
+      SELECT intermediate.id FROM items intermediate
+      WHERE intermediate.tenant_id = app_tenant_default()
+        AND intermediate.database_id = $${databaseParam}::uuid
+        AND intermediate.id = path_first.${path.firstTarget}
+        AND intermediate.deleted_at IS NULL
+        ${visibleIntermediate}
+      OFFSET 0
+    ) path_intermediate
+    WHERE path_first.tenant_id = app_tenant_default()
+      AND path_first.relation_definition_id = $${firstParam}
+      AND path_first.${path.firstOwn} = items.id
+      AND EXISTS (
+        SELECT 1 FROM item_relations path_second
+        WHERE path_second.tenant_id = app_tenant_default()
+          AND path_second.relation_definition_id = $${secondParam}
+          AND path_second.${path.secondOwn} = path_intermediate.id
+          AND path_second.${path.secondTarget} = ANY(ARRAY(${projectSubtreeIdsSql(treeParam, rootParam)}))
           ${visibleEnd}
       )
   )`;
@@ -281,6 +448,22 @@ function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+/** The SQL of a property's value as text and as `jsonb`; a personal property of a space reads the member's row. */
+function valueFields(
+  key: string,
+  property: FilterProperty,
+  params: unknown[],
+): { textField: string; jsonField: string } {
+  if (property.withheld) return { textField: "NULL::text", jsonField: "NULL::jsonb" };
+  if (property.personalSource !== undefined) {
+    const jsonField = personalJsonSql(property.personalSource, params);
+    return { textField: jsonSqlAsText(jsonField), jsonField: `(${jsonField})` };
+  }
+  params.push(key);
+  const column = property.type === "rollup" ? "computed" : "properties";
+  return { textField: `${column} ->> $${params.length}`, jsonField: `${column} -> $${params.length}` };
+}
+
 /**
  * Every value, the property key included, is a bound `$N`; nothing from the node is concatenated into SQL. That
  * plus the closed condition set of filterTree.ts makes a filter incapable of SQL injection.
@@ -296,6 +479,9 @@ function compileCondition(
   if (node.type === "date_relative") return compileDateRelative(node, properties, params, context);
   if (node.type === "relation_path_contains") {
     return compileRelationPathCondition(node, properties, params, closedDatabaseIds, hideSatellites);
+  }
+  if (node.type === "relation_path_in_project_subtree") {
+    return compileRelationPathSubtreeCondition(node, properties, params, closedDatabaseIds, hideSatellites);
   }
   const property = properties.get(node.property);
   if (!property) {
@@ -313,15 +499,22 @@ function compileCondition(
   if (isRelationEmptinessCondition(node)) {
     return compileRelationEmptinessCondition(node, property, params, hideSatellites);
   }
+  if (node.type === "relation_in_project_subtree") {
+    return compileProjectSubtreeCondition(node, property, params, hideSatellites);
+  }
   if (isRelationCondition(node)) return compileRelationCondition(node, property, params, hideSatellites);
 
-  params.push(node.property);
-  const keyParam = params.length;
+  if (property.type === "member" && node.type !== "in" && node.type !== "is_empty" && node.type !== "is_not_empty") {
+    throw new ValidationError(
+      `Condition '${node.type}' is not supported on the member property '${node.property}'; use in, is_empty or is_not_empty`,
+      { field: node.property },
+    );
+  }
+
   // A rollup's value is written by the recompute worker into `items.computed`, never `properties`.
-  const column = property.type === "rollup" ? "computed" : "properties";
-  const textField = `${column} ->> $${keyParam}`;
-  const jsonField = `${column} -> $${keyParam}`;
-  const isMultiSelect = property.type === "multi_select";
+  const { textField, jsonField } = valueFields(node.property, property, params);
+  // A multi_select and a member property store a jsonb array of strings.
+  const isMultiSelect = property.type === "multi_select" || property.type === "member";
 
   switch (node.type) {
     case "equals":
@@ -396,7 +589,7 @@ function compileCondition(
     }
     case "in": {
       params.push(node.value);
-      // multi_select stores a jsonb array, so `in` means overlap; other types use plain membership.
+      // An array-valued property stores a jsonb array, so `in` means overlap; other types use plain membership.
       return isMultiSelect
         ? `${jsonField} ?| $${params.length}::text[]`
         : `${textField} = ANY($${params.length}::text[])`;

@@ -92,7 +92,7 @@ private extension InternetAccountsScreen {
             }
         }
         .groupedListStyle()
-        .refreshable { await viewModel.refresh() }
+        .refreshesInBackground { await viewModel.refresh() }
     }
 
     func row(_ account: InternetAccountItem) -> some View {
@@ -125,7 +125,6 @@ private extension InternetAccountsScreen {
     /// What the history indexing of a just connected account has done, below its statuses.
     func historyIndexing(_ indexing: InternetHistoryIndexing) -> some View {
         HStack(spacing: Theme.Spacing.small) {
-            ProgressView().controlSize(.mini)
             Text(verbatim: Self.historyText(indexing))
                 .font(.caption)
                 .foregroundStyle(Theme.Colors.secondaryText)
@@ -144,7 +143,6 @@ private extension InternetAccountsScreen {
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
-                if viewModel.state.signingIn { ProgressView() }
             }
         }
         .disabled(viewModel.state.signingIn)

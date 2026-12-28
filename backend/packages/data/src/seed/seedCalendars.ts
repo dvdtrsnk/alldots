@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { loadModuleCatalogs, resolveCatalogLabel } from "@alldots/module-registry";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
+import type { TenantKind } from "../tenancy/tenantsStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
@@ -45,11 +46,14 @@ const CALENDAR_ROWS: readonly CalendarRow[] = [
   { catalogKey: "holidaysCz", color: "#34C759", notify: false, systemKey: "holidaysCz" },
 ];
 
+/** The only calendar of a space. */
+const SPACE_CALENDAR_ROW: CalendarRow = { catalogKey: "space", color: "#5856D6", notify: true, isDefault: true };
+
 const CALENDAR_PROPERTIES: readonly PropSpec[] = [
   { key: "name", type: "title", owner: "user" },
   { key: "color", type: "color", owner: "user" },
-  { key: "notify", type: "checkbox", owner: "user" },
-  { key: "hidden", type: "checkbox", owner: "user" },
+  { key: "notify", type: "checkbox", owner: "user", personal: true },
+  { key: "hidden", type: "checkbox", owner: "user", personal: true },
   { key: "isDefault", type: "checkbox", owner: "user" },
   {
     key: "kind",
@@ -81,14 +85,14 @@ async function insertUserRelationProperty(client: PoolClient, databaseId: string
 /**
  * `Calendars.events` (property A of a `one_to_many`) / `Events.calendar`. Events is `schema_locked` and
  * `propertiesStore` refuses locked schemas, so the properties, definition and configs are written with
- * raw SQL under an exclusive `properties` lock. Returns the relation definition id.
+ * raw SQL; the rows are the transaction's own, and the per-tenant seed lock keeps a second seed out. Returns the
+ * relation definition id.
  */
 async function createCalendarEventsRelation(
   client: PoolClient,
   calendarsDatabaseId: string,
   eventsDatabaseId: string,
 ): Promise<string> {
-  await client.query("LOCK TABLE properties IN EXCLUSIVE MODE");
   const calendarEvents = await insertUserRelationProperty(client, calendarsDatabaseId, "events");
   const eventCalendar = await insertUserRelationProperty(client, eventsDatabaseId, "calendar");
   const { rows } = await client.query<{ id: string }>(
@@ -114,15 +118,13 @@ async function createCalendarEventsRelation(
 
 /**
  * `Mailboxes.calendars` (property A of a `one_to_many`) / `Calendars.account`, both system-owned by the calendar
- * module. Both databases are locked, so this uses raw SQL under an exclusive `properties` lock, as
- * `createCalendarEventsRelation` does.
+ * module. Both databases are locked, so this uses raw SQL, as `createCalendarEventsRelation` does.
  */
 async function createAccountCalendarsRelation(
   client: PoolClient,
   mailboxesDatabaseId: string,
   calendarsDatabaseId: string,
 ): Promise<void> {
-  await client.query("LOCK TABLE properties IN EXCLUSIVE MODE");
   const accountCalendars = await insertCalendarOwnedRelationProperty(client, mailboxesDatabaseId, "calendars");
   const calendarAccount = await insertCalendarOwnedRelationProperty(client, calendarsDatabaseId, "account");
   const { rows } = await client.query<{ id: string }>(
@@ -146,6 +148,8 @@ async function createAccountCalendarsRelation(
 }
 
 export interface CalendarsSeedResult {
+  /** The Calendars system project, which owns the database. */
+  projectItemId: string;
   calendars: DatabaseRow;
   relationDefinitionId: string;
   defaultCalendarId: string;
@@ -154,9 +158,9 @@ export interface CalendarsSeedResult {
 /**
  * Seeds the calendar module into the caller's transaction: a system project, the `calendars` database
  * (`kind`, `systemKey` and the account calendar fields system-owned), the events relation, the account relation to
- * Mailboxes, the eight default calendars, and the daily `calendar.refreshNextOccurrence` heartbeat. Names come from
- * the module catalog in the tenant user's language (`cs` without a user). The schema is locked once complete;
- * `subscribedEvents` is created last.
+ * Mailboxes, the eight default calendars, and the daily `calendar.refreshNextOccurrence` heartbeat. A space has no
+ * Mailboxes, so it gets no account relation and one calendar, the default. Names come from the module catalog in the
+ * tenant's language (`cs` without one). The schema is locked once complete; `subscribedEvents` is created last.
  *
  * Not idempotent: `seedSystem` calls it once per new tenant.
  */
@@ -164,8 +168,9 @@ export async function seedCalendarsInTransaction(
   client: PoolClient,
   projectsDatabaseId: string,
   eventsDatabaseId: string,
+  kind: TenantKind,
 ): Promise<CalendarsSeedResult> {
-  const locale = toManifestLocale((await getTenantUserLocale(client)) ?? "cs");
+  const locale = toManifestLocale((await getTenantLocale(client)) ?? "cs");
   const catalogs = await loadModuleCatalogs(new URL("../calendar/calendarModuleManifest.js", import.meta.url).href);
   const label = (key: string) => resolveCatalogLabel(null, catalogs[locale], catalogs.en, key);
   const project = await itemsStore.insertItem(client, {
@@ -179,25 +184,33 @@ export async function seedCalendarsInTransaction(
     ownerModuleId: CALENDARS_MODULE_ID,
     ownerProjectItemId: project.id,
   });
-  await createProps(client, calendars.id, CALENDAR_PROPERTIES);
+  // In a space `notify` and `hidden` are each member's own: a member who set none reads `notify` on and `hidden` off.
+  await createProps(
+    client,
+    calendars.id,
+    kind === "personal"
+      ? CALENDAR_PROPERTIES
+      : CALENDAR_PROPERTIES.map((spec) => (spec.key === "notify" ? { ...spec, config: { default: true } } : spec)),
+  );
   const relationDefinitionId = await createCalendarEventsRelation(client, calendars.id, eventsDatabaseId);
-  const mailboxes = await databasesStore.getDatabaseByModuleId(client, MAILBOXES_MODULE_ID);
-  if (!mailboxes) throw new Error("The calendar seed needs the Mailboxes database");
-  await createAccountCalendarsRelation(client, mailboxes.id, calendars.id);
+  if (kind === "personal") {
+    const mailboxes = await databasesStore.getDatabaseByModuleId(client, MAILBOXES_MODULE_ID);
+    if (!mailboxes) throw new Error("The calendar seed needs the Mailboxes database");
+    await createAccountCalendarsRelation(client, mailboxes.id, calendars.id);
+  }
   requireAffectedRows(
     await client.query("UPDATE databases SET schema_locked = true WHERE id = $1", [calendars.id]),
     "calendars schema lock",
   );
 
   let defaultCalendarId: string | undefined;
-  for (const row of CALENDAR_ROWS) {
+  for (const row of kind === "personal" ? CALENDAR_ROWS : [SPACE_CALENDAR_ROW]) {
     const item = await itemsStore.insertItem(client, {
       databaseId: calendars.id,
       properties: {
         name: label(`seed.calendars.${row.catalogKey}.name`),
         color: row.color,
-        notify: row.notify,
-        hidden: false,
+        ...(kind === "personal" ? { notify: row.notify, hidden: false } : {}),
         isDefault: row.isDefault === true,
         kind: row.systemKey === undefined ? "own" : "system",
         ...(row.systemKey === undefined ? {} : { systemKey: row.systemKey }),
@@ -213,5 +226,5 @@ export async function seedCalendarsInTransaction(
     actionId: NEXT_OCCURRENCE_REFRESH_ACTION_ID,
     actionConfig: { eventsDatabaseId },
   });
-  return { calendars, relationDefinitionId, defaultCalendarId };
+  return { projectItemId: project.id, calendars, relationDefinitionId, defaultCalendarId };
 }

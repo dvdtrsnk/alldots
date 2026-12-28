@@ -2,7 +2,8 @@
 // keywords in `project_mail_signals`) and the addresses of its people count. A thread matches when one of its counted
 // messages (not a draft, not only in Junk or Trash) has a sender or recipient that is one of the addresses, or at one
 // of the domains or a subdomain of one, or when its search text matches a keyword (`mailSignalKeywords.ts`). The
-// tenant's own mailbox addresses never match, and a freemail domain is no domain signal.
+// tenant's own mailbox addresses never match, and a freemail domain is no domain signal. Signals are never inherited
+// through the project tree; the tree only decides between matches (`activeProjectsMatchingMailThread`).
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -10,12 +11,14 @@ import { getItemById, getItemsByIds, lockItemForShare } from "../chokePoint/item
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItems } from "../chokePoint/relationsStore.js";
 import { NotFoundError, ValidationError } from "../errors.js";
+import { deepestOnOneChain, listLiveProjectAncestors } from "../projects/projectAncestors.js";
 import type { LinkRuleResolution, LinkRuleResolver } from "../valueLinks/linkResolver.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { draftAddress } from "./mailDraftFields.js";
 import { keywordTerms, keywordTsQuery } from "./mailSignalKeywords.js";
 import { mailThreadCopyCtes } from "./mailThreadListQuery.js";
 import { normalizeEmailAddress } from "./personEmailIndexStore.js";
+import { blockedBySharedProject } from "./sharedProjectEvidence.js";
 import { listProjectMailSignals, type MailSignalSet, type StoredMailSignals } from "./projectMailSignalsStore.js";
 import { FREEMAIL_DOMAINS, mailThreadIdOfItem, webHost } from "./threadLinkRules.js";
 
@@ -303,7 +306,22 @@ SELECT thread_id, thread_item_id, open FROM matched_thread ORDER BY thread_item_
   });
 }
 
-/** The live `inProgress`/`longTerm` projects whose signals or people match the thread, in id order. */
+/**
+ * `matches` as they are, except that matches lying on one ancestor chain (a project and projects below it, each match
+ * a live ancestor of the deepest one) narrow to the deepest. Siblings, unrelated projects and a chain a trashed project
+ * breaks stay as they are. One statement for all matches, and none for fewer than two.
+ */
+async function narrowToDeepestOnChain(client: PoolClient, matches: string[]): Promise<string[]> {
+  if (matches.length < 2) return matches;
+  const deepest = deepestOnOneChain(matches, await listLiveProjectAncestors(client, matches));
+  return deepest === null ? matches : [deepest];
+}
+
+/**
+ * The live `inProgress`/`longTerm` projects whose own signals or people match the thread, in id order. A project takes
+ * no signal from its parent. When the matches lie on one ancestor chain only the deepest is returned, so that the
+ * single match rule of its callers applies to it.
+ */
 export async function activeProjectsMatchingMailThread(client: PoolClient, threadId: string): Promise<string[]> {
   const projects = await getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
   if (!projects) throw new Error("The Projects database is not seeded");
@@ -330,20 +348,54 @@ export async function activeProjectsMatchingMailThread(client: PoolClient, threa
 SELECT DISTINCT project_id FROM matched_thread ORDER BY project_id`,
     [threadId, criteriaJson(criteria), null],
   );
+  return narrowToDeepestOnChain(
+    client,
+    z
+      .array(z.object({ project_id: z.uuid() }))
+      .parse(matched.rows)
+      .map((row) => row.project_id),
+  );
+}
+
+/** Signals that are not one project's own: a caller's group of them, with the people addresses counted for it. */
+export interface MailSignalGroup {
+  /** Any uuid; answered when the group matches. */
+  id: string;
+  signals: MailSignalSet;
+  people: readonly PersonMailAddress[];
+}
+
+/** The ids of the groups whose signals or people match the thread, by the rule of the project match. */
+export async function signalGroupsMatchingMailThread(
+  client: PoolClient,
+  threadId: string,
+  groups: readonly MailSignalGroup[],
+): Promise<string[]> {
+  const criteria = groups.flatMap((group) => signalCriteria(group.id, group.signals, group.people) ?? []);
+  if (criteria.length === 0) return [];
+  const { rows } = await client.query<Record<string, unknown>>(
+    `${SIGNAL_MATCH_CTES}
+SELECT DISTINCT project_id FROM matched_thread ORDER BY project_id`,
+    [threadId, criteriaJson(criteria), null],
+  );
   return z
     .array(z.object({ project_id: z.uuid() }))
-    .parse(matched.rows)
+    .parse(rows)
     .map((row) => row.project_id);
 }
 
 const NO_RESOLUTION: LinkRuleResolution = { values: [], sources: [] };
 
-/** The one active project whose signals match the thread; none when no project or several do. */
+/**
+ * The one active project whose signals match the thread, or the deepest of several that lie on one ancestor chain;
+ * none when no project matches, the matches do not lie on one chain, or a shared project is pointed to as well
+ * (`sharedProjectEvidence.ts`).
+ */
 async function resolveThreadProjectFromSignals(client: PoolClient, threadItemId: string): Promise<LinkRuleResolution> {
   const threadId = await mailThreadIdOfItem(client, threadItemId);
   const matches = threadId ? await activeProjectsMatchingMailThread(client, threadId) : [];
   const [only] = matches;
-  return matches.length === 1 && only
+  return matches.length === 1 && only && !(await blockedBySharedProject(client, threadItemId, only))
     ? { values: [only], sources: [{ kind: "item", sourceItemId: only, sourcePropertyKey: MAIL_SIGNALS_SOURCE_KEY }] }
     : NO_RESOLUTION;
 }

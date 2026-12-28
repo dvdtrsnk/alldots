@@ -86,7 +86,7 @@ private fun InlineRun.has(mark: NoteMark): Boolean = when (mark) {
     NoteMark.UNDERLINE -> underline
 }
 
-private fun InlineRun.with(mark: NoteMark, on: Boolean): InlineRun = when (mark) {
+internal fun InlineRun.with(mark: NoteMark, on: Boolean): InlineRun = when (mark) {
     NoteMark.BOLD -> copy(bold = on)
     NoteMark.ITALIC -> copy(italic = on)
     NoteMark.CODE -> copy(code = on)

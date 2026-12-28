@@ -11,6 +11,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -25,7 +27,8 @@ class MailThreadsViewModelTest : MainDispatcherTest() {
         mail: ScriptedMailRepository = ScriptedMailRepository(),
         mailboxes: ScriptedMailboxRepository = ScriptedMailboxRepository(),
         start: MailListStart = MailListStart(),
-    ) = MailViewModelFactory(mail, mail, ScriptedMailDraftRepository(), mailboxes, mail, mail).threadsViewModel(start)
+    ) = MailViewModelFactory(mail, mail, ScriptedMailDraftRepository(), mailboxes, mail, mail, mailSpaces())
+        .threadsViewModel(start)
 
     @Test fun `starts loading and publishes the rows the server listed`() = runTest(dispatcher) {
         val vm = viewModel(ScriptedMailRepository(threads = MailCall(mailContent(mailPage(next = "c1")))))
@@ -77,6 +80,18 @@ class MailThreadsViewModelTest : MainDispatcherTest() {
             mail.threads.asked,
         )
         assertEquals(listOf("from:petr" to null, "from:petr" to "m1"), mail.searches.asked)
+        vm.close()
+    }
+
+    @Test fun `no state shows the rows of the view before a filter as its own`() = runTest(dispatcher) {
+        val vm = viewModel(ScriptedMailRepository(threads = MailCall(mailContent(mailPage()), mailContent(mailPage()))))
+        runCurrent()
+        val states = mutableListOf<MailThreadsState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect(states::add) }
+        vm.onAction(MailThreadsAction.SelectFilter(MailListFilter.UNREAD))
+        val filtered = states.filter { it.filter == MailListFilter.UNREAD }
+        assertTrue(filtered.isNotEmpty())
+        assertTrue(filtered.all { it.phase == MailThreadsPhase.LOADING && it.threads.isEmpty() })
         vm.close()
     }
 
@@ -570,7 +585,8 @@ class MailThreadsViewModelTest : MainDispatcherTest() {
             threads = MailCall(mailContent(mailPage()), mailContent(mailPage(mailThread(id = "t2")))),
         )
         val drafts = ScriptedMailDraftRepository()
-        val vm = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail, changes)
+        val mailboxes = ScriptedMailboxRepository()
+        val vm = MailViewModelFactory(mail, mail, drafts, mailboxes, mail, mail, mailSpaces(), changes)
             .threadsViewModel(MailListStart())
         runCurrent()
         changes.emit(Unit)

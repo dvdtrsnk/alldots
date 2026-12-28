@@ -8,13 +8,11 @@ import cz.alldots.app.domain.MailRemovalImpact
 import cz.alldots.app.domain.MailboxRepository
 import cz.alldots.app.domain.OAuthSignIn
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
-
-private const val MIN_CONNECTIONS = 1
-private const val MAX_CONNECTIONS = 15
 
 /**
  * One internet account: its Mail and Calendars switches with what each service is doing, its name and connection
@@ -44,6 +42,7 @@ class InternetAccountViewModel internal constructor(
 ) : ScreenViewModel<InternetAccountState, InternetAccountAction, InternetAccountEffect>(InternetAccountState()) {
     private var loadJob: Job? = null
     private var statusJob: Job? = null
+    private var writes = 0
     private var switchWrites = 0
 
     private val browser = BrowserSignInFlow(
@@ -146,12 +145,15 @@ class InternetAccountViewModel internal constructor(
 
     private fun writeService(account: InternetAccountDetail, service: InternetAccountService, enabled: Boolean) {
         val next = account.switched(service, enabled)
-        update { it.copy(account = next) }
+        update { it.copy(account = next, saving = true) }
+        writes += 1
         switchWrites += 1
         viewModelScope.launch {
             val result = mailAttempt { accounts.setServiceEnabled(accountId, service.toDomain(), enabled) }
             ensureActive()
+            writes -= 1
             switchWrites -= 1
+            update { it.copy(saving = writes > 0) }
             if (result is RepositoryResult.Content) {
                 if (service == InternetAccountService.CALENDARS && enabled) {
                     emit(InternetAccountEffect.CalendarsTurnedOn)
@@ -187,7 +189,7 @@ class InternetAccountViewModel internal constructor(
     private fun stepLimit(delta: Int) {
         val account = state.value.account
         if (account == null || !account.connectionLimitApplies) return
-        val limit = (account.connectionLimit + delta).coerceIn(MIN_CONNECTIONS, MAX_CONNECTIONS)
+        val limit = (account.connectionLimit + delta).coerceIn(account.minConnectionLimit, account.maxConnectionLimit)
         if (limit != account.connectionLimit) {
             change(account.copy(connectionLimit = limit), account) { mailboxes.setConnectionLimit(accountId, limit) }
         }
@@ -199,10 +201,13 @@ class InternetAccountViewModel internal constructor(
         previous: InternetAccountDetail,
         write: suspend () -> RepositoryResult<Unit>,
     ) {
-        update { it.copy(account = next) }
+        update { it.copy(account = next, saving = true) }
+        writes += 1
         viewModelScope.launch {
             val result = mailAttempt(write)
             ensureActive()
+            writes -= 1
+            update { it.copy(saving = writes > 0) }
             if (result !is RepositoryResult.Content) {
                 update { current ->
                     current.copy(account = current.account?.restore(next, previous), actionFailed = true)
@@ -234,6 +239,7 @@ class InternetAccountViewModel internal constructor(
                 val result = mailAttempt { mailboxes.remove(accountId) }
                 ensureActive()
                 if (result is RepositoryResult.Content) {
+                    update { it.copy(removal = InternetAccountRemovalPhase.IDLE, impact = null) }
                     emit(InternetAccountEffect.Removed)
                 } else {
                     update { it.copy(removal = InternetAccountRemovalPhase.CONFIRMING, actionFailed = true) }

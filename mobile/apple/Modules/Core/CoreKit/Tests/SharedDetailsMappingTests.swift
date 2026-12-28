@@ -35,7 +35,7 @@ final class SharedDetailsMappingTests: XCTestCase {
                 timeTo: "15:30",
                 lengthMinutes: 90,
                 repeat: .weekdays,
-                project: SharedSDK.ProjectRef(id: "p1", title: "Účetnictví", color: "#8E8E93"),
+                project: ProjectKotlin.topLevel(id: "p1", title: "Účetnictví", color: "#8E8E93"),
                 people: [SharedSDK.EntityRef(id: "u1", title: "Karel", color: nil)],
                 files: [SharedSDK.EntityRef(id: "f1", title: "Faktura.pdf", color: nil)],
                 hostEvents: [SharedSDK.EntityRef(id: "e1", title: "Zubař", color: nil)],
@@ -48,8 +48,8 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertEqual(state.description, "Za září")
         XCTAssertTrue(state.flagged)
         XCTAssertEqual([state.date, state.timeFrom, state.timeTo], ["2026-10-16", "14:00", "15:30"])
-        XCTAssertEqual(state.lengthMinutes, 90)
-        XCTAssertEqual(state.repeats, .weekdays)
+        XCTAssertTrue(state.lengthMinutes == 90 && state.repeats == .weekdays)
+        XCTAssertEqual([state.canTrackHabit, state.habit, state.habitSaving, state.saving], [true, true, false, true])
         XCTAssertEqual(state.project, CoreKit.ProjectRef(id: "p1", title: "Účetnictví", color: "#8E8E93"))
         XCTAssertEqual(state.people, [CoreKit.EntityRef(id: "u1", title: "Karel")])
         XCTAssertEqual(state.files, [CoreKit.EntityRef(id: "f1", title: "Faktura.pdf")])
@@ -140,14 +140,16 @@ final class SharedDetailsMappingTests: XCTestCase {
             detailsState(
                 .content,
                 choices: .ready,
-                projectChoices: [SharedSDK.ProjectRef(id: "p1", title: "iOS", color: nil)],
+                projectChoices: [ProjectKotlin.topLevel(id: "p1", title: "iOS")],
+                projectSearch: "io",
                 personChoices: [SharedSDK.EntityRef(id: "u1", title: "Karel", color: "#FF9500")],
-                notice: .unavailable
+                notice: SharedSDK.Failed(kind: .unavailable)
             )
         )
         XCTAssertEqual(state.projectChoices, [CoreKit.ProjectRef(id: "p1", title: "iOS")])
+        XCTAssertEqual(state.projectSearch, "io")
         XCTAssertEqual(state.personChoices, [CoreKit.EntityRef(id: "u1", title: "Karel", color: "#FF9500")])
-        XCTAssertEqual(state.notice, .unavailable)
+        XCTAssertEqual(state.notice, Failed(kind: .unavailable))
     }
 
     @MainActor
@@ -177,6 +179,26 @@ final class SharedDetailsMappingTests: XCTestCase {
     }
 
     // MARK: - Podrobnosti actions and effects
+    @MainActor
+    func testDetailsMapsTheReminderOfferAndTheMove() {
+        let plain = Details.state(detailsState(.content))
+        XCTAssertTrue(plain.offersReminder)
+        XCTAssertEqual(plain.move, CoreKit.ItemMoveView())
+        let other = Details.state(detailsState(.content, offersReminder: false, working: true))
+        XCTAssertFalse(other.offersReminder)
+        XCTAssertEqual(other.move, CoreKit.ItemMoveView(working: true))
+        XCTAssertTrue(Details.action(.confirmMove) is SharedSDK.ItemDetailsActionConfirmMove)
+        XCTAssertTrue(Details.action(.dismissMove) is SharedSDK.ItemDetailsActionDismissMove)
+        XCTAssertEqual(
+            Details.effect(SharedSDK.ItemDetailsEffectMoved(itemId: "t1", spaceId: "s1")),
+            .moved(itemId: "t1", spaceId: "s1")
+        )
+        XCTAssertEqual(
+            Details.effect(SharedSDK.ItemDetailsEffectMoved(itemId: "t1", spaceId: nil)),
+            .moved(itemId: "t1", spaceId: nil)
+        )
+    }
+
     @MainActor
     func testDetailsMapsTheActionsWithoutAnArgument() {
         XCTAssertTrue(Details.action(.retry) is SharedSDK.ItemDetailsActionRetry)
@@ -224,13 +246,11 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertEqual(from.time, "09:00")
         let end = try XCTUnwrap(Details.action(.setTimeTo("10:00")) as? SharedSDK.ItemDetailsActionSetTimeTo)
         XCTAssertEqual(end.time, "10:00")
-        let project = try XCTUnwrap(
-            Details.action(.selectProject("p1")) as? SharedSDK.ItemDetailsActionSelectProject
-        )
+        let project = try XCTUnwrap(Details.action(.selectProject("p1")) as? SharedSDK.ItemDetailsActionSelectProject)
         XCTAssertEqual(project.projectId, "p1")
-        let noProject = try XCTUnwrap(
-            Details.action(.selectProject(nil)) as? SharedSDK.ItemDetailsActionSelectProject
-        )
+        let search = try XCTUnwrap(Details.action(.searchProjects("par")) as? SharedSDK.ItemDetailsActionSearchProjects)
+        XCTAssertEqual(search.text, "par")
+        let noProject = try XCTUnwrap(Details.action(.selectProject(nil)) as? SharedSDK.ItemDetailsActionSelectProject)
         XCTAssertNil(noProject.projectId)
         let person = try XCTUnwrap(
             Details.action(.togglePerson("u1")) as? SharedSDK.ItemDetailsActionTogglePerson
@@ -274,6 +294,24 @@ final class SharedDetailsMappingTests: XCTestCase {
     }
 }
 
+// MARK: - Typed over
+extension SharedDetailsMappingTests {
+
+    @MainActor
+    func testDetailsMapsTheTextAFieldShowedWhenTypingBegan() throws {
+        for shown in [nil, "Old"] {
+            let title = Details.action(.setTitle("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(title as? SharedSDK.ItemDetailsActionSetTitle).shown, shown)
+            let description = Details.action(.setDescription("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(description as? SharedSDK.ItemDetailsActionSetDescription).shown, shown)
+            let place = Details.action(.setPlace("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(place as? SharedSDK.ItemDetailsActionSetPlace).shown, shown)
+            let url = Details.action(.setUrl("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(url as? SharedSDK.ItemDetailsActionSetUrl).shown, shown)
+        }
+    }
+}
+
 // MARK: - Reminder
 extension SharedDetailsMappingTests {
 
@@ -294,6 +332,40 @@ extension SharedDetailsMappingTests {
 extension SharedDetailsMappingTests {
 
     @MainActor
+    func testDetailsMapsWhatLocksTheRepeatRule() {
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, done: true)).repeatLock, .done)
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, skipped: true)).repeatLock, .skipped)
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, missed: true)).repeatLock, .missed)
+        XCTAssertNil(Details.state(detailsState(.content, repeat: .weekly)).repeatLock)
+        XCTAssertTrue(Details.state(detailsState(.content, repeat: .weekly, readOnly: true)).takesHabitSwitch)
+        XCTAssertFalse(Details.state(detailsState(.content, readOnly: true)).takesHabitSwitch)
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly)).repeatRevision, 3)
+        XCTAssertNil(Details.state(detailsState(.content, done: true)).repeatLock)
+    }
+
+    @MainActor
+    func testDetailsMapWhatOnlyAnEventHas() throws {
+        let state = Details.state(detailsState(.content, kind: .event, alertMinutes: 15, travelMinutes: 30))
+        XCTAssertEqual(state.calendar, CoreKit.EntityRef(id: "k1", title: "Práce", color: "#007AFF"))
+        XCTAssertEqual([state.alertMinutes, state.travelMinutes], [15, 30])
+        XCTAssertEqual(state.url, "https://example.test")
+        let start = Details.action(.setStart(date: "2026-10-16", time: "10:00")) as? SharedSDK.ItemDetailsActionSetStart
+        XCTAssertEqual([start?.date, start?.time], ["2026-10-16", "10:00"])
+        let end = Details.action(.setEnd(date: "2026-10-17", time: nil)) as? SharedSDK.ItemDetailsActionSetEnd
+        XCTAssertEqual([end?.date, end?.time], ["2026-10-17", nil])
+        let time = Details.action(.setEnd(date: nil, time: "01:00")) as? SharedSDK.ItemDetailsActionSetEnd
+        XCTAssertEqual([time?.date, time?.time], [nil, "01:00"])
+        XCTAssertEqual((Details.action(.setAlert(5)) as? SharedSDK.ItemDetailsActionSetAlert)?.minutes, 5)
+        XCTAssertNil(try XCTUnwrap(Details.action(.setAlert(nil)) as? SharedSDK.ItemDetailsActionSetAlert).minutes)
+        XCTAssertEqual((Details.action(.setTravel(60)) as? SharedSDK.ItemDetailsActionSetTravel)?.minutes, 60)
+        XCTAssertNil(try XCTUnwrap(Details.action(.setTravel(nil)) as? SharedSDK.ItemDetailsActionSetTravel).minutes)
+        XCTAssertEqual((Details.action(.setUrl("u")) as? SharedSDK.ItemDetailsActionSetUrl)?.url, "u")
+        XCTAssertEqual(
+            (Details.action(.selectCalendar("k2")) as? SharedSDK.ItemDetailsActionSelectCalendar)?.calendarId, "k2"
+        )
+    }
+
+    @MainActor
     func testDetailsMapTheSeriesEndAndTheScopeQuestion() throws {
         let asked = Details.state(detailsState(.content, kind: .event, seriesEnd: "2026-12-16", askingScope: true))
         XCTAssertEqual(asked.seriesEnd, "2026-12-16")
@@ -312,86 +384,5 @@ extension SharedDetailsMappingTests {
         let this = try XCTUnwrap(Details.action(.applyScope(.thisEvent)) as? SharedSDK.ItemDetailsActionApplyScope)
         XCTAssertEqual(this.scope, .thisEvent)
         XCTAssertTrue(Details.action(.cancelScope) is SharedSDK.ItemDetailsActionCancelScope)
-    }
-}
-
-// MARK: - Builders
-private extension SharedDetailsMappingTests {
-
-    func detailsState(
-        _ phase: SharedSDK.ItemDetailsPhase,
-        failure: SharedSDK.FailureKind? = nil,
-        kind: SharedSDK.ItemKind = .task,
-        title: String = "",
-        description: String = "",
-        place: String = "",
-        flagged: Bool = false,
-        reminder: SharedSDK.TaskReminder = .off,
-        date: String? = nil,
-        endDate: String? = nil,
-        timeFrom: String? = nil,
-        timeTo: String? = nil,
-        allDay: Bool = false,
-        lengthMinutes: Int32? = nil,
-        repeat repeats: SharedSDK.TaskRepeat = .none,
-        project: SharedSDK.ProjectRef? = nil,
-        people: [SharedSDK.EntityRef] = [],
-        files: [SharedSDK.EntityRef] = [],
-        hostEvents: [SharedSDK.EntityRef] = [],
-        company: SharedSDK.EntityRef? = nil,
-        projectLink: SharedSDK.ValueLink? = nil,
-        peopleLink: SharedSDK.ValueLink? = nil,
-        skipped: Bool = false,
-        missed: Bool = false,
-        history: [SharedSDK.ItemHistoryEntry] = [],
-        choices: SharedSDK.ChoicesPhase = .idle,
-        projectChoices: [SharedSDK.ProjectRef] = [],
-        personChoices: [SharedSDK.EntityRef] = [],
-        notice: SharedSDK.FailureKind? = nil,
-        attendance: SharedSDK.ItemAttendance? = nil,
-        sentAnswer: SharedSDK.AttendanceReply? = nil,
-        repeating: Bool = false,
-        seriesEnd: String? = nil,
-        askingScope: Bool = false
-    ) -> SharedSDK.ItemDetailsState {
-        SharedSDK.ItemDetailsState(
-            phase: phase,
-            failure: failure,
-            kind: kind,
-            title: title,
-            done: false,
-            skipped: skipped,
-            missed: missed,
-            history: history,
-            description: description,
-            place: place,
-            flagged: flagged,
-            reminder: reminder,
-            date: date,
-            endDate: endDate,
-            timeFrom: timeFrom,
-            timeTo: timeTo,
-            allDay: allDay,
-            lengthMinutes: lengthMinutes.map { KotlinInt(int: $0) },
-            repeat: repeats,
-            repeatRule: nil,
-            seriesEnd: seriesEnd,
-            canSkipOccurrence: false,
-            project: project,
-            people: people,
-            files: files,
-            hostEvents: hostEvents,
-            company: company,
-            projectLink: projectLink,
-            peopleLink: peopleLink,
-            choices: choices,
-            projectChoices: projectChoices,
-            personChoices: personChoices,
-            notice: notice,
-            attendance: attendance,
-            repeating: repeating,
-            askingScope: askingScope,
-            sentAnswer: sentAnswer
-        )
     }
 }

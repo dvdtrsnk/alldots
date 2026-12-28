@@ -96,7 +96,8 @@ an ancestor of `HEAD`; `resolution.commit` identifies the original implementatio
 proposal, because a merge commit cannot be known before review. The record becomes
 canonical when the branch merges. PR descriptions begin with `Repository-Issue: <id>`;
 CI's completion check (`issues/check-pr-completion.mjs`) verifies the completion against
-the issue as it is on the PR base, so the issue must still be in `items/` there.
+the issue as it is on the PR base, which is the first parent of the merge commit CI checks
+out, so the issue must still be in `items/` there.
 
 The review bot reads the approved specification from the PR base Git blob, without
 executing repository code.

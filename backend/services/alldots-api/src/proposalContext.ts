@@ -8,6 +8,7 @@ import {
   listWritableProposalTargets,
   readPastEventDurations,
   readProposalRelationCatalog,
+  readOwnSharedProjects,
   readProposalWorkspaceContext,
   withTransaction,
   type PastEventDuration,
@@ -74,6 +75,8 @@ export interface ProposalContext {
   /** The direct targets the model may name as a candidate: the recognition targets of the open databases. */
   recognitionTargets: string[];
   workspace: ProposalWorkspaceGroup[];
+  /** The names of every shared project the person owns, whatever its status: no project is created under one. */
+  sharedProjectNames: string[];
   /**
    * Events target only: per person of the People group, up to five of their most recent same-day
    * Events with both times, newest first. A person with none has no key. Absent when the project
@@ -147,14 +150,17 @@ async function readPropertyCatalog(client: PoolClient, databaseId: string): Prom
  * target database's option and known-value catalog in the user's language, and the previous card
  * state on recompute. The workspace is cut to `REQUEST_BUDGET_BYTES`.
  */
-export function readProposalContext(pool: Pool, input: ProposalComputationInput): Promise<ProposalContext> {
+export async function readProposalContext(pool: Pool, input: ProposalComputationInput): Promise<ProposalContext> {
   const { properties } = input.sourceItem;
+  // Read in their spaces, before the transaction of this tenant.
+  const sharedProjects = await readOwnSharedProjects(pool);
   return withTransaction(pool, async (client) => {
     const clock = await getCalendarClock(client);
     const workspace = await readProposalWorkspaceContext(client, {
       projectItemId: input.projectItemId,
       captureDate: properties.date,
       limitPerKind: CONTEXT_LIMIT_PER_KIND,
+      sharedProjects,
     });
     // Only an Events proposal carries the people's earlier Event lengths, and only when the project
     // may read both People and Events (the workspace has no group for a database it may not read).
@@ -210,6 +216,7 @@ export function readProposalContext(pool: Pool, input: ProposalComputationInput)
       targets,
       recognitionTargets: await listOpenRecognitionTargets(client),
       workspace,
+      sharedProjectNames: sharedProjects.map((project) => project.name),
       ...(pastEventDurations ? { pastEventDurations } : {}),
       ...(input.previousProposal ? { previous: input.previousProposal } : {}),
     });

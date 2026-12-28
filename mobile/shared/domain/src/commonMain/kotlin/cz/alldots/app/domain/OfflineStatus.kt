@@ -1,15 +1,50 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxItemRefusal
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
+/** What a change the device made did: created something, changed it, deleted it, or anything else. */
+enum class ChangeKind { CREATED, CHANGED, DELETED, OTHER }
+
+/**
+ * One property that a refused change of a space did not write, since another member wrote it: what the [property] is
+ * called, what the change set ([mine]) and what the other member has there ([theirs]). A text is empty for no value;
+ * both are `null` for values the device has no words for.
+ */
+data class RefusedValue(val property: String, val mine: String?, val theirs: String?)
+
+/**
+ * A change the device made that the server refused: [id] names it for [OfflineStatusSource.retry] and
+ * [OfflineStatusSource.discard], [title] is what the item it was made to is called when the device knew it, [kind]
+ * what it did and [reason] why the server refused it; [inboxItem] says more for a captured Inbox item whose card is in
+ * a space, and [values] what it did not write over another member's. [text] is what the person wrote in a page that
+ * the server never took. A change with no [canRetry] cannot be sent again.
+ */
+data class RefusedChange(
+    val id: String,
+    val title: String?,
+    val kind: ChangeKind,
+    val reason: FailureKind,
+    val inboxItem: InboxItemRefusal? = null,
+    val values: List<RefusedValue> = emptyList(),
+    val text: String? = null,
+    val canRetry: Boolean = true,
+)
+
 /**
  * What the device has not brought to the server yet
- * (docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md): whether the process is
- * [offline], how many changes of the signed-in account [waiting] for the server, and how many the server refused
- * ([failed]) since they were last forgotten.
+ * (docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md): whether the process is
+ * [offline], how many changes of the signed-in account [waiting] for the server, and the changes the server refused
+ * ([refused], [failed] of them) since they were last forgotten, oldest first.
  */
-data class OfflineStatus(val offline: Boolean, val waiting: Int, val failed: Int)
+data class OfflineStatus(
+    val offline: Boolean,
+    val waiting: Int,
+    val failed: Int,
+    val refused: List<RefusedChange> = emptyList(),
+)
 
 /** The offline state and the queue of the signed-in account, as they change. */
 interface OfflineStatusSource {
@@ -18,6 +53,12 @@ interface OfflineStatusSource {
 
     /** Forgets the refused changes recorded for the signed-in account. */
     suspend fun forgetFailures()
+
+    /** Sends the refused change [id] once more, behind the changes that wait; nothing when it is not recorded. */
+    suspend fun retry(id: String)
+
+    /** Forgets the refused change [id]; nothing when it is not recorded. */
+    suspend fun discard(id: String)
 }
 
 /** The status of a device that keeps nothing: online, with nothing waiting and nothing refused. */
@@ -25,4 +66,8 @@ object NoOfflineStatus : OfflineStatusSource {
     override val status: Flow<OfflineStatus> = flowOf(OfflineStatus(offline = false, waiting = 0, failed = 0))
 
     override suspend fun forgetFailures() = Unit
+
+    override suspend fun retry(id: String) = Unit
+
+    override suspend fun discard(id: String) = Unit
 }

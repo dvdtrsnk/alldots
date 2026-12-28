@@ -1,9 +1,10 @@
 name: Release mobile
 
 # Placeholder. How the Android and Apple apps are signed and where their release builds go
-# (Play Console, App Store Connect / TestFlight) is not decided yet, so this workflow builds
-# and uploads nothing. Today an iOS Ad Hoc build is produced and installed by hand on the
-# Mac mini through RoamRun. Replace the step below once mobile distribution is decided.
+# (Play Console, App Store Connect / TestFlight) is not decided as a pipeline, so this workflow builds
+# and uploads nothing. Today the iOS production build is sent to TestFlight and the dev build
+# over RoamRun by hand with the ship-app skill (.claude/skills/ship-app/SKILL.md). Replace the
+# step below once mobile distribution is decided.
 on:
   workflow_dispatch:
     inputs:

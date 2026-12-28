@@ -306,4 +306,39 @@ describe("heartbeat runs in their tick thread", () => {
     expect(after!.finishedAt).toBeNull();
     expect(publish).not.toHaveBeenCalled();
   });
+
+  it("never lowers a tick thread's newer activity when a run starts or finishes", async () => {
+    const hb = await makeHeartbeat(CORE_AGENT_RUN_ACTION_ID);
+    const thread = await inTenantZero(() => withTransaction(pool, (client) => getOrCreateTickThread(client, hb.id)));
+    const run = await createAgentRun(pool, {
+      projectItemId: hb.projectItemId,
+      heartbeatId: hb.id,
+      threadId: thread.id,
+      triggeredBy: "heartbeat",
+      task: "do it",
+    });
+    const newer = new Date(Date.now() + 60 * 60 * 1000);
+    async function lastActivity(): Promise<number> {
+      const { rows } = await pool.query<{ last_activity_at: Date }>(
+        "SELECT last_activity_at FROM semp_threads WHERE id = $1",
+        [thread.id],
+      );
+      return rows[0]!.last_activity_at.getTime();
+    }
+    await pool.query("UPDATE semp_threads SET last_activity_at = $2 WHERE id = $1", [thread.id, newer]);
+
+    await inTenantZero(() => withTransaction(pool, (client) => getOrCreateTickThread(client, hb.id)));
+    expect(await lastActivity()).toBe(newer.getTime());
+
+    await inTenantZero(() =>
+      withTransaction(pool, (client) =>
+        finishTickRunWithMessage(client, {
+          thread,
+          agentRunId: run.id,
+          outcome: { status: "done", result: "x" },
+        }),
+      ),
+    );
+    expect(await lastActivity()).toBe(newer.getTime());
+  });
 });

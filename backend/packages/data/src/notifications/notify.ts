@@ -1,6 +1,5 @@
 import type { PoolClient } from "pg";
 import { loadModuleCatalogs, resolveCatalogLabel, type ModuleCatalogs } from "@alldots/module-registry";
-import { getUserById } from "../auth/usersStore.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { markManagedTransactionRollbackOnly, requireManagedTransaction, runAfterCommit } from "../db/pool.js";
 import { notifyNotificationCreated } from "../realtimeHook.js";
@@ -10,9 +9,12 @@ import { getItemsByIds } from "../chokePoint/itemsStore.js";
 
 let catalogsPromise: Promise<ModuleCatalogs> | undefined;
 
-/** Loaded once per process; the catalogs never change at runtime. */
+/** Loaded once per process; a failed load is not cached. */
 function getNotificationCatalogs(): Promise<ModuleCatalogs> {
-  catalogsPromise ??= loadModuleCatalogs(import.meta.url);
+  catalogsPromise ??= loadModuleCatalogs(import.meta.url).catch((error: unknown) => {
+    catalogsPromise = undefined;
+    throw error;
+  });
   return catalogsPromise;
 }
 
@@ -42,6 +44,13 @@ function renderBody(
   return optionalProjectName ? rendered.trimEnd() : rendered;
 }
 
+/** A catalog key with the parameters of its template; `paramKeys` name catalog keys of their own. */
+export interface BodyListEntry {
+  key: string;
+  params?: Readonly<Record<string, string>>;
+  paramKeys?: Readonly<Record<string, string>>;
+}
+
 export interface WriteNotificationInput {
   /** Resolved by the producer; the writer never guesses a recipient. */
   userId: string;
@@ -54,6 +63,8 @@ export interface WriteNotificationInput {
   bodyParams?: Readonly<Record<string, string | number | null>>;
   /** Body parameters whose value is a catalog key, rendered as that key's label in the recipient's locale. */
   bodyParamKeys?: Readonly<Record<string, string>>;
+  /** Body parameters that list values: each entry rendered in the recipient's locale, joined by commas. */
+  bodyListParams?: Readonly<Record<string, readonly BodyListEntry[]>>;
   bodySuffixKey?: string;
   /** Resolved by the producer (e.g. `?page=agent-run&id=...`); the writer has no routing knowledge. */
   linkHref: string | null;
@@ -81,7 +92,10 @@ export interface WriteNotificationInput {
 export async function writeNotification(client: PoolClient, input: WriteNotificationInput): Promise<string> {
   if (input.bodyKey === undefined && input.bodySuffixKey !== undefined)
     throw new Error("Notification suffix requires a body");
-  const user = await getUserById(client, input.userId);
+  const { rows: recipients } = await client.query<{ locale: string }>("SELECT locale FROM users WHERE id = $1", [
+    input.userId,
+  ]);
+  const user = recipients[0];
   if (!user) {
     throw new Error(`writeNotification: no user with id "${input.userId}"`);
   }
@@ -97,21 +111,26 @@ export async function writeNotification(client: PoolClient, input: WriteNotifica
   if (resolvedKind && typeof payload.projectItemId !== "string") throw new Error("Missing guidance drift project");
   const titleTemplate = resolveCatalogLabel(null, localeCatalog, catalogs.en, `notification.${input.kind}.title`);
   const title = interpolate(titleTemplate, input.titleParams ?? {});
+  const label = (key: string): string => resolveCatalogLabel(null, localeCatalog, catalogs.en, key);
+  const labels = (keys: Readonly<Record<string, string>> = {}): Record<string, string> =>
+    Object.fromEntries(Object.entries(keys).map(([name, key]) => [name, label(key)]));
+  const list = (entries: readonly BodyListEntry[]): string =>
+    entries
+      .map(({ key, params, paramKeys }) => interpolate(label(key), { ...params, ...labels(paramKeys) }))
+      .join(", ");
   const action =
     input.bodyKey === undefined
       ? null
       : renderBody(
-          resolveCatalogLabel(null, localeCatalog, catalogs.en, input.bodyKey),
+          label(input.bodyKey),
           {
             ...input.bodyParams,
+            ...labels(input.bodyParamKeys),
             ...Object.fromEntries(
-              Object.entries(input.bodyParamKeys ?? {}).map(([name, key]) => [
-                name,
-                resolveCatalogLabel(null, localeCatalog, catalogs.en, key),
-              ]),
+              Object.entries(input.bodyListParams ?? {}).map(([name, entries]) => [name, list(entries)]),
             ),
           },
-          resolveCatalogLabel(null, localeCatalog, catalogs.en, UNNAMED_LABEL_KEY),
+          label(UNNAMED_LABEL_KEY),
           input.bodyKey === "approval.itemDelete" || input.bodyKey === ITEM_DELETE_IMPACT_BODY_KEY,
         );
   const body =
@@ -198,11 +217,6 @@ export async function writeNotification(client: PoolClient, input: WriteNotifica
       } catch (markError) {
         cleanupErrors.push(markError);
       }
-    }
-    try {
-      await client.query("ROLLBACK");
-    } catch (rollbackError) {
-      cleanupErrors.push(rollbackError);
     }
     if (cleanupErrors.length) {
       throw new AggregateError([error, ...cleanupErrors], "Notification cleanup failed; connection may be unsafe", {

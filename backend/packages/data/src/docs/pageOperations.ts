@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { copyReturnedPageRow, isReturnedPage } from "../projectTransfer/returnedPagesStore.js";
 import type { PoolClient } from "pg";
 import * as Y from "yjs";
 import {
@@ -24,6 +25,7 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemsByIds, getItemsByIdsIncludingDeleted, lockItemById } from "../chokePoint/itemsStore.js";
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { versionConflictOf } from "../chokePoint/writeAnswer.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { ensureJournalPeriodDoc } from "../journal/journalStore.js";
@@ -270,9 +272,15 @@ function isOnPath(page: PlannedPage, sourceId: string): boolean {
   return false;
 }
 
+function isChildOf(item: ItemRow, parentItemId: string): boolean {
+  const parent: unknown = item.properties.parentItemId;
+  return typeof parent === "string" && parent.toLowerCase() === parentItemId;
+}
+
 /**
  * Breadth first, without writing. A `page` block naming an ancestor on the current path is dropped (it would never
- * end), as is one naming no live Pages item. A page named by two blocks is planned once per block.
+ * end), as is one naming no live Pages item or a page that is not a child of the page being planned. A page named by
+ * two blocks is planned once per block.
  */
 async function planPageCopy(client: PoolClient, original: ItemRow, rootTitle: string): Promise<PlannedPage> {
   const root: PlannedPage = { sourceId: original.id, title: rootTitle, parent: null, blocks: [] };
@@ -282,7 +290,7 @@ async function planPageCopy(client: PoolClient, original: ItemRow, rootTitle: st
     const namedIds = blocks.flatMap((block) => namedPageId(block) ?? []);
     const livePages = new Map(
       (await getItemsByIds(client, [...new Set(namedIds)]))
-        .filter((item) => item.databaseId === original.databaseId)
+        .filter((item) => item.databaseId === original.databaseId && isChildOf(item, page.sourceId))
         .map((item) => [item.id, item]),
     );
     for (const block of blocks) {
@@ -322,7 +330,8 @@ function copyBlockInput(block: PageBlock): NewBlockInput {
 
 /**
  * `page.duplicate` in the caller's transaction: copies the subtree as new pages and inserts the root copy's block right
- * after the first block naming the original (or at the end).
+ * after the first block naming the original (or at the end). The duplicate of a page a sharing left is one too and has
+ * no block.
  *
  * Lock order: the parent row, then the original's row; everything else is read without locks. The whole tree is
  * planned before the first row is created, so a refusal writes nothing.
@@ -345,8 +354,11 @@ export async function duplicatePageWithClient(
   const rootTitle = await copyTitle(await currentTitle(client, parent.id, original), options.locale);
   const root = await planPageCopy(client, original, rootTitle);
 
-  const parentDoc = await getOrCreateDoc(client, parent.id, "page");
+  // A page a sharing left has no block in its parent's document, and neither does its duplicate.
+  const returned = await isReturnedPage(client, original.id);
+  const parentDoc = returned ? null : await getOrCreateDoc(client, parent.id, "page");
   const rootCopy = await createPagesItem(client, original.databaseId, parent.id, rootTitle);
+  if (returned) await copyReturnedPageRow(client, original.id, rootCopy.pageItemId);
   const queue = [{ page: root, copy: rootCopy }];
   for (const { page, copy } of queue) {
     const inputs: NewBlockInput[] = [];
@@ -362,6 +374,7 @@ export async function duplicatePageWithClient(
     await mutateDocWithClient(client, copy.docId, options.origin, (doc) => insertBlocks(doc, null, inputs));
   }
 
+  if (!parentDoc) return { pageItemId: rootCopy.pageItemId, docId: rootCopy.docId, blockId: null };
   const blockId = randomUUID();
   await mutateDocWithClient(client, parentDoc.id, options.origin, (doc) => {
     const blocks = readPageBlocks(doc).filter((block) => !block.synthetic);
@@ -393,12 +406,14 @@ function retitlePageBlock(doc: Y.Doc, pageItemId: string, title: string): void {
 
 /**
  * `page.rename` in the caller's transaction: the item title and the parent's first block naming the page change
- * together or not at all. Lock order: the parent row (if any), then the page row, before the title is compared.
+ * together or not at all. Lock order: the parent row (if any), then the page row, before `ifVersion` and the title are
+ * compared. The conflict shows the page as `reader` may read it.
  */
 export async function renamePageWithClient(
   client: PoolClient,
   input: PageRenameInput,
   origin: CreatedBy,
+  reader?: DatabaseReader,
 ): Promise<PageRenameOutput> {
   const visible = await readLivePage(client, input.pageItemId);
   const title = normalizePageTitle(input.title);
@@ -407,13 +422,16 @@ export async function renamePageWithClient(
   if (!page || page.deletedAt !== null) {
     throw new NotFoundError("Item not found", { resource: "item", itemId: input.pageItemId });
   }
-  if (storedTitle(page) === title) return { pageItemId: page.id, title };
-
-  await updateItemWithClient(
-    client,
-    { databaseId: page.databaseId, itemId: page.id, propertiesPatch: { title } },
-    { allowedSystemKeys: ["title"], systemOwnerProcess: PAGES_MODULE_ID },
-  );
+  if (input.ifVersion !== undefined && input.ifVersion !== page.version) {
+    throw await versionConflictOf(client, reader, "Page was modified since ifVersion was read", page);
+  }
+  if (storedTitle(page) !== title) {
+    await updateItemWithClient(
+      client,
+      { databaseId: page.databaseId, itemId: page.id, propertiesPatch: { title } },
+      { allowedSystemKeys: ["title"], systemOwnerProcess: PAGES_MODULE_ID },
+    );
+  }
   const parentDoc = parent ? await getDocByItemId(client, parent.id) : null;
   if (parentDoc) {
     await mutateDocWithClient(client, parentDoc.id, origin, (doc) => retitlePageBlock(doc, page.id, title));

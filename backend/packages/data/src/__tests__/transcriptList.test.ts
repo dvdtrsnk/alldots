@@ -11,7 +11,13 @@ import { withTransaction } from "../db/pool.js";
 import { rejectProposalWithClient, reviseProposalWithClient } from "../inbox/proposalActions.js";
 import { ensureItemAutomation, recordItemAutomationFailure } from "../library/itemAutomationStore.js";
 import { seedSystem } from "../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../testSupport/testDb.js";
 import { matchTranscriptToEvent } from "../transcription/transcriptEventMatch.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcription/transcriptionJob.js";
 import { createTranscriptListRouteHandler } from "../transcription/transcriptionRouteHandlers.js";
@@ -21,6 +27,9 @@ let admin: Pool;
 let runtime: Pool;
 let tenant: string;
 let foreign: string;
+
+/** The statements of the app module check a transcript route runs before it reads: the database, the switch rows, whether they close it. */
+const APP_MODULE_CHECK_STATEMENTS = 3;
 
 const SEGMENTS = [
   { speaker: "SPEAKER_00", text: "Dobrý den, začneme.", startsAt: 0, endsAt: 2 },
@@ -89,7 +98,10 @@ describe("GET /api/transcripts (issue #1636)", () => {
     await resetDatabase(admin);
     tenant = await createTestTenant(admin);
     foreign = await createTestTenant(admin);
-    for (const id of [tenant, foreign]) await runInTenant(id, () => seedSystem(runtime));
+    for (const id of [tenant, foreign]) {
+      await runInTenant(id, () => seedSystem(runtime));
+      await setAppModulesForTest(runtime, id, { transcripts: true });
+    }
   });
 
   afterAll(async () => {
@@ -199,7 +211,7 @@ describe("GET /api/transcripts (issue #1636)", () => {
     });
   }
 
-  it("lists 50 transcripts with one SQL statement and returns no segments", async () => {
+  it("lists 50 transcripts with one SQL statement after the app module check and returns no segments", async () => {
     await runInTenant(tenant, async () => {
       const f = await setup();
       const event = await f.item("events", { name: "Klientská schůzka", date: "2026-10-16T08:00:00Z" });
@@ -213,9 +225,10 @@ describe("GET /api/transcripts (issue #1636)", () => {
       await f.speakerCards(ids[2]!);
       const statements: string[] = [];
       const body = bodyOf(await list("", recordingPool(statements)));
-      const queries = statements.filter(
-        (sql) => !/^\s*(BEGIN|COMMIT|ROLLBACK)\b/i.test(sql) && !sql.includes("set_config("),
-      );
+      const queries = statements
+        .filter((sql) => !/^\s*(BEGIN|COMMIT|ROLLBACK)\b/i.test(sql) && !sql.includes("set_config("))
+        // The app module check comes first: the Transcripts database, the switch rows and whether they close it.
+        .slice(APP_MODULE_CHECK_STATEMENTS);
       expect(queries).toHaveLength(1);
       expect(body.transcripts).toHaveLength(50);
       expect(new Set(body.transcripts.map((row) => row.id))).toEqual(new Set(ids));

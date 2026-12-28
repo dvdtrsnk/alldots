@@ -14,8 +14,18 @@ import { UnauthorizedError } from "../errors.js";
  */
 const TEST_ROLE_PASSWORD = randomUUID();
 const IDENTITY_TABLES = ["users", "sessions", "password_reset_tokens", "login_attempts", "tenants"];
-const SIDE_READABLE_IDENTITY_TABLES = ["users", "tenants"];
-const SIDE_UNREADABLE_IDENTITY_TABLES = ["sessions", "password_reset_tokens", "login_attempts"];
+const SIDE_READABLE_IDENTITY_TABLES = ["tenants"];
+const SIDE_READABLE_USER_COLUMNS = "id, created_at, email, locale, tenant_id, role, display_name";
+const SIDE_UNREADABLE_IDENTITY_TABLES = [
+  "sessions",
+  "password_reset_tokens",
+  "login_attempts",
+  "tenant_memberships",
+  "space_invitations",
+  "space_calendar_feeds",
+  "space_event_bindings",
+  "project_transfers",
+];
 const SETUP_TOKEN = "setup-token-for-identity-privileges";
 const PASSWORD = "s3cret-password";
 
@@ -64,10 +74,30 @@ describe("identity table privileges (issue #976)", () => {
       await expect(sidePool.query(`SELECT * FROM ${table} LIMIT 1`)).resolves.toBeDefined();
     });
 
+    it("can SELECT every column of users except the password hash", async () => {
+      await expect(sidePool.query(`SELECT ${SIDE_READABLE_USER_COLUMNS} FROM users LIMIT 1`)).resolves.toBeDefined();
+    });
+
+    it.each(["password_hash", "*"])("cannot SELECT users.%s", async (column) => {
+      await expect(sidePool.query(`SELECT ${column} FROM users LIMIT 1`)).rejects.toThrow(
+        /permission denied for table users/,
+      );
+    });
+
     it.each(SIDE_UNREADABLE_IDENTITY_TABLES)("cannot SELECT %s", async (table) => {
       await expect(sidePool.query(`SELECT * FROM ${table} LIMIT 1`)).rejects.toThrow(
         new RegExp(`permission denied for table ${table}`),
       );
+    });
+
+    it("cannot INSERT, UPDATE or DELETE tenant_memberships", async () => {
+      await expect(sidePool.query("INSERT INTO tenant_memberships DEFAULT VALUES")).rejects.toThrow(
+        /permission denied/,
+      );
+      await expect(sidePool.query("UPDATE tenant_memberships SET role = role WHERE false")).rejects.toThrow(
+        /permission denied/,
+      );
+      await expect(sidePool.query("DELETE FROM tenant_memberships WHERE false")).rejects.toThrow(/permission denied/);
     });
 
     it.each(IDENTITY_TABLES)("cannot INSERT, UPDATE or DELETE %s", async (table) => {
@@ -121,6 +151,20 @@ describe("identity table privileges (issue #976)", () => {
         ip: "203.0.113.7",
       });
       expect(relogin.user.id).toBe(user.id);
+    });
+
+    it("creates the personal membership of a new user as alldots_data", async () => {
+      const user = await bootstrapFirstAccount(dataPool, SETUP_TOKEN, SETUP_TOKEN, {
+        email: "owner@example.test",
+        password: PASSWORD,
+      });
+
+      const { rows } = await adminPool.query<{ role: string; state: string }>(
+        `SELECT m.role, m.state FROM tenant_memberships m JOIN users u ON u.tenant_id = m.tenant_id AND u.id = m.user_id
+          WHERE u.id = $1`,
+        [user.id],
+      );
+      expect(rows).toEqual([{ role: "owner", state: "active" }]);
     });
 
     it("records a failed login attempt, which needs the inherited sequence access", async () => {

@@ -26,6 +26,10 @@ data class RecorderState(
     /** True while the screen must not be left: the take is open or its file is still on its way. */
     val busy: Boolean
         get() = phase != RecorderPhase.IDLE && phase != RecorderPhase.FAILED
+
+    /** Whether [RecorderAction.Retry] does something: a file that could not be read is chosen again, not retried. */
+    val canRetry: Boolean
+        get() = phase == RecorderPhase.FAILED && problem != RecorderProblem.IMPORT_FAILED
 }
 
 sealed interface RecorderAction {
@@ -39,10 +43,16 @@ sealed interface RecorderAction {
     /** Ends the take and sends it to the server. */
     data object Stop : RecorderAction
 
-    /** Throws away the take, or the file that failed to upload. */
+    /**
+     * Throws away the take or the file, also one on its way to the server, and gives up a question for the microphone
+     * nobody answered.
+     */
     data object Discard : RecorderAction
 
-    /** After a failure: sends the kept file again, or starts a new take when there is no file. */
+    /**
+     * After a failure: sends the kept file again, or starts a new take when there is no file. Only when
+     * [RecorderState.canRetry].
+     */
     data object Retry : RecorderAction
 
     /** Sends the audio or video file at [path] (outside the app) as a recording. Only when idle. */

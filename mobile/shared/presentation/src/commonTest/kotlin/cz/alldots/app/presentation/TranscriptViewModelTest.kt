@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -33,7 +34,7 @@ private val SEGMENTS = listOf(
     TranscriptSegment(2, "S3", "Speaker 3", "I need the logos by Friday.", 31.0, 40.0),
 )
 
-private fun detail(
+internal fun detail(
     items: List<TranscriptActionItem> = listOf(
         TranscriptActionItem(0, "Send the offer", "David", "2026-10-23", TranscriptActionState.OPEN, null, true),
         TranscriptActionItem(1, "Deliver the logos", "Petr", null, TranscriptActionState.ADDED, "t1", false),
@@ -63,7 +64,7 @@ private fun detail(
     blobId = blobId,
 )
 
-private class ScriptedTranscript(
+internal class ScriptedTranscript(
     details: List<ScriptedStep<TranscriptDetail>> = listOf({ RepositoryResult.Content(detail()) }),
     var candidates: ScriptedStep<List<TranscriptCandidate>> = {
         RepositoryResult.Content(
@@ -108,7 +109,7 @@ private class ScriptedTranscript(
     override suspend fun playback(blobId: String): RepositoryResult<PlaybackSource> = playback
 }
 
-private class LoggedPlayer : AudioPlayer {
+internal class LoggedPlayer : AudioPlayer {
     val log = mutableListOf<String>()
     var listener: PlayerListener? = null
 
@@ -210,9 +211,31 @@ class TranscriptViewModelTest : MainDispatcherTest() {
         runCurrent()
         val loaded = vm.state.value
         vm.onAction(TranscriptAction.Refresh)
-        assertEquals(loaded, vm.state.value)
+        assertEquals(loaded.copy(refreshing = true), vm.state.value)
         runCurrent()
         assertEquals(loaded, vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `a refresh is refreshing until the transcript is read again`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val repository = ScriptedTranscript(
+            details = listOf(
+                { RepositoryResult.Content(detail()) },
+                answersLate(gate, RepositoryResult.Content(detail().copy(name = "Renamed"))),
+            ),
+        )
+        val vm = viewModel(repository)
+        runCurrent()
+        assertEquals(false, vm.state.value.refreshing)
+        vm.onAction(TranscriptAction.Refresh)
+        runCurrent()
+        assertEquals(true, vm.state.value.refreshing)
+        assertEquals("Client meeting", vm.state.value.title)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(false, vm.state.value.refreshing)
+        assertEquals("Renamed", vm.state.value.title)
         vm.close()
     }
 
@@ -376,7 +399,9 @@ class TranscriptViewModelTest : MainDispatcherTest() {
             runCurrent()
             vm.onAction(TranscriptAction.Speaker.OpenMenu("S3"))
             assertEquals("S3", vm.state.value.speakerMenu)
+            assertTrue(vm.state.value.candidatesLoading)
             runCurrent()
+            assertFalse(vm.state.value.candidatesLoading)
             val shown = vm.state.value.candidates.map { it.personId to it.current }
             assertEquals(listOf("p3" to false, "p2" to true), shown)
             vm.onAction(TranscriptAction.Speaker.CloseMenu)
@@ -438,6 +463,45 @@ class TranscriptViewModelTest : MainDispatcherTest() {
         assertNull(vm.state.value.speakerMenu)
         vm.close()
     }
+
+    @Test fun `a refresh asked for while a change runs waits for it`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val repository = ScriptedTranscript(write = answersLate(gate, RepositoryResult.Content(Unit)))
+        val vm = viewModel(repository)
+        runCurrent()
+        vm.onAction(TranscriptAction.AddTask(0))
+        runCurrent()
+        vm.onAction(TranscriptAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.working)
+        assertEquals(1, repository.detailCalls.calls)
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.working)
+        assertEquals(3, repository.detailCalls.calls, "the read after the change and the refresh that waited")
+        vm.onAction(TranscriptAction.Undo(1))
+        runCurrent()
+        assertEquals(listOf("addTask:0", "removeTask:1"), repository.writes)
+        vm.close()
+    }
+
+    @Test fun `there is something to read once the recording is done or has words also when a search finds none`() =
+        runTest(dispatcher) {
+            val processing = detail(status = RecordingStatus.PROCESSING)
+            val cases = listOf(
+                detail().copy(segments = emptyList()) to true,
+                processing to true,
+                processing.copy(segments = emptyList()) to false,
+            )
+            for ((read, readable) in cases) {
+                val vm = viewModel(ScriptedTranscript(details = listOf({ RepositoryResult.Content(read) })))
+                assertFalse(vm.state.value.readable)
+                runCurrent()
+                vm.onAction(TranscriptAction.Search("nothing like it"))
+                assertEquals(readable, vm.state.value.readable)
+                vm.close()
+            }
+        }
 
     @Test fun `assigning without an open menu does nothing and taking the assignment back sends null`() =
         runTest(dispatcher) {

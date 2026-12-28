@@ -1,7 +1,7 @@
 // Views and curated view membership: view CRUD, `viewDeleteWithClient` for the approved-operation
 // executor, `view_items` add/remove/reorder/list, and the one-way user adoption of agent-owned views.
 import type { PoolClient } from "pg";
-import { runAfterCommit, withTransaction } from "../db/pool.js";
+import { assertMemberMayWrite, runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import type { ViewItemRow, ViewRow } from "../types.js";
@@ -56,7 +56,7 @@ export async function viewDeleteWithClient(
   actingUserId?: string,
 ): Promise<ViewRow> {
   await assertAuthenticatedAgentIdentity(client, actor);
-  const view = await viewsStore.getView(client, id);
+  const view = await viewsStore.getViewForUpdate(client, id);
   if (!view) throw new NotFoundError(`View ${id} not found`);
   assertViewWritable(view, actor);
   const deleted = await viewsStore.deleteView(client, id);
@@ -84,6 +84,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader,
     ): Promise<ViewRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined && input.databaseId) {
           await assertReaderDatabaseWrite(client, reader, input.databaseId);
         }
@@ -132,9 +133,10 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.reader !== undefined) await assertReaderViewWrite(client, input.reader, input.id);
         await assertAuthenticatedAgentIdentity(client, input.actor);
-        const view = await viewsStore.getView(client, input.id);
+        const view = await viewsStore.getViewForUpdate(client, input.id);
         if (!view) throw new NotFoundError(`View ${input.id} not found`);
         assertViewWritable(view, input.actor);
         assertSystemKeyWritable(input.config, input.actor);
@@ -171,6 +173,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.reader !== undefined) await assertReaderViewWrite(client, input.reader, input.id);
         return viewDeleteWithClient(client, input.id, input.actor, input.actingUserId);
       });
@@ -188,9 +191,10 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewItemRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.reader !== undefined) await assertReaderViewMemberWrite(client, input.reader, input.itemId);
         await assertAuthenticatedAgentIdentity(client, input.actor);
-        const view = await viewsStore.getView(client, input.viewId);
+        const view = await viewsStore.getViewForUpdate(client, input.viewId);
         if (!view) throw new NotFoundError(`View ${input.viewId} not found`);
         if (view.databaseId !== null) {
           throw new ValidationError("Only a curated view (databaseId = null) accepts view_items membership", {
@@ -211,9 +215,10 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<void> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.reader !== undefined) await assertReaderViewMemberWrite(client, input.reader, input.itemId);
         await assertAuthenticatedAgentIdentity(client, input.actor);
-        const view = await viewsStore.getView(client, input.viewId);
+        const view = await viewsStore.getViewForUpdate(client, input.viewId);
         if (!view) throw new NotFoundError(`View ${input.viewId} not found`);
         if (view.databaseId !== null) {
           throw new ValidationError("Only a curated view (databaseId = null) accepts view_items membership", {
@@ -235,9 +240,10 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewItemRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.reader !== undefined) await assertReaderViewMemberWrite(client, input.reader, input.itemId);
         await assertAuthenticatedAgentIdentity(client, input.actor);
-        const view = await viewsStore.getView(client, input.viewId);
+        const view = await viewsStore.getViewForUpdate(client, input.viewId);
         if (!view) throw new NotFoundError(`View ${input.viewId} not found`);
         if (view.databaseId !== null) {
           throw new ValidationError("Only a curated view (databaseId = null) accepts view_items membership", {

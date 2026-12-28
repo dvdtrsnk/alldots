@@ -11,6 +11,7 @@ struct WakeCodeCapture: View {
 
     // MARK: - State
     @StateObject private var scanner = DeviceCodeScanner()
+    @State private var delivered = false
 
     // MARK: - Body
     var body: some View {
@@ -25,7 +26,13 @@ struct WakeCodeCapture: View {
         .padding(Theme.Spacing.large)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.ignoresSafeArea())
-        .task { await scanner.run(onCode: captured) }
+        .task {
+            await scanner.run { code in
+                guard !delivered else { return }
+                delivered = true
+                captured(code)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(SleepIdentifiers.wakeCapture)
     }

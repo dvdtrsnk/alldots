@@ -5,6 +5,8 @@ public enum ServerEnvironment: Equatable, Sendable, CaseIterable {
 
     case production
     case development
+    /// The backend of one thread's preview; only a preview build offers it.
+    case preview
 }
 
 /// The debug menu's choice of deployment: `selected` is the one the next sign-in goes to, or the one being switched to

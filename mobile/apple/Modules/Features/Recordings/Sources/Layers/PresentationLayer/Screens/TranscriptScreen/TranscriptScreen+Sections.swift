@@ -13,23 +13,62 @@ extension TranscriptScreen {
 
     var contextSection: some View {
         Section {
-            if let eventId = state.eventId, let name = state.eventName ?? Optional(eventId) {
-                Button { viewModel.send(.openEvent) } label: {
-                    LabeledContent {
-                        Text(name).foregroundStyle(Theme.Colors.secondaryText)
-                    } label: {
-                        Text("transcript.context.event", bundle: .module)
-                    }
-                }
-                .listRowButton()
-                .accessibilityIdentifier(RecordingsIdentifiers.eventRow)
-            }
-            contextRow("transcript.context.project", values: state.project.map { [$0] } ?? [])
+            if state.eventId != nil { eventRow }
+            projectRow
             contextRow("transcript.context.company", values: state.company.map { [$0] } ?? [])
             contextRow("transcript.context.people", values: state.people)
         } footer: {
-            if state.eventId != nil { Text("transcript.context.note", bundle: .module) }
+            if state.eventId != nil && state.explainsSemp { Text("transcript.context.note", bundle: .module) }
         }
+    }
+
+    /// The event the recording belongs to; it opens the page of the event.
+    @ViewBuilder var eventRow: some View {
+        let row = LabeledContent {
+            Text(eventName).foregroundStyle(Theme.Colors.secondaryText)
+        } label: {
+            Text("transcript.context.event", bundle: .module)
+        }
+        Button { viewModel.send(.openEvent) } label: { row }
+            .listRowButton()
+            .accessibilityIdentifier(RecordingsIdentifiers.eventRow)
+    }
+
+    /// The project of the recording; it opens the choice of another one for a person who may change it.
+    @ViewBuilder var projectRow: some View {
+        if let action = state.projectRowAction {
+            Button { viewModel.send(action) } label: {
+                HStack(spacing: Theme.Spacing.small) {
+                    projectLabel
+                    Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(.tertiary)
+                }
+            }
+            .listRowButton()
+            .accessibilityIdentifier(RecordingsIdentifiers.projectRow)
+        } else {
+            projectLabel
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(RecordingsIdentifiers.projectRow)
+        }
+    }
+
+    var projectLabel: some View {
+        LabeledContent {
+            HStack(spacing: 4) {
+                if state.project?.inherited == true {
+                    Image(systemName: "link").foregroundStyle(Theme.Colors.accent)
+                }
+                Text(contextText(state.project.map { [$0] } ?? [])).foregroundStyle(Theme.Colors.secondaryText)
+                if state.project?.isShared == true { SharedProjectMark() }
+            }
+        } label: {
+            Text("transcript.context.project", bundle: .module)
+        }
+    }
+
+    var eventName: String {
+        let name = state.eventName.flatMap { $0.isEmpty ? nil : $0 }
+        return name ?? String(localized: "transcript.context.untitledEvent", bundle: .module)
     }
 
     func contextRow(_ title: LocalizedStringKey, values: [TranscriptContextItem]) -> some View {
@@ -73,7 +112,7 @@ extension TranscriptScreen {
         } header: {
             Text("transcript.actions", bundle: .module)
         } footer: {
-            Text("transcript.actions.note", bundle: .module)
+            if state.explainsSemp { Text("transcript.actions.note", bundle: .module) }
         }
     }
 
@@ -99,8 +138,12 @@ extension TranscriptScreen {
 
     @ViewBuilder
     func actionButton(_ item: TranscriptActionRow) -> some View {
+        if state.offersChanges { actionControl(item) }
+    }
+
+    func actionControl(_ item: TranscriptActionRow) -> some View {
         let done = item.state == .added || item.state == .noted
-        Button {
+        return Button {
             if done {
                 viewModel.send(.undo(itemId: item.id))
             } else if item.isMine {
@@ -109,7 +152,7 @@ extension TranscriptScreen {
                 viewModel.send(.follow(itemId: item.id))
             }
         } label: {
-            Text(actionLabel(item, done: done))
+            Text(actionLabel(item, done: done), bundle: .module)
         }
         .buttonStyle(.bordered)
         .tint(done ? .green : Theme.Colors.accent)
@@ -152,19 +195,7 @@ extension TranscriptScreen {
     func segmentRow(_ segment: TranscriptSegmentRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Button { viewModel.send(.openSpeakerMenu(speaker: segment.speaker)) } label: {
-                    HStack(spacing: 6) {
-                        Circle().fill(color(of: segment)).frame(width: 8, height: 8)
-                        Text(segment.label).font(.subheadline.weight(.semibold))
-                        if !segment.mapped {
-                            Text("transcript.assign", bundle: .module)
-                                .font(.caption)
-                                .foregroundStyle(Theme.Colors.accent)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(RecordingsIdentifiers.speakerPrefix + String(segment.index))
+                speakerLabel(segment)
                 Spacer()
                 Button { viewModel.send(.seek(seconds: segment.startsAt)) } label: {
                     Text(RecordingFormatting.clock(Int(segment.startsAt))).font(.caption.monospacedDigit())
@@ -178,6 +209,27 @@ extension TranscriptScreen {
         .listRowBackground(segment.active ? Theme.Colors.accent.opacity(0.12) : nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(RecordingsIdentifiers.segmentPrefix + String(segment.index))
+    }
+
+    /// Who speaks; it opens the menu that names the voice when the transcript offers changes.
+    @ViewBuilder
+    func speakerLabel(_ segment: TranscriptSegmentRow) -> some View {
+        let label = HStack(spacing: 6) {
+            Circle().fill(color(of: segment)).frame(width: 8, height: 8)
+            Text(segment.label).font(.subheadline.weight(.semibold))
+            if !segment.mapped && state.offersChanges {
+                Text("transcript.assign", bundle: .module)
+                    .font(.caption)
+                    .foregroundStyle(Theme.Colors.accent)
+            }
+        }
+        if state.offersChanges {
+            Button { viewModel.send(.openSpeakerMenu(speaker: segment.speaker)) } label: { label }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(RecordingsIdentifiers.speakerPrefix + String(segment.index))
+        } else {
+            label.accessibilityIdentifier(RecordingsIdentifiers.speakerPrefix + String(segment.index))
+        }
     }
 
     func color(of segment: TranscriptSegmentRow) -> Color {

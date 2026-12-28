@@ -11,7 +11,9 @@ import { NotFoundError, ProposalLockedError, ConflictError, ValidationError } fr
 import type { ItemRow } from "../types.js";
 import { publishInboxCardChange } from "./inboxCardsRealtime.js";
 import { lockInboxSource, tryLockInboxType } from "./inboxSourceGuard.js";
-import { resolveInboxTypeCardConfiguration, reserveInboxTypeCards } from "./inboxTypeCardReservation.js";
+import { JOURNAL_ENTRY_PROPERTY_KEYS } from "./journalEntryEnvelope.js";
+import { JOURNAL_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { primaryCardOf, resolveInboxTypeCardConfiguration, reserveInboxTypeCards } from "./inboxTypeCardReservation.js";
 import { LOCKED_PROPOSAL_STATUSES, PROCESSING_METHODS } from "./inboxTypesStore.js";
 import { appendHistoryEntry } from "./proposalHistory.js";
 import { parseUserOverrides, retainOverridesForEnvelope, type RetainedOverrides } from "./proposalOverrides.js";
@@ -68,8 +70,9 @@ export async function lockActiveInboxType(
 }
 
 /**
- * For a page the model picks it during the tick, so the destination is assumed to be the previous one when that was a
- * page too; the tick re-judges the manual values against the real envelope.
+ * A `journal` type's destination is the tenant's Journal database. For a page the model picks it during the tick, so
+ * the destination is assumed to be the previous one when that was a page too; the tick re-judges the manual values
+ * against the real envelope.
  */
 export async function destinationOfType(
   client: PoolClient,
@@ -89,6 +92,14 @@ export async function destinationOfType(
       propertyKeys: properties.map((property) => property.key),
     };
   }
+  if (method.success && method.data === "journal") {
+    const journal = await getDatabaseByModuleId(client, JOURNAL_MODULE_ID);
+    if (!journal) throw new Error(`No database seeded for owner_module_id '${JOURNAL_MODULE_ID}'`);
+    return {
+      envelope: { entityKind: "journalEntry", target: journal.id, properties: {} },
+      propertyKeys: JOURNAL_ENTRY_PROPERTY_KEYS,
+    };
+  }
   const page = previous?.entityKind === "pageContent" ? previous : null;
   return {
     envelope: { entityKind: "pageContent", target: page?.target ?? "", properties: page?.properties ?? {} },
@@ -97,7 +108,7 @@ export async function destinationOfType(
 }
 
 export function previousEnvelopeOf(card: ItemRow): PreviousEnvelope | null {
-  const stored = previousEnvelopeSchema.safeParse(card.properties.aiProposal ?? card.properties.proposal);
+  const stored = previousEnvelopeSchema.safeParse(card.properties.aiProposal);
   return stored.success ? stored.data : null;
 }
 
@@ -180,7 +191,8 @@ async function sendCardBack(
 
 /**
  * Runs in the caller's transaction. Locks in the tick write phase's order: the live Inbox item, the type (shared), then
- * the live card (`reserveInboxTypeCards`, 409 instead of waiting).
+ * the source's cards (`reserveInboxTypeCards`, 409 instead of waiting). Only the source's primary card is sent back; a
+ * locked split sibling still refuses the change.
  *
  * An unusable type (unknown, archived, deleted, or targeting a missing/archived database) is a `ValidationError` with
  * or without a card. A locked card is `ProposalLockedError`; a stale `ifVersion` is `version_conflict`; an `ifVersion`
@@ -205,7 +217,7 @@ export async function changeInboxItemTypeWithClient(
   ) {
     throw new ProposalLockedError();
   }
-  const card = cards[0] ?? null;
+  const card = primaryCardOf(cards);
   if (card === null && input.ifVersion !== undefined) {
     throw new ValidationError("'ifVersion' names a proposal card, and this item has none", { field: "ifVersion" });
   }

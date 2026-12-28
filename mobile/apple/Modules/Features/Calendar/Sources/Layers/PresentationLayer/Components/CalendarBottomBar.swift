@@ -87,11 +87,15 @@ private extension CalendarBottomBar {
 
     var invitationsLabel: Text {
         guard pendingInvitations > 0 else { return Text("calendar.invitations", bundle: .module) }
-        return Text(String(format: String(localized: "calendar.invitations.new", bundle: .module), pendingInvitations))
+        return Text(String(localized: "calendar.invitations.new \(pendingInvitations)", bundle: .module))
     }
 
     func clipboardText(_ clipboard: CalendarClipboard) -> String {
         let key = clipboard.mode == .cut ? "calendar.clipboard.cut" : "calendar.clipboard.copied"
-        return String(format: String(localized: String.LocalizationValue(key), bundle: .module), clipboard.title)
+        return String(
+            format: String(localized: String.LocalizationValue(key), bundle: .module),
+            locale: .current,
+            clipboard.title
+        )
     }
 }

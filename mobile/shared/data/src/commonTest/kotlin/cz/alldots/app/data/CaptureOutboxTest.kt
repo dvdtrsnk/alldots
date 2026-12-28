@@ -217,6 +217,25 @@ class CaptureOutboxTest {
             assertTrue(files().isEmpty())
         }
 
+    @Test fun `a capture waiting while a space is shared ended and lost is sent once`() = runTest {
+        val layer = layer()
+        layer.signIn()
+        offline()
+        assertEquals(RepositoryResult.Content(Unit), layer.add())
+        runCurrent()
+        val account = accountKey(OUTBOX_SESSION)
+
+        layer.itemMoved(account, "item-1", null, "s1")
+        layer.moveSpace(account, "s1", null, "project-1")
+        layer.forgetSpaces(account, setOf("s2"))
+        online()
+        server.log.clear()
+        assertTrue(layer.captures.send())
+
+        assertEquals(listOf("item c1"), server.log)
+        assertTrue(files().isEmpty())
+    }
+
     @Test fun `a new layer over the same directory sends the captures the files hold`() = runTest {
         val first = layer()
         first.signIn()

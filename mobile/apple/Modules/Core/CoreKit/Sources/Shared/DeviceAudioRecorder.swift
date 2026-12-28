@@ -45,11 +45,15 @@ extension DeviceAudioRecorder: @preconcurrency SharedSDK.AudioRecorder {
             ]
             let created = try AVAudioRecorder(url: file, settings: settings)
             created.isMeteringEnabled = true
-            guard created.record() else { return false }
+            guard created.record() else {
+                AudioSessionConfiguration.deactivate()
+                return false
+            }
             recorder = created
             startedAt = Date()
             return true
         } catch {
+            AudioSessionConfiguration.deactivate()
             return false
         }
     }
@@ -69,6 +73,7 @@ extension DeviceAudioRecorder: @preconcurrency SharedSDK.AudioRecorder {
         let started = startedAt ?? Date()
         self.recorder = nil
         startedAt = nil
+        AudioSessionConfiguration.deactivate()
         guard seconds > 0 else {
             try? FileManager.default.removeItem(at: recorder.url)
             return nil
@@ -82,6 +87,7 @@ extension DeviceAudioRecorder: @preconcurrency SharedSDK.AudioRecorder {
         recorder.deleteRecording()
         self.recorder = nil
         startedAt = nil
+        AudioSessionConfiguration.deactivate()
     }
 
     func delete(audio: SharedSDK.CapturedAudio) {

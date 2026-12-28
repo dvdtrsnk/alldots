@@ -20,6 +20,7 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "mail search",
@@ -29,8 +30,15 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     public: false,
     tenancy: "tenant",
   },
-  // prettier-ignore
-  { name: "mail thread detail", method: "GET", path: `/api/mail/threads/${EXAMPLE_ID}`, surface: "api", public: false, tenancy: "tenant" },
+  {
+    name: "mail thread detail",
+    method: "GET",
+    path: `/api/mail/threads/${EXAMPLE_ID}`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "read",
+  },
   {
     name: "mail draft create",
     method: "POST",
@@ -78,6 +86,7 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "mail draft attachment add",
@@ -136,9 +145,42 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     tenancy: "tenant",
   },
   {
+    name: "mail thread space project set",
+    method: "PUT",
+    path: `/api/mail/threads/${EXAMPLE_ID}/space-project`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
+  {
+    name: "mail thread space project clear",
+    method: "DELETE",
+    path: `/api/mail/threads/${EXAMPLE_ID}/space-project`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
+  {
+    name: "mail thread project remove",
+    method: "DELETE",
+    path: `/api/mail/threads/${EXAMPLE_ID}/project?projectId=${EXAMPLE_ID}`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "write",
+  },
+  {
+    name: "mail thread space task create",
+    method: "POST",
+    path: `/api/mail/threads/${EXAMPLE_ID}/space-tasks`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
+  {
     name: "mailbox removal impact",
     method: "GET",
-    path: "/api/mail/mailboxes/00000000-0000-0000-0000-000000000000/removal-impact",
+    path: `/api/mail/mailboxes/${EXAMPLE_ID}/removal-impact`,
     surface: "api",
     public: false,
     tenancy: "tenant",
@@ -151,7 +193,7 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     public: true,
     tenancy: "anonymous",
     publicReason:
-      "Issue #198: Microsoft Graph itself calls this with no session to deliver subscription validation and change notifications; each notification's clientState (checked in constant time) is the receiver's own authenticity check, not a session.",
+      "Microsoft Graph itself calls this with no session to deliver subscription validation and change notifications; each notification's clientState (checked in constant time) is the receiver's own authenticity check, not a session.",
   },
   {
     name: "mail oauth start",
@@ -177,7 +219,7 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     public: true,
     tenancy: "anonymous",
     publicReason:
-      "Issue gh-1686: Google or Microsoft redirects the browser here after the sign-in, before the app holds the result, so no session is required. The handler reads no session and writes nothing. It reads only the state's redirect target, routed to its tenant by the state hash through route_mail_oauth_state, and passes the code and state on (as JSON, or as a 302 to alldots://oauth for a state started with redirectTarget app); the authenticated POST /api/mail/mailboxes/oauth/complete checks the state against the signed-in user.",
+      "Google or Microsoft redirects the browser here after the sign-in, before the app holds the result, so no session is required. The handler reads no session and writes nothing. It reads only the state's redirect target, routed to its tenant by the state hash through route_mail_oauth_state, and passes the code and state on (as JSON, or as a 302 to alldots://oauth for a state started with redirectTarget app); the authenticated POST /api/mail/mailboxes/oauth/complete checks the state against the signed-in user.",
   },
   {
     name: "mail summary",
@@ -234,11 +276,21 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "mail attachment save",
     method: "POST",
     path: `/api/mail/messages/${EXAMPLE_ID}/attachments/${EXAMPLE_ID}/save`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "write",
+  },
+  {
+    name: "mail attachment copy to space",
+    method: "POST",
+    path: `/api/mail/messages/${EXAMPLE_ID}/attachments/${EXAMPLE_ID}/copy-to-space`,
     surface: "api",
     public: false,
     tenancy: "tenant",

@@ -39,8 +39,8 @@ export interface ReviseProposalFromThreadInput {
   properties: Record<string, unknown>;
   message?: string;
   /**
-   * The `updatedAt` the assistant composed from. A card changed since (user edit or tick) is refused with a
-   * `ConflictError`, so a stale envelope never overwrites a newer manual value.
+   * The `version` (the decimal counter string of the card row) the assistant composed from. A card changed since (user
+   * edit or tick) is refused with a `ConflictError`, so a stale envelope never overwrites a newer manual value.
    */
   ifVersion?: string;
   /** Addresses the realtime invalidation of the write. */
@@ -74,8 +74,8 @@ export async function assertCardOfSubject(
  * Revises a card from its Inbox item thread under its row lock, from the whole envelope the assistant composed.
  * Overrides follow `retainOverridesForThreadRevision`; `proposal` is validated as confirm validates it. The history
  * gains a `threadRevision` entry. `ifVersion` is checked after the subject check, so it reveals nothing about another
- * item's card. A card whose stored envelope writes to a database of a disabled app module, and a revised envelope
- * that does, are refused with 403 `app_module_disabled` after the subject check. A refused call writes nothing.
+ * item's card. A card that targets a closed database (`assertProposalTargetsOpen`), and a revised envelope that writes
+ * to one, are refused with 403 `app_module_disabled` after the subject check. A refused call writes nothing.
  */
 export async function reviseProposalFromThreadWithClient(
   client: PoolClient,

@@ -2,57 +2,32 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.core.InMemorySessionStorage
-import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.AppModule
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.RepositoryResult
-import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.domain.note.PageChanges
 import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.application.ApplicationCallPipeline
-import io.ktor.server.application.call
-import io.ktor.server.application.install
-import io.ktor.server.cio.CIO
-import io.ktor.server.engine.EmbeddedServer
-import io.ktor.server.engine.embeddedServer
-import io.ktor.server.request.path
-import io.ktor.server.response.respond
-import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
-import io.ktor.server.routing.patch
-import io.ktor.server.routing.post
-import io.ktor.server.routing.routing
 import io.ktor.server.websocket.DefaultWebSocketServerSession
-import io.ktor.server.websocket.WebSockets
-import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -60,13 +35,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private const val WAIT_MILLIS = 10_000L
-// Long enough for a reconnect after the test's 50 ms delay, which then never happens.
-private const val QUIET_MILLIS = 600L
 // Longer than a test waits for anything, so a read that is not given up on its own bound fails the test.
 private const val STALL_MILLIS = 60_000L
-private const val SCHEMA = """{"databases":[{"databaseId":"db-events","key":"events"},""" +
-    """{"databaseId":"db-mailboxes","key":"mailboxes"},{"databaseId":"db-notes","key":"notes"}]}"""
 
 private fun itemFrame(databaseId: String) =
     """{"type":"invalidate","scope":"item","databaseId":"$databaseId","itemId":"i1","op":"update",""" +
@@ -78,14 +48,7 @@ private fun docFrame(itemId: String) =
 
 private const val SCHEMA_WITH_TASKS = """{"databases":[{"databaseId":"db-events","key":"events"},""" +
     """{"databaseId":"db-tasks","key":"tasks"}]}"""
-private const val APP_MODULES_FRAME = """{"type":"invalidate","scope":"appModules"}"""
 private val NO_ANSWER = ApiResponse.Failure(FailureKind.UNAVAILABLE, null)
-
-private fun appModulesBody(books: Boolean) = """{"modules":[{"key":"books","enabled":$books},""" +
-    """{"key":"movies","enabled":true},{"key":"recipes","enabled":false}]}"""
-
-private const val BOOKS_QUERY = "/api/databases/db-books/query"
-private const val BOOKS_PAGE = """{"items":[{"id":"b1"}],"nextCursor":null}"""
 
 private fun appModulesOf(books: Boolean) = listOf(
     AppModule(AppModuleKey.BOOKS, books),
@@ -93,135 +56,10 @@ private fun appModulesOf(books: Boolean) = listOf(
     AppModule(AppModuleKey.RECIPES, enabled = false),
 )
 
-/** A window of the app: its api over an offline layer, and the sync socket of that api. */
-private class OfflineWindow(
-    val store: OfflineStore,
-    val layer: OfflineLayer,
-    val api: AuthenticatedApi,
-    val socket: SyncSocket,
-)
-
 private fun notificationFrame(kind: String) =
     """{"type":"notification","notification":{"id":"n1","userId":"u1","kind":"$kind"}}"""
 
-/**
- * A `WS /api/sync`, `GET /api/schema`, `GET /api/app-modules` and `GET /api/auth/session` on the loopback interface; it
- * can be stopped and started on its port. With [handshakeStatus] set, the socket's handshake is refused with that
- * status instead, and [sessionStatus] is what the session check answers. [switchBooks] is the Books app module being
- * switched: the list answers it, and the query of the Books database answers its items or `404`, as the server does for
- * a closed database. With [appModulesReply] set, the read of the list answers that status and body instead, and with
- * [appModulesStallMillis] set it answers only after that long.
- */
-private class FakeSyncServer(val port: Int) {
-    val connections = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
-    val authorizations = Channel<String?>(Channel.UNLIMITED)
-    val closes = Channel<CloseReason?>(Channel.UNLIMITED)
-    val refusedHandshakes = Channel<Unit>(Channel.UNLIMITED)
-    var handshakeStatus: HttpStatusCode? = null
-    var sessionStatus: HttpStatusCode = HttpStatusCode.OK
-    @Volatile var schema = SCHEMA
-    @Volatile var appModulesReply: Pair<HttpStatusCode, String>? = null
-    @Volatile var appModulesStallMillis = 0L
-    @Volatile private var books = true
-    val schemaReads = AtomicInteger()
-    val appModulesReads = AtomicInteger()
-    private var server: EmbeddedServer<*, *>? = null
-
-    fun start() {
-        server = embeddedServer(CIO, port = port, host = "127.0.0.1") {
-            install(WebSockets)
-            // Answers before the WebSocket route, as the sync server refuses an upgrade before any socket exists.
-            intercept(ApplicationCallPipeline.Plugins) {
-                val refused = handshakeStatus
-                if (refused != null && call.request.path() == "/api/sync") {
-                    refusedHandshakes.send(Unit)
-                    call.respond(refused)
-                    finish()
-                }
-            }
-            routing {
-                get("/api/schema") {
-                    schemaReads.incrementAndGet()
-                    call.respondText(schema, ContentType.Application.Json)
-                }
-                get("/api/auth/session") { call.respondText("{}", ContentType.Application.Json, sessionStatus) }
-                get("/api/app-modules") {
-                    appModulesReads.incrementAndGet()
-                    if (appModulesStallMillis > 0) delay(appModulesStallMillis)
-                    val (status, body) = appModulesReply ?: (HttpStatusCode.OK to appModulesBody(books))
-                    call.respondText(body, ContentType.Application.Json, status)
-                }
-                patch("/api/app-modules") {
-                    call.respondText(appModulesBody(books), ContentType.Application.Json)
-                }
-                post(BOOKS_QUERY) {
-                    if (books) {
-                        call.respondText(BOOKS_PAGE, ContentType.Application.Json)
-                    } else {
-                        call.respond(HttpStatusCode.NotFound)
-                    }
-                }
-                webSocket("/api/sync") {
-                    authorizations.send(call.request.headers[HttpHeaders.Authorization])
-                    connections.send(this)
-                    for (ignored in incoming) Unit
-                    closes.send(closeReason.await())
-                }
-            }
-        }.start(wait = false)
-    }
-
-    fun switchBooks(on: Boolean) {
-        books = on
-    }
-
-    /** Stops answering, as a network that went away: open sockets end without a close frame from the client. */
-    fun stop() {
-        server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
-        server = null
-    }
-}
-
-class SyncSocketTest {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val server = FakeSyncServer(ServerSocket(0).use { it.localPort })
-    private val storage = InMemorySessionStorage()
-    private val changes = SyncChanges()
-    private var rejected = 0
-    private val raises = SyncTopic.entries.associateWith { Channel<Unit>(Channel.UNLIMITED) }
-
-    private val socket = SyncSocket(
-        AuthenticatedApi(ApiClient(), storage) { rejected += 1 },
-        changes,
-        scope,
-        reconnectDelay = { 50L },
-        coalesceMillis = 200L,
-    )
-
-    init {
-        raises.forEach { (topic, channel) -> scope.launch { changes.changes(topic).collect { channel.send(Unit) } } }
-    }
-
-    @AfterTest fun tearDown() {
-        socket.stop()
-        server.stop()
-        scope.cancel()
-    }
-
-    private fun signIn() = storage.save(StoredSession("http://127.0.0.1:${server.port}", "tok"))
-
-    private suspend fun raised(topic: SyncTopic) = withTimeout(WAIT_MILLIS) { raises.getValue(topic).receive() }
-
-    private suspend fun everyTopicRaised() = SyncTopic.entries.forEach { raised(it) }
-
-    private fun pendingRaises(topic: SyncTopic): Int {
-        var count = 0
-        while (raises.getValue(topic).tryReceive().isSuccess) count += 1
-        return count
-    }
-
-    private suspend fun connection() = withTimeout(WAIT_MILLIS) { server.connections.receive() }
-
+internal class SyncSocketTest : SyncSocketHarness() {
     @Test fun `connects with the stored session and raises the topics its frames concern`() = runBlocking<Unit> {
         server.start()
         signIn()
@@ -290,7 +128,7 @@ class SyncSocketTest {
             offlineSocket.start()
             val session = connection()
             everyTopicRaised()
-            assertEquals(SCHEMA, api.schemaBody())
+            assertEquals(SYNC_SCHEMA, api.schemaBody())
             schemaReadsReach(1)
             server.schema = SCHEMA_WITH_TASKS
 
@@ -365,12 +203,12 @@ class SyncSocketTest {
             offlineSocket.start()
             val session = connection()
             everyTopicRaised()
-            assertEquals(SCHEMA, api.schemaBody())
+            assertEquals(SYNC_SCHEMA, api.schemaBody())
             // A request that got no answer makes the device offline: a frame then ends that and tells the windows.
             val stored = checkNotNull(storage.load())
             layer.read(stored, ApiRequest(HttpMethod.Get, "/api/overview")) { NO_ANSWER }
             val schemaKey = ApiRequest(HttpMethod.Get, "/api/schema").key()
-            assertEquals(SCHEMA, store.answers.answer(accountKey(stored), schemaKey)?.body)
+            assertEquals(SYNC_SCHEMA, store.answers.answer(accountKey(stored), schemaKey)?.body)
 
             // The store is busy, as when another window of the process is writing to it: the clear has to wait.
             val busy = CountDownLatch(1)
@@ -409,51 +247,15 @@ class SyncSocketTest {
         offlineSocket.start()
         val session = connection()
         everyTopicRaised()
-        assertEquals(SCHEMA, api.schemaBody())
+        assertEquals(SYNC_SCHEMA, api.schemaBody())
         server.schema = SCHEMA_WITH_TASKS
 
         session.send(Frame.Text(itemFrame("db-events")))
         raised(SyncTopic.CALENDAR)
 
-        assertEquals(SCHEMA, api.schemaBody())
+        assertEquals(SYNC_SCHEMA, api.schemaBody())
         schemaReadsReach(2)
         offlineSocket.stop()
-    }
-
-    private fun offlineWindow(
-        readTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS,
-        directory: String = newTestDirectory(),
-    ): OfflineWindow {
-        val store = OfflineStore(directory)
-        val layer = OfflineLayer(store, scope)
-        val api = AuthenticatedApi(ApiClient(), storage, offline = layer) { rejected += 1 }
-        val socket = SyncSocket(
-            api,
-            changes,
-            scope,
-            { 50L },
-            200L,
-            layer,
-            appModulesReadTimeoutMillis = readTimeoutMillis,
-        )
-        return OfflineWindow(store, layer, api, socket)
-    }
-
-    private suspend fun OfflineWindow.readBooks() = api.send(HttpMethod.Post, BOOKS_QUERY, body = "{}")
-
-    private suspend fun OfflineWindow.keptBooksPage(): KeptAnswer? {
-        val key = ApiRequest(HttpMethod.Post, BOOKS_QUERY, body = "{}").key()
-        return store.answers.answer(accountKey(checkNotNull(storage.load())), key)
-    }
-
-    /** The server goes away, [change] happens while it is away, and the window's socket connects again. */
-    private suspend fun whileTheSocketIsDown(change: () -> Unit) {
-        server.stop()
-        assertNull(withTimeoutOrNull(QUIET_MILLIS) { server.connections.receive() })
-        change()
-        server.start()
-        connection()
-        everyTopicRaised()
     }
 
     @Test fun `a connect after a switch that no frame told shows the app module as switched and drops what was kept`() =

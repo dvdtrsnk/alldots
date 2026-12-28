@@ -111,27 +111,14 @@ extension DeviceAlarmScheduler {
     static func reminderAlert(title: String) -> AlarmPresentation.Alert {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = trimmed.isEmpty ? finished("alarm.task.title") : LocalizedStringResource(stringLiteral: trimmed)
-        if #available(iOS 26.1, *) {
-            return AlarmPresentation.Alert(title: text)
-        }
-        let stop = AlarmButton(text: finished("alarm.stop"), textColor: .white, systemImageName: "stop.circle")
-        return AlarmPresentation.Alert(title: text, stopButton: stop)
+        return AlarmPresentation.Alert(title: text)
     }
 
     static func alert(opensWakeGuard: Bool) -> AlarmPresentation.Alert {
         let title = finished("alarm.sleep.title")
         let scan: AlarmButton? = opensWakeGuard ? scanButton : nil
         let behavior: AlarmPresentation.Alert.SecondaryButtonBehavior? = opensWakeGuard ? .custom : nil
-        if #available(iOS 26.1, *) {
-            return AlarmPresentation.Alert(title: title, secondaryButton: scan, secondaryButtonBehavior: behavior)
-        }
-        let stop = AlarmButton(text: finished("alarm.stop"), textColor: .white, systemImageName: "stop.circle")
-        return AlarmPresentation.Alert(
-            title: title,
-            stopButton: stop,
-            secondaryButton: scan,
-            secondaryButtonBehavior: behavior
-        )
+        return AlarmPresentation.Alert(title: title, secondaryButton: scan, secondaryButtonBehavior: behavior)
     }
 
     static var scanButton: AlarmButton {

@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import type { Queryable } from "../db/pool.js";
+import { assertMemberMayWrite, type Queryable } from "../db/pool.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { ConflictError, NotFoundError } from "../errors.js";
 import { assertKnownValue } from "../dbRowValidation.js";
@@ -14,9 +14,10 @@ type DocDbRow = {
   created_at: Date;
   last_edited_at: Date | null;
   last_edited_by: string | null;
+  last_edited_by_user: string | null;
 };
 
-const DOC_COLUMNS = "id, item_id, kind, created_at, last_edited_at, last_edited_by";
+const DOC_COLUMNS = "id, item_id, kind, created_at, last_edited_at, last_edited_by, last_edited_by_user";
 const CREATED_BY_VALUES: readonly CreatedBy[] = ["user", "ai_agent", "system"];
 
 function mapDocRow(row: DocDbRow): DocRow {
@@ -30,6 +31,7 @@ function mapDocRow(row: DocDbRow): DocRow {
       row.last_edited_by === null
         ? null
         : assertKnownValue(CREATED_BY_VALUES, row.last_edited_by, "doc last edited by"),
+    lastEditedByUserId: row.last_edited_by_user,
   };
 }
 
@@ -38,8 +40,19 @@ export async function getDocByItemId(client: Queryable, itemId: string): Promise
   return rows[0] ? mapDocRow(rows[0]) : null;
 }
 
+/** Clears `last_edited_by_user` of the current tenant's documents that name `userId`; returns how many. */
+export async function clearDocEditorUser(client: Queryable, userId: string): Promise<number> {
+  const result = await client.query("UPDATE docs SET last_edited_by_user = NULL WHERE last_edited_by_user = $1", [
+    userId,
+  ]);
+  return result.rowCount ?? 0;
+}
+
 export async function getDocById(client: Queryable, docId: string): Promise<DocRow | null> {
-  const { rows } = await client.query<DocDbRow>(`SELECT ${DOC_COLUMNS} FROM docs WHERE id = $1`, [docId]);
+  const { rows } = await client.query<DocDbRow>(
+    `SELECT ${DOC_COLUMNS} FROM docs WHERE id = $1 AND item_id IS NOT NULL`,
+    [docId],
+  );
   return rows[0] ? mapDocRow(rows[0]) : null;
 }
 
@@ -49,6 +62,7 @@ export async function getDocById(client: Queryable, docId: string): Promise<DocR
  * Creation requires a live item here (a trashed one fails like a missing one; the foreign key alone would accept
  * it). An existing doc is returned whatever the item's state, so a trashed page stays restorable. `ON CONFLICT DO NOTHING`
  * without a target makes every unique index an arbiter, so concurrent first writes converge on the winner's row.
+ * Creating the document is a write, so a viewer's scope is refused before it; returning an existing one is not.
  */
 export async function getOrCreateDoc(client: Queryable, itemId: string, kind: DocKind): Promise<DocRow> {
   const existing = await getDocByItemId(client, itemId);
@@ -62,6 +76,7 @@ export async function getOrCreateDoc(client: Queryable, itemId: string, kind: Do
     return existing;
   }
 
+  assertMemberMayWrite();
   const [item] = await getItemsByIds(client, [itemId]);
   if (!item) throw new NotFoundError(`Item ${itemId} not found`, { itemId });
 

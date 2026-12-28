@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.SharedRecord
 import cz.alldots.app.domain.Author
 import cz.alldots.app.domain.BlobRef
 import cz.alldots.app.domain.CollectionDatabase
@@ -15,8 +16,20 @@ import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
+import cz.alldots.app.domain.tenantOf
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+
+/** Whose record a copy of a health record is and what the person may do with it. */
+@Serializable
+internal data class SharedRecordDto(
+    val userId: String,
+    val displayName: String? = null,
+    val mine: Boolean,
+    val canRemove: Boolean,
+) {
+    fun toCore() = SharedRecord(userId, displayName, mine, canRemove)
+}
 
 /**
  * One item as the item routes answer it; the values are decoded by the properties of its database. [version] is the
@@ -32,7 +45,12 @@ internal data class CollectionItemDto(
     val derived: DerivedDto? = null,
     val blobs: Map<String, BlobDto> = emptyMap(),
     val createdAt: String = "",
+    val updatedAt: String = "",
     val version: String = "",
+    val createdBy: String? = null,
+    val lastEditedBy: String? = null,
+    val calendarLock: String? = null,
+    val sharedRecord: SharedRecordDto? = null,
 ) {
     fun toDomain(database: CollectionDatabase): CollectionItem {
         val values = LinkedHashMap<String, FieldValue>()
@@ -45,7 +63,11 @@ internal data class CollectionItemDto(
             if (value != null) values[property.key] = value
         }
         derived?.apply(values, database)
-        return CollectionItem(id, databaseId, values, originsOf(), createdAt, version)
+        return CollectionItem(
+            id, databaseId, values, originsOf(), createdAt, version, createdBy, lastEditedBy,
+            calendarLock = eventLockOf(calendarLock),
+            sharedRecord = sharedRecord?.toCore(),
+        ).copy(updatedAt = updatedAt)
     }
 
     private fun targetsOf(targets: List<CollectionRelationTargetDto>): FieldValue =
@@ -68,8 +90,10 @@ internal data class CollectionRelationTargetDto(
     val title: String = "",
     val color: String? = null,
     val hidden: Boolean = false,
+    /** The space the target is in, for one of a shared project that the answer of the personal tenant names no more. */
+    val spaceId: String? = null,
 ) {
-    fun toDomain(): RelationTarget = RelationTarget(id, databaseKey, title, color)
+    fun toDomain(): RelationTarget = RelationTarget(id, databaseKey, title, color, tenant = tenantOf(spaceId))
 }
 
 @Serializable
@@ -173,7 +197,12 @@ internal data class RelatedDto(
     )
 }
 
-/** `GET /api/items/:id/delete-impact`. */
+/**
+ * `GET /api/items/:id/delete-impact`. For a project the server also lists its direct live children as the one
+ * `projects` row of [related], which is the same projects [subprojects] counts. The row is left out of the domain
+ * model, so a confirmation names the children once, as the projects the delete leaves without a parent, and not again
+ * as something the delete reaches.
+ */
 @Serializable
 internal data class DeleteImpactDto(
     val related: List<ImpactCollectionDto> = emptyList(),
@@ -183,15 +212,19 @@ internal data class DeleteImpactDto(
     val seriesInstanceCount: Int = 0,
     val attachmentCount: Int = 0,
     val hostEventCount: Int = 0,
+    val subprojects: Int = 0,
 ) {
     fun toDomain(): DeleteImpact = DeleteImpact(
-        related = related.map { ImpactCollection(it.databaseKey, it.count) },
+        related = related
+            .filterNot { subprojects > 0 && it.databaseKey == WorkKeys.PROJECTS }
+            .map { ImpactCollection(it.databaseKey, it.count) },
         nestedItems = subtreeItemCount,
         nestedPages = subtreePageCount,
         takenOverValues = linksToOwn.size,
         seriesInstances = seriesInstanceCount,
         attachments = attachmentCount,
         hostEvents = hostEventCount,
+        subprojects = subprojects,
     )
 }
 

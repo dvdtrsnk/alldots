@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.SleepNightChange
 import cz.alldots.app.domain.SleepPlanChange
 import cz.alldots.app.domain.SleepSettingsChange
+import cz.alldots.app.domain.SleepShortcutTrigger
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -23,6 +24,18 @@ internal fun SleepSettingsChange.toProperties(): JsonObject = buildJsonObject {
     goalMinutes?.let { put("goalMinutes", it) }
     prepReminder?.let { put("prepReminder", it) }
     prepReminderMinutes?.let { put("prepReminderMinutes", it) }
+    wakeRequiresCode?.let { put("wakeRequiresCode", it) }
+    wakeCodes?.let { codes -> put("wakeCodes", JsonArray(codes.map(::JsonPrimitive))) }
+    turnsOffSleepFocus?.let { put("turnsOffSleepFocus", it) }
+    shortcutTriggers?.let { triggers -> put("shortcutTriggers", JsonArray(triggers.map { it.toWire() })) }
+}
+
+private fun SleepShortcutTrigger.toWire(): JsonObject = buildJsonObject {
+    put("id", id)
+    put("anchor", TRIGGER_ANCHORS.entries.first { it.value == anchor }.key)
+    put("offsetMinutes", offsetMinutes)
+    put("code", code)
+    put("kind", TRIGGER_KINDS.entries.first { it.value == kind }.key)
 }
 
 internal fun SleepPlanChange.toProperties(): JsonObject = buildJsonObject {
@@ -44,4 +57,5 @@ internal fun SleepNightChange.toBody(): String = buildJsonObject {
         wake?.let { put("wakeTime", it.toString()) }
         alarm?.let { put("alarm", it) }
     }
+    skippedTriggerIds?.let { ids -> put("skippedTriggerIds", JsonArray(ids.map(::JsonPrimitive))) }
 }.toString()

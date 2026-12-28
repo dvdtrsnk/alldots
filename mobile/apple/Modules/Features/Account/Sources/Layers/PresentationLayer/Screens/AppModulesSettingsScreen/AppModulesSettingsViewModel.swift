@@ -10,6 +10,7 @@ final class AppModulesSettingsViewModel: ObservableObject {
 
     // MARK: - Dependencies
     private let model: any AppModulesSettingsScreenModel
+    private let router: any AccountRouting
 
     // MARK: - Published Properties
     @Published private(set) var state: AppModulesSettingsState
@@ -19,8 +20,9 @@ final class AppModulesSettingsViewModel: ObservableObject {
     @Published private(set) var failure: Failed?
 
     // MARK: - Init
-    init(model: any AppModulesSettingsScreenModel) {
+    init(model: any AppModulesSettingsScreenModel, router: any AccountRouting) {
         self.model = model
+        self.router = router
         state = model.state
     }
 
@@ -54,6 +56,10 @@ final class AppModulesSettingsViewModel: ObservableObject {
 
     func cancelOff() {
         confirmingOff = nil
+    }
+
+    func openAppBlockingSettings() {
+        router.showAppBlockingSettings()
     }
 
     func dismissFailure() {

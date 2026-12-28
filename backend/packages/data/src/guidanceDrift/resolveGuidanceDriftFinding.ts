@@ -1,10 +1,11 @@
 import type { PoolClient } from "pg";
 import { parseProjectAgentGuidanceMarkdown, validateGuidanceDriftContradiction } from "@alldots/shared";
 import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
+import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
-import { saveGuidanceSections } from "../projectAgentGuidance/projectAgentGuidanceSections.js";
+import { requireGuidanceEditor, saveGuidanceSections } from "../projectAgentGuidance/projectAgentGuidanceSections.js";
 import { writeNotification } from "../notifications/notify.js";
+import { holdLiveProject } from "../projects/projectHold.js";
 import { resolveGuidanceDriftProblem } from "../semp/guidanceProblemWriter.js";
 import { agentGuidanceDriftFindingsStore } from "./agentGuidanceDriftFindingsStore.js";
 
@@ -29,12 +30,13 @@ export async function resolveGuidanceDriftFinding(
   const projectId = found.rows[0]?.project_item_id;
   if (!projectId || (await isAppModuleSatellite(tx, projectId)))
     throw new NotFoundError("Guidance drift finding not found");
+  // Before the guidance row: a move of the project takes the two in this order.
+  await holdLiveProject(tx, projectId);
   const guidance = await projectAgentGuidanceStore.loadForUpdate(tx, projectId);
   if (!guidance) throw new NotFoundError("Guidance drift finding not found");
   const sections = parseProjectAgentGuidanceMarkdown(guidance.markdown);
   const current = { sections, updatedAt: guidance.updatedAt, ownerUserId: guidance.ownerUserId };
-  if (guidance.ownerUserId !== input.actorUserId)
-    throw new ForbiddenError("Guidance owner required", undefined, "owner_violation");
+  await requireGuidanceEditor(tx, guidance.ownerUserId, input.actorUserId);
   if (guidance.updatedAt !== input.expectedGuidanceUpdatedAt) throw new ConflictError("Guidance changed", { current });
   const locked = await tx.query<{ payload: unknown; fingerprint: string }>(
     "SELECT payload, fingerprint FROM agent_guidance_drift_findings WHERE id = $1 AND project_item_id = $2 AND status = 'active' FOR UPDATE",
@@ -61,6 +63,7 @@ export async function resolveGuidanceDriftFinding(
       projectItemId: projectId,
       sections: amended,
       expectedUpdatedAt: input.expectedGuidanceUpdatedAt,
+      amends: true,
     });
     if (result.updatedAt === null) throw new Error("Saved guidance disappeared");
     saved = { sections: result.sections, updatedAt: result.updatedAt };

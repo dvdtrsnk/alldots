@@ -60,7 +60,9 @@ extension SharedJournalScreenModel {
             shown: state.shown.map(JournalSelection.init),
             before: state.before.map(JournalPeriodContent.init),
             after: state.after.map(JournalPeriodContent.init),
-            attachment: state.attachment.map(AttachmentPreview.init)
+            attachment: state.attachment.map(AttachmentPreview.init),
+            transcriptsEnabled: state.transcriptsEnabled,
+            unavailableProjects: state.unavailableProjects
         )
     }
 
@@ -68,6 +70,7 @@ extension SharedJournalScreenModel {
         switch action {
         case .retry: SharedSDK.JournalActionRetry.shared
         case .select(let kind, let start): SharedSDK.JournalActionSelect(kind: kind.shared, start: start)
+        case .openPage(let ref): SharedSDK.JournalActionOpenPage(ref: ref.shared)
         case .goToday: SharedSDK.JournalActionGoToday.shared
         case .turn(let steps): SharedSDK.JournalActionTurn(steps: Int32(steps))
         case .showAxisAround(let day): SharedSDK.JournalActionShowAxisAround(day: day)
@@ -82,9 +85,10 @@ extension SharedJournalScreenModel {
 
     static func effect(_ effect: any SharedSDK.JournalEffect) -> JournalEffect {
         switch onEnum(of: effect) {
-        case .openEvent(let openEvent): .openEvent(id: openEvent.id)
+        case .openEvent(let openEvent): .openEvent(id: openEvent.id, spaceId: openEvent.spaceId)
         case .openInbox: .openInbox
-        case .openItem(let openItem): .openItem(itemId: openItem.itemId, databaseKey: openItem.databaseKey)
+        case .openItem(let openItem):
+            .openItem(itemId: openItem.itemId, databaseKey: openItem.databaseKey, spaceId: openItem.spaceId)
         }
     }
 }

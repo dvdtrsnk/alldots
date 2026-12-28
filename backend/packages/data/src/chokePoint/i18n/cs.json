@@ -4,5 +4,7 @@
   "agentTool.heartbeat.trigger.label": "Spuštění heartbeatu",
   "agentTool.heartbeat.create.label": "Vytvoření heartbeatu",
   "agentTool.heartbeat.update.label": "Změna heartbeatu",
-  "agentTool.heartbeat.setEnabled.label": "Zapnutí a vypnutí heartbeatu"
+  "agentTool.heartbeat.setEnabled.label": "Zapnutí a vypnutí heartbeatu",
+  "agentTool.project.agentRun.start.label": "Předání práce agentovi ve sdíleném projektu",
+  "agentTool.project.agentRun.get.label": "Práce předaná do sdílených projektů"
 }

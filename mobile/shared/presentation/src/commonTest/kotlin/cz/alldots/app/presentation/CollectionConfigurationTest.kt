@@ -115,6 +115,17 @@ class CollectionConfigurationTest : MainDispatcherTest() {
             files.close()
         }
 
+    @Test fun `a collection whose title the server gives creates nothing`() = runTest(dispatcher) {
+        val journal = booksDatabase("journal")
+        val vm = viewModel(
+            journal.copy(properties = journal.properties.map { it.copy(system = it.kind == PropertyKind.TITLE) }),
+        )
+        runCurrent()
+        assertFalse(vm.state.value.canCreate)
+        assertFalse(vm.state.value.canUpload)
+        vm.close()
+    }
+
     @Test fun `a media collection without a cover or photo opens as rows`() = runTest(dispatcher) {
         val books = booksDatabase("books")
         val withoutCover = books.copy(properties = books.properties.filter { it.key != "cover" })

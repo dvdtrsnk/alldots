@@ -4,7 +4,6 @@ enum SempIdentifiers {
     // MARK: - Bubble
     static let bubble = "semp.bubble"
     static let bubbleToast = "semp.bubble.toast"
-    static let grabber = "semp.grabber"
 
     // MARK: - Chat
     static let thread = "semp.thread"
@@ -28,6 +27,8 @@ enum SempIdentifiers {
     static let discardSend = "semp.discardSend"
     /// Followed by the suggestion's position.
     static let suggestionPrefix = "semp.suggestion."
+    /// Followed by the run id.
+    static let handoffRunPrefix = "semp.handoff.run."
     /// Followed by the attachment key.
     static let attachmentPrefix = "semp.attachment."
 
@@ -41,6 +42,7 @@ enum SempIdentifiers {
     // MARK: - Approvals
     static let approvals = "semp.approvals"
     static let approvalsTabs = "semp.approvals.tabs"
+    static let approvalsSpacesNotice = "semp.approvals.spacesNotice"
     /// Followed by the request id.
     static let approvalPrefix = "semp.approval."
     static let approve = "semp.approval.approveButton"
@@ -59,19 +61,52 @@ enum SempIdentifiers {
     static let run = "semp.run"
     static let runRetry = "semp.run.retryButton"
     static let runApprovals = "semp.run.approvals"
+    static let runResult = "semp.run.result"
 
     // MARK: - Project agent
     static let projectAgent = "semp.projectAgent"
-    static let saveState = "semp.projectAgent.saveState"
     static let driftAllow = "semp.projectAgent.driftAllow"
     static let driftForbid = "semp.projectAgent.driftForbid"
     static let driftDismiss = "semp.projectAgent.driftDismiss"
+    static let proposal = "semp.projectAgent.proposal"
+    static let proposalAccept = "semp.projectAgent.proposalAccept"
+    static let proposalDiscard = "semp.projectAgent.proposalDiscard"
     /// Followed by the section name.
     static let sectionPrefix = "semp.projectAgent.section."
     /// Followed by the registration id.
     static let toolPrefix = "semp.projectAgent.tool."
     /// Followed by the task id.
     static let taskPrefix = "semp.projectAgent.task."
+    /// Followed by the task id.
+    static let taskMenuPrefix = "semp.projectAgent.taskMenu."
+    static let taskAdd = "semp.projectAgent.taskAdd"
+    /// Followed by the server id.
+    static let serverMenuPrefix = "semp.projectAgent.serverMenu."
+    static let serverDisconnectConfirm = "semp.projectAgent.serverDisconnectConfirm"
+    static let serverConnect = "semp.projectAgent.serverConnect"
+    /// Followed by the database id.
+    static let databasePrefix = "semp.projectAgent.database."
     /// Followed by the row id.
     static let runRowPrefix = "semp.projectAgent.run."
+
+    // MARK: - Automatic task form
+    static let taskForm = "semp.taskForm"
+    static let taskFormCancel = "semp.taskForm.cancel"
+    static let taskFormSave = "semp.taskForm.save"
+    static let taskFormName = "semp.taskForm.name"
+    static let taskFormTask = "semp.taskForm.task"
+    static let taskFormKind = "semp.taskForm.kind"
+    static let taskFormTime = "semp.taskForm.time"
+    /// Followed by the ISO weekday, 1 (Monday) to 7 (Sunday).
+    static let taskFormWeekdayPrefix = "semp.taskForm.weekday."
+    static let taskFormDays = "semp.taskForm.days"
+    static let taskFormInterval = "semp.taskForm.interval"
+    static let taskFormRefusal = "semp.taskForm.refusal"
+
+    // MARK: - Connecting a tool server
+    static let serverChoice = "semp.serverChoice"
+    static let serverChoiceCancel = "semp.serverChoice.cancel"
+    static let serverChoiceFailure = "semp.serverChoice.failure"
+    /// Followed by the id of the person's own server.
+    static let serverOptionPrefix = "semp.serverChoice.server."
 }

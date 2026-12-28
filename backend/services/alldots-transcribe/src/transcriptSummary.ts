@@ -2,26 +2,16 @@ import { z } from "zod";
 import type { AiGatewayCompletionInput } from "@alldots/shared";
 import type { TranscriptSegment } from "./segmentMerge.js";
 
-/** `key` is the computed key the result is stored under. */
-export interface SummaryInstruction {
-  key: string;
-  prompt: string;
-}
-
-/** Stored as the Transcripts computed key `meetingNotes`. */
-export const MEETING_NOTES_INSTRUCTION: SummaryInstruction = {
-  key: "meetingNotes",
-  prompt:
-    "Write meeting notes for someone who did not attend: a short title, a summary of the main topics, a " +
-    "one-sentence short summary, the decisions made and the action items. Refer to speakers only through " +
-    "tokens in the form {SPEAKER_00}, using the speaker keys the transcript lines start with; never use a " +
-    "name or a label of your own. For each action item, put its owner in ownerSpeaker as such a key without " +
-    "braces (for example SPEAKER_01), or null when nobody owns it. Write due as YYYY-MM-DD, resolving a " +
-    'relative date such as "tomorrow" from the recording date given below, or null when no due date is ' +
-    "stated. Set startsAt to the second in the recording where the item is stated (each transcript line " +
-    "starts with the second it begins at, in brackets), or null. Return empty lists when there are no " +
-    "decisions or action items.",
-};
+export const MEETING_NOTES_PROMPT =
+  "Write meeting notes for someone who did not attend: a short title, a summary of the main topics, a " +
+  "one-sentence short summary, the decisions made and the action items. Refer to speakers only through " +
+  "tokens in the form {SPEAKER_00}, using the speaker keys the transcript lines start with; never use a " +
+  "name or a label of your own. For each action item, put its owner in ownerSpeaker as such a key without " +
+  "braces (for example SPEAKER_01), or null when nobody owns it. Write due as YYYY-MM-DD, resolving a " +
+  'relative date such as "tomorrow" from the recording date given below, or null when no due date is ' +
+  "stated. Set startsAt to the second in the recording where the item is stated (each transcript line " +
+  "starts with the second it begins at, in brackets), or null. Return empty lists when there are no " +
+  "decisions or action items.";
 
 /** Every field is required, so the model states `null` explicitly. */
 export const MEETING_NOTES_RESPONSE_SCHEMA = {
@@ -118,7 +108,7 @@ export function buildMeetingNotesRequest(
     messages: [
       {
         role: "user",
-        content: `Instruction:\n${MEETING_NOTES_INSTRUCTION.prompt}\n\n${dateLine}\n\nTranscript:\n${renderTranscript(segments)}`,
+        content: `Instruction:\n${MEETING_NOTES_PROMPT}\n\n${dateLine}\n\nTranscript:\n${renderTranscript(segments)}`,
       },
     ],
     responseSchema: MEETING_NOTES_RESPONSE_SCHEMA,

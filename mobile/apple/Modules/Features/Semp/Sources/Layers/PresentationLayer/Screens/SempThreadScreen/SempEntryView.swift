@@ -7,7 +7,6 @@ struct SempEntryView: View {
 
     // MARK: - Dependencies
     let entry: SempEntry
-    let type: SempThreadType
     let send: (SempThreadAction) -> Void
 
     // MARK: - Body
@@ -99,7 +98,6 @@ private extension SempEntryView {
 
     func progress(_ text: String) -> some View {
         HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
             Text(text).font(.footnote).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
@@ -188,21 +186,22 @@ private extension SempEntryView {
         }
     }
 
-    var systemMessage: some View {
-        Text(systemText)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .multilineTextAlignment(.center)
+    @ViewBuilder var systemMessage: some View {
+        if let handoff = entry.handoff {
+            SempHandoffView(card: handoff) { send(.open(.handoffRun(messageId: entry.id))) }
+        } else {
+            Text(systemText)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .multilineTextAlignment(.center)
+        }
     }
 
     var systemText: String {
-        switch entry.systemKey {
-        case "approval.outcome.executed": String(localized: "semp.system.executed", bundle: .module)
-        case "approval.outcome.rejected": String(localized: "semp.system.rejected", bundle: .module)
-        case "approval.outcome.conflict": String(localized: "semp.system.conflict", bundle: .module)
-        default: entry.text ?? String(localized: "semp.system.other", bundle: .module)
-        }
+        SempSystemText.text(for: entry.systemKey)
+            ?? entry.text
+            ?? String(localized: "semp.system.other", bundle: .module)
     }
 }
 
@@ -215,12 +214,10 @@ private extension SempEntryView {
                 text: "Co mám dnes v plánu?",
                 chips: [SempChip(kind: .task, label: "Odeslat fakturu")]
             ),
-            type: .chat,
             send: { _ in }
         )
         SempEntryView(
             entry: SempEntry(id: "a1", role: .assistant, text: "Dnes tě čeká:\n- **14:00**", canRegenerate: true),
-            type: .chat,
             send: { _ in }
         )
     }

@@ -25,12 +25,15 @@ final class NoteEditorViewModel: ObservableObject {
     let focusTitle: Bool
     private let model: any NoteEditorScreenModel
     private let router: any NoteEditorRouting
-    private let onTextChanged: @MainActor (String) -> Void
+    private let onTextChanged: @MainActor (String, String?) -> Void
+    private let isEditable: Bool
 
     // MARK: - Published Properties
     @Published private(set) var state: NoteEditorState
     /// The block being edited; `nil` when nothing is.
     @Published private(set) var editingBlockId: String?
+    /// Called just before editing moves from one block to another.
+    var willMoveEditing: () -> Void = {}
     @Published private(set) var caretTarget: NoteCaretTarget?
     /// A format waiting for the next typed text at the cursor, and the request that set it.
     @Published private(set) var pendingMark: (mark: NoteEditorMark, request: Int)?
@@ -46,7 +49,8 @@ final class NoteEditorViewModel: ObservableObject {
         focusTitle: Bool = false,
         model: any NoteEditorScreenModel,
         router: any NoteEditorRouting,
-        onTextChanged: @escaping @MainActor (String) -> Void
+        onTextChanged: @escaping @MainActor (String, String?) -> Void,
+        isEditable: Bool = true
     ) {
         self.variant = variant
         self.trail = trail
@@ -54,10 +58,14 @@ final class NoteEditorViewModel: ObservableObject {
         self.model = model
         self.router = router
         self.onTextChanged = onTextChanged
+        self.isEditable = isEditable
         state = model.state
     }
 
     // MARK: - Methods
+    /// Whether the note can be changed: its owner allows it and the member is not limited to reading the space.
+    var canEdit: Bool { isEditable && !state.readOnly }
+
     /// Applies shared state and routes shared effects until the editor's task is cancelled. A change is read as the
     /// model's current state, not the copy it came with: that copy can arrive after `send` already took a newer one,
     /// and showing it would undo what was typed since.
@@ -86,15 +94,26 @@ final class NoteEditorViewModel: ObservableObject {
     }
 
     func typing(_ typing: NoteEditorTyping) {
+        guard canEdit else { return }
         send(.typing(typing))
     }
 
+    /// Whether the note takes `edit`: one that cannot be changed still opens its subpages, which changes nothing.
+    func takes(_ edit: NoteEditorBlockEdit) -> Bool {
+        if case .openPage = edit { return true }
+        return canEdit
+    }
+
     func edit(_ edit: NoteEditorBlockEdit) {
+        guard takes(edit) else { return }
         send(.blocks(edit))
     }
 
-    /// Starts editing `blockId` with the cursor `offset` units into its text.
+    /// Starts editing `blockId` with the cursor `offset` units into its text; a note that cannot be changed has no
+    /// block to edit.
     func beginEditing(_ blockId: String, at offset: Int) {
+        guard canEdit else { return }
+        if let current = editingBlockId, current != blockId { willMoveEditing() }
         editingBlockId = blockId
         requests += 1
         caretTarget = NoteCaretTarget(blockId: blockId, offset: offset, request: requests)
@@ -130,10 +149,17 @@ final class NoteEditorViewModel: ObservableObject {
     }
 
     // MARK: - Private
+    /// Shows `next` and moves the cursor where it asks. A state that cannot be edited ends the editing with it: the
+    /// edited block shows as text, since neither this editor nor the shared layer takes what would be typed.
     private func apply(_ next: NoteEditorState) {
         guard next != state else { return }
         let moved = next.caretRequest != state.caretRequest
         state = next
+        guard canEdit else {
+            editingBlockId = nil
+            pendingMark = nil
+            return
+        }
         guard moved else { return }
         if let caret = next.caret {
             beginEditing(caret.blockId, at: caret.offset)
@@ -145,12 +171,13 @@ final class NoteEditorViewModel: ObservableObject {
     private func route(_ effect: NoteEditorEffect) {
         switch effect {
         case .openPage(let pageId, let title, let focusTitle):
-            router.showPage(pageId: pageId, title: title, trail: trail + [state.title], focusTitle: focusTitle)
+            router.showPage(pageId: pageId, title: title, trail: trail + [state.ownTitle], focusTitle: focusTitle)
         case .pendingMark(let mark):
+            guard canEdit else { return }
             requests += 1
             pendingMark = (mark, requests)
-        case .textChanged(let markdown):
-            onTextChanged(markdown)
+        case .textChanged(let markdown, let shown):
+            onTextChanged(markdown, shown)
         case .close:
             editingBlockId = nil
             pendingMark = nil

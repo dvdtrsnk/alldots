@@ -21,13 +21,30 @@ const tenantExportSchema = z.object({
 
 export type TenantExport = z.infer<typeof tenantExportSchema>;
 
-const exportResponseSchema = z.object({ export: tenantExportSchema });
+/** The answer of an export request, for the account and for a shared project alike. */
+export const exportResponseSchema = z.object({ export: tenantExportSchema });
 
-const exportsResponseSchema = z.object({ exports: z.array(tenantExportSchema) });
+/** The answer of an export list, for the account and for a shared project alike. */
+export const exportsResponseSchema = z.object({ exports: z.array(tenantExportSchema) });
 
 const deletingResponseSchema = z.object({ status: z.literal("deleting") });
 
-const errorCodeSchema = z.object({ error: z.object({ code: z.string() }) });
+const errorEnvelopeSchema = z.object({ error: z.object({ code: z.string(), details: z.unknown().optional() }) });
+
+const SPACE_OWNERSHIP_PENDING_CODE = "space_ownership_pending";
+
+const spaceOwnershipDetailsSchema = z.object({ spaceIds: z.array(z.string().uuid()) });
+
+/** Deleting the account was refused because the caller still shares projects that have other active members. */
+export class SpaceOwnershipPendingError extends OperationError {
+  readonly spaceIds: readonly string[];
+
+  constructor(spaceIds: readonly string[], status: number) {
+    super("retryable", SPACE_OWNERSHIP_PENDING_CODE, status);
+    this.name = "SpaceOwnershipPendingError";
+    this.spaceIds = spaceIds;
+  }
+}
 
 /** Enough for any error envelope the account routes answer; a longer failure body is not read further. */
 const ERROR_BODY_LIMIT_BYTES = 8 * 1024;
@@ -40,12 +57,16 @@ export interface AccountOperationsOptions {
   fetchImpl?: typeof fetch;
 }
 
-export interface AccountOperations {
+/** The caller's exports of one tenant: their account, or a shared project they own. */
+export interface TenantExportOperations {
   listExports(): Promise<TenantExport[]>;
   /** Resolves the export that was created (202) or the one already pending or running (200). */
   requestExport(): Promise<TenantExport>;
   /** The URL the browser follows to download an export; it makes no request itself. */
   exportDownloadUrl(exportId: string): string;
+}
+
+export interface AccountOperations extends TenantExportOperations {
   /** Resolves once the server accepts the deletion (202); the session is revoked from then on. */
   deleteAccount(password: string): Promise<void>;
 }
@@ -100,11 +121,16 @@ export function createAccountOperations(options: AccountOperationsOptions): Acco
 }
 
 /**
- * A non-2xx answer. The message is the server's `error.code` (for example `last_admin`) when the
+ * A non-2xx answer. A `space_ownership_pending` refusal carrying its `spaceIds` is a `SpaceOwnershipPendingError`. Otherwise the message is the server's `error.code` (for example `last_admin`) when the
  * body carries one, so the page can name the refusal; otherwise it names the path and status.
  */
 async function failure(path: string, response: Response): Promise<OperationError> {
-  const code = await readErrorCode(response);
+  const envelope = await readErrorEnvelope(response);
+  const code = envelope?.code ?? null;
+  if (code === SPACE_OWNERSHIP_PENDING_CODE) {
+    const details = spaceOwnershipDetailsSchema.safeParse(envelope?.details);
+    if (details.success) return new SpaceOwnershipPendingError(details.data.spaceIds, response.status);
+  }
   return new OperationError(
     UNAVAILABLE_STATUSES.has(response.status) ? "unavailable" : "retryable",
     code ?? `Request to ${path} failed with ${response.status}`,
@@ -123,7 +149,7 @@ function unexpectedResponse(path: string): OperationError {
   return new OperationError("retryable", `Unexpected response from ${path}`);
 }
 
-async function readErrorCode(response: Response): Promise<string | null> {
+async function readErrorEnvelope(response: Response): Promise<{ code: string; details?: unknown } | null> {
   const text = await readBoundedText(response, ERROR_BODY_LIMIT_BYTES);
   if (text === null) return null;
   let body: unknown;
@@ -132,8 +158,8 @@ async function readErrorCode(response: Response): Promise<string | null> {
   } catch {
     return null;
   }
-  const parsed = errorCodeSchema.safeParse(body);
-  return parsed.success ? parsed.data.error.code : null;
+  const parsed = errorEnvelopeSchema.safeParse(body);
+  return parsed.success ? parsed.data.error : null;
 }
 
 /**

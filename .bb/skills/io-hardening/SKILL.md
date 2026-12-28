@@ -31,11 +31,15 @@ add one soon add the other.
   caller. Resolve the tenant from the authenticated session, or from a
   server-side lookup keyed by an external identifier the request carries (a
   webhook subscription id, a mailbox address) — never from a tenant id the
-  request supplies.
+  request supplies. Which claims become a source once the server has read the membership
+  that confirms them is listed in `docs/architecture/tenancy-and-security.md`, "Trusted
+  tenant sources"; the space is read again in its own transaction.
 - **A foreign resource id answers exactly like a random id.** Same status, body
   and headers. Resolve the resource inside the tenant before any conditional
   branch (ETag/304, cache headers, early returns), so no branch distinguishes
-  "exists in another tenant" from "does not exist".
+  "exists in another tenant" from "does not exist". The only exception is a session user naming an item, database,
+  property or view that another tenant of their own holds, moved or not, which is answered as
+  `docs/architecture/edges-io-and-errors.md` describes ("Request handling", and `doc:moved` among the frames).
 - **A log line or error message, anywhere in the handler, carries ids and counts, never user content.**
   Item properties, mail subjects or addresses, file names, prompts and model
   output stay out: logs are not tenant-scoped.
@@ -90,8 +94,11 @@ add one soon add the other.
   throw runs between acquiring a resource and entering the `try` that releases
   it, and for each resource (a temp file, a stored
   blob, an event listener) list every later step that can fail and release it
-  at each one. A listener registered per connection is removed when that
-  connection is replaced.
+  at each one. The one exception: stored bytes stay when it is unknown whether
+  the `COMMIT` went through, because the committed rows may name them; how each
+  writer decides that is in `docs/architecture/transactions-and-side-effects.md`,
+  *Work that must be durable*. A listener registered per connection is removed
+  when that connection is replaced.
 - **Every outbound frame goes through one send gate, never `ws.send` directly.**
   A stream that sends straight to the socket has to choose between dropping a
   frame — silent, and invisible to the client — and letting the outgoing buffer

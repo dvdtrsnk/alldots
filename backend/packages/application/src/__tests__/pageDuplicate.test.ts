@@ -108,4 +108,32 @@ describe("page.duplicate through the generic application service (issue #1722)",
       expect(await lastAuthorOf(host)).toBe("user");
     });
   });
+
+  it("creates a subpage and a copy once for repeats with the same idempotency key and answers the first again", async () => {
+    const actor: AuthenticatedActor = { userId: await userWithLocale("en"), restSession: true };
+    await runInTenant(tenant, async () => {
+      const { host, pageItemId } = await hostWithPage(actor);
+      const liveItems = async (): Promise<number> => {
+        const { rows } = await runtime.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM items WHERE deleted_at IS NULL",
+        );
+        return rows[0]?.n ?? -1;
+      };
+      const subpage = { parent: { itemId: host }, title: "Notes", idempotencyKey: "subpage-1" };
+
+      const firstPage = await service.createSubpage(actor, subpage);
+      const firstCopy = await service.duplicatePage(actor, { pageItemId, idempotencyKey: "copy-1" });
+      const counted = await liveItems();
+
+      expect(await service.createSubpage(actor, subpage)).toEqual(firstPage);
+      expect(await service.duplicatePage(actor, { pageItemId, idempotencyKey: "copy-1" })).toEqual(firstCopy);
+      expect(await liveItems()).toBe(counted);
+      await expect(service.createSubpage(actor, { ...subpage, title: "Other" })).rejects.toThrow(
+        "The idempotency key was used for a different request",
+      );
+
+      await service.duplicatePage(actor, { pageItemId });
+      expect(await liveItems()).toBe(counted + 1);
+    });
+  });
 });

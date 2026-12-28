@@ -18,6 +18,7 @@ import {
   createRuntimeRolePool,
   createTenantZeroUser,
   createTestTenant,
+  enableAppModulesForTest,
   getTestPool,
   inTenantZero,
   resetDatabase,
@@ -45,12 +46,12 @@ import { createInboxCardsCountRouteHandler, createInboxCardsRouteHandler } from 
 import {
   COMPUTING_TIMEOUT_MS,
   INBOX_CARDS_LIMIT,
-  countOpenInboxCards,
   isComputingTimedOut,
   listInboxCards,
   type InboxCard,
   type InboxCardList,
 } from "../inboxCardsStore.js";
+import { countOpenInboxCards } from "../openInboxCount.js";
 import type { ProposalStep } from "../proposalEnvelope.js";
 import type { ItemRow } from "../../types.js";
 
@@ -316,6 +317,7 @@ describe("listInboxCards (issue #1807)", () => {
     await resetDatabase(adminPool);
     const viewTypeRegistry = createViewTypeRegistry();
     await seedSystem(adminPool, viewTypeRegistry);
+    await enableAppModulesForTest(adminPool, "transcripts");
     ownerId = (await createTenantZeroUser(adminPool)).id;
     inboxId = await databaseIdFor("inbox");
     typesId = await databaseIdFor("inboxItemTypes");

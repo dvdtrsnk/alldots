@@ -18,12 +18,16 @@ export interface SleepPlan {
   position: number;
 }
 
-/** A null field follows the plan. */
+/**
+ * A null field follows the plan. `skippedTriggerIds` are the shortcut triggers turned off for this night only; a reader
+ * that resolves times alone leaves it out.
+ */
 export interface SleepNightException {
   night: string;
   bedTime: string | null;
   wakeTime: string | null;
   alarm: boolean | null;
+  skippedTriggerIds?: readonly string[];
 }
 
 export interface ResolveSleepNightsInput {
@@ -43,6 +47,8 @@ export interface ResolvedSleepNight {
   wakeTime: string;
   alarm: boolean;
   changed: boolean;
+  /** The ids of the shortcut triggers the person turned off for this night. */
+  skippedTriggerIds: string[];
   /** ISO with the zone's offset; `Z` only for the fixed zones `UTC`/`GMT` (`Etc/UTC` renders `+00:00`). */
   bedAt: string;
   wakeAt: string;
@@ -137,6 +143,7 @@ export function resolveSleepNights(input: ResolveSleepNightsInput): ResolvedSlee
       wakeTime,
       alarm,
       changed,
+      skippedTriggerIds: [...(exception?.skippedTriggerIds ?? [])],
       bedAt: toIso(bedAt),
       wakeAt: toIso(wakeAt),
       durationMinutes: bedInEvening

@@ -13,12 +13,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 private const val MODULES = """{"modules":[{"key":"books","enabled":true},{"key":"movies","enabled":false},
-    {"key":"recipes","enabled":true}]}"""
+    {"key":"recipes","enabled":true},{"key":"finance","enabled":true}]}"""
 
 private val STORED = listOf(
     AppModule(AppModuleKey.BOOKS, enabled = true),
     AppModule(AppModuleKey.MOVIES, enabled = false),
     AppModule(AppModuleKey.RECIPES, enabled = true),
+    AppModule(AppModuleKey.FINANCE, enabled = true),
 )
 
 class HttpAppModulesRepositoryTest {
@@ -41,7 +42,7 @@ class HttpAppModulesRepositoryTest {
     @Test
     fun anEntryOfAnUnknownKeyIsDroppedAndTheOthersAreKept() = runTest {
         val loaded = load(
-            """{"modules":[{"key":"books","enabled":true},{"key":"transcripts","enabled":true,"since":"2027"},
+            """{"modules":[{"key":"books","enabled":true},{"key":"unknownYet","enabled":true,"since":"2027"},
                 {"key":"Books","enabled":false},{"key":"recipes","enabled":false}]}""",
         )
 
@@ -57,7 +58,7 @@ class HttpAppModulesRepositoryTest {
     fun aServerThatKnowsNoAppModuleOfThisAppAnswersAnEmptyList() = runTest {
         assertEquals(
             RepositoryResult.Content(emptyList()),
-            load("""{"modules":[{"key":"transcripts","enabled":true}]}"""),
+            load("""{"modules":[{"key":"unknownYet","enabled":true}]}"""),
         )
         assertEquals(RepositoryResult.Content(emptyList()), load("""{"modules":[]}"""))
     }
@@ -75,7 +76,7 @@ class HttpAppModulesRepositoryTest {
             """{"modules":[{"key":7,"enabled":true}]}""",
             """{"modules":[{"enabled":true}]}""",
             """{"modules":["books"]}""",
-            """{"modules":[{"key":"transcripts","enabled":"yes"}]}""",
+            """{"modules":[{"key":"unknownYet","enabled":"yes"}]}""",
         ).forEach { body ->
             assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), load(body), body)
         }
@@ -87,6 +88,10 @@ class HttpAppModulesRepositoryTest {
             AppModuleKey.BOOKS to "books",
             AppModuleKey.MOVIES to "movies",
             AppModuleKey.RECIPES to "recipes",
+            AppModuleKey.TRANSCRIPTS to "transcripts",
+            AppModuleKey.FINANCE to "finance",
+            AppModuleKey.HABITS to "habits",
+            AppModuleKey.APP_BLOCKING to "appBlocking",
         )) {
             val recorder = recorder()
 

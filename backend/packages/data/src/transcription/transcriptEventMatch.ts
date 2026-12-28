@@ -1,4 +1,7 @@
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
+import { inSharedSpace } from "../calendar/sharedEventMailSpace.js";
+import { withTransaction } from "../db/pool.js";
+import { listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
 import { z } from "zod";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
@@ -20,9 +23,10 @@ import { EVENTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys
 import { getCalendarClock, type CalendarClock } from "../calendarTime.js";
 import { formatOccurrenceId } from "../calendar/eventOccurrenceId.js";
 import { expandEventOccurrences, readLiveEventSeries } from "../calendar/eventOccurrences.js";
-import { eventSeriesOccursOn, readEventSeries } from "../calendar/eventSeries.js";
+import { eventRecurrenceOccursOn } from "../calendar/eventRecurrenceRule.js";
+import { readEventSeries } from "../calendar/eventSeries.js";
 import { createCalendarTimelineLookups } from "../calendar/timelineLookups.js";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantKind, getTenantLocale, getTenantUserId } from "../auth/usersStore.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import type { ItemRow } from "../types.js";
 import { renderMeetingNotes, parseStoredMeetingNotes } from "./meetingNotesRendering.js";
@@ -55,14 +59,17 @@ export interface MatchTranscriptToEventInput {
   transcriptId: string;
   /** The recording ends this long after the transcript's `date`. */
   durationSeconds: number;
+  /** The recording also overlaps an Event of a shared project of the person (`recordingOverlapsSharedEvent`). */
+  overlapsSharedEvent?: boolean;
 }
 
 /**
  * `alreadyLinked` ignores an edge to a trashed Event. `noEventChosen`: the explicit `noEvent` decision
- * stops the match whatever edge or card exists. Only `linked` and `suggested` write.
+ * stops the match whatever edge or card exists. `unlinked`: a tenant without Processing proposals (a space) has no
+ * card to make, so a transcript no single stored Event matches stays unlinked. Only `linked` and `suggested` write.
  */
 export type TranscriptEventMatchOutcome =
-  "linked" | "suggested" | "alreadyLinked" | "alreadySuggested" | "noEventChosen";
+  "linked" | "suggested" | "alreadyLinked" | "alreadySuggested" | "noEventChosen" | "unlinked";
 
 /** Every re-run for the same transcript converges on this one card. */
 function transcriptSuggestionIdempotencyKey(transcriptId: string): string {
@@ -145,8 +152,8 @@ function readEventInterval(clock: CalendarClock, row: EventTimes): OverlappingEv
 /**
  * Ordered by interval start, then id. Overlap is strict (touching boundaries do not overlap). A
  * recurring series whose rule gives its own day is left out: that day's occurrence is found as virtual
- * or as its materialized Event, so the series would offer the day twice. A series whose rule skips its
- * own day stays a stored candidate.
+ * or as its materialized Event, so the series would offer the day twice, or it is cancelled. A series
+ * whose rule skips its own day stays a stored candidate.
  */
 async function listOverlappingEvents(
   client: PoolClient,
@@ -171,7 +178,7 @@ async function listOverlappingEvents(
 
 function standsForItsFirstOccurrence(properties: Record<string, unknown>): boolean {
   const definition = readEventSeries(properties);
-  return definition !== null && eventSeriesOccursOn(definition, definition.startDate);
+  return definition !== null && eventRecurrenceOccursOn(definition.rule, definition.startDate, definition.startDate);
 }
 
 /** Touching boundaries do not overlap. */
@@ -332,7 +339,8 @@ async function toCandidates(
 interface OpenMatch {
   eventPropertyId: string;
   eventsDatabaseId: string;
-  processingProposalsDatabaseId: string;
+  /** `null` in a tenant without Processing proposals, where no card is made. */
+  processingProposalsDatabaseId: string | null;
   idempotencyKey: string;
   startMs: number;
   clock: CalendarClock;
@@ -360,9 +368,13 @@ async function readOpenMatch(
   const eventEdges = await readTranscriptEventEdges(client, eventRelation.id, transcript.id);
   if (eventEdges.liveEventIds.length > 0) return "alreadyLinked";
 
-  const processingProposalsDatabaseId = await requireDatabaseId(client, PROCESSING_PROPOSALS_MODULE_ID);
+  const processingProposals = await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+  const processingProposalsDatabaseId = processingProposals?.id ?? null;
   const idempotencyKey = transcriptSuggestionIdempotencyKey(transcript.id);
-  if (await itemsStore.findIdempotentReplay(client, processingProposalsDatabaseId, idempotencyKey))
+  if (
+    processingProposalsDatabaseId !== null &&
+    (await itemsStore.findIdempotentReplay(client, processingProposalsDatabaseId, idempotencyKey))
+  )
     return "alreadySuggested";
 
   const startMs = parseRecordingStart(transcript.properties.date);
@@ -483,7 +495,7 @@ async function readProposedMeetingName(
   client: PoolClient,
   transcript: ItemRow,
 ): Promise<{ name: string | null; locale: string }> {
-  const locale = (await getTenantUserLocale(client)) ?? "cs";
+  const locale = (await getTenantLocale(client)) ?? "cs";
   const named = presentText(transcript.properties.name);
   if (named !== null) return { name: named, locale };
   const notes = parseStoredMeetingNotes(transcript.computed[TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY]);
@@ -552,15 +564,53 @@ async function lockTranscript(client: PoolClient, transcriptId: string): Promise
 }
 
 /**
+ * Whether the transcript's recording overlaps a meeting or standup of a shared project the user of the personal tenant
+ * in scope is a member of, by the rule of their own Events, each space read in its own time zone. `false` in any other
+ * tenant and for a transcript without a recording date. Called with no transaction open.
+ */
+export async function recordingOverlapsSharedEvent(pool: Pool, input: MatchTranscriptToEventInput): Promise<boolean> {
+  const own = await withTransaction(pool, async (client) => {
+    if ((await getTenantKind(client)) !== "personal") return null;
+    const transcriptsDatabaseId = await requireDatabaseId(client, TRANSCRIPTS_MODULE_ID);
+    const transcript = await itemsStore.getItemById(client, transcriptsDatabaseId, input.transcriptId);
+    const startMs = parseRecordingStart(transcript?.properties.date);
+    const userId = await getTenantUserId(client);
+    return startMs === null || userId === null
+      ? null
+      : { userId, startMs, spaces: await listActiveSpaceMemberships(client, userId) };
+  });
+  if (own === null) return false;
+  const recording = { startMs: own.startMs, endMs: own.startMs + input.durationSeconds * 1000 };
+  for (const { tenantId } of own.spaces) {
+    const overlaps = await inSharedSpace(pool, tenantId, own.userId, async (client) => {
+      const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+      if (!events) return false;
+      const clock = await getCalendarClock(client);
+      return (
+        (await listOverlappingEvents(client, events.id, recording, clock)).length > 0 ||
+        (await listVirtualOccurrences(client, events.id, recording, clock)).length > 0
+      );
+    });
+    if (overlaps === true) return true;
+  }
+  return false;
+}
+
+/**
  * Pipeline step `match`: mechanical, no model call. Runs in the caller's transaction and row-locks the
  * transcript first, so concurrent runs serialize and every check still holds when the write lands.
+ *
+ * A recording that overlaps a shared project's Event is never linked directly: alone it is `unlinked`, with Events of
+ * one's own it is `ambiguous`. The overlap is what the caller read before this transaction: the spaces' rows are not
+ * locked by it.
  *
  * A re-run never writes a second edge or card. An edge to a trashed Event is no link; that Event is held
  * `FOR SHARE`, so its restore waits for this transaction. One stored candidate and no virtual one is
  * linked directly (a trashed Event's edge is deleted first: a transcript has one Event); none creates
  * the new-meeting card; otherwise nothing is written and the result is `ambiguous`, for the caller to
  * ask the model and call `createTranscriptEventCard` in this transaction. Only the card confirm
- * materializes an occurrence.
+ * materializes an occurrence. Without a Processing proposals database nothing but the direct link is
+ * written and every other case is `unlinked`.
  */
 export async function matchTranscriptToEvent(
   client: PoolClient,
@@ -571,7 +621,10 @@ export async function matchTranscriptToEvent(
   if (typeof open === "string") return open;
 
   const [onlyCandidate] = open.events;
-  if (open.events.length === 1 && onlyCandidate && open.occurrences.length === 0) {
+  const overlapsShared = input.overlapsSharedEvent === true;
+  // The recording may be the shared Event's: it is neither linked here nor proposed as a new meeting.
+  if (overlapsShared && open.events.length + open.occurrences.length === 0) return "unlinked";
+  if (!overlapsShared && open.events.length === 1 && onlyCandidate && open.occurrences.length === 0) {
     await releaseTrashedEventEdges(client, { eventPropertyId: open.eventPropertyId, transcriptId: transcript.id });
     await createRelationWithClient(client, {
       relationPropertyId: open.eventPropertyId,
@@ -580,6 +633,7 @@ export async function matchTranscriptToEvent(
     });
     return "linked";
   }
+  if (open.processingProposalsDatabaseId === null) return "unlinked";
   if (open.events.length + open.occurrences.length > 0)
     return {
       outcome: "ambiguous",
@@ -623,8 +677,9 @@ export interface EventRecommendationContext {
 }
 
 /**
- * `null` when no paid call is due: the transcript converged, holds the `noEvent` decision, or fewer
- * than two stored Events overlap (a virtual occurrence is not a candidate of the call). Writes nothing.
+ * `null` when no paid call is due: the transcript converged, holds the `noEvent` decision, the tenant has no
+ * Processing proposals database for the card the answer would shape, or fewer than two stored Events overlap
+ * (a virtual occurrence is not a candidate of the call). Writes nothing.
  * Throws `NotFoundError` without stored `meetingNotes`, since the notes step runs before the match.
  */
 export async function readEventRecommendationContext(
@@ -639,7 +694,7 @@ export async function readEventRecommendationContext(
       itemId: input.transcriptId,
     });
   const open = await readOpenMatch(client, transcript, input.durationSeconds);
-  if (typeof open === "string" || open.events.length < 2) return null;
+  if (typeof open === "string" || open.processingProposalsDatabaseId === null || open.events.length < 2) return null;
 
   const notes = parseStoredMeetingNotes(transcript.computed[TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY]);
   if (!notes)
@@ -647,7 +702,7 @@ export async function readEventRecommendationContext(
       `Transcripts item '${transcript.id}' has no '${TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY}' yet`,
       { resource: "item", itemId: transcript.id },
     );
-  const locale = (await getTenantUserLocale(client)) ?? "cs";
+  const locale = (await getTenantLocale(client)) ?? "cs";
   const rendered = await renderMeetingNotes(
     notes,
     await listTranscriptSpeakers(client, transcript.id, transcript),

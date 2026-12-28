@@ -3,7 +3,7 @@ import Foundation
 /// How a property of an item is drawn and edited.
 public enum FieldKind: Equatable, Sendable {
 
-    case text, longText, number, select, multiSelect, date, time, checkbox, relation, file, url
+    case text, longText, number, select, multiSelect, date, time, checkbox, relation, file, url, member
 }
 
 /// A choice of a select property; the label is in the language of the signed-in person.
@@ -23,19 +23,63 @@ public struct FieldOption: Equatable, Sendable, Hashable {
     }
 }
 
-/// An item another item points at. `databaseKey` is nil for a database a person created.
+/// An item another item points at. `databaseKey` is nil for a database a person created. `path` is, for a project a
+/// picker offers, the names from its top-level project down to it, itself last; it is empty for anything else.
 public struct FieldTarget: Equatable, Sendable, Hashable {
 
     public let id: String
     public let databaseKey: String?
     public let title: String
     public let color: String?
+    public let path: [String]
+    /// The shared project it is in; nil for a personal one.
+    public let spaceId: String?
+    /// It is the root of a shared project.
+    public let isShared: Bool
 
-    public init(id: String, databaseKey: String?, title: String, color: String?) {
+    public init(
+        id: String,
+        databaseKey: String?,
+        title: String,
+        color: String?,
+        path: [String] = [],
+        spaceId: String? = nil,
+        isShared: Bool = false
+    ) {
         self.id = id
         self.databaseKey = databaseKey
         self.title = title
         self.color = color
+        self.path = path
+        self.spaceId = spaceId
+        self.isShared = isShared
+    }
+}
+
+/// A member of a space as a screen names them: the display name, else the e-mail address. A former member left the
+/// space or was removed from it.
+public struct MemberView: Equatable, Sendable, Hashable {
+
+    public let userId: String
+    public let name: String
+    public let former: Bool
+
+    public init(userId: String, name: String, former: Bool) {
+        self.userId = userId
+        self.name = name
+        self.former = former
+    }
+}
+
+/// Who created an item of a space and who last changed it; nil is an attribution nobody holds any more.
+public struct Attribution: Equatable, Sendable {
+
+    public let createdBy: MemberView?
+    public let lastChangedBy: MemberView?
+
+    public init(createdBy: MemberView?, lastChangedBy: MemberView?) {
+        self.createdBy = createdBy
+        self.lastChangedBy = lastChangedBy
     }
 }
 
@@ -53,6 +97,8 @@ public enum FieldContent: Equatable, Sendable {
     case link(String)
     case choices([FieldOption])
     case targets([FieldTarget])
+    /// The members of a space a member property holds, by name.
+    case members([MemberView])
     case blob(blobId: String, filename: String?, mimeType: String, byteSize: Int64)
 }
 

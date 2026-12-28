@@ -1,14 +1,14 @@
-import CoreKit
 import XCTest
 
 @testable import Alldots
+@testable import CoreKit
 
 /// What the app shares between the windows for the Sleep feature.
 final class SleepRoutingTests: XCTestCase {
 
     @MainActor
     func testTwoCompositionsOverTheSameDeviceServicesShareThemAndOtherServicesAreApart() {
-        let services = SharedDeviceNotifications(sessionStore: .memory).deviceServices
+        let services = SharedDeviceNotifications(memoryWakeCodes: ["123"]).deviceServices
         let first = AppComposition(deviceServices: services, notifications: nil)
         let second = AppComposition(deviceServices: services, notifications: nil)
         let apart = AppComposition(
@@ -19,10 +19,8 @@ final class SleepRoutingTests: XCTestCase {
         let secondSettings = second.models.makeWakeSettings()
         let apartSettings = apart.models.makeWakeSettings()
 
-        firstSettings.send(.setRequiresCode(true))
-
-        XCTAssertTrue(firstSettings.state.requiresCode)
-        XCTAssertTrue(secondSettings.state.requiresCode, "The windows share the one wake storage of the device")
-        XCTAssertFalse(apartSettings.state.requiresCode, "A composition holds no services but the ones it was given")
+        XCTAssertEqual(firstSettings.state.codes, ["123"])
+        XCTAssertEqual(secondSettings.state.codes, ["123"], "The windows share the one wake storage of the device")
+        XCTAssertEqual(apartSettings.state.codes, [], "A composition holds no services but the ones it was given")
     }
 }

@@ -35,7 +35,7 @@ extension CalendarItem {
     @MainActor var carriedDescription: String? {
         guard !missed else { return nil }
         return carriedFrom.map {
-            String(format: String(localized: "calendar.carriedFrom", bundle: .module), dayName($0))
+            String(format: String(localized: "calendar.carriedFrom", bundle: .module), locale: .current, dayName($0))
         }
     }
 
@@ -47,7 +47,11 @@ extension CalendarItem {
     /// `z Schůzka s klientem · nesplněno`, for a task that was put into an event that ended without it being done.
     @MainActor var hostedDescription: String? {
         guard let hostEventTitle, !done else { return nil }
-        return String(format: String(localized: "calendar.hostedFrom", bundle: .module), hostEventTitle)
+        return String(
+            format: String(localized: "calendar.hostedFrom", bundle: .module),
+            locale: .current,
+            hostEventTitle
+        )
     }
 
     /// Done, or one the person decided not to do: a task that is no longer open.
@@ -56,7 +60,11 @@ extension CalendarItem {
     /// The label of the checkbox in front of a task.
     var toggleLabel: String {
         let key = isClosed ? "calendar.toggle.open" : "calendar.toggle.done"
-        return String(format: String(localized: String.LocalizationValue(key), bundle: .module), title)
+        return String(
+            format: String(localized: String.LocalizationValue(key), bundle: .module),
+            locale: .current,
+            title
+        )
     }
 
     @MainActor
@@ -71,7 +79,11 @@ extension CalendarEventTask {
     /// The label of the checkbox in front of the task.
     var toggleLabel: String {
         let key = isDone ? "calendar.toggle.open" : "calendar.toggle.done"
-        return String(format: String(localized: String.LocalizationValue(key), bundle: .module), title)
+        return String(
+            format: String(localized: String.LocalizationValue(key), bundle: .module),
+            locale: .current,
+            title
+        )
     }
 
     /// What the state of the task says next to it, or nil for an open or a done task.
@@ -79,7 +91,12 @@ extension CalendarEventTask {
         switch state {
         case .open, .done: nil
         case .missed: String(localized: "calendar.task.missed", bundle: .module)
-        case .moved: String(format: String(localized: "calendar.task.moved", bundle: .module), note ?? "")
+        case .moved:
+            String(
+                format: String(localized: "calendar.task.moved", bundle: .module),
+                locale: .current,
+                note ?? ""
+            )
         case .doneElsewhere: doneElsewhereNote
         }
     }
@@ -89,10 +106,11 @@ extension CalendarEventTask {
         if let note, CalendarDates.date(note) != nil {
             return String(
                 format: String(localized: "calendar.task.doneOn", bundle: .module),
+                locale: .current,
                 CalendarDates.shortDate(note)
             )
         }
-        return String(format: String(localized: "calendar.task.doneIn", bundle: .module), note ?? "")
+        return String(format: String(localized: "calendar.task.doneIn", bundle: .module), locale: .current, note ?? "")
     }
 
     /// Done in this event: a task completed elsewhere, on its own row or in another event, was not done here.

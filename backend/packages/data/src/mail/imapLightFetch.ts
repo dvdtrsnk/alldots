@@ -7,16 +7,16 @@ import type { MailEnvelopeAddress } from "./mailMessageMetaStore.js";
 /**
  * The longest Message-ID, In-Reply-To, reference, provider message id or address stored, in UTF-8 bytes: a header line's
  * limit (RFC 5322), well inside the row a btree index takes (Message-IDs and provider ids are indexed, addresses are
- * lookup keys). The server's own sync leaves a longer value out, as if the message had none; a native client's upload
+ * lookup keys). Every provider's sync leaves a longer value out, as if the message had none; a native client's upload
  * of one is refused (`parseImapFetchResponse`).
  */
 export const MAIL_HEADER_VALUE_MAX_BYTES = 998;
 
-function fits(value: string): boolean {
+export function fits(value: string): boolean {
   return Buffer.byteLength(value, "utf8") <= MAIL_HEADER_VALUE_MAX_BYTES;
 }
 
-function bounded(value: string | undefined): string | undefined {
+export function bounded(value: string | undefined): string | undefined {
   return value !== undefined && fits(value) ? value : undefined;
 }
 
@@ -110,11 +110,16 @@ export interface MimeTree {
 export function walkBodyStructure(root: MessageStructureObject): MimeTree {
   const tree: MimeTree = { attachmentParts: [] };
   const visit = (node: MessageStructureObject): void => {
+    const type = (node.type || "").toLowerCase();
+    // An attached message is one attachment; imapflow gives it the encapsulated structure as a child under the same part id.
+    if (type === "message/rfc822") {
+      tree.attachmentParts.push(node);
+      return;
+    }
     if (node.childNodes && node.childNodes.length > 0) {
       for (const child of node.childNodes) visit(child);
       return;
     }
-    const type = (node.type || "").toLowerCase();
     if (!tree.textPlainPart && type === "text/plain" && node.disposition !== "attachment") {
       tree.textPlainPart = node;
       return;
@@ -140,6 +145,8 @@ export function lightFetchedMessageOf(raw: FetchMessageObject): Omit<ImapFetched
     : { attachmentParts: [] as MessageStructureObject[] };
   const headerList = parseHeaderBlock(raw.headers);
   const snippetNode = tree.textPlainPart ?? tree.textHtmlPart;
+  // imapflow keeps an unparseable Date header as its text, so the typed Date is not always one.
+  const reportedDate: unknown = envelope?.date;
   return {
     uid: raw.uid,
     message: {
@@ -154,7 +161,7 @@ export function lightFetchedMessageOf(raw: FetchMessageObject): Omit<ImapFetched
         bcc: toEnvelopeAddressList(envelope?.bcc),
         ...optionalReplyTo(toEnvelopeAddressList(envelope?.replyTo)),
       },
-      date: envelope?.date,
+      date: reportedDate instanceof Date ? reportedDate : undefined,
       providerMessageId: bounded(raw.emailId) ?? null,
       gmailLabels: raw.labels ? [...raw.labels] : undefined,
       deliveredToHeaders: headerValues(headerList, "delivered-to"),

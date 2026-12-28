@@ -1,8 +1,15 @@
 import { handleCalendarSubscriptionSweepTask } from "./calendar/calendarSubscriptionSweep.js";
+import { handleLinkJournalSharedEventsTask } from "./journal/journalSharedEventLinksJob.js";
+import { handleForgetSharedProjectPlacesTask } from "./projects/sharedProjectPlacesHooks.js";
+import { handleCalendarMergeProposalsTask } from "./calendar/calendarMergeProposalsJob.js";
 import { handleCalendarAccountCleanupTask } from "./calendar/sync/calendarAccountCleanupJob.js";
+import { handleCalendarBoundEventPushTask } from "./calendar/sync/boundEventPushJob.js";
+import { handleCalendarBoundEventReplyTask } from "./calendar/sync/boundEventReplyJob.js";
+import { handleCalendarSpaceEventPairingTask } from "./calendar/sync/spaceEventPairingJob.js";
 import { handleCalendarEventPushTask } from "./calendar/sync/eventPushJob.js";
 import { handleCalendarInvitationRespondTask } from "./calendar/sync/invitationRespondJob.js";
 import { handleCalendarAttendeesChangeTask } from "./calendar/sync/attendeesChangeJob.js";
+import { handleCalendarBoundAttendeesChangeTask } from "./calendar/sync/boundAttendeesChangeJob.js";
 import {
   handleCalendarPushChannelsSweepTask,
   handleCalendarPushChannelsTask,
@@ -13,7 +20,14 @@ import {
 } from "./calendar/sync/calendarAccountSyncJob.js";
 import { handleMailLinkPersonEmailsTask } from "./mail/linkPersonEmailsJob.js";
 import type { Pool } from "pg";
-import { AGENT_TASK_NAMES, CORE_TASK_NAMES, registerTask, type Task, type TaskList } from "@alldots/queue";
+import {
+  AGENT_TASK_NAMES,
+  CORE_TASK_NAMES,
+  registerTask,
+  requireStringPayloadField,
+  type Task,
+  type TaskList,
+} from "@alldots/queue";
 import { withTransaction } from "./db/pool.js";
 import { resolveMailModuleIds } from "./mail/mailModuleIds.js";
 import { withTraceContext, type AiGatewayClientPort } from "@alldots/shared";
@@ -25,6 +39,7 @@ import {
 } from "./scheduler/sweep.js";
 import { handleRollupRecomputeTask, handleRollupRecomputeFullTask } from "./rollup/recompute.js";
 import { handleJournalInboxRecomputeTask } from "./inbox/journalInboxCompute.js";
+import { handleInboxSpaceConfirmSettleTask } from "./inbox/spaceConfirmSettleJob.js";
 import { handleMailboxRemovalTask } from "./mail/mailboxRemovalJob.js";
 import { handleItemSearchBackfillTask } from "./search/itemSearchBackfill.js";
 import { handleItemSearchReindexDependentsTask } from "./search/itemSearchFanout.js";
@@ -70,28 +85,40 @@ import { handleBlobsUnreferencedSweepTask } from "./blobs/unreferencedBlobSweep.
 import { handleItemTrashPurgeSweepTask } from "./trash/purgeExpiredTrash.js";
 import { handleObservabilityCheckSystemTask } from "./observability/observabilityCheckSystem.js";
 import { handleMailOauthStatesSweepTask } from "./mail/mailOauthStatesSweep.js";
+import { handleAuthRecordsSweepTask } from "./auth/authRecordsSweep.js";
 import { handleExternalSignInStatesSweepTask } from "./auth/externalSignInStatesStore.js";
 import { handleMailContentCacheSweepTask } from "./mail/mailContentCacheSweep.js";
 import { handleMcpRunCredentialExpirySweepTask } from "./mcp/mcpRunCredentialExpiry.js";
 import { handleMcpServerSyncTask } from "./mcp/mcpSync.js";
 import { handleSempProblemsPruneTask } from "./semp/sempProblemsPrune.js";
 import { handleSempThreadTitle } from "./semp/sempThreadTitle.js";
+import { handleSempSpaceHandoffReportTask } from "./semp/sempSpaceHandoffReport.js";
 import { handleAgentRunEventsRetentionTask } from "./agentRuns/agentRunEventsRetention.js";
 import { handleQueueFailedJobsPruneTask } from "./observability/queueFailedJobsPrune.js";
 import { handleTenantExportExpirySweepTask, handleTenantExportTask } from "./tenancy/tenantExportJob.js";
+import { handleEraseSharedHealthOfAccountTask } from "./projectTransfer/sharedHealthRecords/lifecycle.js";
+import { handleDeleteSharedHealthBytesTask } from "./projectTransfer/sharedHealthRecords/bytesJob.js";
+import { handleSyncSharedCopiesOfMemberTask, handleSyncSharedCopyTask } from "./projectTransfer/syncSharedCopy.js";
+import { handleProjectTransferSweepTask, handleProjectTransferTask } from "./projectTransfer/transferJob.js";
 import { handleTenantPurgeTask, type TenantPurgeDirs } from "./tenancy/tenantPurgeJob.js";
 import type { AppleTokenRevoker } from "./auth/appleTokenRevocation.js";
-import { handlePeopleLastContactRecomputeTask, handlePeopleLastContactSweep } from "./people/lastContact.js";
+import {
+  handlePeopleLastContactRecomputeTask,
+  handlePeopleLastContactSweep,
+  handlePeopleLastContactTranscriptsRecomputeTask,
+} from "./people/lastContact.js";
+import { handleFormerMemberUnassignTask } from "./tasks/unassignFormerMember.js";
 import { handleDerivedValuesInvalidateTask } from "./derived/projectDerivedValueInvalidation.js";
-
-function requireString(payload: unknown, field: string): string {
-  const value = (payload as Record<string, unknown> | null)?.[field];
-  if (typeof value !== "string") throw new Error(`Job payload missing string field '${field}'`);
-  return value;
-}
+import {
+  handleShareMailThreadTask,
+  requireSharedMailRuntime,
+  setSharedMailRuntime,
+} from "./mail/sharedMail/shareMailThreadJob.js";
+import { handleShareMailReplyTask } from "./mail/sharedMail/replyTo.js";
+import { handleSharedMailBytesTask, handleSharedMailSettleTask } from "./mail/sharedMail/sharedMailJobs.js";
 
 function requirePropertyType(payload: unknown, field: string): PropertyType {
-  const value = requireString(payload, field);
+  const value = requireStringPayloadField(payload, field);
   if (!PROPERTY_TYPES.includes(value as PropertyType))
     throw new Error(`Job payload field '${field}' is not a known property type`);
   return value as PropertyType;
@@ -115,17 +142,18 @@ export const CORE_CRONTAB = `* * * * * ${CORE_TASK_NAMES.HEARTBEAT_SWEEP}
 30 3 * * * ${CORE_TASK_NAMES.MAIL_SEARCH_REINDEX_SWEEP}
 45 3 * * * ${CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP}
 * * * * * ${CORE_TASK_NAMES.OBSERVABILITY_CHECK_SYSTEM}
-0 4 * * * ${CORE_TASK_NAMES.TRASH_PURGE}
 20 4 * * * ${CORE_TASK_NAMES.AGENT_RUN_EVENTS_RETENTION}
 20 4 * * * ${CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE}
 30 4 * * * ${CORE_TASK_NAMES.SEMP_PROBLEMS_PRUNE}
 10 * * * * ${CORE_TASK_NAMES.MCP_RUN_CREDENTIAL_EXPIRY_SWEEP}
 */10 * * * * ${CORE_TASK_NAMES.MAIL_OAUTH_STATES_SWEEP}
 */10 * * * * ${CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP}
+10 4 * * * ${CORE_TASK_NAMES.AUTH_RECORDS_SWEEP}
 55 3 * * * ${CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP}
 40 4 * * * ${CORE_TASK_NAMES.TENANT_EXPORT_EXPIRY_SWEEP}
 50 4 * * * ${CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP}
 * * * * * ${CORE_TASK_NAMES.TENANT_PURGE}
+* * * * * ${CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP}
 0 1 * * * ${CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP}
 5 4 * * * ${CORE_TASK_NAMES.PAGE_ORPHAN_SWEEP}
 25 * * * * ${CORE_TASK_NAMES.CALENDAR_SUBSCRIPTION_SWEEP}
@@ -186,21 +214,25 @@ export function createCoreTaskList(
     [AGENT_TASK_NAMES.HEARTBEAT_FIRE_AGENT]: createHeartbeatFireAgentTask(pool, actionRegistry, moduleRegistry),
     [CORE_TASK_NAMES.ROLLUP_RECOMPUTE]: async (payload) => {
       await handleRollupRecomputeTask(pool, {
-        rollupPropertyId: requireString(payload, "rollupPropertyId"),
-        itemId: requireString(payload, "itemId"),
+        rollupPropertyId: requireStringPayloadField(payload, "rollupPropertyId"),
+        itemId: requireStringPayloadField(payload, "itemId"),
       });
     },
     [CORE_TASK_NAMES.ROLLUP_RECOMPUTE_FULL]: async (payload) => {
-      await handleRollupRecomputeFullTask(pool, { rollupPropertyId: requireString(payload, "rollupPropertyId") });
+      await handleRollupRecomputeFullTask(pool, {
+        rollupPropertyId: requireStringPayloadField(payload, "rollupPropertyId"),
+      });
     },
     [CORE_TASK_NAMES.JOURNAL_INBOX_RECOMPUTE]: async (payload) => {
-      await handleJournalInboxRecomputeTask(pool, { journalDayItemId: requireString(payload, "journalDayItemId") });
+      await handleJournalInboxRecomputeTask(pool, {
+        journalDayItemId: requireStringPayloadField(payload, "journalDayItemId"),
+      });
     },
     [CORE_TASK_NAMES.PROPERTY_TYPE_MIGRATION]: async (payload, helpers) => {
       await handlePropertyTypeMigrationTask(
         pool,
         {
-          propertyId: requireString(payload, "propertyId"),
+          propertyId: requireStringPayloadField(payload, "propertyId"),
           fromType: requirePropertyType(payload, "fromType"),
         },
         { isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts },
@@ -216,8 +248,8 @@ export function createCoreTaskList(
       await handleProcessLibraryMetadataTask(
         pool,
         {
-          itemId: requireString(payload, "itemId"),
-          databaseId: requireString(payload, "databaseId"),
+          itemId: requireStringPayloadField(payload, "itemId"),
+          databaseId: requireStringPayloadField(payload, "databaseId"),
           config: requireLibraryMetadataConfig(payload),
         },
         libraryMetadataFetcher,
@@ -242,6 +274,21 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.CALENDAR_EVENT_PUSH]: async (payload, helpers) => {
       await handleCalendarEventPushTask(pool, payload, { jobId: helpers.job.id });
     },
+    [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH]: async (payload, helpers) => {
+      await handleCalendarBoundEventPushTask(pool, payload, { jobId: helpers.job.id });
+    },
+    [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY]: async (payload, helpers) => {
+      await handleCalendarBoundEventReplyTask(pool, payload, {
+        jobId: helpers.job.id,
+        isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts,
+      });
+    },
+    [CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING]: async (payload) => {
+      await handleCalendarSpaceEventPairingTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS]: async (payload) => {
+      await handleCalendarMergeProposalsTask(pool, payload);
+    },
     [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: async (payload, helpers) => {
       await handleCalendarInvitationRespondTask(pool, payload, {
         jobId: helpers.job.id,
@@ -250,6 +297,12 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: async (payload, helpers) => {
       await handleCalendarAttendeesChangeTask(pool, payload, {
+        jobId: helpers.job.id,
+        isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts,
+      });
+    },
+    [CORE_TASK_NAMES.CALENDAR_BOUND_ATTENDEES_CHANGE]: async (payload, helpers) => {
+      await handleCalendarBoundAttendeesChangeTask(pool, payload, {
         jobId: helpers.job.id,
         isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts,
       });
@@ -267,7 +320,7 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.MAIL_ACCOUNT_SYNC]: async (payload, helpers) => {
       // Resolved per job, inside the job's tenant scope: database ids differ per tenant.
       const mailModuleIds = await withTransaction(pool, (client) => resolveMailModuleIds(client));
-      const mailboxItemId = requireString(payload, "mailboxItemId");
+      const mailboxItemId = requireStringPayloadField(payload, "mailboxItemId");
       await withTraceContext({ mailboxId: mailboxItemId }, () =>
         handleSyncMailAccountTask(pool, { mailboxItemId }, mailSyncAdapters, mailModuleIds, mailBlobStorage, {
           job: { id: helpers.job.id },
@@ -277,9 +330,21 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.MAIL_SENT_COPY]: async (payload, helpers) => {
       await handleMailSentCopyTask(
         pool,
-        { copyId: requireString(payload, "copyId") },
+        { copyId: requireStringPayloadField(payload, "copyId") },
         { jobId: helpers.job.id, isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts },
       );
+    },
+    [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: async (payload) => {
+      await handleShareMailThreadTask(pool, requireSharedMailRuntime(), payload);
+    },
+    [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: async (payload) => {
+      await handleShareMailReplyTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: async () => {
+      await handleSharedMailSettleTask(pool);
+    },
+    [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: async (payload) => {
+      await handleSharedMailBytesTask(pool, filesBlobStorage, payload);
     },
     [CORE_TASK_NAMES.MAILBOX_REMOVAL]: async (payload) => {
       await handleMailboxRemovalTask(pool, payload);
@@ -290,7 +355,7 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE]: async (payload) => {
       await handleApprovalRequestExecuteTask(
         pool,
-        { approvalRequestId: requireString(payload, "approvalRequestId") },
+        { approvalRequestId: requireStringPayloadField(payload, "approvalRequestId") },
         genericOperationApprovalReplay,
         moduleRegistry,
         mailSendTransports
@@ -304,7 +369,7 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.NOTIFICATION_FANOUT]: async (payload) => {
       await handleNotificationFanoutTask(
         pool,
-        { notificationId: requireString(payload, "notificationId") },
+        { notificationId: requireStringPayloadField(payload, "notificationId") },
         pushSenders,
       );
     },
@@ -317,11 +382,10 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.REMINDERS_RESYNC]: async (payload) => {
       await handleRemindersResyncTask(pool, payload);
     },
-    [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: async () => {
-      await handleItemTrashPurgeSweepTask(pool, mailBlobStorage, filesBlobStorage);
+    [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: async (payload) => {
+      await handleFormerMemberUnassignTask(pool, payload);
     },
-    // A second daily crontab name for the same purge sweep as `itemTrashPurgeSweep`.
-    [CORE_TASK_NAMES.TRASH_PURGE]: async () => {
+    [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: async () => {
       await handleItemTrashPurgeSweepTask(pool, mailBlobStorage, filesBlobStorage);
     },
     [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: async () => {
@@ -332,6 +396,9 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: async () => {
       await handlePeopleLastContactSweep(pool);
+    },
+    [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE]: async (payload) => {
+      await handlePeopleLastContactTranscriptsRecomputeTask(pool, payload);
     },
     [CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE]: async (payload) => {
       await handleDerivedValuesInvalidateTask(pool, payload);
@@ -355,8 +422,8 @@ export function createCoreTaskList(
       await handleMcpServerSyncTask(
         pool,
         {
-          mcpServerItemId: requireString(payload, "mcpServerItemId"),
-          actingUserId: requireString(payload, "actingUserId"),
+          mcpServerItemId: requireStringPayloadField(payload, "mcpServerItemId"),
+          actingUserId: requireStringPayloadField(payload, "actingUserId"),
         },
         aiGateway,
       );
@@ -366,6 +433,9 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP]: async () => {
       await handleExternalSignInStatesSweepTask(pool);
+    },
+    [CORE_TASK_NAMES.AUTH_RECORDS_SWEEP]: async () => {
+      await handleAuthRecordsSweepTask(pool);
     },
     [CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP]: async () => {
       await handleMailContentCacheSweepTask(pool);
@@ -377,7 +447,13 @@ export function createCoreTaskList(
       await handleSempProblemsPruneTask(pool);
     },
     [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: async (payload) => {
-      if (aiGateway) await handleSempThreadTitle(pool, requireString(payload, "threadId"), aiGateway);
+      if (aiGateway) await handleSempThreadTitle(pool, requireStringPayloadField(payload, "threadId"), aiGateway);
+    },
+    [CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT]: async (payload) => {
+      await handleSempSpaceHandoffReportTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]: async (payload) => {
+      await handleInboxSpaceConfirmSettleTask(pool, payload);
     },
     [CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE]: async () => {
       await handleQueueFailedJobsPruneTask(pool);
@@ -387,7 +463,7 @@ export function createCoreTaskList(
       await handleTenantExportTask(
         pool,
         { files: filesBlobStorage, mailAttachments: mailBlobStorage },
-        { exportId: requireString(payload, "exportId") },
+        { exportId: requireStringPayloadField(payload, "exportId") },
         helpers,
       );
     },
@@ -398,9 +474,32 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.TENANT_PURGE]: async (_payload, helpers) => {
       await handleTenantPurgeTask(pool, tenantBlobStorageDirs, helpers, appleTokenRevoker);
     },
-    // Nothing enqueues this yet; the no-op keeps the `api` runtime's handlers matching its affinity set exactly,
-    // which startup validates.
-    [CORE_TASK_NAMES.DOC_HISTORY_SQUASH]: async () => {},
+    // Works in two tenants, both read from the transfer's row, so it is a system task.
+    [CORE_TASK_NAMES.PROJECT_TRANSFER]: async (payload) => {
+      await handleProjectTransferTask(pool, { transferId: requireStringPayloadField(payload, "transferId") });
+    },
+    // Both work in the personal tenant of an original and, the first, in the space of its copy too.
+    [CORE_TASK_NAMES.SYNC_SHARED_COPY]: async (payload) => {
+      await handleSyncSharedCopyTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: async (payload) => {
+      await handleSyncSharedCopiesOfMemberTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: async (payload) => {
+      await handleDeleteSharedHealthBytesTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.ERASE_SHARED_HEALTH_OF_ACCOUNT]: async (payload) => {
+      await handleEraseSharedHealthOfAccountTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.FORGET_SHARED_PROJECT_PLACES]: async (payload) => {
+      await handleForgetSharedProjectPlacesTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.LINK_JOURNAL_SHARED_EVENTS]: async (payload) => {
+      await handleLinkJournalSharedEventsTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: async () => {
+      await handleProjectTransferSweepTask(pool);
+    },
   };
 
   // Each task restores the trace its producer stamped (or mints one for a crontab tick) before running.
@@ -420,3 +519,5 @@ export function createApiCoreTaskList(...args: Parameters<typeof createCoreTaskL
   delete taskList[AGENT_TASK_NAMES.HEARTBEAT_FIRE_AGENT];
   return taskList;
 }
+
+export { setSharedMailRuntime };

@@ -11,6 +11,8 @@ let project = Project(
             dependencies: [
                 .project(target: "CoreKit", path: "../../Core/CoreKit"),
                 .project(target: "DesignSystem", path: "../../Core/DesignSystem"),
+                .project(target: "ItemMoves", path: "../../Core/ItemMoves"),
+                .project(target: "NoteEditor", path: "../../Core/NoteEditor"),
             ],
             resources: ["Resources/**"]
         ),

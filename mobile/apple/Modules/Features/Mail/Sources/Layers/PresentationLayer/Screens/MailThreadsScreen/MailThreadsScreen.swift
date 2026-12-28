@@ -3,8 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// The thread list of the mail: a search, quick filters, the projects the threads belong to, a notice for a mailbox
-/// that needs signing in again, and the threads. It is the one screen for all mail, a project, a folder and a mailbox:
-/// the model it is made over carries which.
+/// that needs signing in again, and the threads. It is the one screen for all mail, a project, the threads linked to a
+/// project of a space, a folder and a mailbox: the model it is made over carries which.
 struct MailThreadsScreen: View {
 
     // MARK: - Dependencies
@@ -25,18 +25,18 @@ struct MailThreadsScreen: View {
     var body: some View {
         content
             .navigationTitle(Text(verbatim: title ?? String(localized: "mail.title", bundle: .module)))
-            .toolbar {
-                PlainToolbarItemGroup(placement: .primaryAction) {
-                    Button { viewModel.send(.open(.openFolders)) } label: {
-                        Label { Text("mail.folders", bundle: .module) } icon: { Image(systemName: "folder") }
-                    }
-                    .accessibilityIdentifier(MailIdentifiers.threadsFolders)
-                    Button { viewModel.send(.open(.compose)) } label: {
-                        Label { Text("mail.compose", bundle: .module) } icon: { Image(systemName: "square.and.pencil") }
-                    }
-                    .accessibilityIdentifier(MailIdentifiers.threadsCompose)
-                }
-            }
+            .trailingBarItems([
+                .button(
+                    id: MailIdentifiers.threadsFolders,
+                    label: String(localized: "mail.folders", bundle: .module),
+                    systemImage: "folder"
+                ) { viewModel.send(.open(.openFolders)) },
+                .button(
+                    id: MailIdentifiers.threadsCompose,
+                    label: String(localized: "mail.compose", bundle: .module),
+                    systemImage: "square.and.pencil"
+                ) { viewModel.send(.open(.compose)) }
+            ])
             .searchable(text: $query, prompt: Text("mail.search.prompt", bundle: .module))
             .onSubmit(of: .search) { viewModel.send(.search(query)) }
             .onChange(of: query) { _, new in
@@ -53,6 +53,7 @@ struct MailThreadsScreen: View {
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MailIdentifiers.threadsScreen)
+            .holdsScreen(filterOpen)
             .task { await viewModel.observe() }
             .onAppear { viewModel.appeared() }
     }
@@ -94,7 +95,7 @@ private extension MailThreadsScreen {
             }
         }
         .groupedListStyle()
-        .refreshable { await viewModel.refresh() }
+        .refreshesInBackground { await viewModel.refresh() }
     }
 
     func row(_ thread: MailThreadItem) -> some View {
@@ -120,12 +121,9 @@ private extension MailThreadsScreen {
     }
 
     var more: some View {
-        HStack {
-            Spacer()
-            ProgressView()
-            Spacer()
-        }
-        .onAppear { viewModel.send(.loadMore) }
+        Color.clear
+            .frame(height: 1)
+            .onAppear { viewModel.send(.loadMore) }
     }
 
     var empty: some View {
@@ -138,8 +136,10 @@ private extension MailThreadsScreen {
     var filterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Theme.Spacing.small) {
-                ForEach(contextChips, id: \.title) { chip in
+                ForEach(contextChips) { chip in
                     MailContextChip(title: chip.title, color: chip.color, clear: chip.clear)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier(chip.id)
                 }
                 Button { filterOpen = true } label: {
                     Label {
@@ -220,17 +220,18 @@ private extension MailThreadsScreen {
     }
 
     var hasContext: Bool {
-        viewModel.state.projectId != nil
+        viewModel.state.isNarrowedToProject
     }
 
-    struct ContextChip {
+    struct ContextChip: Identifiable {
 
+        let id: String
         let title: String
         let color: String?
         let clear: () -> Void
     }
 
-    /// The chip of the project the list is narrowed to; it clears it.
+    /// The chip of the project the list is narrowed to, the person's own or one of a space; it clears it.
     var contextChips: [ContextChip] {
         var chips: [ContextChip] = []
         let state = viewModel.state
@@ -238,7 +239,16 @@ private extension MailThreadsScreen {
             let name = state.projectName ?? String(localized: "mail.filter.project", bundle: .module)
             let title = String(format: String(localized: "mail.chip.project", bundle: .module), locale: .current, name)
             let color = state.facets.projects.first { $0.id == state.projectId }?.color
-            chips.append(ContextChip(title: title, color: color) { viewModel.send(.setProject(nil)) })
+            chips.append(ContextChip(id: MailIdentifiers.threadsProject, title: title, color: color) {
+                viewModel.send(.setProject(nil))
+            })
+        }
+        if let linked = state.spaceProject {
+            let format = String(localized: "mail.chip.linked", bundle: .module)
+            let title = String(format: format, locale: .current, linked.title)
+            chips.append(ContextChip(id: MailIdentifiers.threadsSpaceProject, title: title, color: nil) {
+                viewModel.send(.setProject(nil))
+            })
         }
         return chips
     }
@@ -270,6 +280,7 @@ private extension MailThreadsScreen {
     }
 }
 
+// MARK: - Filter
 private extension MailListFilter {
 
     var title: LocalizedStringKey {
@@ -316,6 +327,18 @@ private struct MailContextChip: View {
         MailThreadsScreen(
             viewModel: MailThreadsViewModel(
                 model: ScriptedMailThreadsScreenModel(state: PreviewMail.threads),
+                router: PreviewMailRouter()
+            ),
+            title: nil
+        )
+    }
+}
+
+#Preview("Linked to a project of a space") {
+    NavigationStack {
+        MailThreadsScreen(
+            viewModel: MailThreadsViewModel(
+                model: ScriptedMailThreadsScreenModel(state: PreviewMail.linkedThreads),
                 router: PreviewMailRouter()
             ),
             title: nil

@@ -16,6 +16,13 @@ final class NoteTextTests: XCTestCase {
         )
     }
 
+    func testReturnOverASelectionRemovesItAndSplitsThere() {
+        XCTAssertEqual(
+            NoteTextChange.between("hello world", "hello \n", softBreak: false),
+            .inserted(offset: 6, removed: 5, text: "\n")
+        )
+    }
+
     func testAnAddressPutOverASelectionLinksIt() {
         XCTAssertEqual(
             NoteTextChange.between("See docs here", "See https://alldots.cz here", softBreak: false),
@@ -52,6 +59,13 @@ final class NoteTextTests: XCTestCase {
         let editable = NoteText.editable(runs)
         XCTAssertEqual(NoteText.editedRuns(editable), runs)
         XCTAssertNil(NoteText.editedRuns(AttributedString("Hi")))
+    }
+
+    func testTheCursorStaysBehindTheTextItStoodBehindWhenTheLineChangesElsewhere() {
+        XCTAssertEqual(NoteText.offset(3, of: "two", in: "two B"), 3)
+        XCTAssertEqual(NoteText.offset(5, of: "two K", in: "one two K"), 9)
+        XCTAssertEqual(NoteText.offset(3, of: "two K", in: "New two K"), 7)
+        XCTAssertEqual(NoteText.offset(5, of: "two K", in: "one"), 3)
     }
 
     func testOffsetsCountUTF16UnitsOfTheText() {

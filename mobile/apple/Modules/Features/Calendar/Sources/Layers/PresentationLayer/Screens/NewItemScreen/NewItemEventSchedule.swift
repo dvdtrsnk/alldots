@@ -74,7 +74,7 @@ private extension NewItemEventSchedule {
         }
         NewItemDivider(inset: NewItemCard.rowPadding + NewItemCard.iconWidth + 12)
         NewItemRow(systemImage: "repeat", key: "newItem.repeat") {
-            NewItemRepeatMenu(repeatRule: $form.repeatRule, choices: NewItemOptions.eventRepeats)
+            NewItemRepeatMenu(repeatRule: $form.repeatRule, choices: NewItemRepeat.choices(for: .event))
         }
         if form.repeatRule != .never {
             NewItemDivider(inset: NewItemCard.rowPadding + NewItemCard.iconWidth + 12)
@@ -244,7 +244,7 @@ enum NewItemDates {
     }
 
     /// `Today`, `Tomorrow` or the long form of any other day.
-    static func relative(_ day: String, calendar: Calendar = .current) -> String {
+    static func relative(_ day: String, calendar: Calendar = IsoDay.calendar) -> String {
         let date = NewItemForm.date(ofDay: day, calendar: calendar)
         if calendar.isDateInToday(date) { return String(localized: "newItem.today", table: "Sheets", bundle: .module) }
         if calendar.isDateInTomorrow(date) {

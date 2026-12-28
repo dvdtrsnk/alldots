@@ -13,15 +13,16 @@ struct SempBubbleScreen: View {
     @StateObject private var viewModel: SempBubbleViewModel
     private let registry: DropTargetRegistry
     private let dock: CGRect?
-    private let zoom: Namespace.ID?
+    private let isInFront: Bool
     private let open: () -> Void
     private let reportFrame: (CGRect) -> Void
 
     // MARK: - Properties
-    @AppStorage("semp.bubble.side")
+    @AppStorage(AppPreferenceKeys.sempBubbleSide)
     private var sideName = SempBubbleSide.right.rawValue
-    @AppStorage("semp.bubble.y")
+    @AppStorage(AppPreferenceKeys.sempBubbleY)
     private var restingY: Double = -1
+    @Namespace private var liquid
     @State private var drag = SempBubbleDrag()
     /// Set while a bubble let go is on its way back into its dock, where it is shown until it arrives.
     @State private var returning = false
@@ -30,21 +31,21 @@ struct SempBubbleScreen: View {
 
     // MARK: - Init
     /// `registry` holds the objects the bubble can be dragged onto; `dock` is the place it is docked in, in global
-    /// coordinates, or nil while it floats; `open` shows the chat; `zoom` is the namespace in which the bubble is the
-    /// source the chat zooms out of (`SempScreenFactory.bubbleTransitionID`); `reportFrame` is told the bubble's frame
-    /// in global coordinates whenever it changes.
+    /// coordinates, or nil while it floats; `open` shows the chat; `isInFront` is whether the scene is in
+    /// the foreground with the chat closed, and the number of requests that wait is read again whenever it becomes
+    /// true; `reportFrame` is told the bubble's frame in global coordinates whenever it changes.
     init(
         viewModel: @autoclosure @escaping () -> SempBubbleViewModel,
         registry: DropTargetRegistry,
         dock: CGRect?,
-        zoom: Namespace.ID?,
+        isInFront: Bool,
         open: @escaping () -> Void,
         reportFrame: @escaping (CGRect) -> Void = { _ in }
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.registry = registry
         self.dock = dock
-        self.zoom = zoom
+        self.isInFront = isInFront
         self.open = open
         self.reportFrame = reportFrame
     }
@@ -57,17 +58,28 @@ struct SempBubbleScreen: View {
             let center = center(placement, origin: origin)
             ZStack(alignment: .topLeading) {
                 if let hover = drag.hover { highlight(hover.frame, origin: origin) }
-                bubble(placement, center: center)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { reportFrame($0) }
-                    .position(center)
-                    .animation(.spring(duration: 0.5, bounce: 0.25), value: dock)
-                    .gesture(dragGesture(placement, origin: origin))
+                if let dock, showsDockedGhost { dockedBacking(dock, origin: origin) }
+                GlassEffectContainer(spacing: SempBubblePlacement.diameter * 0.9) {
+                    ZStack(alignment: .topLeading) {
+                        if let dock, showsDockedGhost { dockedGhost(dock, origin: origin) }
+                        bubble(placement, center: center)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { reportFrame($0) }
+                            .position(center)
+                            .animation(.spring(duration: 0.5, bounce: 0.25), value: dock)
+                            .gesture(dragGesture(placement, origin: origin))
+                    }
+                }
                 if let toast = viewModel.state.toast { toastView(toast).frame(maxWidth: .infinity, alignment: .top) }
             }
         }
         .task { await viewModel.observe() }
+        .onChange(of: isInFront) { _, inFront in
+            if inFront { viewModel.refresh() }
+        }
         .haptic(.standard, trigger: drag.armed)
-        .sensoryFeedback(.success, trigger: viewModel.state.toast)
+        .sensoryFeedback(trigger: viewModel.state.toast) { _, toast in
+            toast.map { $0 == .cannotAdd ? SensoryFeedback.error : .success }
+        }
     }
 }
 
@@ -84,6 +96,36 @@ private extension SempBubbleScreen {
         dock == nil || drag.moved || returning
     }
 
+    /// Whether a second glass drop stays in the dock while the bubble is pulled out of it or on its way back, so
+    /// the two blend into one liquid and split apart (or flow together again) as the distance between them changes.
+    var showsDockedGhost: Bool {
+        drag.moved || returning
+    }
+
+    /// Covers the button the system draws in the dock, whose icon and rim would otherwise show through the drop.
+    func dockedBacking(_ dock: CGRect, origin: CGPoint) -> some View {
+        Circle()
+            .fill(.regularMaterial)
+            .frame(width: dock.width, height: dock.height)
+            .position(x: dock.midX - origin.x, y: dock.midY - origin.y)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// The drop left in the dock, exactly over the button the system draws there.
+    func dockedGhost(_ dock: CGRect, origin: CGPoint) -> some View {
+        let home = CGPoint(x: dock.midX - origin.x, y: dock.midY - origin.y)
+        return Image(systemName: SempScreenFactory.buttonSymbol)
+            .font(.title2.weight(.semibold))
+            .foregroundStyle(.primary)
+            .frame(width: dock.width, height: dock.height)
+            .glassEffect(.regular, in: Circle())
+            .glassEffectID("dock", in: liquid)
+            .position(home)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     var diameter: CGFloat {
         dock?.width ?? SempBubblePlacement.diameter
     }
@@ -98,7 +140,7 @@ private extension SempBubbleScreen {
 
     func bubble(_ placement: SempBubblePlacement, center: CGPoint) -> some View {
         ZStack {
-            Image(systemName: "sparkles")
+            Image(systemName: SempScreenFactory.buttonSymbol)
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.primary)
                 .opacity(showsFace ? 1 : 0)
@@ -108,7 +150,7 @@ private extension SempBubbleScreen {
         .frame(width: diameter, height: diameter)
         .contentShape(Circle())
         .glassEffect(showsFace ? .regular.interactive() : .identity, in: Circle())
-        .zoomSource(SempScreenFactory.bubbleTransitionID, in: zoom)
+        .glassEffectID("bubble", in: liquid)
         .overlay(Circle().stroke(Theme.Colors.accent, lineWidth: drag.armed ? 3 : 0))
         .scaleEffect(drag.armed ? 1.1 : (drag.moved ? 1.06 : 1))
         .animation(.spring(duration: 0.3, bounce: 0.4), value: drag.armed)
@@ -284,24 +326,4 @@ private struct SempBubbleHover: Equatable {
 
     let frame: CGRect
     let target: SempTarget
-}
-
-// MARK: - Zoom source
-private extension View {
-
-    /// Makes the view the source a presentation zooms out of and back into, on iOS, where the zoom transition exists.
-    @ViewBuilder
-    func zoomSource(_ id: String, in namespace: Namespace.ID?) -> some View {
-        #if os(iOS)
-        if let namespace {
-            matchedTransitionSource(id: id, in: namespace) { source in
-                source.clipShape(RoundedRectangle(cornerRadius: SempBubblePlacement.diameter / 2))
-            }
-        } else {
-            self
-        }
-        #else
-        self
-        #endif
-    }
 }

@@ -66,7 +66,12 @@ internal object CollectionFilters {
 
     private fun scopeFilter(scope: CollectionScope): JsonElement? = when (scope) {
         CollectionScope.Everything -> null
-        is CollectionScope.Related -> relationContains(scope.propertyKey, scope.itemId)
+        is CollectionScope.Related ->
+            if (scope.includeSubprojects) {
+                RelationFilter.inProjectSubtree(scope.propertyKey, scope.itemId)
+            } else {
+                relationContains(scope.propertyKey, scope.itemId)
+            }
         is CollectionScope.Matching -> parse(scope.filter)
     }
 

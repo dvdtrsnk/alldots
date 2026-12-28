@@ -14,6 +14,8 @@ struct OverviewRow: Identifiable {
         case count(Int)
         /// A count on a red pill: something that waits for the person.
         case badge(Int)
+        /// How many of the items of today are done, as `2/3`.
+        case progress(done: Int, total: Int)
     }
 
     // MARK: - Properties
@@ -22,6 +24,8 @@ struct OverviewRow: Identifiable {
     let tile: Color
     let title: Text
     var subtitle: Text?
+    /// Whether the row names a shared project, which carries the mark behind its title.
+    var isShared = false
     var trailing: Trailing = .none
     let target: OverviewTarget
     let identifier: String
@@ -62,14 +66,13 @@ private struct OverviewRowLabel: View {
             }
         } label: {
             Label {
-                row.title
+                HStack(spacing: 4) {
+                    row.title.lineLimit(1)
+                    if row.isShared { SharedProjectMark() }
+                }
                 if let subtitle = row.subtitle { subtitle }
             } icon: {
-                Image(systemName: row.symbol)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(row.tile, in: .rect(cornerRadius: 8))
+                AppIconTile(symbol: row.symbol, tint: row.tile)
             }
         }
         .contentShape(.rect)
@@ -81,6 +84,16 @@ private struct OverviewRowLabel: View {
             EmptyView()
         case .count(let count):
             Text(count, format: .number)
+        case .progress(let done, let total):
+            Text(
+                String(
+                    format: String(localized: "overview.row.habits.progress", bundle: .module),
+                    locale: .current,
+                    done,
+                    total
+                )
+            )
+                .monospacedDigit()
         case .badge(let count):
             Text(count, format: .number)
                 .font(.footnote.weight(.semibold))

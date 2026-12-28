@@ -13,7 +13,13 @@ import { seedSystem } from "../../seed/seedSystem.js";
 import { readSempRefContext } from "../../semp/sempRefReadContext.js";
 import { validateSempMessageRefs } from "../../semp/sempMessageRefs.js";
 import { listSempThreadMessages, sendSempMessage } from "../../sempThreads/sempThreadsStore.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import {
   expandTranscriptSegmentRef,
   labelTranscriptSegmentRefs,
@@ -66,6 +72,7 @@ describe("transcriptSegment message refs (issue #1834)", () => {
         locale: "en",
       });
       await runInTenant(id, () => seedSystem(runtime));
+      await setAppModulesForTest(runtime, id, { transcripts: true });
     }
   });
 

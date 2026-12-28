@@ -22,6 +22,9 @@ enum class PropertyKind {
     IMAGE,
     URL,
     COLOR,
+
+    /** A list of members of the space the database is in. */
+    MEMBER,
     OTHER,
 }
 
@@ -30,7 +33,8 @@ data class PropertyOption(val key: String, val label: String, val color: String?
 
 /**
  * One property of a database. [system] is true for a property the system or a module owns: the person does not
- * edit it. [targetDatabaseId] is set for a relation.
+ * edit it. [targetDatabaseId] is set for a relation. A [personal] property keeps one value per member in a space, which
+ * a member writes through the personal route even where they may edit nothing else.
  */
 data class CollectionProperty(
     val id: String,
@@ -41,7 +45,41 @@ data class CollectionProperty(
     val targetDatabaseId: String?,
     val system: Boolean,
     val filterable: Boolean,
+    val personal: Boolean = false,
 )
+
+/**
+ * Whether a person may write the value of this property on an item: not one the system owns, not a file, and not a
+ * value computed from another item, which [origin] tells.
+ */
+fun CollectionProperty.isWritable(origin: ValueKind = ValueKind.OWN, readOnly: Boolean = false): Boolean =
+    !system && kind != PropertyKind.FILE && kind != PropertyKind.IMAGE && origin != ValueKind.DERIVED &&
+        (!readOnly || personal)
+
+/** The properties of an event that its calendar holds, which a [CollectionItem.calendarLock] keeps. */
+val CALENDAR_DECIDED_KEYS: Set<String> = setOf(
+    "name",
+    "date",
+    "endDate",
+    "timeFrom",
+    "timeTo",
+    "timeZone",
+    "place",
+    "description",
+    "url",
+    "recurrence",
+    "recurrenceEnd",
+    "calendar",
+)
+
+/** The relation of a health record to its follow-up tasks, the one thing a copy in a shared project takes. */
+const val RECORD_TASKS_KEY = "tasks"
+
+/** Whether a person may write the value of [property] on this item, as a viewer of its space with [readOnly]. */
+fun CollectionItem.canWrite(property: CollectionProperty, readOnly: Boolean = false): Boolean =
+    property.isWritable(origins[property.key]?.kind ?: ValueKind.OWN, readOnly) &&
+        (calendarLock == null || property.key !in CALENDAR_DECIDED_KEYS) &&
+        (sharedRecord == null || property.key == RECORD_TASKS_KEY)
 
 /** An order by a property of the database, or by an item timestamp ([systemKey] is `createdAt` or `updatedAt`). */
 data class SortSpec(val propertyKey: String?, val systemKey: String?, val descending: Boolean)
@@ -91,6 +129,21 @@ data class CollectionDatabase(
     fun contextRelations(): List<CollectionProperty> =
         CONTEXT_RELATIONS.mapNotNull { key -> property(key)?.takeIf { it.kind == PropertyKind.RELATION } }
             .take(MAX_EXPANDED_RELATIONS)
+
+    /**
+     * The query a collection screen sends when it opens: the default quick filter (else the first), its order (else the
+     * database's default) and the context relations expanded. The offline warm-up sends the same query, so the screen
+     * finds its answer on the device.
+     */
+    fun openingQuery(scope: CollectionScope = CollectionScope.Everything): CollectionQuery {
+        val chip = quickFilters.firstOrNull { it.isDefault } ?: quickFilters.firstOrNull()
+        return CollectionQuery(
+            scope = scope,
+            quickFilter = chip?.filter,
+            sort = chip?.sort.orEmpty().ifEmpty { listOf(defaultSort) },
+            expand = contextRelations().map { it.key },
+        )
+    }
 }
 
 /** The keys of the context relations, in the order they are expanded and shown in. */
@@ -98,8 +151,15 @@ val CONTEXT_RELATIONS: List<String> = listOf("project", "projects", "company", "
 
 private const val MAX_EXPANDED_RELATIONS = 5
 
-/** The databases the server has, and the calendar day of the tenant (`YYYY-MM-DD`). */
-data class CollectionSchema(val today: String, val databases: List<CollectionDatabase>) {
+/**
+ * The databases the server has, the calendar day of the tenant (`YYYY-MM-DD`) and the IANA name of the tenant's zone,
+ * `null` when the server names none.
+ */
+data class CollectionSchema(
+    val today: String,
+    val databases: List<CollectionDatabase>,
+    val timezone: String? = null,
+) {
     fun database(key: String): CollectionDatabase? = databases.firstOrNull { it.key == key }
 
     fun databaseById(id: String): CollectionDatabase? = databases.firstOrNull { it.id == id }

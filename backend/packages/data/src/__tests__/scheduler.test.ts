@@ -11,12 +11,16 @@ import {
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
+import { readInBothHeapOrders } from "../testSupport/heapOrder.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { withTransaction } from "../db/pool.js";
 import {
   createHeartbeat,
   getHeartbeat,
+  listHeartbeatsByProject,
+  listHeartbeatsVisibleToChatRun,
+  listHeartbeatsVisibleToProjectRun,
   occurrenceFireJobKey,
   prepareHeartbeatOccurrenceFire,
   recomputeAllForTimezoneChange,
@@ -93,6 +97,24 @@ function poolWithConnect(connect: (target: Pool) => Promise<PoolClient>): Pool {
       const value: unknown = Reflect.get(target, prop, receiver);
       return typeof value === "function" ? value.bind(target) : value;
     },
+  });
+}
+
+/** A pool whose clients reject every query whose SQL text matches `failing`. */
+function poolFailingQueries(failing: RegExp, error: Error): Pool {
+  return poolWithConnect(async (target) => {
+    const client = await target.connect();
+    return new Proxy(client, {
+      get(clientTarget, prop) {
+        const value: unknown = Reflect.get(clientTarget, prop, clientTarget);
+        if (typeof value !== "function") return value;
+        if (prop !== "query") return (...args: unknown[]) => Reflect.apply(value, clientTarget, args);
+        return (...args: unknown[]) =>
+          typeof args[0] === "string" && failing.test(args[0])
+            ? Promise.reject(error)
+            : Reflect.apply(value, clientTarget, args);
+      },
+    });
   });
 }
 
@@ -675,6 +697,35 @@ describe("scheduler", () => {
     expect(await notificationKinds(heartbeat.id)).toHaveLength(2);
   });
 
+  it.each([
+    { name: "a project's heartbeats", list: listHeartbeatsByProject },
+    { name: "the heartbeats a chat run sees", list: listHeartbeatsVisibleToChatRun },
+    { name: "the heartbeats a project run sees", list: listHeartbeatsVisibleToProjectRun },
+  ])("lists $name that one transaction created by their id, however the rows are stored", async ({ list }) => {
+    const projectItemId = await getAlldotsProjectId();
+    const created = await withTransaction(pool, async (client) => {
+      const heartbeats = [];
+      for (let index = 0; index < 5; index += 1)
+        heartbeats.push(
+          await createHeartbeat(client, { projectItemId, name: "Same", rule: EVERY_MINUTE, actionId: "noop" }),
+        );
+      return heartbeats;
+    });
+    const { rows } = await pool.query<{ moments: number }>(
+      "SELECT count(DISTINCT created_at)::int AS moments FROM project_heartbeats WHERE id = ANY($1::uuid[])",
+      [created.map((heartbeat) => heartbeat.id)],
+    );
+    expect(rows).toEqual([{ moments: 1 }]);
+
+    const { ascending, descending } = await readInBothHeapOrders(pool, ["project_heartbeats"], async () =>
+      (await list(pool, projectItemId)).map((heartbeat) => heartbeat.id),
+    );
+
+    const createdIds = created.map((heartbeat) => heartbeat.id);
+    expect(ascending.filter((id) => createdIds.includes(id))).toEqual([...createdIds].sort());
+    expect(descending).toEqual(ascending);
+  });
+
   describe("fire failures before the action handler runs", () => {
     function poolWithFailingConnects(errors: Error[]): Pool {
       const remaining = [...errors];
@@ -755,6 +806,63 @@ describe("scheduler", () => {
       const state = await readState(heartbeatId, occurrenceId);
       expect(state.heartbeat.last_error).toBeNull();
       expect(state.occurrence.status).toBe("queued");
+    });
+
+    describe("when the action handler fails on the final attempt", () => {
+      const HANDLER_FAILURE = "handler failure";
+      const failingRegistry = () => {
+        const registry = createActionRegistry();
+        registry.set("noop", async () => {
+          throw new Error(HANDLER_FAILURE);
+        });
+        return registry;
+      };
+
+      async function manualFire() {
+        const heartbeat = await heartbeatWith({ name: "Manual", rule: DAILY });
+        return {
+          heartbeatId: heartbeat.id,
+          occurrenceId: undefined,
+          payload: { heartbeatId: heartbeat.id, itemId: "unused" },
+        };
+      }
+      async function scheduledFire() {
+        const { heartbeatId, occurrenceId } = await sweepFloatingHeartbeat();
+        return { heartbeatId, occurrenceId, payload: { heartbeatId, occurrenceId, generation: 1 } };
+      }
+
+      it.each([
+        {
+          title: "the close-out transaction cannot start",
+          // the first connect is the fire's own read or preparation, the second the close-out
+          failingPool: () => {
+            let connects = 0;
+            return poolWithConnect((target) => {
+              connects += 1;
+              return connects === 2 ? Promise.reject(new Error("close-out outage")) : target.connect();
+            });
+          },
+          recorded: false,
+        },
+        {
+          title: "the notification cannot be written",
+          failingPool: () => poolFailingQueries(/INSERT INTO notifications/, new Error("notification outage")),
+          recorded: true,
+        },
+      ])("rethrows the handler's error when $title", async ({ failingPool, recorded }) => {
+        for (const fire of [manualFire, scheduledFire]) {
+          const { heartbeatId, occurrenceId, payload } = await fire();
+          const task = createHeartbeatFireCoreTask(failingPool(), failingRegistry());
+          await expect(task(payload, jobHelpers(3))).rejects.toThrow(HANDLER_FAILURE);
+          expect(await lastError(heartbeatId)).toBe(recorded ? HANDLER_FAILURE : null);
+          if (occurrenceId) {
+            expect((await readState(heartbeatId, occurrenceId)).occurrence).toEqual({
+              status: recorded ? "failed" : "running",
+              last_error: recorded ? HANDLER_FAILURE : null,
+            });
+          }
+        }
+      });
     });
 
     it("fails a scheduled occurrence with no registered handler on the final attempt without moving a fixed rule's next_fire_at", async () => {
@@ -893,6 +1001,31 @@ describe("scheduler", () => {
       await expect(drainQueue(registry)).resolves.not.toThrow();
       expect(ran()).toBe(0);
       expect(await lastError(heartbeat.id)).toMatch(/Unknown heartbeat rule kind/);
+    });
+
+    it("a manual fire of a heartbeat whose module rule kind became inactive records the failure and does not run the handler", async () => {
+      const { registry, ran } = countingRegistry("markRan");
+      const heartbeat = await widgetHeartbeat("markRan");
+      const task = createHeartbeatFireCoreTask(pool, registry);
+
+      await expect(task({ heartbeatId: heartbeat.id, itemId: "unused" }, jobHelpers())).resolves.toBeUndefined();
+      expect(ran()).toBe(0);
+      expect(await lastError(heartbeat.id)).toMatch(/Unknown heartbeat rule kind/);
+    });
+
+    it("a manual fire fails the job, leaving last_error alone, when loading the heartbeat fails for another reason", async () => {
+      const { registry, ran } = countingRegistry("markRan");
+      const heartbeat = await heartbeatWith({ rule: DAILY, actionId: "markRan" });
+      const task = createHeartbeatFireCoreTask(
+        poolFailingQueries(/FROM project_heartbeats WHERE id/, new Error("simulated database outage")),
+        registry,
+      );
+
+      await expect(task({ heartbeatId: heartbeat.id, itemId: "unused" }, jobHelpers())).rejects.toThrow(
+        "simulated database outage",
+      );
+      expect(ran()).toBe(0);
+      expect(await lastError(heartbeat.id)).toBeNull();
     });
 
     it("recomputeAllForTimezoneChange recomputes a heartbeat using an active module's rule kind", async () => {

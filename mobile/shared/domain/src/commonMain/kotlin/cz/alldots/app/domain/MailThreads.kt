@@ -9,7 +9,13 @@ data class MailNamedRef(val id: String, val name: String)
 /** The boxes the thread list offers; `INBOX` is the default list without drafts and junk. */
 enum class MailBox { INBOX, FLAGGED, SEMP_DRAFTS }
 
-/** What the thread list is asked for; [cursor] continues a list after the last thread of the page before. */
+/**
+ * What the thread list is asked for; [cursor] continues a list after the last thread of the page before. The threads of
+ * a project include those of the projects below it unless [includeSubprojects] is `false`; the list, its changes and
+ * its cached copy all follow it, so a list of one scope never takes the changes of the other. [spaceProject] narrows
+ * the list to the threads linked to one project of a space, without those of the projects below it; the server takes it
+ * or [projectId], never both.
+ */
 data class MailThreadQuery(
     val box: MailBox = MailBox.INBOX,
     val mailboxId: String? = null,
@@ -18,6 +24,8 @@ data class MailThreadQuery(
     val unreadOnly: Boolean = false,
     val search: String = "",
     val cursor: String? = null,
+    val includeSubprojects: Boolean = true,
+    val spaceProject: MailSpaceProject? = null,
 )
 
 /** Who ended a value link that a value had taken over from its source. */
@@ -70,8 +78,17 @@ data class MailThreadChanges(
     val reset: Boolean,
 )
 
-/** A project of the filter with the number of threads it holds. */
-data class MailFacetOption(val id: String, val name: String, val color: String?, val count: Int)
+/**
+ * A project of the filter with the number of threads it holds. [ancestors] are the names above the project, the
+ * top-level project's first and its parent's last; empty for a top-level project.
+ */
+data class MailFacetOption(
+    val id: String,
+    val name: String,
+    val color: String?,
+    val count: Int,
+    val ancestors: List<String> = emptyList(),
+)
 
 /** The thread counts of the filter: [total] over everything, one option per project. */
 data class MailFacets(
@@ -127,10 +144,18 @@ data class MailMessage(
     val preview: String?,
     val read: Boolean,
     val attachments: List<MailAttachment>,
+    /**
+     * The body as the server sanitized it: no scripts and no style sheets, and an image of another server without its
+     * address. Empty while [contentState] is [MailContentState.REMOTE].
+     */
+    val bodyHtml: String = "",
 )
 
-/** The body of one message as `messageContent` answers it, fetched from the provider when the server had none. */
-data class MailMessageContent(val emailId: String, val bodyText: String)
+/**
+ * The body of one message as `messageContent` answers it, fetched from the provider when the server had none.
+ * [bodyHtml] is sanitized as [MailMessage.bodyHtml], with the images of other servers when they were asked for.
+ */
+data class MailMessageContent(val emailId: String, val bodyText: String, val bodyHtml: String = "")
 
 /** A task made from a thread; [status] is the stored key (`notDone`, `done`). */
 data class MailThreadTask(
@@ -144,6 +169,10 @@ data class MailThreadTask(
     val peopleLink: MailLink?,
 )
 
+/**
+ * One thread with its messages; [spaceProjects] are the shared projects it is linked to, in the order of the server,
+ * and [suggestedProject] one the server suggests linking.
+ */
 data class MailThreadDetail(
     val threadId: String,
     val subject: String,
@@ -160,6 +189,8 @@ data class MailThreadDetail(
     val companyLink: MailLink?,
     val messages: List<MailMessage>,
     val tasks: List<MailThreadTask>,
+    val spaceProjects: List<MailSpaceProject>,
+    val suggestedProject: MailSpaceProject? = null,
 )
 
 /**
@@ -173,3 +204,10 @@ data class MailRemoteSearch(val searched: List<String>, val failed: List<String>
 
 /** A person suggested as a recipient. */
 data class MailContact(val name: String, val address: String, val relationship: String?)
+
+/**
+ * The message of a conversation a reply answers: the last one that is not the person's own, else the last one. Drafts
+ * are not among [messages].
+ */
+fun <T> replySourceOf(messages: List<T>, own: (T) -> Boolean): T? =
+    messages.lastOrNull { !own(it) } ?: messages.lastOrNull()

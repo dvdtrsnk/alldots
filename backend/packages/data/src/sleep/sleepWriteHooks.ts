@@ -1,4 +1,5 @@
 import { DatabaseError, type PoolClient } from "pg";
+import { z } from "zod";
 import type {
   ItemCreateHook,
   ItemCreateHookContext,
@@ -20,10 +21,49 @@ import { enqueueSleepResync } from "./sleepResync.js";
 
 const TIME_KEYS = ["bedTime", "wakeTime"] as const;
 
-const SETTINGS_BOOLEAN_KEYS = ["enabled", "prepReminder", "muteSemp", "alarmSnooze", "showInCalendar"] as const;
+const SETTINGS_BOOLEAN_KEYS = [
+  "enabled",
+  "prepReminder",
+  "muteSemp",
+  "alarmSnooze",
+  "showInCalendar",
+  "wakeRequiresCode",
+  "turnsOffSleepFocus",
+] as const;
 const GOAL_MINUTES = [420, 450, 480, 510, 540];
 const PREP_REMINDER_MINUTES = [15, 30, 45, 60];
 const WAKE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+const MAX_WAKE_CODES = 50;
+const MAX_WAKE_CODE_LENGTH = 2048;
+const MAX_SHORTCUT_TRIGGERS = 32;
+const MAX_TRIGGER_OFFSET_MINUTES = 480;
+
+/** A trigger the app posts a notification for, around the bedtime or the alarm of a night. */
+const shortcutTriggerSchema = z.strictObject({
+  id: z.string().min(1).max(64),
+  anchor: z.enum(["bedtime", "alarm"]),
+  offsetMinutes: z.number().int().min(-MAX_TRIGGER_OFFSET_MINUTES).max(MAX_TRIGGER_OFFSET_MINUTES),
+  code: z.string().min(1).max(32),
+  kind: z.enum(["custom", "sleepModeOn"]),
+});
+
+const shortcutTriggersSchema = z
+  .array(shortcutTriggerSchema)
+  .max(MAX_SHORTCUT_TRIGGERS)
+  .refine((triggers) => new Set(triggers.map((trigger) => trigger.id)).size === triggers.length, {
+    message: "must not repeat an id",
+  });
+
+/** Codes are kept as the person scanned or typed them, trimmed and without repeats. */
+const wakeCodesSchema = z
+  .array(z.string().min(1).max(MAX_WAKE_CODE_LENGTH))
+  .max(MAX_WAKE_CODES)
+  .refine((codes) => new Set(codes).size === codes.length && codes.every((code) => code === code.trim()), {
+    message: "must hold trimmed codes without repeats",
+  });
+
+const skippedTriggerIdsSchema = z.array(z.string().min(1).max(64)).max(MAX_SHORTCUT_TRIGGERS);
 
 /** A stored zero-padded 24-hour time. `24:00` is not a sleep time. */
 const SLEEP_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -63,6 +103,18 @@ function isSleepTime(value: unknown): boolean {
 
 /** An absent key is not judged; `alarmSound` is checked by the choke point against its option catalog. */
 function validateSleepSettings(properties: Record<string, unknown>): void {
+  if (Object.hasOwn(properties, "wakeCodes") && !wakeCodesSchema.safeParse(properties.wakeCodes).success) {
+    throw invalid("wakeCodes", `must be a list of at most ${MAX_WAKE_CODES} trimmed codes without repeats`);
+  }
+  if (
+    Object.hasOwn(properties, "shortcutTriggers") &&
+    !shortcutTriggersSchema.safeParse(properties.shortcutTriggers).success
+  ) {
+    throw invalid(
+      "shortcutTriggers",
+      `must be a list of at most ${MAX_SHORTCUT_TRIGGERS} triggers with a unique id, an anchor of bedtime or alarm, an offset within ${MAX_TRIGGER_OFFSET_MINUTES} minutes, a code and a kind of custom or sleepModeOn`,
+    );
+  }
   for (const key of SETTINGS_BOOLEAN_KEYS) {
     if (Object.hasOwn(properties, key) && typeof properties[key] !== "boolean") {
       throw invalid(key, "must be a boolean");
@@ -114,6 +166,12 @@ function validateSleepNight(properties: Record<string, unknown>): string {
   }
   if (Object.hasOwn(properties, "alarm") && properties.alarm !== null && typeof properties.alarm !== "boolean") {
     throw invalid("alarm", "must be a boolean or null");
+  }
+  if (
+    Object.hasOwn(properties, "skippedTriggerIds") &&
+    !skippedTriggerIdsSchema.safeParse(properties.skippedTriggerIds).success
+  ) {
+    throw invalid("skippedTriggerIds", "must be a list of trigger ids");
   }
   return night;
 }

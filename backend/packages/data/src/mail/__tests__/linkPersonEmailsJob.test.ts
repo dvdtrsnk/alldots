@@ -427,7 +427,7 @@ describe("historical mail links for newly claimed addresses", () => {
       [CORE_TASK_NAMES.MAIL_LINK_PERSON_EMAILS],
     );
     expect(pending.rows).toHaveLength(1);
-    expect(pending.rows[0]!.payload).toMatchObject({ payload: { personId, addresses: ["second@example.com"] } });
+    expect(pending.rows[0]!.payload).toMatchObject({ payload: { personId } });
     await drain();
     expect(await edges(sender)).toEqual(["senderPeople"]);
     expect(await edges(recipient)).toEqual(["recipientsPeople"]);
@@ -448,9 +448,7 @@ describe("historical mail links for newly claimed addresses", () => {
     const beforeReplay = await snapshot();
     expect(beforeReplay.rows).toHaveLength(2);
     await runInTenant(tenant(), () =>
-      withTransaction(runtime, (client) =>
-        enqueueJob(client, CORE_TASK_NAMES.MAIL_LINK_PERSON_EMAILS, { personId, addresses: ["first@example.com"] }),
-      ),
+      withTransaction(runtime, (client) => enqueueJob(client, CORE_TASK_NAMES.MAIL_LINK_PERSON_EMAILS, { personId })),
     );
     await drain();
     expect((await snapshot()).rows).toEqual(beforeReplay.rows);
@@ -719,7 +717,7 @@ describe("historical mail links for newly claimed addresses", () => {
     expect(oldQueued.rows[0]?.payload).toEqual({
       traceId: expect.any(String),
       tenantId: tenant(),
-      payload: { personId: oldPerson, addresses: ["removed@example.com"] },
+      payload: { personId: oldPerson },
     });
     await claim("");
     personId = await runInTenant(tenant(), () =>
@@ -770,10 +768,7 @@ describe("historical mail links for newly claimed addresses", () => {
     await claim("same@example.com");
     await runInTenant(b.tenant, () =>
       withTransaction(runtime, (client) =>
-        enqueueJob(client, CORE_TASK_NAMES.MAIL_LINK_PERSON_EMAILS, {
-          personId: a.person,
-          addresses: ["same@example.com"],
-        }),
+        enqueueJob(client, CORE_TASK_NAMES.MAIL_LINK_PERSON_EMAILS, { personId: a.person }),
       ),
     );
     await drain();
@@ -797,12 +792,7 @@ describe("historical mail links for newly claimed addresses", () => {
     const message = await ingest({ from: { address: "invalid@example.com" } });
     await runInTenant(tenant(), () =>
       withTransaction(runtime, (client) =>
-        enqueueJob(
-          client,
-          CORE_TASK_NAMES.MAIL_LINK_PERSON_EMAILS,
-          { personId, addresses: "invalid" },
-          { maxAttempts: 3 },
-        ),
+        enqueueJob(client, CORE_TASK_NAMES.MAIL_LINK_PERSON_EMAILS, { personId: "not-a-uuid" }, { maxAttempts: 3 }),
       ),
     );
     await drain();

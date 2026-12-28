@@ -49,7 +49,9 @@ extension SharedWakeSettingsScreenModel {
             requiresCode: state.requiresCode,
             codes: state.codes,
             mode: mode(state.mode),
-            failure: state.failure.map(failure)
+            failure: state.failure.map(failure),
+            isLoaded: state.loaded,
+            saving: state.saving
         )
     }
 
@@ -67,12 +69,14 @@ extension SharedWakeSettingsScreenModel {
         case .notAuthorized: .notAuthorized
         case .limitReached: .limitReached
         case .readFailed: .readFailed
+        case .saveFailed: .saveFailed
         case .deviceFailed: .deviceFailed
         }
     }
 
     static func action(_ action: WakeSettingsAction) -> any SharedSDK.WakeSettingsAction {
         switch action {
+        case .load: SharedSDK.WakeSettingsActionLoad.shared
         case .setRequiresCode(let required): SharedSDK.WakeSettingsActionSetRequiresCode(required: required)
         case .addCode(let code): SharedSDK.WakeSettingsActionAddCode(code: code)
         case .removeCode(let code): SharedSDK.WakeSettingsActionRemoveCode(code: code)

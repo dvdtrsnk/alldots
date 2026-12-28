@@ -11,12 +11,17 @@ import cz.alldots.app.domain.OverviewSummary
 import cz.alldots.app.domain.RecentSearches
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SearchGroup
 import cz.alldots.app.domain.SearchRepository
+import cz.alldots.app.domain.SpaceSearches
+import cz.alldots.app.domain.SpacesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 
 /** One answer of a scripted repository: it runs when the call is made and may suspend, fail or crash. */
@@ -86,7 +91,7 @@ val overviewSummary = OverviewSummary(9, 5, 2)
 val overviewData = Overview(
     summary = overviewSummary,
     projects = listOf(
-        OverviewProject("p2", "Půlmaraton", "#FF3B30", "inProgress", true, 2.0),
+        OverviewProject("p2", "Půlmaraton", "#FF3B30", "done", true, 2.0),
         OverviewProject("p1", "Alldots iOS", "#007AFF", "inProgress", true, 1.0),
         OverviewProject("p3", "Not pinned", null, null, false, null),
     ),
@@ -102,4 +107,18 @@ fun overviewFactory(
     search: ScriptedSearchRepository = ScriptedSearchRepository({ RepositoryResult.Content(emptyList()) }),
     recents: RecentSearches = InMemoryRecentSearches(),
     auth: FakeAuthRepository = FakeAuthRepository(),
-) = OverviewViewModelFactory(LoadOverview(overview), SearchEverything(search), recents, auth)
+    spaces: SpacesRepository? = null,
+    lostSpaces: Flow<String> = emptyFlow(),
+    inSpace: Boolean = false,
+    spaceSearches: SpaceSearches = SpaceSearches.None,
+    mailChanges: Flow<Unit> = emptyFlow(),
+) = OverviewViewModelFactory(
+    LoadOverview(overview),
+    SearchEverywhere(SearchEverything(search), spaceSearches),
+    recents,
+    auth,
+    spaces = spaces,
+    lostSpaces = lostSpaces,
+    inSpace = inSpace,
+    mailChanges = mailChanges,
+)

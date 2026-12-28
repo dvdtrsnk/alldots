@@ -754,16 +754,23 @@ describe("inbox.proposal.revise agent tool (issue #1906)", () => {
     ["properties", { properties: { name: ["nested", { deeper: "bad\u0000" }] } }],
     ["target", { target: "bad\u0000", properties: { name: "x" } }],
     ["message", { message: "bad\u0000", properties: { name: "x" } }],
-  ] as const)("refuses a NUL character in %s as a validation error that names the field", async (field, change) => {
-    const fixture = await createCardThread(owner);
-    const before = await snapshot(fixture);
+    ["properties", { properties: { name: "bad\ud800value" } }],
+    ["properties", { properties: { "bad\udc00key": "x" } }],
+    ["target", { target: "bad\ud83d", properties: { name: "x" } }],
+    ["message", { message: "bad\ud83d", properties: { name: "x" } }],
+  ] as const)(
+    "refuses a NUL character or lone surrogate in %s as a validation error naming the field",
+    async (field, change) => {
+      const fixture = await createCardThread(owner);
+      const before = await snapshot(fixture);
 
-    const result = await call(fixture, { proposalId: fixture.cardId, ...change });
+      const result = await call(fixture, { proposalId: fixture.cardId, ...change });
 
-    expect(result.error).toBe(true);
-    expect(refusalSchema.parse(JSON.parse(result.result))).toMatchObject({ status: 400, field });
-    expect(await snapshot(fixture)).toEqual(before);
-  });
+      expect(result.error).toBe(true);
+      expect(refusalSchema.parse(JSON.parse(result.result))).toMatchObject({ status: 400, field });
+      expect(await snapshot(fixture)).toEqual(before);
+    },
+  );
 
   it("publishes the card's invalidation once, after the revision commits, and none for a refusal", async () => {
     const fixture = await createCardThread(owner);

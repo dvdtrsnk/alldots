@@ -117,7 +117,8 @@ export interface PageCreateSubpageOutput {
 export interface PageDuplicateOutput {
   pageItemId: string;
   docId: string;
-  blockId: string;
+  /** `null` for the duplicate of a page a sharing left, which no block names. */
+  blockId: string | null;
 }
 
 /** The stored title is the requested one after normalization. */
@@ -168,6 +169,8 @@ export interface PageSummary {
   headings: Array<{ id: string; type: string; text: string }>;
   lastEditedAt: string | null;
   lastEditedBy: "user" | "ai_agent" | "system" | null;
+  /** The member who made the last edit; `null` for an edit with no acting member. */
+  lastEditedByUserId: string | null;
   breadcrumbs: Array<{
     itemId: string;
     title: string;
@@ -253,6 +256,15 @@ export interface GenericApplicationPort {
     actor: AuthenticatedActor,
     input: InputByOperation["property.delete"],
   ): Promise<OutputByOperation["property.delete"]>;
+  /**
+   * REST-only extension of `deleteProperty`: also returns the owning `Database`, read in the delete's transaction, so
+   * `DELETE /api/properties/:id` needs no second, separately committed read. Not a catalog operation; MCP and AgentTool
+   * never call it (docs/architecture/edges-io-and-errors.md#application-port).
+   */
+  deletePropertyWithDatabase(
+    actor: AuthenticatedActor,
+    input: InputByOperation["property.delete"],
+  ): Promise<{ property: Property; database: Database }>;
   addPropertyOption(
     actor: AuthenticatedActor,
     input: InputByOperation["property.option.add"],

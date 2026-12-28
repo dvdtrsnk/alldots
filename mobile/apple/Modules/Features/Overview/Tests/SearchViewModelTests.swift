@@ -64,8 +64,7 @@ final class SearchViewModelTests: XCTestCase {
                 itemId: "j1",
                 threadId: nil,
                 databaseKey: "journal",
-                journalType: "day",
-                journalPeriod: "2026-10-16"
+                journalPage: JournalPageRef(kind: .day, period: "2026-10-16")
             )
         )
         let observer = Task { await viewModel.observe() }
@@ -79,8 +78,7 @@ final class SearchViewModelTests: XCTestCase {
                     itemId: "j1",
                     threadId: nil,
                     databaseKey: "journal",
-                    journalType: "day",
-                    journalPeriod: "2026-10-16"
+                    journalPage: JournalPageRef(kind: .day, period: "2026-10-16")
                 )
             ]
         )

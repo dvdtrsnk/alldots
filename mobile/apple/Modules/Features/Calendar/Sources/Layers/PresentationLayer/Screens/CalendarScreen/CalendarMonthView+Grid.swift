@@ -12,7 +12,8 @@ extension CalendarMonthView {
             holder: holder,
             content: CalendarMonthGridView.Content(items: items, today: state.today, selectedDay: state.selectedDay)
         )
-        .onAppear { connect(holder.grid) }
+        // The callbacks hold this view's `state`, so they are set again with each selected day.
+        .onChange(of: state.selectedDay, initial: true) { connect(holder.grid) }
         .modifier(CalendarMonthPinch(
             isActive: { visibility.isShown },
             onChange: { holder.grid.pinch($0) },

@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApprovalExecution
 import cz.alldots.app.domain.SempApprovalStatus
@@ -9,9 +10,11 @@ import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempStatusSummary
 import cz.alldots.app.domain.SempStepApproval
 import cz.alldots.app.domain.SempStepStatus
+import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempTickHeader
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
@@ -20,11 +23,13 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 private const val T1 = "2026-10-21T13:24:00.000000Z"
 private const val T2 = "2026-10-21T13:24:06.000000Z"
@@ -41,7 +46,8 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
         status: FakeSempStatusRepository = FakeSempStatusRepository(),
         runs: FakeSempRunRepository = FakeSempRunRepository(),
-    ) = sempFactory(chats, status, runs, approvals, agent, session)
+        now: () -> Instant = { Instant.parse(T2) },
+    ) = sempFactory(chats, status, runs, approvals, agent, session, now = now)
         .threadViewModel(
             start,
             "t1".takeIf {
@@ -73,6 +79,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             assertEquals(SempThreadPhase.READY, state.phase)
             assertEquals("t1", state.threadId)
             assertEquals(listOf("u1", "a1"), state.entries.map { it.id })
+            assertEquals(listOf<String?>(T1, T2), state.entries.map { it.createdAt })
             assertEquals(SempTargetKind.TASK, state.entries[0].chips.single().kind)
             assertEquals("Send invoice", state.entries[0].chips.single().label)
             val run = state.entries[1].run
@@ -173,6 +180,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             vm.onAction(SempThreadAction.Send("  Move it  "))
             runCurrent()
             val sending = vm.state.value.entries.single()
+            assertNull(sending.createdAt)
             assertEquals(SempDelivery.SENDING, sending.delivery)
             assertEquals("Move it", sending.text)
             assertTrue(vm.state.value.sending)
@@ -254,6 +262,52 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         val calls = chats.messageCalls.size
         advanceTimeBy(60_000)
         assertEquals(calls, chats.messageCalls.size)
+        vm.close()
+    }
+
+    @Test fun `a message nobody takes up for a minute says so once the server tells that it still waits`() =
+        runTest(dispatcher) {
+            val waiting = sempConversationPage(
+                sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, SempMessageStatus.QUEUED, null),
+            )
+            val working = sempConversationPage(
+                sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, SempMessageStatus.RUNNING, null),
+            )
+            val answers = mutableListOf(waiting, waiting, sempFailure(), waiting, working)
+            val chats = FakeSempRepository(messageAnswers = answers)
+            // The clock of the device is ahead of the server's.
+            var now = Instant.parse(T2) + 600.seconds
+            val vm = thread(chats, now = { now })
+            fun notTaken() = vm.state.value.entries.last().notTaken
+            runCurrent()
+            assertFalse(notTaken())
+            advanceTimeBy(1_600)
+            assertFalse(notTaken())
+            now += 60.seconds
+            advanceTimeBy(1_600)
+            assertFalse(notTaken(), "the server could not be asked")
+            advanceTimeBy(1_600)
+            assertTrue(notTaken())
+            advanceTimeBy(1_600)
+            assertEquals(SempReplyPhase.WORKING, vm.state.value.entries.last().replyPhase)
+            assertFalse(notTaken())
+            vm.close()
+        }
+
+    @Test fun `the asking gives up after a while and says so until the chat is refreshed`() = runTest(dispatcher) {
+        val waiting =
+            sempConversationPage(sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, SempMessageStatus.QUEUED, null))
+        val vm = thread(FakeSempRepository(messageAnswers = mutableListOf(waiting)))
+        runCurrent()
+        assertTrue(vm.state.value.asking)
+
+        advanceTimeBy(700_000)
+        assertFalse(vm.state.value.asking)
+        assertEquals(SempReplyPhase.THINKING, vm.state.value.entries.last().replyPhase)
+
+        vm.onAction(SempThreadAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.asking)
         vm.close()
     }
 
@@ -376,6 +430,27 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a read of the chat that began before a decision does not take it back`() = runTest(dispatcher) {
+        val pending = SempStepApproval("pending", "not_approved", null)
+        val steps = listOf(sempStep(SempStepStatus.WAIT, approvalId = "ap1", approval = pending))
+        val approvals = FakeSempApprovalRepository()
+        val chat = chatWith(sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, steps = steps))
+        val vm = thread(chat, approvals = approvals)
+        runCurrent()
+        val read = CompletableDeferred<Unit>()
+        approvals.holdNextGet = read
+        vm.onAction(SempThreadAction.Refresh)
+        runCurrent()
+
+        vm.onAction(SempThreadAction.Decide("ap1", approve = true))
+        runCurrent()
+        read.complete(Unit)
+        runCurrent()
+
+        assertEquals(SempDecisionState.QUEUED, vm.state.value.entries.last().approvals.single().decision)
+        vm.close()
+    }
+
     @Test fun `a decision that did not reach the server leaves the request pending with the failure`() =
         runTest(dispatcher) {
             val pending = SempStepApproval("pending", "not_approved", null)
@@ -398,6 +473,34 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             assertEquals(FailureKind.UNAVAILABLE, card.decisionFailure)
             vm.close()
         }
+
+    @Test fun `a refresh that answers after a message was sent does not take the message away`() = runTest(dispatcher) {
+        val first = sempUser("u1", "Hi", T1)
+        val chats = FakeSempRepository(
+            messageAnswers = mutableListOf(
+                sempConversationPage(first),
+                sempConversationPage(sempReply("a2", "u2", T3), sempUser("u2", "More", T2), first),
+                sempConversationPage(first),
+            ),
+            sendAnswers = mutableListOf(sempReceipt()),
+        )
+        val vm = thread(chats)
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        chats.threadGate = gate
+        vm.onAction(SempThreadAction.Refresh)
+        runCurrent()
+
+        chats.threadGate = null
+        vm.onAction(SempThreadAction.Send("More"))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(3, chats.messageCalls.size)
+        assertEquals(listOf("u1", "u2", "a2"), vm.state.value.entries.map { it.id })
+        vm.close()
+    }
 
     @Test fun `older messages are added in front when asked for`() = runTest(dispatcher) {
         val chats = FakeSempRepository(
@@ -450,16 +553,20 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         val chats = chatWith(sempUser("u1", "Hi", T1))
         chats.threadAnswers["t1"] = RepositoryResult.Content(sempThread(kind = SempThreadKind.TICK, tick = tick))
         val agent = FakeSempProjectAgentRepository()
-        agent.writeAnswer = sempFailure(FailureKind.REJECTED)
-        val vm = thread(chats, agent = agent)
-        runCurrent()
+        val refusals =
+            listOf(sempFailure(FailureKind.REJECTED), RepositoryResult.Content(SempTaskTrigger.ALREADY_RUNNING))
+        for (refusal in refusals) {
+            agent.runAnswer = refusal
+            val vm = thread(chats, agent = agent)
+            runCurrent()
 
-        vm.onAction(SempThreadAction.RunAgain)
-        runCurrent()
+            vm.onAction(SempThreadAction.RunAgain)
+            runCurrent()
 
-        assertTrue(vm.state.value.tick?.triggerFailed == true)
-        assertFalse(vm.state.value.tick?.running == true)
-        vm.close()
+            assertTrue(vm.state.value.tick?.triggerFailed == true)
+            assertFalse(vm.state.value.tick?.running == true)
+            vm.close()
+        }
     }
 
     @Test fun `the main chat shows the notice of a problem until it is closed`() = runTest(dispatcher) {
@@ -478,6 +585,28 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertNull(vm.state.value.notice)
         vm.close()
+    }
+
+    @Test fun `an opened item names the space of its change else the one the window knows`() = runTest(dispatcher) {
+        listOf(
+            Triple(Tenant.Space("s1"), Tenant.Space("s2"), "s1"),
+            Triple(null, Tenant.Space("s2"), "s2"),
+            Triple(null, null, null),
+        ).forEach { (named, known, expected) ->
+            val tenants = ItemTenants()
+            known?.let { tenants.learn(listOf("i1"), it) }
+            val reply = sempReply("a1", "u1", T2, runId = "r1", changes = listOf(sempChange(tenant = named)))
+            val vm = sempFactory(chatWith(reply), tenants = tenants)
+                .threadViewModel(SempThreadStart.EXISTING, "t1", null, null, null)
+            val effects = effectsOf(vm)
+            runCurrent()
+
+            vm.onAction(SempThreadAction.Open.Change("i1", "tasks"))
+            runCurrent()
+
+            assertEquals(listOf<SempThreadEffect>(SempThreadEffect.OpenItem("i1", "tasks", expected)), effects)
+            vm.close()
+        }
     }
 
     @Test fun `what the person opens is reported as an effect for the app to carry out`() = runTest(dispatcher) {

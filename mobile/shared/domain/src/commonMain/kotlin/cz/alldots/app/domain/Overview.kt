@@ -5,6 +5,10 @@ data class OverviewSummary(
     val inboxPending: Int,
     val mailUnread: Int,
     val problemCount: Int,
+    /** How many habits the person tracks, running or ended; the overview shows its Habits row from one on. */
+    val habitCount: Int = 0,
+    val habitsScheduledToday: Int = 0,
+    val habitsDoneToday: Int = 0,
 )
 
 /** A project of the overview; [status] is the stored key (`inProgress`, `longTerm`, `done`, `archived`). */
@@ -15,7 +19,13 @@ data class OverviewProject(
     val status: String?,
     val pinned: Boolean,
     val pinnedOrder: Double?,
-)
+    val tenant: Tenant = Tenant.Personal,
+    /** The root of a shared project. */
+    val shared: Boolean = false,
+) {
+    /** Whether the project is over. */
+    val closed: Boolean get() = status in CLOSED_PROJECT_STATUSES
+}
 
 /** A collection (a database the person browses) and how the server wants it listed. */
 data class OverviewCollection(
@@ -34,6 +44,8 @@ data class Overview(
     val summary: OverviewSummary,
     val projects: List<OverviewProject>,
     val collections: List<OverviewCollection>,
+    /** The names of the shared projects that could not be read. */
+    val unavailableProjects: List<String> = emptyList(),
 )
 
 /** Reads the overview from the server. */

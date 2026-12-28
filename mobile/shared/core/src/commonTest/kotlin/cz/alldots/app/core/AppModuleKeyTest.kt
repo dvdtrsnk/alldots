@@ -5,15 +5,30 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class AppModuleKeyTest {
-    @Test fun `every app module owns the database that carries its own canonical key`() {
+    @Test fun `every app module that owns databases owns the database that carries its own canonical key`() {
         val owners = mapOf(
             "books" to AppModuleKey.BOOKS,
             "movies" to AppModuleKey.MOVIES,
             "recipes" to AppModuleKey.RECIPES,
+            "transcripts" to AppModuleKey.TRANSCRIPTS,
         )
-        assertEquals(AppModuleKey.entries.toSet(), owners.values.toSet(), "every app module is listed here")
+        val withDatabases = AppModuleKey.entries.filter { it.ownsDatabases }
+        assertEquals(withDatabases.toSet(), owners.values.toSet(), "every app module with databases is listed here")
         owners.forEach { (databaseKey, module) -> assertEquals(module, AppModuleKey.owningDatabase(databaseKey)) }
-        AppModuleKey.entries.forEach { assertEquals(it, AppModuleKey.owningDatabase(it.wireKey)) }
+        withDatabases.forEach { assertEquals(it, AppModuleKey.owningDatabase(it.wireKey)) }
+    }
+
+    @Test fun `Finance Habits and App blocking are the only app modules that own no database`() {
+        val owning = mapOf(
+            AppModuleKey.BOOKS to true,
+            AppModuleKey.MOVIES to true,
+            AppModuleKey.RECIPES to true,
+            AppModuleKey.TRANSCRIPTS to true,
+            AppModuleKey.FINANCE to false,
+            AppModuleKey.HABITS to false,
+            AppModuleKey.APP_BLOCKING to false,
+        )
+        assertEquals(owning, AppModuleKey.entries.associateWith { it.ownsDatabases })
     }
 
     @Test fun `a database that no app module owns has no owner`() {

@@ -16,6 +16,16 @@ describe("computeNextFireAt", () => {
     expect(next2.toISOString()).toBe("2026-01-06T08:00:00.000Z");
   });
 
+  it.each([
+    // The 02:30 gap of 2027-03-28 fires at 03:30; the next day is back on the configured 02:30.
+    ["before the spring-forward gap", "2027-03-27T12:00:00.000Z", "2027-03-28T01:30:00.000Z"],
+    ["on the shifted fire of the gap day", "2027-03-28T01:30:00.000Z", "2027-03-29T00:30:00.000Z"],
+    ["just after the shifted fire of the gap day", "2027-03-28T01:30:30.000Z", "2027-03-29T00:30:00.000Z"],
+  ])("dailyTime at 02:30 keeps the wall time across DST: %s", (_name, after, expected) => {
+    const rule: HeartbeatRule = { kind: "dailyTime", at: "02:30" };
+    expect(computeNextFireAt(rule, TZ, new Date(after))!.toISOString()).toBe(expected);
+  });
+
   it("weekly: finds the next matching weekday at the given local time", () => {
     const rule: HeartbeatRule = { kind: "weekly", days: ["mon"], at: "09:00" };
     // 2026-01-05 is a Monday.

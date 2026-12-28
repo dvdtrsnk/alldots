@@ -5,10 +5,12 @@ import {
   finishAgentRun,
   finishAgentRunWithErrorNotification,
   getAgentRun,
+  holdSpaceOwner,
   insertAndNotifyAgentRunEvent,
   listAgentRunEvents,
   requireManagedTransaction,
   markManagedTransactionRollbackOnly,
+  retryingTransientConflicts,
   type AgentRunErrorCode,
   type AgentRunEventKind,
   type AgentRunEventRow,
@@ -279,7 +281,10 @@ export async function runAgentSession(client: Pool | PoolClient, input: RunAgent
   });
 }
 
-/** Pairs dangling calls and closes the failed run in one managed transaction. */
+/**
+ * Pairs dangling calls and closes the failed run in one managed transaction, which a bare `Pool` repeats after a
+ * transient conflict.
+ */
 export async function closeFailedAgentRun(
   client: Pool | PoolClient,
   agentRunId: string,
@@ -287,6 +292,7 @@ export async function closeFailedAgentRun(
 ): Promise<void> {
   try {
     const close = async (c: PoolClient): Promise<void> => {
+      await holdSpaceOwner(c);
       const run = await getAgentRun(c, agentRunId, true);
       if (!run || run.status !== "running") return;
       const dangling = findDanglingToolUses(await listAgentRunEvents(c, agentRunId));
@@ -302,7 +308,7 @@ export async function closeFailedAgentRun(
       const closed = await finishAgentRunWithErrorNotification(c, agentRunId, agentRunErrorCodeOf(failure));
       if (closed) await pushRunStatus(c, agentRunId, "error");
     };
-    if (client instanceof Pool) await withTransaction(client, close);
+    if (client instanceof Pool) await retryingTransientConflicts(() => withTransaction(client, close));
     else {
       requireManagedTransaction(client);
       try {

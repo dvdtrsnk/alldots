@@ -56,8 +56,8 @@ export interface SplitInboxSourceResult {
  *
  * The first entry revises the primary card as a thread revision; others become `proposed` siblings with their own
  * `sourceInbox` edge and `splitFromProposalId`, which the tick never recomputes. All envelopes are validated before
- * the first write; a later failure must roll back the caller's transaction. A card whose stored envelope writes to a
- * database of a disabled app module, and a new envelope that does, are refused with 403 `app_module_disabled`.
+ * the first write; a later failure must roll back the caller's transaction. A card that targets a closed database
+ * (`assertProposalTargetsOpen`), and a new envelope that writes to one, are refused with 403 `app_module_disabled`.
  */
 export async function splitInboxSourceWithClient(
   client: PoolClient,

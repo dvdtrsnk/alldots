@@ -29,7 +29,7 @@ public final class DeviceCodeScanner: ObservableObject {
     @Published public private(set) var state: CameraState = .starting
 
     // MARK: - Properties
-    private let session = AVCaptureSession()
+    let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "cz.alldots.app.codeScanner")
     private var metadata: AVCaptureMetadataOutput?
     private var video: AVCaptureVideoDataOutput?
@@ -39,7 +39,8 @@ public final class DeviceCodeScanner: ObservableObject {
 
     // MARK: - Methods
     /// Asks for the camera the first time, runs it and hands over each code it reads, until the surrounding task is
-    /// cancelled, which stops the camera. A camera that cannot run is the `state`, and the call returns at once.
+    /// cancelled, which stops the camera. A camera that cannot run at the start is the `state`, and the call returns
+    /// at once; one the system takes away while it runs is the `state` too, until the system gives it back.
     public func run(onCode: @escaping @MainActor @Sendable (String) -> Void) async {
         state = .starting
         guard await AVCaptureDevice.requestAccess(for: .video) else {
@@ -57,6 +58,7 @@ public final class DeviceCodeScanner: ObservableObject {
         let (frames, frameContinuation) = AsyncStream.makeStream(of: CGImage.self, bufferingPolicy: .bufferingNewest(1))
         let output = CameraOutput(codes: codeContinuation, frames: frameContinuation)
         attach(output)
+        let observers = observeSession()
         let session = session
         queue.async { session.startRunning() }
         state = .running
@@ -65,14 +67,46 @@ public final class DeviceCodeScanner: ObservableObject {
         _ = await (publishing, delivering)
         // The outputs hold their delegate weakly, so it lives until the run ends.
         withExtendedLifetime(output) {}
+        observers.forEach(NotificationCenter.default.removeObserver)
         codeContinuation.finish()
         frameContinuation.finish()
         queue.async { session.stopRunning() }
     }
 }
 
+// MARK: - Session state
+extension DeviceCodeScanner {
+
+    /// Follows the camera session while it runs: no frame comes while the system holds the camera for something else
+    /// or the session failed, and the `state` says so. The caller removes the returned observers.
+    func observeSession() -> [any NSObjectProtocol] {
+        var observers = [observe(AVCaptureSession.runtimeErrorNotification) { $0.becomeUnavailable() }]
+        #if os(iOS)
+        observers.append(observe(AVCaptureSession.wasInterruptedNotification) { $0.becomeUnavailable() })
+        observers.append(observe(AVCaptureSession.interruptionEndedNotification) { $0.state = .running })
+        #endif
+        return observers
+    }
+}
+
 // MARK: - Private
 private extension DeviceCodeScanner {
+
+    func observe(
+        _ name: Notification.Name,
+        _ change: @escaping @MainActor @Sendable (DeviceCodeScanner) -> Void
+    ) -> any NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: name, object: session, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if let self { change(self) }
+            }
+        }
+    }
+
+    func becomeUnavailable() {
+        frame = nil
+        state = .unavailable
+    }
 
     func publishFrames(_ frames: AsyncStream<CGImage>) async {
         for await image in frames { frame = image }

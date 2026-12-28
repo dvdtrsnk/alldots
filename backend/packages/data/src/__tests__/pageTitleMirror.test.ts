@@ -782,35 +782,74 @@ describe("subpage title mirror (issue #1715)", () => {
       await vi.waitFor(async () => expect(await liveSessions(sessions)).toBe(0), { timeout: 5_000, interval: 25 });
     });
 
-    it("skips a child that is moved to another parent between the job's read and its row lock", async () => {
+    /**
+     * Holds the row of `itemId` in a superuser transaction, starts the mirror job of `parent`, and once the job waits
+     * for that row runs `whileWaiting` on the holder; then commits the holder and lets the job finish.
+     */
+    async function whileJobWaitsForRow(
+      parent: string,
+      itemId: string,
+      whileWaiting: (holder: PoolClient) => Promise<void>,
+    ): Promise<void> {
+      const holder = await admin.connect();
+      let job: Promise<void> | undefined;
+      try {
+        await holder.query("BEGIN");
+        await holder.query(`SELECT 1 FROM items WHERE id = $1 FOR UPDATE`, [itemId]);
+        const holderPid = (await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]?.pid;
+        job = inTenant(() => handlePageTitleMirrorTask(pool, { itemId: parent }));
+        await vi.waitFor(
+          async () => {
+            const blocked = await admin.query(`SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, [
+              holderPid,
+            ]);
+            expect(blocked.rowCount).toBe(1);
+          },
+          { timeout: 5_000, interval: 25 },
+        );
+        await whileWaiting(holder);
+        await holder.query("COMMIT");
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+        await Promise.allSettled([job]);
+      }
+      await job;
+    }
+
+    it("skips a child that is moved to another parent while the job waits for its row lock", async () => {
       const parent = await host("Parent of a moving child");
       const moving = await subpage(parent, "Moving");
       const staying = await subpage(parent, "Staying");
       await typeTitle(parent, moving.blockId, "Moving, retitled");
       await typeTitle(parent, staying.blockId, "Staying, retitled");
-      const hook = onStatements([
-        {
-          // The unlocked read of the pages the document names, not the read of the host.
-          match: (text, values) =>
-            /FROM items WHERE id = ANY/.test(text) && Array.isArray(values[0]) && values[0].includes(moving.pageItemId),
-          inject: async () => {
-            // Superuser write standing in for a move after the read.
-            await admin.query(
-              `UPDATE items SET properties = jsonb_set(properties, '{parentItemId}', to_jsonb($2::text)) WHERE id = $1`,
-              [moving.pageItemId, randomUUID()],
-            );
-          },
-        },
-      ]);
-      try {
-        await inTenant(() => handlePageTitleMirrorTask(pool, { itemId: parent }));
-      } finally {
-        hook.restore();
-      }
+      await whileJobWaitsForRow(parent, moving.pageItemId, async (holder) => {
+        // Superuser write standing in for a move that commits while the job waits for the row.
+        await holder.query(
+          `UPDATE items SET properties = jsonb_set(properties, '{parentItemId}', to_jsonb($2::text)) WHERE id = $1`,
+          [moving.pageItemId, randomUUID()],
+        );
+      });
 
-      expect(hook.fired(0)).toBe(true);
       expect(await titleOf(moving.pageItemId)).toBe("Moving");
       expect(await titleOf(staying.pageItemId)).toBe("Staying, retitled");
+    });
+
+    it("locks the subpage rows before the host's document, so a subpage trash holding its row cannot deadlock with the job", async () => {
+      const parent = await host("Ordered parent");
+      const page = await subpage(parent, "Kept");
+      await typeTitle(parent, page.blockId, "Changed");
+      const docRows = await admin.query<{ id: string }>(`SELECT id FROM docs WHERE item_id = $1`, [parent]);
+      const docId = docRows.rows[0]?.id;
+      if (docId === undefined) throw new Error("The host has no document");
+
+      await whileJobWaitsForRow(parent, page.pageItemId, async () => {
+        // The job waits for the subpage row; a session that held the document would fail these probes.
+        await admin.query(`SELECT 1 FROM doc_updates WHERE doc_id = $1 FOR UPDATE NOWAIT`, [docId]);
+        await admin.query(`SELECT 1 FROM doc_snapshots WHERE doc_id = $1 FOR UPDATE NOWAIT`, [docId]);
+      });
+
+      expect(await titleOf(page.pageItemId)).toBe("Changed");
     });
 
     it("writes nothing when the host is trashed between the job's first read and its host reservation", async () => {

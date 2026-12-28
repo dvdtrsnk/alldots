@@ -314,7 +314,7 @@ describe("handleExternalSignInStatesSweepTask", () => {
 
     const result = await runAsSystem("test", () => handleExternalSignInStatesSweepTask(pool));
 
-    expect(result).toEqual({ deleted: 2, deletedHandoffs: 0 });
+    expect(result).toEqual({ deleted: 2, deletedHandoffs: 0, deletedCompletions: 0 });
     const { rows } = await pool.query<{ id: string }>("SELECT id FROM external_sign_in_states ORDER BY id");
     expect(rows.map((row) => row.id)).toEqual([recentlyExpired, live].sort());
   });
@@ -362,9 +362,57 @@ describe("handleExternalSignInStatesSweepTask", () => {
 
     const result = await runAsSystem("test", () => handleExternalSignInStatesSweepTask(pool));
 
-    expect(result).toEqual({ deleted: 0, deletedHandoffs: 2 });
+    expect(result).toEqual({ deleted: 0, deletedHandoffs: 2, deletedCompletions: 0 });
     const { rows } = await pool.query<{ id: string }>("SELECT id FROM external_sign_in_handoffs ORDER BY id");
     expect(rows.map((row) => row.id)).toEqual([recentlyExpired, live].sort());
+  });
+
+  it("also deletes completions once they expired, and keeps the live ones", async () => {
+    const { userId, sessionId } = await signedInUser();
+    const registry = registryFor(op);
+    const storeCompletion = async () => {
+      const started = await runAsSystem("test", () =>
+        startExternalSignIn(pool, registry, {
+          provider: "google",
+          purpose: "link",
+          platform: "ios",
+          handoffChallenge: "A".repeat(43),
+          userId,
+          sessionId,
+          redirectUri: REDIRECT_URI,
+          formPostRedirectUri: FORM_POST_REDIRECT_URI,
+        }),
+      );
+      op.setNextIdToken({ sub: `sweep-subject-${randomUUID()}` });
+      const callbackUrl = await op.authorize(started.authorizeUrl);
+      const completion = await runAsSystem("test", () =>
+        completeExternalSignIn(pool, registry, noticeMailer, {
+          callbackUrl,
+          formPostRedirectUri: FORM_POST_REDIRECT_URI,
+          browserBinding: null,
+          userAgent: null,
+          device: { deviceId: null, deviceName: null, deviceKind: "browser", osVersion: null, appVersion: null },
+        }),
+      );
+      expect(completion).toEqual({
+        platform: "ios",
+        outcome: { result: "completionPending", code: expect.any(String) },
+      });
+    };
+    for (let i = 0; i < 3; i++) await storeCompletion();
+    const { rows: ids } = await pool.query<{ id: string }>("SELECT id FROM external_sign_in_completions ORDER BY id");
+    const [expired, alsoExpired, live] = ids.map((row) => row.id);
+    // Production writes completions valid for two minutes; ageing the rows stands in for waiting them out.
+    await pool.query(
+      "UPDATE external_sign_in_completions SET expires_at = now() - interval '1 second' WHERE id = ANY($1::uuid[])",
+      [[expired, alsoExpired]],
+    );
+
+    const result = await runAsSystem("test", () => handleExternalSignInStatesSweepTask(pool));
+
+    expect(result).toEqual({ deleted: 0, deletedHandoffs: 0, deletedCompletions: 2 });
+    const { rows } = await pool.query<{ id: string }>("SELECT id FROM external_sign_in_completions");
+    expect(rows.map((row) => row.id)).toEqual([live]);
   });
 });
 

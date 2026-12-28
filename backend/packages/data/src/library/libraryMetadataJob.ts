@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
-import { runAfterCommit, withTransaction } from "../db/pool.js";
+import { runAfterCommit, withClient, withTransaction } from "../db/pool.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
@@ -55,7 +55,7 @@ export type LibraryMetadataJobConfig = z.infer<typeof libraryMetadataJobConfigSc
 
 export interface LibraryMetadataFetchResult {
   status?: "found" | "notFound" | "error";
-  errorCode?: "sourceUnavailable" | "rateLimited" | "invalidResponse";
+  errorCode?: "sourceUnavailable" | "rateLimited" | "invalidResponse" | "unknown";
   source?: "openLibrary" | "googleBooks" | "tmdb";
   candidates?: Array<{ title: string; author?: string; year?: number; coverUrl?: string }>;
   cover?: DownloadedLibraryCover;
@@ -140,15 +140,15 @@ export interface ProcessLibraryMetadataPayload {
   config: LibraryMetadataJobConfig;
 }
 
-/**
- * A `locked` row is never touched. On failure the error is recorded and rethrown so graphile-worker's
- * retry (`maxAttempts: 3`) applies; after the last attempt the row stays 'error' for the daily retry sweep.
- */
 export interface ProcessLibraryMetadataHelpers {
   job: { id: string };
 }
 
-/** Pass the real per-attempt job id so the `automation_error` notification dedupes across replays. */
+/**
+ * A `locked` row is never touched. On failure the error is recorded and rethrown so graphile-worker's
+ * retry (`maxAttempts: 3`) applies; after the last attempt the row stays 'error' for the daily retry sweep.
+ * Pass the real per-attempt job id so the `automation_error` notification dedupes across replays.
+ */
 export async function handleProcessLibraryMetadataTask(
   pool: Pool,
   payload: ProcessLibraryMetadataPayload,
@@ -157,18 +157,12 @@ export async function handleProcessLibraryMetadataTask(
   coverStorage?: BlobStorageWriter,
 ): Promise<void> {
   assertSupportedLibraryMetadataSource(payload.config.source);
-  const readClient = await pool.connect();
-  let automation;
-  let item: ItemRow | null;
-  try {
-    automation = await getItemAutomation(readClient, payload.itemId);
-    item =
-      automation?.status === "locked"
-        ? null
-        : await itemsStore.getItemById(readClient, payload.databaseId, payload.itemId);
-  } finally {
-    readClient.release();
-  }
+  const { automation, item } = await withClient(pool, async (client) => {
+    const found = await getItemAutomation(client, payload.itemId);
+    const row =
+      found?.status === "locked" ? null : await itemsStore.getItemById(client, payload.databaseId, payload.itemId);
+    return { automation: found, item: row };
+  });
   if (automation?.status === "locked") return;
   if (!item || item.deletedAt) {
     // Settle the row, or the daily retry sweep would re-enqueue a deleted item forever.
@@ -182,7 +176,7 @@ export async function handleProcessLibraryMetadataTask(
   let committed = false;
   let retained = false;
   let candidateRetained = false;
-  let failureCode: ItemAutomationErrorCode = "sourceUnavailable";
+  let failureCode: ItemAutomationErrorCode = "unknown";
   const configuredSource = z.enum(["openLibrary", "googleBooks", "tmdb"]).safeParse(payload.config.source);
   let failureSource: LibraryAutomationSource | null = configuredSource.success ? configuredSource.data : null;
   let result: LibraryMetadataFetchResult;
@@ -190,7 +184,11 @@ export async function handleProcessLibraryMetadataTask(
     result = await fetcher(item, payload.config);
   } catch (error) {
     if (error instanceof LibraryMetadataConfigurationError) throw error;
-    result = { status: "error", errorCode: "sourceUnavailable" };
+    logger.error(
+      { itemId: payload.itemId, jobId: helpers.job.id, errorName: error instanceof Error ? error.name : typeof error },
+      "Library metadata fetcher threw",
+    );
+    result = { status: "error", errorCode: "unknown" };
   }
   try {
     failureSource = result.source ?? failureSource;
@@ -318,11 +316,27 @@ export async function handleProcessLibraryMetadataTask(
       );
       callbackFinished = true;
     });
-  } catch {
+  } catch (error) {
     if (committed) {
-      logger.error("Library metadata committed but transaction release failed");
+      logger.error(
+        {
+          itemId: payload.itemId,
+          jobId: helpers.job.id,
+          errorName: error instanceof Error ? error.name : typeof error,
+        },
+        "Library metadata committed but transaction release failed",
+      );
       return;
     }
+    logger.error(
+      {
+        itemId: payload.itemId,
+        jobId: helpers.job.id,
+        failureCode,
+        errorName: error instanceof Error ? error.name : typeof error,
+      },
+      "Library metadata processing failed",
+    );
     const message = "Library metadata processing failed";
     // Same transaction as the error record, so a replayed job never duplicates the notification.
     await withTransaction(pool, async (client) => {
@@ -362,7 +376,7 @@ export async function handleProcessLibraryMetadataTask(
         });
       }
     });
-    throw new Error(message);
+    throw new Error(message, { cause: error });
   } finally {
     if (storage && prepared && (!callbackFinished || (committed && !retained))) {
       try {

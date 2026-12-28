@@ -90,9 +90,28 @@ final class AppNotificationsTests: XCTestCase {
         _ = await notifications.reconcile().value
         XCTAssertEqual(registrations, 1)
         await notifications.signedOut()
+        notifications.signedIn(as: "next")
         _ = await notifications.reconcile().value
 
         XCTAssertEqual(registrations, 2)
+    }
+
+    @MainActor
+    func testTheDeviceAsksForItsTokenAgainAfterTheServerRefusedIt() async {
+        let (notifications, service, _) = Self.make(authorized: true)
+        var asks = 0
+        notifications.registerForRemoteNotifications = { asks += 1 }
+        service.registers = false
+
+        _ = await notifications.reconcile().value
+        await notifications.didRegister(deviceToken: Data([0x01]))
+        _ = await notifications.reconcile().value
+        XCTAssertEqual(asks, 2)
+
+        service.registers = true
+        await notifications.didRegister(deviceToken: Data([0x01]))
+        _ = await notifications.reconcile().value
+        XCTAssertEqual(asks, 2, "A token the server took is not asked for again")
     }
 
     @MainActor
@@ -109,13 +128,8 @@ final class AppNotificationsTests: XCTestCase {
     }
 
     func testTheIphoneAppMayReceivePushesInTheEnvironmentOfItsBuild() throws {
-        let file = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Entitlements/Alldots-iOS.entitlements")
-        let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil)
-        let entitlements = try XCTUnwrap(plist as? [String: Any])
-        XCTAssertEqual(entitlements["aps-environment"] as? String, "$(ALLDOTS_APS_ENVIRONMENT)")
+        let granted = try entitlements("Alldots-iOS.entitlements")
+        XCTAssertEqual(granted["aps-environment"] as? String, "$(ALLDOTS_APS_ENVIRONMENT)")
     }
 
     // MARK: - Reminders
@@ -201,16 +215,18 @@ final class AppNotificationsTests: XCTestCase {
     }
 
     @MainActor
-    func testSigningOutRemovesTheRemindersTheBadgeAndTheSleepAlarms() async {
+    func testSigningOutRemovesTheRemindersTheDeliveredOnesTheBadgeAndTheSleepAlarms() async {
         let (notifications, service, center) = Self.make(authorized: true)
         center.pending = [Self.held("reminder.e1"), Self.held("other.kept")]
 
         await notifications.signedOut()
 
         XCTAssertEqual(center.removed, [["reminder.e1"]])
+        XCTAssertEqual(center.deliveredRemovals, 1)
         XCTAssertEqual(center.badges, [0])
         XCTAssertEqual(service.alarmRuns, [.removal])
         XCTAssertEqual(service.taskAlarmRuns, [.removal])
+        XCTAssertEqual(service.preferenceRuns, [.removal], "the next person starts from their own preferences")
     }
 
     // MARK: - Reconciling
@@ -305,6 +321,8 @@ extension AppNotificationsTests {
         grants: Bool = false,
         undecided: Bool = false,
         environment: PushEnvironment = .sandbox,
+        modeOff: SleepModeOff = scratchModeOff(),
+        defaults: UserDefaults = scratchDefaults(),
         changeDelay: Duration = .seconds(2),
         keepRunning: @escaping @MainActor (Task<Bool, Never>) -> Void = { _ in }
     ) -> (AppNotifications, ServiceSpy, CenterSpy) {
@@ -314,9 +332,12 @@ extension AppNotificationsTests {
             service: service,
             alarms: service,
             taskAlarms: service,
+            preferences: service,
             center: center,
             environment: environment,
             deviceServices: SharedDeviceNotifications(sessionStore: .memory).deviceServices,
+            modeOff: modeOff,
+            defaults: defaults,
             changeDelay: changeDelay,
             keepRunning: keepRunning,
             now: { Self.now }
@@ -325,6 +346,19 @@ extension AppNotificationsTests {
     }
 
     static let now = Date(timeIntervalSince1970: 1_763_714_700)
+
+    /// A device copy of the Sleep Focus switch in a suite of its own, so a test never touches the real defaults.
+    static func scratchModeOff() -> SleepModeOff {
+        SleepModeOff(defaults: scratchDefaults())
+    }
+
+    /// Defaults in a suite of their own, so a test never touches the real ones.
+    static func scratchDefaults() -> UserDefaults {
+        guard let defaults = UserDefaults(suiteName: "AppNotificationsTests.\(UUID().uuidString)") else {
+            preconditionFailure("A suite named after a fresh UUID always opens.")
+        }
+        return defaults
+    }
 
     /// A notification the device holds that no plan of these tests matches.
     static func held(_ identifier: String) -> LocalNotification {

@@ -3,7 +3,8 @@ import Foundation
 import SwiftUI
 
 /// What deleting an item reaches, worded for the confirmation: the item goes to the trash for 30 days, and every
-/// collection, nested item, page and taken-over value the deletion touches is named with its number.
+/// collection, nested item, page and taken-over value the deletion touches is named with its number. The subprojects of
+/// a project are not deleted with it: it says how many of them become standalone projects.
 struct DeletionSummary {
 
     // MARK: - Dependencies
@@ -23,8 +24,12 @@ struct DeletionSummary {
         reached += counted("delete.series", impact.seriesInstances)
         reached += counted("delete.attachments", impact.attachments)
         reached += counted("delete.hostEvents", impact.hostEvents)
+        if impact.subprojects > 0 {
+            reached.append(String(localized: "delete.subprojects \(impact.subprojects)", bundle: .module))
+        }
         let intro = String(
             format: String(localized: reached.isEmpty ? "delete.introAlone" : "delete.intro", bundle: .module),
+            locale: .current,
             title
         )
         return ([intro] + reached).joined(separator: "\n")
@@ -33,7 +38,7 @@ struct DeletionSummary {
     private func counted(_ key: String, _ count: Int) -> [String] {
         guard count > 0 else { return [] }
         let format = Bundle.module.localizedString(forKey: key, value: nil, table: nil)
-        return [String(format: format, count)]
+        return [String(format: format, locale: .current, count)]
     }
 }
 
@@ -49,7 +54,6 @@ struct DeletionAlert: ViewModifier {
     // MARK: - Body
     func body(content: Content) -> some View {
         content
-            .overlay { if deletion?.loading == true || deletion?.deleting == true { ProgressView() } }
             .alert(
                 Text("delete.title", bundle: .module),
                 isPresented: Binding(

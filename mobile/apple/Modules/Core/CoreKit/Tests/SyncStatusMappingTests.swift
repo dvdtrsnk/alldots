@@ -11,22 +11,88 @@ final class SyncStatusMappingTests: XCTestCase {
 
     func testTheStateMapsTheOfflineStateAndTheCounts() {
         XCTAssertEqual(
-            Model.state(SharedSDK.SyncStatusState(offline: true, waiting: 3, failed: 2)),
+            Model.state(SharedSDK.SyncStatusState(offline: true, waiting: 3, failed: 2, refused: [], known: true)),
             SyncStatusState(offline: true, waiting: 3, failed: 2)
         )
         XCTAssertEqual(
-            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 0)),
-            SyncStatusState(offline: false, waiting: 0, failed: 0)
+            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 0, refused: [], known: false)),
+            SyncStatusState(offline: false, waiting: 0, failed: 0, isKnown: false)
         )
     }
 
-    func testTheDismissalMapsToTheKotlinAction() {
+    func testTheRefusedChangesMapWithEveryKind() {
+        let kinds: [(SharedSDK.RefusedChangeKind, CoreKit.RefusedChangeKind)] = [
+            (.created, .created), (.changed, .changed), (.deleted, .deleted), (.other, .other)
+        ]
+        for (kotlin, swift) in kinds {
+            XCTAssertEqual(Model.kind(kotlin), swift)
+        }
+        let row = SharedSDK.RefusedChangeRow(
+            id: "w1", title: "Call", kind: .changed, reason: .rejected, inboxItem: .cardInSpace, values: [],
+            text: nil, canRetry: true
+        )
+        XCTAssertEqual(
+            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 1, refused: [row], known: true)),
+            SyncStatusState(
+                offline: false,
+                waiting: 0,
+                failed: 1,
+                refused: [
+                    RefusedChange(id: "w1", title: "Call", kind: .changed, reason: .rejected, inboxItem: .cardInSpace)
+                ]
+            )
+        )
+        let untitled = SharedSDK.RefusedChangeRow(
+            id: "w2", title: nil, kind: .other, reason: .notFound, inboxItem: nil, values: [],
+            text: nil, canRetry: true
+        )
+        XCTAssertNil(Model.refused(untitled).title)
+        XCTAssertNil(Model.refused(untitled).inboxItem)
+    }
+
+    func testTheValuesOfARefusedChangeMapWithAndWithoutWords() {
+        let row = SharedSDK.RefusedChangeRow(
+            id: "w1",
+            title: "Call",
+            kind: .changed,
+            reason: .rejected,
+            inboxItem: nil,
+            values: [
+                SharedSDK.RefusedValueRow(property: "Place", mine: "Office", theirs: ""),
+                SharedSDK.RefusedValueRow(property: "Repeat", mine: nil, theirs: nil)
+            ],
+            text: nil,
+            canRetry: true
+        )
+        XCTAssertEqual(
+            Model.refused(row).values,
+            [
+                RefusedValue(property: "Place", mine: "Office", theirs: ""),
+                RefusedValue(property: "Repeat", mine: nil, theirs: nil)
+            ]
+        )
+    }
+
+    func testTheTextOfARefusedChangeMapsWithWhetherItCanBeRetried() {
+        for canRetry in [false, true] {
+            let row = SharedSDK.RefusedChangeRow(
+                id: "w1", title: "Call", kind: .changed, reason: .notFound, inboxItem: nil, values: [],
+                text: "First line\nSecond line", canRetry: canRetry
+            )
+            XCTAssertEqual(Model.refused(row).text, "First line\nSecond line")
+            XCTAssertEqual(Model.refused(row).canRetry, canRetry)
+        }
+    }
+
+    func testEveryActionMapsToItsKotlinAction() throws {
         XCTAssertTrue(Model.action(.dismissFailures) is SharedSDK.SyncStatusActionDismissFailures)
+        XCTAssertEqual(try XCTUnwrap(Model.action(.retry("w1")) as? SharedSDK.SyncStatusActionRetry).id, "w1")
+        XCTAssertEqual(try XCTUnwrap(Model.action(.discard("w2")) as? SharedSDK.SyncStatusActionDiscard).id, "w2")
     }
 
     func testTheRealViewModelWithoutADeviceStoreIsOnlineAndClosesWithItsBridge() throws {
         var model: Model? = try XCTUnwrap(isolatedFactory().makeSyncStatus() as? Model)
-        XCTAssertEqual(model?.state, SyncStatusState(offline: false, waiting: 0, failed: 0))
+        XCTAssertEqual(model?.state, SyncStatusState(offline: false, waiting: 0, failed: 0, isKnown: true))
         model?.send(.dismissFailures)
         let lease = try XCTUnwrap(model?.lease)
         XCTAssertFalse(lease.isClosed)
@@ -37,7 +103,7 @@ final class SyncStatusMappingTests: XCTestCase {
     func testTheRealViewModelRelaysItsStateThroughTheStream() async throws {
         let model = try XCTUnwrap(isolatedFactory().makeSyncStatus() as? Model)
         let state = await firstState(of: model) { _ in true }
-        XCTAssertEqual(state, SyncStatusState(offline: false, waiting: 0, failed: 0))
+        XCTAssertEqual(state, SyncStatusState(offline: false, waiting: 0, failed: 0, isKnown: true))
     }
 }
 

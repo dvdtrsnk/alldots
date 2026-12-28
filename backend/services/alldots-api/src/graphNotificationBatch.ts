@@ -23,7 +23,13 @@ function parseGraphNotification(value: unknown): RawGraphNotification | undefine
   if (typeof value !== "object" || value === null) return undefined;
   const record = value as Record<string, unknown>;
   const { subscriptionId, clientState } = record;
-  if (typeof subscriptionId !== "string" || !subscriptionId || subscriptionId.length > MAX_GRAPH_ID_LENGTH) {
+  // The id is bound to a text parameter of the router function, and Postgres text cannot hold U+0000.
+  if (
+    typeof subscriptionId !== "string" ||
+    !subscriptionId ||
+    subscriptionId.length > MAX_GRAPH_ID_LENGTH ||
+    subscriptionId.includes("\u0000")
+  ) {
     return undefined;
   }
   return {

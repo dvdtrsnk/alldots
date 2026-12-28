@@ -45,7 +45,7 @@ enum DeviceIdentity {
         return created
     }
 
-    // The one place CoreKit tells the platforms apart: the server accepts different device kinds for each.
+    // The device kind and the fallback name per platform: the server accepts different device kinds for each.
     #if os(macOS)
     private static let platform = SharedSDK.AppPlatform.macos
     private static let deviceKind = "mac"

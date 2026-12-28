@@ -64,12 +64,35 @@ export interface ItemUpdateHookContext {
 
 export type ItemUpdateHook = (context: ItemUpdateHookContext) => Promise<void>;
 
+export interface PersonalValueWriteHookContext {
+  client: PoolClient;
+  database: DatabaseRow;
+  /** The shared item as stored; it holds none of the personal values. */
+  item: ItemRow;
+  /** The member who writes, and whose rows these are. */
+  userId: string;
+  /** Who made the write; `system` for a domain's own write on a member's behalf. */
+  writer: WriterIdentity;
+  /** The values the request names after their type checks; `null` clears the member's own value. */
+  values: Readonly<Record<string, unknown>>;
+  /** For every key of `values`, the value the member read before this write (`null` when none). */
+  previous: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * A domain's judgement and side effects of a member's write of personal values in a space, run in the write's
+ * transaction after the member's rows are written; a throw rolls the write back.
+ */
+export type PersonalValueWriteHook = (context: PersonalValueWriteHookContext) => Promise<void>;
+
 /** One update about to start, before it has locked or changed any row; `patch` is as the caller sent it. */
 export interface ItemUpdatePreLockHookContext {
   client: PoolClient;
   database: DatabaseRow;
   itemId: string;
   patch: Record<string, unknown>;
+  /** Of the write itself; absent where the hooks run ahead of no write of a caller's own. */
+  writerKind?: WriterKind;
 }
 
 /**
@@ -83,6 +106,8 @@ export interface ItemTrashPreLockHookContext {
   client: PoolClient;
   database: DatabaseRow;
   itemId: string;
+  /** Of the trash or restore itself; absent where the hooks run ahead of no write of a caller's own. */
+  writerKind?: WriterKind;
 }
 
 /**
@@ -167,6 +192,8 @@ export interface RelationEdgeWriteHookContext {
   lockMode?: "nowait";
   /** Set by `createRelationIfAbsentWithClient` alone: a stored edge is left as it is, metadata included. */
   insertOnly?: true;
+  /** No edge is written after the hooks: a hook only judges the edge and changes nothing. */
+  checkOnly?: true;
 }
 
 export type RelationEdgeWriteHook = (context: RelationEdgeWriteHookContext) => Promise<void>;
@@ -237,6 +264,7 @@ export type ItemPreWritePreparation = (context: ItemPreWritePreparationContext) 
 
 const itemCreateHooks = new Set<ItemCreateHook>();
 const itemUpdateHooks = new Set<ItemUpdateHook>();
+const personalValueWriteHooks = new Set<PersonalValueWriteHook>();
 const itemDeleteHooks = new Set<ItemDeleteHook>();
 const itemRestoreHooks = new Set<ItemRestoreHook>();
 const itemPurgeHooks = new Set<ItemPurgeHook>();
@@ -305,10 +333,11 @@ export type ItemDeleteApprovalGuard = (
   context: ItemDeleteApprovalGuardContext,
 ) => Promise<string | ItemDeleteApprovalRefusal | null>;
 
-/** A refusal whose 403 carries the delete hook's own code instead of `forbidden`. */
+/** A refusal whose 403 carries the hook's own code instead of `forbidden`; an edge's delete answers with it too. */
 export interface ItemDeleteApprovalRefusal {
   message: string;
   code: string;
+  details?: Record<string, unknown>;
 }
 const itemDeleteApprovalGuards = new Map<string, ItemDeleteApprovalGuard>();
 /** One per owning module; a second registration is refused. */
@@ -318,6 +347,35 @@ export function registerItemDeleteApprovalGuard(moduleId: string, guard: ItemDel
 }
 export function getItemDeleteApprovalGuard(moduleId: string): ItemDeleteApprovalGuard | undefined {
   return itemDeleteApprovalGuards.get(moduleId);
+}
+export type RelationEdgeDeleteApprovalGuardContext = Pick<
+  RelationEdgeDeleteHookContext,
+  "client" | "edgeContext" | "callerItemId" | "targetItemId"
+>;
+
+/**
+ * The part of an edge delete hook in the `relation.delete` approval projection: the 403 the hook would answer an
+ * agent's delete of the edge with, or `null`. As with `ItemDeleteApprovalGuard`, a delete the hook can only refuse is
+ * never queued, and a queued one ends as a conflict. A guard runs before the projection locks the edge's endpoint rows,
+ * so it may take locks that come before an item's.
+ */
+export type RelationEdgeDeleteApprovalGuard = (
+  context: RelationEdgeDeleteApprovalGuardContext,
+) => Promise<ItemDeleteApprovalRefusal | null>;
+const relationEdgeDeleteApprovalGuards = new Set<RelationEdgeDeleteApprovalGuard>();
+/** Asked in registration order, which is the order of their hooks. */
+export function registerRelationEdgeDeleteApprovalGuard(guard: RelationEdgeDeleteApprovalGuard): void {
+  relationEdgeDeleteApprovalGuards.add(guard);
+}
+/** The first refusal of the registered guards, or `null`. */
+export async function readRelationEdgeDeleteApprovalRefusal(
+  context: RelationEdgeDeleteApprovalGuardContext,
+): Promise<ItemDeleteApprovalRefusal | null> {
+  for (const guard of relationEdgeDeleteApprovalGuards) {
+    const refusal = await guard(context);
+    if (refusal !== null) return refusal;
+  }
+  return null;
 }
 export interface ItemCascadeExpansionContext {
   client: PoolClient;
@@ -438,6 +496,11 @@ export function registerItemUpdateHook(hook: ItemUpdateHook): void {
 }
 
 /** Re-registering the same function is a no-op. */
+export function registerPersonalValueWriteHook(hook: PersonalValueWriteHook): void {
+  personalValueWriteHooks.add(hook);
+}
+
+/** Re-registering the same function is a no-op. */
 export function registerItemDeleteHook(hook: ItemDeleteHook): void {
   itemDeleteHooks.add(hook);
 }
@@ -518,6 +581,12 @@ export async function runItemCreateHooks(context: ItemCreateHookContext): Promis
 /** Sequentially in registration order in the caller's transaction; the first rejection rolls the write back. */
 export async function runItemUpdateHooks(context: ItemUpdateHookContext): Promise<void> {
   for (const hook of itemUpdateHooks) {
+    await hook(context);
+  }
+}
+
+export async function runPersonalValueWriteHooks(context: PersonalValueWriteHookContext): Promise<void> {
+  for (const hook of personalValueWriteHooks) {
     await hook(context);
   }
 }
@@ -642,6 +711,7 @@ export function clearHooksForTests(): void {
   relationEdgeChangedHooks.clear();
   relationEdgeBeforeLinkBreakHooks.clear();
   itemReadProjections.clear();
+  spaceOwnerOnlyKeys.clear();
   itemPreWriteTransforms.clear();
   itemUpdatePreLockHooks.clear();
   itemDeletePreLockHooks.clear();
@@ -651,6 +721,7 @@ export function clearHooksForTests(): void {
   itemUpdateCommands.clear();
   itemPatchApprovalContributions.clear();
   itemDeleteApprovalGuards.clear();
+  relationEdgeDeleteApprovalGuards.clear();
   itemCascadeExpansions.clear();
   itemDeleteImpactReaders.clear();
   automationBatchReader = undefined;
@@ -689,4 +760,16 @@ export function registerItemReadProjection(projection: ItemReadProjection): void
 export function projectItemForRead<T extends ItemRow>(item: T, ownerModuleId: string | null): T {
   const projection = ownerModuleId === null ? undefined : itemReadProjections.get(ownerModuleId);
   return projection ? { ...item, ...projection.project(item) } : item;
+}
+
+const spaceOwnerOnlyKeys = new Map<string, readonly string[]>();
+
+/** The properties of the module's database whose value a space tells its active owner alone. */
+export function registerSpaceOwnerOnlyProperties(ownerModuleId: string, keys: readonly string[]): void {
+  spaceOwnerOnlyKeys.set(ownerModuleId, keys);
+}
+
+/** By owning module. */
+export function spaceOwnerOnlyProperties(): ReadonlyMap<string, readonly string[]> {
+  return spaceOwnerOnlyKeys;
 }

@@ -1,9 +1,11 @@
 import type { PoolClient } from "pg";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId } from "../auth/usersStore.js";
+import { ForbiddenError } from "../errors.js";
 import { getDatabasesByModuleIds } from "../chokePoint/databasesStore.js";
 import { requireAffectedRows, runAfterCommit, type Queryable } from "../db/pool.js";
 import { publishBadgeCountsInvalidation } from "../notifications/notificationInvalidation.js";
 import { enqueueBadgeRefresh } from "../push/badgeRefreshEnqueue.js";
+import { enqueueTranscriptPeopleLastContactRecompute } from "../people/lastContact.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import { APP_MODULES, type AppModuleKey } from "./appModuleCatalog.js";
 
@@ -26,13 +28,36 @@ export async function getAppModules(client: Queryable): Promise<AppModuleState[]
   return APP_MODULES.map(({ key }) => ({ key, enabled: stored.get(key) ?? false }));
 }
 
-/** One row per catalog key, off. An existing row keeps its value. */
-export async function seedAppModules(client: PoolClient): Promise<void> {
+/** Whether the app module is on; a key without a row is off. */
+export async function isAppModuleEnabled(client: Queryable, key: AppModuleKey): Promise<boolean> {
+  const { rows } = await client.query<{ enabled: boolean }>(
+    "SELECT enabled FROM tenant_app_modules WHERE module_key = $1",
+    [key],
+  );
+  return rows[0]?.enabled === true;
+}
+
+/**
+ * Refuses with 403 `app_module_disabled` while the app module is off. The switch row is read `FOR SHARE`, so a
+ * `PATCH /api/app-modules` that switches it off waits for the caller's transaction instead of overtaking it.
+ */
+export async function requireAppModuleOn(client: PoolClient, key: AppModuleKey): Promise<void> {
+  const { rows } = await client.query<{ enabled: boolean }>(
+    "SELECT enabled FROM tenant_app_modules WHERE module_key = $1 FOR SHARE",
+    [key],
+  );
+  if (rows[0]?.enabled !== true) {
+    throw new ForbiddenError(`App module ${key} is switched off`, { field: "appModule" }, "app_module_disabled");
+  }
+}
+
+/** One row per catalog key, off unless `enabled` names it. An existing row keeps its value. */
+export async function seedAppModules(client: PoolClient, enabled: readonly AppModuleKey[] = []): Promise<void> {
   await client.query(
     `INSERT INTO tenant_app_modules (module_key, enabled)
-     SELECT catalog.module_key, false FROM unnest($1::text[]) AS catalog(module_key)
+     SELECT catalog.module_key, catalog.module_key = ANY($2::text[]) FROM unnest($1::text[]) AS catalog(module_key)
      ON CONFLICT (tenant_id, module_key) DO NOTHING`,
-    [APP_MODULES.map(({ key }) => key)],
+    [APP_MODULES.map(({ key }) => key), enabled],
   );
 }
 
@@ -41,9 +66,12 @@ export async function seedAppModules(client: PoolClient): Promise<void> {
  * without a row gets one, off, before anything is read: that insert waits for a concurrent insert of the same key, so
  * every named row exists and is then locked, and the value compared against is the one this call overwrites. After
  * commit, a call that changed a value announces it once (`appModules`, `overview`) and sends one `schema`
- * invalidation per database of each changed app module, and it refreshes the badge of the tenant's user (the pending
- * approvals it counts leave out those of a disabled app module): a `badgeCounts` invalidation and the device badge
- * job, queued in the same transaction. A call that changes nothing, or whose transaction rolls back, announces nothing.
+ * invalidation per database of each changed app module (none for an app module that owns no database). When a changed
+ * app module owns a database, it also refreshes the badge of the tenant's owner (the pending approvals it counts leave
+ * out those of a disabled app module): a `badgeCounts` invalidation and the device badge job, queued in the same
+ * transaction. A changed `transcripts` value also queues, in the same transaction, the recompute of the last contact of
+ * the people a transcript names (it counts transcripts only while that app module is on). A call that changes nothing,
+ * or whose transaction rolls back, announces and queues nothing.
  */
 export async function setAppModules(client: PoolClient, patch: AppModulesPatch): Promise<AppModuleState[]> {
   const named: { key: AppModuleKey; databaseModuleIds: readonly string[]; enabled: boolean }[] = [];
@@ -84,12 +112,15 @@ export async function setAppModules(client: PoolClient, patch: AppModulesPatch):
     );
     const databaseIds = [...databases.values()].map((database) => database.id);
     // The pending approvals that the badge counts, on the device and in the app, leave out those of a disabled app
-    // module, so a switch changes the badge.
-    const userId = await getTenantUserId(client);
-    if (userId !== null) {
-      await enqueueBadgeRefresh(client, userId);
-      publishBadgeCountsInvalidation(client, userId);
+    // module, so a switch of an app module that owns a database changes the badge. One that owns none changes no approval.
+    if (changed.some(({ databaseModuleIds }) => databaseModuleIds.length > 0)) {
+      const userId = await getTenantOwnerUserId(client);
+      if (userId !== null) {
+        await enqueueBadgeRefresh(client, userId);
+        publishBadgeCountsInvalidation(client, userId);
+      }
     }
+    if (changed.some(({ key }) => key === "transcripts")) await enqueueTranscriptPeopleLastContactRecompute(client);
     runAfterCommit(client, () => {
       notifyInvalidation({ scope: "appModules" });
       notifyInvalidation({ scope: "overview" });

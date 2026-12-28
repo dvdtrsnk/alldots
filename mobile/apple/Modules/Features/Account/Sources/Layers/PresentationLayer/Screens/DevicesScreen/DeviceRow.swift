@@ -21,7 +21,7 @@ struct DeviceRow: View {
                 Text(Self.name(of: device)).font(.body)
                 Text(subtitle).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)
                 if !isCurrent, let since = AccountFormat.day(device.createdAt) {
-                    Text(String(format: String(localized: "devices.since", bundle: .module), since))
+                    Text(String(format: String(localized: "devices.since", bundle: .module), locale: .current, since))
                         .font(.footnote)
                         .foregroundStyle(Theme.Colors.secondaryText)
                 }

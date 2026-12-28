@@ -4,7 +4,13 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { createRuntimeRolePool, getTenantZeroId, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  enableAppModulesForTest,
+  getTenantZeroId,
+  getTestPool,
+  resetDatabase,
+} from "../../testSupport/testDb.js";
 import { createViewTypeRegistry, type ViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { withTransaction } from "../../db/pool.js";
@@ -54,6 +60,7 @@ describe("Files transcription trigger (issue #180)", () => {
     viewTypeRegistry = createViewTypeRegistry();
     await resetDatabase(pool);
     await seedSystem(pool, viewTypeRegistry);
+    await enableAppModulesForTest(pool, "transcripts");
     filesId = await databaseIdFor("files");
     emailsId = await databaseIdFor("emails");
     const attachmentsProperty = await withTransaction(pool, (client) =>
@@ -303,6 +310,7 @@ describe("Files transcription trigger and Event attachments (issue #1698)", () =
     await resetDatabase(admin);
     tenant = getTenantZeroId();
     await runInTenant(tenant, () => seedSystem(runtime, createViewTypeRegistry()));
+    await runInTenant(tenant, () => enableAppModulesForTest(runtime, "transcripts"));
     ids = await inTenant(async (client) => {
       const databaseId = async (moduleId: string): Promise<string> => {
         const database = await getDatabaseByModuleId(client, moduleId);

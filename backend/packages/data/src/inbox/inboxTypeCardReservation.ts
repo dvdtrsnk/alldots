@@ -35,6 +35,11 @@ export async function resolveInboxTypeCardConfiguration(client: PoolClient, expe
   return { databaseId: database.id, definitionId: definition.id };
 }
 
+/** The source's own card; split siblings carry `splitFromProposalId` and are not the tick's. */
+export function primaryCardOf(cards: ItemRow[]): ItemRow | null {
+  return cards.find((card) => typeof card.properties.splitFromProposalId !== "string") ?? null;
+}
+
 export async function reserveInboxTypeCards(
   client: PoolClient,
   sourceId: string,

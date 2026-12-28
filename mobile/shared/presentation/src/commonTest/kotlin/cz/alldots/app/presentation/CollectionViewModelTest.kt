@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.FacetSelection
@@ -35,11 +36,11 @@ class CollectionViewModelTest : MainDispatcherTest() {
         key: String? = "projects",
         relationKey: String? = null,
         relatedItemId: String? = null,
+        includeSubprojects: Boolean = false,
     ): CollectionViewModel {
         val target = when {
             relationKey != null && relatedItemId != null -> CollectionTarget.OfItem(
-                key.orEmpty(), relationKey,
-                relatedItemId
+                key.orEmpty(), relationKey, relatedItemId, includeSubprojects,
             )
             else -> CollectionTarget.Whole(key, null)
         }
@@ -51,6 +52,12 @@ class CollectionViewModelTest : MainDispatcherTest() {
     private val alpha = projectItem("p1", "Alpha", "inProgress", "2027-01-31", person = "Work")
     private val beta = projectItem("p2", "Beta", "done", "2026-10-01")
     private val gamma = projectItem("p3", "Gamma", "inProgress")
+
+    @Test fun `the first query is the one the offline warm-up reads ahead`() = runTest(dispatcher) {
+        fake.queryAnswer = { _, _ -> page(alpha) }
+        open()
+        assertEquals(listOf(projectsDb.openingQuery()), fake.queries)
+    }
 
     @Test fun `starts loading then shows the rows of the default quick filter`() = runTest(dispatcher) {
         fake.queryAnswer = { _, _ -> page(alpha, beta) }
@@ -146,6 +153,22 @@ class CollectionViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a related list of a project that takes its subprojects reads the scope with the flag on`() =
+        runTest(dispatcher) {
+            val vm = open(key = "files", relationKey = "projects", relatedItemId = "p1", includeSubprojects = true)
+            val scope = fake.queries.single().scope
+            assertEquals(CollectionScope.Related("projects", "p1", includeSubprojects = true), scope)
+            vm.close()
+        }
+
+    @Test fun `a related list of a project that leaves its subprojects out reads the scope with the flag off`() =
+        runTest(dispatcher) {
+            val vm = open(key = "files", relationKey = "projects", relatedItemId = "p1", includeSubprojects = false)
+            val scope = fake.queries.single().scope
+            assertEquals(CollectionScope.Related("projects", "p1", includeSubprojects = false), scope)
+            vm.close()
+        }
+
     @Test fun `searching asks the server and keeps the rows on screen meanwhile`() = runTest(dispatcher) {
         fake.queryAnswer = { _, _ -> page(alpha, beta) }
         val vm = open()
@@ -165,6 +188,30 @@ class CollectionViewModelTest : MainDispatcherTest() {
         assertEquals("be", fake.queries.last().search)
         vm.onAction(CollectionAction.Search(""))
         runCurrent()
+        assertNull(fake.queries.last().search)
+        vm.close()
+    }
+
+    @Test fun `search bypasses quick and facet filters and clearing restores them`() = runTest(dispatcher) {
+        val vm = open()
+        vm.onAction(CollectionAction.Filter.Toggle("status", "done"))
+        vm.onAction(CollectionAction.Filter.ToggleDate("date", "thisWeek"))
+        runCurrent()
+        val filtered = fake.queries.last()
+        assertTrue(filtered.quickFilter != null)
+        assertEquals(2, filtered.selections.size)
+
+        vm.onAction(CollectionAction.Search("Beta"))
+        runCurrent()
+        val searching = fake.queries.last()
+        assertEquals("Beta", searching.search)
+        assertNull(searching.quickFilter)
+        assertTrue(searching.selections.isEmpty())
+        assertEquals(filtered.scope, searching.scope)
+        vm.onAction(CollectionAction.Search(""))
+        runCurrent()
+        assertEquals(filtered.quickFilter, fake.queries.last().quickFilter)
+        assertEquals(filtered.selections, fake.queries.last().selections)
         assertNull(fake.queries.last().search)
         vm.close()
     }
@@ -362,6 +409,21 @@ class CollectionViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `the projects not read of an earlier page stay named after the next one`() = runTest(dispatcher) {
+        fake.queryAnswer = { _, query ->
+            val (item, next, name) =
+                if (query.cursor == null) Triple(alpha, "c1", "Garden") else Triple(beta, null, "Shed")
+            RepositoryResult.Content(CollectionPage(listOf(item), next, listOf(name)))
+        }
+        val vm = open()
+
+        vm.onAction(CollectionAction.LoadMore)
+        runCurrent()
+
+        assertEquals(listOf("Garden", "Shed"), vm.state.value.unavailableProjects)
+        vm.close()
+    }
+
     @Test fun `a failed next page keeps the rows and can be tried again`() = runTest(dispatcher) {
         fake.queryAnswer = { _, query ->
             if (query.cursor == null) page(
@@ -446,14 +508,19 @@ class CollectionViewModelTest : MainDispatcherTest() {
     @Test fun `a blank title creates nothing and a failed creation is a write failure that can be dismissed`() =
         runTest(dispatcher) {
             val vm = open()
+            val received = mutableListOf<CollectionEffect>()
+            val collector = launch { vm.effects.collect { received += it } }
             vm.onAction(CollectionAction.Write.Create("   "))
             runCurrent()
             assertTrue(fake.creates.isEmpty())
+            assertTrue(received.isEmpty())
             fake.createAnswer = { failure(FailureKind.REJECTED) }
             vm.onAction(CollectionAction.Write.Create("X"))
             runCurrent()
             assertEquals(Failed(FailureKind.REJECTED), vm.state.value.writeFailure)
             assertFalse(vm.state.value.creating)
+            assertEquals(listOf<CollectionEffect>(CollectionEffect.CreateRefused), received)
+            collector.cancel()
             vm.onAction(CollectionAction.DismissWriteFailure)
             assertNull(vm.state.value.writeFailure)
             fake.createAnswer = { throw IllegalStateException("boom") }
@@ -474,16 +541,52 @@ class CollectionViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `unreadable upload data and a failed upload are write failures`() = runTest(dispatcher) {
+    @Test fun `unreadable upload data and a failed upload are upload failures`() = runTest(dispatcher) {
         val vm = open(key = "files")
         vm.onAction(CollectionAction.Write.Upload("a.pdf", "application/pdf", "***"))
-        assertEquals(Failed(FailureKind.INVALID_DATA), vm.state.value.writeFailure)
+        assertEquals(Failed(FailureKind.INVALID_DATA), vm.state.value.uploadFailure)
         assertTrue(fake.uploads.isEmpty())
         fake.uploadAnswer = { failure(FailureKind.UNAVAILABLE) }
         vm.onAction(CollectionAction.Write.Upload("a.pdf", "application/pdf", Base64.encode(byteArrayOf(1))))
         runCurrent()
-        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.uploadFailure)
+        assertNull(vm.state.value.writeFailure)
         assertEquals(1, fake.queries.size)
+        vm.onAction(CollectionAction.DismissWriteFailure)
+        assertNull(vm.state.value.uploadFailure)
+        vm.close()
+    }
+
+    @Test fun `a file on its way is not ended by a read that fails meanwhile`() = runTest(dispatcher) {
+        val upload = CollectionAction.Write.Upload("a.pdf", "application/pdf", Base64.encode(byteArrayOf(1)))
+        val vm = open(key = "files")
+        val sent = CompletableDeferred<Unit>()
+        val answer = fake.uploadAnswer
+        fake.uploadAnswer = {
+            sent.await()
+            answer()
+        }
+        vm.onAction(upload)
+        fake.queryAnswer = { _, _ -> failure(FailureKind.UNAVAILABLE) }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+        assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+        assertTrue(vm.state.value.creating)
+
+        fake.schemaAnswer = { failure(FailureKind.UNAVAILABLE) }
+        vm.onAction(CollectionAction.Retry)
+        assertTrue(vm.state.value.creating)
+        runCurrent()
+        assertTrue(vm.state.value.creating)
+        sent.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.creating)
+        assertNull(vm.state.value.uploadFailure)
+
+        vm.onAction(upload)
+        runCurrent()
+        assertEquals(1, fake.uploads.size)
+        assertEquals(Failed(null), vm.state.value.uploadFailure, "A file the collection cannot take is told")
         vm.close()
     }
 

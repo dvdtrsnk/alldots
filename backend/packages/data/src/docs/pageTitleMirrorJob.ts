@@ -8,6 +8,7 @@ import { withTransaction } from "../db/pool.js";
 import { loadDocWithClient } from "./docPersistence.js";
 import { getDocByItemId } from "./docsStore.js";
 import { normalizePageTitle } from "./pageTitle.js";
+import { lockLiveChildPageIds } from "./pageTrash.js";
 import { PAGES_MODULE_ID } from "./pagesDatabase.js";
 
 const payloadSchema = z.object({ itemId: z.uuid() }).strict();
@@ -23,7 +24,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function handlePageTitleMirrorTask(pool: Pool, payload: unknown): Promise<void> {
   const { itemId } = payloadSchema.parse(payload);
   await withTransaction(pool, async (client) => {
-    // Lock order: host row (the lock a trash takes first), document, then own Pages items in id order. An earlier
+    // Lock order: host row (the lock a trash takes first), own Pages items in id order, then document. An earlier
     // trash makes this a no-op; a later one waits until the titles are written.
     const [visible] = await getItemsByIds(client, [itemId]);
     const host = visible ? await lockItemById(client, visible.databaseId, itemId) : null;
@@ -32,6 +33,8 @@ export async function handlePageTitleMirrorTask(pool: Pool, payload: unknown): P
     if (docRow?.kind !== "page") return;
     const pagesDatabase = await databasesStore.getDatabaseByModuleId(client, PAGES_MODULE_ID);
     if (!pagesDatabase) return;
+
+    const childIds = await lockLiveChildPageIds(client, pagesDatabase.id, itemId);
 
     const ydoc = await loadDocWithClient(client, docRow.id);
     const titles = new Map<string, string>();
@@ -47,18 +50,12 @@ export async function handlePageTitleMirrorTask(pool: Pool, payload: unknown): P
       ydoc.destroy();
     }
 
-    // Unlocked preselect so foreign pages are never locked; rechecked under the row lock below.
-    const children = (await getItemsByIds(client, [...titles.keys()]))
-      .filter((page) => page.databaseId === pagesDatabase.id && page.properties.parentItemId === itemId)
-      .sort((a, b) => a.id.localeCompare(b.id));
-    for (const page of children) {
-      const locked = await lockItemById(client, page.databaseId, page.id);
-      const title = titles.get(page.id);
-      if (!locked || locked.deletedAt !== null || locked.properties.parentItemId !== itemId) continue;
-      if (title === undefined || locked.properties.title === title) continue;
+    for (const child of await getItemsByIds(client, childIds)) {
+      const title = titles.get(child.id);
+      if (title === undefined || child.properties.title === title) continue;
       await updateItemWithClient(
         client,
-        { databaseId: page.databaseId, itemId: page.id, propertiesPatch: { title } },
+        { databaseId: child.databaseId, itemId: child.id, propertiesPatch: { title } },
         { allowedSystemKeys: ["title"], systemOwnerProcess: PAGES_MODULE_ID },
       );
     }

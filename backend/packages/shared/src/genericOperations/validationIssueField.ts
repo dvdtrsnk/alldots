@@ -24,8 +24,8 @@ function isRelationPathFilterIssue(issue: ValidationIssueLike): boolean {
  * The `field` a validation failure names: the first issue's `path` joined with `.` (`undefined` when empty). Zod emits
  * a path-less `invalid_union` only when every member failed with an aborting issue; then the member with the fewest
  * issues (first on a tie) is taken as the intended one, and its first issue with a non-empty path names the field. A
- * malformed `relation_path_contains` condition names `filter`, as its query contract requires, also inside nested trees
- * and unions; a marker on a sibling does not override it.
+ * malformed relation path condition (`relation_path_contains` or `relation_path_in_project_subtree`) names `filter`,
+ * as its query contract requires, also inside nested trees and unions; a marker on a sibling does not override it.
  */
 export function validationIssueField(issues: readonly ValidationIssueLike[]): string | undefined {
   const firstIssue = issues[0];

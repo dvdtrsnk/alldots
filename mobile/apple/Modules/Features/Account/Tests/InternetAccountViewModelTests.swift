@@ -205,7 +205,54 @@ final class InternetAccountViewModelTests: XCTestCase {
         XCTAssertNil(account)
     }
 
+    @MainActor
+    func testReleasingTheListClosesTheShownSignInPage() async throws {
+        let opened = Opened()
+        let model = ScriptedInternetAccountsScreenModel(state: InternetAccountsState())
+        var viewModel: InternetAccountsViewModel? = InternetAccountsViewModel(model: model, router: RouterSpy())
+        let observer = Task { [viewModel] in await viewModel?.observe() }
+        viewModel?.signIn(.google, calendars: false, browser: pendingBrowser(opened))
+        model.emit(.openSignIn(url: "https://accounts.google.com/a"))
+        try await eventually { opened.shown == 1 }
+        observer.cancel()
+        await observer.value
+        viewModel = nil
+        try await eventually { opened.closed == 1 }
+        XCTAssertEqual(model.actions, [.startSignIn(provider: .google, calendars: false)])
+    }
+
+    @MainActor
+    func testReleasingTheAccountClosesTheShownSignInPage() async throws {
+        let opened = Opened()
+        let model = ScriptedInternetAccountScreenModel(state: InternetAccountState())
+        var viewModel: InternetAccountViewModel? = InternetAccountViewModel(model: model, router: RouterSpy())
+        let observer = Task { [viewModel] in await viewModel?.observe() }
+        viewModel?.signInAgain(browser: pendingBrowser(opened))
+        model.emit(.openSignIn(url: "https://login.microsoftonline.com/a"))
+        try await eventually { opened.shown == 1 }
+        observer.cancel()
+        await observer.value
+        viewModel = nil
+        try await eventually { opened.closed == 1 }
+        XCTAssertEqual(model.actions, [.signIn(.again)])
+    }
+
     // MARK: - Helpers
+    /// A browser whose page stays open until the sign-in is cancelled.
+    @MainActor
+    private func pendingBrowser(_ opened: Opened) -> BrowserSignIn {
+        BrowserSignIn { _ in
+            opened.shown += 1
+            do {
+                try await Task.sleep(for: .seconds(60))
+            } catch {
+                opened.closed += 1
+                throw error
+            }
+            throw ASWebAuthenticationSessionError(.presentationContextInvalid)
+        }
+    }
+
     @MainActor
     private func eventually(_ condition: @MainActor () -> Bool) async throws {
         for _ in 0..<200 {
@@ -221,4 +268,6 @@ final class InternetAccountViewModelTests: XCTestCase {
 private final class Opened {
 
     var urls: [URL] = []
+    var shown = 0
+    var closed = 0
 }

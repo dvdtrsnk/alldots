@@ -145,7 +145,7 @@ class ItemDetailsSeriesTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.SetTitle("Porada"))
         vm.onAction(ItemDetailsAction.ApplyScope(CalendarChangeScope.FUTURE_EVENTS))
         runCurrent()
-        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         assertEquals("Odeslat fakturu", vm.state.value.title)
         assertEquals(1, fake.updatesFollowing.size, "A refused split is not tried again")
         vm.close()

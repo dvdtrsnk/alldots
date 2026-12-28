@@ -351,6 +351,8 @@ class InboxRulesTest {
         val seg = InboxField("placement", InboxControl.SEG, options = listOf("start", "end"))
         assertEquals(listOf("start", "end"), c.optionsOf(seg)!!.map { it.id })
         assertEquals(emptyList(), c.optionsOf(InboxField("allDay", InboxControl.TOGGLE)))
+        assertEquals(listOf("todo"), c.optionsOf(InboxField("status", InboxControl.MULTI))!!.map { it.id })
+        assertNull(c.optionsOf(InboxField("people", InboxControl.MULTI, optionsSource = "people")))
     }
 
     @Test fun `a recording may belong to the events it overlaps or to none`() {

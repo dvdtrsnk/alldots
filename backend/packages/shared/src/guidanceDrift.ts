@@ -24,13 +24,10 @@ export interface GuidanceDriftBehaviorSubject {
 /** A finding's identity: with project and kind, the only input of its fingerprint. */
 export type GuidanceDriftSubject = GuidanceDriftPermissionSubject | GuidanceDriftBehaviorSubject;
 
-/**
- * A contradiction between project guidance and the enforced permission manifest. `subject` is `null` only for a legacy
- * payload.
- */
+/** A contradiction between project guidance and the enforced permission manifest. */
 export interface GuidanceDriftPermissionContradiction {
   kind: "permission";
-  subject: GuidanceDriftPermissionSubject | null;
+  subject: GuidanceDriftPermissionSubject;
   claim: string;
   guidanceExcerpt: string;
   manifestFacts: string[];
@@ -174,7 +171,7 @@ export function fingerprintGuidanceDriftSubject(
 }
 
 /**
- * Throws if a field is missing, mistyped or empty (`kind` and `subject` may be absent in a legacy payload). Used at
+ * Throws if a field is missing, mistyped or empty (`kind` may be absent: a permission contradiction from the gateway carries none). Used at
  * both the AI-gateway response boundary and the `agent_guidance_drift_findings.payload` JSONB boundary, so a malformed
  * row can never pass as a typed payload.
  */
@@ -228,7 +225,7 @@ export function validateGuidanceDriftContradiction(entry: unknown, context: stri
     };
   }
 
-  // A legacy payload has neither `kind` nor `subject`: it reads as a permission finding without a subject.
+  // The gateway's permission contradictions carry no `kind`: absent reads as permission.
   if (kind !== undefined && kind !== "permission") {
     throw new Error(`${context}: contradiction has an invalid kind`);
   }
@@ -252,7 +249,7 @@ export function validateGuidanceDriftContradiction(entry: unknown, context: stri
 
   return {
     kind: "permission",
-    subject: subject === undefined || subject === null ? null : validatePermissionSubject(subject, context),
+    subject: validatePermissionSubject(subject, context),
     claim,
     guidanceExcerpt,
     manifestFacts: facts,

@@ -11,6 +11,7 @@ import { publishSempThreadInvalidation } from "../realtimeHook.js";
 import { raiseAgentReplyProblem } from "./agentReplyProblems.js";
 import { enqueueSempMessage } from "./sempMessageQueue.js";
 import { sempMessageSearchVectorSql } from "./sempMessageSearch.js";
+import type { SempReplyStep } from "./sempReplySteps.js";
 import type { SempReplySummary } from "./sempReplySummary.js";
 import type { AgentRunErrorCode } from "../agentRuns/agentRunErrorCodes.js";
 import { parseSempReplyErrorCode, type SempReplyErrorParams } from "./sempReplyErrors.js";
@@ -181,9 +182,7 @@ export async function insertApprovalOutcomeSystemMessage(
       createdAt,
     ],
   );
-  requireAffectedRows(inserted, "inserting approval outcome message");
-  const sourceId = inserted.rows[0]?.id;
-  if (!sourceId) throw new Error("Approval outcome message has no id");
+  const { id: sourceId } = requireSingleRow(inserted.rows, "inserting approval outcome message");
   if (heartbeat.rows.length > 0) {
     const assistantTimestamp = await allocateSempMessageTimestamp(client, threadId);
     const assistant = await client.query<{ id: string }>(
@@ -191,8 +190,7 @@ export async function insertApprovalOutcomeSystemMessage(
        VALUES ($1, 'assistant', $2, 'queued', $3::timestamptz) RETURNING id`,
       [threadId, sourceId, assistantTimestamp],
     );
-    const assistantMessageId = assistant.rows[0]?.id;
-    if (!assistantMessageId) throw new Error("Approval continuation has no id");
+    const { id: assistantMessageId } = requireSingleRow(assistant.rows, "inserting approval continuation message");
     await enqueueSempMessage(client, { threadId, assistantMessageId });
   }
   const result = await client.query(
@@ -200,6 +198,41 @@ export async function insertApprovalOutcomeSystemMessage(
     [threadId],
   );
   requireAffectedRows(result, `updating thread '${threadId}' activity`);
+}
+
+/** `system_params` of the message that tells a chat how its hand-off to a space ended. */
+export interface HandoffOutcomeParams {
+  spaceId: string;
+  spaceName: string | null;
+  projectItemId: string;
+  /** `null` when the project has no name or is not visible in the space. */
+  projectName: string | null;
+  agentRunId: string;
+  /** With the outcome `done`. */
+  result?: string;
+  /** With the outcome `error`. */
+  errorCode?: AgentRunErrorCode;
+}
+
+export async function insertHandoffOutcomeSystemMessage(
+  client: PoolClient,
+  threadId: string,
+  outcome: "done" | "error",
+  params: HandoffOutcomeParams,
+): Promise<void> {
+  const createdAt = await allocateSempMessageTimestamp(client, threadId);
+  const { rows } = await client.query<{ tenant_id: string }>(
+    `INSERT INTO semp_messages (thread_id, role, system_key, system_params, created_at)
+     VALUES ($1, 'system', $2, $3::jsonb, $4::timestamptz) RETURNING tenant_id`,
+    [threadId, `handoff.outcome.${outcome}`, JSON.stringify(params), createdAt],
+  );
+  const { tenant_id: tenantId } = requireSingleRow(rows, "inserting hand-off outcome message");
+  const touched = await client.query(
+    "UPDATE semp_threads SET last_activity_at = GREATEST(last_activity_at, now()) WHERE id = $1",
+    [threadId],
+  );
+  requireAffectedRows(touched, `updating thread '${threadId}' activity`);
+  publishSempThreadInvalidation(client, tenantId, threadId);
 }
 
 export class SempRetryNotLatestError extends ChokePointError {
@@ -263,8 +296,9 @@ interface LockedReply {
 
 /**
  * Takes the thread's row lock (which every message insert takes), then the message's, and reads whether it is the
- * latest message (`created_at`, `id`); that cannot change until the transaction ends. Not visible in the tenant
- * scope is `NotFoundError`, as for a missing id.
+ * latest message (`created_at`, `id`); that cannot change until the transaction ends. The message that reports a
+ * hand-off does not count, because it arrives whenever the space's run ends and answers no turn. Not visible in the
+ * tenant scope is `NotFoundError`, as for a missing id.
  *
  * A reply queues a turn, so an item thread first passes `guardInboxThreadSend`, which locks the Inbox source and
  * proposal cards and refuses a decided proposal with `ProposalLockedError`. It runs before the thread lock, the
@@ -282,6 +316,7 @@ async function lockSempReply(client: PoolClient, threadId: string, messageId: st
     `SELECT m.role, m.status, m.reply_to_message_id, m.attempt, m.steps, m.changes, m.agent_run_id, m.event_from_id,
             m.event_to_id,
             m.id = (SELECT l.id FROM semp_messages l WHERE l.thread_id = m.thread_id
+                       AND (l.system_key IS NULL OR l.system_key NOT LIKE 'handoff.outcome.%')
                      ORDER BY l.created_at DESC, l.id DESC LIMIT 1) AS is_latest
        FROM semp_messages m WHERE m.thread_id = $1 AND m.id = $2 FOR UPDATE OF m`,
     [threadId, messageId],
@@ -344,9 +379,15 @@ export async function retrySempReply(
   return { messageId: assistantMessageId };
 }
 
+/** The model's name of `project.agentRun.start`. */
+const SPACE_HANDOFF_START_STEP = "project_agentRun_start";
+
+const handedWorkToSpace = (step: SempReplyStep) => step.toolName === SPACE_HANDOFF_START_STEP && step.status === "ok";
+
 /**
- * Non-empty stored `changes`, a stored step with an approval request, or a run approval request whose `toolCallId`
- * matches a stored step or a `tool_use` event in range (retention removes events, not steps).
+ * Non-empty stored `changes`, a stored step with an approval request, a stored step that handed work to a space, or a
+ * run approval request whose `toolCallId` matches a stored step or a `tool_use` event in range (retention removes
+ * events, not steps).
  */
 async function sempReplyWroteOrAsked(
   client: PoolClient,
@@ -354,7 +395,7 @@ async function sempReplyWroteOrAsked(
 ): Promise<boolean> {
   if (!Array.isArray(reply.changes) || reply.changes.length > 0) return true;
   const steps = parseStoredSempReplySteps(reply.steps) ?? [];
-  if (steps.some((step) => step.approvalRequestId !== undefined)) return true;
+  if (steps.some((step) => step.approvalRequestId !== undefined || handedWorkToSpace(step))) return true;
   const requested = await client.query<{ requested: boolean }>(
     `SELECT EXISTS (
        SELECT 1 FROM approval_requests ar
@@ -381,7 +422,7 @@ async function sempReplyWroteOrAsked(
  * failing check raises `SempRegenerateRefusedError`:
  *
  * 1. `regenerate_not_latest`: not the latest message, not a `done` assistant reply, or no run range to hide.
- * 2. `regenerate_after_writes`: the turn wrote or asked to (`sempReplyWroteOrAsked`).
+ * 2. `regenerate_after_writes`: the turn wrote, asked to, or handed work to a space (`sempReplyWroteOrAsked`).
  * 3. `regenerate_after_compaction`: a later `compaction` event already folded the reply into a checkpoint.
  *
  * The new turn is enqueued in the same transaction. `replacedBy` is part of `getSempMessageToken`, so a live

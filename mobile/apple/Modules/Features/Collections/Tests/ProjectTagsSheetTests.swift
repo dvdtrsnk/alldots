@@ -25,6 +25,17 @@ final class ProjectTagsSheetTests: XCTestCase {
         XCTAssertNil(ProjectTagsSheet.choosing(["client", "deleted"], in: tags), "a deleted tag is left out")
     }
 
+    func testATagChosenNamesTheTagsOfTheSheetWhenTheProjectHoldsOthersByNow() {
+        let tags = tags(held: [client, home])
+        let cases: [([String], [String]?)] = [(["client"], ["client"]), (["home", "client"], nil), ([], [])]
+        for (seen, shown) in cases {
+            XCTAssertEqual(
+                ProjectTagsSheet.choosing(["work"], in: tags, over: seen),
+                .edit(.setChoices(propertyKey: "tags", keys: ["work"], shown: shown))
+            )
+        }
+    }
+
     func testTheHeldKeysAreTheProjectsTagsInItsOrder() {
         XCTAssertEqual(ProjectTagsSheet.heldKeys(of: tags(held: [work, client])), ["work", "client"])
         XCTAssertEqual(ProjectTagsSheet.heldKeys(of: tags(held: [])), [])

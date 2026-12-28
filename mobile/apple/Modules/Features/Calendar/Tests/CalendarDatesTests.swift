@@ -1,3 +1,4 @@
+import CoreKit
 import XCTest
 
 @testable import CalendarFeature
@@ -71,6 +72,20 @@ final class CalendarDatesTests: XCTestCase {
         XCTAssertEqual(CalendarDates.hourLabel(14), two)
     }
 
+    func testALocaleChangeKeepsLabelsAndDaysOfAStableLocale() {
+        let clock = CalendarDates.clock(minutes: 545)
+        let hour = CalendarDates.hourLabel(14)
+        let title = CalendarDates.dayTitle("2026-10-16")
+
+        CalendarDates.localeChanged()
+
+        XCTAssertEqual(CalendarDates.clock(minutes: 545), clock)
+        XCTAssertEqual(CalendarDates.hourLabel(14), hour)
+        XCTAssertEqual(CalendarDates.dayTitle("2026-10-16"), title)
+        XCTAssertEqual(CalendarDates.isoWeekday("2026-10-16"), 5)
+        XCTAssertEqual(CalendarDates.monday(of: "2026-10-16"), "2026-10-12")
+    }
+
     func testTheQuarterHourOfAHeldBlockIsLabelledByItsMinutesAlone() {
         XCTAssertEqual(CalendarDates.minuteLabel(minutes: 6 * 60 + 15), ":15")
         XCTAssertEqual(CalendarDates.minuteLabel(minutes: 13 * 60 + 45), ":45")
@@ -83,9 +98,27 @@ final class CalendarDatesTests: XCTestCase {
         XCTAssertEqual(CalendarDates.range(from: 840, to: 930), expected)
     }
 
+    func testAShortDateIsWrittenTheWayTheRegionWritesWeekdayDayAndMonth() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 16)))
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = .gmt
+        formatter.locale = .current
+        formatter.setLocalizedDateFormatFromTemplate("EEEdM")
+
+        XCTAssertEqual(CalendarDates.shortDate("2026-10-16"), formatter.string(from: date))
+        if Locale.current.language.languageCode?.identifier == "cs" {
+            XCTAssertEqual(CalendarDates.shortDate("2026-10-16"), "pá 16. 10.")
+        }
+        XCTAssertEqual(CalendarDates.shortDate("soon"), "soon")
+    }
+
     func testTheDeviceTodayIsAWellFormedDay() {
-        let today = CalendarDates.deviceToday(now: Date(timeIntervalSince1970: 0))
-        XCTAssertEqual(today.count, 10)
+        let now = Date(timeIntervalSince1970: 0)
+        let today = CalendarDates.deviceToday(now: now)
+        XCTAssertEqual(today, IsoDay.string(from: now))
         XCTAssertNotNil(CalendarDates.date(today))
     }
 }

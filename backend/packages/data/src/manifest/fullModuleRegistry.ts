@@ -16,6 +16,7 @@ const ALL_MODULE_IDS = [
   "calendar",
   "recipes",
   "sleep",
+  "appBlocking",
 ];
 
 function manifestPath(fileName: string): string {
@@ -33,6 +34,7 @@ const MANIFEST_PATHS = [
   manifestPath("calendar/calendarModuleManifest.js"),
   manifestPath("recipes/recipesModuleManifest.js"),
   manifestPath("sleep/sleepModuleManifest.js"),
+  manifestPath("appBlocking/appBlockingModuleManifest.js"),
 ];
 
 /** A fresh registry per call, since `loadModule` has no unload and a set must never go stale. */

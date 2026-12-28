@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Pool } from "pg";
-import { isProcessHeartbeatFresh, withClient } from "@alldots/data";
+import { describeModuleToolFailure, isProcessHeartbeatFresh, withClient } from "@alldots/data";
 import { runAsSystem } from "@alldots/shared";
 import { sendJson } from "./adapter/http.js";
 import { logger } from "./logger.js";
@@ -28,7 +28,7 @@ export function createHealthzRequestListener(pool: Pool) {
       );
       sendJson(res, healthy ? 200 : 503, { status: healthy ? "ok" : "error" });
     } catch (err) {
-      logger.error({ err }, "GET /healthz check failed");
+      logger.error(describeModuleToolFailure(err), "GET /healthz check failed");
       sendJson(res, 503, { status: "error" });
     }
   }
@@ -39,7 +39,7 @@ export function createHealthzRequestListener(pool: Pool) {
    */
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the healthz request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the healthz request listener");
       if (res.headersSent) {
         res.end();
         return;

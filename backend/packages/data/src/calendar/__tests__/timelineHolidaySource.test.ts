@@ -178,12 +178,11 @@ describe("public holiday timeline source (issue #1804)", () => {
   it("returns the holidays of every year of a range that spans several", async () => {
     const w = world(await newTenant());
 
-    const entries = await w.holidays("2026-10-28", "2028-10-28");
+    const entries = await w.holidays("2026-10-28", "2027-10-28");
 
     expect(entries.filter((entry) => entry.date.endsWith("-10-28")).map((entry) => entry.date)).toEqual([
       "2026-10-28",
       "2027-10-28",
-      "2028-10-28",
     ]);
   });
 

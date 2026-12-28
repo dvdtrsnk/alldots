@@ -4,19 +4,28 @@ import SwiftUI
 
 /// The fields of the new item sheet, laid out as the system Calendar lays out a new event and a new reminder. An
 /// event has a bar in its calendar's colour beside its title and its time, then its place, its calendar, alert and
-/// travel time, and its notes and link. A task has its notes under its title, its day and time, its repeat and a
-/// flag.
+/// travel time, and its notes and link. A task has its notes under its title, its day and time, its repeat, the
+/// space it belongs to when the person may add to one, and a flag. Either takes a project; a shared project's item
+/// has no calendar or space of its own to choose, and its task says who it is for.
 struct NewItemFormView: View {
 
     // MARK: - Dependencies
     @Binding var form: NewItemForm
-    /// The calendars a new event can be put on, by where they come from.
+    /// The calendars a new event can be put on, by where they come from; a space's calendar stands for the space a
+    /// new task can be put in.
     let groups: [NewItemCalendarGroup]
+    /// The projects a new item can be put in, and the user id of the person.
+    let projects: [ProjectRef]
+    let me: String?
+    let people: NewItemPeople
     /// The message of a failed save, shown above the fields.
     let failure: String?
 
     // MARK: - State
     @State private var isChoosingCalendar = false
+    @State private var isChoosingProject = false
+    /// The tenant whose members the picker over the form offers.
+    @State private var pickingPeopleOf: PeopleSpace?
     /// The title takes the keyboard as the sheet opens, as the system Calendar's does.
     @FocusState private var isTitleFocused: Bool
 
@@ -46,6 +55,15 @@ struct NewItemFormView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.Colors.groupedBackground)
         .onChange(of: form.kind) { form.fitRepeatToKind() }
+        .onChange(of: projects) { previous, current in form.keep(current, previous: previous) }
+        .sheet(isPresented: $isChoosingProject) {
+            NewItemProjectChooser(
+                projects: projects, chosenId: form.projectId,
+                onChoose: { form.setProject($0, in: projects) }
+            )
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $pickingPeopleOf) { space in peoplePicker(of: space.id) }
     }
 }
 
@@ -79,7 +97,10 @@ private extension NewItemFormView {
         }
         VStack(spacing: Theme.Spacing.small) {
             NewItemHeading(key: "newItem.options")
-            if !calendars.isEmpty {
+            if !projects.isEmpty {
+                projectRow.newItemCard()
+            }
+            if !calendars.isEmpty && shared == nil {
                 calendarRow.newItemCard()
             }
             VStack(spacing: 0) {
@@ -151,28 +172,41 @@ private extension NewItemFormView {
         }
     }
 
+    var shared: ProjectRef? { form.sharedProject(in: projects) }
+
     var chosen: NewItemCalendar? {
         calendars.first { $0.id == calendar.wrappedValue }
     }
 
     var chosenColor: Color {
-        chosen.flatMap { Color(hex: $0.color) } ?? Theme.Colors.accent
+        let color = NewItemFormView.barColor(shared: shared, calendar: chosen)
+        return color.flatMap { Color(hex: $0) } ?? Theme.Colors.accent
     }
 
     /// The chosen calendar; until the person picks one, the default calendar (or the first) shows as chosen.
     var calendar: Binding<String> {
         Binding(
             get: {
-                guard form.calendarId.isEmpty else { return form.calendarId }
+                let shown = form.shownCalendarId(in: projects, groups: groups)
+                guard shown.isEmpty else { return shown }
                 return (calendars.first(where: \.isDefault) ?? calendars.first)?.id ?? ""
             },
-            set: { form.calendarId = $0 }
+            set: { form.setCalendar($0, in: projects, groups: groups) }
         )
     }
 }
 
 // MARK: - Task
 private extension NewItemFormView {
+
+    /// The spaces a task can be put in.
+    var spaces: [NewItemSpace] {
+        groups.compactMap(\.space)
+    }
+
+    var space: Binding<String> {
+        Binding(get: { form.shownSpaceId(in: projects) }, set: { form.setSpace($0, in: projects) })
+    }
 
     @ViewBuilder var taskFields: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
@@ -195,15 +229,90 @@ private extension NewItemFormView {
             NewItemTaskSchedule(form: $form)
         }
         NewItemRow(systemImage: "repeat", key: "newItem.repeat") {
-            NewItemRepeatMenu(repeatRule: $form.repeatRule, choices: NewItemOptions.taskRepeats)
+            NewItemRepeatMenu(repeatRule: $form.repeatRule, choices: NewItemRepeat.choices(for: .task))
         }
         .newItemCard()
+        if !spaces.isEmpty && shared == nil {
+            NewItemRow(systemImage: "person.2", key: "newItem.space") {
+                NewItemSpaceMenu(spaceId: space, spaces: spaces)
+            }
+            .newItemCard()
+        }
+        if !projects.isEmpty {
+            projectRow.newItemCard()
+        }
+        if let spaceId = shared?.spaceId {
+            peopleRow(of: spaceId).newItemCard()
+        }
         NewItemRow(systemImage: "flag.fill", key: "newItem.flag", tint: .orange) {
             Toggle(isOn: $form.flagged) { Text("newItem.flag", tableName: "Sheets", bundle: .module) }
                 .labelsHidden()
                 .accessibilityIdentifier(CalendarSheetIdentifiers.newItemFlag)
         }
         .newItemCard()
+    }
+}
+
+// MARK: - Project
+extension NewItemFormView {
+
+    /// The colour the calendar will draw the new item in: the shared project's, else the chosen calendar's.
+    static func barColor(shared: ProjectRef?, calendar: NewItemCalendar?) -> String? {
+        shared.map(\.eventColor) ?? calendar?.color
+    }
+}
+
+private extension NewItemFormView {
+
+    struct PeopleSpace: Identifiable {
+        let id: String
+    }
+
+    var projectRow: some View {
+        Button { isChoosingProject = true } label: {
+            NewItemRow(systemImage: "folder", key: "newItem.project") {
+                HStack(spacing: 6) {
+                    if let project = projects.first(where: { $0.id == form.projectId }) {
+                        Text(project.title)
+                        if project.isShared { SharedProjectMark() }
+                    } else {
+                        Text("newItem.project.none", tableName: "Sheets", bundle: .module)
+                    }
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                }
+                .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(CalendarSheetIdentifiers.newItemProject)
+    }
+
+    func peopleRow(of spaceId: String) -> some View {
+        Button { pickingPeopleOf = PeopleSpace(id: spaceId) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "person.crop.circle.badge.checkmark")
+                    .foregroundStyle(.secondary)
+                    .frame(width: NewItemCard.iconWidth)
+                Text(verbatim: people.title)
+                Spacer(minLength: Theme.Spacing.small)
+                Text(verbatim: people.summary(form.assignees)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, NewItemCard.rowPadding)
+            .frame(minHeight: Theme.Layout.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(CalendarSheetIdentifiers.newItemAssignees)
+    }
+
+    /// A project chosen while the picker was open has members of its own, whom this picker did not offer.
+    func peoplePicker(of spaceId: String) -> some View {
+        people.picker(spaceId, form.assignees ?? me.map { [$0] } ?? []) { userIds in
+            guard shared?.spaceId == spaceId else { return }
+            form.assignees = userIds
+        }
     }
 }
 
@@ -252,7 +361,9 @@ private extension NewItemFormView {
 #Preview("Event") {
     @Previewable @State var form = NewItemForm(day: "2026-10-16")
     NavigationStack {
-        NewItemFormView(form: $form, groups: NewItemState.preview.groups, failure: nil)
+        NewItemFormView(
+            form: $form, groups: NewItemState.preview.groups, projects: [], me: nil, people: .preview, failure: nil
+        )
     }
 }
 
@@ -263,6 +374,13 @@ private extension NewItemFormView {
         return form
     }()
     NavigationStack {
-        NewItemFormView(form: $form, groups: [], failure: nil)
+        NewItemFormView(form: $form, groups: [], projects: [], me: nil, people: .preview, failure: nil)
+    }
+}
+
+extension NewItemPeople {
+
+    static var preview: NewItemPeople {
+        NewItemPeople(title: "Assigned to", summary: { _ in "Me" }, picker: { _, _, _ in AnyView(EmptyView()) })
     }
 }

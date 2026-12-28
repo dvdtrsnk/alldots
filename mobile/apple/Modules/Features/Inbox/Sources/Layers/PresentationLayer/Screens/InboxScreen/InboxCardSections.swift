@@ -65,7 +65,9 @@ private extension InboxSourceView {
         switch origin.kind {
         case .capture:
             let when = InboxFormatting.captured(date: origin.date, time: origin.time)
-            let captured = when.map { String(format: String(localized: "inbox.captured", bundle: .module), $0) }
+            let captured = when.map {
+                String(format: String(localized: "inbox.captured", bundle: .module), locale: .current, $0)
+            }
             return [captured, origin.typeLabel].compactMap { $0 }.joined(separator: " · ")
         case .transcript:
             return InboxFormatting.day(origin.date)
@@ -86,11 +88,6 @@ private extension InboxSourceView {
                 )
                 .font(.subheadline)
                 .foregroundStyle(Theme.Colors.accent)
-                if opening {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .accessibilityLabel(Text("inbox.attachment.opening", bundle: .module))
-                }
             }
             .contentShape(.rect)
         }
@@ -122,7 +119,6 @@ struct InboxNoticeView: View {
             switch card.approvable {
             case .computing:
                 HStack(spacing: Theme.Spacing.small) {
-                    ProgressView()
                     Text("inbox.computing", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
                 }
             case .computeFailed:

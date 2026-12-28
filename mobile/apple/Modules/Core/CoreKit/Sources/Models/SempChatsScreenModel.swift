@@ -79,6 +79,8 @@ public struct SempChatsState: Equatable, Sendable {
 public enum SempChatsAction: Equatable, Sendable {
 
     case retry
+    /// Reads the newest chats and requests again behind the list.
+    case refresh
     case setQuery(String)
     case setFilter(SempChatsFilter)
     case loadMore
@@ -107,6 +109,7 @@ public enum SempApprovalsTab: Equatable, Sendable {
     case decided
 }
 
+/// `unavailableSpaces` are the names of the spaces whose requests are left out because they could not be read.
 public struct SempApprovalsState: Equatable, Sendable {
 
     public var phase: SempPhase
@@ -116,6 +119,7 @@ public struct SempApprovalsState: Equatable, Sendable {
     public var hasMore: Bool
     public var loadingMore: Bool
     public var expanded: Set<String>
+    public var unavailableSpaces: [String]
 
     public init(
         phase: SempPhase,
@@ -124,7 +128,8 @@ public struct SempApprovalsState: Equatable, Sendable {
         pendingCount: Int = 0,
         hasMore: Bool = false,
         loadingMore: Bool = false,
-        expanded: Set<String> = []
+        expanded: Set<String> = [],
+        unavailableSpaces: [String] = []
     ) {
         self.phase = phase
         self.tab = tab
@@ -133,12 +138,15 @@ public struct SempApprovalsState: Equatable, Sendable {
         self.hasMore = hasMore
         self.loadingMore = loadingMore
         self.expanded = expanded
+        self.unavailableSpaces = unavailableSpaces
     }
 }
 
 public enum SempApprovalsAction: Equatable, Sendable {
 
     case retry
+    /// Reads the newest requests again behind the list.
+    case refresh
     case setTab(SempApprovalsTab)
     case loadMore
     case decide(approvalId: String, approve: Bool)
@@ -150,7 +158,8 @@ public enum SempApprovalsAction: Equatable, Sendable {
 public enum SempApprovalsEffect: Equatable, Sendable {
 
     case openThread(threadId: String)
-    case openRun(runId: String)
+    /// A run of the space `spaceId`, or one of the person's own.
+    case openRun(runId: String, spaceId: String?)
 }
 
 public typealias SempApprovalsScreenModel = ScreenModel<SempApprovalsState, SempApprovalsAction, SempApprovalsEffect>

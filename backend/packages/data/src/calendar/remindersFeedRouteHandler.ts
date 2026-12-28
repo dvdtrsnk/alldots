@@ -1,5 +1,6 @@
 // The upcoming reminders feed for the phone's local scheduler. The server keeps no reminder state; every entry is
 // computed on read.
+import { projectPersonalValues } from "../personalValues/personalReads.js";
 import { DateTime } from "luxon";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -113,7 +114,7 @@ function readWindow({ fromMillis, toMillis }: FeedInterval, clock: CalendarClock
 }
 
 async function readCalendarNotify(client: PoolClient, calendarIds: string[]): Promise<Map<string, boolean>> {
-  const calendars = await getItemsByIds(client, calendarIds);
+  const calendars = await projectPersonalValues(client, await getItemsByIds(client, calendarIds));
   // An absent `notify` is no switch set; only a calendar that says `false` mutes its Events.
   return new Map(calendars.map((calendar) => [calendar.id, calendar.properties.notify !== false]));
 }
@@ -127,7 +128,7 @@ async function readReminders(
   clock: CalendarClock,
   lookups: CalendarTimelineLookups,
 ): Promise<UpcomingReminder[]> {
-  const { rows: candidates } = await client.query<StoredRow>(CANDIDATES_SQL, [
+  const { rows: stored } = await client.query<StoredRow>(CANDIDATES_SQL, [
     databaseId,
     window.firstDay,
     window.lastDay,
@@ -136,7 +137,7 @@ async function readReminders(
   ]);
   // A series row is also its first occurrence, which may have been moved or cancelled as its own occurrence row, so
   // it is left out as `readEventTimelineItems` does. A Task series lives in `task_recurrence`, not in a row.
-  const rows = kind === "event" ? candidates.filter((row) => !isEventSeriesRow(row.properties)) : candidates;
+  const rows = kind === "event" ? stored.filter((row) => !isEventSeriesRow(row.properties)) : stored;
   const propertiesById = new Map(rows.map((row) => [row.id, row.properties]));
   const items = [
     ...(await toTimelineItems(client, kind, databaseId, rows, { timezone: clock.zone, lookups })),
@@ -211,11 +212,11 @@ function toReminder(
   notifyByCalendar: ReadonlyMap<string, boolean>,
   clock: CalendarClock,
 ): { entry: UpcomingReminder; fireMillis: number } | null {
-  // Trashed rows are not selected; a cancelled occurrence is a trashed occurrence item, so neither flag is ever set.
+  // Trashed rows are not selected. An Event its provider cancelled stays live and carries the status.
   const state = {
     calendarNotify: item.calendarId === null ? true : (notifyByCalendar.get(item.calendarId) ?? true),
     trashed: false,
-    cancelled: false,
+    cancelled: item.kind === "event" && item.status === "cancelled",
   };
   const input: ReminderInput =
     item.kind === "event"

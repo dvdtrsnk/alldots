@@ -20,6 +20,7 @@ import {
 import {
   confirmProposalWithClient,
   createInboxItemWithClient,
+  enableAppModulesForTest,
   getTestPool,
   inTenantZero,
   resetDatabase,
@@ -128,6 +129,7 @@ describe("a confirmed recording card becomes a transcript", () => {
     pool ??= getTestPool();
     await resetDatabase(pool);
     await seedSystem(pool, createViewTypeRegistry());
+    await enableAppModulesForTest(pool, "transcripts");
   });
 
   it("has the chosen name, the recording time of the attachment's metadata as its date and the user's own project", async () => {

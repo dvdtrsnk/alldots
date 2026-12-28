@@ -52,7 +52,7 @@ final class CalendarViewModelTests: XCTestCase {
     func testEffectsBecomeRouterCallsIncludingOnesRaisedBeforeObservation() async throws {
         let model = ScriptedCalendarScreenModel(
             state: loading,
-            effects: [.openDetails(itemId: "e1", kind: .task, day: "2026-10-16")]
+            effects: [.openDetails(itemId: "e1", kind: .task, day: "2026-10-16", spaceId: "s1")]
         )
         let router = CalendarRouterSpy()
         let viewModel = CalendarViewModel(model: model, router: router)
@@ -66,7 +66,7 @@ final class CalendarViewModelTests: XCTestCase {
         XCTAssertEqual(
             router.calls,
             [
-                "details e1 task 2026-10-16", "calendars", "invitations", "newItem 2026-10-17",
+                "details e1 task 2026-10-16 space s1", "calendars", "invitations", "newItem 2026-10-17",
                 "sleepNight 2026-10-16", "agenda 2026-10-16"
             ]
         )
@@ -188,8 +188,8 @@ final class CalendarRouterSpy {
 // MARK: - Protocol conformance
 extension CalendarRouterSpy: CalendarRouting {
 
-    func showDetails(itemId: String, kind: CalendarItemKind, day: String) {
-        calls.append("details \(itemId) \(kind) \(day)")
+    func showDetails(itemId: String, kind: CalendarItemKind, day: String, space: String?) {
+        calls.append("details \(itemId) \(kind) \(day)" + (space.map { " space \($0)" } ?? ""))
     }
 
     func showCalendars() {

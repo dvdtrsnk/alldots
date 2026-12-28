@@ -53,17 +53,20 @@ export const eventRecurrenceItemCreateHook: ItemCreateHook = async ({ database, 
 };
 
 /**
- * `null` does not remove a rule: a series ends when its Event is deleted or its `recurrenceEnd` passes. A patch not
- * naming `recurrence` is not judged, so an Event stays editable whatever rule it holds. The written row's
- * `recurrenceEnd` is judged when the patch names it, `recurrence` or `date`, except for the calendar sync, whose
- * provider values replace a rule the end then no longer applies to.
+ * `null` does not remove a rule: a series ends when its Event is deleted or its `recurrenceEnd` passes, except that the
+ * calendar sync clears it when a provider rule replaces it. A patch not naming `recurrence` is not judged, so an Event
+ * stays editable whatever rule it holds. The written row's `recurrenceEnd` is judged when the patch names it,
+ * `recurrence` or `date`, except for the calendar sync, whose provider values replace a rule the end then no longer
+ * applies to.
  */
 export const eventRecurrenceItemUpdateHook: ItemUpdateHook = async ({ database, item, propertiesPatch, writer }) => {
   if (!isEventsDatabase(database)) return;
-  if (Object.hasOwn(propertiesPatch, EVENT_RECURRENCE_PROPERTY_KEY)) {
+  const calendarSync = writer.writerKind === "system" && writer.systemProcess === "calendarSync";
+  const syncClears = calendarSync && propertiesPatch[EVENT_RECURRENCE_PROPERTY_KEY] === null;
+  if (Object.hasOwn(propertiesPatch, EVENT_RECURRENCE_PROPERTY_KEY) && !syncClears) {
     parseEventRecurrenceRule(propertiesPatch[EVENT_RECURRENCE_PROPERTY_KEY]);
   }
-  if (writer.writerKind === "system" && writer.systemProcess === "calendarSync") return;
+  if (calendarSync) return;
   if (RECURRENCE_END_INPUT_KEYS.some((key) => Object.hasOwn(propertiesPatch, key))) {
     assertRecurrenceEnd(item.properties);
   }

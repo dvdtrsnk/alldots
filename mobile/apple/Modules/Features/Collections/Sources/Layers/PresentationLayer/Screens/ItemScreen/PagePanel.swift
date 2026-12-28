@@ -9,16 +9,18 @@ struct PagePanel: View {
     // MARK: - Dependencies
     let page: PageView
     let placeholder: LocalizedStringKey
+    @Binding var isEditing: Bool
     let send: (ItemAction) -> Void
 
     // MARK: - State
-    @State private var isEditing = false
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             content
-            if page.status == .ready || page.status == .saving {
+            if (page.status == .ready || page.status == .saving) && controls.canEdit {
                 Button { isEditing = true } label: {
                     Label { Text("page.edit", bundle: .module) } icon: { Image(systemName: "square.and.pencil") }
                 }
@@ -38,7 +40,7 @@ private extension PagePanel {
     @ViewBuilder var content: some View {
         switch page.status {
         case .loading:
-            ProgressView()
+            EmptyView()
         case .error, .conflict:
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 Text(FailureKind.message(for: page.failure)).foregroundStyle(Theme.Colors.secondaryText)

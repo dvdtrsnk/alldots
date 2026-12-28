@@ -15,29 +15,43 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testAFreshLaunchShowsTheSessionGate() {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedOut()
         let gate = app.descendants(matching: .any)[AppIdentifiers.sessionGate].firstMatch
         XCTAssertTrue(gate.waitForExistence(timeout: 15), "The app must start behind the session gate")
     }
 
     /// Opens the wake settings from the sleep sheet of the Calendar. It needs a signed-in session, which a fresh
-    /// simulator does not have, so it is skipped there and runs on a simulator that is signed in to a server.
+    /// simulator does not have, so it is skipped there and runs on a simulator that is signed in to a server. The
+    /// system's tab buttons expose no identifier to XCUITest, so the Calendar is the tab bar's second button, and the
+    /// sleep calendar's button is told from the other calendars' by its label, as its identifier holds a server id.
     @MainActor
     func testTheWakeSettingsOpenFromTheSleepSheet() throws {
         let app = XCUIApplication()
-        app.launch()
-        let calendarTab = app.descendants(matching: .any)[AppIdentifiers.calendarTab].firstMatch
-        try XCTSkipUnless(calendarTab.waitForExistence(timeout: 15), "The app is signed out, so it has no sleep sheet")
+        app.launchSignedIn()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no sleep sheet")
+        let calendarTab = app.tabBars.firstMatch.buttons.element(boundBy: 1)
+        XCTAssertTrue(calendarTab.waitForExistence(timeout: 10), "The tab bar must offer the Calendar")
         calendarTab.tap()
         let calendars = app.descendants(matching: .any)["calendar.calendars"].firstMatch
         XCTAssertTrue(calendars.waitForExistence(timeout: 10), "The Calendar must offer its calendars")
         calendars.tap()
-        let sleepInfo = app.descendants(matching: .any)["calendars.info.sleep"].firstMatch
-        XCTAssertTrue(sleepInfo.waitForExistence(timeout: 10), "The sleep calendar must offer its sheet")
+        let anyInfo = NSPredicate(format: "identifier BEGINSWITH %@", "calendars.info.")
+        let infos = app.descendants(matching: .any).matching(anyInfo)
+        XCTAssertTrue(infos.firstMatch.waitForExistence(timeout: 10), "The calendars must offer their details")
+        let sleepLabels = ["Set up sleep and alarm", "Nastavit spánek a budík"]
+        let sleepInfo = infos.matching(NSPredicate(format: "label IN %@", sleepLabels)).firstMatch
+        Self.scrollToFind(sleepInfo, in: app)
+        XCTAssertTrue(sleepInfo.exists, "The sleep calendar must offer its sheet")
         sleepInfo.tap()
 
         let wakeSettings = app.descendants(matching: .any)[SleepIdentifiers.wakeSettings].firstMatch
-        XCTAssertTrue(wakeSettings.waitForExistence(timeout: 10), "The sleep sheet must offer the wake settings")
+        XCTAssertTrue(
+            app.descendants(matching: .any)[SleepIdentifiers.screen].firstMatch.waitForExistence(timeout: 10),
+            "The sleep sheet must open"
+        )
+        Self.scrollToFind(wakeSettings, in: app)
+        XCTAssertTrue(wakeSettings.exists, "The sleep sheet must offer the wake settings")
         wakeSettings.tap()
 
         let screen = app.descendants(matching: .any)[SleepIdentifiers.wakeScreen].firstMatch
@@ -45,18 +59,17 @@ final class SmokeFlowTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)[SleepIdentifiers.wakeRequiresCode].firstMatch.exists)
     }
 
-    /// Opens the debug alarm tool from the profile sheet, which is in every build. It needs a signed-in session, so it
-    /// is skipped on a fresh simulator. The Simulator has no AlarmKit, so the tool shows its permission as unavailable.
+    /// Opens the debug alarm tool from the profile sheet. The production build hides the debug menu until the version
+    /// label is tapped seven times, so the test taps it when the button is missing. It needs a signed-in session, so
+    /// it is skipped on a fresh simulator. The Simulator has no AlarmKit, so the tool shows its permission as unavailable.
     @MainActor
     func testTheDebugAlarmToolOpensFromTheProfileSheet() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
         profile.tap()
-        let debugOpen = app.descendants(matching: .any)[AppIdentifiers.debugOpen].firstMatch
-        XCTAssertTrue(debugOpen.waitForExistence(timeout: 10), "The profile sheet must offer the debug menu")
-        debugOpen.tap()
+        openDebugMenu(app)
 
         let menu = app.descendants(matching: .any)[AppIdentifiers.debugMenu].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 10), "The debug menu must open")
@@ -67,6 +80,33 @@ final class SmokeFlowTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)[AppIdentifiers.debugAlarmPermission].firstMatch.exists)
     }
 
+    /// The profile sheet's debug menu offers the deployments the app signs in to, the choice the sign-in form's hidden
+    /// menu offers too: production, development and the preview, exactly one of them chosen. A session signed in to
+    /// the test server has that server's deployment, the preview, chosen. It needs the test server of the runner, so
+    /// it is skipped without one.
+    @MainActor
+    func testTheDebugMenuOfTheProfileSheetOffersTheDeployments() throws {
+        try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
+        let app = XCUIApplication()
+        app.launchSignedIn()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 30), "The app must sign in to the test server")
+        profile.tap()
+        openDebugMenu(app)
+
+        let menu = app.descendants(matching: .any)[AppIdentifiers.debugMenu].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "The debug menu must open")
+        let production = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentProduction].firstMatch
+        let development = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentDevelopment].firstMatch
+        XCTAssertTrue(production.waitForExistence(timeout: 10), "The debug menu must offer production")
+        let preview = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentPreview].firstMatch
+        XCTAssertTrue(development.exists, "The debug menu must offer development")
+        XCTAssertTrue(preview.exists, "The debug menu must offer the preview the test server selects")
+        XCTAssertTrue(preview.isSelected, "The test server's deployment must be the chosen one")
+        XCTAssertFalse(production.isSelected, "Production must not be chosen")
+        XCTAssertFalse(development.isSelected, "Development must not be chosen")
+    }
+
     /// Semp's button sits apart from the tabs at the trailing end of the tab bar, with the bubble docked over it: a
     /// tap opens the chat, and the bubble dragged out and let go where nothing can be given to Semp springs back into
     /// the button. The system's tab buttons expose no identifier to XCUITest, so the bubble is found by its own and
@@ -74,7 +114,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testSempsButtonInTheTabBarOpensTheChatAndTheBubbleReturnsToIt() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no tab bar")
         let tabBar = app.tabBars.firstMatch
@@ -109,7 +149,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTheJournalsEventsAndInboxOpenAndCloseFromTheirHeadings() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
@@ -141,7 +181,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTodayShowsOnlyAwayFromTodayInTheJournal() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
@@ -168,7 +208,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testTheUnderlinedTextOfAProcessedInboxItemOpensWhatItMade() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
@@ -193,7 +233,7 @@ final class SmokeFlowTests: XCTestCase {
     @MainActor
     func testAnInboxItemOfTodayIsEditedAndDeletedFromItsMenu() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
         let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
@@ -215,7 +255,8 @@ final class SmokeFlowTests: XCTestCase {
         let edit = app.descendants(matching: .any)[JournalIdentifiers.inboxEditMenu].firstMatch
         XCTAssertTrue(openMenu(of: row, showing: edit), "A long press must open the item's menu")
         edit.tap()
-        let text = app.descendants(matching: .any)[JournalIdentifiers.inboxEditText].firstMatch
+        // The system alert does not pass the identifier on to its text field, so the field is the alert's own.
+        let text = app.alerts.textFields.firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 5), "The edit must offer the item's text")
         text.typeText(" edited")
         app.descendants(matching: .any)[JournalIdentifiers.inboxEditSave].firstMatch.tap()
@@ -244,6 +285,28 @@ final class SmokeFlowTests: XCTestCase {
     }
 
     // MARK: - Helpers
+    /// Opens the debug menu of the profile sheet. The production build hides its button until the version label has been
+    /// tapped seven times, so the helper taps it when the button is missing.
+    @MainActor
+    private func openDebugMenu(_ app: XCUIApplication) {
+        let debugOpen = app.descendants(matching: .any)[AppIdentifiers.debugOpen].firstMatch
+        if !debugOpen.waitForExistence(timeout: 3) {
+            let version = app.descendants(matching: .any)[AppIdentifiers.profileVersion].firstMatch
+            XCTAssertTrue(version.waitForExistence(timeout: 10), "The profile sheet must show the version label")
+            for _ in 0..<7 { version.tap() }
+        }
+        XCTAssertTrue(debugOpen.waitForExistence(timeout: 10), "The profile sheet must offer the debug menu")
+        debugOpen.tap()
+    }
+
+    /// Swipes the list up until `row` can be tapped, at most ten times: a list makes its rows as they come on screen.
+    @MainActor
+    private static func scrollToFind(_ row: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<10 where !(row.exists && row.isHittable) {
+            app.swipeUp()
+        }
+    }
+
     /// The day `offset` days from today on this device, `YYYY-MM-DD`.
     private static func day(_ offset: Int) -> String {
         let formatter = DateFormatter()

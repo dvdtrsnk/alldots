@@ -14,7 +14,7 @@ final class LiveUpdatesTests: XCTestCase {
     func testTheSceneRunsItsLiveUpdatesOutsideTheBackgroundAndStopsThemWhenClosed() async throws {
         let models = SignedInModels()
         let phase = ScenePhaseBox()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         try await window.show(PhasedScene(phase: phase, composition: AppComposition(models: models)))
         XCTAssertEqual(models.liveUpdateCalls, [true], "The shown scene must start its sync socket once")
 

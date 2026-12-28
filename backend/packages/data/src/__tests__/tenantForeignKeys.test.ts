@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
@@ -47,6 +47,7 @@ interface Parents {
   toolRegistrationId: string;
   problemId: string;
   sempMessageId: string;
+  eventBindingId: string;
 }
 
 let adminPool: Pool;
@@ -125,6 +126,12 @@ async function seedParents(tenantId: string): Promise<Parents> {
       sourceId: randomUUID(),
       dedupeKey: "fk-probe",
     });
+    const { rows: bindingRows } = await client.query<{ id: string }>(
+      `INSERT INTO space_event_bindings
+         (tenant_id, event_id, role, calendar_item_id, writable, private_details, merged, state, ended_at)
+       VALUES ($1, $2, 'observer', $3, true, true, false, 'ended', now()) RETURNING id`,
+      [tenantId, item.id, randomUUID()],
+    );
     const sempThreadId = await createSempChatThread(client);
     const sempTurn = await insertSempUserTurn(client, sempThreadId, "FK probe", []);
     return {
@@ -144,6 +151,7 @@ async function seedParents(tenantId: string): Promise<Parents> {
       toolRegistrationId: registration.id,
       problemId: problem.problemId,
       sempMessageId: sempTurn.assistantMessageId,
+      eventBindingId: bindingRows[0]!.id,
     };
   });
 }
@@ -366,6 +374,20 @@ const REFERENCES: Reference[] = [
         `INSERT INTO notifications (user_id, kind, title, source_table, source_id, transition_instance)
          VALUES ($1, 'agent_run_error', 'Probe', 'agent_runs', $2, 'probe')`,
         [id, randomUUID()],
+      ),
+  },
+  {
+    parent: "event binding",
+    constraint: "bound_event_sync_records_binding_id_fkey",
+    table: "bound_event_sync_records",
+    column: "binding_id",
+    parentId: (p) => p.eventBindingId,
+    insert: (client, id, own) =>
+      client.query(
+        `INSERT INTO bound_event_sync_records
+           (event_item_id, binding_id, tag, fingerprint, is_gone, was_source, is_notice_due)
+         VALUES ($1, $2, $3, '{}', false, false, false)`,
+        [own.itemId, id, randomBytes(32)],
       ),
   },
 ];

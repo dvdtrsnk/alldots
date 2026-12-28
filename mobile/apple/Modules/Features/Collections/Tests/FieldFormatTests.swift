@@ -86,6 +86,15 @@ final class FieldFormatTests: XCTestCase {
         XCTAssertEqual(format.text(for: blob), "a.pdf")
     }
 
+    func testANumberDraftKeepsEveryFractionDigitAndNoGrouping() {
+        XCTAssertEqual(format.draft(for: 0.0004), "0.0004")
+        XCTAssertEqual(format.draft(for: 12.34567), "12.34567")
+        XCTAssertEqual(format.draft(for: 1_500.5), "1500.5")
+        XCTAssertEqual(format.draft(for: 2_000), "2000")
+        let czech = FieldFormat(calendar: calendar, locale: Locale(identifier: "cs_CZ"))
+        XCTAssertEqual(czech.draft(for: 12.34567), "12,34567")
+    }
+
     func testASubtitleJoinsWhatThereIsAndLeavesOutWhatIsEmpty() {
         XCTAssertEqual(format.subtitle([.text("Novák Web"), .empty, .day("2026-10-17")]), "Novák Web · Tomorrow")
         XCTAssertEqual(format.subtitle([]), "")

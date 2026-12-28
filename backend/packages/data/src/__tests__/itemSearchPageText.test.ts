@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
+import { writeBlock } from "@alldots/block-model";
 import { runInTenant } from "@alldots/shared";
 import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import { countJobsByIdentifier } from "@alldots/queue/testSupport";
@@ -10,6 +11,7 @@ import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { lockItemById } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { mutateDoc, mutateDocWithClient } from "../docs/docPersistence.js";
 import { getOrCreateDoc } from "../docs/docsStore.js";
@@ -331,4 +333,70 @@ describe("page text search (issue #1658)", () => {
     expect(await bodyOf(day)).toBe("Zavolat instalatérovi Klient schválil nabídku");
     expect(await pageText(day)).toBe(pageTextBefore);
   });
+
+  it.each([
+    { kind: "an item with a page", create: task },
+    {
+      kind: "a Journal day",
+      create: async () => ({ id: await journalDay(), databaseId: await db("journal") }),
+    },
+  ])(
+    "takes the item row before the page document, so $kind edited meanwhile deadlocks neither side",
+    async ({ create }) => {
+      const item = await create();
+      await writePage(item.id, ["Original"]);
+      const doc = await inTenant(() => withTransaction(pool, (client) => getOrCreateDoc(client, item.id, "page")));
+
+      let rowLocked: (pid: number) => void = () => undefined;
+      const lockedBy = new Promise<number>((resolve) => {
+        rowLocked = resolve;
+      });
+      let proceed: () => void = () => undefined;
+      const mayEditPage = new Promise<void>((resolve) => {
+        proceed = resolve;
+      });
+      // A page writer: item row first, then the page document, as every page write does.
+      const writer = inTenant(() =>
+        withTransaction(pool, async (client) => {
+          await lockItemById(client, item.databaseId, item.id);
+          const { rows } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+          const pid = rows[0]?.pid;
+          if (pid === undefined) throw new Error("No backend pid");
+          rowLocked(pid);
+          await mayEditPage;
+          await mutateDocWithClient(client, doc.id, "user", (ydoc) => {
+            writeBlock(ydoc, { id: randomUUID(), type: "text", text: "Appended" });
+          });
+        }),
+      );
+      let job: Promise<void> | undefined;
+      try {
+        const holder = await Promise.race([
+          lockedBy,
+          writer.then(() => Promise.reject(new Error("The page writer ended before holding the row"))),
+        ]);
+        job = inTenant(() => handleItemSearchPageTextTask(pool, { itemId: item.id }));
+        // The job has reached the item row and waits for the writer that holds it.
+        await vi.waitFor(
+          async () => {
+            const { rows } = await admin.query<{ waiting: boolean }>(
+              "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))) AS waiting",
+              [holder],
+            );
+            expect(rows[0]?.waiting).toBe(true);
+          },
+          { timeout: 10_000, interval: 20 },
+        );
+        proceed();
+        // A wait cycle between the two ends with PostgreSQL aborting one of them (40P01, deadlock detected).
+        await Promise.all([writer, job]);
+      } finally {
+        proceed();
+        await Promise.allSettled([writer, job]);
+      }
+
+      expect(await has(item.id, "Original")).toBe(true);
+      expect(await has(item.id, "Appended")).toBe(true);
+    },
+  );
 });

@@ -61,6 +61,7 @@ extension SharedCollectionScreenModel {
             sections: state.sections.map(section),
             filterSheet: state.filterSheet.map(sheet),
             sectionsMovable: state.sectionsMovable,
+            sectionPropertyKey: state.sectionPropertyKey,
             activeFilterCount: Int(state.activeFilterCount),
             hasMore: state.hasMore,
             loadingMore: state.loadingMore,
@@ -68,10 +69,23 @@ extension SharedCollectionScreenModel {
             canCreate: state.canCreate,
             canUpload: state.canUpload,
             creating: state.creating,
-            writeFailure: state.writeFailure.map(Failed.init)
+            saving: state.saving,
+            writeFailure: state.writeFailure.map(Failed.init),
+            uploadFailure: state.uploadFailure.map(Failed.init),
+            tree: state.tree.map(tree),
+            inSpace: state.inSpace,
+            readOnly: state.readOnly,
+            table: state.table.map(table),
+            closeOffer: state.closeOffer.map(SharedItemScreenModel.closeOffer),
+            unavailableProjects: state.unavailableProjects,
+            move: ItemMoveView(state.move),
+            refusal: state.refusal.map(LockRefusal.init),
+            bring: state.bring.map(CoreKit.BringQuestion.init)
         )
     }
 
+    // One case per action, so a new action does not compile until it is mapped.
+    // swiftlint:disable:next cyclomatic_complexity
     static func action(_ action: CollectionAction) -> any SharedSDK.CollectionAction {
         switch action {
         case .retry: SharedSDK.CollectionActionRetry.shared
@@ -82,13 +96,32 @@ extension SharedCollectionScreenModel {
         case .selectLayout(let layout): SharedSDK.CollectionActionSelectLayout(layout: sharedLayout(layout))
         case .loadMore: SharedSDK.CollectionActionLoadMore.shared
         case .openItem(let id): SharedSDK.CollectionActionOpenItem(id: id)
+        case .confirmMove: SharedSDK.CollectionActionConfirmMove.shared
+        case .dismissMove: SharedSDK.CollectionActionDismissMove.shared
         case .dismissWriteFailure: SharedSDK.CollectionActionDismissWriteFailure.shared
+        case .confirmBring: SharedSDK.CollectionActionConfirmBring.shared
+        case .linkOnlyForMe: SharedSDK.CollectionActionLinkOnlyForMe.shared
+        case .dismissBring: SharedSDK.CollectionActionDismissBring.shared
         case .moveToSection(let itemId, let fromSection, let toSection):
             SharedSDK.CollectionActionMoveToSection(itemId: itemId, from: fromSection, to: toSection)
         case .editSection(let key, let label, let color, let icon):
             SharedSDK.CollectionActionEditSection(key: key, label: label, color: color, icon: icon)
+        case .tree(let tree): treeAction(tree)
+        case .table(let table): tableAction(table)
         case .filter(let filter): filterAction(filter)
         case .write(let write): writeAction(write)
+        }
+    }
+
+    static func treeAction(_ action: CollectionAction.Tree) -> any SharedSDK.CollectionAction {
+        switch action {
+        case .toggleExpanded(let projectId): SharedSDK.CollectionActionTreeToggleExpanded(projectId: projectId)
+        case .move(let projectId, let parentId):
+            SharedSDK.CollectionActionTreeMove(projectId: projectId, parentId: parentId)
+        case .clearParent(let projectId): SharedSDK.CollectionActionTreeClearParent(projectId: projectId)
+        case .openMovePicker(let projectId): SharedSDK.CollectionActionTreeOpenMovePicker(projectId: projectId)
+        case .searchMovePicker(let text): SharedSDK.CollectionActionTreeSearchMovePicker(text: text)
+        case .closeMovePicker: SharedSDK.CollectionActionTreeCloseMovePicker.shared
         }
     }
 
@@ -114,7 +147,9 @@ extension SharedCollectionScreenModel {
 
     static func effect(_ effect: any SharedSDK.CollectionEffect) -> CollectionEffect {
         switch onEnum(of: effect) {
-        case .openItem(let open): .openItem(itemId: open.itemId, databaseKey: open.databaseKey)
+        case .openItem(let open):
+            .openItem(itemId: open.itemId, databaseKey: open.databaseKey, spaceId: open.spaceId)
+        case .createRefused: .createRefused
         case .close: .close
         }
     }
@@ -124,10 +159,20 @@ extension SharedCollectionScreenModel {
         switch target {
         case .whole(let key, let id, let ownerModuleId):
             SharedSDK.CollectionTargetWhole(databaseKey: key, databaseId: id, ownerModuleId: ownerModuleId)
-        case .ofItem(let key, let relationKey, let itemId):
-            SharedSDK.CollectionTargetOfItem(databaseKey: key, relationKey: relationKey, itemId: itemId)
-        case .matching(let key, let id, let filterJson):
-            SharedSDK.CollectionTargetMatching(databaseKey: key, databaseId: id, filterJson: filterJson)
+        case .ofItem(let key, let relationKey, let itemId, let includeSubprojects):
+            SharedSDK.CollectionTargetOfItem(
+                databaseKey: key,
+                relationKey: relationKey,
+                itemId: itemId,
+                includeSubprojects: includeSubprojects
+            )
+        case .matching(let key, let id, let filterJson, let subtreeOf, _):
+            SharedSDK.CollectionTargetMatching(
+                databaseKey: key,
+                databaseId: id,
+                filterJson: filterJson,
+                subtreeOf: subtreeOf
+            )
         }
     }
 }
@@ -207,7 +252,8 @@ extension SharedCollectionScreenModel {
             label: section.label,
             color: section.color,
             rows: section.rows.map(row),
-            icon: section.icon
+            icon: section.icon,
+            tree: section.tree.map(treeRow)
         )
     }
 
@@ -219,7 +265,15 @@ extension SharedCollectionScreenModel {
             date: row.date,
             subtitle: row.subtitle.map(FieldContent.init),
             fileType: row.fileType,
-            rating: row.rating.map { Int(truncating: $0) }
+            rating: row.rating.map { Int(truncating: $0) },
+            subproject: row.subproject,
+            subprojectColor: row.subprojectColor,
+            color: row.color,
+            spaceId: row.spaceId,
+            isShared: row.isShared,
+            readOnly: row.readOnly,
+            takesNewParent: row.takesNewParent,
+            takesNewSection: row.takesNewSection
         )
     }
 
@@ -246,5 +300,49 @@ extension SharedCollectionScreenModel {
             count: option.count.map { Int($0.int32Value) },
             selected: option.selected
         )
+    }
+}
+
+// MARK: - Mapping of the project tree
+extension SharedCollectionScreenModel {
+
+    static func tree(_ tree: SharedSDK.ProjectTreeView) -> ProjectTreeView {
+        ProjectTreeView(
+            picker: tree.picker.map(picker),
+            refusal: tree.refusal.map(refusal)
+        )
+    }
+
+    static func treeRow(_ row: SharedSDK.ProjectTreeRow) -> ProjectTreeRow {
+        ProjectTreeRow(
+            row: Self.row(row.row),
+            depth: Int(row.depth),
+            childCount: Int(row.childCount),
+            expanded: row.expanded,
+            dimmed: row.dimmed,
+            hasParent: row.hasParent,
+            closed: row.closed
+        )
+    }
+
+    static func picker(_ picker: SharedSDK.MovePicker) -> MovePicker {
+        MovePicker(
+            projectId: picker.projectId,
+            title: picker.title,
+            canClearParent: picker.canClearParent,
+            search: picker.search,
+            candidates: picker.candidates.map {
+                MoveCandidate(id: $0.id, title: $0.title, path: $0.path, spaceId: $0.spaceId, isShared: $0.isShared)
+            }
+        )
+    }
+
+    static func refusal(_ refusal: SharedSDK.ProjectTreeRefusal) -> ProjectTreeRefusal {
+        switch refusal {
+        case .ownParent: .ownParent
+        case .systemNotNestable: .systemNotNestable
+        case .cycle: .cycle
+        case .depthExceeded: .depthExceeded
+        }
     }
 }

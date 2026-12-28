@@ -51,6 +51,7 @@ class InboxViewModelTest : MainDispatcherTest() {
         assertEquals(InboxApprovable.READY, top.approvable)
         assertEquals(InboxOriginKind.CAPTURE, top.origin?.kind)
         assertEquals("Send the invoice tomorrow", top.origin?.text)
+        assertEquals("item-a", top.origin?.itemId)
         assertEquals(listOf("name", "date", "allDay", "project"), top.groups.single().fields.map { it.key })
         assertEquals("Send the invoice", state.field("name").text)
         assertEquals("2026-10-17", state.field("date").date)
@@ -311,7 +312,7 @@ class InboxViewModelTest : MainDispatcherTest() {
         assertEquals(1, state.handled)
         assertEquals(true, state.canUndo)
         assertEquals(false, state.busy)
-        assertEquals(InboxResultState("Task", "tasks", "item-1"), state.result)
+        assertEquals(InboxResultState("Task", "tasks", "item-1", null, null), state.result)
         assertEquals(listOf("confirm a null"), repository.calls.filter { it.startsWith("confirm") })
         vm.close()
     }
@@ -329,7 +330,7 @@ class InboxViewModelTest : MainDispatcherTest() {
         runCurrent()
         collector.cancel()
 
-        assertEquals(listOf<InboxEffect>(InboxEffect.OpenItem("tasks", "item-1")), received)
+        assertEquals(listOf<InboxEffect>(InboxEffect.OpenItem("tasks", "item-1", null)), received)
         assertNull(vm.state.value.result)
         vm.close()
     }
@@ -692,7 +693,8 @@ class InboxViewModelTest : MainDispatcherTest() {
     @Test fun `a write elsewhere in the window reads the stack again`() = runTest(dispatcher) {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val repository = ScriptedInbox(stackOfTwo, inboxContent(inboxTaskCard("c")))
-        val vm = InboxViewModelFactory(repository, repository, FakeAttachmentFiles(), changes).inboxViewModel()
+        val factory = InboxViewModelFactory(repository, repository, FakeAttachmentFiles(), noInboxSpaces(), changes)
+        val vm = factory.inboxViewModel()
         runCurrent()
         assertEquals(1, repository.stackCalls)
         changes.emit(Unit)

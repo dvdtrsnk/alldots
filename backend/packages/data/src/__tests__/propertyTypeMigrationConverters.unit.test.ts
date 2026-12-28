@@ -51,6 +51,18 @@ describe("convertPropertyValue", () => {
     expect(convertPropertyValue("text", "date", 123)).toEqual({ ok: false });
   });
 
+  it.each(["2026-02-31", "2025-02-29", "2026-04-31", "2026-02-31T10:00:00+01:00", "2026-02-31T23:30:00Z"])(
+    "text -> date: rejects the day %s that its month does not have instead of rolling it over",
+    (value) => {
+      expect(convertPropertyValue("text", "date", value)).toEqual({ ok: false });
+    },
+  );
+
+  it("text -> date: accepts the last day of a month and a leap day", () => {
+    expect(convertPropertyValue("text", "date", "2024-02-29")).toEqual({ ok: true, value: "2024-02-29T00:00:00.000Z" });
+    expect(convertPropertyValue("text", "date", "2026-04-30")).toEqual({ ok: true, value: "2026-04-30T00:00:00.000Z" });
+  });
+
   it("text -> date: rejects a date-time string with no timezone offset", () => {
     expect(convertPropertyValue("text", "date", "2026-09-27T10:00")).toEqual({ ok: false });
     expect(convertPropertyValue("text", "date", "2026-09-27T10:00:00")).toEqual({ ok: false });

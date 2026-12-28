@@ -19,6 +19,7 @@ import {
   FILES_TRANSCRIPTION_TRIGGER_ACTION_ID,
   TRANSCRIPTION_REQUEUE_SWEEP_ACTION_ID,
 } from "../transcription/transcriptionActions.js";
+import { APP_BLOCKING_PAUSES_MODULE_ID } from "../seed/appBlockingModuleKeys.js";
 import { EMAILS_MODULE_ID, FOLDERS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcription/transcriptionJob.js";
@@ -27,6 +28,7 @@ import { PEOPLE_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { JOURNAL_EVENT_LINKS_OWNER_PROCESS } from "../journal/journalOwnerProcesses.js";
 import { TASKS_DAY_ROLLOVER_ACTION_ID } from "../tasks/tasksDayRolloverAction.js";
 import { JOURNAL_WEEKLY_CLEANUP_ACTION_ID } from "../journal/journalWeeklyCleanupKeys.js";
+import { SPACE_SETTINGS_OWNER_PROCESS } from "../tenancy/spaceSettingsGuard.js";
 
 /**
  * Hand-maintained list of every `*_ACTION_ID`, the default `moduleRegistry.checkDrift` diffs live
@@ -53,6 +55,7 @@ export const KNOWN_HEARTBEAT_ACTION_IDS: ReadonlySet<string> = new Set([
 
 /** Hand-maintained like the list above: every `owner_process` the seeds write for system-owned properties. */
 export const KNOWN_OWNER_PROCESS_IDS: ReadonlySet<string> = new Set([
+  APP_BLOCKING_PAUSES_MODULE_ID,
   CALENDAR_MODULE_ID,
   EMAILS_MODULE_ID,
   FOLDERS_MODULE_ID,
@@ -64,4 +67,5 @@ export const KNOWN_OWNER_PROCESS_IDS: ReadonlySet<string> = new Set([
   JOURNAL_EVENT_LINKS_OWNER_PROCESS,
   // People's derived `lastContact`, written only by people/lastContact.ts's recompute.
   PEOPLE_MODULE_ID,
+  SPACE_SETTINGS_OWNER_PROCESS,
 ]);

@@ -9,6 +9,11 @@ export const overviewSummarySchema: z.ZodType<OverviewSummary> = z.strictObject(
   mailUnread: z.number().int().nonnegative(),
   collections: z.array(z.strictObject({ databaseId: z.uuid(), ownerModuleId: z.string().min(1) })),
   problemCount: z.number().int().nonnegative(),
+  habits: z.strictObject({
+    total: z.number().int().nonnegative(),
+    scheduledToday: z.number().int().nonnegative(),
+    doneToday: z.number().int().nonnegative(),
+  }),
 });
 
 /** `GET /api/overview`: a single-consumer read for the Overview screen. Takes no request input. */

@@ -1,6 +1,6 @@
 import AVFoundation
 
-/// The one place where iOS and macOS differ for audio: iOS shares one audio session between the apps and wants it
+/// Where iOS and macOS differ for audio: iOS shares one audio session between the apps and wants it
 /// configured for what the app does, macOS has no such session.
 enum AudioSessionConfiguration {
 
@@ -19,6 +19,13 @@ enum AudioSessionConfiguration {
         }
         #else
         return true
+        #endif
+    }
+
+    /// Releases the session so that the audio another app was playing can resume.
+    static func deactivate() {
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         #endif
     }
 }

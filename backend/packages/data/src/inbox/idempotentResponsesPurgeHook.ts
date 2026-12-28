@@ -1,6 +1,6 @@
 import type { ItemPurgeHook } from "../chokePoint/hooks.js";
 import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
-import { deleteExpiredIdempotentResponses } from "./idempotentResponsesStore.js";
+import { deleteExpiredIdempotentResponses } from "../idempotency/idempotentResponsesStore.js";
 
 /**
  * The rows do not name the card, so purging a Processing proposals card is only the moment to sweep one batch of the

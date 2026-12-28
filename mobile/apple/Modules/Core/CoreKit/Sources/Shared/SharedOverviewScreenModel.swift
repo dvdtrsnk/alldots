@@ -61,8 +61,19 @@ extension SharedOverviewScreenModel {
             inboxPending: Int(state.inboxPending),
             mailUnread: Int(state.mailUnread),
             problemCount: Int(state.problemCount),
+            habitCount: Int(state.habitCount),
+            habitsScheduledToday: Int(state.habitsScheduledToday),
+            habitsDoneToday: Int(state.habitsDoneToday),
             projects: state.projects.map {
-                OverviewProject(id: $0.id, name: $0.name, color: $0.color, status: $0.status)
+                OverviewProject(
+                    id: $0.id,
+                    name: $0.name,
+                    color: $0.color,
+                    status: $0.status,
+                    closed: $0.closed,
+                    spaceId: $0.spaceId,
+                    isShared: $0.isShared
+                )
             },
             collections: state.collections.map {
                 OverviewCollection(
@@ -72,7 +83,14 @@ extension SharedOverviewScreenModel {
                     icon: $0.icon,
                     color: $0.color
                 )
-            }
+            },
+            transcriptsEnabled: state.transcriptsEnabled,
+            financeEnabled: state.financeEnabled,
+            habitsEnabled: state.habitsEnabled,
+            appBlockingEnabled: state.appBlockingEnabled,
+            spaces: state.spaces.map { OverviewSpace(id: $0.id, name: $0.name) },
+            inSpace: state.inSpace,
+            unavailableProjects: state.unavailableProjects
         )
     }
 
@@ -90,10 +108,13 @@ extension SharedOverviewScreenModel {
         case .mail: .mail
         case .recordings: .recordings
         case .tasks: .tasks
+        case .habits: .habits
         case .finance: .finance
+        case .appBlocking: .appBlocking
         case .profile: .profile
         case .allProjects: .allProjects
-        case .project(let project): .project(id: project.id)
+        case .space(let space): .space(id: space.spaceId)
+        case .project(let project): .project(id: project.id, spaceId: project.spaceId)
         case .collection(let collection):
             .collection(ownerModuleId: collection.ownerModuleId, databaseId: collection.databaseId)
         }
@@ -105,10 +126,13 @@ extension SharedOverviewScreenModel {
         case .mail: SharedSDK.OverviewTargetMail.shared
         case .recordings: SharedSDK.OverviewTargetRecordings.shared
         case .tasks: SharedSDK.OverviewTargetTasks.shared
+        case .habits: SharedSDK.OverviewTargetHabits.shared
         case .finance: SharedSDK.OverviewTargetFinance.shared
+        case .appBlocking: SharedSDK.OverviewTargetAppBlocking.shared
         case .profile: SharedSDK.OverviewTargetProfile.shared
         case .allProjects: SharedSDK.OverviewTargetAllProjects.shared
-        case .project(let id): SharedSDK.OverviewTargetProject(id: id)
+        case .space(let id): SharedSDK.OverviewTargetSpace(spaceId: id)
+        case .project(let id, let spaceId): SharedSDK.OverviewTargetProject(id: id, spaceId: spaceId)
         case .collection(let ownerModuleId, let databaseId):
             SharedSDK.OverviewTargetCollection(ownerModuleId: ownerModuleId, databaseId: databaseId)
         }

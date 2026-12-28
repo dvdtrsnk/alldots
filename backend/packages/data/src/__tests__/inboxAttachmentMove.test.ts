@@ -11,6 +11,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import {
   createRuntimeRolePool,
+  enableAppModulesForTest,
   getTenantZeroId,
   getTestPool,
   resetDatabase,
@@ -632,6 +633,7 @@ describe("file from attachment on confirm (issue #1703)", () => {
     viewTypeRegistry = createViewTypeRegistry();
     await resetDatabase(pool);
     await seedSystem(pool, viewTypeRegistry);
+    await enableAppModulesForTest(pool, "transcripts");
     inboxId = await databaseIdFor("inbox");
     typesId = await databaseIdFor("inboxItemTypes");
     proposalsId = await databaseIdFor("processingProposals");

@@ -1,13 +1,17 @@
-import type { Pool, PoolClient } from "pg";
-import { listAppModuleHiddenItemIds, listClosedAppModuleDatabaseIds, withTransaction } from "@alldots/data";
+import type { Pool } from "pg";
+import { withheldInvalidations, withTransaction } from "@alldots/data";
 import { runInTenant } from "@alldots/shared";
 import type { RealtimeMessage } from "./pgNotifyPublisher.js";
 import { logger } from "./logger.js";
 
-/** The invalidations that name a database, and an item of it unless they are about its schema. */
+/**
+ * The invalidations the gate decides: those that name a database, and an item of it unless they are about its schema,
+ * and the `inboxCards` ones, which name a proposal card (an item of the open Processing proposals database) and no
+ * database.
+ */
 export type DatabaseInvalidation = Extract<
   RealtimeMessage,
-  { type: "invalidation"; scope: "item" | "relation" | "schema" }
+  { type: "invalidation"; scope: "item" | "relation" | "schema" | "inboxCards" }
 >;
 
 export interface ClosedDatabaseGate {
@@ -23,35 +27,6 @@ export interface ClosedDatabaseGate {
 
 interface TenantQueue {
   pending: Array<{ message: DatabaseInvalidation; send: () => void }>;
-}
-
-/** The item an `item` or `relation` invalidation names, in lower case; a `schema` invalidation names none. */
-function itemOf(message: DatabaseInvalidation): string | undefined {
-  return message.scope === "schema" ? undefined : message.itemId.toLowerCase();
-}
-
-/**
- * A message is withheld when the database it names is closed; a relation invalidation names both ends of its edge and
- * is withheld when either is. An `item` or `relation` invalidation also names an item, and is withheld when a disabled
- * app module hides that item although its own database is open (`listAppModuleHiddenItemIds`): a Pages subpage under a
- * hidden host, a satellite such as the system project of a closed database or a Files item only it links to, and what
- * hangs under a satellite. A schema invalidation announced by an app module switch never reaches the gate, because it
- * tells the client to drop or load the database (see `syncServer.ts`).
- */
-async function decide(client: PoolClient, messages: readonly DatabaseInvalidation[]): Promise<boolean[]> {
-  const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
-  const namesClosedDatabase = (message: DatabaseInvalidation): boolean =>
-    closed.has(message.databaseId) || (message.scope === "relation" && closed.has(message.counterpartDatabaseId));
-  // Every way an item is hidden starts at a closed database, so no item is looked up while there is none.
-  const itemIds =
-    closed.size === 0
-      ? []
-      : messages.filter((message) => !namesClosedDatabase(message)).flatMap((message) => itemOf(message) ?? []);
-  const hidden = await listAppModuleHiddenItemIds(client, itemIds, { lock: "" });
-  return messages.map((message) => {
-    const itemId = itemOf(message);
-    return namesClosedDatabase(message) || (itemId !== undefined && hidden.has(itemId));
-  });
 }
 
 /**
@@ -74,7 +49,7 @@ export function createClosedDatabaseGate(pool: Pool): ClosedDatabaseGate {
         try {
           withheld = await runInTenant(tenantId, () =>
             withTransaction(pool, (client) =>
-              decide(
+              withheldInvalidations(
                 client,
                 batch.map(({ message }) => message),
               ),

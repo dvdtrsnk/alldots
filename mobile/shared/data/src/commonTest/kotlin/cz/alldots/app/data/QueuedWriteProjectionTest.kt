@@ -27,6 +27,14 @@ private fun pending(route: QueuedRoute, method: HttpMethod, path: String, body: 
 private fun patchOf(id: String, properties: String) =
     pending(QueuedRoute.PATCH_ITEM, HttpMethod.Patch, "/api/items/$id", """{"properties":$properties}""")
 
+/** A queued write of `parent` of the project [id] to [parent], or to none. */
+private fun moveUnder(id: String, parent: String?) = pending(
+    QueuedRoute.SET_RELATION,
+    HttpMethod.Put,
+    "/api/items/$id/relations/parent",
+    """{"targetItemId":${parent?.let { "\"$it\"" } ?: "null"}}""",
+)
+
 private fun okAnswer(json: String) = ApiResponse.Success(200, json)
 
 private fun parsed(json: String): JsonObject = ApiJson.parseToJsonElement(json).jsonObject
@@ -107,6 +115,42 @@ class QueuedWriteProjectionTest {
         assertEquals("2026-11-20", project(itemRead, task, own).properties().text("completedOn"))
         val moved = patchOf("i1", """{"date":"2026-11-30"}""")
         assertEquals("2026-11-30", project(itemRead, task, moved).properties().text("effectiveDate"))
+    }
+
+    @Test fun `a change of the times of an event of another zone is stored in that zone as the server does`() {
+        fun stored(properties: String) = okAnswer("""{"id":"i1","databaseId":"$EVENTS_DB","properties":$properties}""")
+        val london = """{"date":"2026-12-10","timeFrom":"10:00","timeTo":"11:00","timeZone":"Europe/London"}"""
+        val newYork = """{"date":"2026-12-10","timeFrom":"20:00","timeTo":"21:00","timeZone":"America/New_York"}"""
+        val allDay = """{"date":"2026-12-10","timeZone":"Europe/London"}"""
+        val zoneless = """{"date":"2026-12-10","timeFrom":"10:00","timeTo":"11:00"}"""
+        val prague = "Europe/Prague"
+        val times = """{"date":"2026-12-10","endDate":null,"timeFrom":"12:00","timeTo":"13:00"}"""
+        // The event, the change, the zone of the kept schema, and the date, last day, start and end stored then.
+        val cases = listOf(
+            listOf(london, times, prague, "2026-12-10", null, "11:00", "12:00"),
+            // Only the end, and the times of a series without its day, which is 11 December from 02:00 in Prague.
+            listOf(london, """{"timeTo":"13:00"}""", prague, "2026-12-10", null, "10:00", "12:00"),
+            listOf(newYork, """{"timeFrom":"03:00","timeTo":"04:00"}""", prague, "2026-12-10", null, "21:00", "22:00"),
+            listOf(newYork, """{"timeFrom":null,"timeTo":null}""", prague, "2026-12-10", null, null, null),
+            listOf(allDay, times, prague, "2026-12-10", null, "11:00", "12:00"),
+            listOf(london, """{"name":"New"}""", prague, "2026-12-10", null, "10:00", "11:00"),
+            // As sent: in the tenant's own zone, without a zone, and without a kept schema.
+            listOf(london, times, "Europe/London", "2026-12-10", null, "12:00", "13:00"),
+            listOf(zoneless, times, prague, "2026-12-10", null, "12:00", "13:00"),
+            listOf(london, times, null, "2026-12-10", null, "12:00", "13:00"),
+        )
+        cases.forEach { case ->
+            val change = patchOf("i1", checkNotNull(case[1]))
+            val zone = ProjectionContext(emptyMap(), PROJECTION_DAY, emptyMap(), emptyMap(), case[2])
+            val once = project(itemRead, stored(checkNotNull(case[0])), change, context = zone)
+            // An answer that holds the change already shows the same with the change in it once more.
+            listOf(once, project(itemRead, once, change, context = zone)).forEach { answer ->
+                val properties = answer.properties()
+                val shown = listOf("date", "endDate", "timeFrom", "timeTo").map { properties.text(it) }
+                assertEquals(case.drop(3), shown, "$case")
+                assertEquals(parsed(checkNotNull(case[0])).text("timeZone"), properties.text("timeZone"), "$case")
+            }
+        }
     }
 
     @Test fun `a change of an item that is no task derives nothing`() {
@@ -236,6 +280,23 @@ class QueuedWriteProjectionTest {
         assertEquals(JsonPrimitive(true), task["allDay"])
     }
 
+    @Test fun `a task made offline for others only joins no calendar`() {
+        val timeline = okAnswer("""{"items":[]}""")
+        listOf("""["eva"]""" to false, """["eva","me"]""" to true, "[]" to true).forEach { (assignees, joins) ->
+            val theirs = JsonObject(
+                made + ("properties" to parsed("""{"name":"Pay","date":"2026-11-23","assignees":$assignees}""")),
+            )
+            val context = ProjectionContext(
+                mapOf("events" to EVENTS_DB, "tasks" to TASKS_DB), PROJECTION_DAY, emptyMap(), mapOf("n1" to theirs),
+                me = "me",
+            )
+
+            val items = project(timelineRead(), timeline, create, context = context).json().items()
+
+            assertEquals(joins, items.isNotEmpty(), assignees)
+        }
+    }
+
     @Test fun `an item of another database joins no timeline`() {
         val createNote = pending(QueuedRoute.CREATE_ITEM, HttpMethod.Post, "/api/databases/db-notes/items", "{}", "n1")
         val timeline = okAnswer("""{"items":[]}""")
@@ -274,6 +335,52 @@ class QueuedWriteProjectionTest {
         assertEquals(listOf("p9" to ""), people(unknown))
     }
 
+    @Test fun `a queued move of a project shows as its parent in the kept projects page`() {
+        val titles = context(titles = mapOf("p1" to "Parent project"))
+        val read = ApiRequest(
+            HttpMethod.Post,
+            "/api/databases/db-projects/query",
+            body = """{"include":{"relations":{"parent":[]}}}""",
+        )
+        val page = okAnswer(
+            """{"items":[
+               {"id":"p1","databaseId":"db-projects","properties":{"name":"Parent project"},"relations":{"parent":[]}},
+               {"id":"c1","databaseId":"db-projects","properties":{"name":"Child project"},
+                "relations":{"parent":[{"id":"p0","title":"Old parent"}]}}]}""",
+        )
+        val none = emptyList<String?>()
+        fun parents(vararg writes: PendingWrite): Map<String?, List<String?>> =
+            project(read, page, *writes, context = titles).json().items().associate { project ->
+                project.text("id") to project.getValue("relations").jsonObject.getValue("parent").jsonArray.map {
+                    it.text("id")
+                }
+            }
+        fun expected(vararg parents: Pair<String, List<String?>>): Map<String?, List<String?>> = parents.toMap()
+
+        assertEquals(expected("p1" to none, "c1" to listOf("p0")), parents())
+        assertEquals(expected("p1" to none, "c1" to listOf("p1")), parents(moveUnder("c1", "p1")))
+        assertEquals(expected("p1" to none, "c1" to none), parents(moveUnder("c1", null)))
+        assertEquals(
+            expected("p1" to listOf("c1"), "c1" to listOf("p0")),
+            parents(moveUnder("p1", "c1")),
+        )
+    }
+
+    @Test fun `the last of two queued moves of a project decides its parent`() {
+        val titles = context(titles = mapOf("p1" to "Parent project"))
+        val kept = okAnswer(
+            """{"id":"c1","databaseId":"db-projects","properties":{"name":"Child project"},
+               "relations":{"parent":[]}}""",
+        )
+        val read = ApiRequest(HttpMethod.Get, "/api/items/c1")
+        fun parent(vararg writes: PendingWrite) = project(read, kept, *writes, context = titles).json()
+            .getValue("relations").jsonObject.getValue("parent").jsonArray.map { it.text("id") to it.text("title") }
+
+        assertEquals(listOf("p1" to "Parent project"), parent(moveUnder("c1", "p1")))
+        assertEquals(emptyList(), parent(moveUnder("c1", "p1"), moveUnder("c1", null)))
+        assertEquals(listOf("p1" to "Parent project"), parent(moveUnder("c1", null), moveUnder("c1", "p1")))
+    }
+
     @Test fun `a stored occurrence takes its new id and stops being read only`() {
         val store = pending(
             QueuedRoute.OCCURRENCE,
@@ -289,6 +396,34 @@ class QueuedWriteProjectionTest {
         val entries = project(timelineRead(), timeline, store).json().items()
         assertEquals(listOf("n7", "s1@2026-11-25"), entries.map { it.text("id") })
         assertEquals(listOf(JsonPrimitive(false), JsonPrimitive(true)), entries.map { it["readOnly"] })
+    }
+
+    @Test fun `a stored occurrence has the version of the item made up in a space only`() {
+        val timeline = okAnswer(
+            """{"items":[{"kind":"event","id":"s1@2026-11-24","seriesId":"s1","occurrenceDate":"2026-11-24",
+               "version":"7"}]}""",
+        )
+        for ((space, version) in listOf("sp1" to "2026-11-23T10:00:00Z", null to "7")) {
+            val request =
+                ApiRequest(HttpMethod.Post, "/api/events/series/s1/occurrences/2026-11-24", space = space)
+            val store = PendingWrite(QueuedRoute.OCCURRENCE, request, "n7", "2026-11-23T10:00:00Z")
+            val entry = project(timelineRead().copy(space = space), timeline, store).json().items().single()
+            assertEquals("n7" to version, entry.text("id") to entry.text("version"))
+        }
+    }
+
+    @Test fun `an entry takes the same fields from an item change and from the member's own values`() {
+        val timeline = okAnswer("""{"items":[{"kind":"task","id":"i1","title":"Old","alertMinutes":5,"alarm":true}]}""")
+        val values = """{"name":"New","alertMinutes":null,"travelMinutes":30,"notifications":false,"alarm":false}"""
+        val own =
+            pending(QueuedRoute.SET_PERSONAL, HttpMethod.Put, "/api/items/i1/personal", """{"values":$values}""")
+
+        val changed = project(timelineRead(), timeline, patchOf("i1", values)).json().items().single()
+
+        val expected = """{"kind":"task","id":"i1","title":"New","alertMinutes":null,"alarm":false,"travelMinutes":30,
+            "notifications":false}"""
+        assertEquals(parsed(expected), changed)
+        assertEquals(changed, project(timelineRead(), timeline, own).json().items().single())
     }
 
     @Test fun `an answered invitation shows its new status`() {

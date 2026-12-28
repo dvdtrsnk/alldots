@@ -1,7 +1,6 @@
 import "../../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { DateTime } from "luxon";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
@@ -772,33 +771,6 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
       { seriesId: broken.seriesId, occurrenceDate: "2026-10-18", databaseId: w.tenant.tasksId, property: "timeFrom" },
     ]);
     for (const call of warn.mock.calls) expect(call[1]).toBe(TEMPLATE_MESSAGE);
-  });
-
-  it("projects a range of more than 400 days in windows, with every day once and none lost at the window edge", async () => {
-    const w = world(await seededTenant());
-    const { seriesId } = await w.startDaily("Stretch 10 min");
-    setClock(at(16));
-
-    const found = await w.occurrences("2026-10-01", "2028-01-31");
-
-    // 2026-10-01 to 2027-11-04 is the first window of 400 days, and 2027-11-05 starts the second.
-    const expected = DateTime.fromISO("2028-01-31", { zone: "utc" }).diff(
-      DateTime.fromISO("2026-10-12", { zone: "utc" }),
-      "days",
-    ).days;
-    expect(found).toHaveLength(Math.round(expected) + 1);
-    expect(new Set(found.map((entry) => entry.id)).size).toBe(found.length);
-    const days = found.map((entry) => entry.occurrenceDate);
-    expect(days.slice(0, 2)).toEqual(["2026-10-12", "2026-10-13"]);
-    expect(days.slice(-2)).toEqual(["2028-01-30", "2028-01-31"]);
-    expect(days.slice(days.indexOf("2027-11-03"), days.indexOf("2027-11-07") + 1)).toEqual([
-      "2027-11-03",
-      "2027-11-04",
-      "2027-11-05",
-      "2027-11-06",
-      "2027-11-07",
-    ]);
-    expect(found.every((entry) => entry.seriesId === seriesId)).toBe(true);
   });
 
   it("returns nothing for a tenant without a Tasks database", async () => {

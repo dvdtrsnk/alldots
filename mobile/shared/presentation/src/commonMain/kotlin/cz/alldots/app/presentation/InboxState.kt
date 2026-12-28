@@ -1,6 +1,8 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxSpaceRefusal
+import cz.alldots.app.core.ProjectRef
 
 enum class InboxPhase { LOADING, CONTENT, ERROR }
 
@@ -47,6 +49,10 @@ data class InboxChoiceItem(
     val suggested: Boolean,
     val none: Boolean,
     val isNew: Boolean,
+    /** The space of a shared project offered as a choice. */
+    val spaceId: String? = null,
+    /** The root of a shared project, which carries the mark. */
+    val isShared: Boolean = false,
 )
 
 /**
@@ -78,9 +84,13 @@ data class InboxFieldState(
 
 data class InboxGroupState(val key: String, val fields: List<InboxFieldState>)
 
-/** What a card was made from. Which members matter follows [kind]; [attachments] are the files of a capture. */
+/**
+ * What a card was made from. Which members matter follows [kind]; [itemId] is the Inbox item and
+ * [attachments] are the files of a capture.
+ */
 data class InboxOriginState(
     val kind: InboxOriginKind,
+    val itemId: String?,
     val text: String?,
     val date: String?,
     val time: String?,
@@ -96,7 +106,43 @@ data class InboxOriginState(
 
 data class InboxApprovalState(val risk: InboxRiskLevel, val operation: String, val reason: String?)
 
-/** One card of the stack. */
+/** The shared project a card goes into; [spaceName] is the name of the shared project. */
+data class InboxSpaceTarget(val spaceId: String, val spaceName: String, val project: ProjectRef)
+
+/** A value the members of a space will read. [content] is [FieldContent.Empty] for one the app cannot write as text. */
+data class InboxSharedValue(val key: String, val label: String, val content: FieldContent)
+
+/** An item a card creates beside its own, by its [name] and its [database], `null` where one is not known. */
+data class InboxSharedItem(val name: String?, val database: String?, val values: List<InboxSharedValue>)
+
+/**
+ * What the members of a space will read of a card and its editor does not show: [values] of the card's own item, the
+ * other [items] it creates, and with [hasUnnamed] values of either whose property has no name.
+ */
+data class InboxSharedContent(
+    val values: List<InboxSharedValue>,
+    val items: List<InboxSharedItem>,
+    val hasUnnamed: Boolean,
+)
+
+/**
+ * Where a card that goes into a shared project goes. [omitted] names the values of the card that would stay behind;
+ * [omitsUnnamed] is `true` when some of them have no name. [shared] is `null` when the card shows everything the
+ * members will read.
+ */
+data class InboxDestinationState(
+    val target: InboxSpaceTarget,
+    val omitted: List<String>,
+    val omitsUnnamed: Boolean,
+    val shared: InboxSharedContent?,
+)
+
+/**
+ * One card of the stack. [destination] is `null` for a card that does not go into a shared project.
+ * [refusal] says why the last confirmation of the card into a space was refused, until the person chooses a destination
+ * or confirms again. [confirming] is `true` while a decision on it, an approval or a discard, waits for the server's
+ * own answer; the card cannot be changed then.
+ */
 data class InboxCardState(
     val id: String,
     val type: InboxCardType,
@@ -113,10 +159,22 @@ data class InboxCardState(
     val reason: String?,
     val edited: Boolean,
     val saving: Boolean,
+    val destination: InboxDestinationState?,
+    val refusal: InboxSpaceRefusal?,
+    val confirming: Boolean,
 )
 
-/** The item a decision created or changed, which the toast offers to show. */
-data class InboxResultState(val label: String, val databaseKey: String?, val itemId: String?)
+/**
+ * The item a decision created or changed, which the toast offers to show. [spaceId] is set for an item in a space, and
+ * [spaceName] with it while the person still owns that space.
+ */
+data class InboxResultState(
+    val label: String,
+    val databaseKey: String?,
+    val itemId: String?,
+    val spaceId: String?,
+    val spaceName: String?,
+)
 
 /** The picker of the field [key] of the card [cardId], open over the card. */
 data class InboxPickerState(
@@ -130,7 +188,9 @@ data class InboxPickerState(
 /**
  * The Inbox: the cards that wait for a decision, the top one first. [handled] and [dropped] count what the person
  * decided in this visit, for the summary shown once the stack is empty. [attachment] is the attachment of a card's
- * source the person opened, while it is made ready, shown or failed.
+ * source the person opened, while it is made ready, shown or failed. [kept] names the items that the last Undo of a
+ * confirmation into a space left in the space. [changedItem] names, next to the problem [InboxProblem.UNDO], the item
+ * of a space whose change by a member refused the Undo.
  */
 data class InboxState(
     val phase: InboxPhase = InboxPhase.LOADING,
@@ -146,4 +206,6 @@ data class InboxState(
     val problemFailure: FailureKind? = null,
     val picker: InboxPickerState? = null,
     val attachment: AttachmentPreviewState? = null,
+    val kept: List<String> = emptyList(),
+    val changedItem: String? = null,
 )

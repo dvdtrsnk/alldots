@@ -15,6 +15,7 @@ internal class ItemDeletionFlow(
     private val reads: CollectionReads,
     private val writes: CollectionWrites,
     private val itemId: String,
+    private val undo: CollectionUndo? = null,
 ) {
     private var job: Job? = null
 
@@ -59,6 +60,7 @@ internal class ItemDeletionFlow(
                         it.copy(deletion = it.deletion?.copy(deleting = false, failure = Failed(deleted.kind)))
                     }
                 is Answer.Done -> {
+                    undo?.deleted(itemId)
                     host.update { it.copy(deleted = true, deletion = null) }
                     host.emit(ItemEffect.Close)
                 }

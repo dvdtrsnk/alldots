@@ -10,7 +10,8 @@ import { eventSeriesOccursOn, readEventSeries } from "./eventSeries.js";
 /**
  * `null` when `target` is no occurrence id, so the caller treats it as any other target; otherwise a
  * `ValidationError` unless it is a real occurrence. Takes no lock: `materializeEventOccurrence` re-checks under its
- * own locks at confirm. A cancelled date is not refused here; its trashed item refuses the link at confirm.
+ * own locks at confirm. A day the series' `exceptionDates` names is refused; a day cancelled by its trashed item is
+ * not refused here, that item refuses the link at confirm.
  */
 export async function assertValidOccurrenceTarget(
   client: PoolClient,

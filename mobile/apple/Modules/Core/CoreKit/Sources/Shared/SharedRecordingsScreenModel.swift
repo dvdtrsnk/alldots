@@ -49,7 +49,10 @@ extension SharedRecordingsScreenModel {
         RecordingsState(
             phase: phase(state.phase),
             failure: state.failure.map(FailureKind.init),
-            recordings: state.recordings.map(RecordingRow.init)
+            refreshing: state.refreshing,
+            recordings: state.recordings.map(RecordingRow.init),
+            readOnly: state.readOnly,
+            unavailableProjects: state.unavailableProjects
         )
     }
 
@@ -71,7 +74,8 @@ extension SharedRecordingsScreenModel {
 
     static func effect(_ effect: any SharedSDK.RecordingsEffect) -> RecordingsEffect {
         switch onEnum(of: effect) {
-        case .openTranscript(let open): .openTranscript(recordingId: open.recordingId)
+        case .openTranscript(let open): .openTranscript(recordingId: open.recordingId, spaceId: open.spaceId)
+        case .close: .close
         }
     }
 }

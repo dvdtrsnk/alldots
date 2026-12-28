@@ -7,6 +7,7 @@ import { HEALTHZ_ROUTES } from "./routeMatrix/healthz.js";
 import { AUTH_ROUTES } from "./routeMatrix/auth.js";
 import { PUSH_SUBSCRIPTIONS_ROUTES } from "./routeMatrix/pushSubscriptions.js";
 import { NOTIFICATIONS_ROUTES } from "./routeMatrix/notifications.js";
+import { APP_PREFERENCES_ROUTES } from "./routeMatrix/appPreferences.js";
 import { NOTIFICATION_PREFERENCES_ROUTES } from "./routeMatrix/notificationPreferences.js";
 import { HEARTBEATS_ROUTES } from "./routeMatrix/heartbeats.js";
 import { SEMP_STATUS_ROUTES } from "./routeMatrix/sempStatus.js";
@@ -51,6 +52,9 @@ import { PROJECT_AGENT_SUMMARY_ROUTES } from "./routeMatrix/projectAgentSummary.
 import { INBOX_ITEMS_ROUTES } from "./routeMatrix/inboxItems.js";
 import { MCP_SERVERS_ROUTES } from "./routeMatrix/mcpServers.js";
 import { APP_MODULES_ROUTES } from "./routeMatrix/appModules.js";
+import { SHARED_PROJECTS_ROUTES } from "./routeMatrix/sharedProjects.js";
+import { SPACES_ROUTES } from "./routeMatrix/spaces.js";
+import { SPACE_MEMBERS_ROUTES } from "./routeMatrix/spaceMembers.js";
 
 /**
  * Every route (HTTP, WS or client-side view) and whether it is reachable without a session.
@@ -84,6 +88,12 @@ export interface RouteMatrixEntry {
   /** A member gets 403 `admin_required`. */
   admin?: boolean;
   /**
+   * Served at `/api/spaces/<id>/api/...` too: `read` to any member of the space, `write` to an owner or editor,
+   * `owner` to the owner alone. Absent: personal requests only. `__tests__/routeMatrixCoverage.unit.test.ts` compares
+   * it with the mounted route.
+   */
+  space?: "read" | "write" | "owner";
+  /**
    * Whose data the route reaches; `__tests__/tenantIsolationRoutes.test.ts` runs each `"api"` entry
    * through its class's two-tenant case:
    * - `anonymous`: reachable without a session (`public: true`).
@@ -109,6 +119,7 @@ export const ROUTE_MATRIX: RouteMatrixEntry[] = [
   ...PUSH_SUBSCRIPTIONS_ROUTES,
   ...NOTIFICATIONS_ROUTES,
   ...NOTIFICATION_PREFERENCES_ROUTES,
+  ...APP_PREFERENCES_ROUTES,
   ...HEARTBEATS_ROUTES,
   ...SEMP_STATUS_ROUTES,
   ...SCHEMA_ROUTES,
@@ -152,4 +163,7 @@ export const ROUTE_MATRIX: RouteMatrixEntry[] = [
   ...INBOX_ITEMS_ROUTES,
   ...MCP_SERVERS_ROUTES,
   ...APP_MODULES_ROUTES,
+  ...SPACES_ROUTES,
+  ...SHARED_PROJECTS_ROUTES,
+  ...SPACE_MEMBERS_ROUTES,
 ];

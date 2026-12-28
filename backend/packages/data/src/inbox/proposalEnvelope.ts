@@ -177,16 +177,10 @@ export function aiProposalPatch(
   return { aiProposal: envelope, aiVersion: (typeof previousVersion === "number" ? previousVersion : 0) + 1 };
 }
 
-/**
- * The assistant's last proposal: `aiProposal` when set, else the stored `proposal` (a row predating `aiProposal` can
- * have no user override). `null` when neither holds an envelope.
- */
+/** The assistant's last proposal (`aiProposal`); `null` when it holds no envelope. */
 export function readAiProposal(
   properties: Record<string, unknown>,
   proposalId: string,
 ): ProposalEnvelope | UnknownKindProposalEnvelope | null {
-  return (
-    parseStoredProposalEnvelope(properties.aiProposal, proposalId) ??
-    parseStoredProposalEnvelope(properties.proposal, proposalId)
-  );
+  return parseStoredProposalEnvelope(properties.aiProposal, proposalId);
 }

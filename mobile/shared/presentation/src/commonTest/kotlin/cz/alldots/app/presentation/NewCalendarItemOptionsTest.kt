@@ -62,6 +62,11 @@ class NewCalendarItemOptionsTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `the form offers the repeats an item of the kind can have`() {
+        assertEquals(NewItemRepeat.entries, NewItemRepeats.of(NewItemKind.TASK))
+        assertEquals(NewItemRepeat.entries - NewItemRepeat.YEARLY, NewItemRepeats.of(NewItemKind.EVENT))
+    }
+
     @Test fun `a task keeps its notes flag and repeat and drops what belongs to an event`() = runTest(dispatcher) {
         val vm = loaded()
         vm.onAction(create(kind = NewItemKind.TASK, endDay = "2026-10-19", repeat = NewItemRepeat.YEARLY))

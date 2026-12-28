@@ -503,6 +503,7 @@ describe("email change", () => {
         // Production deletes a user only in the tenant purge; removing the row stands in for that.
         await adminPool.query("DELETE FROM login_attempts WHERE email = $1", [account.email]);
         await adminPool.query("DELETE FROM sessions WHERE user_id = $1", [account.userId]);
+        await adminPool.query("DELETE FROM tenant_memberships WHERE user_id = $1", [account.userId]);
         await adminPool.query("DELETE FROM users WHERE id = $1", [account.userId]);
       };
 

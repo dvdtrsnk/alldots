@@ -14,7 +14,13 @@ import { ForbiddenError, ValidationError } from "../errors.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { taskPreWriteTransform } from "../tasks/taskPreWriteTransform.js";
-import { createTestProjectItem, getTestPool, inTenantZero, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createTestProjectItem,
+  getTestPool,
+  inTenantZero,
+  resetDatabase,
+  enableAppModulesForTest,
+} from "../testSupport/testDb.js";
 import * as schedulerStore from "../scheduler/schedulerStore.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
 import { runOnce } from "@alldots/queue";
@@ -406,6 +412,7 @@ describe("choke-point item pre-write transforms (issue #1422)", () => {
     });
 
     it("retains the Transcripts title exemption for a user after transformation", async () => {
+      await enableAppModulesForTest(pool, "transcripts");
       const databaseId = await databaseIdFor(TRANSCRIPTS_MODULE_ID);
       registerItemPreWriteTransform(TRANSCRIPTS_MODULE_ID, async ({ patch }) => ({ ...patch, name: "  " }));
       const item = await chokePoint.createItem({ databaseId, properties: { name: "Valid" } }, undefined, undefined, {

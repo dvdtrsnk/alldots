@@ -332,6 +332,21 @@ describe("findSleepMuteUntil (issue #1794)", () => {
     expect(await muteUntil(tenant, AT_0200)).toEqual(new Date("2026-10-17T07:00:00+02:00"));
   });
 
+  it("reads a plan stored with only its name and times, which covers no night", async () => {
+    const tenant = await sleepTenant();
+    const databaseId = await sleepDatabaseId(tenant, SLEEP_PLANS_MODULE_ID);
+    await runInTenant(tenant.tenantId, () =>
+      createChokePoint(dataPool).createItem(
+        { databaseId, properties: { name: "Bare", bedTime: "21:00", wakeTime: "05:00" } },
+        undefined,
+        undefined,
+        USER,
+      ),
+    );
+
+    expect(await muteUntil(tenant, AT_0200)).toEqual(AT_0830);
+  });
+
   it("ignores a night exception in the trash", async () => {
     const tenant = await sleepTenant();
     const nightId = await addNight(tenant, { night: "2026-10-16", wakeTime: "09:00" });

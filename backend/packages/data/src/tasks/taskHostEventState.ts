@@ -161,6 +161,11 @@ async function enqueueTaskHostEventEnded(client: PoolClient, taskId: string, run
   );
 }
 
+/** Queues `recomputeTaskHostState` for a task whose events changed without it, instead of a run that waits. */
+export async function recomputeTaskHostStateLater(client: PoolClient, taskId: string): Promise<void> {
+  await enqueueTaskHostEventEnded(client, taskId, new Date());
+}
+
 /**
  * Brings the stored host state of one task in line with its live host events in the caller's transaction. Locks
  * the task row first; a missing or trashed task is left alone. Writes only differing values, through the choke
@@ -172,7 +177,8 @@ async function enqueueTaskHostEventEnded(client: PoolClient, taskId: string, run
  * While `hiddenUntil` is set, enqueues `taskHostEventEnded` for that instant (even when nothing else is written).
  * The per-task job key replaces, leaving one pending job at the latest end.
  *
- * Events are read without a lock, so an uncommitted Event update by another transaction is not seen; see
+ * Events are read without a lock, but for the one an `edge` names in the trail, which is held against a purge or a move.
+ * An uncommitted Event update by another transaction is therefore not seen; see
  * docs/architecture/domain-calendar-tasks-and-media.md#host-events-task-in-event.
  */
 export async function recomputeTaskHostState(
@@ -202,15 +208,16 @@ export async function recomputeTaskHostState(
   const previousDay = storedEffectiveDate ?? readFilled(task.properties.date);
   if (state.effectiveDate !== previousDay) Object.assign(patch, firstPlannedDay(task.properties, clock.today(now)));
   if (edge !== undefined) {
-    // The trail notes which Event the task was put into or taken out of, in the same write.
-    const event = (await itemsStore.getItemsByIdsIncludingDeleted(client, [edge.eventId]))[0];
+    // The trail notes which Event the task was put into or taken out of, in the same write. Its id stands there without
+    // a foreign key, so the Event is held; one that is gone or left the tenant is not named.
+    const event = (await itemsStore.holdItems(client, [edge.eventId]))[0];
     const eventDay = readCalendarDate(event?.properties.date);
     const base = Object.hasOwn(patch, "sinceTime") ? patch.sinceTime : task.properties.sinceTime;
     patch.sinceTime = trailToStored(
       appendLog(readTrail(base), {
         at: now.toISOString(),
         kind: edge.added ? "hosted" : "unhosted",
-        eventId: edge.eventId,
+        ...(event === undefined ? {} : { eventId: edge.eventId }),
         ...(typeof event?.properties.name === "string" ? { eventName: event.properties.name } : {}),
         ...(eventDay !== null ? { day: eventDay } : {}),
       }),

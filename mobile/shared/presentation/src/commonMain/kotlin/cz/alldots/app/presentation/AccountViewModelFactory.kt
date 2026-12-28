@@ -7,11 +7,14 @@ import cz.alldots.app.domain.AccountUsageRepository
 import cz.alldots.app.domain.AppModulesRepository
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.LoadAppModules
+import cz.alldots.app.domain.NoOfflineStatus
+import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RequestPasswordReset
 import cz.alldots.app.domain.SetAppModule
 import cz.alldots.app.domain.SignOut
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.merge
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -29,10 +32,21 @@ class AccountViewModelFactory(
     private val auth: AuthRepository,
     private val appModules: AppModulesRepository,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val offline: OfflineStatusSource = NoOfflineStatus,
+    /** The changes of the shared tenants, whose deleted things the trash holds too. */
+    private val sharedChanges: Flow<Unit> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun profileViewModel(): ProfileViewModel =
-        ProfileViewModel(account, auth, RequestPasswordReset(auth), SignOut(auth), changes)
+        ProfileViewModel(
+            account,
+            auth,
+            RequestPasswordReset(auth),
+            SignOut(auth),
+            merge(changes, sharedChanges),
+            offline,
+            trash::sharedCount,
+        )
 
     fun devicesViewModel(): DevicesViewModel = DevicesViewModel(account)
 
@@ -44,5 +58,5 @@ class AccountViewModelFactory(
     /** [today] is `yyyy-MM-dd`, asked whenever the screen reads a period. */
     fun aiUsageViewModel(today: () -> String): AiUsageViewModel = AiUsageViewModel(usage, today)
 
-    fun trashViewModel(): TrashViewModel = TrashViewModel(trash, changes)
+    fun trashViewModel(): TrashViewModel = TrashViewModel(trash.forScreen(), merge(changes, sharedChanges))
 }

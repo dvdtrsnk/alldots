@@ -15,7 +15,10 @@ struct SempChatHost: View {
     var body: some View {
         NavigationStack(path: $presenter.path) {
             page(presenter.root)
-                .navigationDestination(for: SempRoute.self) { page($0) }
+                .containerBackground(.clear, for: .navigation)
+                .navigationDestination(for: SempRoute.self) { route in
+                    page(route).containerBackground(.clear, for: .navigation)
+                }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { SempGrabber(close: presenter.dismiss) }
         .accessibilityElement(children: .contain)
@@ -46,14 +49,20 @@ private extension SempChatHost {
             SempScreenFactory.chats(makeModel: { composition.models.makeSempChats() }, router: composition.chatRouter)
         case .approvals:
             SempScreenFactory.approvals(
-                makeModel: { composition.models.makeSempApprovals() },
+                makeModel: { composition.models.makeSempApprovals(approvalId: nil, spaceId: nil) },
                 router: composition.chatRouter
             )
+        case .approval(let id, let spaceId):
+            SempScreenFactory.approvals(
+                makeModel: { composition.models.makeSempApprovals(approvalId: id, spaceId: spaceId) },
+                router: composition.chatRouter
+            )
+            .id(route)
         case .status:
             SempScreenFactory.status(makeModel: { composition.models.makeSempStatus() }, router: composition.chatRouter)
-        case .run(let runId, let messageId):
+        case .run(let runId, let messageId, let space):
             SempScreenFactory.run(
-                makeModel: { composition.models.makeSempRun(runId: runId, messageId: messageId) },
+                makeModel: { composition.models(in: space).makeSempRun(runId: runId, messageId: messageId) },
                 router: composition.chatRouter
             )
         }

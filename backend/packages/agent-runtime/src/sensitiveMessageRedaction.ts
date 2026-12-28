@@ -56,6 +56,16 @@ export function toolCallTargetsOf(message: AgentMessage): ToolCallTarget[] {
   });
 }
 
+/** The ids of the `toolCall` blocks of an assistant `message` that call a tool named in `names`. */
+export function toolCallIdsNamed(message: AgentMessage, names: ReadonlySet<unknown>): string[] {
+  if (!Array.isArray(message.content)) return [];
+  return message.content.flatMap((block: unknown) =>
+    isRecord(block) && block.type === "toolCall" && typeof block.id === "string" && names.has(block.name)
+      ? [block.id]
+      : [],
+  );
+}
+
 /**
  * `toolCallTargets` never reaches `agent_run_events`; `toolCall` blocks in `redactedCallIds` keep id and name but not
  * arguments.

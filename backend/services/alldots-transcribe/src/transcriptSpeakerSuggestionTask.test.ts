@@ -12,7 +12,9 @@ import {
   createRelationWithClient,
   ensureItemAutomation,
   getItemAutomation,
+  getItemById,
   itemDeleteWithClient,
+  lockItemById,
   createActionQueueAffinity,
   matchTranscriptToEvent,
   proposeSpeakerMappings,
@@ -23,8 +25,16 @@ import {
   writeComputed,
   installQueueSchema,
 } from "@alldots/data";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "@alldots/data/testSupport";
+import { runSpeakerSuggestion } from "./speakerSuggestionStep.js";
 import { createTranscriptSpeakerSuggestionTask } from "./transcriptSpeakerSuggestionTask.js";
+import { requireTranscriptionUnlocked } from "./transcriptionTask.js";
 
 /** Captures the service's log output, as `transcriptionTask.test.ts` does, to prove the task logs no recording text. */
 const observedLogs = vi.hoisted(() => ({
@@ -186,6 +196,30 @@ function runTask(transcriptId: string): Promise<void> {
   return inTenant(() => createTranscriptSpeakerSuggestionTask(dataPool, gateway)({ transcriptId }));
 }
 
+/** The pipeline's own speaker-suggestion step, which asks with `completionClient`. */
+function runPipelineStep(recording: Recording, completionClient: AiGatewayClientPort = gateway): Promise<void> {
+  return inTenant(async () => {
+    const filesDatabaseId = await databaseId("files");
+    const { transcriptId, fileItemId } = recording;
+    return runSpeakerSuggestion(
+      {
+        pool: dataPool,
+        transcriptId,
+        filesDatabaseId,
+        fileItemId,
+        skipFinished: true,
+        lockRun: (client) => requireTranscriptionUnlocked(client, { filesDatabaseId, fileItemId, transcriptId }),
+        readSource: async (client, lock) => {
+          const item = await (lock ? lockItemById : getItemById)(client, filesDatabaseId, fileItemId);
+          if (!item) throw new Error("The source Files item is missing");
+          return item;
+        },
+      },
+      completionClient,
+    );
+  });
+}
+
 /** A tenant's jobs share one lane, so `runOnce` is repeated once per expected job. */
 async function drainQueue(): Promise<void> {
   const taskList = {
@@ -247,6 +281,8 @@ beforeEach(async () => {
   await resetDatabase(adminPool);
   tenant = await createTestTenant(adminPool);
   await runInTenant(tenant, () => seedSystem(dataPool));
+  // A new tenant starts with every app module off, and a switched-off Transcripts queues no speaker suggestion.
+  await setAppModulesForTest(dataPool, tenant, { transcripts: true });
   gateway = new FakeSpeakerGateway();
   observedLogs.chunks.length = 0;
 });
@@ -401,28 +437,6 @@ describe("transcriptSpeakerSuggestion task (issue gh-1942)", () => {
     }
   });
 
-  it("counts an old checkpoint without the binding as different and writes the binding", async () => {
-    const recording = await createRecording();
-    const { eventId, people } = await eventWithParticipants("Alice");
-    await link("transcripts", "event", recording.transcriptId, eventId);
-    await inTenant(async () =>
-      withTransaction(dataPool, async (client) =>
-        writeComputed(client, await databaseId("files"), recording.fileItemId, "suggestSpeakers", {
-          proposedSpeakers: ["SPEAKER_00"],
-        }),
-      ),
-    );
-
-    await runTask(recording.transcriptId);
-
-    expect(gateway.calls).toHaveLength(1);
-    expect(await checkpointOf(recording.fileItemId)).toEqual({
-      proposedSpeakers: ["SPEAKER_00", "SPEAKER_01"],
-      eventId,
-      candidateIds: [people[0]],
-    });
-  });
-
   it("does nothing for a transcript without segments, and a later run with them asks as usual", async () => {
     const recording = await createRecording({ status: "processing", segments: false });
     const { eventId, people } = await eventWithParticipants("Alice");
@@ -434,14 +448,14 @@ describe("transcriptSpeakerSuggestion task (issue gh-1942)", () => {
     expect(await checkpointOf(recording.fileItemId)).toBeNull();
     expect((await cardsOf(recording.transcriptId)).size).toBe(0);
 
-    // The pipeline's diarization writes the segments later: the run that follows asks as usual.
+    // The pipeline's diarization writes the segments later: the pipeline's own step that follows asks as usual.
     await inTenant(async () =>
       withTransaction(dataPool, async (client) =>
         writeComputed(client, await databaseId("transcripts"), recording.transcriptId, "segments", SEGMENTS),
       ),
     );
     gateway.mappings = [{ speaker: "SPEAKER_00", personId: people[0] ?? "", reason: "Greets the group." }];
-    await runTask(recording.transcriptId);
+    await runPipelineStep(recording);
 
     expect(gateway.calls).toHaveLength(1);
     expect(await checkpointOf(recording.fileItemId)).toEqual({
@@ -452,6 +466,64 @@ describe("transcriptSpeakerSuggestion task (issue gh-1942)", () => {
     expect((await cardsOf(recording.transcriptId)).get("SPEAKER_00")).toMatchObject({
       status: "proposed",
       proposal: { target: people[0] },
+    });
+  });
+
+  describe("while the pipeline is still processing the transcript", () => {
+    const speakerJobKey = (transcriptId: string) => `transcript-speaker-suggestion:${transcriptId}`;
+
+    it("leaves the question to the pipeline's own step, so a job that overlaps its call pays nothing", async () => {
+      const recording = await createRecording({ status: "processing" });
+      const { eventId, people } = await eventWithParticipants("Alice");
+      await link("transcripts", "event", recording.transcriptId, eventId);
+      expect(await speakerJobKeys()).toEqual([speakerJobKey(recording.transcriptId)]);
+      gateway.mappings = [{ speaker: "SPEAKER_00", personId: people[0] ?? "", reason: "Greets the group." }];
+      const overlapped: AiGatewayClientPort = {
+        complete: async (input) => {
+          await runTask(recording.transcriptId);
+          return gateway.complete(input);
+        },
+      };
+
+      await runPipelineStep(recording, overlapped);
+      await drainQueue();
+
+      expect(gateway.calls).toHaveLength(1);
+      expect(await checkpointOf(recording.fileItemId)).toEqual({
+        proposedSpeakers: ["SPEAKER_00", "SPEAKER_01"],
+        eventId,
+        candidateIds: [people[0]],
+      });
+    });
+
+    it("asks again after the pipeline's step when the participants changed while its call was out", async () => {
+      const recording = await createRecording({ status: "processing" });
+      const { eventId, people } = await eventWithParticipants("Alice");
+      await link("transcripts", "event", recording.transcriptId, eventId);
+      gateway.mappings = [{ speaker: "SPEAKER_00", personId: people[0] ?? "", reason: "Greets the group." }];
+      let bobId = "";
+      const changing: AiGatewayClientPort = {
+        complete: async (input) => {
+          bobId = await createIn("people", { name: "Bob" });
+          await link("events", "people", eventId, bobId);
+          // The job this change enqueues runs before the step has a checkpoint to compare with.
+          await runTask(recording.transcriptId);
+          await adminPool.query("SELECT graphile_worker.remove_job($1)", [speakerJobKey(recording.transcriptId)]);
+          return gateway.complete(input);
+        },
+      };
+
+      await runPipelineStep(recording, changing);
+      expect(gateway.calls).toHaveLength(1);
+      expect(await speakerJobKeys()).toEqual([speakerJobKey(recording.transcriptId)]);
+      await drainQueue();
+
+      expect(gateway.calls).toHaveLength(2);
+      expect(await checkpointOf(recording.fileItemId)).toEqual({
+        proposedSpeakers: ["SPEAKER_00", "SPEAKER_01"],
+        eventId,
+        candidateIds: [people[0], bobId].sort(),
+      });
     });
   });
 

@@ -7,10 +7,13 @@ import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ShownTarget
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -27,6 +30,7 @@ import kotlinx.serialization.json.putJsonObject
 private val MARKDOWN = ContentType.parse("text/markdown; charset=utf-8")
 
 /** The writes of the generic item API over the signed-in person's [api]; [reads] holds the schema they decode by. */
+@Suppress("TooManyFunctions") // Each write of the generic item API is a function.
 class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads: CollectionReads) : CollectionWrites {
     override suspend fun create(
         database: CollectionDatabase,
@@ -59,25 +63,69 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
         itemId: String,
         version: String,
         changes: Map<String, FieldValue?>,
+        over: Map<String, FieldValue?>?,
     ): RepositoryResult<CollectionItem> {
-        val body = buildJsonObject {
-            put("ifVersion", version)
-            put(
-                "properties",
-                JsonObject(
-                    changes.mapValues { (key, value) ->
-                        encodeValue(database.property(key)?.kind ?: PropertyKind.TEXT, value)
-                    },
-                ),
-            )
+        val encoded = database.encoded(changes)
+        val shown = over?.let { ShownValues(over = database.encoded(it)) }
+        // In a space the member's own values go to the personal route, after the rest.
+        val own = if (api.spaceId == null) emptySet() else changes.keys.filterTo(mutableSetOf()) {
+            database.property(it)?.personal == true
         }
-        return decodeItem(api.send(HttpMethod.Patch, itemPath(itemId), body = body.toString()))
+        val shared = JsonObject(encoded - own)
+        val response = when {
+            own.isEmpty() -> patch(itemId, version, shared, shown)
+            shared.isEmpty() -> sendPersonal(itemId, JsonObject(encoded))
+            else -> patch(itemId, version, shared, shown).takeIf { it is ApiResponse.Failure }
+                ?: sendPersonal(itemId, JsonObject(encoded - shared.keys))
+        }
+        return decodeItem(response, database)
     }
 
-    override suspend fun setRelation(itemId: String, propertyKey: String, targetId: String?): RepositoryResult<Unit> {
+    private fun CollectionDatabase.encoded(values: Map<String, FieldValue?>) = JsonObject(
+        values.mapValues { (key, value) -> encodeValue(property(key)?.kind ?: PropertyKind.TEXT, value) },
+    )
+
+    private suspend fun patch(
+        itemId: String,
+        version: String,
+        properties: JsonObject,
+        shown: ShownValues?,
+    ): ApiResponse {
+        val body = buildJsonObject {
+            put("ifVersion", version)
+            put("properties", properties)
+        }
+        return api.send(HttpMethod.Patch, itemPath(itemId), body = body.toString(), shown = shown)
+    }
+
+    private suspend fun sendPersonal(itemId: String, values: JsonObject): ApiResponse {
+        val body = buildJsonObject { put("values", values) }
+        return api.send(HttpMethod.Put, "${itemPath(itemId)}/personal", body = body.toString())
+    }
+
+    override suspend fun setRelation(
+        itemId: String,
+        propertyKey: String,
+        targetId: String?,
+        over: ShownTarget?,
+    ): RepositoryResult<Unit> = sendRelation(itemId, propertyKey, targetId, over).ignoreBody()
+
+    override suspend fun moveProject(
+        projectId: String,
+        parentId: String?,
+        over: ShownTarget?,
+    ): RepositoryResult<ProjectMoveOutcome> =
+        sendRelation(projectId, PROJECT_PARENT_KEY, parentId, over).projectMoveOutcome()
+
+    private suspend fun sendRelation(
+        itemId: String,
+        propertyKey: String,
+        targetId: String?,
+        over: ShownTarget?,
+    ): ApiResponse {
         val body = buildJsonObject { put("targetItemId", targetId?.let(::JsonPrimitive) ?: JsonNull) }
         val path = "${itemPath(itemId)}/relations/${propertyKey.encodeURLPathPart()}"
-        return api.send(HttpMethod.Put, path, body = body.toString()).ignoreBody()
+        return api.send(HttpMethod.Put, path, body = body.toString(), shown = over?.of(propertyKey))
     }
 
     override suspend fun link(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> =
@@ -150,16 +198,26 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
         return decodeItem(api.upload("/api/files", RawBody(mimeType, bytes), headers))
     }
 
-    private suspend fun decodeItem(response: ApiResponse): RepositoryResult<CollectionItem> {
+    /**
+     * The item of [response]. The answer made up for a change of an item that only the queue knows yet, because it was
+     * just created, names no database; it is the item of [known] then.
+     */
+    private suspend fun decodeItem(
+        response: ApiResponse,
+        known: CollectionDatabase? = null,
+    ): RepositoryResult<CollectionItem> {
         val schema = when (val loaded = reads.schema()) {
             is RepositoryResult.Failure -> return loaded
             is RepositoryResult.Content -> loaded.value
         }
         return when (val result = response.decode<CollectionItemDto>()) {
             is RepositoryResult.Failure -> result
-            is RepositoryResult.Content -> result.value.decodeIn(schema)
+            is RepositoryResult.Content -> result.value.inDatabase(known).decodeIn(schema)
         }
     }
+
+    private fun CollectionItemDto.inDatabase(known: CollectionDatabase?): CollectionItemDto =
+        if (databaseId.isEmpty() && known != null) copy(databaseId = known.id) else this
 
     private fun decodeOption(response: ApiResponse): RepositoryResult<PropertyOption> =
         when (val result = response.decode<OptionDto>()) {

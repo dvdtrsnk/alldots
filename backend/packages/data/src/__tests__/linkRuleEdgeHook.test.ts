@@ -19,7 +19,13 @@ import { TRANSCRIPTION_OWNER_PROCESS } from "../transcription/transcriptionJob.j
 import { handleLinkPropagation } from "../valueLinks/linkPropagation.js";
 import { withPropagationHop } from "../valueLinks/propagationContext.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  enableAppModulesForTest,
+} from "../testSupport/testDb.js";
 
 export const manifest: ModuleManifest = {
   id: "fixtureValueLinkUnion",
@@ -529,6 +535,7 @@ describe("value link via-edge union", () => {
 
   it("does not create a link during real Inbox proposal revision but does on confirmation", async () => {
     await runInTenant(tenant, async () => {
+      await enableAppModulesForTest(data, "transcripts");
       const cp = createChokePoint(data);
       const dbs = await cp.listDatabases();
       const id = (module: string) => {

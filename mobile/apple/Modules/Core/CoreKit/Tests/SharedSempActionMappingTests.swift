@@ -77,6 +77,9 @@ final class SharedSempActionMappingTests: XCTestCase {
                 as? SharedSDK.SempThreadActionDismissAttachment)?.key,
             "k"
         )
+        let handoff = SharedSempThreadScreenModel.action(.open(.handoffRun(messageId: "h")))
+            as? SharedSDK.SempThreadActionOpenHandoffRun
+        XCTAssertEqual(handoff?.messageId, "h")
         let run = SharedSempThreadScreenModel.action(.open(.run(runId: "r", messageId: nil)))
             as? SharedSDK.SempThreadActionOpenRun
         XCTAssertEqual(run?.runId, "r")
@@ -90,6 +93,17 @@ final class SharedSempActionMappingTests: XCTestCase {
         XCTAssertTrue(SharedSempThreadScreenModel.action(.open(.newChat)) is SharedSDK.SempThreadActionOpenNewChat)
     }
 
+    func testTheProposalActionsMapToTheirKotlinActions() {
+        XCTAssertTrue(
+            SharedSempProjectAgentScreenModel.action(.acceptProposal)
+                is SharedSDK.SempProjectAgentActionAcceptProposal
+        )
+        XCTAssertTrue(
+            SharedSempProjectAgentScreenModel.action(.discardProposal)
+                is SharedSDK.SempProjectAgentActionDiscardProposal
+        )
+    }
+
     func testTheOtherActionsMapToTheirKotlinActions() {
         XCTAssertEqual(
             (SharedSempChatsScreenModel.action(.setFilter(.ticks)) as? SharedSDK.SempChatsActionSetFilter)?.filter,
@@ -101,6 +115,7 @@ final class SharedSempActionMappingTests: XCTestCase {
         )
         XCTAssertTrue(SharedSempChatsScreenModel.action(.loadMore) is SharedSDK.SempChatsActionLoadMore)
         XCTAssertTrue(SharedSempChatsScreenModel.action(.retry) is SharedSDK.SempChatsActionRetry)
+        XCTAssertTrue(SharedSempChatsScreenModel.action(.refresh) is SharedSDK.SempChatsActionRefresh)
         XCTAssertEqual(
             (SharedSempChatsScreenModel.action(.openThread(threadId: "t")) as? SharedSDK.SempChatsActionOpenThread)?
                 .threadId,
@@ -118,6 +133,7 @@ final class SharedSempActionMappingTests: XCTestCase {
             .decided
         )
         XCTAssertTrue(SharedSempApprovalsScreenModel.action(.retry) is SharedSDK.SempApprovalsActionRetry)
+        XCTAssertTrue(SharedSempApprovalsScreenModel.action(.refresh) is SharedSDK.SempApprovalsActionRefresh)
         XCTAssertTrue(SharedSempApprovalsScreenModel.action(.loadMore) is SharedSDK.SempApprovalsActionLoadMore)
         XCTAssertEqual(
             (SharedSempApprovalsScreenModel.action(.toggleDetails(approvalId: "a"))
@@ -180,12 +196,17 @@ final class SharedSempActionMappingTests: XCTestCase {
     }
 
     func testEveryTargetKindRoundTrips() {
-        let kinds: [SempTargetKind] = [
-            .task, .event, .mail, .inbox, .journal, .project, .person, .company, .file, .note, .recording,
-            .finance, .health, .recipe, .book, .movie, .run, .other
-        ]
-        for kind in kinds { XCTAssertEqual(SempTargetKind(kind.shared), kind) }
-        XCTAssertEqual(Set(kinds.map { "\($0.shared)" }).count, kinds.count)
+        let shared = SharedSDK.SempTargetKind.allCases
+        for kind in shared { XCTAssertEqual(SempTargetKind(kind).shared, kind) }
+        XCTAssertEqual(SempTargetKind.allCases.count, shared.count)
+        XCTAssertEqual(Set(SempTargetKind.allCases.map { "\($0.shared)" }).count, shared.count)
+    }
+
+    func testTheItemsOfADatabaseHaveTheirKind() {
+        XCTAssertEqual(SempTargetKind(databaseKey: "books"), .book)
+        XCTAssertEqual(SempTargetKind(databaseKey: "projects"), .project)
+        XCTAssertEqual(SempTargetKind(databaseKey: "wines"), .other)
+        XCTAssertEqual(SempTargetKind(databaseKey: nil), .other)
     }
 
     func testEveryThreadStartMapsToItsKotlinCase() {

@@ -20,6 +20,8 @@ export type SempReplyChangeKind = "created" | "updated" | "deleted" | "restored"
 export interface SempReplyChange {
   itemId: string;
   databaseId: string;
+  /** The shared project that holds the item, absent for one of the person's own tenant. */
+  spaceId?: string;
   change: SempReplyChangeKind;
   changedKeys: string[];
   /** Values before the reply's first change of each key; absent for created items and sensitive databases. */
@@ -43,10 +45,18 @@ type ChangeMapping = (call: SempToolCall, targets: SempReplyTargets) => SempRepl
  * The result's item, else the one the arguments name. The database is where `targets` (tenant-scoped) found the
  * item, never one the stored text names; an item not found makes no entry.
  */
-function changedItem(call: SempToolCall, targets: SempReplyTargets): { itemId: string; databaseId: string } | null {
-  const itemId = sempUuid(sempToolCallResultItem(call)?.id ?? call.targetItemId ?? call.args.itemId);
-  const databaseId = itemId === null ? undefined : targets.items.get(itemId)?.databaseId;
-  return itemId === null || databaseId === undefined ? null : { itemId, databaseId };
+function changedItem(call: SempToolCall, targets: SempReplyTargets): ChangedItem | null {
+  return placed(sempUuid(sempToolCallResultItem(call)?.id ?? call.targetItemId ?? call.args.itemId), targets);
+}
+
+type ChangedItem = Pick<SempReplyChange, "itemId" | "databaseId" | "spaceId">;
+
+/** Where the item is, `null` when no tenant of the targets holds it. */
+function placed(itemId: string | null, targets: SempReplyTargets): ChangedItem | null {
+  const item = itemId === null ? undefined : targets.items.get(itemId);
+  if (itemId === null || item === undefined) return null;
+  const { databaseId, spaceId } = item;
+  return { itemId, databaseId, ...(spaceId === undefined ? {} : { spaceId }) };
 }
 
 /** Marked sensitive, redacted, or not placeable. */
@@ -77,10 +87,8 @@ function hasEntries(value: unknown): boolean {
  * entry. No `before`, so nothing of the content is stored.
  */
 const createdItem: ChangeMapping = (call, targets) => {
-  const itemId = sempToolCallCreatedItemId(call);
-  const databaseId = itemId === null ? undefined : targets.items.get(itemId)?.databaseId;
-  if (itemId === null || databaseId === undefined) return null;
-  return { itemId, databaseId, change: "created", changedKeys: createdKeys(call.args) };
+  const item = placed(sempToolCallCreatedItemId(call), targets);
+  return item ? { ...item, change: "created", changedKeys: createdKeys(call.args) } : null;
 };
 
 const patchedItem: ChangeMapping = (call, targets) => {
@@ -111,12 +119,11 @@ function wholeItem(change: "deleted" | "restored"): ChangeMapping {
  * property's key, which comes from the arguments only; redacted arguments give an entry with no key.
  */
 const relationChange: ChangeMapping = (call, targets) => {
-  const itemId = sempUuid(call.targetItemId ?? call.args.callerItemId);
-  const item = itemId === null ? undefined : targets.items.get(itemId);
-  if (itemId === null || !item) return null;
+  const item = placed(sempUuid(call.targetItemId ?? call.args.callerItemId), targets);
+  if (!item) return null;
   const propertyId = sempUuid(call.args.relationPropertyId);
   const property = propertyId === null ? undefined : targets.properties.get(propertyId);
-  return { itemId, databaseId: item.databaseId, change: "updated", changedKeys: property ? [property.key] : [] };
+  return { ...item, change: "updated", changedKeys: property ? [property.key] : [] };
 };
 
 /** A module adding an item-changing agent tool adds its entry here. */
@@ -144,6 +151,7 @@ function mergeChanges(first: SempReplyChange, next: SempReplyChange): SempReplyC
   return {
     itemId: first.itemId,
     databaseId: first.databaseId,
+    ...(first.spaceId === undefined ? {} : { spaceId: first.spaceId }),
     change: created && next.change !== "deleted" ? "created" : next.change,
     changedKeys: [...keys],
     ...(!created && Object.keys(before).length > 0 ? { before } : {}),

@@ -376,6 +376,17 @@ const ofScope = (connection: Inbox, scope: string) => connection.frames.filter((
 const aboutItems = (connection: Inbox, itemIds: readonly string[]) =>
   connection.frames.filter((frame) => typeof frame.itemId === "string" && itemIds.includes(frame.itemId));
 
+const CARD_OPS = ["created", "updated", "closed"] as const;
+
+/** A proposal card's invalidation, which names the card and no database. */
+const publishCard = (fixture: Fixture, op: (typeof CARD_OPS)[number], cardId: string, userId?: string) =>
+  runInTenant(fixture.tenantId, () =>
+    publishRealtimeMessage(runtimePool, { type: "invalidation", scope: "inboxCards", op, cardId, userId }),
+  );
+
+const aboutCard = (connection: Inbox, cardId: string) =>
+  connection.frames.filter((frame) => frame.scope === "inboxCards" && frame.cardId === cardId);
+
 /** A Pages subpage below `hostItemId`, made by the page operation, and the database it lies in. */
 async function subpageBelow(fixture: Fixture, hostItemId: string): Promise<{ id: string; databaseId: string }> {
   return inTenant(fixture, async (chokePoint) => {
@@ -1488,6 +1499,26 @@ describe("realtime frames about the databases of a disabled app module", () => {
         expect(realtimeError).toHaveBeenCalledTimes(1);
       });
 
+      it("sends no inboxCards invalidation it could not check, logs the failure, and sends the next once the database answers again", async () => {
+        await startServerOnFlakyPool();
+        const phone = await connect("phone", owner);
+
+        failing = true;
+        const lost = randomUUID();
+        await publishCard(owner, "updated", lost);
+        await waitUntil(() => realtimeError.mock.calls.length > 0);
+        failing = false;
+        const kept = randomUUID();
+        await publishCard(owner, "updated", kept);
+        await waitUntil(() => aboutCard(phone, kept).length > 0);
+
+        expect(aboutCard(phone, lost)).toEqual([]);
+        expect(aboutCard(phone, kept)).toEqual([
+          { type: "invalidate", scope: "inboxCards", op: "updated", cardId: kept },
+        ]);
+        expect(realtimeError).toHaveBeenCalledTimes(1);
+      });
+
       it("still sends the schema invalidation of an app module switch, which needs no check", async () => {
         await startServerOnFlakyPool();
         const phone = await connect("phone", owner);
@@ -1510,6 +1541,44 @@ describe("realtime frames about the databases of a disabled app module", () => {
         expect(realtimeError).not.toHaveBeenCalled();
         expect(other.frames).toEqual([]);
       });
+    });
+  });
+
+  describe("inboxCards invalidations", () => {
+    it("are sent to every socket of the tenant in the order they were published, and to no other tenant's", async () => {
+      await startServer();
+      const phone = await connect("phone", owner);
+      const laptop = await connect("laptop", owner);
+      const other = await connect("other", foreign);
+      const cardId = randomUUID();
+
+      for (const op of CARD_OPS) await publishCard(owner, op, cardId);
+      await waitUntil(() => [phone, laptop].every((connection) => aboutCard(connection, cardId).length === 3));
+      await drained(owner, [phone, laptop]);
+      await drained(foreign, [other]);
+
+      for (const connection of [phone, laptop]) {
+        expect(aboutCard(connection, cardId)).toEqual(
+          CARD_OPS.map((op) => ({ type: "invalidate", scope: "inboxCards", op, cardId })),
+        );
+      }
+      expect(aboutCard(other, cardId)).toEqual([]);
+    });
+
+    it("go only to the sockets of the user a message names", async () => {
+      await startServer();
+      const phone = await connect("phone", owner);
+      const laptop = await connect("laptop", owner);
+      const phoneUser = identityByPath.get("/phone")?.userId;
+      if (phoneUser === undefined) throw new Error("The phone has no identity");
+      const cardId = randomUUID();
+
+      await publishCard(owner, "created", cardId, phoneUser);
+      await waitUntil(() => aboutCard(phone, cardId).length > 0);
+      await drained(owner, [phone, laptop]);
+
+      expect(aboutCard(phone, cardId)).toHaveLength(1);
+      expect(aboutCard(laptop, cardId)).toEqual([]);
     });
   });
 });

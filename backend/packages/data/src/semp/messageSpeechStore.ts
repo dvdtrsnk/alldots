@@ -5,6 +5,7 @@ import { createBlob, getBlob } from "../blobs/blobsStore.js";
 import { requireManagedTransaction, requireSingleRow } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import type { BlobRow } from "../types.js";
+import { logger } from "./logger.js";
 
 const SPEECH_GUARD_POLL_MS = 100;
 const SPEECH_OPERATION_LIMIT_MS = 5 * 60_000;
@@ -116,11 +117,15 @@ export async function withMessageSpeechGuard<T>(
   const tenantRemaining = (admissions.byTenant.get(scope.tenantId) ?? 1) - 1;
   if (tenantRemaining === 0) admissions.byTenant.delete(scope.tenantId);
   else admissions.byTenant.set(scope.tenantId, tenantRemaining);
-  if (failed && cleanupFailures.length)
-    throw new AggregateError([failure, ...cleanupFailures], "Speech guard operation and cleanup failed", {
-      cause: failure,
-    });
-  if (failed) throw failure instanceof Error ? failure : new Error("Speech guard failed", { cause: failure });
+  if (failed) {
+    for (const cleanupFailure of cleanupFailures) {
+      logger.error(
+        { errorName: cleanupFailure instanceof Error ? cleanupFailure.name : typeof cleanupFailure },
+        "Speech guard cleanup failed after the operation failed",
+      );
+    }
+    throw failure instanceof Error ? failure : new Error("Speech guard failed", { cause: failure });
+  }
   if (cleanupFailures.length === 1) {
     const error = cleanupFailures[0];
     throw error instanceof Error ? error : new Error("Speech guard cleanup failed", { cause: error });

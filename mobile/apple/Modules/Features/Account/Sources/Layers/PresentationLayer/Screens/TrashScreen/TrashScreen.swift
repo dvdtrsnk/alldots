@@ -73,8 +73,8 @@ private extension TrashScreen {
                 .failure(message: Text(FailureKind.message(for: viewModel.state.failure)), retry: { viewModel.retry() })
             )
         case .content:
-            if isEmpty {
-                StatusView(.empty(message: Text(emptyText), systemImage: "trash"))
+            if isEmpty, viewModel.state.unavailableProjects.isEmpty {
+                StatusView(.empty(message: Text(emptyText, bundle: .module), systemImage: "trash"))
             } else {
                 list
             }
@@ -113,7 +113,16 @@ private extension TrashScreen {
                     }
                 }
             } footer: {
-                Text(viewModel.state.tab == .items ? "trash.footer.items" : "trash.footer.databases", bundle: .module)
+                VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                    if !viewModel.state.unavailableProjects.isEmpty {
+                        let names = viewModel.state.unavailableProjects.formatted(.list(type: .and))
+                        Text("trash.unavailableProjects \(names)", bundle: .module)
+                    }
+                    Text(
+                        viewModel.state.tab == .items ? "trash.footer.items" : "trash.footer.databases",
+                        bundle: .module
+                    )
+                }
             }
         }
         .disabled(viewModel.state.working)
@@ -181,21 +190,30 @@ private extension TrashScreen {
         let count = viewModel.state.selected.count
         return count == 0
             ? String(localized: "trash.selected.none", bundle: .module)
-            : String(format: String(localized: "trash.selected.count", bundle: .module), count)
+            : String(format: String(localized: "trash.selected.count", bundle: .module), locale: .current, count)
     }
 
     static func meta(of item: TrashItemRow) -> String {
         let deleted = AccountFormat.relative(item.deletedAt).map {
-            String(format: String(localized: "trash.deleted", bundle: .module), $0)
+            String(format: String(localized: "trash.deleted", bundle: .module), locale: .current, $0)
         }
-        let left = String(format: String(localized: "trash.daysLeft", bundle: .module), item.daysLeft)
-        return [item.databaseName, deleted, left].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let left = String(format: String(localized: "trash.daysLeft", bundle: .module), locale: .current, item.daysLeft)
+        return [item.databaseName, item.projectName, deleted, left]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 
     static func meta(of database: TrashDatabaseRow) -> String {
-        let items = String(format: String(localized: "trash.database.items", bundle: .module), database.itemCount)
-        let left = database.daysLeft.map { String(format: String(localized: "trash.daysLeft", bundle: .module), $0) }
-        return [items, left].compactMap { $0 }.joined(separator: " · ")
+        let items = String(
+            format: String(localized: "trash.database.items", bundle: .module),
+            locale: .current,
+            database.itemCount
+        )
+        let left = database.daysLeft.map {
+            String(format: String(localized: "trash.daysLeft", bundle: .module), locale: .current, $0)
+        }
+        return [items, database.projectName, left].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

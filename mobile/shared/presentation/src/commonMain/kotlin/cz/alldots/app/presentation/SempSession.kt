@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,7 +44,12 @@ data class SempTarget(
     val databaseId: String?,
     val mailThreadId: String?,
     val runId: String?,
-)
+    /** The space the object is in; `null` for the person's own. */
+    val spaceId: String? = null,
+) {
+    /** The [SempAttachment.key] this object is staged under; `null` when it cannot be sent. */
+    val attachmentKey: String? get() = toRef()?.let { "${it.kind}:${it.id}" }
+}
 
 /** An object attached to the next message to Semp. [key] tells two attachments of the same object apart. */
 data class SempAttachment(val key: String, val kind: SempTargetKind, val title: String, val meta: String?)
@@ -71,7 +77,7 @@ class SempSession {
     /** Stages [target] for the next message, unless it is already staged or cannot be sent. */
     internal fun stage(target: SempTarget): SempStaging {
         val ref = target.toRef()
-        val key = ref?.let { "${it.kind}:${it.id}" }
+        val key = target.attachmentKey
         return when {
             ref == null || key == null -> SempStaging.UNSENDABLE
             key in refsByKey -> SempStaging.DUPLICATE
@@ -96,6 +102,14 @@ class SempSession {
 
 private fun SempTarget.toRef(): SempRefInput? = when (kind) {
     SempTargetKind.RUN -> runId?.let { SempRefInput(SempRefKind.AGENT_RUN, it, null) }
-    SempTargetKind.MAIL -> mailThreadId?.let { SempRefInput(SempRefKind.MAIL_THREAD, it, null) }
-    else -> itemId?.let { SempRefInput(SempRefKind.ITEM, it, databaseId) }
+    // A conversation of a project's mail has no thread of the person's mail: it is handed over as its item.
+    SempTargetKind.MAIL -> mailThreadId?.let { SempRefInput(SempRefKind.MAIL_THREAD, it, null) } ?: itemRef()
+    SempTargetKind.TASK, SempTargetKind.EVENT, SempTargetKind.INBOX, SempTargetKind.JOURNAL,
+    SempTargetKind.PROJECT, SempTargetKind.PERSON, SempTargetKind.COMPANY, SempTargetKind.FILE,
+    SempTargetKind.NOTE, SempTargetKind.RECORDING, SempTargetKind.FINANCE, SempTargetKind.HEALTH,
+    SempTargetKind.RECIPE, SempTargetKind.BOOK, SempTargetKind.MOVIE, SempTargetKind.OTHER -> itemRef()
+}
+
+private fun SempTarget.itemRef(): SempRefInput? = itemId?.let {
+    SempRefInput(SempRefKind.ITEM, it, databaseId, spaceId?.let(Tenant::Space) ?: Tenant.Personal)
 }

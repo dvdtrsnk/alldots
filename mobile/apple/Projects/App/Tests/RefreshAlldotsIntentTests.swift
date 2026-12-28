@@ -21,7 +21,7 @@ final class RefreshAlldotsIntentTests: XCTestCase {
         XCTAssertEqual(center.scheduled.map(\.identifier), ["reminder.e1"])
     }
 
-    func testTheShortcutIsOfferedBesideAddToInbox() {
-        XCTAssertEqual(AlldotsShortcuts.appShortcuts.count, 2)
+    func testTheShortcutIsOfferedBesideTheOthers() {
+        XCTAssertEqual(AlldotsShortcuts.appShortcuts.count, 4, "Add to Inbox, two pauses and Refresh")
     }
 }

@@ -21,9 +21,10 @@ import {
 } from "./mailDraftFields.js";
 import { listDraftAttachments } from "./mailDraftAttachmentFiles.js";
 import { attachFileToDraft } from "./mailDraftAttachments.js";
-import type { MailDraftMode, MailDraftRecipient } from "./mailDraftsStore.js";
+import type { MailDraftMode, MailDraftRecipient, MailDraftReplyTo } from "./mailDraftsStore.js";
 import { getMailMessageMetaByItemId, type MailEnvelopeAddress } from "./mailMessageMetaStore.js";
-import { resolveMailModuleIds } from "./mailModuleIds.js";
+import type { ReplySource } from "./sharedMail/replyTo.js";
+import { resolveMailModuleIds, type MailModuleIds } from "./mailModuleIds.js";
 import { htmlToPlainText } from "./mailPlainText.js";
 import { normalizeEmailAddress } from "./personEmailIndexStore.js";
 
@@ -52,13 +53,12 @@ interface DraftPrefill {
   attachmentFileItemIds: string[];
 }
 
-interface DraftPrefillInput {
+type DraftPrefillInput = {
   mailboxItemId: string;
-  sourceEmailItemId: string;
   mode: PrefilledDraftMode;
   /** `users.locale`; the quote's header lines are in this language. */
   locale: string;
-}
+} & ({ sourceEmailItemId: string } | { replySource: ReplySource; replyTo: MailDraftReplyTo });
 
 /** Cuts to `max` UTF-16 units without splitting a surrogate pair. */
 function headerText(value: string, max: number): string {
@@ -109,16 +109,6 @@ function withPrefix(prefix: "Re:" | "Fwd:", subject: string): string {
   return headerText(has ? cleaned : `${prefix} ${cleaned}`, MAX_SUBJECT_LENGTH);
 }
 
-/** Decoded in one pass so `&amp;lt;` becomes `&lt;`. */
-const PLAIN_TEXT_ENTITIES: Readonly<Record<string, string>> = {
-  "&amp;": "&",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&#39;": "'",
-  "&nbsp;": " ",
-};
-
 /**
  * Markup that marks a stored body as HTML. `<petr@example.test>`, `<https://example.test/a>` and `1 < 2 > 0` in a text
  * part do not match: after a name they have `@` or `:`.
@@ -134,13 +124,7 @@ const HTML_MARKUP =
 function plainTextOf(body: string): string {
   let text: string;
   if (HTML_MARKUP.test(body)) {
-    const withBreaks = body
-      .replace(/<\s*br\s*\/?>/gi, "\n")
-      .replace(/<\/\s*(?:p|div|li|tr|h[1-6]|blockquote)\s*>/gi, "\n");
-    text = htmlToPlainText(withBreaks).replace(
-      /&(?:amp|lt|gt|quot|#39|nbsp);/g,
-      (entity) => PLAIN_TEXT_ENTITIES[entity] ?? entity,
-    );
+    text = htmlToPlainText(body);
   } else {
     text = body;
   }
@@ -155,10 +139,10 @@ function textProperty(item: ItemRow, key: string): string {
   return typeof value === "string" ? value : "";
 }
 
-function sourceDate(item: ItemRow, ingestedAt: Date | null): Date {
-  const stored = new Date(textProperty(item, "date"));
+function sourceDate(date: string | null, ingestedAt: Date | null): Date {
+  const stored = new Date(date ?? "");
   if (!Number.isNaN(stored.getTime())) return stored;
-  return ingestedAt ?? new Date(item.createdAt);
+  return ingestedAt ?? new Date();
 }
 
 async function loadCatalogText(
@@ -176,11 +160,36 @@ function quoteLines(text: string): string[] {
   return text === "" ? [] : text.split("\n").map((line) => `> ${line}`);
 }
 
+/** The source of a draft made from a message of the tenant's own mail. */
+interface PrefillSource extends ReplySource {
+  threadId: string | null;
+  deliveredToAddress: string | null;
+  itemId: string | null;
+}
+
+async function readOwnSource(client: PoolClient, ids: MailModuleIds, itemId: string): Promise<PrefillSource> {
+  const source = await getItemById(client, ids.emailsDatabaseId, itemId);
+  const meta = source && !source.deletedAt ? await getMailMessageMetaByItemId(client, source.id) : null;
+  if (!source || !meta) throw new NotFoundError("Source message not found");
+  return {
+    itemId: source.id,
+    subject: textProperty(source, "name"),
+    senderText: textProperty(source, "sender"),
+    body: textProperty(source, "body"),
+    date: textProperty(source, "date") || null,
+    envelope: meta.envelope,
+    messageId: meta.messageId,
+    references: meta.references,
+    ingestedAt: meta.ingestedAt ?? new Date(source.createdAt),
+    threadId: meta.threadId,
+    deliveredToAddress: meta.deliveredToAddress,
+  };
+}
+
 /**
  * Computes what a reply, reply-all or forward of a received message starts with. 404 for an unknown mailbox or
  * source or an Emails item with no `mail_message_meta` row (a draft); 400 for a mailbox without an address or a time
- * zone Luxon cannot read. Luxon formats the date because the settings writer validates zones with it, and
- * `Intl.DateTimeFormat` throws for a stored fixed offset such as `UTC+2`.
+ * zone Luxon cannot read.
  *
  * - `reply` goes to Reply-To, else the sender; `replyAll` adds To and Cc minus the mailbox's own addresses and
  *   duplicates; `forward` has no recipients. Cc and Bcc are always empty.
@@ -191,9 +200,11 @@ async function computeDraftPrefill(client: PoolClient, input: DraftPrefillInput)
   const ids = await resolveMailModuleIds(client);
   const mailbox = await getItemById(client, ids.mailboxesDatabaseId, input.mailboxItemId);
   if (!mailbox || mailbox.deletedAt) throw new NotFoundError("Mailbox not found");
-  const source = await getItemById(client, ids.emailsDatabaseId, input.sourceEmailItemId);
-  const meta = source && !source.deletedAt ? await getMailMessageMetaByItemId(client, source.id) : null;
-  if (!source || !meta) throw new NotFoundError("Source message not found");
+  // A message of a space was read there; it belongs to no thread of this tenant and keeps its files there.
+  const meta: PrefillSource =
+    "replySource" in input
+      ? { ...input.replySource, threadId: null, deliveredToAddress: null, itemId: null }
+      : await readOwnSource(client, ids, input.sourceEmailItemId);
 
   const registered = parseAddressListProperty(mailbox.properties.addresses);
   const own = new Set(registered.map(normalizeEmailAddress));
@@ -203,7 +214,7 @@ async function computeDraftPrefill(client: PoolClient, input: DraftPrefillInput)
   const originalTo = usableRecipients(envelope.to);
   const originalCc = usableRecipients(envelope.cc);
 
-  const subject = textProperty(source, "name");
+  const { subject } = meta;
   const isForward = input.mode === "forward";
   let to: MailDraftRecipient[] = [];
   if (input.mode === "reply") to = replyTo.length > 0 ? replyTo : sender;
@@ -214,17 +225,17 @@ async function computeDraftPrefill(client: PoolClient, input: DraftPrefillInput)
   const locale = toManifestLocale(input.locale);
   const timeZone = await getSystemTimezone(client);
   assertValidTimezone(timeZone);
-  const date = DateTime.fromJSDate(sourceDate(source, meta.ingestedAt), { zone: timeZone })
+  const date = DateTime.fromJSDate(sourceDate(meta.date, meta.ingestedAt), { zone: timeZone })
     .setLocale(locale)
     .toLocaleString({ dateStyle: "long", timeStyle: "short" });
-  const senderName = envelope.from?.name || envelope.from?.address || textProperty(source, "sender");
-  const text = quoteLines(plainTextOf(textProperty(source, "body")));
+  const senderName = envelope.from?.name || envelope.from?.address || meta.senderText;
+  const text = quoteLines(plainTextOf(meta.body));
   const label = await loadCatalogText(locale);
   const header = isForward
     ? [
         label("mail.draft.forwardHeader"),
         `${label("mail.draft.forward.from")}: ${headerText(
-          envelope.from ? formatAddress(envelope.from) : textProperty(source, "sender"),
+          envelope.from ? formatAddress(envelope.from) : meta.senderText,
           MAX_NAME_LENGTH * 2,
         )}`,
         `${label("mail.draft.forward.date")}: ${date}`,
@@ -251,9 +262,10 @@ async function computeDraftPrefill(client: PoolClient, input: DraftPrefillInput)
       : meta.references.at(-1) === meta.messageId
         ? meta.references
         : [...meta.references, meta.messageId],
-    attachmentFileItemIds: isForward
-      ? (await listDraftAttachments(client, ids, source.id)).map((attachment) => attachment.fileItemId)
-      : [],
+    attachmentFileItemIds:
+      isForward && meta.itemId !== null
+        ? (await listDraftAttachments(client, ids, meta.itemId)).map((attachment) => attachment.fileItemId)
+        : [],
   };
 }
 
@@ -270,7 +282,7 @@ function definedOnly(overrides: DraftPrefillOverrides | undefined): DraftPrefill
   return Object.fromEntries(Object.entries(overrides ?? {}).filter(([, value]) => value !== undefined));
 }
 
-export interface CreatePrefilledEmailDraftInput extends DraftPrefillInput {
+export type CreatePrefilledEmailDraftInput = DraftPrefillInput & {
   body: string;
   /**
    * Recipients and subject the caller sets itself (agent `mail.draft.create`); the route passes none. Mailbox,
@@ -279,7 +291,7 @@ export interface CreatePrefilledEmailDraftInput extends DraftPrefillInput {
   overrides?: DraftPrefillOverrides;
   /** Required only by a forward whose source has attachments (see `attachFileToDraft`). */
   uploadLimitBytes?: number;
-}
+};
 
 /**
  * Creates the draft `computeDraftPrefill` describes and returns its view. A forward gets its own copy of each source
@@ -304,7 +316,8 @@ export async function createPrefilledEmailDraft(
       body: `${input.body}\n\n${prefill.quote}`,
       threadId: prefill.threadId,
       mode: input.mode,
-      sourceEmailItemId: input.sourceEmailItemId,
+      sourceEmailItemId: "replySource" in input ? null : input.sourceEmailItemId,
+      replyTo: "replySource" in input ? input.replyTo : undefined,
       inReplyTo: prefill.inReplyTo,
       references: prefill.references,
     },

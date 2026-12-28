@@ -14,6 +14,7 @@ import {
   getTenantZeroId,
   getTestPool,
   resetDatabase,
+  enableAppModulesForTest,
 } from "../../testSupport/testDb.js";
 import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import { seedSystem } from "../../seed/seedSystem.js";
@@ -103,6 +104,7 @@ describe("Speaker mapping suggestions (issue #185)", () => {
     pool ??= getTestPool();
     await resetDatabase(pool);
     await seedSystem(pool, createViewTypeRegistry());
+    await enableAppModulesForTest(pool, "transcripts");
     transcriptsId = await databaseIdFor("transcripts");
     peopleId = await databaseIdFor("people");
     eventsId = await databaseIdFor("events");
@@ -1046,7 +1048,7 @@ describe("Speaker mapping suggestions (issue #185)", () => {
         expect(isSpeakerSuggestionCurrent(checkpoint, other)).toBe(false);
     });
 
-    it("counts an absent, an old and an unreadable checkpoint as different, and a no-Event one as current for no Event", () => {
+    it("counts an absent, an incomplete and an unreadable checkpoint as different, and a no-Event one as current for no Event", () => {
       for (const stale of [undefined, { proposedSpeakers: ["SPEAKER_00"] }, { proposedSpeakers: "SPEAKER_00" }])
         expect(isSpeakerSuggestionCurrent(stale, context(null, []))).toBe(false);
       const noEvent = buildSpeakerSuggestionCheckpoint(context(null, []), undefined, []);

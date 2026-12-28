@@ -1,5 +1,5 @@
 import { ValidationError } from "../errors.js";
-import { containsNul } from "./reviseInputChecks.js";
+import { containsUnstorableText } from "./reviseInputChecks.js";
 
 /** `voice` only records that the text was dictated on the device; no audio reaches the server. */
 export const CAPTURE_CHANNELS = ["typed", "voice", "share"] as const;
@@ -17,7 +17,7 @@ function isCaptureChannel(value: unknown): value is CaptureChannel {
   return CAPTURE_CHANNELS.some((channel) => channel === value);
 }
 
-/** `sourceApp` may not hold U+0000 (Postgres cannot store it); a blank one is not stored. */
+/** `sourceApp` may not hold U+0000 or an unpaired surrogate (Postgres cannot store them); a blank one is not stored. */
 export function parseCaptureSource(body: Record<string, unknown>): CaptureSource {
   const { captureChannel, sourceApp } = body;
   if (!isCaptureChannel(captureChannel)) {
@@ -29,8 +29,10 @@ export function parseCaptureSource(body: Record<string, unknown>): CaptureSource
   if (typeof sourceApp !== "string") {
     throw new ValidationError("'sourceApp' must be a string", { field: "sourceApp" });
   }
-  if (containsNul(sourceApp)) {
-    throw new ValidationError("'sourceApp' must not contain NUL characters", { field: "sourceApp" });
+  if (containsUnstorableText(sourceApp)) {
+    throw new ValidationError("'sourceApp' must not contain NUL characters or unpaired surrogates", {
+      field: "sourceApp",
+    });
   }
   const trimmed = sourceApp.trim();
   if (trimmed.length > SOURCE_APP_MAX_LENGTH) {

@@ -34,8 +34,20 @@ final class SempProjectAgentViewModel: ObservableObject {
         model.send(action)
     }
 
+    /// Hands over what the person left in the field of `section`, typed over `from`, and gives the section's text after
+    /// it. The model knows it at once, while `state` follows its stream.
+    func save(_ section: SempSection, from: String, text: String) -> String {
+        model.send(.saveSection(section, from: from, text: text))
+        return model.state.sections.text(of: section)
+    }
+
     func retry() {
         model.send(.retry)
+    }
+
+    /// Accepts the proposed instructions, which replace all four parts, or discards them.
+    func answerProposal(accept: Bool) {
+        model.send(accept ? .acceptProposal : .discardProposal)
     }
 }
 
@@ -44,8 +56,8 @@ private extension SempProjectAgentViewModel {
 
     func route(_ effect: SempProjectAgentEffect) {
         switch effect {
-        case .openThread(let threadId): router.showThread(threadId: threadId, type: .tick, title: nil)
-        case .openRun(let runId, let messageId): router.showRun(runId: runId, messageId: messageId)
+        case .openThread(let threadId): router.showThread(threadId: threadId, title: nil)
+        case .openRun(let runId, let messageId): router.showRun(runId: runId, messageId: messageId, spaceId: nil)
         }
     }
 }

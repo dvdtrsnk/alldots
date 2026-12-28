@@ -8,6 +8,8 @@ import { privateSendOperation, readSendBody, reportSendCleanupFailure } from "./
 import { Readable, Transform } from "node:stream";
 import type { ClassifiedAttachment } from "./attachments.js";
 import { GRAPH_IMMUTABLE_ID_PREFERENCE } from "./graphImmutableIds.js";
+import { bounded, fits } from "./imapLightFetch.js";
+import { htmlToPlainText } from "./mailPlainText.js";
 import { searchHitIds, type MailSearchTerms } from "./mailSearchTerms.js";
 import type {
   GraphChangedMessage,
@@ -19,6 +21,7 @@ import type {
 } from "./graphReconcile.js";
 import {
   assertJsonObject,
+  AttachmentCapExceededError,
   MailReauthorizationRequiredError,
   MailRecipientRejectedError,
   MAX_ATTACHMENT_BYTES,
@@ -31,6 +34,9 @@ const BASE_URL = "https://graph.microsoft.com/v1.0/me";
 const RESPONSE_MAX_BYTES = 64 * 1024 * 1024;
 /** Messages one delta page holds (`odata.maxpagesize`), and so one write transaction of a sync pass ingests. */
 const GRAPH_DELTA_PAGE_SIZE = 50;
+/** Exchange allows about 10,000 folders per mailbox; a listing past either cap is malformed. */
+const MAX_GRAPH_FOLDERS = 20_000;
+const MAX_GRAPH_FOLDER_PAGES = 100;
 const WELL_KNOWN_FOLDERS = ["inbox", "sentitems", "drafts", "deleteditems", "junkemail", "archive"];
 
 interface GraphMessageResource {
@@ -46,6 +52,7 @@ interface GraphMessageResource {
   bodyPreview?: string;
   body?: { contentType: string; content: string };
   receivedDateTime?: string;
+  sentDateTime?: string;
   internetMessageHeaders?: { name: string; value: string }[];
   hasAttachments?: boolean;
   isRead?: boolean;
@@ -71,7 +78,8 @@ interface GraphNonFileAttachment {
 }
 
 function toEnvelopeAddress(v?: { emailAddress: { name?: string; address: string } }): MailEnvelopeAddress | undefined {
-  return v?.emailAddress?.address ? { name: v.emailAddress.name, address: v.emailAddress.address } : undefined;
+  const address = bounded(v?.emailAddress?.address);
+  return address ? { name: v?.emailAddress.name, address } : undefined;
 }
 
 function toEnvelopeAddressList(v?: { emailAddress: { name?: string; address: string } }[]): MailEnvelopeAddress[] {
@@ -210,7 +218,11 @@ export async function toGraphMessageContent(
   });
   return {
     bodyText: appendGraphNonFileAttachmentAnnotations(
-      resource.body?.contentType === "text" ? resource.body.content : resource.bodyPreview,
+      resource.body?.contentType === "text"
+        ? resource.body.content
+        : html !== undefined
+          ? htmlToPlainText(html)
+          : resource.bodyPreview,
       nonFileAttachments,
       "text",
     ),
@@ -218,6 +230,10 @@ export async function toGraphMessageContent(
       html !== undefined ? appendGraphNonFileAttachmentAnnotations(html, nonFileAttachments, "html") : undefined,
     attachments,
   };
+}
+
+function graphDate(value: string | undefined): Date | undefined {
+  return value ? new Date(value) : undefined;
 }
 
 /** A message as a delta page lists it: envelope, threading and delivery headers and flags, no body. */
@@ -228,9 +244,9 @@ export function toGraphMessageEnvelope(resource: GraphMessageResource): GraphMes
   const replyTo = toEnvelopeAddressList(resource.replyTo);
 
   return {
-    messageId: resource.internetMessageId ?? `<no-message-id-${resource.id}@graph-api>`,
-    inReplyTo: header(resource, "In-Reply-To") ?? null,
-    references: referencesHeader ? referencesHeader.split(/\s+/).filter(Boolean) : [],
+    messageId: bounded(resource.internetMessageId) ?? `<no-message-id-${resource.id}@graph-api>`,
+    inReplyTo: bounded(header(resource, "In-Reply-To")) ?? null,
+    references: referencesHeader ? referencesHeader.split(/\s+/).filter(Boolean).filter(fits) : [],
     subject: resource.subject,
     envelope: {
       from: toEnvelopeAddress(resource.from),
@@ -239,7 +255,9 @@ export function toGraphMessageEnvelope(resource: GraphMessageResource): GraphMes
       bcc: toEnvelopeAddressList(resource.bccRecipients),
       ...(replyTo.length > 0 ? { replyTo } : {}),
     },
-    date: resource.receivedDateTime ? new Date(resource.receivedDateTime) : undefined,
+    // The `Date` header, as the other providers store it.
+    date: graphDate(resource.sentDateTime ?? resource.receivedDateTime),
+    receivedAt: graphDate(resource.receivedDateTime),
     deliveredToHeaders: headerValues(resource, "Delivered-To"),
     xOriginalTo: headerValues(resource, "X-Original-To")[0] ?? null,
     envelopeTo: headerValues(resource, "Envelope-To")[0] ?? null,
@@ -467,7 +485,7 @@ export class GraphRestClient implements GraphMailClient {
       transform(chunk: Buffer, _encoding, callback) {
         received += chunk.length;
         if (received > MAX_ATTACHMENT_BYTES) {
-          callback(new Error(`Graph attachment exceeded the ${MAX_ATTACHMENT_BYTES}-byte cap`));
+          callback(new AttachmentCapExceededError(`Graph attachment exceeded the ${MAX_ATTACHMENT_BYTES}-byte cap`));
           return;
         }
         callback(null, chunk);
@@ -496,30 +514,37 @@ export class GraphRestClient implements GraphMailClient {
   }
 
   /** `/mailFolders` returns one level, so nesting needs a recursive walk; `depth` caps a malformed response. */
-  private async listFoldersUnder(url: string, wellKnownIds: Map<string, string>, depth = 0): Promise<GraphFolderRef[]> {
+  private async listFoldersUnder(
+    url: string,
+    wellKnownIds: Map<string, string>,
+    folders: GraphFolderRef[],
+    depth = 0,
+  ): Promise<void> {
     if (depth > 50) throw new Error("Graph mailFolders tree exceeded depth 50");
-    const folders: GraphFolderRef[] = [];
     let pageUrl = url;
+    let pages = 0;
     while (pageUrl) {
+      if (++pages > MAX_GRAPH_FOLDER_PAGES)
+        throw new Error(`Graph mailFolders listing exceeded ${MAX_GRAPH_FOLDER_PAGES} pages`);
       const page = await this.request<{
         value: { id: string; displayName: string; childFolderCount?: number }[];
         ["@odata.nextLink"]?: string;
       }>(pageUrl);
       for (const f of page.value) {
         folders.push({ id: f.id, displayName: f.displayName, wellKnownName: wellKnownIds.get(f.id) });
+        if (folders.length > MAX_GRAPH_FOLDERS)
+          throw new Error(`Graph mailFolders listing exceeded ${MAX_GRAPH_FOLDERS} folders`);
         if (f.childFolderCount && f.childFolderCount > 0) {
-          folders.push(
-            ...(await this.listFoldersUnder(
-              `${BASE_URL}/mailFolders/${f.id}/childFolders?$top=999&$select=id,displayName,childFolderCount`,
-              wellKnownIds,
-              depth + 1,
-            )),
+          await this.listFoldersUnder(
+            `${BASE_URL}/mailFolders/${f.id}/childFolders?$top=999&$select=id,displayName,childFolderCount`,
+            wellKnownIds,
+            folders,
+            depth + 1,
           );
         }
       }
       pageUrl = page["@odata.nextLink"] ?? "";
     }
-    return folders;
   }
 
   async listFolders(): Promise<GraphFolderRef[]> {
@@ -529,10 +554,13 @@ export class GraphRestClient implements GraphMailClient {
       if (folder) wellKnownIds.set(folder.id, name);
     }
 
-    return this.listFoldersUnder(
+    const folders: GraphFolderRef[] = [];
+    await this.listFoldersUnder(
       `${BASE_URL}/mailFolders?$top=999&$select=id,displayName,childFolderCount`,
       wellKnownIds,
+      folders,
     );
+    return folders;
   }
 
   /** The body is left out of the delta and fetched per full message (`fetchMessageContent`). */
@@ -543,7 +571,7 @@ export class GraphRestClient implements GraphMailClient {
       ["@odata.deltaLink"]?: string;
     }>(
       url ??
-        `${BASE_URL}/messages/delta?$select=internetMessageId,subject,from,toRecipients,ccRecipients,bccRecipients,replyTo,bodyPreview,receivedDateTime,parentFolderId,internetMessageHeaders,hasAttachments,isRead,flag`,
+        `${BASE_URL}/messages/delta?$select=internetMessageId,subject,from,toRecipients,ccRecipients,bccRecipients,replyTo,bodyPreview,receivedDateTime,sentDateTime,parentFolderId,internetMessageHeaders,hasAttachments,isRead,flag`,
       410,
       `${GRAPH_IMMUTABLE_ID_PREFERENCE}, odata.maxpagesize=${GRAPH_DELTA_PAGE_SIZE}`,
     );

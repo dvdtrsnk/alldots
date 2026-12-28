@@ -6,15 +6,20 @@ import type { CreatedBy } from "./types.js";
  * Realtime invalidation, published over Postgres NOTIFY by `@alldots/realtime` (`wireRealtimeHooks`).
  *
  * Always thin, never a full row: the event says "something changed" and the client refetches over REST.
- * `scope: "item"` carries `updatedAt` so a client can skip a stale echo; `scope: "schema"` names only the
- * database, since databases/properties/views have no `updated_at` to compare.
+ * `scope: "item"` carries `updatedAt` so a client can skip a stale echo, an older one than it holds: a person's
+ * derived `lastContact` changes without advancing it. `scope: "schema"` names only the database, since
+ * databases/properties/views have no `updated_at` to compare.
  *
  * Delivery: `approvalRequest`, `agentRuns`, `notificationPreferences`, `badgeCounts` and `account` go only to
  * the sockets of `userId`. `projectAgent`, `sempStatus`, `overview`, `mcpServers` and `appModules` go to every
- * socket of the publisher's tenant regardless of `userId`. Other scopes narrow to `userId` when present and
- * otherwise reach the whole tenant (a background write has no acting user); never another tenant, because the
- * NOTIFY envelope carries the tenant Postgres computed from the publisher's scope. `appModules` can name no user, so
- * it always reaches the whole tenant.
+ * socket of the publisher's tenant regardless of `userId`. `mailThread` narrows to `userId` when present and otherwise
+ * reaches the whole tenant; never another tenant, because the NOTIFY envelope carries the tenant Postgres computed from
+ * the publisher's scope. `appModules` can name no user, so it always reaches the whole tenant.
+ *
+ * `item`, `relation` and `schema` invalidations reach every socket of the tenant: their `userId` names the writer, for
+ * the process that hears the event, and `toRecipients` drops it before the event leaves for the sockets. An `item` one
+ * that names a member because that member's personal values changed (`memberOnly`) keeps it and reaches that member
+ * alone.
  *
  * `item`, `relation` and `schema` invalidations are withheld while a database they name is closed because its app
  * module is off; a `relation` one names both ends of its edge (`databaseId` and `counterpartDatabaseId`). A `schema`
@@ -29,6 +34,8 @@ export type InvalidationEvent =
       op: "create" | "update" | "delete";
       updatedAt: string;
       userId?: string;
+      /** `userId` is the member whose personal values changed, not the writer: only that member is told. */
+      memberOnly?: true;
     }
   | {
       scope: "relation";
@@ -41,9 +48,9 @@ export type InvalidationEvent =
       userId?: string;
     }
   | { scope: "schema"; databaseId: string; userId?: string; appModuleSwitch?: true }
-  | { scope: "approvalRequest"; approvalRequestId: string; userId?: string }
+  | { scope: "approvalRequest"; approvalRequestId: string; userId: string }
   | { scope: "mailThread"; threadId: string; userId?: string }
-  | { scope: "agentRuns"; projectItemId: string | null; agentRunId: string; userId?: string }
+  | { scope: "agentRuns"; projectItemId: string | null; agentRunId: string; userId: string }
   | { scope: "projectAgent"; projectItemId: string; userId?: string }
   | { scope: "sempStatus"; userId?: string }
   | { scope: "notificationPreferences"; userId: string }
@@ -61,6 +68,25 @@ export function setInvalidationHook(next: InvalidationHook): void {
   hook = next;
 }
 
+/**
+ * The event as it leaves for the sockets, where a `userId` is the only recipient: the writer of shared content is not
+ * one, whatever scope the write ran in. The `memberOnly` marker is not part of a message.
+ */
+export function toRecipients(event: InvalidationEvent): InvalidationEvent {
+  switch (event.scope) {
+    case "item": {
+      const { memberOnly, ...wire } = event;
+      return memberOnly === true ? wire : { ...wire, userId: undefined };
+    }
+    case "relation":
+    case "schema":
+      return { ...event, userId: undefined };
+    default:
+      return event;
+  }
+}
+
+/** Hands the event on as it was written, with the acting user. */
 export function notifyInvalidation(event: InvalidationEvent): void {
   hook(event);
 }

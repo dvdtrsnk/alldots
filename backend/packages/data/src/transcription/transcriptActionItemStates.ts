@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
-import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
+import { assertMemberMayWrite, requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { NotFoundError } from "../errors.js";
 import { TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -85,6 +85,7 @@ export async function setActionItemState(
   client: PoolClient,
   input: SetActionItemStateInput,
 ): Promise<TranscriptActionItemStateRow> {
+  assertMemberMayWrite();
   await lockTranscript(client, input.transcriptId);
   const written = await client.query<ActionItemStateDbRow>(
     `INSERT INTO transcript_action_item_states AS stored
@@ -117,6 +118,7 @@ export async function clearActionItemState(
   transcriptId: string,
   actionItemId: number,
 ): Promise<void> {
+  assertMemberMayWrite();
   await lockTranscript(client, transcriptId);
   const result = await client.query(
     `DELETE FROM transcript_action_item_states

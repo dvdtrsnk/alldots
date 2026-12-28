@@ -57,7 +57,9 @@ private extension InboxDecisionBar {
         switch card?.type {
         case .approval: "inbox.approve"
         case .clarify: "inbox.prepare"
-        default: "inbox.process"
+        case .task, .event, .page, .journal, .project, .company, .person, .health, .file, .recording, .mcp,
+             .invalid, .transcriptEvent, .speaker, .unsupported, nil:
+            "inbox.process"
         }
     }
 }

@@ -16,7 +16,7 @@ export interface InboxFingerprintV2Input {
   time: string;
   /** Order does not matter. */
   attachmentHashes: readonly string[];
-  /** `""` while Inbox audio is not transcribed. */
+  /** The item's stored transcript, counted only while `text` is blank; `""` otherwise. */
   transcribedText: string;
 }
 

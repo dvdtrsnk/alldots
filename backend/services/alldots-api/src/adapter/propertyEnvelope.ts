@@ -15,6 +15,7 @@ export interface PropertyEnvelope {
   owner: PropertyRow["owner"];
   ownerProcess: string | null;
   migrationStatus: PropertyRow["migrationStatus"];
+  personal: boolean;
   options?: ResolvedProperty["options"];
 }
 
@@ -30,6 +31,7 @@ export function toPropertyEnvelope(property: PropertyRow, resolved: ResolvedProp
     owner: property.owner,
     ownerProcess: property.ownerProcess,
     migrationStatus: property.migrationStatus,
+    personal: property.personal,
     options: resolved.options,
   };
 }

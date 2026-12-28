@@ -12,6 +12,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
     func testTranscriptMapsTheNotesTheContextTheSegmentsAndThePlayer() {
         let state = SharedTranscriptScreenModel.state(transcriptState())
         XCTAssertEqual(state.phase, .content)
+        XCTAssertTrue(state.refreshing)
         XCTAssertEqual(state.title, "Client meeting")
         XCTAssertEqual(state.durationSeconds, 4_867)
         XCTAssertEqual(state.status, .done)
@@ -25,12 +26,18 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         XCTAssertEqual(state.matchCount, 2)
         XCTAssertEqual(state.speakerMenu, "S3")
         XCTAssertEqual(state.candidates, [TranscriptCandidateRow(personId: "p3", name: "Jana", current: true)])
+        XCTAssertTrue(state.candidatesLoading)
+        XCTAssertEqual(state.ownCandidates, [TranscriptCandidateRow(personId: "o1", name: "Eva", current: false)])
+        XCTAssertEqual(state.bring, mappedBringQuestion)
         XCTAssertEqual(
             state.player,
             TranscriptPlayer(available: true, failed: false, playing: true, position: 12.5, duration: 100, rate: 1.5)
         )
         XCTAssertEqual(state.writeFailure, Failed(kind: .rejected))
         XCTAssertTrue(state.working)
+        XCTAssertTrue(state.readable)
+        XCTAssertTrue(state.inSpace)
+        XCTAssertTrue(state.readOnly)
     }
 
     @MainActor
@@ -56,18 +63,20 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         ]
         for (shared, expected) in phases {
             let state = SharedSDK.TranscriptState(
-                phase: shared, failure: .notFound, title: "", date: nil, durationSeconds: nil, language: nil,
-                status: nil, eventId: nil, eventName: nil, project: nil, company: nil, people: [], summary: nil,
-                decisions: [], actionItems: [], tab: .summary, query: "", segments: [], matchCount: 0,
-                speakerMenu: nil, candidates: [], player: SharedSDK.TranscriptPlayer(
+                phase: shared, failure: .notFound, refreshing: false, title: "", date: nil, durationSeconds: nil,
+                language: nil, status: nil, eventId: nil, eventName: nil, project: nil, company: nil, people: [],
+                summary: nil, decisions: [], actionItems: [], tab: .summary, query: "", segments: [], matchCount: 0,
+                speakerMenu: nil, candidates: [], ownCandidates: [], bring: nil, candidatesLoading: false, player: SharedSDK.TranscriptPlayer(
                     available: false, failed: false, playing: false, position: 0, duration: 0, rate: 1
-                ), working: false, writeFailure: nil
+                ), working: false, writeFailure: nil, readable: false, inSpace: false, readOnly: false,
+                picker: nil, move: emptyMove(), canSetProject: false
             )
             let mapped = SharedTranscriptScreenModel.state(state)
             XCTAssertEqual(mapped.phase, expected)
             XCTAssertEqual(mapped.failure, .notFound)
             XCTAssertEqual(mapped.tab, .summary)
             XCTAssertNil(mapped.durationSeconds)
+            XCTAssertFalse(mapped.readable)
         }
         XCTAssertEqual(SharedTranscriptScreenModel.sharedTab(.transcript), .transcript)
         XCTAssertEqual(SharedTranscriptScreenModel.tab(.summary), .summary)
@@ -97,6 +106,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         XCTAssertTrue(Model.action(.openEvent) is SharedSDK.TranscriptActionOpenEvent)
         XCTAssertTrue(Model.action(.dismissFailure) is SharedSDK.TranscriptActionDismissFailure)
         XCTAssertEqual(Model.effect(SharedSDK.TranscriptEffectOpenEvent(eventId: "e1")), .openEvent(eventId: "e1"))
+        XCTAssertEqual(Model.effect(SharedSDK.TranscriptEffectClose.shared), .close)
     }
 
     // MARK: - Meeting
@@ -104,6 +114,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
     func testMeetingMapsTheEventTheTasksTheSuggestionsAndTheRecordings() {
         let state = SharedMeetingScreenModel.state(meetingState())
         XCTAssertEqual(state.phase, .content)
+        XCTAssertTrue(state.refreshing)
         XCTAssertEqual(state.title, "Client meeting")
         XCTAssertEqual(state.place, "Office")
         XCTAssertEqual(state.timeFrom, "10:00")
@@ -124,7 +135,73 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         XCTAssertEqual(state.suggestions[0].id, "tr1#4")
         XCTAssertEqual(state.recordings.map(\.id), ["r1"])
         XCTAssertEqual(state.writeFailure, Failed(kind: nil))
+        XCTAssertEqual(state.refusedTask, "Call Eva")
         XCTAssertTrue(state.working)
+    }
+
+    @MainActor
+    func testMeetingMapsWhetherTranscriptsAreSwitchedOn() {
+        for enabled in [true, false] {
+            XCTAssertEqual(
+                SharedMeetingScreenModel.state(meetingState(transcriptsEnabled: enabled)).transcriptsEnabled,
+                enabled
+            )
+        }
+    }
+
+    @MainActor
+    func testMeetingMapsTheSpaceItIsInWhetherTheMemberCanOnlyReadAndWhetherTheServerRefusedThePage() {
+        let own = SharedMeetingScreenModel.state(meetingState())
+        XCTAssertFalse(own.inSpace)
+        XCTAssertFalse(own.readOnly)
+        XCTAssertFalse(own.pageRefused)
+        let viewer = SharedMeetingScreenModel.state(
+            meetingState(phase: .error, failure: .unauthorized, inSpace: true, readOnly: true, pageRefused: true)
+        )
+        XCTAssertTrue(viewer.inSpace)
+        XCTAssertTrue(viewer.readOnly)
+        XCTAssertTrue(viewer.pageRefused)
+    }
+
+    @MainActor
+    func testMeetingMapsTheAttendanceOfAnEventOfASpace() {
+        XCTAssertNil(SharedMeetingScreenModel.state(meetingState()).attendance)
+        let attendance = SharedSDK.ItemAttendance(
+            organizer: nil, attendees: [], canRespond: true, recurring: false, answer: nil,
+            canInvite: false, canRemove: false, invitesByMail: false, changeAsksOccurrence: false
+        )
+        let state = SharedMeetingScreenModel.state(meetingState(inSpace: true, attendance: attendance))
+        XCTAssertEqual(state.attendance, CoreKit.ItemAttendance(organizer: nil, attendees: [], canRespond: true))
+    }
+
+    @MainActor
+    func testMeetingTakesWhetherThePageListsPeopleFromTheSharedState() {
+        let attendance = SharedSDK.ItemAttendance(
+            organizer: nil, attendees: [], canRespond: true, recurring: false, answer: nil,
+            canInvite: false, canRemove: false, invitesByMail: false, changeAsksOccurrence: false
+        )
+        let cases: [(SharedSDK.MeetingState, Bool)] = [
+            (meetingState(people: []), true),
+            (meetingState(inSpace: true, people: []), false),
+            (meetingState(inSpace: true), true),
+            (meetingState(inSpace: true, attendance: attendance, people: []), true)
+        ]
+        for (kotlin, expected) in cases {
+            XCTAssertEqual(SharedMeetingScreenModel.state(kotlin).showsPeople, expected)
+        }
+    }
+
+    @MainActor
+    func testMeetingTakesTheInvitedNamesFromTheSharedState() {
+        let attendance = SharedSDK.ItemAttendance(
+            organizer: SharedSDK.AttendanceOrganizer(name: "Bob", address: nil, isSelf: false), attendees: [],
+            canRespond: false, recurring: false, answer: nil, canInvite: false, canRemove: false,
+            invitesByMail: false, changeAsksOccurrence: false
+        )
+
+        let state = SharedMeetingScreenModel.state(meetingState(inSpace: true, attendance: attendance))
+
+        XCTAssertEqual(state.invitedNames, ["Bob"])
     }
 
     @MainActor
@@ -166,6 +243,7 @@ private func transcriptState() -> SharedSDK.TranscriptState {
     SharedSDK.TranscriptState(
         phase: .content,
         failure: nil,
+        refreshing: true,
         title: "Client meeting",
         date: "2026-10-16T10:02:00+02:00",
         durationSeconds: KotlinInt(int: 4_867),
@@ -173,9 +251,9 @@ private func transcriptState() -> SharedSDK.TranscriptState {
         status: .done,
         eventId: "e1",
         eventName: "Client meeting",
-        project: SharedSDK.TranscriptContextItem(id: "pr1", name: "Web", inherited: true),
+        project: SharedSDK.TranscriptContextItem(id: "pr1", name: "Web", inherited: true, isShared: false),
         company: nil,
-        people: [SharedSDK.TranscriptContextItem(id: "p2", name: "Petr", inherited: false)],
+        people: [SharedSDK.TranscriptContextItem(id: "p2", name: "Petr", inherited: false, isShared: false)],
         summary: "Budget agreed.",
         decisions: ["Blog later"],
         actionItems: [
@@ -197,12 +275,25 @@ private func transcriptState() -> SharedSDK.TranscriptState {
         matchCount: 2,
         speakerMenu: "S3",
         candidates: [SharedSDK.TranscriptCandidateRow(personId: "p3", name: "Jana", current: true)],
+        ownCandidates: [SharedSDK.TranscriptCandidateRow(personId: "o1", name: "Eva", current: false)],
+        bring: kotlinBringQuestion,
+        candidatesLoading: true,
         player: SharedSDK.TranscriptPlayer(
             available: true, failed: false, playing: true, position: 12.5, duration: 100, rate: 1.5
         ),
         working: true,
-        writeFailure: SharedSDK.Failed(kind: .rejected)
+        writeFailure: SharedSDK.Failed(kind: .rejected),
+        readable: true,
+        inSpace: true,
+        readOnly: true,
+        picker: nil,
+        move: emptyMove(),
+        canSetProject: false
     )
+}
+
+private func emptyMove() -> SharedSDK.ItemMoveView {
+    SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil, events: [])
 }
 
 private func actionRow(
@@ -224,12 +315,19 @@ private func actionRow(
 
 private func meetingState(
     phase: SharedSDK.MeetingPhase = .content,
-    failure: SharedSDK.FailureKind? = nil
+    failure: SharedSDK.FailureKind? = nil,
+    transcriptsEnabled: Bool = false,
+    inSpace: Bool = false,
+    readOnly: Bool = false,
+    pageRefused: Bool = false,
+    attendance: SharedSDK.ItemAttendance? = nil,
+    people: [SharedSDK.MeetingPersonRow] = [SharedSDK.MeetingPersonRow(id: "p1", name: "Petr")]
 ) -> SharedSDK.MeetingState {
     let statuses: [SharedSDK.MeetingTaskStatus] = [.open, .missed, .done, .doneElsewhere, .moved]
     return SharedSDK.MeetingState(
         phase: phase,
         failure: failure,
+        refreshing: true,
         title: "Client meeting",
         place: "Office",
         date: "2026-10-16",
@@ -239,7 +337,7 @@ private func meetingState(
         projectName: "Web",
         projectColor: "#FF9500",
         companyName: "Novak Web",
-        people: [SharedSDK.MeetingPersonRow(id: "p1", name: "Petr")],
+        people: people,
         tasks: statuses.enumerated().map { index, status in
             SharedSDK.MeetingTaskRow(
                 id: "t\(index)",
@@ -256,6 +354,12 @@ private func meetingState(
         ],
         recordings: [recordingRow(status: .done, pairing: .event)],
         working: true,
-        writeFailure: SharedSDK.Failed(kind: nil)
+        writeFailure: SharedSDK.Failed(kind: nil),
+        transcriptsEnabled: transcriptsEnabled,
+        refusedTask: "Call Eva",
+        inSpace: inSpace,
+        readOnly: readOnly,
+        pageRefused: pageRefused,
+        attendance: attendance
     )
 }

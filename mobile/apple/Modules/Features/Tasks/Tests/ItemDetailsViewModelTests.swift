@@ -30,14 +30,20 @@ final class ItemDetailsViewModelTests: XCTestCase {
         let model = ScriptedItemDetailsScreenModel(state: ItemDetailsState(phase: .content))
         let viewModel = ItemDetailsViewModel(model: model)
         let actions: [ItemDetailsAction] = [
-            .retry, .dismissNotice, .loadChoices, .setTitle("A"), .toggleDone, .setDescription("B"), .setPlace("C"),
+            .retry, .dismissNotice, .loadChoices, .searchProjects("par"), .setTitle("A"), .toggleDone,
+            .setDescription("B"), .setPlace("C"),
             .setFlagged(true), .setReminder(.alarm), .setDate("2026-10-16"), .setDate(nil), .setTimed(true),
             .setEnded(false),
-            .setTimeFrom("09:00"), .setTimeTo("10:00"), .setAllDay(true), .setRepeat(.weekly), .selectProject("p1"),
-            .selectProject(nil), .togglePerson("u1"), .removeFile("f1"), .unlink(.project), .relink(.people), .delete,
+            .setTimeFrom("09:00"), .setTimeTo("10:00"), .setAllDay(true), .setRepeat(.weekly),
+            .setHabit(true), .setHabit(false), .selectProject("p1"), .selectProject(nil), .togglePerson("u1"),
+            .removeFile("f1"), .unlink(.project), .relink(.people), .delete,
             .answerAttendance(.accept, onlyOccurrence: false), .answerAttendance(.tentative, onlyOccurrence: true),
             .invite([Invitee(address: "eva@x.test", name: nil, personId: nil)], onlyOccurrence: true, mailboxId: "m1"),
-            .removeAttendee(address: "petr@x.test", onlyOccurrence: false), .openPerson("p1")
+            .removeAttendee(address: "petr@x.test", onlyOccurrence: false), .openPerson("p1"),
+            .setAssignees(["u1", "u3"]), .setAssignees([]),
+            .setAlert(15), .setAlert(nil), .setTravel(30), .setTravel(nil),
+            .setResponse(.declined), .setResponse(nil), .setPrivateNote("Mine"),
+            .setInMyDay(true), .setInMyDay(false)
         ]
         actions.forEach(viewModel.send)
         XCTAssertEqual(model.actions, actions)
@@ -83,6 +89,52 @@ final class ItemDetailsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testAnEventSharedToASpaceOpensThroughTheRouterOnce() async throws {
+        let model = ScriptedItemDetailsScreenModel(
+            state: ItemDetailsState(phase: .content, kind: .event),
+            effects: [.sharedToSpace(spaceId: "s1", eventId: "e2")]
+        )
+        let router = RouterSpy()
+        let viewModel = ItemDetailsViewModel(model: model, router: router)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        try await eventually { router.sharedEvents == ["s1/e2"] }
+        model.emit(.sharedToSpace(spaceId: "s1", eventId: "e3"))
+        try await eventually { router.sharedEvents == ["s1/e2", "s1/e3"] }
+        XCTAssertFalse(viewModel.deleted)
+    }
+
+    @MainActor
+    func testAMoveIsToldToTheRouterOnceWithTheSheetsOwnKindAndId() async throws {
+        let model = ScriptedItemDetailsScreenModel(state: ItemDetailsState(phase: .content, kind: .event))
+        let router = RouterSpy()
+        let viewModel = ItemDetailsViewModel(model: model, router: router, kind: .event, sheetId: "e1@2026-10-16")
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        model.emit(.moved(itemId: "stored", spaceId: "s1"))
+        try await eventually { !router.moves.isEmpty }
+        XCTAssertEqual(router.moves, ["event e1@2026-10-16 stored s1"])
+    }
+
+    @MainActor
+    func testATypedTitleIsSentOnceAndStaysAfterARefusedMove() async throws {
+        let model = ScriptedItemDetailsScreenModel(state: ItemDetailsState(phase: .content, title: "Old"))
+        let viewModel = ItemDetailsViewModel(model: model, router: RouterSpy())
+        viewModel.type("New", into: .title)
+        viewModel.leave(.title)
+        viewModel.leave(.title)
+        XCTAssertEqual(model.actions, [.setTitle("New", shown: nil)])
+        var refused = ItemDetailsState(phase: .content, title: "New")
+        refused.move = ItemMoveView(refusal: .readOnly)
+        model.publish(refused)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        try await eventually { viewModel.state.move.refusal == .readOnly }
+        XCTAssertEqual(viewModel.text(.title), "New")
+        XCTAssertEqual(model.actions, [.setTitle("New", shown: nil)])
+    }
+
+    @MainActor
     func testWithoutARouterAttendeesDoNotOpen() {
         let viewModel = ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: ItemDetailsState()))
         XCTAssertFalse(viewModel.opensPeople)
@@ -115,6 +167,38 @@ final class ItemDetailsViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.drafts.isEmpty)
         XCTAssertTrue(viewModel.finish())
         XCTAssertEqual(model.actions, [.setTitle("Porada")])
+    }
+
+    @MainActor
+    func testATextTypedWhileTheItemWasChangedElsewhereSaysWhatItsFieldShowed() {
+        let model = ScriptedItemDetailsScreenModel(
+            state: ItemDetailsState(phase: .content, kind: .event, title: "Schůzka", place: "Praha")
+        )
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Por", into: .title)
+        viewModel.type("Brno", into: .place)
+        model.publish(ItemDetailsState(phase: .content, kind: .event, title: "Schůze", place: "Praha"))
+        viewModel.type("Porada", into: .title)
+        viewModel.leave(.title)
+        viewModel.leave(.place)
+        XCTAssertEqual(model.actions, [.setTitle("Porada", shown: "Schůzka"), .setPlace("Brno")])
+    }
+
+    @MainActor
+    func testTheTypedPrivateNoteIsSentWhenItsFieldIsLeftAndNotWhenItIsTheStoredOne() {
+        let model = ScriptedItemDetailsScreenModel(
+            state: ItemDetailsState(phase: .content, kind: .event, inSpace: true, privateNote: "Stored")
+        )
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Stored", into: .privateNote)
+        viewModel.leave(.privateNote)
+        XCTAssertTrue(model.actions.isEmpty)
+
+        viewModel.type("Bring the model", into: .privateNote)
+        XCTAssertEqual(viewModel.text(.privateNote), "Bring the model")
+        viewModel.leave(.privateNote)
+        XCTAssertEqual(model.actions, [.setPrivateNote("Bring the model")])
+        XCTAssertTrue(viewModel.drafts.isEmpty)
     }
 
     @MainActor
@@ -221,10 +305,20 @@ private final class RouterSpy: ItemDetailsRouting {
 
     // MARK: - Properties
     private(set) var people: [String] = []
+    private(set) var sharedEvents: [String] = []
+    private(set) var moves: [String] = []
 
     // MARK: - Methods
+    func itemMoved(kind: ItemKind, sheetId: String, itemId: String, spaceId: String?) {
+        moves.append("\(kind) \(sheetId) \(itemId) \(spaceId ?? "-")")
+    }
+
     func showPerson(personId: String) {
         people.append(personId)
+    }
+
+    func showSharedEvent(spaceId: String, eventId: String) {
+        sharedEvents.append("\(spaceId)/\(eventId)")
     }
 }
 
@@ -276,8 +370,8 @@ private final class ScopeAskingModel: ItemDetailsScreenModel {
 
     private func write(_ action: ItemDetailsAction) {
         switch action {
-        case .setTitle(let title): state.title = title
-        case .setPlace(let place): state.place = place
+        case .setTitle(let title, _): state.title = title
+        case .setPlace(let place, _): state.place = place
         default: break
         }
     }

@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { requireSingleRow } from "../db/pool.js";
+import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import type { SupportedLocale } from "./locales.js";
 import type { UserRole, UserRow } from "./types.js";
 
@@ -32,8 +32,7 @@ export interface CreateUserInput {
   passwordHash: string | null;
   /** Column default (`cs`) when omitted. */
   locale?: string;
-  /** Optional in the type, but `users.tenant_id` is NOT NULL: omitting it fails with `23502`. */
-  tenantId?: string;
+  tenantId: string;
   /** Column default (`member`) when omitted. */
   role?: UserRole;
   /** Request-supplied names must go through `normalizeDisplayName` first. */
@@ -42,11 +41,10 @@ export interface CreateUserInput {
 
 /** Throws `23505` if `email` is already taken. */
 export async function createUser(client: Pool | PoolClient, input: CreateUserInput): Promise<UserRow> {
-  const columns = ["email", "password_hash"];
-  const values: unknown[] = [input.email, input.passwordHash];
+  const columns = ["email", "password_hash", "tenant_id"];
+  const values: unknown[] = [input.email, input.passwordHash, input.tenantId];
   const optional: [string, unknown][] = [
     ["locale", input.locale],
-    ["tenant_id", input.tenantId],
     ["role", input.role],
     ["display_name", input.displayName],
   ];
@@ -85,12 +83,120 @@ export async function anyUserExists(client: Pool | PoolClient): Promise<boolean>
   return rows[0]?.exists ?? false;
 }
 
-/** The recipient of a tenant event. `null` when the tenant has no user or outside a tenant scope. */
-export async function getTenantUserId(client: Pool | PoolClient): Promise<string | null> {
-  const { rows } = await client.query<{ id: string }>(
-    `SELECT id FROM users WHERE tenant_id = (SELECT app_tenant_default())`,
+export type TenantKind = "personal" | "space";
+
+/** A space has no user row, so a lookup that asks for "the user of this tenant" has no answer there. */
+export class SpaceTenantUserLookupError extends Error {
+  constructor(lookup: string) {
+    super(`${lookup} asks for the user of the tenant, and a space tenant has none`);
+    this.name = "SpaceTenantUserLookupError";
+  }
+}
+
+type TenantUserRow = { kind: unknown; user_id: string | null; user_locale: string | null; space_locale: string | null };
+
+function checkedTenantKind(value: unknown): TenantKind {
+  if (value !== "personal" && value !== "space") throw new Error("Unknown value in column tenants.kind");
+  return value;
+}
+
+async function readCurrentTenant(client: Pool | PoolClient) {
+  const { rows } = await client.query<TenantUserRow>(
+    `SELECT t.kind, u.id AS user_id, u.locale AS user_locale, p.locale AS space_locale
+       FROM tenants t
+       LEFT JOIN users u ON u.tenant_id = t.id
+       LEFT JOIN space_profiles p ON p.tenant_id = t.id
+      WHERE t.id = (SELECT app_tenant_default())
+      LIMIT 1`,
   );
-  return rows[0] ? rows[0].id : null;
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    kind: checkedTenantKind(row.kind),
+    userId: row.user_id,
+    userLocale: row.user_locale,
+    spaceLocale: row.space_locale,
+  };
+}
+
+/** The kind of the tenant in scope; `null` outside a tenant scope. */
+export async function getTenantKind(client: Pool | PoolClient): Promise<TenantKind | null> {
+  return (await readCurrentTenant(client))?.kind ?? null;
+}
+
+/** Throws `SpaceTenantUserLookupError` for `lookup` when the tenant in scope is a space. */
+export async function assertPersonalTenant(client: Pool | PoolClient, lookup: string): Promise<void> {
+  if ((await getTenantKind(client)) === "space") throw new SpaceTenantUserLookupError(lookup);
+}
+
+/**
+ * The user of a personal tenant, `null` without one or outside a tenant scope. Throws
+ * `SpaceTenantUserLookupError` in a space.
+ */
+export async function getTenantUserId(client: Pool | PoolClient): Promise<string | null> {
+  const tenant = await readCurrentTenant(client);
+  if (tenant?.kind === "space") throw new SpaceTenantUserLookupError("getTenantUserId");
+  return tenant?.userId ?? null;
+}
+
+/**
+ * The language of the content stored in the tenant: the user's `locale` in a personal tenant and the
+ * profile's in a space. `null` outside a tenant scope, without a user or a profile.
+ */
+export async function getTenantLocale(client: Pool | PoolClient): Promise<string | null> {
+  const tenant = await readCurrentTenant(client);
+  if (!tenant) return null;
+  return tenant.kind === "space" ? tenant.spaceLocale : tenant.userLocale;
+}
+
+/**
+ * The person responsible for the tenant: the user of a personal tenant, the active owner of a space.
+ * `null` without one or outside a tenant scope.
+ */
+export async function getTenantOwnerUserId(client: Pool | PoolClient): Promise<string | null> {
+  const tenant = await readCurrentTenant(client);
+  if (!tenant) return null;
+  if (tenant.kind === "personal") return tenant.userId;
+  const { rows } = await client.query<{ user_id: string }>(
+    `SELECT user_id FROM tenant_memberships
+      WHERE tenant_id = (SELECT app_tenant_default()) AND role = 'owner' AND state = 'active'`,
+  );
+  return rows[0]?.user_id ?? null;
+}
+
+/**
+ * In a space, holds the rows of every active membership `FOR SHARE`, in `user_id` order, until the transaction ends;
+ * nothing in a personal tenant. A writer of something that an ownership transfer moves calls it in its write's
+ * transaction before it names the owner: it then reads the owner a running transfer committed, and a later transfer
+ * waits and sees what it wrote.
+ */
+export async function holdSpaceOwner(client: Pool | PoolClient): Promise<void> {
+  if ((await getTenantKind(client)) !== "space") return;
+  await client.query(
+    `SELECT 1 FROM tenant_memberships
+      WHERE tenant_id = (SELECT app_tenant_default()) AND state = 'active'
+      ORDER BY user_id
+        FOR SHARE`,
+  );
+}
+
+/**
+ * Who is told about the failure of work `userId` started: that user while they are an active member of the tenant in
+ * scope, otherwise the tenant's owner.
+ */
+export async function getActiveMemberOrOwnerUserId(
+  client: Pool | PoolClient,
+  userId: string | null,
+): Promise<string | null> {
+  if (userId !== null) {
+    const { rows } = await client.query(
+      `SELECT 1 FROM tenant_memberships
+        WHERE tenant_id = (SELECT app_tenant_default()) AND user_id = $1 AND state = 'active'`,
+      [userId],
+    );
+    if (rows.length > 0) return userId;
+  }
+  return getTenantOwnerUserId(client);
 }
 
 /** Operator-alert recipients. Reads across tenants, so the caller must be in a system scope. */
@@ -106,12 +212,11 @@ export async function listAdminRecipients(
   return rows.map((row) => ({ userId: row.user_id, tenantId: row.tenant_id }));
 }
 
-/** Same recipient rule and `null` cases as `getTenantUserId`. */
+/** The locale of the user of a personal tenant. Same `null` cases and space failure as `getTenantUserId`. */
 export async function getTenantUserLocale(client: Pool | PoolClient): Promise<string | null> {
-  const { rows } = await client.query<{ locale: string }>(
-    `SELECT locale FROM users WHERE tenant_id = (SELECT app_tenant_default())`,
-  );
-  return rows[0] ? rows[0].locale : null;
+  const tenant = await readCurrentTenant(client);
+  if (tenant?.kind === "space") throw new SpaceTenantUserLookupError("getTenantUserLocale");
+  return tenant?.userLocale ?? null;
 }
 
 export async function updateUserPasswordHash(
@@ -119,7 +224,10 @@ export async function updateUserPasswordHash(
   id: string,
   passwordHash: string,
 ): Promise<void> {
-  await client.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [passwordHash, id]);
+  requireAffectedRows(
+    await client.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [passwordHash, id]),
+    "the users password hash update",
+  );
 }
 
 /** `null` when nothing changed (same locale or no such user); a returned row means this call changed it. */

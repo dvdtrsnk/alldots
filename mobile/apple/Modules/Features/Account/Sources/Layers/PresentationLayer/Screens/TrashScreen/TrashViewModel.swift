@@ -78,12 +78,21 @@ extension TrashViewModel {
     /// The words of a restore: where the one restored item went, how many were restored, and how many were refused.
     static func notice(restored: Int, refused: Int, databaseName: String?) -> String {
         if refused > 0 {
-            return String(format: String(localized: "trash.notice.partial", bundle: .module), restored, refused)
+            return String(
+                format: String(localized: "trash.notice.partial", bundle: .module),
+                locale: .current,
+                restored,
+                refused
+            )
         }
         if restored == 1, let databaseName {
-            return String(format: String(localized: "trash.notice.into", bundle: .module), databaseName)
+            return String(
+                format: String(localized: "trash.notice.into", bundle: .module),
+                locale: .current,
+                databaseName
+            )
         }
-        return String(format: String(localized: "trash.notice.restored", bundle: .module), restored)
+        return String(format: String(localized: "trash.notice.restored", bundle: .module), locale: .current, restored)
     }
 }
 

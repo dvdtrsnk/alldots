@@ -30,6 +30,12 @@ export {
   createTaskRecurrenceSkipRouteHandler,
 } from "../tasks/taskRecurrenceRoutes.js";
 export { createTaskSeriesPatchRouteHandler } from "../tasks/taskSeriesRoutes.js";
+export {
+  createHabitDetailRouteHandler,
+  createHabitsListRouteHandler,
+  createTaskHabitDisableRouteHandler,
+  createTaskHabitEnableRouteHandler,
+} from "../tasks/taskHabitRoutes.js";
 export { createTaskOccurrenceMaterializeRouteHandler } from "../tasks/taskOccurrenceRoutes.js";
 export {
   createTaskHostEventPutRouteHandler,
@@ -81,7 +87,20 @@ export {
   createSplitEventSeriesRouteHandler,
 } from "../calendar/eventSeriesRouteHandlers.js";
 export { createEnsureEventPageRouteHandler } from "../calendar/eventPageRouteHandler.js";
+export {
+  createAttachEventToSpaceRouteHandler,
+  createEventBindingsRouteHandler,
+} from "../calendar/calendarBindingRouteHandlers.js";
+export {
+  createAcceptEventMergeProposalRouteHandler,
+  createDismissEventMergeProposalRouteHandler,
+  createEventMergeProposalsRouteHandler,
+} from "../calendar/eventMergeProposalRouteHandlers.js";
 export { createRemindersFeedRouteHandler } from "../calendar/remindersFeedRouteHandler.js";
+export {
+  createCopyMcpServerToSpaceRouteHandler,
+  createMcpServerListRouteHandler,
+} from "../mcp/mcpServerRouteHandlers.js";
 
 type QuickFilters = NonNullable<ModuleDatabaseDescriptor["quickFilters"]>;
 
@@ -390,6 +409,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/projects/:id/agent-guidance",
       handlerExport: "createProjectAgentGuidanceReadRouteHandler",
+      space: "read",
       justification: "single-consumer-read",
     },
     {
@@ -397,6 +417,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/projects/:id/agent-guidance",
       handlerExport: "createProjectAgentGuidanceSaveRouteHandler",
+      space: "write",
       justification: "transactional-semantics",
     },
     {
@@ -404,6 +425,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/projects/:id/agent-guidance/drift",
       handlerExport: "createProjectGuidanceDriftReadRouteHandler",
+      space: "read",
       // The AGENT page's drift cards: active findings with the guidance version they resolve against.
       justification: "single-consumer-read",
     },
@@ -412,6 +434,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/agent-guidance-drift/:id/resolve",
       handlerExport: "createResolveGuidanceDriftFindingRouteHandler",
+      space: "write",
       justification: "transactional-semantics",
     },
     {
@@ -419,6 +442,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/tasks/:id/recurrence",
       handlerExport: "createTaskRecurrenceSetRouteHandler",
+      space: "write",
       // The series row and the task's series properties change together under the task and series locks.
       justification: "transactional-semantics",
     },
@@ -427,6 +451,7 @@ export const manifest: ModuleManifest = {
       method: "DELETE",
       path: "/api/tasks/:id/recurrence",
       handlerExport: "createTaskRecurrenceClearRouteHandler",
+      space: "write",
       // Deactivating the series and clearing the task's series properties commit together.
       justification: "transactional-semantics",
     },
@@ -435,6 +460,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/tasks/:id/recurrence/skip",
       handlerExport: "createTaskRecurrenceSkipRouteHandler",
+      space: "write",
       // The next date is computed from the series row read under the task and series locks the move commits with.
       justification: "transactional-semantics",
     },
@@ -443,14 +469,53 @@ export const manifest: ModuleManifest = {
       method: "PATCH",
       path: "/api/tasks/series/:seriesId",
       handlerExport: "createTaskSeriesPatchRouteHandler",
+      space: "write",
       // The series template and its open occurrences change together under the occurrence and series locks.
       justification: "transactional-semantics",
+    },
+    {
+      name: "enableTaskHabit",
+      method: "PUT",
+      path: "/api/tasks/series/:seriesId/habit",
+      handlerExport: "createTaskHabitEnableRouteHandler",
+      space: "read",
+      // The habit row is written under the occurrence and series locks, so a rule change cannot slip between the
+      // schedule it records and the series row.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "disableTaskHabit",
+      method: "DELETE",
+      path: "/api/tasks/series/:seriesId/habit",
+      handlerExport: "createTaskHabitDisableRouteHandler",
+      space: "read",
+      // Ending the habit takes the same occurrence and series locks as every other write to the series.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "listHabits",
+      method: "GET",
+      path: "/api/habits",
+      handlerExport: "createHabitsListRouteHandler",
+      space: "read",
+      // Every habit's days and streaks come from its schedule epochs joined with the stored occurrences of its series.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "getHabit",
+      method: "GET",
+      path: "/api/habits/:seriesId",
+      handlerExport: "createHabitDetailRouteHandler",
+      space: "read",
+      // One habit with a longer window of days than the list carries.
+      justification: "single-consumer-read",
     },
     {
       name: "materializeTaskOccurrence",
       method: "POST",
       path: "/api/tasks/series/:seriesId/occurrences/:date",
       handlerExport: "createTaskOccurrenceMaterializeRouteHandler",
+      space: "write",
       // Finding or creating the occurrence's item and writing it commit together under the item and series locks.
       justification: "transactional-semantics",
     },
@@ -459,6 +524,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/tasks/:id/host-events/:eventId",
       handlerExport: "createTaskHostEventPutRouteHandler",
+      space: "write",
       // Writes a system-owned edge with server-filled metadata (`addedAt`), which the generic relation endpoint
       // refuses and cannot fill.
       justification: "transactional-semantics",
@@ -468,6 +534,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/tasks/:id/completed-in-event/:eventId",
       handlerExport: "createTaskCompleteInEventRouteHandler",
+      space: "write",
       // Writes the system-owned `completedInEvent` edge, which the generic relation endpoint refuses, and the task's
       // status in one transaction.
       justification: "transactional-semantics",
@@ -477,6 +544,7 @@ export const manifest: ModuleManifest = {
       method: "DELETE",
       path: "/api/tasks/:id/host-events/:eventId",
       handlerExport: "createTaskHostEventRemoveRouteHandler",
+      space: "write",
       // Removes a system-owned edge, which the generic relation endpoint refuses.
       justification: "transactional-semantics",
     },
@@ -485,6 +553,7 @@ export const manifest: ModuleManifest = {
       method: "DELETE",
       path: "/api/tasks/:id/host-events",
       handlerExport: "createTaskHostEventsClearRouteHandler",
+      space: "write",
       // Removes every host event edge and writes the task's new date and time in one transaction.
       justification: "transactional-semantics",
     },
@@ -493,6 +562,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/tasks/:id/day-time/:day",
       handlerExport: "createTaskDayTimeRouteHandler",
+      space: "write",
       // Writes the system-owned trail (`sinceTime`) and the task's own time in one transaction.
       justification: "transactional-semantics",
     },
@@ -515,6 +585,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/transcriptions",
       handlerExport: "createCreateTranscriptionRouteHandler",
+      space: "write",
       // The existing-job check and the enqueue must commit together (dedup).
       justification: "transactional-semantics",
     },
@@ -523,6 +594,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/transcriptions/:id/rerun",
       handlerExport: "createRerunTranscriptionRouteHandler",
+      space: "write",
       // The `locked` check and the enqueue commit together (a locked row is never rerun); no item is written.
       justification: "transactional-semantics",
     },
@@ -531,6 +603,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/transcripts",
       handlerExport: "createTranscriptListRouteHandler",
+      space: "read",
       // The recordings lists: joins each transcript with its event, pairing card, open speaker cards and
       // automation state in one statement.
       justification: "single-consumer-read",
@@ -540,6 +613,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/transcripts/:id",
       handlerExport: "createTranscriptDetailRouteHandler",
+      space: "read",
       justification: "single-consumer-read",
     },
     {
@@ -547,6 +621,7 @@ export const manifest: ModuleManifest = {
       method: "DELETE",
       path: "/api/transcripts/:id",
       handlerExport: "createTranscriptDeleteRouteHandler",
+      space: "write",
       // The transcript, its source Files item and its open cards change together in one transaction.
       justification: "transactional-semantics",
     },
@@ -555,6 +630,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/transcripts/:id/speakers",
       handlerExport: "createTranscriptSpeakersRouteHandler",
+      space: "read",
       // A transcript's speaker labels: computed segment keys joined with `speakers` edge metadata and People names.
       justification: "single-consumer-read",
     },
@@ -563,6 +639,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/transcript-summaries",
       handlerExport: "createTranscriptSummariesRouteHandler",
+      space: "read",
       // The journal day: counts the transcripts of each of the day's events in one statement.
       justification: "single-consumer-read",
     },
@@ -571,6 +648,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/transcripts/:id/action-items/:actionItemId/state",
       handlerExport: "createTranscriptActionItemStateRouteHandler",
+      space: "write",
       // Action-item check, owner lookup and state write commit together under the transcript's row lock; the
       // state is no item property.
       justification: "transactional-semantics",
@@ -589,6 +667,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/events/:id/people",
       handlerExport: "createReplaceEventPeopleRouteHandler",
+      space: "write",
       // The participant-edge diff and the invitation jobs commit together under the Event's row lock; the
       // invitations use the system writer kind.
       justification: "transactional-semantics",
@@ -598,6 +677,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/events/:id/people/:personId/invite",
       handlerExport: "createInviteEventPersonRouteHandler",
+      space: "write",
       // The pending invitation, the missing organizer edge and the `REQUEST` job commit together under the
       // Event's row lock.
       justification: "transactional-semantics",
@@ -607,6 +687,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/events/:id/tasks",
       handlerExport: "createEventTasksRouteHandler",
+      space: "read",
       // An Event's task rows: each task's state relative to the Event plus open and total counts.
       justification: "single-consumer-read",
     },
@@ -615,6 +696,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/calendar/items/:id/duplicate",
       handlerExport: "createDuplicateCalendarItemRouteHandler",
+      space: "write",
       // The copy and its edges commit together under the source's row lock, with the request's idempotency key.
       justification: "transactional-semantics",
     },
@@ -623,6 +705,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/events/series/:seriesId/occurrences/:date",
       handlerExport: "createMaterializeEventOccurrenceRouteHandler",
+      space: "write",
       // The existence check, the copy of the series Event and its edges commit together under the occurrence's
       // advisory lock.
       justification: "transactional-semantics",
@@ -632,6 +715,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/events/series/:seriesId/end",
       handlerExport: "createEndEventSeriesRouteHandler",
+      space: "write",
       // The series' end and the trash of its later occurrence items commit together under the series' row lock.
       justification: "transactional-semantics",
     },
@@ -640,8 +724,52 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/events/series/:seriesId/split",
       handlerExport: "createSplitEventSeriesRouteHandler",
+      space: "write",
       // The new series with its edges, its re-pointed occurrence items and the old series' end commit together
       // under the old series' row lock; the occurrence identity is system-owned.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "attachEventToSpace",
+      method: "POST",
+      path: "/api/events/:id/attach-to-space",
+      handlerExport: "createAttachEventToSpaceRouteHandler",
+      // The space Events with their binding and the move of the remote states with the removal of the personal
+      // Events commit in one transaction per tenant, retried by the idempotency key of each personal Event.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "readEventBindings",
+      method: "GET",
+      path: "/api/events/:id/bindings",
+      handlerExport: "createEventBindingsRouteHandler",
+      space: "read",
+      // The calendar bindings of a space Event with the setting of its source of truth.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "readEventMergeProposals",
+      method: "GET",
+      path: "/api/events/:id/merge-proposals",
+      handlerExport: "createEventMergeProposalsRouteHandler",
+      // The open proposals to merge a personal Event into a space Event, with the names read in each space.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "acceptEventMergeProposal",
+      method: "POST",
+      path: "/api/calendar/merge-proposals/:id/accept",
+      handlerExport: "createAcceptEventMergeProposalRouteHandler",
+      // The pairing of the personal Event into the space Event, the proposal's decision and its notification's
+      // resolution commit in one transaction of the personal tenant.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "dismissEventMergeProposal",
+      method: "POST",
+      path: "/api/calendar/merge-proposals/:id/dismiss",
+      handlerExport: "createDismissEventMergeProposalRouteHandler",
+      // The proposal's decision and its notification's resolution commit together.
       justification: "transactional-semantics",
     },
     {
@@ -649,6 +777,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/events/pages/:ref",
       handlerExport: "createEnsureEventPageRouteHandler",
+      space: "read",
       // The lookup of an event's page and its create commit together under the occurrence's or the subscribed
       // event's advisory lock.
       justification: "transactional-semantics",
@@ -658,6 +787,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/transcripts/:id/action-items/:actionItemId/task",
       handlerExport: "createTranscriptActionItemTaskRouteHandler",
+      space: "write",
       // The live-task check, the task with its `sourceEvents` edge and the `added` state commit together under
       // the transcript's row lock.
       justification: "transactional-semantics",
@@ -667,6 +797,7 @@ export const manifest: ModuleManifest = {
       method: "DELETE",
       path: "/api/transcripts/:id/action-items/:actionItemId/task",
       handlerExport: "createTranscriptActionItemTaskRemoveRouteHandler",
+      space: "write",
       // Trashing the task and removing the `added` state commit together under the transcript's row lock.
       justification: "transactional-semantics",
     },
@@ -675,6 +806,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/events/:id/transcript-action-items",
       handlerExport: "createEventTranscriptActionItemsRouteHandler",
+      space: "read",
       // An Event's task proposals: every transcript's rendered action items with their states and the tenant's
       // own person.
       justification: "single-consumer-read",
@@ -684,6 +816,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/transcripts/:id/speakers/:speaker",
       handlerExport: "createTranscriptSpeakerAssignRouteHandler",
+      space: "write",
       // Removing the key's old edge, the new edge, the Event participant edge and settling the speaker's card
       // commit together under the transcript's row lock.
       justification: "transactional-semantics",
@@ -693,6 +826,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/transcripts/:id/speaker-candidates",
       handlerExport: "createTranscriptSpeakerCandidatesRouteHandler",
+      space: "read",
       // The speaker picker: the Event's participants with invitation state, mapped speaker and the tenant's own person.
       justification: "single-consumer-read",
     },
@@ -701,8 +835,27 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/calendar/reminders",
       handlerExport: "createRemindersFeedRouteHandler",
+      space: "read",
       // The phone's local scheduler: what fires in the next hours, from each Event's and Task's calendar `notify`.
       justification: "single-consumer-read",
+    },
+    {
+      name: "listMcpServers",
+      method: "GET",
+      path: "/api/mcp-servers",
+      handlerExport: "createMcpServerListRouteHandler",
+      space: "owner",
+      // Name, switch, address and sync state of each server, parsed out of the stored connection.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "copyMcpServerToSpace",
+      method: "POST",
+      path: "/api/mcp-servers/:id/copy-to-space",
+      handlerExport: "createCopyMcpServerToSpaceRouteHandler",
+      // Reads the personal tenant and writes the space, the server with its credential and queued sync in one
+      // transaction there.
+      justification: "transactional-semantics",
     },
   ],
   editorSchemas: SYSTEM_DATABASES_EDITOR_SCHEMAS,

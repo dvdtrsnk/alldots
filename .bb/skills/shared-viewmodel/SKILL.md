@@ -90,7 +90,7 @@ the build on every consumer instead of falling through silently.
 
 ## 2. Hosting: who owns the instance, and who closes it
 
-| | Android | Apple (one SwiftUI codebase, iOS and macOS) |
+| | Android | Apple, iPhone and iPad app |
 |---|---|---|
 | Created by | `koinViewModel<XViewModel>()` in the app's tab host (`HomeTabHost.kt`, `SettingsTabHost.kt`), from the `viewModel { get<HomeSDK>().xViewModel() }` entries in `AppModule.kt` | the feature's `XScreenFactory`, inside the `@StateObject(wrappedValue:)` autoclosure of the screen |
 | Owner | the `ViewModelStore` of the screen's navigation entry | the feature's `ObservableObject` ViewModel, which holds `any XScreenModel`, a CoreKit bridge |
@@ -98,6 +98,11 @@ the build on every consumer instead of falling through silently.
 | Effects | `CollectEffects(viewModel.effects, router::handle)`, only while STARTED, on `Dispatchers.Main.immediate` | `model.observe(onState:onEffect:)`, then the feature ViewModel's `route(_:)` calls the router |
 | Closing | the store clears it when the entry leaves the back stack; Android never calls `close()` | the bridge's `deinit { lease.close() }` calls the Kotlin `close()` exactly once |
 | Previews and tests | layouts take literal state; router mappings have JVM tests | `Scripted*ScreenModel`, which never starts the Kotlin runtime |
+
+A page of the Mac app has no ViewModel of its own: it holds the same bridge in MacKit's
+`ScreenStore`, made in `@StateObject(wrappedValue:)`, follows it with `.observing(store)` and
+maps effects to `MacNavigator` (`apple-swiftui` §0). Its tests take the models from
+`ScriptedScreenModelFactory`.
 
 The feature never sees a Kotlin type on Apple. CoreKit is the only module
 whose sources import `SharedSDK`; only its test target, `CoreKitTests`, imports

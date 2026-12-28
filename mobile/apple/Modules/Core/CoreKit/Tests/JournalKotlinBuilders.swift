@@ -5,25 +5,6 @@ import SharedSDK
 enum JournalKotlin {
 
     // MARK: - Builders
-    static func run(
-        _ text: String,
-        bold: Bool = false,
-        link: String? = nil
-    ) -> SharedSDK.JournalRun {
-        SharedSDK.JournalRun(text: text, bold: bold, italic: false, code: false, link: link)
-    }
-
-    static func block(
-        index: Int32,
-        kind: SharedSDK.JournalBlockKind,
-        runs: [SharedSDK.JournalRun] = [],
-        pageId: String? = nil
-    ) -> SharedSDK.JournalBlock {
-        SharedSDK.JournalBlock(
-            index: index, kind: kind, indent: 1, done: true, ordinal: 0, runs: runs, pageId: pageId
-        )
-    }
-
     static func state(
         _ phase: SharedSDK.JournalPhase,
         failure: SharedSDK.FailureKind? = nil,
@@ -37,7 +18,9 @@ enum JournalKotlin {
         shown: SharedSDK.JournalSelection? = nil,
         before: SharedSDK.JournalPeriodContent? = nil,
         after: SharedSDK.JournalPeriodContent? = nil,
-        attachment: SharedSDK.AttachmentPreviewState? = nil
+        attachment: SharedSDK.AttachmentPreviewState? = nil,
+        transcriptsEnabled: Bool = false,
+        unavailableProjects: [String] = []
     ) -> SharedSDK.JournalState {
         SharedSDK.JournalState(
             phase: phase,
@@ -54,19 +37,22 @@ enum JournalKotlin {
             shown: shown,
             before: before,
             after: after,
-            attachment: attachment
+            attachment: attachment,
+            transcriptsEnabled: transcriptsEnabled,
+            unavailableProjects: unavailableProjects
         )
     }
 
     static func event(
         start: Int32? = nil,
         end: Int32? = nil,
-        allDay: Bool = false
+        allDay: Bool = false,
+        spaceId: String? = nil
     ) -> SharedSDK.JournalEventState {
         SharedSDK.JournalEventState(
             id: "e1", title: "Standup", startMinutes: start.map { KotlinInt(int: $0) },
             endMinutes: end.map { KotlinInt(int: $0) }, allDay: allDay, place: "Office",
-            projectName: "Alldots", projectColor: "#007AFF", hasTranscript: true
+            projectName: "Alldots", projectColor: "#007AFF", hasTranscript: true, spaceId: spaceId
         )
     }
 

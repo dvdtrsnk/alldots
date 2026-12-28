@@ -112,6 +112,18 @@ class CollectionSectionsTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `an item moved on the answer of its last move names the section it is shown in`() = runTest(dispatcher) {
+        val vm = open(tagged("p1", "Alpha", "a"))
+        fake.updateAnswer = { RepositoryResult.Content(tagged("p1", "Alpha", "b").copy(version = "v2")) }
+        vm.onAction(CollectionAction.MoveToSection("p1", "a", "b"))
+        runCurrent()
+        vm.onAction(CollectionAction.MoveToSection("p1", "b", "a"))
+        runCurrent()
+        val shown = mapOf("tags" to FieldValue.Choices(listOf("b")))
+        assertEquals<List<Map<String, FieldValue?>?>>(listOf(null, shown), fake.updatedOver)
+        vm.close()
+    }
+
     @Test fun `a board keeps its status columns and moves nothing`() = runTest(dispatcher) {
         val vm = open(tagged("p1", "Alpha", "a"))
         vm.onAction(CollectionAction.SelectLayout(CollectionLayout.BOARD))
@@ -223,6 +235,25 @@ class CollectionSectionsTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `the state names the property a section is a value of and none for other sections`() =
+        runTest(dispatcher) {
+            val vm = open(tagged("p1", "Alpha", "a"))
+            assertEquals("tags", vm.state.value.sectionPropertyKey)
+            vm.onAction(CollectionAction.SelectLayout(CollectionLayout.BOARD))
+            runCurrent()
+            assertEquals("status", vm.state.value.sectionPropertyKey)
+            vm.close()
+
+            val plain = open(tagged("p1", "Alpha", "a"), schema = testSchema)
+            plain.onAction(CollectionAction.SelectSort(SortAxis.TITLE))
+            runCurrent()
+            assertNull(plain.state.value.sectionPropertyKey)
+            plain.onAction(CollectionAction.SelectSort(SortAxis.GROUP))
+            runCurrent()
+            assertEquals("status", plain.state.value.sectionPropertyKey)
+            plain.close()
+        }
+
     @Test fun `a database without the declaration is sectioned as before and reads no facet`() = runTest(dispatcher) {
         val vm = open(tagged("p1", "Alpha", "a"), schema = testSchema)
         assertTrue(vm.state.value.sections.none { it.kind == SectionKind.UNSORTED })
@@ -258,6 +289,20 @@ class CollectionSectionsTest : MainDispatcherTest() {
             assertNull(vm.state.value.writeFailure)
             vm.close()
         }
+
+    @Test fun `a moved item that only the queue knows keeps the values its answer leaves out`() = runTest(dispatcher) {
+        val vm = open(tagged("p1", "Alpha", "a"))
+        fake.updateAnswer = {
+            val made = tagged("p1", "Alpha", "b")
+            RepositoryResult.Content(made.copy(values = made.values.filterKeys { it == "tags" }, version = "queued"))
+        }
+        vm.onAction(CollectionAction.MoveToSection("p1", from = "a", to = "b"))
+        runCurrent()
+        val row = vm.state.value.sections.first { it.key == "b" }.rows.single()
+        assertEquals("Alpha", row.title)
+        assertEquals("inProgress", row.group?.key)
+        vm.close()
+    }
 
     @Test fun `moving to a tag the item already holds only removes the one it left`() = runTest(dispatcher) {
         fake.updateAnswer = { RepositoryResult.Content(tagged("p1", "Alpha", "b")) }

@@ -9,7 +9,13 @@ import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { seedSystem } from "../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  enableAppModulesForTest,
+} from "../testSupport/testDb.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcription/transcriptionJob.js";
 
 // The lock order of the trash of an Event against the removal of a transcript's `event` edge: the trash
@@ -56,6 +62,7 @@ async function buildWorld(): Promise<World> {
   const tenant = await createTestTenant(admin);
   return runInTenant(tenant, async () => {
     await seedSystem(fixture.pool, createViewTypeRegistry());
+    await enableAppModulesForTest(fixture.pool, "transcripts");
     const databases = await fixture.cp.listDatabases();
     const database = (moduleId: string): string => {
       const found = databases.find((entry) => entry.ownerModuleId === moduleId);

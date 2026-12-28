@@ -16,6 +16,7 @@ import { getSystemSettingsDatabaseId, getSystemSettingsItemId } from "../../syst
 import {
   createRuntimeRolePool,
   createTestTenant,
+  enableAppModulesForTest,
   getTestPool,
   resetDatabase,
   withTenantTransaction,
@@ -142,8 +143,12 @@ function world(tenantId: string) {
     return edge.id;
   }
 
-  /** A transcript as the transcription process writes it: `status` is its property, which a user's write may not set. */
+  /**
+   * A transcript as the transcription process writes it: `status` is its property, which a user's write may not set.
+   * The timeline shows a transcript only while the `transcripts` app module is on, so this switches it on.
+   */
   async function createTranscript(properties: Record<string, unknown>): Promise<string> {
+    await inTenant(() => enableAppModulesForTest(dataPool, "transcripts"));
     const id = await databaseId("transcripts");
     const item = await inTenant(() =>
       withTransaction(dataPool, (client) =>

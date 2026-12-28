@@ -1,7 +1,10 @@
 import { createRelationPropertyWithClient } from "../chokePoint/relationPropertyWrites.js";
 import type { Pool, PoolClient } from "pg";
 import { ModuleRegistry } from "@alldots/module-registry";
-import { withTransaction } from "../db/pool.js";
+import type { SupportedLocale } from "../auth/locales.js";
+import { getTenantKind } from "../auth/usersStore.js";
+import { requireAffectedRows, withTransaction } from "../db/pool.js";
+import { getSpaceProfile, insertSpaceProfileIfAbsent } from "../tenancy/spaceProfilesStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
@@ -11,6 +14,7 @@ import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { DRIFT_CHECK_ACTION_ID } from "../manifest/driftCheck.js";
 import { MODULE_REGISTRY_CHECK_DRIFT_ACTION_ID } from "../manifest/moduleRegistryDriftCheck.js";
 import { DEFAULT_TIMEZONE, SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
+import { SPACE_SETTINGS_OWNER_PROCESS } from "../tenancy/spaceSettingsGuard.js";
 import { registerTemporalSwitcherViewType } from "../views/temporalSwitcherViewType.js";
 import { registerLibraryGridViewType } from "../views/libraryGridViewType.js";
 import { registerMailboxClientViewType } from "../views/mailboxClientViewType.js";
@@ -26,7 +30,6 @@ import {
   TRANSCRIPT_FINALIZED_AT_COMPUTED_KEY,
   TRANSCRIPT_SEGMENTS_COMPUTED_KEY,
   TRANSCRIPT_LANGUAGE_COMPUTED_KEY,
-  TRANSCRIPT_SUMMARY_BY_INSTRUCTION_COMPUTED_KEY,
   TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY,
   TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY,
   TRANSCRIPTION_EVENT_RECOMMENDATION_COMPUTED_KEY,
@@ -38,17 +41,18 @@ import {
 } from "../transcription/transcriptionActions.js";
 import { seedTenDatabasesInTransaction } from "./seedTenDatabases.js";
 import { TASKS_DAY_ROLLOVER_ACTION_ID, TASKS_DAY_ROLLOVER_HEARTBEAT } from "../tasks/tasksDayRolloverAction.js";
-import { ensureJournalWeeklyCleanupHeartbeat } from "../journal/journalWeeklyCleanupAction.js";
+import { createJournalWeeklyCleanupHeartbeat } from "../journal/journalWeeklyCleanupAction.js";
 import { seedLibraryModuleInTransaction } from "./seedLibraryModule.js";
-import { seedEmailModuleInTransaction } from "./seedEmailModule.js";
+import { seedEmailModuleInTransaction, seedSharedMailDatabasesInTransaction } from "./seedEmailModule.js";
 import { seedInboxPipelineInTransaction } from "./seedInboxPipeline.js";
 import { INBOX_MODULE_ID } from "./inboxPipelineKeys.js";
 import { SEEDED_DEFAULT_INBOX_TYPES_KEY, SEEDED_DEFAULT_INBOX_TYPES_NAME } from "../inbox/defaultInboxTypes.js";
-import { seedMcpModuleInTransaction } from "./seedMcpModule.js";
+import { seedMcpModuleInTransaction, seedMcpServersDatabaseInTransaction } from "./seedMcpModule.js";
 import { seedCalendarsInTransaction } from "./seedCalendars.js";
 import { seedInvitationsDatabaseInTransaction } from "./seedInvitationsDatabase.js";
 import { seedRecipesModuleInTransaction } from "./seedRecipesModule.js";
 import { seedSleepModuleInTransaction } from "./seedSleepModule.js";
+import { seedAppBlockingModuleInTransaction } from "./seedAppBlockingModule.js";
 import { seedAppModules } from "../appModules/appModulesStore.js";
 import { SYSTEM_PROJECT_AGENT_GUIDANCE_SEED_TEXTS } from "./systemProjectAgentGuidance.js";
 
@@ -92,10 +96,19 @@ async function lockTenantSeedInTransaction(client: PoolClient, caller: string): 
   return tenantId;
 }
 
+export interface SeedSystemOptions {
+  /** The System settings time zone of a space; a personal tenant always starts with `DEFAULT_TIMEZONE`. */
+  spaceTimezone?: string;
+  /** Written with the seed when the space has no profile, so the space has its profile exactly when it is seeded. */
+  spaceProfile?: { name: string; locale: SupportedLocale };
+  /** Runs first in the seed's transaction, before it takes a lock; a throw writes nothing. */
+  beforeSeed?: (client: PoolClient) => Promise<void>;
+}
+
 /**
  * Seeds every system database of the caller's tenant through the raw stores (the choke point refuses
- * locked/system databases). Idempotent and concurrency-safe under the per-tenant advisory lock: exactly one
- * of two concurrent calls resolves `"created"`.
+ * locked/system databases). A space gets the smaller seed of `seedSpaceInTransaction`. Idempotent and
+ * concurrency-safe under the per-tenant advisory lock: exactly one of two concurrent calls resolves `"created"`.
  *
  * A server should pass its shared registries so the types and keys registered here reach its choke point.
  */
@@ -103,10 +116,11 @@ export async function seedSystem(
   pool: Pool,
   viewTypeRegistry: ViewTypeRegistry = createViewTypeRegistry(),
   computedKeyRegistry: ComputedKeyRegistry = createComputedKeyRegistry(),
+  options: SeedSystemOptions = {},
 ): Promise<"created" | "already-seeded"> {
   const moduleRegistry = await prepareSeedRegistries(viewTypeRegistry, computedKeyRegistry);
   return withTransaction(pool, (client) =>
-    seedSystemInTransaction(client, viewTypeRegistry, computedKeyRegistry, moduleRegistry),
+    seedSystemInTransaction(client, viewTypeRegistry, computedKeyRegistry, moduleRegistry, options),
   );
 }
 
@@ -129,7 +143,6 @@ async function prepareSeedRegistries(
   computedKeyRegistry.add(TRANSCRIPTION_PREPARE_COMPUTED_KEY);
   computedKeyRegistry.add(TRANSCRIPTION_DIARIZE_COMPUTED_KEY);
   computedKeyRegistry.add(TRANSCRIPTION_ASR_COMPUTED_KEY);
-  computedKeyRegistry.add(TRANSCRIPT_SUMMARY_BY_INSTRUCTION_COMPUTED_KEY);
   computedKeyRegistry.add(TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY);
   computedKeyRegistry.add(TRANSCRIPT_LANGUAGE_COMPUTED_KEY);
   computedKeyRegistry.add(TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY);
@@ -147,7 +160,9 @@ async function seedSystemInTransaction(
   viewTypeRegistry: ViewTypeRegistry,
   computedKeyRegistry: ComputedKeyRegistry,
   moduleRegistry: ModuleRegistry,
+  options: SeedSystemOptions,
 ): Promise<"created" | "already-seeded"> {
+  await options.beforeSeed?.(client);
   // Before the guard, so a concurrent seed waits here and then sees this one's rows.
   await lockTenantSeedInTransaction(client, "seedSystem");
   const existingSettings = await client.query(`SELECT id FROM databases WHERE owner_module_id = $1 AND system`, [
@@ -155,11 +170,17 @@ async function seedSystemInTransaction(
   ]);
   if ((existingSettings.rowCount ?? 0) > 0) return "already-seeded";
 
+  if ((await getTenantKind(client)) === "space") {
+    await seedSpaceInTransaction(client, viewTypeRegistry, computedKeyRegistry, moduleRegistry, options);
+    return "created";
+  }
+
   const tenDatabases = await seedTenDatabasesInTransaction(
     client,
     viewTypeRegistry,
     computedKeyRegistry,
     moduleRegistry,
+    "personal",
   );
   const projectsDb = tenDatabases.projects;
 
@@ -308,7 +329,7 @@ async function seedSystemInTransaction(
     actionConfig: { tasksDatabaseId: tenDatabases.tasks.id },
   });
   // Sunday evening: asks the assistant to tidy the Journal.
-  await ensureJournalWeeklyCleanupHeartbeat(client, alldotsProject.id);
+  await createJournalWeeklyCleanupHeartbeat(client, alldotsProject.id);
 
   // Needs Journal, Transcripts, Threads and the Alldots project item.
   await seedInboxPipelineInTransaction(
@@ -324,7 +345,7 @@ async function seedSystemInTransaction(
   await seedMcpModuleInTransaction(client, projectsDb.id);
 
   // Edits the Events database created above.
-  const { calendars } = await seedCalendarsInTransaction(client, projectsDb.id, tenDatabases.events.id);
+  const { calendars } = await seedCalendarsInTransaction(client, projectsDb.id, tenDatabases.events.id, "personal");
 
   // After Calendars (whose project owns it) and the email module (Emails, Mailboxes).
   await seedInvitationsDatabaseInTransaction(client, calendars);
@@ -334,7 +355,128 @@ async function seedSystemInTransaction(
   // Three databases, one settings item, two default plans.
   await seedSleepModuleInTransaction(client, projectsDb.id, viewTypeRegistry);
 
+  // Two databases, one settings item.
+  await seedAppBlockingModuleInTransaction(client, projectsDb.id, viewTypeRegistry);
+
   // Every app module starts off.
   await seedAppModules(client);
   return "created";
+}
+
+/**
+ * What a space contains: the core databases without Journal, System settings with the given time
+ * zone, the one calendar, the heartbeats of the task, transcription and drift-check modules on the Calendars project,
+ * the `mcpServers` database without an owning project, and the app module rows with only `transcripts` on. Everything
+ * else of a personal tenant is absent.
+ */
+async function seedSpaceInTransaction(
+  client: PoolClient,
+  viewTypeRegistry: ViewTypeRegistry,
+  computedKeyRegistry: ComputedKeyRegistry,
+  moduleRegistry: ModuleRegistry,
+  options: SeedSystemOptions,
+): Promise<void> {
+  if (options.spaceProfile) await insertSpaceProfileIfAbsent(client, options.spaceProfile);
+  // The calendar names come from the profile's locale; a space whose profile was never written is not seeded.
+  if ((await getSpaceProfile(client)) === null) {
+    throw new Error("seedSystem: the space has no profile; refusing to seed it");
+  }
+  const databases = await seedTenDatabasesInTransaction(
+    client,
+    viewTypeRegistry,
+    computedKeyRegistry,
+    moduleRegistry,
+    "space",
+  );
+
+  // The settings come before the calendar seed: a heartbeat computes its first fire time in this time zone.
+  const settingsDb = await databasesStore.createDatabase(client, {
+    name: "System settings",
+    system: true,
+    ownerModuleId: SYSTEM_SETTINGS_MODULE_ID,
+  });
+  await propertiesStore.createProperty(client, {
+    databaseId: settingsDb.id,
+    key: "name",
+    name: "Name",
+    type: "text",
+    locked: true,
+    owner: "system",
+    ownerProcess: SPACE_SETTINGS_OWNER_PROCESS,
+  });
+  await propertiesStore.createProperty(client, {
+    databaseId: settingsDb.id,
+    key: "timezone",
+    name: "Timezone",
+    type: "text",
+    locked: true,
+    owner: "system",
+    ownerProcess: SPACE_SETTINGS_OWNER_PROCESS,
+  });
+  await itemsStore.insertItem(client, {
+    databaseId: settingsDb.id,
+    properties: { name: "Semp", timezone: options.spaceTimezone ?? DEFAULT_TIMEZONE },
+  });
+  requireAffectedRows(
+    await client.query(`UPDATE databases SET schema_locked = true WHERE id = $1`, [settingsDb.id]),
+    "System settings schema lock",
+  );
+
+  const { projectItemId } = await seedCalendarsInTransaction(
+    client,
+    databases.projects.id,
+    databases.events.id,
+    "space",
+  );
+
+  const sharedMail = await seedSharedMailDatabasesInTransaction(client, {
+    ownerProjectItemId: projectItemId,
+    projectsDatabaseId: databases.projects.id,
+    companiesDatabaseId: databases.companies.id,
+    filesDatabaseId: databases.files.id,
+    computedKeyRegistry,
+  });
+
+  await createHeartbeat(client, {
+    projectItemId,
+    name: "Manifest drift check",
+    rule: { kind: "dailyTime", at: "03:00" },
+    actionId: DRIFT_CHECK_ACTION_ID,
+  });
+  await createHeartbeat(client, {
+    projectItemId,
+    name: "Module registry drift check",
+    rule: { kind: "dailyTime", at: "03:05" },
+    actionId: MODULE_REGISTRY_CHECK_DRIFT_ACTION_ID,
+  });
+  const eventsProperty = await propertiesStore.getPropertyByKey(client, databases.files.id, "events");
+  if (!eventsProperty) {
+    throw new Error("Files.events property not found after seedTenDatabasesInTransaction");
+  }
+  await createHeartbeat(client, {
+    projectItemId,
+    name: "Files transcription trigger",
+    rule: { kind: "onItemEvent", databaseId: databases.files.id, event: "create" },
+    actionId: FILES_TRANSCRIPTION_TRIGGER_ACTION_ID,
+    actionConfig: {
+      filesDatabaseId: databases.files.id,
+      attachmentsRelationPropertyId: sharedMail.attachmentsRelationPropertyId,
+      eventsRelationPropertyId: eventsProperty.id,
+    },
+  });
+  await createHeartbeat(client, {
+    projectItemId,
+    ...TRANSCRIPTION_REQUEUE_HEARTBEAT,
+    actionId: TRANSCRIPTION_REQUEUE_SWEEP_ACTION_ID,
+    actionConfig: { transcriptsDatabaseId: databases.transcripts.id },
+  });
+  await createHeartbeat(client, {
+    projectItemId,
+    ...TASKS_DAY_ROLLOVER_HEARTBEAT,
+    actionId: TASKS_DAY_ROLLOVER_ACTION_ID,
+    actionConfig: { tasksDatabaseId: databases.tasks.id },
+  });
+
+  await seedMcpServersDatabaseInTransaction(client);
+  await seedAppModules(client, ["transcripts"]);
 }

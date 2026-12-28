@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { getTenantZeroId, getTestPool, inTenantZero, resetDatabase } from "@alldots/data/testSupport";
+import {
+  getTenantZeroId,
+  getTestPool,
+  inTenantZero,
+  resetDatabase,
+  enableAppModulesForTest,
+} from "@alldots/data/testSupport";
 import {
   createChokePoint,
   createUser,
@@ -52,6 +58,7 @@ describe("PUT of a transcript's Event edge while its Event is in the Trash (issu
     chokePoint ??= createChokePoint(pool);
     await resetDatabase(pool);
     await seedSystem(pool, createViewTypeRegistry());
+    await enableAppModulesForTest(pool, "transcripts");
     transcriptsId = await databaseIdFor("transcripts");
     eventsId = await databaseIdFor("events");
 

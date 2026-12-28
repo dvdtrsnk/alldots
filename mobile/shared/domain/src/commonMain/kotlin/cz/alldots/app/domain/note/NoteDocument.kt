@@ -125,6 +125,16 @@ object NoteDocument {
         return lines.joinToString("\n")
     }
 
+    /** The subpages the Markdown [markdown] has blocks of. */
+    fun pageIds(markdown: String): Set<String> = PageMarkdown.parse(markdown).mapNotNull { it.pageId }.toSet()
+
+    /** [markdown] without the blocks that are the subpages [pageIds], the other blocks as they are written there. */
+    fun withoutSubpages(markdown: String, pageIds: Set<String>): String {
+        var made = 0
+        val read = parse(markdown) { "b${made++}" }
+        return markdown(read.blocks.filterNot { it.pageId in pageIds }, read.source)
+    }
+
     /** How many words the note has, its subpage captions included. */
     fun wordCount(blocks: List<NoteBlock>): Int =
         blocks.sumOf { block -> block.plainText.split(WORD_GAP).count { it.isNotEmpty() } }

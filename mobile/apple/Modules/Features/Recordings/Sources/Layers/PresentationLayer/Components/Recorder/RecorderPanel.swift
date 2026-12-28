@@ -87,9 +87,9 @@ private extension RecorderPanel {
     }
 
     var title: Text {
-        if state.phase == .paused { return Text("recorder.title.paused", bundle: .module) }
         switch context {
-        case .noEvent: return Text("recorder.title.new", bundle: .module)
+        case .noEvent:
+            return Text(state.phase == .paused ? "recorder.title.paused" : "recorder.title.new", bundle: .module)
         case .event(let title): return Text(verbatim: title)
         }
     }
@@ -128,7 +128,6 @@ private extension RecorderPanel {
 
     var progressCard: some View {
         HStack(spacing: Theme.Spacing.small) {
-            ProgressView()
             Text(state.phase == .saving ? "recorder.saving" : "recorder.uploading", bundle: .module)
                 .font(.subheadline)
         }
@@ -151,9 +150,11 @@ private extension RecorderPanel {
                 Button { recorder.send(.discard) } label: { Text("recorder.discard", bundle: .module) }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier(RecordingsIdentifiers.discard)
-                Button { recorder.send(.retry) } label: { Text("recorder.retry", bundle: .module) }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier(RecordingsIdentifiers.retry)
+                if state.canRetry {
+                    Button { recorder.send(.retry) } label: { Text("recorder.retry", bundle: .module) }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier(RecordingsIdentifiers.retry)
+                }
             }
         }
         .padding(Theme.Spacing.medium)

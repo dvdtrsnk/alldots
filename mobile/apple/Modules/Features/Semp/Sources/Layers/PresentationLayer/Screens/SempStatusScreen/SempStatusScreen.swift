@@ -112,7 +112,7 @@ private extension SempStatusScreen {
     func issueCard(_ issue: SempIssue) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: icon(issue.category))
+                Image(systemName: state.symbol(of: issue))
                     .foregroundStyle(issue.critical ? Theme.Colors.destructive : Theme.Colors.sempWaiting)
                     .frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 4) {
@@ -149,7 +149,6 @@ private extension SempStatusScreen {
         Button { viewModel.send(.fix(issueId: issue.id)) } label: {
             if issue.busy {
                 HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
                     Text("semp.status.busy", bundle: .module)
                 }
             } else {
@@ -203,18 +202,6 @@ private extension SempStatusScreen {
         }
         guard let last = service.lastActivityAt, let ago = SempTime.ago(last) else { return nil }
         return String(format: String(localized: "semp.status.lastActivity", bundle: .module), locale: .current, ago)
-    }
-
-    func icon(_ category: String) -> String {
-        switch category {
-        case "mail": "envelope"
-        case "agents": "bubble.left"
-        case "guidance": "doc.text"
-        case "automation": "gearshape.2"
-        case "transcription": "waveform"
-        case "backup": "externaldrive"
-        default: "exclamationmark.circle"
-        }
     }
 
     func fixLabel(_ fix: SempIssueFix) -> Text {

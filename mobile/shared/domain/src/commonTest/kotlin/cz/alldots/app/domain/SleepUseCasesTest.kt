@@ -1,6 +1,7 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.WakeSettings
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -163,11 +164,101 @@ class SleepUseCasesTest {
         assertTrue(repository.calls.isEmpty())
     }
 
+    private val windDown =
+        SleepShortcutTrigger("t1", SleepTriggerAnchor.ALARM, -15, "wind-down", SleepTriggerKind.CUSTOM)
+
+    @Test fun `settings accept only wake codes and shortcut triggers that can be stored`() = runTest {
+        val repository = RecordingSleepRepository()
+        val edit = EditSleepSettings(repository)
+        val refused = listOf(
+            SleepSettingsChange(wakeCodes = listOf("a", "a")),
+            SleepSettingsChange(wakeCodes = listOf(" ")),
+            SleepSettingsChange(wakeCodes = List(WakeCodes.MAX_CODES + 1) { "code$it" }),
+            SleepSettingsChange(wakeCodes = listOf("x".repeat(WakeCodes.MAX_CODE_LENGTH + 1))),
+            SleepSettingsChange(shortcutTriggers = listOf(windDown, windDown)),
+            SleepSettingsChange(shortcutTriggers = listOf(windDown.copy(code = " "))),
+            SleepSettingsChange(shortcutTriggers = listOf(windDown.copy(offsetMinutes = 481))),
+            SleepSettingsChange(shortcutTriggers = listOf(windDown.copy(offsetMinutes = -481))),
+            SleepSettingsChange(
+                shortcutTriggers = List(SleepTriggerRules.MAX_TRIGGERS + 1) { windDown.copy(id = "t$it") },
+            ),
+        )
+        for (change in refused) assertEquals(rejected, edit(sampleSettings(), change), "$change")
+        assertTrue(repository.calls.isEmpty())
+
+        val accepted = listOf(
+            SleepSettingsChange(wakeCodes = listOf("123", "456"), wakeRequiresCode = true),
+            SleepSettingsChange(shortcutTriggers = listOf(windDown, windDown.copy(id = "t2", offsetMinutes = 480))),
+            SleepSettingsChange(turnsOffSleepFocus = true),
+        )
+        for (change in accepted) assertEquals(RepositoryResult.Content(Unit), edit(sampleSettings(), change), "$change")
+        assertEquals(accepted.size, repository.calls.size)
+    }
+
+    @Test fun `the wake settings are written as the differences from the server's`() = runTest {
+        val held = sampleSettings().copy(wakeRequiresCode = true, wakeCodes = listOf("123"))
+        val repository = RecordingSleepRepository(RepositoryResult.Content(SleepOverview(held, emptyList(), null)))
+        val edit = EditWakeSettings(repository, EditSleepSettings(repository))
+
+        assertEquals(RepositoryResult.Content(Unit), edit(WakeSettings(true, listOf("123"))))
+        assertEquals(listOf("overview:null"), repository.calls, "settings the server holds are not written again")
+
+        assertEquals(RepositoryResult.Content(Unit), edit(WakeSettings(false, listOf(" 123 ", "456", "456"))))
+        val change = SleepSettingsChange(wakeRequiresCode = false, wakeCodes = listOf("123", "456"))
+        assertEquals(listOf("overview:null", "overview:null", "settings:settings:$change"), repository.calls)
+    }
+
+    @Test fun `the wake settings are not written when the server cannot be read or they cannot be stored`() = runTest {
+        val unreadable = RecordingSleepRepository(RepositoryResult.Failure(FailureKind.UNAVAILABLE))
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE),
+            EditWakeSettings(unreadable, EditSleepSettings(unreadable))(WakeSettings(true, listOf("1"))),
+        )
+
+        val repository = RecordingSleepRepository(RepositoryResult.Content(overview(weekdays)))
+        val tooMany = WakeSettings(true, List(WakeCodes.MAX_CODES + 1) { "code$it" })
+        assertEquals(rejected, EditWakeSettings(repository, EditSleepSettings(repository))(tooMany))
+        assertEquals(listOf("overview:null"), repository.calls)
+    }
+
+    @Test fun `a night change can turn shortcut triggers off and only valid lists are written`() = runTest {
+        val repository = RecordingSleepRepository()
+        val edit = EditSleepNight(repository)
+
+        assertEquals(rejected, edit(night, SleepNightChange(skippedTriggerIds = listOf("t1", "t1"))))
+        assertEquals(rejected, edit(night, SleepNightChange(skippedTriggerIds = listOf(" "))))
+        assertEquals(rejected, edit(night, SleepNightChange(skippedTriggerIds = List(33) { "t$it" })))
+        assertTrue(repository.calls.isEmpty())
+
+        edit(night, SleepNightChange(skippedTriggerIds = listOf("t1")))
+        edit(night, SleepNightChange(skippedTriggerIds = emptyList()))
+        val one = SleepNightChange(skippedTriggerIds = listOf("t1"))
+        val none = SleepNightChange(skippedTriggerIds = emptyList())
+        assertEquals(listOf("night:$night:$one", "night:$night:$none"), repository.calls)
+    }
+
     @Test fun `a settings change replaces only the fields it names`() {
         val change = SleepSettingsChange(goalMinutes = 450, alarmSound = SleepSound.BIRDS)
         val applied = change.applyTo(sampleSettings())
         assertEquals(450, applied.goalMinutes)
         assertEquals(SleepSound.BIRDS, applied.alarmSound)
         assertEquals(sampleSettings().copy(goalMinutes = 450, alarmSound = SleepSound.BIRDS), applied)
+    }
+
+    @Test fun `a settings change carries the wake settings the focus switch and the triggers`() {
+        val change = SleepSettingsChange(
+            wakeRequiresCode = true,
+            wakeCodes = listOf("1"),
+            turnsOffSleepFocus = true,
+            shortcutTriggers = listOf(windDown),
+        )
+        val applied = change.applyTo(sampleSettings())
+
+        assertEquals(true, applied.wakeRequiresCode)
+        assertEquals(listOf("1"), applied.wakeCodes)
+        assertEquals(true, applied.turnsOffSleepFocus)
+        assertEquals(listOf(windDown), applied.shortcutTriggers)
+        assertEquals(change, applied.differencesFrom(sampleSettings()))
+        assertEquals(SleepSettingsChange(), applied.differencesFrom(applied))
     }
 }

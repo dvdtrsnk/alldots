@@ -41,6 +41,16 @@ final class SharedCalendarMappingTests: XCTestCase {
     }
 
     // MARK: - Days and items
+    func testAnEntryThatCannotBeChangedMayStillBeCopied() {
+        let day = SharedSDK.CalendarDayState(
+            date: "2026-10-16", items: [CalendarKotlin.item(copyable: true)], sleepEvening: nil, sleepMorning: nil
+        )
+        let state = SharedCalendarScreenModel.state(CalendarKotlin.state(.content, days: [day]))
+        let mapped = state.days.first?.items.first
+        XCTAssertEqual(mapped?.editable, false)
+        XCTAssertEqual(mapped?.copyable, true)
+    }
+
     func testStateMapsADayWithItsItemsAndSleep() {
         let task = SharedSDK.CalendarEventTask(
             id: "t1", title: "Agenda", state: .doneElsewhere, note: "Review", skipped: true
@@ -99,6 +109,25 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertNotNil(state.days.first?.sleepMorning)
     }
 
+    func testAnItemSaysWhichCalendarLockKeepsIt() {
+        let day = SharedSDK.CalendarDayState(
+            date: "2026-10-16",
+            items: [CalendarKotlin.item(), CalendarKotlin.item(calendarLock: .guestsInvited)],
+            sleepEvening: nil, sleepMorning: nil
+        )
+        let state = SharedCalendarScreenModel.state(CalendarKotlin.state(.content, days: [day]))
+        XCTAssertEqual(state.days.first?.items.map(\.calendarLock), [nil, .guestsInvited])
+    }
+
+    func testAnItemSaysThatAViewerClicksNothingOfIt() {
+        let day = SharedSDK.CalendarDayState(
+            date: "2026-10-16", items: [CalendarKotlin.item(), CalendarKotlin.item(spaceId: "s")],
+            sleepEvening: nil, sleepMorning: nil
+        )
+        let state = SharedCalendarScreenModel.state(CalendarKotlin.state(.content, days: [day]))
+        XCTAssertEqual(state.days.first?.items.map(\.onlyReads), [false, true])
+    }
+
     func testItemKindsMapOneToOne() {
         let kinds: [SharedSDK.CalendarItemKind] = [.event, .task, .birthday, .holiday, .sleep, .trace]
         let mapped = kinds.map { CoreKit.CalendarItemKind($0) }
@@ -114,7 +143,7 @@ final class SharedCalendarMappingTests: XCTestCase {
     func testStateMapsTheDragTheClipboardAndTheDelete() {
         let drag = SharedSDK.CalendarDrag(
             itemId: "e1", date: "2026-10-17", allDay: false, startMinutes: KotlinInt(int: 900),
-            endMinutes: KotlinInt(int: 960), intoEventId: "e2", committing: true
+            endMinutes: KotlinInt(int: 960), intoEventId: "e2", committing: true, endDate: "2026-10-18"
         )
         let state = SharedCalendarScreenModel.state(CalendarKotlin.state(
             .content,
@@ -125,7 +154,7 @@ final class SharedCalendarMappingTests: XCTestCase {
             state.drag,
             CoreKit.CalendarDrag(
                 itemId: "e1", date: "2026-10-17", allDay: false, startMinutes: 900, endMinutes: 960,
-                intoEventId: "e2", committing: true
+                intoEventId: "e2", committing: true, endDate: "2026-10-18"
             )
         )
         XCTAssertEqual(state.clipboard, CoreKit.CalendarClipboard(mode: .copied, title: "Meeting"))
@@ -206,6 +235,7 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertEqual([move.itemId, move.day, move.overEventId], ["d", "2026-10-17", "e"])
         XCTAssertEqual(move.rawStart, 905)
         XCTAssertTrue(move.overAllDayRow)
+        try checkPointerDrags()
         let resize = try XCTUnwrap(
             Model.action(
                 .gesture(.dragResize(itemId: "f", edge: .end, rawMinutes: 700))
@@ -263,10 +293,8 @@ final class SharedCalendarMappingTests: XCTestCase {
     // MARK: - Effects
     func testEffectsMapEveryCase() {
         typealias Model = SharedCalendarScreenModel
-        XCTAssertEqual(
-            Model.effect(SharedSDK.CalendarEffectOpenDetails(itemId: "e1", kind: .task, day: "2026-10-16")),
-            .openDetails(itemId: "e1", kind: .task, day: "2026-10-16")
-        )
+        let open = SharedSDK.CalendarEffectOpenDetails(itemId: "e1", kind: .task, day: "2026-10-16", spaceId: nil)
+        XCTAssertEqual(Model.effect(open), .openDetails(itemId: "e1", kind: .task, day: "2026-10-16"))
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenCalendars.shared), .openCalendars)
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenInvitations.shared), .openInvitations)
         XCTAssertEqual(
@@ -287,5 +315,68 @@ extension SharedCalendarMappingTests {
             outcomes.map { CoreKit.CalendarTraceOutcome($0) },
             [.carried, .done, .wontDoOn, .movedToEvent, .missed]
         )
+    }
+}
+
+// MARK: - Spaces
+extension SharedCalendarMappingTests {
+
+    func testStateMapsTheSpacesLeftOutAndTheSpaceOfAnItem() {
+        let day = SharedSDK.CalendarDayState(
+            date: "2026-10-16",
+            items: [CalendarKotlin.item(), CalendarKotlin.item(id: "e2", key: "s1:e2", spaceId: "s1")],
+            sleepEvening: nil, sleepMorning: nil
+        )
+        let state = SharedCalendarScreenModel.state(
+            CalendarKotlin.state(.content, days: [day], unavailableSpaces: ["Family", "Team"])
+        )
+        XCTAssertEqual(state.unavailableSpaces, ["Family", "Team"])
+        XCTAssertEqual(state.days.first?.items.map(\.spaceId), [nil, "s1"])
+        XCTAssertEqual(state.days.first?.items.map(\.key), ["series@2026-10-16", "s1:e2"])
+    }
+
+    func testTheEffectOfASpaceItemNamesItsSpace() {
+        let open = SharedSDK.CalendarEffectOpenDetails(itemId: "e1", kind: .event, day: "2026-10-16", spaceId: "s1")
+        XCTAssertEqual(
+            SharedCalendarScreenModel.effect(open),
+            .openDetails(itemId: "e1", kind: .event, day: "2026-10-16", spaceId: "s1")
+        )
+    }
+}
+
+// MARK: - Pointer drags
+private extension SharedCalendarMappingTests {
+
+    func checkPointerDrags() throws {
+        let copy = SharedCalendarScreenModel.action(
+            .edit(.copyTo(itemId: "g", day: "2026-10-18", rawStart: 30, allDay: true))
+        ) as? SharedSDK.CalendarActionEditCopyTo
+        XCTAssertEqual([copy?.itemId, copy?.day], ["g", "2026-10-18"])
+        XCTAssertEqual(copy?.rawStart, 30)
+        XCTAssertEqual(copy?.allDay, true)
+        let paste = SharedCalendarScreenModel.action(.edit(.pasteAt(day: "2026-10-18", rawStart: 45)))
+        XCTAssertEqual((paste as? SharedSDK.CalendarActionEditPasteAt)?.rawStart, 45)
+        let timed = try XCTUnwrap(
+            SharedCalendarScreenModel.action(.gesture(.dragToDay(itemId: "g", day: "2026-10-18", rawStart: 610)))
+                as? SharedSDK.CalendarActionGestureDragToDay
+        )
+        XCTAssertEqual([timed.itemId, timed.day], ["g", "2026-10-18"])
+        XCTAssertEqual(timed.rawStart, 610)
+        let whole = SharedCalendarScreenModel.action(
+            .gesture(.dragToDay(itemId: "g", day: "2026-10-18", rawStart: nil))
+        )
+        XCTAssertNil(try XCTUnwrap(whole as? SharedSDK.CalendarActionGestureDragToDay).rawStart)
+        let edge = try XCTUnwrap(
+            SharedCalendarScreenModel.action(
+                .gesture(.dragEdge(itemId: "g", edge: .start, day: "2026-10-18", rawMinutes: 45))
+            ) as? SharedSDK.CalendarActionGestureDragEdge
+        )
+        XCTAssertEqual([edge.itemId, edge.day], ["g", "2026-10-18"])
+        XCTAssertEqual(edge.edge, .start)
+        XCTAssertEqual(edge.rawMinutes, 45)
+        let days = SharedCalendarScreenModel.action(
+            .gesture(.dragEdge(itemId: "g", edge: .end, day: "2026-10-18", rawMinutes: nil))
+        )
+        XCTAssertNil(try XCTUnwrap(days as? SharedSDK.CalendarActionGestureDragEdge).rawMinutes)
     }
 }

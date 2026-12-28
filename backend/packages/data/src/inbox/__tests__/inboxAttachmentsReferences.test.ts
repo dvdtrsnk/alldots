@@ -211,10 +211,6 @@ describe("Inbox attachments as counted blob references (issue #1564)", () => {
     [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP, "mail-first", "retains the surviving mail reference"],
     [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP, "files-first", "deletes after fixture-only mail reference removal"],
     [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP, "mail-first", "deletes after fixture-only mail reference removal"],
-    [CORE_TASK_NAMES.TRASH_PURGE, "files-first", "retains the surviving mail reference"],
-    [CORE_TASK_NAMES.TRASH_PURGE, "mail-first", "retains the surviving mail reference"],
-    [CORE_TASK_NAMES.TRASH_PURGE, "files-first", "deletes after fixture-only mail reference removal"],
-    [CORE_TASK_NAMES.TRASH_PURGE, "mail-first", "deletes after fixture-only mail reference removal"],
   ] as const)(
     "%s / %s: %s through the API purge task",
     async (taskName, order, scenario) => {

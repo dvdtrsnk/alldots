@@ -98,6 +98,18 @@ class ScheduleEditingTest {
         assertEquals(ClockTime(24 * 60), resized.timeTo)
     }
 
+    @Test fun `the end handle of an item starting in the last quarter of the day reaches midnight`() {
+        assertEquals(ClockTime(24 * 60), ScheduleEditing.resizeEnd(timed("23:55", null), 23 * 60 + 59).timeTo)
+        assertEquals(ClockTime(24 * 60), ScheduleEditing.resizeEnd(timed("23:59", null), 0).timeTo)
+        assertEquals(ClockTime(24 * 60), ScheduleEditing.resizeEnd(timed("23:50", "23:55"), 0).timeTo)
+    }
+
+    @Test fun `the start handle of an item shorter than a step pins its start to the start of the day`() {
+        val resized = ScheduleEditing.resizeStart(timed("00:00", "00:10"), 0)
+        assertEquals(ClockTime(0), resized.timeFrom)
+        assertEquals(ClockTime(10), resized.timeTo)
+    }
+
     @Test fun `resizing a task without an end gives it one`() {
         val resized = ScheduleEditing.resizeEnd(timed("10:00", null), 11 * 60)
         assertEquals(ClockTime(11 * 60), resized.timeTo)
@@ -107,6 +119,23 @@ class ScheduleEditingTest {
         val resized = ScheduleEditing.resizeStart(timed("10:00", null), 9 * 60)
         assertEquals(ClockTime(9 * 60), resized.timeFrom)
         assertEquals(ClockTime(10 * 60 + 30), resized.timeTo)
+    }
+
+    @Test fun `a timed item over midnight is left as it is by a move and by both handles`() {
+        val overNight = CalendarSchedule(day, nextDay, ClockTime(22 * 60), ClockTime(2 * 60))
+        val sameLength = CalendarSchedule(day, nextDay, ClockTime(12 * 60), ClockTime(13 * 60))
+        for (schedule in listOf(overNight, sameLength)) {
+            assertEquals(schedule, ScheduleEditing.moveTo(CalendarEntryKind.EVENT, schedule, day, 10 * 60))
+            assertEquals(schedule, ScheduleEditing.moveTo(CalendarEntryKind.EVENT, schedule, nextDay, 21 * 60))
+            assertEquals(schedule, ScheduleEditing.resizeStart(schedule, 21 * 60))
+            assertEquals(schedule, ScheduleEditing.resizeEnd(schedule, 3 * 60))
+        }
+    }
+
+    @Test fun `a multi day all day event pulled into time becomes a single timed day`() {
+        val span = CalendarSchedule(day, nextDay, null, null)
+        val moved = ScheduleEditing.moveTo(CalendarEntryKind.EVENT, span, day, 9 * 60)
+        assertEquals(CalendarSchedule(day, null, ClockTime(9 * 60), ClockTime(10 * 60)), moved)
     }
 
     @Test fun `an all day item has no handles`() {

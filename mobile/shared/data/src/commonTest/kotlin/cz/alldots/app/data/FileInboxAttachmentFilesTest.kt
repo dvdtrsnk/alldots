@@ -76,6 +76,16 @@ class FileInboxAttachmentFilesTest {
         assertContentEquals(PDF_BYTES, readCacheBytes(path))
     }
 
+    @Test fun `an attachment named with one or two characters is written and read back`() = runTest {
+        listOf("a", "ab").forEach { name ->
+            val path = files().file(BLOB, name).path()
+
+            assertTrue(path.endsWith("/blobs/b1/$name"))
+            assertContentEquals(PDF_BYTES, readCacheBytes(path))
+            deleteCachePath(path)
+        }
+    }
+
     @Test fun `a second open answers the file downloaded before without a request and also offline`() = runTest {
         val first = files().file(BLOB, "Invoice.pdf").path()
         reachable = false

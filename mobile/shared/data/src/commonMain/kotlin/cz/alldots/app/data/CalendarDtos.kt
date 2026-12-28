@@ -32,7 +32,7 @@ internal data class CalendarRelationTarget(
 )
 
 @Serializable
-internal data class CalendarItemList(val items: List<CalendarStoredItem>)
+internal data class CalendarItemList(val items: List<CalendarStoredItem>, val nextCursor: String? = null)
 
 /** `GET /api/calendar/timeline`: the entries are decoded one by one so that an unknown kind is skipped. */
 @Serializable
@@ -74,6 +74,7 @@ internal data class TimelineEntryDto(
     val seriesId: String? = null,
     val occurrenceDate: String? = null,
     val attendance: String? = null,
+    val calendarLock: String? = null,
     val tasks: List<EventTaskDto>? = null,
     val hostEvent: HostEventDto? = null,
     val project: TimelineProjectDto? = null,

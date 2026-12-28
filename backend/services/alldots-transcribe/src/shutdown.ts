@@ -13,10 +13,20 @@ export function createGracefulShutdown(options: {
       try {
         await options.queueRuntime.stop();
       } catch (err) {
-        options.logger.error({ err, signal }, "queueRuntime.stop() failed");
+        options.logger.error(
+          { errorName: err instanceof Error ? err.name : typeof err, signal },
+          "queueRuntime.stop() failed",
+        );
       }
       await Promise.race([
-        options.pool.end().catch((err: unknown) => options.logger.error({ err, signal }, "pool.end() failed")),
+        options.pool
+          .end()
+          .catch((err: unknown) =>
+            options.logger.error(
+              { errorName: err instanceof Error ? err.name : typeof err, signal },
+              "pool.end() failed",
+            ),
+          ),
         new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
       ]);
       options.logger.info({ signal }, "alldots-transcribe shutdown complete");

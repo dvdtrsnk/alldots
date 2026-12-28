@@ -4,12 +4,12 @@ import type { ModuleRegistry } from "@alldots/module-registry";
 import { withTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId, holdSpaceOwner } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { raiseAgentHeartbeatProblem, resolveAgentHeartbeatProblem } from "../semp/agentProblems.js";
 import {
   failHeartbeatOccurrence,
-  getHeartbeat,
+  getFireableHeartbeat,
   prepareHeartbeatOccurrenceFire,
   recordHeartbeatFailure,
   recordHeartbeatFireSetupFailure,
@@ -18,7 +18,7 @@ import {
   sweepDueHeartbeats,
   type HeartbeatRow,
 } from "./schedulerStore.js";
-import type { HeartbeatRuleKindRegistry } from "./rule.js";
+import { ModuleHeartbeatRuleError, type HeartbeatRuleKindRegistry } from "./rule.js";
 import {
   CORE_AGENT_RUN_ACTION_ID,
   resolveHeartbeatFireTaskName,
@@ -29,14 +29,15 @@ import { logger } from "./logger.js";
 
 /**
  * `transitionInstance` is the queue job id: stable across its retries, new for every later fire. Also
- * raises the `agents` problem; both are skipped when the tenant has no user.
+ * raises the `agents` problem; both go to the tenant owner and are skipped when the tenant has none.
  */
 async function notifyHeartbeatError(
   client: Parameters<typeof writeNotification>[0],
   heartbeat: { id: string; name: string },
   jobId: string,
 ): Promise<void> {
-  const userId = await getTenantUserId(client);
+  await holdSpaceOwner(client);
+  const userId = await getTenantOwnerUserId(client);
   if (!userId) return;
   await writeNotification(client, {
     userId,
@@ -48,6 +49,38 @@ async function notifyHeartbeatError(
     transitionInstance: jobId,
   });
   await raiseAgentHeartbeatProblem(client, { userId, heartbeatId: heartbeat.id, occurrenceKey: jobId });
+}
+
+/**
+ * Records the failed fire first, in its own transaction, then sends the best-effort notification in another.
+ * Neither failure is rethrown: the caller rethrows the failure that ended the job.
+ */
+async function closeOutFailedFire(
+  pool: Pool,
+  heartbeatId: string,
+  jobId: string,
+  closeState: (client: PoolClient) => Promise<{ id: string; name: string } | null>,
+): Promise<void> {
+  let failed: { id: string; name: string } | null;
+  try {
+    failed = await withTransaction(pool, closeState);
+  } catch (err) {
+    logger.error(
+      { errorName: err instanceof Error ? err.name : typeof err, heartbeatId },
+      "Failed to record the failure of a heartbeat fire",
+    );
+    return;
+  }
+  if (!failed) return;
+  const notify = failed;
+  try {
+    await withTransaction(pool, (client) => notifyHeartbeatError(client, notify, jobId));
+  } catch (err) {
+    logger.error(
+      { errorName: err instanceof Error ? err.name : typeof err, heartbeatId },
+      "Failed to notify about the failure of a heartbeat fire",
+    );
+  }
 }
 
 /** Deterministic actions start no run, so returning is their recovery signal; `core.agentRun` waits for its tick. */
@@ -198,18 +231,19 @@ function createHeartbeatFireTaskForAffinity(
     let heartbeat;
     try {
       try {
-        heartbeat = await getHeartbeat(readClient, payload.heartbeatId, moduleRuleKinds);
+        heartbeat = await getFireableHeartbeat(readClient, payload.heartbeatId, moduleRuleKinds);
       } finally {
         readClient.release();
       }
     } catch (err) {
-      // The rule kind's module was deactivated after enqueue: record the failure and do not fire, as the
-      // sweep does; retrying cannot reactivate the module.
-      const message = err instanceof Error ? err.message : String(err);
-      await recordHeartbeatFailure(pool, payload.heartbeatId, message);
+      // A module rule kind that is unregistered (its module was deactivated after enqueue) or whose stored rule
+      // fails its module's schema is recorded and not fired, as the sweep does; retrying cannot fix either. Any
+      // other failure leaves the job to be retried.
+      if (!(err instanceof ModuleHeartbeatRuleError)) throw err;
+      await recordHeartbeatFailure(pool, payload.heartbeatId, err.message);
       return;
     }
-    if (!heartbeat) return; // deleted after enqueue
+    if (!heartbeat) return; // deleted, moved on or waiting for a review since the enqueue
 
     const isFinalAttempt = helpers.job.attempts >= helpers.job.max_attempts;
     try {
@@ -237,9 +271,9 @@ function createHeartbeatFireTaskForAffinity(
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (isFinalAttempt) {
-        await withTransaction(pool, async (client) => {
+        await closeOutFailedFire(pool, heartbeat.id, helpers.job.id, async (client) => {
           await recordHeartbeatFailure(client, heartbeat.id, message);
-          await notifyHeartbeatError(client, heartbeat, helpers.job.id);
+          return heartbeat;
         });
       }
       throw err;
@@ -298,24 +332,9 @@ async function runScheduledOccurrenceFire(
   } catch (err) {
     if (isFinalAttempt) {
       const message = err instanceof Error ? err.message : String(err);
-      try {
-        await withTransaction(pool, async (client) => {
-          const failed = await recordHeartbeatFireSetupFailure(
-            client,
-            heartbeatId,
-            occurrenceId,
-            message,
-            moduleRuleKinds,
-          );
-          if (failed) await notifyHeartbeatError(client, failed, helpers.job.id);
-        });
-      } catch (closeOutErr) {
-        // The setup failure is what failed this job; the close-out failing too must not replace it.
-        logger.error(
-          { err: closeOutErr, heartbeatId, occurrenceId },
-          "Failed to record the setup failure of heartbeat 's occurrence",
-        );
-      }
+      await closeOutFailedFire(pool, heartbeatId, helpers.job.id, (client) =>
+        recordHeartbeatFireSetupFailure(client, heartbeatId, occurrenceId, message, moduleRuleKinds),
+      );
     }
     throw err;
   }
@@ -335,10 +354,10 @@ async function runScheduledOccurrenceFire(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (isFinalAttempt) {
-      await withTransaction(pool, async (client) => {
+      await closeOutFailedFire(pool, heartbeat.id, helpers.job.id, async (client) => {
         await recordHeartbeatFailure(client, heartbeat.id, message);
         await failHeartbeatOccurrence(client, occurrenceId, message);
-        await notifyHeartbeatError(client, heartbeat, helpers.job.id);
+        return heartbeat;
       });
     }
     throw err;

@@ -12,7 +12,6 @@ import type {
   AiGatewayClientPort,
   GuidanceDriftPermissionContradiction,
   GuidanceDriftFindingStore,
-  GuidanceDriftPermissionSubject,
   GuidanceManifestPort,
   GuidanceNotificationWriter,
   GuidanceProblemWriter,
@@ -84,14 +83,21 @@ export interface AgentGuidanceDriftActionInput {
 
 /**
  * `core.agentGuidanceDrift`: compares a project's hand-written guidance with its enforced
- * permission manifest and reconciles the drift findings and owner notifications.
+ * permission manifest and reconciles the drift findings and owner notifications, then runs a
+ * behavior pass (`runBehaviorPass`) that compares the guidance with the project's recent tool-call
+ * usage groups. The behavior pass runs even when the permission pass failed; the permission error
+ * is the one rethrown.
  *
- * Two `repeatable read` transactions bracket the non-transactional gateway call:
+ * A project with no guidance fails the check as it starts; guidance that is gone once the check runs ends it with
+ * nothing written.
+ *
+ * In each pass, two `repeatable read` transactions bracket the non-transactional gateway call. For
+ * the permission pass:
  * 1. Read: snapshots the guidance row (`ownerUserId`/`updatedAt`), its markdown, the owner's locale
  *    and a canonical render of the permission manifest.
  * 2. Gateway call outside any transaction; a failure propagates with no state change.
- * 3. Write: requires the guidance row to match the snapshot (else `guidance_changed`) and the
- *    re-rendered manifest to equal the captured string byte for byte (else
+ * 3. Write: holds the tenant's owner, locks the guidance row and requires it to match the snapshot
+ *    (else `guidance_changed`) and the re-rendered manifest to equal the captured string byte for byte (else
  *    `guidance_context_changed`), with no writes on either refusal; only then persists findings and
  *    notifies. Output computed against state that changed mid-call is discarded.
  */
@@ -138,8 +144,9 @@ export function createAgentGuidanceDriftAction<Tx>(
     const seenAt = clock();
 
     await transactions.withTransaction({ isolation: "repeatable_read" }, async (tx) => {
-      const current = await guidance.load(tx, projectItemId);
-      if (!current) throw new GuidanceMissingError(projectItemId);
+      await references.holdOwner(tx);
+      const current = await guidance.loadForUpdate(tx, projectItemId);
+      if (!current) return;
       if (current.ownerUserId !== snapshot.ownerUserId || current.updatedAt !== snapshot.guidanceUpdatedAt) {
         throw new GuidanceChangedError(projectItemId);
       }
@@ -247,9 +254,7 @@ export function createAgentGuidanceDriftAction<Tx>(
  * The gateway already enforces `AGENT_GUIDANCE_DRIFT_RESPONSE_SCHEMA`; this package has no schema
  * library and re-validates the `unknown` content itself.
  */
-type SubjectContradiction = GuidanceDriftPermissionContradiction & { subject: GuidanceDriftPermissionSubject };
-
-function validateContradictions(content: unknown): SubjectContradiction[] {
+function validateContradictions(content: unknown): GuidanceDriftPermissionContradiction[] {
   if (typeof content !== "object" || content === null || !("contradictions" in content)) {
     throw new Error("agent guidance drift: gateway response missing contradictions");
   }
@@ -261,8 +266,7 @@ function validateContradictions(content: unknown): SubjectContradiction[] {
     const context = `agent guidance drift: contradiction ${index}`;
     const contradiction = validateGuidanceDriftContradiction(entry, context);
     if (contradiction.kind !== "permission") throw new Error(`${context}: invalid contradiction kind`);
-    if (contradiction.subject === null) throw new Error(`${context}: contradiction is missing its subject`);
-    return { ...contradiction, subject: contradiction.subject };
+    return contradiction;
   });
 }
 
@@ -278,7 +282,7 @@ interface RankedContradiction {
  */
 function dedupeBySubject(
   projectItemId: string,
-  contradictions: SubjectContradiction[],
+  contradictions: GuidanceDriftPermissionContradiction[],
 ): Map<string, RankedContradiction> {
   const byFingerprint = new Map<string, RankedContradiction>();
   for (const contradiction of contradictions) {
@@ -299,7 +303,6 @@ function outranks(
   return compareByCodePoint(candidate.claim, kept.claim) < 0;
 }
 
-export { BEHAVIOR_DRIFT_MIN_RUNS, BEHAVIOR_DRIFT_WINDOW_DAYS } from "@alldots/shared";
 const BEHAVIOR_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -327,7 +330,7 @@ async function runBehaviorPass<Tx>(deps: AgentGuidanceDriftActionDeps<Tx>, proje
   const since = new Date(now.getTime() - BEHAVIOR_DRIFT_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   const snapshot = await deps.transactions.withTransaction({ isolation: "repeatable_read" }, async (tx) => {
     const guidance = await deps.guidance.load(tx, projectItemId);
-    if (!guidance) throw new GuidanceMissingError(projectItemId);
+    if (!guidance) return null;
     const locale = await deps.references.requireUserLocale(tx, guidance.ownerUserId);
     const groups = (await deps.toolCallUsage.listProjectToolCallGroups(tx, projectItemId, since))
       .filter((group) => group.count >= BEHAVIOR_DRIFT_MIN_RUNS)
@@ -337,6 +340,7 @@ async function runBehaviorPass<Tx>(deps: AgentGuidanceDriftActionDeps<Tx>, proje
       }));
     return { guidance, locale, groups, sections: parseProjectAgentGuidanceMarkdown(guidance.markdown) };
   });
+  if (!snapshot) return;
   const byFingerprint = new Map(snapshot.groups.map((group) => [group.fingerprint, group]));
   const reported = new Map<string, { claim: string; suggestedAllowedLine: string; suggestedNotAllowedLine: string }>();
   if (snapshot.groups.length) {
@@ -399,8 +403,9 @@ async function runBehaviorPass<Tx>(deps: AgentGuidanceDriftActionDeps<Tx>, proje
     }
   }
   await deps.transactions.withTransaction({ isolation: "repeatable_read" }, async (tx) => {
+    await deps.references.holdOwner(tx);
     const current = await deps.guidance.loadForUpdate(tx, projectItemId);
-    if (!current) throw new GuidanceMissingError(projectItemId);
+    if (!current) return;
     if (current.ownerUserId !== snapshot.guidance.ownerUserId || current.updatedAt !== snapshot.guidance.updatedAt)
       throw new GuidanceChangedError(projectItemId);
     const linkHref = `/projects/${projectItemId}/agent-guidance`;

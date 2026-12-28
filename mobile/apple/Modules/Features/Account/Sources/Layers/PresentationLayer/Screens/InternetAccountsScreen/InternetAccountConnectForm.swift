@@ -57,11 +57,7 @@ struct InternetAccountConnectForm: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(action: submit) {
-                    if state.connecting {
-                        ProgressView()
-                    } else {
-                        Text("internetAccounts.add.submit", bundle: .module)
-                    }
+                    Text("internetAccounts.add.submit", bundle: .module)
                 }
                 .disabled(state.connecting)
                 .accessibilityIdentifier(AccountIdentifiers.addSubmit)

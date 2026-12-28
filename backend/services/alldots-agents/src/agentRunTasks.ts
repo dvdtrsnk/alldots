@@ -12,23 +12,18 @@ import {
   agentRunErrorCodeOf,
   finishAgentRunWithErrorNotification,
   getAgentRun,
+  retryingTransientConflicts,
   type AgentQueueTaskHandler,
   type AgentRunRow,
   type RunAgentFn,
   withTransaction,
 } from "@alldots/data";
 import type { ModuleRegistry } from "@alldots/module-registry";
+import { requireStringPayloadField } from "@alldots/queue";
 import { createAgentSessionFactoryForRun } from "./agentSessionComposition.js";
 import type { InFlightAgentRuns } from "./inFlightAgentRuns.js";
 import type { GatewayModel } from "./modelComposition.js";
 import { logger } from "./logger.js";
-
-/** Same shape as `packages/data/src/worker.ts`'s own job-payload check. */
-function requireString(payload: unknown, field: string): string {
-  const value = (payload as Record<string, unknown> | null)?.[field];
-  if (typeof value !== "string") throw new Error(`Job payload missing string field '${field}'`);
-  return value;
-}
 
 /**
  * The registration spans the whole job, so a deactivation during session composition is seen as an
@@ -71,10 +66,12 @@ export async function withInFlightRegistration<T>(
  */
 async function closeUncomposedRun(pool: Pool, run: AgentRunRow, cause: unknown): Promise<void> {
   try {
-    await withTransaction(pool, async (client) => {
-      if (!(await finishAgentRunWithErrorNotification(client, run.id, agentRunErrorCodeOf(cause)))) return;
-      await pushRunStatus(client, run.id, "error");
-    });
+    await retryingTransientConflicts(() =>
+      withTransaction(pool, async (client) => {
+        if (!(await finishAgentRunWithErrorNotification(client, run.id, agentRunErrorCodeOf(cause)))) return;
+        await pushRunStatus(client, run.id, "error");
+      }),
+    );
   } catch (closeErr) {
     // The run's code and the close error's name only: a Postgres error's detail can carry the failing
     // row, whose `task` is the user's prompt, and logs are not tenant-scoped.
@@ -108,7 +105,7 @@ export function createAgentRunTask(
 ): AgentQueueTaskHandler {
   return (payload) =>
     withInFlightRegistration(pool, inFlight, async (signal) => {
-      const agentRunId = requireString(payload, "agentRunId");
+      const agentRunId = requireStringPayloadField(payload, "agentRunId");
       const run = await getAgentRun(pool, agentRunId);
       if (!run || run.status !== "running") {
         logger.info({ agentRunId, status: run?.status ?? null }, "Skipping agentRun job for a run that is not running");

@@ -13,7 +13,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 
 /** A scripted server for the mail repositories: records every request and answers by [handler]. */
-internal class MailTestServer(private val handler: (HttpRequestData) -> Pair<HttpStatusCode, String>?) {
+internal class MailTestServer(private val handler: suspend (HttpRequestData) -> Pair<HttpStatusCode, String>?) {
     val requests = mutableListOf<HttpRequestData>()
     val bodies = mutableListOf<String>()
 

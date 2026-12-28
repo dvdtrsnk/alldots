@@ -11,8 +11,10 @@ public enum AccountPage: Equatable, Hashable, Sendable, CaseIterable {
     case internetAccounts
     /// The look of the app on this device: light, dark or the system's, and its accent colour.
     case appearance
-    /// The app modules (Books, Movies/TV, Recipes) the person switches on or off.
+    /// The app modules the person switches on or off.
     case modules
+    /// The shared spaces the person belongs to and the invitations to them.
+    case spaces
 }
 
 public enum ProfilePhase: Equatable, Sendable {
@@ -74,6 +76,8 @@ public struct ProfileState: Equatable, Sendable {
     public var localeSaving: Bool
     public var resetPhase: ProfileResetPhase
     public var writeFailure: Failed?
+    /// The changes the device made that have not reached the server yet, which signing out drops.
+    public var unsentChanges: Int
 
     public init(
         phase: ProfilePhase = .loading,
@@ -86,7 +90,8 @@ public struct ProfileState: Equatable, Sendable {
         figures: ProfileFigures? = nil,
         localeSaving: Bool = false,
         resetPhase: ProfileResetPhase = .idle,
-        writeFailure: Failed? = nil
+        writeFailure: Failed? = nil,
+        unsentChanges: Int = 0
     ) {
         self.phase = phase
         self.failure = failure
@@ -99,6 +104,7 @@ public struct ProfileState: Equatable, Sendable {
         self.localeSaving = localeSaving
         self.resetPhase = resetPhase
         self.writeFailure = writeFailure
+        self.unsentChanges = unsentChanges
     }
 }
 

@@ -5,6 +5,7 @@ import { leaveOutClosedDatabaseOptions, listClosedAppModuleOwnerIds } from "../a
 import { visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { parseHeartbeatRule, type AnyHeartbeatRule } from "../scheduler/rule.js";
+import { agentReadableHeartbeatSql } from "../scheduler/schedulerStore.js";
 import { closedAppModuleHeartbeatSql } from "../scheduler/closedAppModuleHeartbeats.js";
 import { ALLDOTS_READ_ONLY_MODULE_IDS } from "../seed/inboxPipelineKeys.js";
 import { getGrantedMcpAgentTools, type McpAgentToolProjection } from "../mcp/mcpAgentTools.js";
@@ -25,6 +26,8 @@ export interface ManifestProperty {
   locked: boolean;
   /** select/multi_select only. */
   options?: ManifestPropertyOption[];
+  /** The stored default of a property that has one. */
+  config?: { default: unknown };
 }
 
 export interface ManifestDatabase {
@@ -93,7 +96,9 @@ export async function generatePermissionManifest(
     schema_locked: boolean;
     owner_module_id: string | null;
   }>(
-    `SELECT id, name, key, schema_locked, owner_module_id FROM databases WHERE owner_project_item_id = $1 AND archived_at IS NULL`,
+    `SELECT id, name, key, schema_locked, owner_module_id FROM databases
+     WHERE owner_project_item_id = $1 AND archived_at IS NULL
+     ORDER BY key, name, id`,
     [projectItemId],
   );
 
@@ -108,7 +113,8 @@ export async function generatePermissionManifest(
 
     const dbName = resolveDatabaseName(db.name, db.key, db.id, catalogs, locale);
     const manifestProperties: ManifestProperty[] = properties.map((p) => {
-      // id, type, filterable and the typed config belong to /api/schema, not the manifest.
+      // id, type, filterable and the type-specific config belong to /api/schema; the manifest carries only the
+      // stored `config.default`.
       const { key, name, owner, locked, options, config } = resolveProperty(p, db.key, catalogs, locale);
       return {
         key,
@@ -133,7 +139,8 @@ export async function generatePermissionManifest(
   // name nor the id of the database its rule watches reaches the run's context.
   const { rows: heartbeatRows } = await client.query<{ id: string; name: string; action_id: string; rule: unknown }>(
     `SELECT h.id, h.name, h.action_id, h.rule FROM project_heartbeats h
-     WHERE h.project_item_id = $1 AND NOT ${closedAppModuleHeartbeatSql("h")}`,
+     WHERE h.project_item_id = $1 AND NOT ${closedAppModuleHeartbeatSql("h")} AND ${agentReadableHeartbeatSql("h")}
+     ORDER BY h.created_at, h.id`,
     [projectItemId],
   );
   const ruleKinds = new Map(

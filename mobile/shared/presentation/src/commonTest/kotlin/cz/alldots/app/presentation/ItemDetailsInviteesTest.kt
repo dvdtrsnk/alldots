@@ -137,6 +137,26 @@ class ItemDetailsInviteesTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a change of the invitees is something the sheet saves until the server has answered`() =
+        runTest(dispatcher) {
+            serving(synced())
+            val vm = sheet()
+            runCurrent()
+            for (answer in listOf(RepositoryResult.Content(Unit), RepositoryResult.Failure(FailureKind.REJECTED))) {
+                val gate = CompletableDeferred<Unit>()
+                fake.onChangeInvitees = {
+                    gate.await()
+                    answer
+                }
+                vm.onAction(ItemDetailsAction.Invite(listOf(EVA), onlyOccurrence = false, mailboxId = null))
+                assertTrue(vm.state.value.saving)
+                gate.complete(Unit)
+                runCurrent()
+                assertFalse(vm.state.value.saving, "$answer")
+            }
+            vm.close()
+        }
+
     @Test fun `a read that started before the change was taken keeps it shown`() = runTest(dispatcher) {
         serving(synced())
         val vm = sheet()
@@ -188,14 +208,14 @@ class ItemDetailsInviteesTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.RemoveAttendee("petr@example.test", onlyOccurrence = false))
         assertEquals(emptyList(), vm.addresses())
         runCurrent()
-        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         assertEquals(listOf("petr@example.test"), vm.addresses())
 
         fake.onChangeInvitees = { error("boom") }
         vm.onAction(ItemDetailsAction.DismissNotice)
         vm.onAction(ItemDetailsAction.Invite(listOf(EVA), onlyOccurrence = false, mailboxId = null))
         runCurrent()
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         assertEquals(listOf("petr@example.test"), vm.addresses())
         vm.close()
     }

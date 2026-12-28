@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.note.NotePageRepository
+import cz.alldots.app.domain.note.NotePathStep
 
 /** What one read of the note gave: its page (none for a Journal period nobody wrote on or for kept text). */
 internal data class NoteSnapshot(
@@ -11,6 +12,7 @@ internal data class NoteSnapshot(
     val markdown: String,
     val title: String,
     val lastEditedAt: String?,
+    val path: List<NotePathStep> = emptyList(),
 )
 
 /** Where the note editor reads and writes pages. */
@@ -41,6 +43,9 @@ internal class NoteReads(private val source: NoteEditorSource, repositories: Not
 
     private suspend fun page(id: String): Answer<NoteSnapshot> = when (val info = answer { pages.info(id) }) {
         is Answer.Rejected -> info
-        is Answer.Done -> document(id, info.value.title, info.value.lastEditedAt)
+        is Answer.Done -> when (val read = document(id, info.value.title, info.value.lastEditedAt)) {
+            is Answer.Rejected -> read
+            is Answer.Done -> Answer.Done(read.value.copy(path = info.value.path))
+        }
     }
 }

@@ -57,6 +57,11 @@ struct CalendarScreen: View {
             .toolbar { toolbar }
             // Today answers as starting to select rows does in a note: a soft impact.
             .sensoryFeedback(.impact(flexibility: .soft), trigger: todayRequests)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if viewModel.state.phase == .content, !viewModel.state.unavailableSpaces.isEmpty {
+                    CalendarSpacesNotice(spaces: viewModel.state.unavailableSpaces)
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 if viewModel.state.phase == .content {
                     CalendarBottomBar(
@@ -95,6 +100,9 @@ struct CalendarScreen: View {
             // The date changed while the calendar was open: the answer names the new today, which the day view shows.
             .onReceive(Self.dayChanges) { _ in
                 viewModel.navigate(.refresh)
+            }
+            .onReceive(Self.localeChanges) { _ in
+                CalendarDates.localeChanged()
             }
     }
 }
@@ -348,11 +356,16 @@ private extension CalendarScreen {
     }
 }
 
-// MARK: - Day changes
+// MARK: - System notices
 private extension CalendarScreen {
 
     /// The system's notice that the date changed (midnight passed or the clock was set), on the main thread.
     static var dayChanges: some Publisher<Notification, Never> {
         NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
+    }
+
+    /// The system's notice that the region, calendar or 24-hour setting changed, on the main thread.
+    static var localeChanges: some Publisher<Notification, Never> {
+        NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification).receive(on: RunLoop.main)
     }
 }

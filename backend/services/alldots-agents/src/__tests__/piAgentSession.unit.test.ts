@@ -136,7 +136,11 @@ describe("createPiAgentSessionFactory (issue #647)", () => {
       rejectPrompt?.(new Error("message-sentinel-ref-sentinel"));
       await stopped;
       expect(logs).toHaveBeenCalledOnce();
-      expect(logs).toHaveBeenCalledWith("pi agent prompt failed after its consumer stopped reading");
+      expect(logs).toHaveBeenCalledWith(
+        { errorName: "Error" },
+        "pi agent prompt failed after its consumer stopped reading",
+      );
+      expect(JSON.stringify(logs.mock.calls)).not.toContain("message-sentinel-ref-sentinel");
     } finally {
       vi.restoreAllMocks();
     }

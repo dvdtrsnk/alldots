@@ -10,7 +10,7 @@ extension SmokeFlowTests {
     @MainActor
     func testTheModulesRowOfTheProfileSheetOpensTheSwitchesOfTheAppModules() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
         profile.tap()
@@ -25,7 +25,7 @@ extension SmokeFlowTests {
             first.waitForExistence(timeout: 15),
             "The server has no app modules, so the page shows its failure"
         )
-        for key in ["movies", "recipes"] {
+        for key in ["movies", "recipes", "transcripts", "finance", "habits", "appBlocking"] {
             let element = app.descendants(matching: .any)[AccountIdentifiers.modulesSwitchPrefix + key].firstMatch
             XCTAssertTrue(element.exists, "The Modules page must offer the switch of \(key)")
         }

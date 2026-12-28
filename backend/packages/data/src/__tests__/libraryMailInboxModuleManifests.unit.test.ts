@@ -155,10 +155,7 @@ describe("library/mail/inbox module manifests (module-contract issue #227)", () 
       },
       expect.objectContaining({ moduleId: "mailSync", name: "mailSyncThreadTaskPeople", queueAffinity: "api" }),
     ]);
-    const workers = await registry.getWorkers();
-    expect(workers).toEqual([
-      { moduleId: "mailSync", name: "alldots-mailsync", handlerExport: "createNoopMailLiveSyncLifecycleFactory" },
-    ]);
+    expect(await registry.getWorkers()).toEqual([]);
     expect(await registry.getMigrations()).toEqual([]);
   });
 

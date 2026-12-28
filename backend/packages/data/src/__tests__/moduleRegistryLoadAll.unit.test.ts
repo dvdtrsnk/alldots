@@ -22,6 +22,7 @@ import {
   PROCESSING_PROPOSALS_MODULE_ID,
 } from "../seed/inboxPipelineKeys.js";
 import { TEMPORAL_SWITCHER_VIEW_TYPE } from "../views/temporalSwitcherViewType.js";
+import { APP_BLOCKING_PAUSES_MODULE_ID, APP_BLOCKING_SETTINGS_MODULE_ID } from "../seed/appBlockingModuleKeys.js";
 import { LIBRARY_GRID_VIEW_TYPE } from "../views/libraryGridViewType.js";
 import { MAILBOX_CLIENT_VIEW_TYPE } from "../views/mailboxClientViewType.js";
 import { JOURNAL_INBOX_VIEW_TYPE } from "../views/journalInboxViewType.js";
@@ -38,6 +39,7 @@ const ALL_MODULE_IDS = [
   "calendar",
   "recipes",
   "sleep",
+  "appBlocking",
 ];
 
 const MANIFEST_PATHS = [
@@ -51,6 +53,7 @@ const MANIFEST_PATHS = [
   manifestPath("calendar/calendarModuleManifest.js"),
   manifestPath("recipes/recipesModuleManifest.js"),
   manifestPath("sleep/sleepModuleManifest.js"),
+  manifestPath("appBlocking/appBlockingModuleManifest.js"),
 ];
 
 async function loadAll(getActiveModuleIds: () => ReadonlySet<string>): Promise<ModuleRegistry> {
@@ -117,6 +120,8 @@ describe("all module manifests loaded together (module-contract issue #115)", ()
         SLEEP_SETTINGS_MODULE_ID,
         SLEEP_PLANS_MODULE_ID,
         SLEEP_NIGHTS_MODULE_ID,
+        APP_BLOCKING_SETTINGS_MODULE_ID,
+        APP_BLOCKING_PAUSES_MODULE_ID,
         PAGES_MODULE_ID,
       ].sort(),
     );

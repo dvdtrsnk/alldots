@@ -22,6 +22,13 @@ object NoteToggles {
     }
 
     /**
+     * The least indent the block at [index] may have: one more than the nearest toggle it is under, so that outdenting
+     * never takes a block out of its toggle; 0 outside any.
+     */
+    fun indentFloor(blocks: List<NoteBlock>, index: Int): Int =
+        holders(blocks, index).firstOrNull { folds(blocks[it]) }?.let { blocks[it].indent + 1 } ?: 0
+
+    /**
      * Enter at [offset] (inside the text, not at its start) of the toggle at [index]: the text after the cursor
      * becomes the toggle's first child, a text block, when it is open ([folded] false); when it is closed, it becomes
      * the next block of the toggle's kind after the children, as it does when the toggle can hold no children.

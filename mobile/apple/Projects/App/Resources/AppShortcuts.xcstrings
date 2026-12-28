@@ -49,6 +49,38 @@
         }
       }
     },
+    "Pause before opening an app with ${applicationName}" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause before opening an app with ${applicationName}"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza před otevřením aplikace v ${applicationName}"
+          }
+        }
+      }
+    },
+    "Pause in ${applicationName}" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause in ${applicationName}"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza v ${applicationName}"
+          }
+        }
+      }
+    },
     "Refresh ${applicationName}" : {
       "localizations" : {
         "cs" : {
@@ -77,6 +109,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Update ${applicationName}"
+          }
+        }
+      }
+    },
+    "Pause the current app with ${applicationName}" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause the current app with ${applicationName}"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza před aktuální aplikací v ${applicationName}"
+          }
+        }
+      }
+    },
+    "Pause the open app in ${applicationName}" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause the open app in ${applicationName}"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauza před otevřenou aplikací v ${applicationName}"
           }
         }
       }

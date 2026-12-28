@@ -86,14 +86,20 @@ final class InboxShortcutCaptureTests: XCTestCase {
     }
 
     // MARK: - Kotlin SDK
-    func testNobodySignedInIsUnauthorizedAndNothingIsSent() async {
+    func testNobodySignedInIsUnauthorizedAndNothingIsSent() async throws {
         let storage = SharedSDK.InMemorySessionStorage()
         let capture = InboxShortcutCapture(sessionStorage: storage, dataDirectory: directory())
 
         XCTAssertFalse(capture.isSignedIn)
-        let types = await capture.types()
+        let types = try await capture.types()
         XCTAssertEqual(types, .failed(Failed(kind: .unauthorized)))
-        let captured = await capture.capture(text: "Buy milk", day: "2026-11-27", time: "07:45", typeId: nil, file: nil)
+        let captured = try await capture.capture(
+            text: "Buy milk",
+            day: "2026-11-27",
+            time: "07:45",
+            typeId: nil,
+            file: nil
+        )
         XCTAssertEqual(captured, Failed(kind: .unauthorized))
         let sent = await capture.send()
         XCTAssertFalse(sent)
@@ -101,17 +107,23 @@ final class InboxShortcutCaptureTests: XCTestCase {
         XCTAssertEqual(waits, .nothing)
     }
 
-    func testABlankTextIsRefusedAsInvalid() async {
+    func testABlankTextIsRefusedAsInvalid() async throws {
         let storage = SharedSDK.InMemorySessionStorage()
         storage.save(session: SharedSDK.StoredSession(serverUrl: "http://127.0.0.1:9", token: "tok"))
         let capture = InboxShortcutCapture(sessionStorage: storage, dataDirectory: directory())
 
         XCTAssertTrue(capture.isSignedIn)
-        let captured = await capture.capture(text: "  \n ", day: "2026-11-27", time: "07:45", typeId: nil, file: nil)
+        let captured = try await capture.capture(
+            text: "  \n ",
+            day: "2026-11-27",
+            time: "07:45",
+            typeId: nil,
+            file: nil
+        )
         XCTAssertEqual(captured, Failed(kind: .invalidData))
     }
 
-    func testABlankTextWithAFileReachesTheOutboxAndAnUnreadableFileIsRefusedAsInvalid() async {
+    func testABlankTextWithAFileReachesTheOutboxAndAnUnreadableFileIsRefusedAsInvalid() async throws {
         let storage = SharedSDK.InMemorySessionStorage()
         storage.save(session: SharedSDK.StoredSession(serverUrl: "http://127.0.0.1:9", token: "tok"))
         let capture = InboxShortcutCapture(sessionStorage: storage, dataDirectory: directory())
@@ -130,9 +142,9 @@ final class InboxShortcutCaptureTests: XCTestCase {
 
         // The file passes the input checks, so the outbox answers: it keeps no person for this session, so nobody
         // is known to keep the capture for. Without the file the blank text would be invalid.
-        let withFile = await capture.capture(text: "", day: "2026-11-27", time: "07:45", typeId: nil, file: pdf)
+        let withFile = try await capture.capture(text: "", day: "2026-11-27", time: "07:45", typeId: nil, file: pdf)
         XCTAssertEqual(withFile, Failed(kind: .unauthorized))
-        let withUnreadable = await capture.capture(
+        let withUnreadable = try await capture.capture(
             text: "",
             day: "2026-11-27",
             time: "07:45",
@@ -142,7 +154,36 @@ final class InboxShortcutCaptureTests: XCTestCase {
         XCTAssertEqual(withUnreadable, Failed(kind: .invalidData))
     }
 
+    // MARK: - Cancellation
+    func testACancelledTypesCallThrowsInsteadOfAnsweringAFailure() async {
+        let capture = signedInCapture()
+
+        let task = Task { try await capture.types() }
+        task.cancel()
+        let result = await task.result
+
+        XCTAssertThrowsError(try result.get())
+    }
+
+    func testACancelledCaptureCallThrowsInsteadOfAnsweringAFailure() async {
+        let capture = signedInCapture()
+
+        let task = Task {
+            try await capture.capture(text: "Buy milk", day: "2026-11-27", time: "07:45", typeId: nil, file: nil)
+        }
+        task.cancel()
+        let result = await task.result
+
+        XCTAssertThrowsError(try result.get())
+    }
+
     // MARK: - Private
+    private func signedInCapture() -> InboxShortcutCapture {
+        let storage = SharedSDK.InMemorySessionStorage()
+        storage.save(session: SharedSDK.StoredSession(serverUrl: "http://127.0.0.1:9", token: "tok"))
+        return InboxShortcutCapture(sessionStorage: storage, dataDirectory: directory())
+    }
+
     private func directory() -> String {
         FileManager.default.temporaryDirectory.appendingPathComponent("inbox-shortcut-\(UUID().uuidString)").path
     }

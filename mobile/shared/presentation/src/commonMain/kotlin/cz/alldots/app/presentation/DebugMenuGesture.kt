@@ -8,7 +8,7 @@ internal enum class DebugMenuPress {
     /** A sign-in with the debug code that changes nothing the screen shows. */
     COUNTED,
 
-    /** The tenth sign-in in a row with the debug code: the menu opens, and the count starts over. */
+    /** The fifth sign-in in a row with the debug code: the menu opens, and the count starts over. */
     OPEN,
 }
 
@@ -34,6 +34,6 @@ internal class DebugMenuGesture {
 
     private companion object {
         const val CODE = "0000"
-        const val PRESSES = 10
+        const val PRESSES = 5
     }
 }

@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { getValueLinksForItems, type ValueLinkEntry } from "../chokePoint/valueLinkReads.js";
 import { NotFoundError, ValidationError } from "../errors.js";
+import { getProjectTreeDefinitionId, projectSubtreeIdsSql } from "../projects/projectTree.js";
 import {
   mailThreadHasSempDraft,
   mailThreadPredicates,
@@ -139,7 +140,7 @@ export function mailThreadCopyCtes(
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.tenant_id = m.tenant_id AND d.email_item_id = i.id AND d.sent_at IS NULL)))
 ), copy_stats AS (
   SELECT thread_id, bool_or(attached) AS has_attachment, bool_or(flagged) AS flagged,
-    bool_or(received AND NOT is_read) AS unread
+    bool_or(received AND NOT is_read AND mailbox_item_id IS NOT NULL) AS unread
   FROM copies GROUP BY thread_id
 ), thread_subject AS (
   -- The conversation's subject is its earliest message's, so a reply or a bounce threaded later does not rename it.
@@ -161,7 +162,7 @@ export const MAIL_SEARCH_MESSAGES_CTE = `search_messages AS (
       AND (CASE WHEN fd.email_is_a THEN r.item_a ELSE r.item_b END) = i.id
       JOIN items f ON f.tenant_id = m.tenant_id AND f.database_id = (SELECT folders FROM schema_ids)
         AND f.id = CASE WHEN fd.email_is_a THEN r.item_b ELSE r.item_a END AND f.deleted_at IS NULL
-      WHERE f.properties->>'specialPurpose' IN ('drafts', 'sent')) AS excluded_from_unread
+      WHERE f.properties->>'specialPurpose' IN ('drafts', 'sent')) OR m.mailbox_item_id IS NULL AS excluded_from_unread
   FROM mail_message_meta m JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id
     AND i.database_id = (SELECT emails FROM schema_ids)
   WHERE m.tenant_id = app_tenant_default() AND m.thread_id IS NOT NULL AND i.deleted_at IS NULL
@@ -236,7 +237,7 @@ async function listPage<Row extends { thread: unknown; activity_key: string }>(
     folderId: string | null;
     threadId?: string | null;
     threadIds?: readonly string[] | null;
-    changedThreadIds?: readonly string[] | null;
+    amongThreadIds?: readonly string[] | null;
   },
   queryPage: (window: readonly string[] | null) => Promise<{ rows: Row[] }>,
   candidates: (size: number) => Promise<MailThreadCandidates>,
@@ -245,7 +246,7 @@ async function listPage<Row extends { thread: unknown; activity_key: string }>(
     (filters.box === "inbox" || filters.folderId !== null) &&
     !filters.threadId &&
     !filters.threadIds &&
-    !filters.changedThreadIds;
+    !filters.amongThreadIds;
   if (!windowed) return (await queryPage(null)).rows;
   for (let size = 4 * (limit + 1); ; size *= 4) {
     const window = await candidates(size);
@@ -265,13 +266,18 @@ export async function listMailThreads(
   cursor: { at: string; id: string } | null,
   filters: MailThreadFilters & {
     projectId?: string | null;
+    /**
+     * With `projectId`: also the threads of every live project below it (default `true`); `false` keeps the project's
+     * own threads. Without `projectId` it changes nothing.
+     */
+    includeSubprojects?: boolean;
     personId?: string | null;
     /** Detail-only mode: one thread in any box or folder, drafts included. The list never sets it. */
     threadId?: string | null;
     /** Only these threads, in any box or folder. */
     threadIds?: readonly string[] | null;
     /** Only these threads, each still in the box, folder and other filters above. */
-    changedThreadIds?: readonly string[] | null;
+    amongThreadIds?: readonly string[] | null;
     /** With `search`: the message satisfying it must be one of these Emails items. */
     searchMessageItemIds?: readonly string[];
   } = {
@@ -290,8 +296,13 @@ export async function listMailThreads(
     );
     if (!folder.rows.length) throw new NotFoundError("Folder not found");
   }
+  // A thread without a mailbox is in no folder, so it shows in the lists of its project and of a person on it.
+  const related =
+    filters.box === "inbox" && (filters.projectId || filters.personId)
+      ? ` OR (($6::uuid IS NOT NULL OR $7::uuid IS NOT NULL) AND ${mailThreadPredicates.mailboxless})`
+      : "";
   const predicates: string[] = [
-    `($4::uuid IS NOT NULL OR $8::uuid IS NOT NULL OR $9::uuid[] IS NOT NULL OR ${mailThreadPredicates[filters.box]})`,
+    `($4::uuid IS NOT NULL OR $8::uuid IS NOT NULL OR $9::uuid[] IS NOT NULL OR ${mailThreadPredicates[filters.box]}${related})`,
     `($8::uuid IS NULL OR l.thread_id = $8::uuid)`,
     `($9::uuid[] IS NULL OR l.thread_id = ANY($9::uuid[]))`,
     `($10::uuid[] IS NULL OR l.thread_id = ANY($10::uuid[]))`,
@@ -299,13 +310,17 @@ export async function listMailThreads(
     `($5::uuid IS NULL OR ${mailThreadPredicates.inMailbox(5)})`,
   ];
   if (filters.unread) predicates.push(mailThreadPredicates.unread);
+  // `$11` is the tree's relation definition, `null` for the project's own threads: the walk then finds no edge to follow.
+  const projectTreeDefinitionId =
+    filters.projectId && filters.includeSubprojects !== false ? await getProjectTreeDefinitionId(client) : null;
   predicates.push(
-    `($6::uuid IS NULL OR EXISTS (SELECT 1 FROM thread_project tp WHERE tp.thread_id = l.thread_id AND tp.project_id = $6))`,
+    `($6::uuid IS NULL OR EXISTS (SELECT 1 FROM thread_project tp WHERE tp.thread_id = l.thread_id
+      AND tp.project_id IN (${projectSubtreeIdsSql(11, 6)})))`,
   );
   predicates.push(
     `($7::uuid IS NULL OR EXISTS (SELECT 1 FROM message_person mp WHERE mp.thread_id = l.thread_id AND mp.person_id = $7))`,
   );
-  const search = filters.search ? matchesSearch(filters.search, 11, filters.searchMessageItemIds) : null;
+  const search = filters.search ? matchesSearch(filters.search, 12, filters.searchMessageItemIds) : null;
   if (search) predicates.push(search.sql);
   const queryPage = (window: readonly string[] | null) =>
     client.query<{ thread: unknown; thread_item_id: string | null; activity_key: string }>(
@@ -332,8 +347,11 @@ WITH ${mailThreadCopyCtes(8, { threadIdsParameter: 10 })}, thread_project AS (
     AND i.id = CASE WHEN rd.property_id_a = p.id THEN r.item_b ELSE r.item_a END OFFSET 0) person
   WHERE m.tenant_id = app_tenant_default()
 ), ${MAIL_SEARCH_MESSAGES_CTE}, dedup AS (
-  SELECT DISTINCT ON (thread_id, message_id) thread_id, message_id, item_id, activity, subject, envelope, preview_text
-  FROM copies ORDER BY thread_id, message_id, activity DESC NULLS LAST, item_id DESC
+  -- A message without a mailbox is never a second copy: in a space two senders may use one Message-ID.
+  SELECT DISTINCT ON (thread_id, CASE WHEN mailbox_item_id IS NULL THEN item_id::text ELSE message_id END)
+    thread_id, message_id, item_id, activity, subject, envelope, preview_text
+  FROM copies ORDER BY thread_id, CASE WHEN mailbox_item_id IS NULL THEN item_id::text ELSE message_id END,
+    activity DESC NULLS LAST, item_id DESC
 ), thread_stats AS (
   SELECT thread_id, count(*)::int AS message_count FROM dedup GROUP BY thread_id
 ), latest AS (
@@ -401,7 +419,8 @@ ORDER BY p.activity DESC NULLS LAST, p.thread_id DESC
         filters.personId ?? null,
         filters.threadId ?? null,
         filters.threadIds ?? null,
-        window ?? filters.changedThreadIds ?? null,
+        window ?? filters.amongThreadIds ?? null,
+        projectTreeDefinitionId,
         ...(search?.params ?? []),
       ],
     );

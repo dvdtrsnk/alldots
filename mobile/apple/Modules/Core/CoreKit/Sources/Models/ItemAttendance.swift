@@ -33,6 +33,7 @@ public struct AttendanceOrganizer: Equatable, Sendable {
 }
 
 /// One attendee of a meeting; `isSelf` is the person, `personId` the People item that has their address.
+/// `removalAddress` is what the attendee is removed by, `nil` when they cannot be.
 public struct AttendanceAttendee: Equatable, Sendable {
 
     public let name: String?
@@ -40,19 +41,22 @@ public struct AttendanceAttendee: Equatable, Sendable {
     public let status: AttendeeStatus
     public let isSelf: Bool
     public let personId: String?
+    public let removalAddress: String?
 
     public init(
         name: String?,
         address: String?,
         status: AttendeeStatus,
         isSelf: Bool = false,
-        personId: String? = nil
+        personId: String? = nil,
+        removalAddress: String? = nil
     ) {
         self.name = name
         self.address = address
         self.status = status
         self.isSelf = isSelf
         self.personId = personId
+        self.removalAddress = removalAddress
     }
 }
 

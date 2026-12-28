@@ -8,7 +8,6 @@ import cz.alldots.app.core.TaskReminder
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.ValueLink
-import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.TaskTrail
 import cz.alldots.app.domain.TrailLogEntry
@@ -37,7 +36,10 @@ internal fun TaskStatus.wireName(): String = STATUSES.entries.first { it.value =
 /** The preset the recurrence route takes for [repeat], or `null` for a repeat the app does not set. */
 internal fun TaskRepeat.presetName(): String? = PRESETS.entries.firstOrNull { it.value == this }?.key
 
-/** An item of the generic API as the task or event it is; a target the reader may not see is left out. */
+/**
+ * An item of the generic API as the task or event it is; a target the reader may not see is left out. Its schedule is
+ * the stored one, which for an event of a zone of its own is on that zone's clock ([EventClock]).
+ */
 internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
     val people = relations["people"].visible().map { it.toEntity() }
     val recurrence = properties[WorkKeys.RECURRENCE] as? JsonObject
@@ -49,16 +51,12 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         id = id,
         version = version,
         title = properties.text(WorkKeys.NAME).orEmpty(),
-        schedule = Schedule(
-            date = properties.text(WorkKeys.DATE),
-            timeFrom = properties.text(WorkKeys.TIME_FROM),
-            timeTo = properties.text(WorkKeys.TIME_TO),
-            endDate = properties.text(WorkKeys.END_DATE),
-        ),
+        schedule = properties.schedule(),
         description = properties.text(WorkKeys.DESCRIPTION).orEmpty(),
         status = STATUSES[properties.text(WorkKeys.STATUS)] ?: TaskStatus.NOT_DONE,
         effectiveDate = properties.text(WorkKeys.EFFECTIVE_DATE),
         flagged = properties.flag(WorkKeys.FLAGGED),
+        manualOrder = properties.number(WorkKeys.MANUAL_ORDER),
         // A task's two switches as one: an alarm without notifications reminds of nothing; an event never reminds.
         reminder = when {
             kind != ItemKind.TASK || !properties.flag(WorkKeys.NOTIFICATIONS) -> TaskReminder.OFF
@@ -69,16 +67,30 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         repeatRule = rule,
         place = properties.text(WorkKeys.PLACE).orEmpty(),
         project = relations[WorkKeys.PROJECT].visible().firstOrNull()?.toProject(),
+        parent = relations[WorkKeys.PARENT].visible().firstOrNull()?.toEntity(),
         people = people,
         files = relations[WorkKeys.FILES].visible().map { it.toEntity() },
         hostEvents = relations[WorkKeys.HOST_EVENTS].visible().map { it.toEntity() },
         company = relations[WorkKeys.COMPANY].visible().firstOrNull()?.toEntity()
             ?: derived?.company?.values?.firstOrNull()?.let { EntityRef(it.id, it.title, it.color) },
+        onWritableAccountCalendar = relations[WorkKeys.CALENDAR].visible().firstOrNull().isWritableAccountCalendar(),
         projectLink = links[WorkKeys.PROJECT]?.toValueLink(),
         peopleLink = links["people"]?.toValueLink(),
         trail = if (kind == ItemKind.TASK) properties.trail() else null,
         series = properties.seriesPlace(),
         seriesEnd = seriesEnd.takeIf { kind == ItemKind.EVENT && rule != null },
+        assignees = properties.texts(WorkKeys.ASSIGNEES),
+        createdBy = createdBy,
+        lastEditedBy = lastEditedBy,
+        calendar = relations[WorkKeys.CALENDAR].visible().firstOrNull()?.toEntity(),
+        alertMinutes = properties.number(WorkKeys.ALERT_MINUTES)?.toInt(),
+        travelMinutes = properties.number(WorkKeys.TRAVEL_MINUTES)?.toInt(),
+        url = properties.text(WorkKeys.URL).orEmpty(),
+        response = eventResponseOf(properties.text(WorkKeys.RESPONSE)),
+        privateNote = properties.text(WorkKeys.PRIVATE_NOTE).orEmpty(),
+        timelineVisibility = timelineVisibilityOf(properties.text(WorkKeys.TIMELINE_VISIBILITY)),
+        cancelled = kind == ItemKind.EVENT && properties.flag(WorkKeys.CANCELLED),
+        calendarLock = eventLockOf(calendarLock),
     )
 }
 

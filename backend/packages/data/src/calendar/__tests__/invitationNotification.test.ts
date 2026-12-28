@@ -339,6 +339,7 @@ describe("calendar invitation notification (issue gh-1954)", () => {
 
     it("writes the invitation and no notification when the tenant has no user, and logs a reason code only", async () => {
       const warn = vi.spyOn(logger, "warn");
+      await admin.query("DELETE FROM tenant_memberships WHERE user_id = $1", [userId]);
       await admin.query("DELETE FROM users WHERE id = $1", [userId]);
       const emailItemId = await deliver(world, "<no-user@example.test>");
 
@@ -598,8 +599,7 @@ describe("calendar invitation notification (issue gh-1954)", () => {
     it("enters the badge of the user while the invites switch is on, and leaves it while the switch is off", async () => {
       await deliver(world, "<badge-a@example.test>", ics({ uid: "a@example.test" }));
       await deliver(world, "<badge-b@example.test>", ics({ uid: "b@example.test" }));
-      const badge = () =>
-        runInTenant(world.tenantId, () => withTransaction(runtime, (client) => computeBadgeForUser(client, userId)));
+      const badge = () => computeBadgeForUser(runtime, userId);
       expect(await badge()).toBe(2);
 
       await runInTenant(world.tenantId, () =>

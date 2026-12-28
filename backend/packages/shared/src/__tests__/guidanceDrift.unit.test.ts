@@ -36,37 +36,43 @@ describe("fingerprintGuidanceDriftSubject", () => {
 });
 
 describe("validateGuidanceDriftContradiction", () => {
-  const LEGACY = {
+  const BASE = {
     claim: "The agent may delete files.",
     guidanceExcerpt: "Agents can delete any file.",
     manifestFacts: ["files.delete requires approval"],
     severity: "blocking",
   };
 
-  it("reads a payload without kind as a permission finding with no subject", () => {
-    expect(validateGuidanceDriftContradiction(LEGACY, "row")).toEqual({
-      ...LEGACY,
+  it("reads a payload without kind as a permission finding", () => {
+    const subject = { operation: "files.delete", databaseId: null };
+    expect(validateGuidanceDriftContradiction({ ...BASE, subject }, "row")).toEqual({
+      ...BASE,
       kind: "permission",
-      subject: null,
+      subject,
     });
+  });
+
+  it("rejects a permission payload without a subject", () => {
+    expect(() => validateGuidanceDriftContradiction(BASE, "row")).toThrow(/subject/);
+    expect(() => validateGuidanceDriftContradiction({ ...BASE, subject: null }, "row")).toThrow(/subject/);
   });
 
   it("keeps a valid kind and subject", () => {
     const subject = { operation: "files.delete", databaseId: null };
-    expect(validateGuidanceDriftContradiction({ ...LEGACY, kind: "permission", subject }, "row")).toMatchObject({
+    expect(validateGuidanceDriftContradiction({ ...BASE, kind: "permission", subject }, "row")).toMatchObject({
       kind: "permission",
       subject,
     });
   });
 
   it("rejects an unknown kind and a malformed subject", () => {
-    expect(() => validateGuidanceDriftContradiction({ ...LEGACY, kind: "other" }, "row")).toThrow(/kind/);
-    expect(() => validateGuidanceDriftContradiction({ ...LEGACY, subject: "x" }, "row")).toThrow(/subject/);
+    expect(() => validateGuidanceDriftContradiction({ ...BASE, kind: "other" }, "row")).toThrow(/kind/);
+    expect(() => validateGuidanceDriftContradiction({ ...BASE, subject: "x" }, "row")).toThrow(/subject/);
     expect(() =>
-      validateGuidanceDriftContradiction({ ...LEGACY, subject: { operation: "", databaseId: null } }, "row"),
+      validateGuidanceDriftContradiction({ ...BASE, subject: { operation: "", databaseId: null } }, "row"),
     ).toThrow(/operation/);
     expect(() =>
-      validateGuidanceDriftContradiction({ ...LEGACY, subject: { operation: "a", databaseId: 3 } }, "row"),
+      validateGuidanceDriftContradiction({ ...BASE, subject: { operation: "a", databaseId: 3 } }, "row"),
     ).toThrow(/databaseId/);
   });
 });

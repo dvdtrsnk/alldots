@@ -3,7 +3,7 @@
 import type { Pool } from "pg";
 import { currentTenantScope } from "@alldots/shared";
 import { getAiUsageSummary } from "../aiGateway/aiUsageSummary.js";
-import { listActiveSessionsForUser } from "../auth/sessionsStore.js";
+import { countActiveSessionsForUser } from "../auth/sessionsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { getMailAccountsSummary } from "../mail/mailSummary.js";
 import { readSempStatusSummary } from "../semp/sempStatusSummary.js";
@@ -11,7 +11,7 @@ import { countArchivedTrashDatabases, countTrashItemRoots } from "../trash/trash
 
 /** `GET /api/account/summary`. */
 export interface ProfileAccountSummary {
-  /** The caller's own unrevoked, unexpired sessions: the length of `GET /api/auth/sessions`. */
+  /** The caller's own unrevoked, unexpired sessions. */
   activeSessions: number;
   /** `accounts` of `GET /api/mail/summary`. */
   mailAccountCount: number;
@@ -50,14 +50,14 @@ export async function getProfileAccountSummary(
   return withTransaction(
     pool,
     async (client) => {
-      const sessions = await listActiveSessionsForUser(client, input.userId);
+      const activeSessions = await countActiveSessionsForUser(client, input.userId);
       const mail = await getMailAccountsSummary(client);
       const trashItems = await countTrashItemRoots(client);
       const trashDatabases = await countArchivedTrashDatabases(client);
       const semp = await readSempStatusSummary(client);
       const aiUsage = await getAiUsageSummary(client);
       return {
-        activeSessions: sessions.length,
+        activeSessions,
         mailAccountCount: mail.accounts,
         mailAccountsNeedingReauth: mail.accountsNeedingReauth,
         trashItems,

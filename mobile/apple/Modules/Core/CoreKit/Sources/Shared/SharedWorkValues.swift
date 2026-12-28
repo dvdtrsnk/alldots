@@ -38,6 +38,26 @@ extension TaskReminder {
     }
 }
 
+// MARK: - Response
+extension EventResponse {
+
+    init(_ response: SharedSDK.EventResponse) {
+        switch response {
+        case .accepted: self = .accepted
+        case .tentative: self = .tentative
+        case .declined: self = .declined
+        }
+    }
+
+    var shared: SharedSDK.EventResponse {
+        switch self {
+        case .accepted: .accepted
+        case .tentative: .tentative
+        case .declined: .declined
+        }
+    }
+}
+
 // MARK: - Repeat
 extension TaskRepeat {
 
@@ -183,6 +203,7 @@ extension TasksTab {
         case .today: self = .today
         case .planned: self = .planned
         case .all: self = .all
+        case .assignedToMe: self = .assignedToMe
         }
     }
 
@@ -191,6 +212,7 @@ extension TasksTab {
         case .today: .today
         case .planned: .planned
         case .all: .all
+        case .assignedToMe: .assignedToMe
         }
     }
 }
@@ -208,6 +230,17 @@ extension TaskSectionKind {
         case .none: self = .noDate
         }
     }
+
+    var shared: SharedSDK.TaskSectionKind {
+        switch self {
+        case .late: .late
+        case .today: .today
+        case .tomorrow: .tomorrow
+        case .week: .week
+        case .later: .later
+        case .noDate: .none
+        }
+    }
 }
 
 // MARK: - Things items point at
@@ -222,7 +255,17 @@ extension EntityRef {
 extension ProjectRef {
 
     init(_ ref: SharedSDK.ProjectRef) {
-        self.init(id: ref.id, title: ref.title, color: ref.color)
+        self.init(
+            id: ref.id,
+            title: ref.title,
+            color: ref.color,
+            parentId: ref.parentId,
+            ancestors: ref.ancestors,
+            spaceId: ref.spaceId,
+            isShared: ref.isShared,
+            readOnly: ref.readOnly,
+            eventColor: ref.eventColor
+        )
     }
 }
 

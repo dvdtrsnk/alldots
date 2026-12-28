@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createServer, request, type Server } from "node:http";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
@@ -48,6 +49,8 @@ const SAMPLE_ITEM: ItemRow = {
   updatedAt: "2026-09-11T00:00:00.000Z",
   deletedAt: null,
   version: "1",
+  createdBy: null,
+  lastEditedBy: null,
 };
 
 async function tokenFor(email: string, role?: "admin" | "member", tenantId?: string): Promise<string> {
@@ -383,7 +386,7 @@ describe("adapter route (issue #238)", () => {
         body: JSON.stringify({}),
       });
       expect(res.status).toBe(200);
-      expect(scopes).toEqual([{ kind: "tenant", tenantId: getTenantZeroId() }]);
+      expect(scopes).toEqual([{ kind: "tenant", tenantId: getTenantZeroId(), actingUserId: expect.any(String) }]);
     } finally {
       await new Promise<void>((resolve) => scopedServer.close(() => resolve()));
     }
@@ -499,6 +502,38 @@ describe("adapter route (issue #238)", () => {
         "Unexpected error handling request",
       );
       expect(errors.mock.calls.flatMap(loggedStrings).some((text) => text.includes(fileName))).toBe(false);
+    } finally {
+      errors.mockRestore();
+      await new Promise<void>((resolve) => failing.close(() => resolve()));
+    }
+  });
+
+  it("logs the path of a failed request without what has the shape of a calendar feed token", async () => {
+    const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    const failing = createServer(
+      asVoid(
+        createAdapterRequestListener(pool, async () => {
+          throw new Error("boom");
+        }),
+      ),
+    );
+    await new Promise<void>((resolve) => failing.listen(0, resolve));
+    const address = failing.address();
+    if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
+    try {
+      const token = await tokenFor("feed-token-failure@example.com");
+      const feedToken = randomBytes(32).toString("base64url");
+      const res = await fetch(`http://127.0.0.1:${address.port}/API/calendar/feeds/${feedToken}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(res.status).toBe(500);
+
+      expect(errors.mock.calls).toEqual([
+        [
+          { errorName: "Error", method: "GET", path: "/API/calendar/feeds/[token]" },
+          "Unexpected error handling request",
+        ],
+      ]);
     } finally {
       errors.mockRestore();
       await new Promise<void>((resolve) => failing.close(() => resolve()));

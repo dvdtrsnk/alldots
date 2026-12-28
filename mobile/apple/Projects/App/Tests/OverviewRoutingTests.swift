@@ -53,7 +53,19 @@ final class OverviewRoutingTests: XCTestCase {
         let overview = OverviewStackSpy()
         context.register(overview, for: .overview)
         AppOverviewRouter(context: context).show(.project(id: "p"))
-        XCTAssertEqual(overview.pushed, [.collectionItem(itemId: "p", databaseKey: "projects")])
+        XCTAssertEqual(overview.pushed, [.collectionItem(itemId: "p", databaseKey: "projects", tab: .overview)])
+    }
+
+    @MainActor
+    func testAPinnedSharedProjectRowPushesTheProjectInItsSpace() {
+        let context = NavigationContext()
+        let overview = OverviewStackSpy()
+        context.register(overview, for: .overview)
+        AppOverviewRouter(context: context).show(.project(id: "p", spaceId: "s1"))
+        XCTAssertEqual(
+            overview.pushed,
+            [.collectionItem(itemId: "p", databaseKey: "projects", tab: .overview, space: "s1")]
+        )
     }
 
     @MainActor
@@ -62,7 +74,7 @@ final class OverviewRoutingTests: XCTestCase {
         let overview = OverviewStackSpy()
         context.register(overview, for: .overview)
         AppOverviewRouter(context: context).show(.allProjects)
-        XCTAssertEqual(overview.pushed, [.collection(.whole(databaseKey: "projects", databaseId: nil))])
+        XCTAssertEqual(overview.pushed, [.collection(.whole(databaseKey: "projects", databaseId: nil), tab: .overview)])
     }
 
     @MainActor
@@ -74,7 +86,7 @@ final class OverviewRoutingTests: XCTestCase {
         router.show(.collection(ownerModuleId: "books", databaseId: "d1"))
         XCTAssertEqual(
             overview.pushed,
-            [.collection(.whole(databaseKey: nil, databaseId: "d1", ownerModuleId: "books"))],
+            [.collection(.whole(databaseKey: nil, databaseId: "d1", ownerModuleId: "books"), tab: .overview)],
             "The row names its module, so the screen knows whose switch it leaves for before it has read the schema"
         )
     }
@@ -123,15 +135,15 @@ final class OverviewRoutingTests: XCTestCase {
         router.showSearchResult(link(.file, "f1"))
         router.showSearchResult(
             SearchResultLink(
-                type: .mail, itemId: nil, threadId: "t1", databaseKey: nil, journalType: nil, journalPeriod: nil
+                type: .mail, itemId: nil, threadId: "t1", databaseKey: nil
             )
         )
         XCTAssertEqual(
             overview.pushed,
             [
-                .collectionItem(itemId: "p1", databaseKey: "projects"),
-                .collectionItem(itemId: "c1", databaseKey: nil),
-                .collectionItem(itemId: "f1", databaseKey: nil),
+                .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview),
+                .collectionItem(itemId: "c1", databaseKey: nil, tab: .overview),
+                .collectionItem(itemId: "f1", databaseKey: nil, tab: .overview),
                 .mailThread(threadId: "t1", tab: .overview)
             ]
         )
@@ -174,7 +186,7 @@ final class OverviewRoutingTests: XCTestCase {
     // MARK: - Scene
     @MainActor
     func testTheRealSceneShowsTheOverviewAndPresentsTheProfileSheet() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -190,7 +202,7 @@ final class OverviewRoutingTests: XCTestCase {
 
     @MainActor
     func testTheRealSceneOpensTheInboxRowOnTheOverviewStack() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -210,9 +222,7 @@ private func link(_ type: SearchGroupType, _ itemId: String?) -> SearchResultLin
         type: type,
         itemId: itemId,
         threadId: nil,
-        databaseKey: nil,
-        journalType: nil,
-        journalPeriod: nil
+        databaseKey: nil
     )
 }
 

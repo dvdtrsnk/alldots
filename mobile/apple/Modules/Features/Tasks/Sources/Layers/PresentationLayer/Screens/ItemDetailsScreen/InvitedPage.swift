@@ -25,7 +25,6 @@ struct InvitedPage: View {
                 ForEach(Array(attendance.attendees.enumerated()), id: \.offset) { index, attendee in
                     InvitedAttendeeRow(
                         attendee: attendee,
-                        attendance: attendance,
                         opensPeople: opensPeople,
                         send: send,
                         change: { request($0, in: attendance) }

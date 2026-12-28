@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import type { Queryable } from "../db/pool.js";
-import { withTransaction } from "../db/pool.js";
+import { withClient, withTransaction } from "../db/pool.js";
 import { migrateItemPropertyWithClient } from "../chokePoint/itemMigrationWrites.js";
 import {
   getProperty,
@@ -38,7 +38,11 @@ const CONVERTERS: Partial<Record<PropertyType, Partial<Record<PropertyType, Conv
     date: (value) => {
       if (typeof value !== "string" || !ISO_8601_DATE.test(value)) return { ok: false };
       const parsed = Date.parse(value);
-      return Number.isNaN(parsed) ? { ok: false } : { ok: true, value: new Date(parsed).toISOString() };
+      if (Number.isNaN(parsed)) return { ok: false };
+      // `Date.parse` rolls a day past the end of its month (2026-02-31) into the next month.
+      const day = value.slice(0, 10);
+      if (new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day) return { ok: false };
+      return { ok: true, value: new Date(parsed).toISOString() };
     },
   },
   number: {
@@ -116,15 +120,12 @@ export async function runPropertyTypeMigrationJob(
   propertyId: string,
   fromType: PropertyType,
 ): Promise<void> {
-  const bootstrapClient = await pool.connect();
-  let property;
-  try {
-    property = await getProperty(bootstrapClient, propertyId);
-    if (!property) return;
-    await setPropertyMigrationStatus(bootstrapClient, propertyId, "running");
-  } finally {
-    bootstrapClient.release();
-  }
+  const property = await withClient(pool, async (client) => {
+    const found = await getProperty(client, propertyId);
+    if (found) await setPropertyMigrationStatus(client, propertyId, "running");
+    return found;
+  });
+  if (!property) return;
 
   const needsConversion = fromType !== property.type;
   let cursor: string | null = null;
@@ -140,7 +141,6 @@ export async function runPropertyTypeMigrationJob(
           databaseId: property.databaseId,
           afterId: cursor,
           pageSize,
-          skipLocked: false,
         });
 
         for (const row of batch) {
@@ -179,16 +179,13 @@ export async function runPropertyTypeMigrationJob(
     cursor = lastRow.id;
   }
 
-  const finalClient = await pool.connect();
-  try {
-    await settlePropertyMigrationStatus(finalClient, propertyId);
-    const dependents = await findDependenciesBySource(finalClient, property.databaseId, property.key);
+  await withTransaction(pool, async (client) => {
+    await settlePropertyMigrationStatus(client, propertyId);
+    const dependents = await findDependenciesBySource(client, property.databaseId, property.key);
     for (const dependency of dependents) {
-      await enqueueRollupBackfill(finalClient, dependency.rollupPropertyId);
+      await enqueueRollupBackfill(client, dependency.rollupPropertyId);
     }
-  } finally {
-    finalClient.release();
-  }
+  });
 }
 
 /**

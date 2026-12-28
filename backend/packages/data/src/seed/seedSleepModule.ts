@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { loadModuleCatalogs, resolveCatalogLabel } from "@alldots/module-registry";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as viewsStore from "../chokePoint/viewsStore.js";
@@ -18,6 +18,11 @@ const SETTINGS_PROPERTIES: readonly PropSpec[] = [
   { key: "muteSemp", type: "checkbox", owner: "user" },
   { key: "alarmSnooze", type: "checkbox", owner: "user" },
   { key: "showInCalendar", type: "checkbox", owner: "user" },
+  { key: "wakeRequiresCode", type: "checkbox", owner: "user" },
+  { key: "turnsOffSleepFocus", type: "checkbox", owner: "user" },
+  // The codes that stop a wake mission, and the Apple Shortcuts triggers around bedtime and the alarm.
+  { key: "wakeCodes", type: "json", owner: "user" },
+  { key: "shortcutTriggers", type: "json", owner: "user" },
   { key: "goalMinutes", type: "number", owner: "user" },
   { key: "prepReminderMinutes", type: "number", owner: "user" },
   {
@@ -50,6 +55,8 @@ const NIGHT_PROPERTIES: readonly PropSpec[] = [
   { key: "bedTime", type: "time", owner: "user" },
   { key: "wakeTime", type: "time", owner: "user" },
   { key: "alarm", type: "checkbox", owner: "user" },
+  // The ids of the settings' `shortcutTriggers` the person turned off for this night only.
+  { key: "skippedTriggerIds", type: "json", owner: "user" },
 ];
 
 /** Label key `seed.sleepPlans.<catalogKey>.name`. */
@@ -101,7 +108,7 @@ export async function seedSleepModuleInTransaction(
   projectsDatabaseId: string,
   viewTypeRegistry: ViewTypeRegistry,
 ): Promise<void> {
-  const locale = toManifestLocale((await getTenantUserLocale(client)) ?? "cs");
+  const locale = toManifestLocale((await getTenantLocale(client)) ?? "cs");
   const catalogs = await loadModuleCatalogs(new URL("../sleep/sleepModuleManifest.js", import.meta.url).href);
 
   const project = await itemsStore.insertItem(client, {
@@ -128,6 +135,10 @@ export async function seedSleepModuleInTransaction(
       muteSemp: true,
       alarmSnooze: true,
       showInCalendar: true,
+      wakeRequiresCode: false,
+      turnsOffSleepFocus: false,
+      wakeCodes: [],
+      shortcutTriggers: [],
       goalMinutes: 480,
       prepReminderMinutes: 30,
       alarmSound: "morning",

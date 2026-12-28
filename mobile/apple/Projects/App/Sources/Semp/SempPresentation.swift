@@ -19,10 +19,16 @@ extension View {
 
     /// On macOS, floats a bubble of its own over this view, the content of a sheet, because a sheet covers the bubble
     /// of the scene. What the bubble is given is the same: they share the Kotlin session of the scene. On iOS the
-    /// bubble of the scene floats over its sheets already.
+    /// bubble of the scene floats over its sheets already, and a panel in a sheet asks it to step aside through the
+    /// sheet itself, because a sheet's preferences do not reach the scene.
+    @ViewBuilder
     func sempSheetBubble(_ composition: AppComposition, enabled: Bool) -> some View {
         #if os(iOS)
-        self
+        if enabled {
+            modifier(SempSheetStepsAsideModifier(dock: composition.sempDock))
+        } else {
+            self
+        }
         #else
         modifier(SempSheetBubbleModifier(composition: composition, presenter: composition.sempChat, enabled: enabled))
         #endif
@@ -39,13 +45,21 @@ private struct SempLayerModifier: ViewModifier {
     let composition: AppComposition
     @Environment(\.isWindowGuarded)
     private var isWindowGuarded
+    @Environment(\.scenePhase)
+    private var scenePhase
+    @State private var source = UUID()
 
     // MARK: - Body
     func body(content: Content) -> some View {
+        let dock = composition.sempDock
+        let source = source
         content
             .environment(\.dropTargets, composition.dropTargets)
-            .onPreferenceChange(FloatingControlsHiddenKey.self) { [dock = composition.sempDock] hidden in
-                MainActor.assumeIsolated { dock.stepsAside = hidden }
+            .onPreferenceChange(FloatingControlsHiddenKey.self) { hidden in
+                MainActor.assumeIsolated { dock.setStepsAside(hidden, by: source) }
+            }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                composition.sempDock.isSceneActive = phase == .active
             }
             .onChange(of: isWindowGuarded, initial: true) { _, guarded in
                 composition.sempDock.isGuarded = guarded
@@ -57,6 +71,25 @@ private struct SempLayerModifier: ViewModifier {
             }
     }
 }
+
+/// A sheet's side of the Semp layer: while a panel in the sheet takes its bottom, the floating bubble steps aside.
+private struct SempSheetStepsAsideModifier: ViewModifier {
+
+    // MARK: - Dependencies
+    let dock: SempDock
+    @State private var source = UUID()
+
+    // MARK: - Body
+    func body(content: Content) -> some View {
+        let dock = dock
+        let source = source
+        content
+            .onPreferenceChange(FloatingControlsHiddenKey.self) { hidden in
+                MainActor.assumeIsolated { dock.setStepsAside(hidden, by: source) }
+            }
+            .onDisappear { dock.setStepsAside(false, by: source) }
+    }
+}
 #else
 /// The bubble and the chat of a scene on macOS.
 private struct SempOverlayModifier: ViewModifier {
@@ -66,6 +99,8 @@ private struct SempOverlayModifier: ViewModifier {
     @ObservedObject var presenter: SempChatPresenter
     /// Set while a panel at the bottom of the scene asks the bubble to step aside.
     @State private var bubbleHidden = false
+    @Environment(\.scenePhase)
+    private var scenePhase
 
     // MARK: - Body
     func body(content: Content) -> some View {
@@ -79,6 +114,7 @@ private struct SempOverlayModifier: ViewModifier {
                     makeModel: { composition.models.makeSempBubble() },
                     router: composition.sempRouter,
                     registry: composition.dropTargets,
+                    isInFront: scenePhase == .active && !presenter.isPresented,
                     open: { presenter.present(.latest) }
                 )
                 .stepsAside(bubbleHidden)
@@ -100,11 +136,15 @@ private struct SempSheetBubbleModifier: ViewModifier {
     let enabled: Bool
     @State private var registry = DropTargetRegistry()
     @State private var bubbleHidden = false
+    @Environment(\.scenePhase)
+    private var scenePhase
 
     // MARK: - Body
     func body(content: Content) -> some View {
         content
-            .environment(\.dropTargets, enabled ? registry : nil)
+            .transformEnvironment(\.dropTargets) { inherited in
+                if enabled { inherited = registry }
+            }
             .onPreferenceChange(FloatingControlsHiddenKey.self) { hidden in
                 MainActor.assumeIsolated { bubbleHidden = hidden }
             }
@@ -114,6 +154,7 @@ private struct SempSheetBubbleModifier: ViewModifier {
                         makeModel: { composition.models.makeSempBubble() },
                         router: composition.sempRouter,
                         registry: registry,
+                        isInFront: scenePhase == .active && !presenter.isPresented,
                         open: { presenter.present(.latest) }
                     )
                     .stepsAside(bubbleHidden)

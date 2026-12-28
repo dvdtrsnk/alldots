@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Pool } from "pg";
-import { handleGraphChangeNotification } from "@alldots/data";
+import { describeModuleToolFailure, handleGraphChangeNotification } from "@alldots/data";
 import { runAsSystem } from "@alldots/shared";
 import { NO_STORE, PayloadTooLargeError, readRawBody, sendJson } from "./adapter/http.js";
 import { clientIpFromRequest } from "./clientIp.js";
@@ -65,7 +65,7 @@ export function createGraphWebhookRequestListener(pool: Pool, options: GraphWebh
         sendJson(res, 400, { error: "Request body is not valid JSON" });
         return;
       }
-      if (typeof parsed !== "object" || parsed === null) {
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
         sendJson(res, 400, { error: "Request body must be a JSON object" });
         return;
       }
@@ -95,7 +95,7 @@ export function createGraphWebhookRequestListener(pool: Pool, options: GraphWebh
         sendJson(res, 413, { error: err.message });
         return;
       }
-      logger.error({ err }, "Unexpected error handling Graph webhook request");
+      logger.error(describeModuleToolFailure(err), "Unexpected error handling Graph webhook request");
       sendJson(res, 500, { error: "Internal server error" });
     }
   }
@@ -106,7 +106,7 @@ export function createGraphWebhookRequestListener(pool: Pool, options: GraphWebh
    */
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the Graph webhook request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the Graph webhook request listener");
       if (res.headersSent) {
         res.end();
         return;

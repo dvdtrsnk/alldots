@@ -19,12 +19,17 @@ struct NewItemForm: Equatable {
     var day: String
     var timed = true
     var startMinutes: Int
-    var hasEnd = true
     var endMinutes: Int
     var endDay: String
     var place = ""
     /// Empty for the default calendar.
     var calendarId = ""
+    /// The space a task is put in; empty for the person's own tasks. An event goes where its calendar is.
+    var spaceId = ""
+    /// The project of the new item, empty for none; it decides the item's tenant.
+    var projectId = ""
+    /// Whom a new task of a shared project is for, `nil` leaving it to the maker.
+    var assignees: [String]?
     var notes = ""
     var url = ""
     /// Minutes before the start an event alerts, `nil` for no alert.
@@ -54,15 +59,16 @@ struct NewItemForm: Equatable {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !endsBeforeStart
     }
 
-    /// Whether a timed event's end comes before or at its start, which the form shows struck through.
+    /// Whether a timed event's end comes before or at its start, which the form shows struck through. The shared
+    /// layer compares the times snapped to quarter hours and keeps the start inside the day, so this does too.
     var endsBeforeStart: Bool {
         guard kind == .event else { return false }
         if endDay != day { return endDay < day }
-        return timed && endMinutes <= startMinutes
+        return timed && Self.snapped(endMinutes) <= min(Self.snapped(startMinutes), CalendarGeometry.minutesPerDay - 1)
     }
 
-    /// The values handed to the shared ViewModel. A task has no end, place, calendar, link, alert or travel time; an
-    /// event without a time has no end time either.
+    /// The values handed to the shared ViewModel. A task has no end, place, calendar, link, alert or travel time and
+    /// an event no space; an event without a time has no end time either.
     var draft: NewItemDraft {
         let isEvent = kind == .event
         return NewItemDraft(
@@ -71,7 +77,7 @@ struct NewItemForm: Equatable {
             day: day,
             timed: timed,
             startMinutes: startMinutes,
-            hasEnd: isEvent && timed && hasEnd,
+            hasEnd: isEvent && timed,
             endMinutes: endMinutes,
             place: isEvent ? place.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             calendarId: isEvent ? calendarId : "",
@@ -82,8 +88,65 @@ struct NewItemForm: Equatable {
             travelMinutes: isEvent ? travelMinutes : nil,
             repeatRule: repeatRule,
             flagged: !isEvent && flagged,
-            repeatEnd: isEvent && repeatRule != .never ? repeatEnd ?? "" : ""
+            repeatEnd: isEvent && repeatRule != .never ? repeatEnd ?? "" : "",
+            spaceId: isEvent ? "" : spaceId,
+            projectId: projectId,
+            assignees: isEvent ? nil : assignees
         )
+    }
+
+    /// The chosen project when it is a shared one's, whose tenant the item is then made in.
+    func sharedProject(in projects: [ProjectRef]) -> ProjectRef? {
+        projects.first { $0.id == projectId && $0.spaceId != nil }
+    }
+
+    /// Puts the item in another project. A project of another tenant, and none, forgets the people picked, who are
+    /// members of the tenant left. The chosen space and calendar are kept for when the project is taken away again.
+    mutating func setProject(_ id: String, in projects: [ProjectRef]) {
+        if Self.space(of: id, in: projects) != Self.space(of: projectId, in: projects) { assignees = nil }
+        projectId = id
+    }
+
+    /// The space the form shows as chosen: none under a project of the person's own, whose task is their own.
+    func shownSpaceId(in projects: [ProjectRef]) -> String {
+        isOwn(projectId, in: projects) ? "" : spaceId
+    }
+
+    /// The calendar the form shows as chosen, empty for the default one, which also stands in for a space's calendar
+    /// under a project of the person's own.
+    func shownCalendarId(in projects: [ProjectRef], groups: [NewItemCalendarGroup]) -> String {
+        isOwn(projectId, in: projects) && Self.isSpaceCalendar(calendarId, in: groups) ? "" : calendarId
+    }
+
+    /// Puts a task in a space, which takes the place of a project of the person's own.
+    mutating func setSpace(_ id: String, in projects: [ProjectRef]) {
+        spaceId = id
+        if !id.isEmpty && isOwn(projectId, in: projects) { projectId = "" }
+    }
+
+    /// Puts an event on a calendar; a space's calendar takes the place of a project of the person's own.
+    mutating func setCalendar(_ id: String, in projects: [ProjectRef], groups: [NewItemCalendarGroup]) {
+        calendarId = id
+        if Self.isSpaceCalendar(id, in: groups) && isOwn(projectId, in: projects) { projectId = "" }
+    }
+
+    private func isOwn(_ id: String, in projects: [ProjectRef]) -> Bool {
+        projects.contains { $0.id == id && $0.spaceId == nil }
+    }
+
+    private static func isSpaceCalendar(_ id: String, in groups: [NewItemCalendarGroup]) -> Bool {
+        groups.contains { group in group.space != nil && group.calendars.contains { $0.id == id } }
+    }
+
+    /// A chosen project that is gone leaves the item without one; what was typed stays.
+    mutating func keep(_ projects: [ProjectRef], previous: [ProjectRef]) {
+        guard !projectId.isEmpty, !projects.contains(where: { $0.id == projectId }) else { return }
+        if Self.space(of: projectId, in: previous) != nil { assignees = nil }
+        projectId = ""
+    }
+
+    private static func space(of id: String, in projects: [ProjectRef]) -> String? {
+        projects.first { $0.id == id }?.spaceId
     }
 
     /// Moves the start and keeps the duration, so the end follows; the end stops at the last time of the day.
@@ -94,7 +157,7 @@ struct NewItemForm: Equatable {
     }
 
     /// Moves the first day and keeps the length, so the last day follows.
-    mutating func moveDay(to newDay: String, calendar: Calendar = .current) {
+    mutating func moveDay(to newDay: String, calendar: Calendar = IsoDay.calendar) {
         let length = Self.days(from: day, to: endDay, calendar: calendar)
         day = newDay
         let first = Self.date(ofDay: newDay, calendar: calendar)
@@ -104,17 +167,18 @@ struct NewItemForm: Equatable {
         if let end = repeatEnd, end < newDay { repeatEnd = newDay }
     }
 
-    /// A repeat an event cannot keep, every year, becomes no repeat when a task becomes an event.
+    /// A repeat the new kind cannot have, as an event cannot repeat every year, becomes no repeat.
     mutating func fitRepeatToKind() {
-        if kind == .event, !NewItemOptions.eventRepeats.contains(repeatRule) { repeatRule = .never }
+        if !NewItemRepeat.choices(for: kind).contains(repeatRule) { repeatRule = .never }
     }
 }
 
 // MARK: - Dates
 extension NewItemForm {
 
-    /// The local midnight of `day` (`YYYY-MM-DD`) for a date picker; today for a key that is no day.
-    static func date(ofDay day: String, calendar: Calendar = .current) -> Date {
+    /// The midnight of `day` (`YYYY-MM-DD`, Gregorian) in the device's time zone for a date picker; today for a key
+    /// that is no day.
+    static func date(ofDay day: String, calendar: Calendar = IsoDay.calendar) -> Date {
         let parts = day.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3,
             let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
@@ -122,8 +186,8 @@ extension NewItemForm {
         return date
     }
 
-    /// The `YYYY-MM-DD` key of the local day of `date`.
-    static func day(of date: Date, calendar: Calendar = .current) -> String {
+    /// The `YYYY-MM-DD` key of the Gregorian day of `date` in the device's time zone.
+    static func day(of date: Date, calendar: Calendar = IsoDay.calendar) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1)
     }
@@ -136,10 +200,16 @@ extension NewItemForm {
     }
 
     /// How many days `end` is after `start`.
-    static func days(from start: String, to end: String, calendar: Calendar = .current) -> Int {
+    static func days(from start: String, to end: String, calendar: Calendar = IsoDay.calendar) -> Int {
         let first = date(ofDay: start, calendar: calendar)
         let last = date(ofDay: end, calendar: calendar)
         return calendar.dateComponents([.day], from: first, to: last).day ?? 0
+    }
+
+    /// `minutes` rounded to the nearest quarter hour and kept inside the day, as the shared layer snaps a time.
+    static func snapped(_ minutes: Int) -> Int {
+        let step = CalendarRowDragPreview.stepMinutes
+        return min(max((minutes + step / 2) / step * step, 0), CalendarGeometry.minutesPerDay)
     }
 
     /// The minutes after local midnight of `date`.

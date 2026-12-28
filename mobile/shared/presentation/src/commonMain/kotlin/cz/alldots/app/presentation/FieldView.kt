@@ -1,13 +1,26 @@
 package cz.alldots.app.presentation
 
 /** How a native screen draws and edits a property. */
-enum class FieldKind { TEXT, LONG_TEXT, NUMBER, SELECT, MULTI_SELECT, DATE, TIME, CHECKBOX, RELATION, FILE, URL }
+enum class FieldKind {
+    TEXT, LONG_TEXT, NUMBER, SELECT, MULTI_SELECT, DATE, TIME, CHECKBOX, RELATION, FILE, URL, MEMBER
+}
 
 /** A choice of a select property, its label already in the language of the signed-in person. */
 data class OptionView(val key: String, val label: String, val color: String?, val icon: String? = null)
 
-/** An item another item points at. [databaseKey] is `null` for a database a person created. */
-data class TargetView(val id: String, val databaseKey: String?, val title: String, val color: String?)
+/**
+ * An item another item points at. [databaseKey] is `null` for a database a person created. [path] is, for a project a
+ * picker offers, the names from its top-level project down to it, itself last; it is empty for anything else.
+ */
+data class TargetView(
+    val id: String,
+    val databaseKey: String?,
+    val title: String,
+    val color: String?,
+    val path: List<String> = emptyList(),
+    val spaceId: String? = null,
+    val isShared: Boolean = false,
+)
 
 /** What a property holds, ready to draw; nothing in it is display text the app has to translate. */
 sealed interface FieldContent {
@@ -24,6 +37,9 @@ sealed interface FieldContent {
     data class Link(val url: String) : FieldContent
     data class Choices(val options: List<OptionView>) : FieldContent
     data class Targets(val targets: List<TargetView>) : FieldContent
+
+    /** The members of a space a member property holds, by name. */
+    data class Members(val members: List<MemberView>) : FieldContent
     data class Blob(val blobId: String, val filename: String?, val mimeType: String, val byteSize: Long) : FieldContent
 }
 

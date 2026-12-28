@@ -6,8 +6,8 @@ Issue #243. Two roles, created by the baseline migration `0001_baseline.sql`
 - **`alldots_data`** — full `SELECT`/`INSERT`/`UPDATE`/`DELETE` on the tables the generic
   choke-point (`backend/packages/data/src/chokePoint/*.ts`) writes inside its own
   transactions: `databases`, `properties`, `relation_definitions`, `items`, `item_relations`,
-  `views`, `view_items`, `idempotency_keys`, `rollup_dependencies`. It is also a member of
-  `alldots_side`, so it inherits full access to every module side table and the queue too —
+  `views`, `view_items`, `idempotency_keys`, `rollup_dependencies`, `member_property_values`. It is
+  also a member of `alldots_side`, so it inherits full access to every module side table and the queue too —
   necessary because the processes that host the choke-point (`alldots-api`,
   `alldots-transcribe` and `alldots-agents`) also perform their own side-table writes in the same
   connection pool (its own `process_heartbeats` row,
@@ -65,12 +65,24 @@ credentials, wrapped keys or grant rows (`external_credentials`, `tenant_keys`, 
 tenancy rules list them as the accepted remainder
 (`docs/architecture/tenancy-and-security.md`).
 
+The calendar side table `bound_event_remote_state` is a tenant table (row-level security,
+`alldots:tenancy=tenant`) with `SELECT, INSERT, UPDATE, DELETE` granted to `alldots_side`, like
+`event_remote_state`: it holds the provider ids and etags of a calendar Event that was attached to a
+space and the snapshot of its remote event, and the calendar sync workers keep using it through the side role.
+`bound_event_kept_days`, a tenant table of the member with the same grants, holds what a trash in the space kept of the
+days it deleted at the provider. Its `sync_nonce` is the key of the HMACs in `bound_event_sync_records`, a tenant table
+of the space with the same grants: what a sync last wrote from a member's copy into the space, as HMACs readable only
+with the nonce in that member's tenant, and, until that member is told, the former values of the item that the version
+replaced. The counterpart of the state,
+`space_event_bindings` is an identity table (below) and has no `alldots_side` grant.
+
 ## Identity tables
 
-`users`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `user_external_identities`,
-`external_sign_in_states`, `external_sign_in_handoffs` and `tenants` make up the identity plane: they decide who a request is and
+`users`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `space_event_bindings`, `project_transfers`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `user_external_identities`,
+`external_sign_in_states`, `external_sign_in_handoffs`, `external_sign_in_completions` and `tenants` make up the identity plane: they decide who a request is and
 which tenant it belongs to. Only `alldots-api` writes them (login, logout, session touch, first-account
-setup, password reset, email change, external sign-in). Four more tables turn a database
+setup, password reset, email change, external sign-in, spaces with their members, invitations and calendar feeds, the
+bindings of a space Event to its members' calendars, the transfers of a project into its space, and the purge of accounts and spaces). Four more tables turn a database
 row into an actor the API accepts or into a delivery endpoint: `agent_runs`,
 `agent_run_mcp_credentials`, `approval_requests` and `push_subscriptions`. They are written only by
 `alldots_data` as well, so:
@@ -80,8 +92,9 @@ row into an actor the API accepts or into a delivery endpoint: `agent_runs`,
   inherited `USAGE, SELECT` on all sequences.
 - `alldots_side` cannot write any of them. It cannot read `agent_run_mcp_credentials`,
   `push_subscriptions`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `invites`,
-  `user_external_identities`, `external_sign_in_states`, `external_sign_in_handoffs`, `admin_audit_log` or `tenant_deletions` at all (no privilege of any kind). It reads `users`,
-  `tenants`, `tenant_ai_budgets`, `agent_runs` and `approval_requests` (`SELECT` only), plus its own
+  `user_external_identities`, `external_sign_in_states`, `external_sign_in_handoffs`, `external_sign_in_completions`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `space_event_bindings`, `project_transfers`, `admin_audit_log` or `tenant_deletions` at all (no privilege of any kind). It reads `users` (every
+  column except `password_hash`), `tenants`, `tenant_ai_budgets`, `agent_runs` and `approval_requests`
+  (`SELECT` only), plus its own
   side tables: `app_sole_tenant()`, the operator alert and the restore-test recorder read `users` and
   `tenants`, and the AI gateway reads `agent_runs` to check that the run it attributes a call to
   exists.
@@ -131,3 +144,5 @@ and the function returns only ids or numbers, never content. The caller then ent
 | `route_graph_calendar_subscription(text)` | `alldots_data` | `tenant_id` rows, one per tenant with a Graph calendar subscription of that id                       | `calendar_push_channels(tenant_id, provider, channel_id)`                                          |
 | `ops_health_counts()`                     | `alldots_data` | one row of three counts: agent-run errors (7 days), `item_automation` errors, alerting tenant checks | `agent_runs(status, started_at)`, `item_automation(status)`, `tenant_observability_checks(status)` |
 | `ai_tenant_spend()`                       | `alldots_data` | one row per tenant with calls: its id, spend today and spend this month (UTC windows)                | `ai_gateway_calls(tenant_id, at, cost_usd)`                                                        |
+| `ai_global_spend()`                       | `alldots_side` | one row: spend today and spend this month across all tenants (UTC windows)                           | `ai_gateway_calls(at, cost_usd)`                                                                   |
+| `ai_space_owner_tenant()`                 | `alldots_side` | a tenant id, or `NULL`: the personal tenant of the active owner of the space in scope                | `tenant_memberships(tenant_id, user_id, role, state)`, `tenants(id, kind)`, `users(id, tenant_id)` |

@@ -12,6 +12,7 @@ import type { ViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { registerTemporalSwitcherViewType } from "../views/temporalSwitcherViewType.js";
 import { JOURNAL_PERIOD_TYPES } from "../journal/journalStore.js";
 import { JOURNAL_EVENT_LINKS_OWNER_PROCESS } from "../journal/journalOwnerProcesses.js";
+import type { TenantKind } from "../tenancy/tenantsStore.js";
 import type { DatabaseRow } from "../types.js";
 import {
   COMPANIES_MODULE_ID,
@@ -36,14 +37,21 @@ import {
   SUBSCRIBED_EVENT_KEY_PROPERTY_KEY,
 } from "../calendar/eventOccurrenceId.js";
 import {
+  EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   EVENT_TIME_ZONE_PROPERTY_KEY,
 } from "../calendar/syncedEventKeys.js";
+import { TIMELINE_VISIBILITIES, TIMELINE_VISIBILITY_KEY } from "../calendar/timelineVisibilityKeys.js";
 import { createProps, selectConfig, type PropSpec } from "./propSpecs.js";
 
+/** The core databases of a personal tenant; a space has no Journal. */
 export type TenDatabases = Record<CoreDatabaseModuleId, DatabaseRow>;
+
+export type SpaceCoreDatabases = Omit<TenDatabases, typeof JOURNAL_MODULE_ID>;
+
+export type SeededCoreDatabases<K extends TenantKind> = K extends "space" ? SpaceCoreDatabases : TenDatabases;
 
 /** `name` is the canonical label as documentation only: every property here is stored with a null name. */
 function createBuiltInProps(
@@ -58,6 +66,15 @@ function createBuiltInProps(
   );
 }
 
+/** A member's private note on a shared object, in a space only. */
+const PRIVATE_NOTE_PROP: PropSpec & { name: string | null } = {
+  key: "privateNote",
+  name: null,
+  type: "longText",
+  owner: "user",
+  personal: true,
+};
+
 /** `key` is both `databases.key` and `owner_module_id`; the `name` of a system database is null (labels come from the catalog). */
 async function createDb(client: PoolClient, key: CoreDatabaseModuleId): Promise<DatabaseRow> {
   return databasesStore.createDatabase(client, {
@@ -71,14 +88,24 @@ async function createDb(client: PoolClient, key: CoreDatabaseModuleId): Promise<
 
 /**
  * Creates the hardcoded core databases, their properties, relations and default views in the caller's
- * transaction: unlocked, own properties then relations, locked once complete. Not idempotent.
+ * transaction: unlocked, own properties then relations, locked once complete. A space gets no
+ * Journal, and so none of the relations that reach it. Not idempotent.
  */
+export function seedTenDatabasesInTransaction<K extends TenantKind>(
+  client: PoolClient,
+  viewTypeRegistry: ViewTypeRegistry,
+  computedKeyRegistry: ComputedKeyRegistry,
+  moduleRegistry: ModuleRegistry,
+  kind: K,
+): Promise<SeededCoreDatabases<K>>;
 export async function seedTenDatabasesInTransaction(
   client: PoolClient,
   viewTypeRegistry: ViewTypeRegistry,
   computedKeyRegistry: ComputedKeyRegistry,
   moduleRegistry: ModuleRegistry,
-): Promise<TenDatabases> {
+  kind: TenantKind,
+): Promise<TenDatabases | SpaceCoreDatabases> {
+  const personal = kind === "personal";
   // Relation property names are forced to null like other built-in properties; call sites spell out the
   // label as documentation.
   const relate = (
@@ -96,8 +123,8 @@ export async function seedTenDatabasesInTransaction(
   const projects = await createDb(client, PROJECTS_MODULE_ID);
   await createBuiltInProps(client, projects.id, [
     { key: "name", name: "Name", type: "title", owner: "user" },
-    { key: "pinned", name: "Pinned", type: "checkbox", owner: "user" },
-    { key: "pinnedOrder", name: null, type: "number", owner: "user" },
+    { key: "pinned", name: "Pinned", type: "checkbox", owner: "user", personal: true },
+    { key: "pinnedOrder", name: null, type: "number", owner: "user", personal: true },
     {
       key: "status",
       name: "Status",
@@ -131,6 +158,8 @@ export async function seedTenDatabasesInTransaction(
     // Only set for system-module projects, which can be deactivated but never deleted.
     { key: "systemActive", name: "System active", type: "checkbox", owner: "user", locked: true },
   ]);
+  // Only a space has other members whose view of a shared object differs.
+  if (!personal) await createBuiltInProps(client, projects.id, [PRIVATE_NOTE_PROP]);
 
   const tasks = await createDb(client, TASKS_MODULE_ID);
   await createBuiltInProps(client, tasks.id, [
@@ -148,6 +177,8 @@ export async function seedTenDatabasesInTransaction(
     // Derived from timeFrom/timeTo; the generic update path refuses it (system-owned).
     { key: "time", name: "Time", type: "time", owner: "system", ownerProcess: TASKS_MODULE_ID, locked: true },
     { key: "flagged", name: null, type: "checkbox", owner: "user" },
+    // The place of the task among the tasks of its day, lower first; written by a client's drag.
+    { key: "manualOrder", name: null, type: "number", owner: "user", personal: true },
     { key: "description", name: null, type: "longText", owner: "user" },
     { key: "since", name: null, type: "date", owner: "system", ownerProcess: TASKS_MODULE_ID },
     { key: "sinceTime", name: null, type: "json", owner: "system", ownerProcess: TASKS_MODULE_ID },
@@ -172,10 +203,25 @@ export async function seedTenDatabasesInTransaction(
     { key: "seriesId", name: null, type: "text", owner: "system", ownerProcess: TASKS_MODULE_ID },
     { key: "occurrenceDate", name: null, type: "date", owner: "system", ownerProcess: TASKS_MODULE_ID },
     { key: "recurrence", name: null, type: "json", owner: "system", ownerProcess: TASKS_MODULE_ID },
-    { key: "notifications", name: "Notifications", type: "checkbox", owner: "user" },
+    { key: "notifications", name: "Notifications", type: "checkbox", owner: "user", personal: true },
     // With `notifications` on, the phone rings the reminder as a system alarm (`timelineRead.ts` `reminderInputs`).
-    { key: "alarm", name: "Alarm", type: "checkbox", owner: "user" },
+    { key: "alarm", name: "Alarm", type: "checkbox", owner: "user", personal: true },
   ]);
+  // Only a space has members to assign to.
+  if (!personal) {
+    await createBuiltInProps(client, tasks.id, [
+      { key: "assignees", name: "Assignees", type: "member", owner: "user" },
+      PRIVATE_NOTE_PROP,
+      {
+        key: TIMELINE_VISIBILITY_KEY,
+        name: null,
+        type: "select",
+        owner: "user",
+        personal: true,
+        config: selectConfig(TIMELINE_VISIBILITIES),
+      },
+    ]);
+  }
 
   const people = await createDb(client, PEOPLE_MODULE_ID);
   await createBuiltInProps(client, people.id, [
@@ -211,6 +257,10 @@ export async function seedTenDatabasesInTransaction(
     { key: "birthday", name: "Birthday", type: "date", owner: "user" },
     { key: "birthdayYearKnown", name: "Year known", type: "checkbox", owner: "user" },
   ]);
+  // A personal tenant gets it with its Email module, which a space does not have.
+  if (!personal) {
+    await createBuiltInProps(client, people.id, [{ key: "emails", name: "Emails", type: "longText", owner: "user" }]);
+  }
 
   const files = await createDb(client, FILES_MODULE_ID);
   await createBuiltInProps(client, files.id, [
@@ -255,8 +305,8 @@ export async function seedTenDatabasesInTransaction(
     { key: "place", name: "Place", type: "text", owner: "user" },
     { key: "url", name: "URL", type: "url", owner: "user" },
     { key: "description", name: "Description", type: "longText", owner: "user" },
-    { key: "alertMinutes", name: "Alert minutes", type: "number", owner: "user" },
-    { key: "travelMinutes", name: "Travel minutes", type: "number", owner: "user" },
+    { key: "alertMinutes", name: "Alert minutes", type: "number", owner: "user", personal: true },
+    { key: "travelMinutes", name: "Travel minutes", type: "number", owner: "user", personal: true },
     // Computed by `calendar/eventIcalIdentityTransform.ts`.
     { key: "icalUid", name: "iCalendar UID", type: "text", owner: "system", locked: true },
     { key: "icalSequence", name: "iCalendar sequence", type: "number", owner: "system", locked: true },
@@ -283,17 +333,26 @@ export async function seedTenDatabasesInTransaction(
       owner: "system",
       ownerProcess: CALENDAR_MODULE_ID,
     },
-    // A synced Event's provider fields, written by the calendar sync (`calendar/syncedEventFields.ts` admits that
-    // writer only, plus the calendar module's own clearing and override copies). No owner process: the sync writes
-    // them together with `seriesId`, and the Events pre-write transform clears the raw rule.
+    // A synced Event's provider fields, written by the calendar sync; `calendar/syncedEventFields.ts` names the few
+    // other writes it admits. No owner process: the sync writes them together with `seriesId`, and the Events pre-write
+    // transform clears the raw rule.
     // IANA zone of `date`/`timeFrom`/`endDate`/`timeTo`; none means the tenant's zone.
     { key: EVENT_TIME_ZONE_PROPERTY_KEY, name: "Time zone", type: "text", owner: "system" },
     // Raw RRULE of a series, instead of `recurrence`.
     { key: EVENT_RECURRENCE_RULE_PROPERTY_KEY, name: "Recurrence rule", type: "text", owner: "system" },
-    // Starts the raw rule excludes: days or `YYYY-MM-DDTHH:MM` in the Event's zone.
+    // Starts the series excludes: days or `YYYY-MM-DDTHH:MM` in the Event's zone.
     { key: EVENT_EXCEPTION_DATES_PROPERTY_KEY, name: "Exception dates", type: "json", owner: "system" },
     // On an override (an occurrence item of a synced series): the original start it replaces, as above.
     { key: EVENT_RECURRENCE_ID_PROPERTY_KEY, name: "Recurrence ID", type: "text", owner: "system" },
+    // Set by the calendar sync when the provider deleted or cancelled an Event bound to an account calendar, and copied
+    // onto an occurrence item its series gets later (`calendar/syncedEventFields.ts`).
+    {
+      key: EVENT_CANCELLED_PROPERTY_KEY,
+      name: "Cancelled",
+      type: "checkbox",
+      owner: "system",
+      ownerProcess: CALENDAR_MODULE_ID,
+    },
     // On the companion Event that is the page of a subscribed calendar's event; written only by
     // `calendar/eventPages.ts`.
     {
@@ -304,6 +363,31 @@ export async function seedTenDatabasesInTransaction(
       ownerProcess: CALENDAR_MODULE_ID,
     },
   ]);
+  if (!personal) {
+    await createBuiltInProps(client, events.id, [
+      PRIVATE_NOTE_PROP,
+      {
+        key: TIMELINE_VISIBILITY_KEY,
+        name: null,
+        type: "select",
+        owner: "user",
+        personal: true,
+        config: selectConfig(TIMELINE_VISIBILITIES),
+      },
+      {
+        key: "response",
+        name: null,
+        type: "select",
+        owner: "user",
+        personal: true,
+        config: selectConfig(["accepted", "tentative", "declined"], {
+          accepted: "#34C759",
+          tentative: "#FF9500",
+          declined: "#FF3B30",
+        }),
+      },
+    ]);
+  }
 
   const healthRecords = await createDb(client, HEALTH_RECORDS_MODULE_ID);
   await createBuiltInProps(client, healthRecords.id, [
@@ -370,15 +454,17 @@ export async function seedTenDatabasesInTransaction(
     },
     { key: "notes", name: "Notes", type: "longText", owner: "user" },
     { key: "link", name: "Link", type: "url", owner: "system", ownerProcess: TRANSCRIPTION_OWNER_PROCESS },
-    // `segments`/`summaryByInstruction` live in items.computed, not as properties.
+    // `segments` lives in items.computed, not as properties.
   ]);
 
-  const journal = await createDb(client, JOURNAL_MODULE_ID);
-  await createBuiltInProps(client, journal.id, [
-    { key: "name", name: "Name", type: "title", owner: "system" },
-    { key: "type", name: "Type", type: "select", owner: "system", config: selectConfig([...JOURNAL_PERIOD_TYPES]) },
-    { key: "period", name: "Period", type: "text", owner: "system" },
-  ]);
+  const journal = personal ? await createDb(client, JOURNAL_MODULE_ID) : null;
+  if (journal) {
+    await createBuiltInProps(client, journal.id, [
+      { key: "name", name: "Name", type: "title", owner: "system" },
+      { key: "type", name: "Type", type: "select", owner: "system", config: selectConfig([...JOURNAL_PERIOD_TYPES]) },
+      { key: "period", name: "Period", type: "text", owner: "system" },
+    ]);
+  }
 
   // ---- phase 2: relations (every target exists, so order does not matter) ----
 
@@ -433,6 +519,26 @@ export async function seedTenDatabasesInTransaction(
     targetDatabaseId: projects.id,
     cardinality: "one_to_many",
     inverse: { key: "company", name: "Company" },
+  });
+  // Projects <-> Projects (1:N): a project sits under at most one parent. Projects.subprojects is property A;
+  // Projects.parent is single-valued. The guard on the edge is `projects/projectTreeGuard.ts`.
+  await relate({
+    sourceDatabaseId: projects.id,
+    key: "subprojects",
+    name: "Subprojects",
+    targetDatabaseId: projects.id,
+    cardinality: "one_to_many",
+    inverse: { key: "parent", name: "Parent project" },
+  });
+  // Tasks <-> Tasks (1:N): a subtask sits under at most one parent task. Tasks.subtasks is property A; Tasks.parent is
+  // single-valued. The guard on the edge is `tasks/taskTreeGuard.ts`.
+  await relate({
+    sourceDatabaseId: tasks.id,
+    key: "subtasks",
+    name: "Subtasks",
+    targetDatabaseId: tasks.id,
+    cardinality: "one_to_many",
+    inverse: { key: "parent", name: "Parent task" },
   });
   // Tasks -> Projects (hub backlink), optional (relations carry no NOT NULL). Projects.tasks is property A;
   // Tasks.project is single-valued.
@@ -600,40 +706,44 @@ export async function seedTenDatabasesInTransaction(
     cardinality: "many_to_many",
     inverse: { key: "transcripts", name: "Transcripts" },
   });
-  await relate({
-    sourceDatabaseId: journal.id,
-    key: "project",
-    name: null,
-    targetDatabaseId: projects.id,
-    cardinality: "many_to_many",
-  });
-  // Journal -> Events: derived from the event links in the entry's page, so system-owned by that sync's
-  // process; one-directional.
-  await relate(
-    {
+  if (journal) {
+    await relate({
       sourceDatabaseId: journal.id,
-      key: "events",
+      key: "project",
       name: null,
-      targetDatabaseId: events.id,
+      targetDatabaseId: projects.id,
       cardinality: "many_to_many",
-      owner: "system",
-      ownerProcess: JOURNAL_EVENT_LINKS_OWNER_PROCESS,
-    },
-    { ownerProcess: JOURNAL_EVENT_LINKS_OWNER_PROCESS },
-  );
+    });
+    // Journal -> Events: derived from the event links in the entry's page, so system-owned by that sync's
+    // process; one-directional.
+    await relate(
+      {
+        sourceDatabaseId: journal.id,
+        key: "events",
+        name: null,
+        targetDatabaseId: events.id,
+        cardinality: "many_to_many",
+        owner: "system",
+        ownerProcess: JOURNAL_EVENT_LINKS_OWNER_PROCESS,
+      },
+      { ownerProcess: JOURNAL_EVENT_LINKS_OWNER_PROCESS },
+    );
+  }
 
   // ---- phase 3: lock every schema (system DBs are not user-editable) ----
-  const all: TenDatabases = {
+  const spaceDatabases: SpaceCoreDatabases = {
     [PROJECTS_MODULE_ID]: projects,
     [TASKS_MODULE_ID]: tasks,
     [PEOPLE_MODULE_ID]: people,
     [FILES_MODULE_ID]: files,
     [EVENTS_MODULE_ID]: events,
-    [HEALTH_RECORDS_MODULE_ID]: healthRecords,
     [COMPANIES_MODULE_ID]: companies,
     [TRANSCRIPTS_MODULE_ID]: transcripts,
-    [JOURNAL_MODULE_ID]: journal,
+    [HEALTH_RECORDS_MODULE_ID]: healthRecords,
   };
+  const all: TenDatabases | SpaceCoreDatabases = journal
+    ? { ...spaceDatabases, [JOURNAL_MODULE_ID]: journal }
+    : spaceDatabases;
   for (const database of Object.values(all)) {
     await client.query(`UPDATE databases SET schema_locked = true WHERE id = $1`, [database.id]);
   }

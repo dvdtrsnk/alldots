@@ -217,7 +217,7 @@ describe("alldots-api graceful shutdown closes the sync server first (issue #698
     expect(lines.filter((line) => line.msg.startsWith("pool.end()"))).toEqual([]);
     const failures = lines.filter((line) => line.msg === "syncServer.close() failed");
     expect(failures).toHaveLength(1);
-    expect(failures[0]).toMatchObject({ level: "error", obj: { err: closeError, signal: "SIGTERM" } });
+    expect(failures[0]).toMatchObject({ level: "error", obj: { errorName: "Error", signal: "SIGTERM" } });
     expect(lines.at(-1)).toMatchObject({ level: "info", obj: { signal: "SIGTERM", timedOut: false } });
   });
 
@@ -577,7 +577,7 @@ describe("alldots-api graceful shutdown stops the Gmail Pub/Sub dispatcher befor
       })("SIGTERM");
       const errors = lines.filter((line) => line.level === "error");
       expect(errors.map((line) => line.msg)).toEqual(["syncServer.close() failed"]);
-      expect(errors[0]?.obj).toEqual({ err: first, signal: "SIGTERM" });
+      expect(errors[0]?.obj).toEqual({ errorName: "Error", signal: "SIGTERM" });
       expect(syncServer.rejections).toHaveLength(1);
       expect(syncServer.rejections[0]).toBe(first);
       expect(attempted).toEqual(["tenantDeactivationListener", "syncServer", "voiceServer"]);

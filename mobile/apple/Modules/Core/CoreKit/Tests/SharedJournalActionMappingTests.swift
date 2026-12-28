@@ -33,6 +33,38 @@ final class SharedJournalActionMappingTests: XCTestCase {
         XCTAssertNil(SharedJournalScreenModel.state(JournalKotlin.state(.content)).attachment)
     }
 
+    func testOpeningAPageCarriesItsPeriod() throws {
+        let kinds: [(CoreKit.JournalPeriodKind, SharedSDK.JournalPeriodKind)] = [
+            (.day, .day), (.week, .week), (.month, .month), (.quarter, .quarter), (.year, .year)
+        ]
+        for (swift, kotlin) in kinds {
+            let action = SharedJournalScreenModel.action(.openPage(JournalPageRef(kind: swift, period: "key")))
+            let open = try XCTUnwrap(action as? SharedSDK.JournalActionOpenPage)
+            XCTAssertEqual(open.ref, SharedSDK.JournalPageRef(kind: kotlin, period: "key"))
+        }
+    }
+
+    // MARK: - Periods outside the state
+    func testASelectionNamesItsPage() {
+        XCTAssertEqual(
+            CoreKit.JournalSelection(kind: .month, start: "2026-10-01").page,
+            JournalPageRef(kind: .month, period: "2026-10")
+        )
+        XCTAssertNil(CoreKit.JournalSelection(kind: .day, start: "").page)
+    }
+
+    func testAYearPastTheAxisIsACellLikeTheOthers() {
+        let year = CoreKit.JournalSelection(kind: .year, start: "2031-01-01")
+        XCTAssertEqual(
+            JournalAxisCell.year(2031, selection: year, today: "2030-12-31"),
+            JournalAxisCell(
+                kind: .year, start: "2031-01-01", year: 2031, quarter: 1, month: 1, day: 1, weekday: 3, onPath: true,
+                current: true, today: false
+            )
+        )
+        XCTAssertNil(JournalAxisCell.year(10_000, selection: year, today: "2030-12-31"))
+    }
+
     func testNavigationActionsCarryTheirArguments() throws {
         let select = try XCTUnwrap(
             SharedJournalScreenModel.action(.select(kind: .quarter, start: "2026-10-01"))
@@ -59,13 +91,19 @@ final class SharedJournalActionMappingTests: XCTestCase {
 
     func testEffectsMapEveryCase() {
         XCTAssertEqual(
-            SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenEvent(id: "e")),
+            SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenEvent(id: "e", spaceId: nil)),
             .openEvent(id: "e")
+        )
+        XCTAssertEqual(
+            SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenEvent(id: "e", spaceId: "s1")),
+            .openEvent(id: "e", spaceId: "s1")
         )
         XCTAssertEqual(SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenInbox.shared), .openInbox)
         XCTAssertEqual(
-            SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenItem(itemId: "t1", databaseKey: nil)),
-            .openItem(itemId: "t1", databaseKey: nil)
+            SharedJournalScreenModel.effect(
+                SharedSDK.JournalEffectOpenItem(itemId: "t1", databaseKey: nil, spaceId: "s1")
+            ),
+            .openItem(itemId: "t1", databaseKey: nil, spaceId: "s1")
         )
     }
 
@@ -80,16 +118,6 @@ final class SharedJournalActionMappingTests: XCTestCase {
         }
     }
 
-    func testBlockKindsMapFromKotlin() {
-        let pairs: [(SharedSDK.JournalBlockKind, CoreKit.JournalBlockKind)] = [
-            (.text, .text), (.h1, .heading1), (.h2, .heading2), (.h3, .heading3), (.bullet, .bullet),
-            (.number, .number), (.todo, .todo), (.quote, .quote), (.page, .page)
-        ]
-        for (shared, native) in pairs {
-            XCTAssertEqual(CoreKit.JournalBlockKind(shared), native)
-        }
-    }
-
     func testInboxStatusesMapEveryCase() {
         let pairs: [(SharedSDK.JournalInboxStatus, CoreKit.JournalInboxStatus)] = [
             (.none, .none), (.waiting, .waiting), (.pending, .pending), (.failed, .failed),
@@ -97,12 +125,5 @@ final class SharedJournalActionMappingTests: XCTestCase {
             (.proposed, .proposed), (.confirmed, .confirmed), (.rejected, .rejected), (.invalid, .invalid)
         ]
         for (shared, native) in pairs { XCTAssertEqual(CoreKit.JournalInboxStatus(shared), native) }
-    }
-
-    func testBlockPlainTextJoinsTheRuns() {
-        let runs = [CoreKit.JournalRun(text: "a "), CoreKit.JournalRun(text: "b", bold: true)]
-        let block = CoreKit.JournalBlock(index: 0, kind: .text, runs: runs)
-        XCTAssertEqual(block.plainText, "a b")
-        XCTAssertEqual(block.id, 0)
     }
 }

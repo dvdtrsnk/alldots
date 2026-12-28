@@ -46,28 +46,10 @@ export async function resolveTaskAffinitySets(moduleRegistry: ModuleRegistry): P
 }
 
 /**
- * Core handlers plus the active modules' tasks; nothing cached, so activation changes are picked up. Re-checks core
- * name collisions because the registry's `reservedTaskNames` guard is opt-in.
+ * Core handlers plus the active modules' tasks whose `queueAffinity` matches `affinity`; nothing cached, so activation
+ * changes are picked up. Re-checks core and agent name collisions because the registry's `reservedTaskNames` guard is
+ * opt-in.
  */
-export async function mergeModuleTaskList(coreTaskList: TaskList, moduleRegistry: ModuleRegistry): Promise<TaskList> {
-  const merged: TaskList = { ...coreTaskList };
-  const moduleTasks = await moduleRegistry.getTaskDefinitions();
-  for (const task of moduleTasks) {
-    if (CORE_TASK_NAME_SET.has(task.name)) {
-      throw new Error(`Module "${task.moduleId}" task "${task.name}" collides with a core task name`);
-    }
-    const wrapped: Task = async (payload, helpers) => {
-      const parsedPayload = task.payloadSchema.parse(payload);
-      await task.handler(parsedPayload, helpers);
-    };
-    // `registerTask` unwraps the `enqueueJob` envelope (restoring the producer's trace) before `wrapped` runs, so
-    // `payloadSchema` validates the module's own shape.
-    merged[task.name] = registerTask(task.name, wrapped);
-  }
-  return merged;
-}
-
-/** Like `mergeModuleTaskList`, but only module tasks whose `queueAffinity` matches `affinity`. */
 export async function mergeModuleTaskListForAffinity(
   coreTaskList: TaskList,
   moduleRegistry: ModuleRegistry,

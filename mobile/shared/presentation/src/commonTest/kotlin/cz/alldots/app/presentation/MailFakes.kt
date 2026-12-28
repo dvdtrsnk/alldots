@@ -16,7 +16,9 @@ import cz.alldots.app.domain.MailContentOutcome
 import cz.alldots.app.domain.MailContentRepository
 import cz.alldots.app.domain.MailContentState
 import cz.alldots.app.domain.MailDraft
+import cz.alldots.app.domain.MailDraftAttachment
 import cz.alldots.app.domain.MailDraftFields
+import cz.alldots.app.domain.MailDraftFile
 import cz.alldots.app.domain.MailDraftMode
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailFacetOption
@@ -34,6 +36,7 @@ import cz.alldots.app.domain.MailRemovalImpact
 import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.MailSearchResult
 import cz.alldots.app.domain.MailSentDraft
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailSummary
 import cz.alldots.app.domain.MailSyncStatus
 import cz.alldots.app.domain.MailThreadChanges
@@ -89,7 +92,7 @@ internal class ScriptedMailRepository(
     val threads: MailCall<MailThreadQuery, MailThreadPage> = MailCall(mailContent(mailPage())),
     val changes: MailCall<Pair<MailThreadQuery, String>, MailThreadChanges> =
         MailCall(mailContent(MailThreadChanges("c-next", emptyList(), emptyList(), reset = false))),
-    val facets: MailCall<Unit, MailFacets> = MailCall(mailContent(mailFacets())),
+    val facets: MailCall<Boolean, MailFacets> = MailCall(mailContent(mailFacets())),
     val projectNames: MailCall<String, String?> = MailCall(mailContent(null)),
     val summary: MailCall<Unit, MailSummary> = MailCall(mailContent(mailSummary())),
     val thread: MailCall<String, MailThreadDetail> = MailCall(mailContent(mailDetail())),
@@ -108,7 +111,7 @@ internal class ScriptedMailRepository(
 
     override suspend fun threadChanges(query: MailThreadQuery, since: String) = changes.answer(query to since)
 
-    override suspend fun facets() = facets.answer(Unit)
+    override suspend fun facets(includeSubprojects: Boolean) = facets.answer(includeSubprojects)
 
     override suspend fun projectName(projectId: String) = projectNames.answer(projectId)
 
@@ -128,7 +131,16 @@ internal class ScriptedMailRepository(
 
     override suspend fun createTask(threadId: String) = tasks.answer(threadId)
 
-    override suspend fun messageContent(emailId: String) = contents.answer(emailId)
+    /** The messages whose content was asked for with the images of other servers. */
+    val withImages = mutableListOf<String>()
+
+    override suspend fun messageContent(
+        emailId: String,
+        allowRemoteImages: Boolean,
+    ): RepositoryResult<MailContentOutcome<MailMessageContent>> {
+        if (allowRemoteImages) withImages += emailId
+        return contents.answer(emailId)
+    }
 
     override suspend fun saveAttachment(emailId: String, attachmentId: String) = saves.answer(emailId to attachmentId)
 
@@ -148,6 +160,12 @@ internal class ScriptedMailDraftRepository(
     val update: MailCall<Triple<String, String, MailDraftFields>, MailOutcome<MailDraft>> =
         MailCall(mailDone(mailDraft(version = "v2"))),
     val discard: MailCall<String, Unit> = MailCall(mailContent(Unit)),
+    val attach: MailCall<Pair<String, MailDraftFile>, MailOutcome<MailDraft>> =
+        MailCall(mailDone(mailDraft(version = "v3", files = listOf("f1")))),
+    val attachStored: MailCall<Pair<String, String>, MailOutcome<MailDraft>> =
+        MailCall(mailDone(mailDraft(version = "v3", files = listOf("f1")))),
+    val detach: MailCall<Pair<String, String>, MailOutcome<MailDraft>> = MailCall(mailDone(mailDraft(version = "v4"))),
+    val unsent: MailCall<Unit, List<MailDraft>> = MailCall(mailContent(listOf(mailDraft()))),
     val send: MailCall<String, MailOutcome<MailSentDraft>> = MailCall(mailDone(MailSentDraft("d1", "t1", "Gmail"))),
     val contacts: MailCall<Pair<String, List<String>>, List<MailContact>> =
         MailCall(mailContent(listOf(MailContact("Petr Novák", "petr@novak.cz", "Klient")))),
@@ -158,10 +176,18 @@ internal class ScriptedMailDraftRepository(
 
     override suspend fun read(draftId: String) = read.answer(draftId)
 
+    override suspend fun unsent() = unsent.answer(Unit)
+
     override suspend fun update(draftId: String, version: String, fields: MailDraftFields) =
         update.answer(Triple(draftId, version, fields))
 
     override suspend fun discard(draftId: String) = discard.answer(draftId)
+
+    override suspend fun attach(draftId: String, file: MailDraftFile) = attach.answer(draftId to file)
+
+    override suspend fun attachStored(draftId: String, fileItemId: String) = attachStored.answer(draftId to fileItemId)
+
+    override suspend fun detach(draftId: String, fileItemId: String) = detach.answer(draftId to fileItemId)
 
     override suspend fun send(draftId: String) = send.answer(draftId)
 
@@ -356,6 +382,8 @@ internal fun mailAttachment(id: String = "a1", fileItemId: String? = null) = Mai
 internal fun mailDetail(
     messages: List<MailMessage> = listOf(mailMessage("e1"), mailMessage("e2", own = true), mailMessage("e3")),
     unread: Boolean = false,
+    spaceProjects: List<MailSpaceProject> = emptyList(),
+    suggestedProject: MailSpaceProject? = null,
 ) = MailThreadDetail(
     threadId = "t1",
     subject = "Re: Nabídka",
@@ -372,6 +400,8 @@ internal fun mailDetail(
     companyLink = null,
     messages = messages,
     tasks = emptyList(),
+    spaceProjects = spaceProjects,
+    suggestedProject = suggestedProject,
 )
 
 internal fun mailDraft(
@@ -379,6 +409,7 @@ internal fun mailDraft(
     agent: Boolean = true,
     version: String = "v1",
     body: String = "Dobrý den",
+    files: List<String> = emptyList(),
 ) = MailDraft(
     id = "d1",
     mailboxId = "m1",
@@ -393,6 +424,7 @@ internal fun mailDraft(
     sourceEmailId = "e3",
     createdByAgent = agent,
     version = version,
+    attachments = files.map { MailDraftAttachment(it, "$it.pdf", 10) },
 )
 
 /** Collects the effects of [vm] into a list for the rest of the test; call `runCurrent()` to let them arrive. */

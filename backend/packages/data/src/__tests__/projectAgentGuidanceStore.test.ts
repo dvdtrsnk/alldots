@@ -10,7 +10,6 @@ import { createPool, runAfterCommit, withTransaction } from "../db/pool.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { insertItem } from "../chokePoint/itemsStore.js";
 import { createUser } from "../auth/usersStore.js";
-import { NotFoundError } from "../errors.js";
 import {
   createPoolClientTransactionRunner,
   guidanceReferenceStore,
@@ -113,54 +112,25 @@ describe("projectAgentGuidanceStore (issue #214)", () => {
     expect(updated.markdown).toBe("# Guidance v2");
   });
 
-  // The owner fkey confines the owner to the guidance's tenant, which has exactly one user, so the accepted
-  // transfer is proven by its write: updated_at advances and the returned row is the stored one.
-  it("transfers ownership within the tenant and refuses an owner from outside it", async () => {
+  // The owner fkey confines the owner to the guidance's tenant, which has exactly one user.
+  it("refuses a first write whose owner is outside the tenant", async () => {
     const projectItemId = await createProjectItem();
-    const ownerUserId = (await createTenantZeroUser(pool)).id;
+    await createTenantZeroUser(pool);
     const unboundUserId = await createTestUser();
-    await withTransaction(pool, (client) =>
-      projectAgentGuidanceStore.upsert(client, {
-        projectItemId,
-        ownerUserId,
-        markdown: "# Guidance",
-      }),
-    );
     const otherTenantUser = await createUser(pool, {
       email: `${randomUUID()}@example.com`,
       passwordHash: "hash",
       tenantId: await createTestTenant(pool),
     });
 
-    for (const newOwnerUserId of [unboundUserId, otherTenantUser.id]) {
+    for (const ownerUserId of [unboundUserId, otherTenantUser.id]) {
       await expect(
-        withTransaction(pool, (client) => projectAgentGuidanceStore.transfer(client, projectItemId, newOwnerUserId)),
+        withTransaction(pool, (client) =>
+          projectAgentGuidanceStore.upsert(client, { projectItemId, ownerUserId, markdown: "# Guidance" }),
+        ),
       ).rejects.toMatchObject({ code: "23503", constraint: "project_agent_guidance_owner_user_id_tenant_fkey" });
     }
-    const unchanged = await withTransaction(pool, (client) => projectAgentGuidanceStore.load(client, projectItemId));
-    expect(unchanged?.ownerUserId).toBe(ownerUserId);
-
-    const { rows: before } = await pool.query<{ updated_at: string }>(
-      "SELECT updated_at::text AS updated_at FROM project_agent_guidance WHERE project_item_id = $1",
-      [projectItemId],
-    );
-    const transferred = await withTransaction(pool, (client) =>
-      projectAgentGuidanceStore.transfer(client, projectItemId, ownerUserId),
-    );
-    expect(transferred.ownerUserId).toBe(ownerUserId);
-    const { rows: after } = await pool.query<{ advanced: boolean }>(
-      "SELECT updated_at > $2::timestamptz AS advanced FROM project_agent_guidance WHERE project_item_id = $1",
-      [projectItemId, before[0]?.updated_at],
-    );
-    expect(after[0]?.advanced).toBe(true);
-    const stored = await withTransaction(pool, (client) => projectAgentGuidanceStore.load(client, projectItemId));
-    expect(stored).toEqual(transferred);
-  });
-
-  it("rejects transferring guidance that doesn't exist", async () => {
-    await expect(
-      withTransaction(pool, (client) => projectAgentGuidanceStore.transfer(client, randomUUID(), randomUUID())),
-    ).rejects.toThrow(NotFoundError);
+    expect(await withTransaction(pool, (client) => projectAgentGuidanceStore.load(client, projectItemId))).toBeNull();
   });
 
   describe("guidanceReferenceStore", () => {

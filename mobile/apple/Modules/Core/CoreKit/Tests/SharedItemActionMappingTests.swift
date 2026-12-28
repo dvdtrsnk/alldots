@@ -18,18 +18,26 @@ final class SharedItemActionMappingTests: XCTestCase {
     @MainActor
     func testItemMapsEachEditAction() {
         let action = { SharedItemScreenModel.action(.edit($0)) as? NSObject }
-        XCTAssertEqual(action(.rename("New")), SharedSDK.ItemActionEditRename(title: "New"))
+        XCTAssertEqual(action(.rename("New")), SharedSDK.ItemActionEditRename(title: "New", shown: nil))
+        XCTAssertEqual(
+            action(.rename("New", shown: "Old")),
+            SharedSDK.ItemActionEditRename(title: "New", shown: "Old")
+        )
         XCTAssertEqual(
             action(.setText(propertyKey: "note", text: "x")),
-            SharedSDK.ItemActionEditSetText(propertyKey: "note", text: "x")
+            SharedSDK.ItemActionEditSetText(propertyKey: "note", text: "x", shown: nil)
+        )
+        XCTAssertEqual(
+            action(.setText(propertyKey: "note", text: "x", shown: "y")),
+            SharedSDK.ItemActionEditSetText(propertyKey: "note", text: "x", shown: "y")
         )
         XCTAssertEqual(
             action(.setNumber(propertyKey: "budget", number: 5.5)),
-            SharedSDK.ItemActionEditSetNumber(propertyKey: "budget", number: KotlinDouble(double: 5.5))
+            SharedSDK.ItemActionEditSetNumber(propertyKey: "budget", number: KotlinDouble(double: 5.5), shown: nil)
         )
         XCTAssertEqual(
-            action(.setNumber(propertyKey: "budget", number: nil)),
-            SharedSDK.ItemActionEditSetNumber(propertyKey: "budget", number: nil)
+            action(.setNumber(propertyKey: "budget", number: nil, shown: "3")),
+            SharedSDK.ItemActionEditSetNumber(propertyKey: "budget", number: nil, shown: "3")
         )
         XCTAssertEqual(
             action(.setFlag(propertyKey: "pinned", isOn: true)),
@@ -37,8 +45,25 @@ final class SharedItemActionMappingTests: XCTestCase {
         )
         XCTAssertEqual(
             action(.setChoices(propertyKey: "status", keys: ["done"])),
-            SharedSDK.ItemActionEditSetChoices(propertyKey: "status", keys: ["done"])
+            SharedSDK.ItemActionEditSetChoices(propertyKey: "status", keys: ["done"], shown: nil)
         )
+        XCTAssertEqual(
+            action(.setChoices(propertyKey: "status", keys: ["done"], shown: [])),
+            SharedSDK.ItemActionEditSetChoices(propertyKey: "status", keys: ["done"], shown: [])
+        )
+        XCTAssertEqual(
+            action(.toggleChoice(propertyKey: "tags", key: "a")),
+            SharedSDK.ItemActionEditToggleChoice(propertyKey: "tags", key: "a")
+        )
+        XCTAssertEqual(
+            action(.addTarget(propertyKey: "company", targetId: "c1")),
+            SharedSDK.ItemActionEditAddTarget(propertyKey: "company", targetId: "c1")
+        )
+    }
+
+    @MainActor
+    func testItemMapsEachEditOfAChoiceAndALink() {
+        let action = { SharedItemScreenModel.action(.edit($0)) as? NSObject }
         XCTAssertEqual(
             action(.addChoice(propertyKey: "tags", label: "Client")),
             SharedSDK.ItemActionEditAddChoice(propertyKey: "tags", label: "Client")
@@ -81,6 +106,27 @@ final class SharedItemActionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testItemMapsEachProjectAction() {
+        let action = SharedItemScreenModel.action
+        XCTAssertEqual(
+            action(.project(.setIncludeSubprojects(false))) as? NSObject,
+            SharedSDK.ItemActionProjectSetIncludeSubprojects(include: false)
+        )
+        XCTAssertEqual(
+            action(.project(.setIncludeSubprojects(true))) as? NSObject,
+            SharedSDK.ItemActionProjectSetIncludeSubprojects(include: true)
+        )
+        XCTAssertEqual(
+            action(.project(.closeSubprojects)) as? NSObject,
+            SharedSDK.ItemActionProjectCloseSubprojects.shared
+        )
+        XCTAssertEqual(
+            action(.project(.dismissCloseOffer)) as? NSObject,
+            SharedSDK.ItemActionProjectDismissCloseOffer.shared
+        )
+    }
+
+    @MainActor
     func testItemMapsEachPreviewDeletionAndNavigationAction() {
         let action = SharedItemScreenModel.action
         XCTAssertEqual(
@@ -93,11 +139,19 @@ final class SharedItemActionMappingTests: XCTestCase {
         XCTAssertEqual(action(.deletion(.confirm)) as? NSObject, SharedSDK.ItemActionDeletionConfirm.shared)
         XCTAssertEqual(
             action(.navigate(.openRelated(databaseId: "f"))) as? NSObject,
-            SharedSDK.ItemActionNavigateOpenRelated(databaseId: "f")
+            SharedSDK.ItemActionNavigateOpenRelated(databaseId: "f", projectId: nil)
+        )
+        XCTAssertEqual(
+            action(.navigate(.openRelated(databaseId: "f", projectId: "p1"))) as? NSObject,
+            SharedSDK.ItemActionNavigateOpenRelated(databaseId: "f", projectId: "p1")
         )
         XCTAssertEqual(
             action(.navigate(.openTarget(id: "a", databaseKey: "companies"))) as? NSObject,
             SharedSDK.ItemActionNavigateOpenTarget(id: "a", databaseKey: "companies")
+        )
+        XCTAssertEqual(
+            action(.navigate(.openReturnedPage(id: "r"))) as? NSObject,
+            SharedSDK.ItemActionNavigateOpenReturnedPage(id: "r")
         )
     }
 }

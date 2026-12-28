@@ -14,19 +14,15 @@ import {
   resolveUploadAttachTarget,
   type BlobStorageWriter,
 } from "@alldots/data";
-import { runInTenant } from "@alldots/shared";
-import { authenticateRequest } from "./authHandler.js";
+import { runFromEndedSpace, writeMovedPage } from "./adapter/movedPages.js";
+import { openRequestScope } from "./adapter/requestScope.js";
 import { optionalHeader, requireHeader } from "./adapter/requestValidation.js";
-import { toItemEnvelopeWithBlobs } from "./adapter/itemEnvelope.js";
+import { toShownItemEnvelope } from "./adapter/shownItems.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";
 import { logger } from "./logger.js";
 
-/**
- * The storage key's last path component is `<uuid>-<safeFilename>` (37 bytes of uuid and separator)
- * and sanitizing does not bound length, so this leaves headroom under Linux's 255-byte `NAME_MAX`
- * and refuses here instead of an `ENAMETOOLONG` 500.
- */
+/** An over-long `X-Filename` is refused at the edge with a 400; the storage key's name is bounded separately by `safeStorageFilename`. */
 const MAX_FILENAME_BYTES = 200;
 
 /**
@@ -73,11 +69,9 @@ export interface FilesRequestListenerOptions {
  * commit together.
  */
 export function createFilesRequestListener(pool: Pool, options: FilesRequestListenerOptions) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     try {
-      const identity = await authenticateRequest(pool, req);
-
-      await runInTenant(identity.tenantId, async () => {
+      const upload = async (actingUserId: string) => {
         const contentLengthHeader = req.headers["content-length"];
         if (typeof contentLengthHeader === "string") {
           const contentLength = Number(contentLengthHeader);
@@ -127,14 +121,35 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
             if (target) {
               await attachUploadedFileWithClient(client, target, file.item.id, file.blob.id, {
                 writer: { writerKind: "user" },
-                actingUserId: identity.user.id,
+                actingUserId,
               });
             }
           },
         );
 
-        sendJson(res, result.created ? 201 : 200, await toItemEnvelopeWithBlobs(pool, result.item));
-      });
+        sendJson(res, result.created ? 201 : 200, await toShownItemEnvelope(pool, result.item));
+      };
+      try {
+        const { identity, run } = await openRequestScope(pool, req, spaceId, "write");
+        await run(() => upload(identity.user.id));
+      } catch (error) {
+        // The target is resolved before the body is read, so a refusal for it left the bytes to send again.
+        // Read without its checks, which would replace a refusal that came before the upload read the headers.
+        const attachId = z.uuid().safeParse(req.headers["x-attach-to-item"]);
+        if (req.readableDidRead) throw error;
+        if (req.headers["x-attach-to-item"] === undefined) {
+          await runFromEndedSpace(pool, { req, res, spaceId }, error, (session) => upload(session.user.id));
+          return;
+        }
+        if (!attachId.success) throw error;
+        await writeMovedPage(
+          pool,
+          { req, res, spaceId, itemId: attachId.data.toLowerCase() },
+          error,
+          async () => "",
+          (userId, work) => work(() => upload(userId)),
+        );
+      }
     } catch (err) {
       if (err instanceof MaxBytesExceededError) {
         req.resume();
@@ -156,8 +171,8 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
 
   // `http.createServer` discards an async listener's return value, so an escaping rejection would
   // crash the process.
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();

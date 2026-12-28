@@ -1,20 +1,5 @@
 import Foundation
 
-/// Which collection a screen shows: a database, named by its canonical key (or, for a database a person created, by
-/// its id), and the items of it that belong. Projects, People, Companies, Events and Files are one screen over
-/// different targets.
-public enum CollectionTarget: Equatable, Sendable, Hashable {
-
-    /// Every item of the database. `ownerModuleId` is the module that owns it when the caller knows it without reading
-    /// the schema, as the overview row that opens a database by its id does: it tells the screen which app module's
-    /// switch it leaves for even when the app module is switched off before the schema read answers.
-    case whole(databaseKey: String?, databaseId: String?, ownerModuleId: String? = nil)
-    /// The items whose relation `relationKey` holds the item `itemId` (the files of a project).
-    case ofItem(databaseKey: String, relationKey: String, itemId: String)
-    /// The items a filter selects, such as the filter of an item's related collection.
-    case matching(databaseKey: String?, databaseId: String?, filterJson: String)
-}
-
 public enum CollectionPhase: Equatable, Sendable {
 
     case loading, content, empty, error
@@ -92,37 +77,6 @@ public struct SortChoice: Equatable, Sendable, Identifiable {
     }
 }
 
-/// One item of a list: its title, status, date and the few values that say what it is.
-public struct CollectionRow: Equatable, Sendable, Identifiable {
-
-    public let id: String
-    public let title: String
-    public let group: FieldOption?
-    public let date: String?
-    public let subtitle: [FieldContent]
-    public let fileType: String?
-    /// The person's own stars (1 to 5) of a book, a film or the like; nil without any.
-    public let rating: Int?
-
-    public init(
-        id: String,
-        title: String,
-        group: FieldOption?,
-        date: String?,
-        subtitle: [FieldContent],
-        fileType: String?,
-        rating: Int? = nil
-    ) {
-        self.id = id
-        self.title = title
-        self.group = group
-        self.date = date
-        self.subtitle = subtitle
-        self.fileType = fileType
-        self.rating = rating
-    }
-}
-
 /// A group of rows under one heading; `label` is empty for a heading the app words itself (a day, a month).
 public struct CollectionSection: Equatable, Sendable, Identifiable {
 
@@ -133,6 +87,9 @@ public struct CollectionSection: Equatable, Sendable, Identifiable {
     public let rows: [CollectionRow]
     /// The icon of an area section, an SF Symbol name or an emoji; nil when the section has none.
     public let icon: String?
+    /// On the all-projects list the same projects nested as the section draws them: a project listed under the project
+    /// it lies under, and the subprojects a project brings with it. Empty on every other list, which draws `rows`.
+    public let tree: [ProjectTreeRow]
 
     public var id: String { "\(kind)-\(key)" }
 
@@ -142,7 +99,8 @@ public struct CollectionSection: Equatable, Sendable, Identifiable {
         label: String,
         color: String?,
         rows: [CollectionRow],
-        icon: String? = nil
+        icon: String? = nil,
+        tree: [ProjectTreeRow] = []
     ) {
         self.kind = kind
         self.key = key
@@ -150,6 +108,7 @@ public struct CollectionSection: Equatable, Sendable, Identifiable {
         self.color = color
         self.rows = rows
         self.icon = icon
+        self.tree = tree
     }
 }
 
@@ -223,6 +182,9 @@ public struct CollectionState: Equatable, Sendable {
     /// True while the list is sectioned by the values of its database's section property (a project's tags) and a
     /// row can be moved between those sections with `.moveToSection`.
     public var sectionsMovable: Bool
+    /// The property whose values the sections or the columns of a board are, when moving an item to another one writes
+    /// it.
+    public var sectionPropertyKey: String?
     public var activeFilterCount: Int
     public var hasMore: Bool
     public var loadingMore: Bool
@@ -230,7 +192,30 @@ public struct CollectionState: Equatable, Sendable {
     public var canCreate: Bool
     public var canUpload: Bool
     public var creating: Bool
+    /// A change of the items or the sections is being written or waits to be.
+    public var saving: Bool
     public var writeFailure: Failed?
+    public var uploadFailure: Failed?
+    /// What the whole Projects database, whose projects nest, keeps besides its sections: the "Move under..." choice
+    /// and the last refused move. The nested rows are in each section's `tree`.
+    public var tree: ProjectTreeView?
+    /// The screen is the one of a shared space: no mail, agent, signals, recurrence or habit control.
+    public var inSpace: Bool
+    /// The member can only read the space: the screen offers no create, edit, trash or reorder.
+    public var readOnly: Bool
+    /// The collection as a table, once the screen asked for one with `.table(.show)`.
+    public var table: CollectionTable?
+    /// The offer to close the active projects below one that was set to done or archived from the table, until it is
+    /// answered with `.table(.subprojects(_))`.
+    public var closeOffer: CloseOffer?
+    /// The names of the shared projects that could not be read.
+    public var unavailableProjects: [String]
+    /// The move to a project of another tenant that is being asked about or made.
+    public var move: ItemMoveView
+    /// Why chosen items were not deleted, until `.dismissWriteFailure`.
+    public var refusal: LockRefusal?
+    /// The question before a new health record is shown at a shared project.
+    public var bring: BringQuestion?
 
     public init(
         phase: CollectionPhase = .loading,
@@ -247,6 +232,7 @@ public struct CollectionState: Equatable, Sendable {
         sections: [CollectionSection] = [],
         filterSheet: FilterSheet? = nil,
         sectionsMovable: Bool = false,
+        sectionPropertyKey: String? = nil,
         activeFilterCount: Int = 0,
         hasMore: Bool = false,
         loadingMore: Bool = false,
@@ -254,7 +240,18 @@ public struct CollectionState: Equatable, Sendable {
         canCreate: Bool = false,
         canUpload: Bool = false,
         creating: Bool = false,
-        writeFailure: Failed? = nil
+        saving: Bool = false,
+        writeFailure: Failed? = nil,
+        uploadFailure: Failed? = nil,
+        tree: ProjectTreeView? = nil,
+        inSpace: Bool = false,
+        readOnly: Bool = false,
+        table: CollectionTable? = nil,
+        closeOffer: CloseOffer? = nil,
+        unavailableProjects: [String] = [],
+        move: ItemMoveView = ItemMoveView(),
+        refusal: LockRefusal? = nil,
+        bring: BringQuestion? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -270,6 +267,7 @@ public struct CollectionState: Equatable, Sendable {
         self.sections = sections
         self.filterSheet = filterSheet
         self.sectionsMovable = sectionsMovable
+        self.sectionPropertyKey = sectionPropertyKey
         self.activeFilterCount = activeFilterCount
         self.hasMore = hasMore
         self.loadingMore = loadingMore
@@ -277,7 +275,18 @@ public struct CollectionState: Equatable, Sendable {
         self.canCreate = canCreate
         self.canUpload = canUpload
         self.creating = creating
+        self.saving = saving
         self.writeFailure = writeFailure
+        self.uploadFailure = uploadFailure
+        self.tree = tree
+        self.inSpace = inSpace
+        self.readOnly = readOnly
+        self.table = table
+        self.closeOffer = closeOffer
+        self.unavailableProjects = unavailableProjects
+        self.move = move
+        self.refusal = refusal
+        self.bring = bring
     }
 }
 
@@ -293,15 +302,42 @@ public enum CollectionAction: Equatable, Sendable {
     case selectLayout(CollectionLayout)
     case loadMore
     case openItem(id: String)
+    /// Sends the move offered in `move`.
+    case confirmMove
+    case dismissMove
+    /// Clears the last failed write and, in the project tree, the last refused move.
     case dismissWriteFailure
+    /// Brings what `bring` asks about into the shared project.
+    case confirmBring
+    /// Writes the person's own link instead, which only they see.
+    case linkOnlyForMe
+    case dismissBring
     /// Moves the item from the section keyed `fromSection` to the section keyed `toSection` of the property the list
     /// is sectioned by; the unsorted section's key is empty, and moving there clears the property.
     case moveToSection(itemId: String, fromSection: String, toSection: String)
     /// Changes the choice the section keyed `key` stands for (an area of the projects) for every item: a new name, a
     /// colour (`#RRGGBB`), an icon (an SF Symbol name or an emoji) or any of them; nil leaves that part as it is.
     case editSection(key: String, label: String?, color: String?, icon: String?)
+    case tree(Tree)
+    case table(Table)
     case filter(Filter)
     case write(Write)
+
+    /// The tree of the all-projects page: opening and closing a project, and putting one under another.
+    public enum Tree: Equatable, Sendable {
+
+        /// Opens a project that is closed, or closes one that is open; a dimmed project stays open.
+        case toggleExpanded(projectId: String)
+        /// Puts the project under `parentId` with one write of its parent. A move the tree already shows to be invalid
+        /// is not sent but comes back as `ProjectTreeView.refusal`.
+        case move(projectId: String, parentId: String)
+        /// Puts the project at the top level.
+        case clearParent(projectId: String)
+        case openMovePicker(projectId: String)
+        /// Narrows the choice to the projects whose path holds the text; an empty text shows them all.
+        case searchMovePicker(String)
+        case closeMovePicker
+    }
 
     /// The filter sheet.
     public enum Filter: Equatable, Sendable {
@@ -325,7 +361,9 @@ public enum CollectionAction: Equatable, Sendable {
 
 public enum CollectionEffect: Equatable, Sendable {
 
-    case openItem(itemId: String, databaseKey: String?)
+    case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
+    /// The new item last asked for was not stored; the state says why in its write failure.
+    case createRefused
     /// The collection's app module was switched off: the screen leaves the stack on its own.
     case close
 }

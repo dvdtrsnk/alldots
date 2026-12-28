@@ -106,6 +106,9 @@ extension SempApprovalItem {
         case "approval.conflict.provenanceChanged":
             String(localized: "semp.approval.conflict.provenanceChanged", bundle: .module)
         case "approval.conflict.archived": String(localized: "semp.approval.conflict.archived", bundle: .module)
+        case "approval.conflict.toolUnavailable":
+            String(localized: "semp.approval.conflict.toolUnavailable", bundle: .module)
+        case "approval.outcome.failed": String(localized: "semp.approval.conflict.failed", bundle: .module)
         default: String(localized: "semp.approval.conflict.other", bundle: .module)
         }
     }

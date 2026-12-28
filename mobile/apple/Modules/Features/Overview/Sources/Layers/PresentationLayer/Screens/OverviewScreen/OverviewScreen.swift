@@ -14,6 +14,8 @@ struct OverviewScreen: View {
     @StateObject private var viewModel: OverviewViewModel
     private let makeSearch: @MainActor () -> any SearchScreenModel
     private let router: any OverviewRouting
+    private let title: String?
+    private let top: AnyView?
     @Environment(\.scenePhase)
     private var scenePhase
 
@@ -27,21 +29,25 @@ struct OverviewScreen: View {
     init(
         viewModel: @autoclosure @escaping () -> OverviewViewModel,
         makeSearch: @escaping @MainActor () -> any SearchScreenModel,
-        router: any OverviewRouting
+        router: any OverviewRouting,
+        title: String? = nil,
+        top: AnyView? = nil
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeSearch = makeSearch
         self.router = router
+        self.title = title
+        self.top = top
     }
 
     // MARK: - Body
     var body: some View {
         content
-            .navigationTitle(Text("overview.title", bundle: .module))
-            .navigationSubtitle(Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide)))
+            .navigationTitle(navigationTitle)
+            .navigationSubtitle(subtitle)
             .toolbar {
                 #if os(iOS)
-                    if !isSearching {
+                    if !isSearching && !inSpace {
                         PlainToolbarItemGroup(placement: .primaryAction) { searchButton; profileButton }
                     }
                 #endif
@@ -63,15 +69,30 @@ struct OverviewScreen: View {
 // MARK: - Subviews
 private extension OverviewScreen {
 
+    /// Whether the loaded overview is the one of a space, which has no search and no profile.
+    var inSpace: Bool {
+        if case .content(let content) = viewModel.state { content.inSpace } else { title != nil }
+    }
+
+    var subtitle: Text {
+        inSpace ? Text(verbatim: "") : Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
+    }
+
+    var navigationTitle: Text {
+        title.map { Text(verbatim: $0) } ?? Text("overview.title", bundle: .module)
+    }
+
     @ViewBuilder var content: some View {
         if isSearching {
             SearchScreen(viewModel: SearchViewModel(model: makeSearch(), router: router)) { isSearching = false }
         } else {
             VStack(spacing: 0) {
                 #if os(macOS)
-                    HStack(spacing: Theme.Spacing.small) { Spacer(); searchButton; profileButton }
-                        .padding(.horizontal, Theme.Spacing.medium)
-                        .padding(.top, Theme.Spacing.small)
+                    if !inSpace {
+                        HStack(spacing: Theme.Spacing.small) { Spacer(); searchButton; profileButton }
+                            .padding(.horizontal, Theme.Spacing.medium)
+                            .padding(.top, Theme.Spacing.small)
+                    }
                 #endif
                 switch viewModel.state {
                 case .loading:
@@ -104,27 +125,48 @@ private extension OverviewScreen {
 
     func overview(_ content: OverviewContent) -> some View {
         List {
-            section("overview.section.main", rows: OverviewRows.main(content))
-            section("overview.section.projects", rows: OverviewRows.projects(content))
-            section("overview.section.collections", rows: OverviewRows.collections(content))
+            top
+            ForEach(OverviewRows.sections(content)) { section in
+                Section {
+                    ForEach(section.rows) { row in OverviewRowButton(row: row) { viewModel.open($0) } }
+                } header: {
+                    Text(LocalizedStringKey(section.titleKey), bundle: .module)
+                }
+                .headerProminence(.increased)
+            }
+            if let names = OverviewRows.unavailableProjects(content) {
+                Section { unavailableProjects(names) }
+            }
         }
         .groupedListStyle()
         .scrollContentBackground(.hidden)
         .paperScroll(paperScroll)
-        .refreshable { await viewModel.refresh() }
+        .refreshesInBackground { await viewModel.refresh() }
         .accessibilityIdentifier(OverviewIdentifiers.content)
+        // A collection opened from a row has its name in the bar from the first frame of the push.
+        .task(id: content.projects) {
+            for project in content.projects { CollectionTitleHints.rememberItem(id: project.id, title: project.name) }
+        }
+        .task(id: content.collections) {
+            for collection in content.collections {
+                CollectionTitleHints.remember(
+                    title: collection.name,
+                    keys: [collection.databaseId, collection.ownerModuleId]
+                )
+            }
+        }
     }
 
-    @ViewBuilder
-    func section(_ title: LocalizedStringKey, rows: [OverviewRow]) -> some View {
-        if !rows.isEmpty {
-            Section {
-                ForEach(rows) { row in OverviewRowButton(row: row) { viewModel.open($0) } }
-            } header: {
-                Text(title, bundle: .module)
-            }
-            .headerProminence(.increased)
+    func unavailableProjects(_ names: String) -> some View {
+        Label {
+            Text("overview.unavailableProjects \(names)", bundle: .module)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
         }
+        .font(.footnote)
+        .foregroundStyle(Theme.Colors.secondaryText)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(OverviewIdentifiers.unavailableProjects)
     }
 
     var profileLabel: Text {

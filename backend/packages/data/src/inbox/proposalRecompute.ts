@@ -21,7 +21,10 @@ import { assertProposalVersion } from "./proposalPreconditions.js";
 const RECOMPUTE_MESSAGE = "The user asked for a new proposal; the proposal is being recomputed.";
 
 export interface RecomputeProposalInput {
-  /** A value other than the card's current `updatedAt` refuses the recompute with a `ConflictError`. */
+  /**
+   * A value other than the card's current `version` (the decimal counter string of the card row) refuses the recompute
+   * with a `ConflictError`.
+   */
   ifVersion?: string;
   actingUserId?: string;
 }
@@ -53,8 +56,8 @@ async function readLiveSource(
  * Values and overrides stay. An already `computing` card is returned unchanged before the `ifVersion` check, unless
  * past `COMPUTING_TIMEOUT_MS` (then this is its retry).
  *
- * A card whose envelope writes to a database of a disabled app module is refused with 403 `app_module_disabled` once
- * it is locked, whatever its status: it keeps its status and the tick is not queued.
+ * A card that targets a closed database (`assertProposalTargetsOpen`) is refused with 403 `app_module_disabled` once it
+ * is locked, whatever its status: it keeps its status and the tick is not queued.
  *
  * The card is locked first and the source is not locked (read only to name it), like the other card actions. The
  * tick and the type change take the source first but reserve the card without waiting, so neither waits for this

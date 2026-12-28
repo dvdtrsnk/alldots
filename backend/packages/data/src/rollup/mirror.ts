@@ -45,7 +45,8 @@ export async function assertSourceRetypeAllowed(
     const config = parseRollupConfig(rollupProperty.config);
     try {
       assertAggregationCompatibleWithType(config.aggregation, newType);
-    } catch {
+    } catch (error) {
+      if (!(error instanceof ValidationError)) throw error;
       incompatible.push(dependency.rollupPropertyId);
     }
   }

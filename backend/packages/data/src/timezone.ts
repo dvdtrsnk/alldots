@@ -1,12 +1,20 @@
-import { DateTime } from "luxon";
+import { IANAZone } from "luxon";
 import { ValidationError } from "./errors.js";
+
+/**
+ * Only IANA zone names pass: Luxon's own zone parser would also take `system` and fixed offsets such as `UTC+2`, and
+ * the runtime's `Intl` also takes ISO offsets such as `+02:00`; Postgres reads these differently or refuses them.
+ */
+export function isIanaZoneName(zone: string): boolean {
+  return IANAZone.isValidZone(zone) && !/^[+-]/.test(zone);
+}
 
 /**
  * Luxon silently yields an invalid `DateTime` for an unknown IANA zone instead of throwing, so caller-supplied zones
  * must be validated up front or they surface later as corrupt values (e.g. `toISODate()` stringifying to `"null"`).
  */
 export function assertValidTimezone(timezone: string): void {
-  if (!DateTime.local().setZone(timezone).isValid) {
+  if (!isIanaZoneName(timezone)) {
     throw new ValidationError(`Invalid IANA timezone: '${timezone}'`, { field: "timezone" });
   }
 }

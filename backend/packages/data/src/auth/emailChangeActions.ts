@@ -4,11 +4,11 @@ import { ChokePointError, NotFoundError, UnauthorizedError, ValidationError } fr
 import { describeMailFailure } from "../mail/describeMailFailure.js";
 import { ReauthenticationFailedError, ReauthenticationRequiredError } from "../tenancy/deleteAccount.js";
 import { lockUserTenantBinding } from "../tenancy/tenantsStore.js";
-import { EMAIL_PATTERN, MAX_EMAIL_LENGTH } from "./authActions.js";
+import { isStorableEmail } from "./authActions.js";
 import { normalizeEmail } from "./emailNormalization.js";
 import { logger } from "./logger.js";
 import { getFailureStreak, recordLoginAttempt } from "./loginAttemptsStore.js";
-import { lockoutDurationSeconds } from "./loginLockout.js";
+import { isLockedOut } from "./loginLockout.js";
 import { verifyPassword } from "./passwordHash.js";
 import {
   consumeAllPasswordResetTokensForUser,
@@ -98,7 +98,7 @@ export async function requestEmailChange(
   input: RequestEmailChangeInput,
 ): Promise<void> {
   const newEmail = normalizeEmail(input.newEmail);
-  if (newEmail.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(newEmail)) {
+  if (!isStorableEmail(newEmail)) {
     throw new ValidationError("'newEmail' must be a valid email address", { field: "newEmail" });
   }
   const user = await getUserById(pool, input.userId);
@@ -110,11 +110,7 @@ export async function requestEmailChange(
     // No password to re-enter: not a guess at one, so no attempt is recorded.
     if (user.passwordHash === null) throw new ReauthenticationFailedError();
     const streak = await getFailureStreak(pool, email, input.ip);
-    let locked = false;
-    if (streak.lastFailedAt) {
-      const lockedUntil = new Date(streak.lastFailedAt).getTime() + lockoutDurationSeconds(streak.count) * 1000;
-      locked = Date.now() < lockedUntil;
-    }
+    const locked = isLockedOut(streak);
     // A locked pair skips verification, exactly as `login` does.
     const passwordOk = !locked && (await verifyPassword(user.passwordHash, input.currentPassword));
     if (locked || !passwordOk) {

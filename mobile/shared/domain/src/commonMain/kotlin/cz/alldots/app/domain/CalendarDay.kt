@@ -83,6 +83,9 @@ data class CalendarDay(val year: Int, val month: Int, val day: Int) : Comparable
     override fun toString(): String = "${pad(year, YEAR_DIGITS)}-${pad(month, PART_DIGITS)}-${pad(day, PART_DIGITS)}"
 
     companion object {
+        /** The last year that is written with four digits. */
+        const val LAST_YEAR = 9_999
+
         private val EPOCH_BASE = daysBeforeYear(EPOCH_YEAR)
 
         /** Reads `YYYY-MM-DD`; anything else, including an impossible date, is `null`. */

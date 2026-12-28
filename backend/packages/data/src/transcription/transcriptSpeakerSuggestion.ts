@@ -12,7 +12,7 @@ import {
   transcriptSpeakerCardContextSchema,
   type TranscriptSpeakerCardContext,
 } from "./transcriptSpeakerCardContext.js";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { getSelfPersonId } from "../selfPerson.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
@@ -29,6 +29,7 @@ import { NotFoundError } from "../errors.js";
 import type { ItemRow } from "../types.js";
 import { PROCESSING_PROPOSALS_RELATION_CONTEXT } from "./transcriptEventMatch.js";
 import { listTranscriptSpeakers, TRANSCRIPT_SPEAKERS_PROPERTY_KEY } from "./transcriptionSpeakerEdges.js";
+import { isTranscriptsAppModuleClosed } from "./transcriptsAppModule.js";
 
 export interface SpeakerSuggestionCandidate {
   id: string;
@@ -81,6 +82,8 @@ export async function readSpeakerSuggestionContext(
   client: PoolClient,
   transcriptId: string,
 ): Promise<SpeakerSuggestionContext | null> {
+  // Suggestions are written as cards; a tenant without Processing proposals (a space) has nothing to ask for.
+  if ((await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID)) === null) return null;
   const transcriptsDatabaseId = await requireDatabaseId(client, TRANSCRIPTS_MODULE_ID);
   const transcript = await itemsStore.getItemById(client, transcriptsDatabaseId, transcriptId);
   if (!transcript || transcript.deletedAt) throw new NotFoundError("Transcript not found");
@@ -153,7 +156,7 @@ export async function readSpeakerSuggestionContext(
     candidates,
     details,
     source: { transcriptName: properties.name ?? null, date: properties.date ?? null },
-    locale: (await getTenantUserLocale(client)) ?? "cs",
+    locale: (await getTenantLocale(client)) ?? "cs",
   };
 }
 
@@ -331,12 +334,12 @@ export async function proposeSpeakerMappings(
 
 /**
  * The `suggestSpeakers` checkpoint on the source Files item: keys that got a card and the binding the
- * suggestion was asked for. A checkpoint written before the binding existed has neither field.
+ * suggestion was asked for.
  */
 export const speakerSuggestionCheckpointSchema = z.object({
   proposedSpeakers: z.array(z.string()),
-  eventId: z.string().nullable().optional(),
-  candidateIds: z.array(z.string()).optional(),
+  eventId: z.string().nullable(),
+  candidateIds: z.array(z.string()),
 });
 
 /** The transcript's live Event and the sorted ids of the people it may map to. */
@@ -344,13 +347,13 @@ export function speakerSuggestionBinding(context: Pick<SpeakerSuggestionContext,
   return { eventId: context.eventId, candidateIds: context.candidates.map((candidate) => candidate.id).sort() };
 }
 
-/** A missing, binding-less or unreadable checkpoint counts as different, so the model is asked again. */
+/** A missing or unreadable checkpoint counts as different, so the model is asked again. */
 export function isSpeakerSuggestionCurrent(
   checkpoint: unknown,
   context: Pick<SpeakerSuggestionContext, "eventId" | "candidates">,
 ): boolean {
   const parsed = speakerSuggestionCheckpointSchema.safeParse(checkpoint);
-  if (!parsed.success || parsed.data.eventId === undefined || parsed.data.candidateIds === undefined) return false;
+  if (!parsed.success) return false;
   const binding = speakerSuggestionBinding(context);
   return parsed.data.eventId === binding.eventId && isDeepStrictEqual(parsed.data.candidateIds, binding.candidateIds);
 }
@@ -399,7 +402,9 @@ const edgeKindRowSchema = z.object({
  * Re-asks the speakers when the suggestion's binding may have changed: a created or deleted Transcripts
  * `event` edge (that transcript) or Events `people` edge (every live transcript of that Event). Enqueues
  * in the writing transaction; ignores updates, other relations and trashed transcripts. This hook
- * never runs for the dry-run validation, so revising an unconfirmed card enqueues nothing.
+ * never runs for the dry-run validation, so revising an unconfirmed card enqueues nothing. While the
+ * `transcripts` app module is off it enqueues nothing: the Events `people` edge is written all the same, and a job
+ * that was queued before the switch is left as it is.
  */
 export const transcriptSpeakerSuggestionEdgeChangedHook: RelationEdgeChangedHook = async (context) => {
   if (context.op === "update") return;
@@ -442,8 +447,11 @@ export const transcriptSpeakerSuggestionEdgeChangedHook: RelationEdgeChangedHook
       transcriptIds.push(...linked.map((transcript) => transcript.id));
     }
   }
-  for (const transcriptId of [...new Set(transcriptIds)].sort())
-    await enqueueTranscriptSpeakerSuggestion(client, { transcriptId });
+  const uniqueTranscriptIds = [...new Set(transcriptIds)].sort();
+  // Asked after the lists above, so an edge write that names no transcript pays for no extra read.
+  if (uniqueTranscriptIds.length === 0 || (await isTranscriptsAppModuleClosed(client))) return;
+  if ((await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID)) === null) return;
+  for (const transcriptId of uniqueTranscriptIds) await enqueueTranscriptSpeakerSuggestion(client, { transcriptId });
 };
 
 /** `null` for a transcript that is gone, trashed or has no source link; the task then has nothing to ask. */

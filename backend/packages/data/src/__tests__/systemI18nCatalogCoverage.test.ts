@@ -33,6 +33,7 @@ const ALL_MODULE_IDS = [
   "calendar",
   "recipes",
   "sleep",
+  "appBlocking",
 ];
 
 const MANIFEST_PATHS = [
@@ -46,6 +47,7 @@ const MANIFEST_PATHS = [
   manifestPath("calendar/calendarModuleManifest.js"),
   manifestPath("recipes/recipesModuleManifest.js"),
   manifestPath("sleep/sleepModuleManifest.js"),
+  manifestPath("appBlocking/appBlockingModuleManifest.js"),
 ];
 
 const NON_BUILTIN_VIEW_TYPE_OWNERS: Record<string, string> = {

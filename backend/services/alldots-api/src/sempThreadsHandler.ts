@@ -13,6 +13,9 @@ import {
   SEMP_THREAD_KINDS,
   sendSempMessage,
   validateSempMessageRefs,
+  findSharedMessageRefKeys,
+  resolveSharedHistoryChanges,
+  resolveSharedHistoryContexts,
   ValidationError,
   withTransaction,
   type HeartbeatRuleKindRegistry,
@@ -57,6 +60,7 @@ function parseMessageInput(value: unknown) {
   const body = requireJsonObjectBody(value);
   const text = requireStringField(body, "text");
   if (!text.trim()) throw new ValidationError("'text' must not be whitespace", { field: "text" });
+  if (text.includes("\u0000")) throw new ValidationError("'text' must not contain NUL characters", { field: "text" });
   const submitted = body.context === undefined ? [] : body.context;
   if (!Array.isArray(submitted) || submitted.length > 20) {
     throw new ValidationError("Invalid 'context'", { field: "context" });
@@ -180,11 +184,12 @@ export function createSempThreadRoutes(
               : assertUuid(requireStringField(value, "proposalId"), "proposalId");
           subject = { inboxItemId, ...(proposalId === undefined ? {} : { proposalId }) };
         }
+        const shared = await findSharedMessageRefKeys(pool, ctx.identity.user.id, message.context);
         const result = await withTransaction(pool, async (client) =>
           sendSempMessage(client, {
             ...message,
             subject,
-            context: await validateSempMessageRefs(client, message.context),
+            context: await validateSempMessageRefs(client, message.context, shared),
           }),
         );
         return { status: 202, body: result };
@@ -196,11 +201,12 @@ export function createSempThreadRoutes(
       handler: async (ctx) => {
         const threadId = requireUuidParam(ctx.params, "id");
         const message = parseMessageInput(ctx.body);
+        const shared = await findSharedMessageRefKeys(pool, ctx.identity.user.id, message.context);
         const result = await withTransaction(pool, async (client) =>
           sendSempMessage(client, {
             ...message,
             threadId,
-            context: await validateSempMessageRefs(client, message.context),
+            context: await validateSempMessageRefs(client, message.context, shared),
           }),
         );
         return { status: 202, body: result };
@@ -259,9 +265,29 @@ export function createSempThreadRoutes(
           const page = await listSempThreadMessages(client, id, limit, before);
           return { ...page, rows: await attachLiveStepApprovals(client, page.rows, ctx.identity.user.id) };
         });
+        const { storedChanges, ...page } = result;
+        const changes = await resolveSharedHistoryChanges(
+          pool,
+          ctx.identity.user.id,
+          storedChanges,
+          page.rows.map((row) => row.changes),
+        );
+        const contexts = await resolveSharedHistoryContexts(
+          pool,
+          ctx.identity.user.id,
+          page.rows.map((row) => row.context),
+        );
         return {
           status: 200,
-          body: { ...result, rows: result.rows.map((row) => ({ ...row, run: messageRunSchema.parse(row.run) })) },
+          body: {
+            ...page,
+            rows: page.rows.map((row, index) => ({
+              ...row,
+              ...(changes[index] === undefined ? {} : { changes: changes[index] }),
+              context: contexts[index],
+              run: messageRunSchema.parse(row.run),
+            })),
+          },
         };
       },
     },

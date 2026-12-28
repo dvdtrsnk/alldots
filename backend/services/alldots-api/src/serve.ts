@@ -13,6 +13,7 @@ import {
   readMaxFileSizeBytes,
   resolveBlobStorageDir,
   NodemailerInviteMailer,
+  NodemailerSpaceInvitationMailer,
   NodemailerPasswordResetMailer,
   noopPasswordResetMailer,
   resolveDocHistoryRetentionDays,
@@ -24,6 +25,7 @@ import {
   verifyMailCredentials,
   type AppleSignInClient,
   type InviteMailer,
+  type SpaceInvitationMailer,
   type EmailChangeMailer,
   type ExternalIdentityNoticeMailer,
   type PasswordResetMailer,
@@ -31,10 +33,11 @@ import {
 import { createTransport, type Transporter } from "nodemailer";
 import { wireRealtimeHooks } from "@alldots/realtime";
 import { installFatalHandlers, withTraceContext } from "@alldots/shared";
+import { readApiPoolSize } from "./apiPoolSize.js";
 import { createDispatcher } from "./app.js";
 import type { CustomRouteDependencies, CustomRouteOAuthClient } from "./adapter/customRouteMount.js";
 import { createMailLiveSyncControl } from "./mailLiveSyncControl.js";
-import { createAiGatewayClientForApi } from "./projectAgentGuidanceComposition.js";
+import { createAiGatewayClientForApi, resolveAiGatewayPort } from "./projectAgentGuidanceComposition.js";
 import {
   createGmailPubSubDispatcherFor,
   createImapIdleLifecycleFactory,
@@ -54,9 +57,9 @@ import { logger } from "./logger.js";
 // silently or hang.
 installFatalHandlers(logger);
 
-// alldots-api is the only process authenticating as `alldots_data`, so it has its own key in the
-// shared `.env` rather than the `DATABASE_URL` the `alldots_side` processes read. `DATABASE_URL` is
-// the fallback for local development.
+// `ALLDOTS_API_DATABASE_URL` carries the `alldots_data` credential (shared with alldots-agents and
+// alldots-transcribe), a different key from the `DATABASE_URL` the `alldots_side` processes read.
+// `DATABASE_URL` is the fallback for local development.
 const connectionString = process.env.ALLDOTS_API_DATABASE_URL ?? process.env.DATABASE_URL;
 if (!connectionString) throw new Error("ALLDOTS_API_DATABASE_URL (or DATABASE_URL) is not set");
 
@@ -177,6 +180,10 @@ const passwordResetMailer: PasswordResetMailer & ExternalIdentityNoticeMailer & 
 const inviteMailer: InviteMailer | undefined = smtp
   ? new NodemailerInviteMailer(smtp.transporter, smtp.from)
   : undefined;
+// Absent means no space invitation mail is sent; the invitation is still recorded.
+const spaceInvitationMailer: SpaceInvitationMailer | undefined = smtp
+  ? new NodemailerSpaceInvitationMailer(smtp.transporter, smtp.from)
+  : undefined;
 
 // Required outside tests. The agent mail forward reads the same limit through
 // `readMaxFileSizeBytes`.
@@ -185,12 +192,13 @@ const blobStorage = new LocalFsBlobStorageWriter(resolveBlobStorageDir("FILES_ST
 const mailAttachmentStorage = new LocalFsBlobStorageWriter(resolveBlobStorageDir("MAIL_ATTACHMENTS_DIR"));
 const speechGatewayToken = process.env.AI_GATEWAY_INTERNAL_TOKEN;
 if (!speechGatewayToken) throw new Error("AI_GATEWAY_INTERNAL_TOKEN is not set");
+const speechGatewayPort = resolveAiGatewayPort();
 
 // Behind Caddy on loopback the socket peer is always 127.0.0.1. Only the exact string "1" trusts
 // `X-Forwarded-For`.
 const trustProxy = process.env.TRUST_PROXY === "1";
 
-const pool = createPool(connectionString);
+const pool = createPool(connectionString, { max: readApiPoolSize(process.env.ALLDOTS_API_POOL_SIZE) });
 await assertRuntimeRole(pool);
 // Read-aloud fills hold an advisory-lock session for their whole run; this pool bounds how many fills run at once,
 // so they cannot take the connections the requests and the queue worker use.
@@ -204,7 +212,13 @@ wireRealtimeHooks(pool);
 startProcessHeartbeat(
   pool,
   { process: "api", pid: process.pid, version: process.env.APP_VERSION ?? "0.0.0" },
-  { onError: (err) => logger.error({ err }, "Failed to record this process's heartbeat") },
+  {
+    onError: (err) =>
+      logger.error(
+        { errorName: err instanceof Error ? err.name : typeof err },
+        "Failed to record this process's heartbeat",
+      ),
+  },
 );
 
 const moduleRegistry = await loadFullModuleRegistry();
@@ -213,12 +227,13 @@ const dispatch = await createDispatcher(pool, {
   externalIdentityNoticeMailer: passwordResetMailer,
   emailChangeMailer: passwordResetMailer,
   inviteMailer,
+  spaceInvitationMailer,
   appBaseUrl,
   setupToken,
   moduleRegistry,
   blobStorage,
   mailAttachmentStorage,
-  speechGateway: { port: Number(process.env.AI_GATEWAY_PORT ?? "3002"), token: speechGatewayToken },
+  speechGateway: { port: speechGatewayPort, token: speechGatewayToken },
   speechGuardPool,
   maxFileSizeBytes,
   trustProxy,
@@ -227,11 +242,8 @@ const dispatch = await createDispatcher(pool, {
 });
 const syncServer = await createSyncUpgradeHandler(pool);
 const voiceServer = createVoiceChannel(pool, {
-  handler: createVoiceSessionHandler(
-    pool,
-    { port: Number(process.env.AI_GATEWAY_PORT ?? "3002"), token: speechGatewayToken },
-    syncServer,
-    () => resolveModuleRuleKinds(moduleRegistry),
+  handler: createVoiceSessionHandler(pool, { port: speechGatewayPort, token: speechGatewayToken }, syncServer, () =>
+    resolveModuleRuleKinds(moduleRegistry),
   ),
 });
 
@@ -239,6 +251,7 @@ const voiceServer = createVoiceChannel(pool, {
 // The tenant purge revokes Apple refresh tokens through the same Apple clients the sign-in uses.
 const queueRuntime = await createApiQueueRuntime(pool, moduleRegistry, {
   appleTokenRevoker: createAppleTokenRevoker(externalIdentityProviders),
+  ...(spaceInvitationMailer && { shareInvitationDelivery: { mailer: spaceInvitationMailer, appBaseUrl } }),
 });
 
 // This process hosts the one mail live-sync root, which discovers each active tenant's Mailboxes
@@ -259,7 +272,10 @@ const mailLiveSync = createMailLiveSyncRoot(
   }),
   {
     onLifecycleError: (mailboxItemId, phase, err) => {
-      logger.error({ err, mailboxItemId, phase }, "Mail live-sync lifecycle failed");
+      logger.error(
+        { errorName: err instanceof Error ? err.name : typeof err, mailboxItemId, phase },
+        "Mail live-sync lifecycle failed",
+      );
     },
   },
 );

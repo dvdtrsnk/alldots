@@ -206,8 +206,12 @@ async function resolveRollupRecomputeTargets(
   for (const dependency of dependencies) {
     const rollupProperty = await propertiesStore.getProperty(client, dependency.rollupPropertyId);
     if (!rollupProperty) continue;
-    const parentItemId = rollupProperty.databaseId === propertyA.databaseId ? itemA : itemB;
-    targets.push({ rollupPropertyId: dependency.rollupPropertyId, itemId: parentItemId });
+    // A cell counts the edges of its item on either side, so both endpoints of a relation within one database change.
+    const parentItemIds =
+      rollupProperty.databaseId === dependency.sourceDatabaseId
+        ? [itemA, itemB]
+        : [rollupProperty.databaseId === propertyA.databaseId ? itemA : itemB];
+    for (const itemId of parentItemIds) targets.push({ rollupPropertyId: dependency.rollupPropertyId, itemId });
   }
   return targets;
 }

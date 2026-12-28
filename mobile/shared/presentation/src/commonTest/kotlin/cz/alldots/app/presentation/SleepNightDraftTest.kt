@@ -293,6 +293,79 @@ class SleepNightDraftTest : MainDispatcherTest() {
             vm.close()
         }
 
+    /** A night view whose alarm is switched off, with the write of that held on the returned gate. */
+    private fun holdingAWrite(repository: FakeSleepRepository, vm: SleepViewModel): CompletableDeferred<Unit> {
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        vm.onAction(SleepAction.Draft.SetDraftAlarm(on = false))
+        vm.onAction(SleepAction.Draft.CommitNight)
+        return gate
+    }
+
+    private fun FakeSleepRepository.release(gate: CompletableDeferred<Unit>) {
+        this.gate = null
+        gate.complete(Unit)
+    }
+
+    @Test fun `going back to what the night was while a change is written is written too`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent())
+        val vm = sleep(repository)
+        runCurrent()
+        val gate = holdingAWrite(repository, vm)
+        runCurrent()
+        vm.onAction(SleepAction.Draft.SetDraftAlarm(on = true))
+        vm.onAction(SleepAction.Draft.CommitNight)
+        repository.release(gate)
+        runCurrent()
+        assertEquals(2, repository.writes.size)
+        assertTrue(repository.writes[1].contains("alarm=true"))
+        assertTrue(vm.draft().alarm)
+        assertFalse(vm.draft().canSave)
+        vm.close()
+    }
+
+    @Test fun `a commit that waits is written after the view was left and its draft is there on the return`() =
+        runTest(dispatcher) {
+            val repository = FakeSleepRepository(sleepContent())
+            val vm = sleep(repository)
+            runCurrent()
+            val gate = CompletableDeferred<Unit>()
+            repository.gate = gate
+            vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
+            vm.onAction(SleepAction.CommitSettings)
+            runCurrent()
+            vm.onAction(SleepAction.Draft.MoveDial(SleepDialHandle.BED, 22 * 60))
+            vm.onAction(SleepAction.Draft.CommitNight)
+            // The overview cannot be opened during a write, so a picked value is what leaves the night.
+            vm.onAction(SleepAction.PickMinutes(SleepMinutesChoice.GOAL, vm.state.value.goalMinutes))
+            assertNull(vm.state.value.nightDraft)
+            vm.onAction(SleepAction.Back)
+            assertEquals(22 * 60, vm.draft().bedMinutes)
+            repository.release(gate)
+            runCurrent()
+            assertEquals(2, repository.writes.size)
+            assertTrue(repository.writes[1].contains("bed=22:00"))
+            vm.close()
+        }
+
+    @Test fun `a reset waits for the running write and keeps what was set after it`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent())
+        val vm = sleep(repository)
+        runCurrent()
+        val gate = holdingAWrite(repository, vm)
+        runCurrent()
+        vm.onAction(SleepAction.ResetNight)
+        assertEquals(1, repository.writes.size)
+        vm.onAction(SleepAction.Draft.MoveDial(SleepDialHandle.BED, 22 * 60))
+        repository.release(gate)
+        runCurrent()
+        assertEquals(2, repository.writes.size)
+        assertTrue(repository.writes[1].contains("reset=true"))
+        assertEquals(22 * 60, vm.draft().bedMinutes)
+        assertTrue(vm.draft().canSave)
+        vm.close()
+    }
+
     @Test fun `committing after close writes nothing`() = runTest(dispatcher) {
         val repository = FakeSleepRepository(sleepContent())
         val vm = sleep(repository)

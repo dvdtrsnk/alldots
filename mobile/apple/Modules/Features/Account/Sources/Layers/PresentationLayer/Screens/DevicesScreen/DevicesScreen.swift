@@ -106,7 +106,11 @@ private extension DevicesScreen {
     var confirmText: String {
         switch viewModel.state.confirm {
         case .one(let device):
-            String(format: String(localized: "devices.confirm.one", bundle: .module), DeviceRow.name(of: device))
+            String(
+                format: String(localized: "devices.confirm.one", bundle: .module),
+                locale: .current,
+                DeviceRow.name(of: device)
+            )
         case .others:
             String(localized: "devices.confirm.others", bundle: .module)
         case nil:

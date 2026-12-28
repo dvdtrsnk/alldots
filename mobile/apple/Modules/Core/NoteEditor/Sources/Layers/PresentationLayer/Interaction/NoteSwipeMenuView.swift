@@ -101,7 +101,7 @@ struct NoteMenuOptionLabel: View {
                 Image(systemName: "square").foregroundStyle(Theme.Colors.secondaryText)
             case .quote:
                 NoteQuoteBar().frame(height: 20)
-            default:
+            case .text, .heading1, .heading2, .heading3, .toggle, .page:
                 EmptyView()
             }
             Text(option.title, bundle: .module)

@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import SwiftUI
 
 /// The lists the Podrobnosti sheet pushes inside itself.
@@ -14,7 +15,9 @@ enum ItemDetailsPage: Hashable {
     case invited
 }
 
-/// The projects to put the item in, or none.
+/// The projects to put the item in, or none. Each project is shown with the names above it ("Parent > Child"). The
+/// shared layer narrows the list to what the search finds, by the project's own name and by any name above it, so the
+/// page only draws `state.projectChoices` and tells the shared layer what was typed.
 struct ProjectPickerPage: View {
 
     // MARK: - Dependencies
@@ -27,29 +30,46 @@ struct ProjectPickerPage: View {
         ChoicesContent(phase: state.choices, retry: { send(.loadChoices) }, content: {
             Form {
                 Section {
-                    Picker(selection: selection) {
-                        Text("details.noProject", bundle: .module).tag(String?.none)
-                        ForEach(state.projectChoices) { project in
-                            Label {
-                                Text(project.title)
-                            } icon: {
-                                Image(systemName: "square.fill")
-                                    .foregroundStyle(Color(hex: project.color) ?? Color.secondary.opacity(0.4))
-                            }
-                            .tag(String?.some(project.id))
+                    Button { choose(nil) } label: {
+                        row(selected: state.project == nil) {
+                            Text("details.noProject", bundle: .module).foregroundStyle(Color.primary)
                         }
-                    } label: {
-                        Text("details.project", bundle: .module)
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
+                    .listRowButton()
+                    .accessibilityIdentifier(TasksIdentifiers.detailsProjectNone)
+                    ForEach(state.projectChoices) { project in
+                        Button { choose(project.id) } label: {
+                            row(selected: state.project?.id == project.id) {
+                                Label {
+                                    HStack(spacing: 4) {
+                                        Text(ProjectPath.text(project.path))
+                                            .foregroundStyle(Color.primary)
+                                            .lineLimit(2)
+                                        if project.isShared { SharedProjectMark() }
+                                    }
+                                } icon: {
+                                    Image(systemName: "square.fill")
+                                        .foregroundStyle(Color(hex: project.color) ?? Color.secondary.opacity(0.4))
+                                }
+                            }
+                        }
+                        .listRowButton()
+                        .accessibilityLabel(Text(choiceLabel(project)))
+                        .accessibilityIdentifier(TasksIdentifiers.detailsProjectRowPrefix + project.id)
+                    }
                 } footer: {
                     Text(footerKey, bundle: .module)
                 }
+                if noMatch {
+                    Section { Text("details.project.noMatch", bundle: .module).foregroundStyle(.secondary) }
+                }
             }
         })
+        .searchable(text: search, prompt: Text("details.project.search", bundle: .module))
         .navigationTitle(Text("details.project", bundle: .module))
         .inlineNavigationTitle()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(TasksIdentifiers.detailsProjectPicker)
         .task { send(.loadChoices) }
     }
 }
@@ -57,19 +77,39 @@ struct ProjectPickerPage: View {
 // MARK: - Private
 private extension ProjectPickerPage {
 
+    /// A search that leaves no project, said under the "no project" choice that is always there.
+    var noMatch: Bool {
+        !state.projectSearch.isEmpty && state.projectChoices.isEmpty
+    }
+
     var footerKey: LocalizedStringKey {
         state.projectLink?.state == .inherited ? "details.project.hintLinked" : "details.project.hint"
     }
 
+    /// What is typed in the search field is the shared layer's, so a page that opens again shows what it holds.
+    var search: Binding<String> {
+        Binding(get: { state.projectSearch }, set: { send(.searchProjects($0)) })
+    }
+
+    func choiceLabel(_ project: ProjectRef) -> String {
+        let path = project.path.joined(separator: ", ")
+        return project.isShared ? path + ", " + String(localized: "project.shared", bundle: .module) : path
+    }
+
     /// Picking a project writes it and returns to the sheet.
-    var selection: Binding<String?> {
-        Binding(
-            get: { state.project?.id },
-            set: { id in
-                send(.selectProject(id))
-                pick()
-            }
-        )
+    func choose(_ id: String?) {
+        send(.selectProject(id))
+        pick()
+    }
+
+    func row<Content: View>(selected: Bool, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: Theme.Spacing.small) {
+            content()
+            Spacer()
+            if selected { Image(systemName: "checkmark").foregroundStyle(Theme.Colors.accent) }
+        }
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -85,35 +125,52 @@ struct PeoplePickerPage: View {
         ChoicesContent(phase: state.choices, retry: { send(.loadChoices) }, content: {
             List {
                 Section {
-                    ForEach(state.personChoices) { person in
-                        let selected = state.people.contains { $0.id == person.id }
-                        Button { send(.togglePerson(person.id)) } label: {
-                            HStack(spacing: Theme.Spacing.small) {
-                                Text(initials(person.title))
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 30, height: 30)
-                                    .background(Color(hex: person.color) ?? Theme.Colors.accent, in: Circle())
-                                Text(person.title).foregroundStyle(Color.primary)
-                                Spacer()
-                                if selected { Image(systemName: "checkmark").foregroundStyle(Theme.Colors.accent) }
-                            }
-                        }
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
+                    ForEach(state.personChoices) { person in row(person) }
                 } footer: {
                     Text(state.kind == .event ? "details.people.hintEvent" : "details.people.hint", bundle: .module)
+                }
+                if !state.ownPersonChoices.isEmpty {
+                    Section {
+                        ForEach(state.ownPersonChoices) { person in row(person) }
+                    } header: {
+                        Text(verbatim: BringText.ownHeading)
+                    }
                 }
             }
         })
         .navigationTitle(Text("details.people", bundle: .module))
         .inlineNavigationTitle()
         .task { send(.loadChoices) }
+        .bringQuestion(
+            state.bring,
+            isReady: !state.showsNotice,
+            confirm: { send(.confirmBring) },
+            onlyMe: { send(.linkOnlyForMe) },
+            cancel: { send(.dismissBring) }
+        )
     }
 }
 
 // MARK: - Private
 private extension PeoplePickerPage {
+
+    func row(_ person: EntityRef) -> some View {
+        let selected = state.people.contains { $0.id == person.id }
+        return Button { send(.togglePerson(person.id)) } label: {
+            HStack(spacing: Theme.Spacing.small) {
+                Text(initials(person.title))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Color(hex: person.color) ?? Theme.Colors.accent, in: Circle())
+                Text(person.title).foregroundStyle(Color.primary)
+                Spacer()
+                if selected { Image(systemName: "checkmark").foregroundStyle(Theme.Colors.accent) }
+            }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .listRowButton()
+    }
 
     func initials(_ name: String) -> String {
         name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
@@ -187,7 +244,7 @@ private extension RepeatPickerPage {
     func presetTitle(_ option: TaskRepeat) -> String {
         let title = WorkFormatting.repeatTitle(option)
         guard let day = state.date, let date = IsoDay.date(from: day) else { return title }
-        let calendar = Calendar.current
+        let calendar = IsoDay.calendar
         let detail: String? = switch option {
         case .weekly:
             RepeatRuleFormatting.weekdayName(
@@ -199,7 +256,7 @@ private extension RepeatPickerPage {
         case .monthly:
             RepeatRuleFormatting.monthDayName(calendar.component(.day, from: date), locale: .current)
         case .yearly:
-            date.formatted(.dateTime.day().month(.wide))
+            date.formatted(Date.FormatStyle(calendar: calendar).day().month(.wide))
         default:
             nil
         }
@@ -225,5 +282,26 @@ private struct ChoicesContent<Content: View>: View {
         case .ready:
             content()
         }
+    }
+}
+
+// MARK: - Preview
+#Preview("Project picker") {
+    NavigationStack {
+        ProjectPickerPage(
+            state: ItemDetailsState(
+                phase: .content,
+                project: ProjectRef(id: "b", title: "Painting", parentId: "a", ancestors: ["Renovation"]),
+                choices: .ready,
+                projectChoices: [
+                    ProjectRef(id: "a", title: "Renovation", color: "#AF52DE"),
+                    ProjectRef(id: "b", title: "Painting", parentId: "a", ancestors: ["Renovation"]),
+                    ProjectRef(id: "c", title: "Kitchen", parentId: "b", ancestors: ["Renovation", "Painting"]),
+                    ProjectRef(id: "d", title: "Painting")
+                ]
+            ),
+            send: { _ in },
+            pick: {}
+        )
     }
 }

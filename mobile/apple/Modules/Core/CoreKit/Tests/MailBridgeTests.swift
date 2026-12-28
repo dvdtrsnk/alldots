@@ -59,6 +59,18 @@ final class MailBridgeTests: XCTestCase {
         XCTAssertEqual(reloaded?.phase, .failure(.unauthorized))
     }
 
+    @MainActor
+    func testRetryMakesTheKotlinListOfDraftsLoadAgain() async throws {
+        let model = try XCTUnwrap(isolatedFactory().makeMailDrafts() as? SharedMailDraftsScreenModel)
+        let failed = await firstState(of: model) { $0.phase != .loading }
+        XCTAssertEqual(failed, MailDraftsState(phase: .failure(.unauthorized)))
+        let loaded = model.viewModel.state.value
+        model.send(.retry)
+        XCTAssertFalse(model.viewModel.state.value === loaded, "Retry must start a new load of the Kotlin ViewModel")
+        let reloaded = await firstState(of: model) { $0.phase != .loading }
+        XCTAssertEqual(reloaded?.phase, .failure(.unauthorized))
+    }
+
     // MARK: - Effects
     @MainActor
     func testOpeningDeliversEachEffectOnceInOrder() async {

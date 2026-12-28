@@ -5,6 +5,7 @@ import {
   AudioGatewayCallError,
   createHttpAudioGatewayClient,
 } from "./audioGatewayClient.js";
+import { logger } from "./logger.js";
 
 const REQUEST = { audio: new Uint8Array([1, 2, 3]), filename: "chunk-0.opus", mimeType: "audio/ogg", audioSeconds: 1 };
 
@@ -42,6 +43,33 @@ describe("createHttpAudioGatewayClient", () => {
       expect(error).not.toBeInstanceOf(AudioGatewayBudgetExceededError);
       expect((error as Error).message).toBe(`Gateway responded with HTTP ${status}`);
     }
+  });
+
+  it("throws the size-cap error and logs only the error name when cancelling an over-size response fails", async () => {
+    const oversize = new Uint8Array(21 * 1024 * 1024);
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(oversize);
+      },
+      cancel() {
+        throw new TypeError("secret cancel detail");
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(body)),
+    );
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const client = createHttpAudioGatewayClient({ port: 4100, token: "secret-token" });
+
+    const error = await client.transcribe(REQUEST).catch((err: unknown) => err);
+
+    expect(error).toBeInstanceOf(AudioGatewayCallError);
+    expect(error).toMatchObject({ message: "Response body exceeded the maximum allowed size" });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret cancel detail");
+    expect(warn.mock.calls[0]?.[0]).toEqual({ errorName: "TypeError" });
+    warn.mockRestore();
   });
 
   it.each([{ exact: 2 }, { min: 3 }, undefined])("sends speaker choice %s to the gateway", async (numSpeakers) => {

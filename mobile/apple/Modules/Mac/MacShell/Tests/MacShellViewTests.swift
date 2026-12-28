@@ -1,0 +1,203 @@
+import AppKit
+import CoreKit
+import MacKit
+@testable import MacShell
+import XCTest
+
+/// The places of a window keep the views of their pages, whatever the window looks like meanwhile.
+@MainActor
+final class MacShellViewTests: MacShellViewTestCase {
+
+    func testTheSempPanelKeepsItsDraftWhenTheWindowGetsNarrowAndWhenItIsClosed() async throws {
+        let model = try await show()
+        model.showSemp()
+        let draft = try await field()
+        draft.stringValue = "draft"
+        window.setContentSize(NSSize(width: 920, height: 800))
+        try await wait { model.showsOnePanel }
+        model.toggleSemp()
+        try await settle()
+        model.toggleSemp()
+        window.setContentSize(NSSize(width: 1500, height: 800))
+        try await wait { !model.showsOnePanel }
+        XCTAssertTrue(try XCTUnwrap(fields.first) === draft)
+        XCTAssertEqual(fields.map(\.stringValue), ["draft"])
+    }
+
+    func testTheKeyboardLeavesTheSempPanelWithItAndComesBack() async throws {
+        let model = try await show()
+        model.showSemp()
+        let draft = try await field()
+        window.makeFirstResponder(draft)
+        XCTAssertNotNil(draft.currentEditor())
+        model.toggleSemp()
+        try await wait { draft.currentEditor() == nil }
+        XCTAssertTrue(window.firstResponder === window)
+        XCTAssertTrue(draft.window === window)
+        model.toggleSemp()
+        try await wait { draft.currentEditor() != nil }
+    }
+
+    func testThePeekKeepsItsDraftBehindATabWithoutOneAndBehindTheSempPanel() async throws {
+        let model = try await show()
+        model.open(.item(kind: .task, id: "t"), .peek)
+        let draft = try await field()
+        draft.stringValue = "draft"
+        model.newTab(.inbox)
+        try await wait { draft.isHiddenOrHasHiddenAncestor }
+        model.selectTab(number: 1)
+        try await wait { !draft.isHiddenOrHasHiddenAncestor }
+        XCTAssertTrue(draft.window === window)
+        window.setContentSize(NSSize(width: 920, height: 800))
+        try await wait { model.showsOnePanel }
+        model.showSemp()
+        try await wait { draft.isHiddenOrHasHiddenAncestor }
+        model.toggleSemp()
+        try await wait { !draft.isHiddenOrHasHiddenAncestor }
+        XCTAssertEqual(draft.stringValue, "draft")
+        XCTAssertTrue(draft.window === window)
+    }
+
+    func testEscapeInAQuickCreatePanelIsTheShellsAndAsksAboutTheDraft() async throws {
+        let model = try await show()
+        model.create(.project())
+        try await settle()
+        let probe = try XCTUnwrap(probe)
+        model.creating?.holdsDraft(true)
+        XCTAssertFalse(probe.takes(try key(0)))
+        XCTAssertTrue(probe.takes(try key(53)))
+        XCTAssertTrue(model.isDiscarding)
+        model.keepDraft()
+        XCTAssertNotNil(model.creating)
+        model.creating?.holdsDraft(false)
+        try await wait { window.attachedSheet == nil }
+        XCTAssertTrue(probe.takes(try key(53)))
+        XCTAssertNil(model.creating)
+    }
+
+    func testTheQuestionAboutADraftIsAnsweredByItsButtonsAndClosesWhenNothingAsksAnyLonger() async throws {
+        let model = try await show()
+        for isKept in [true, false] {
+            model.create(.project())
+            model.creating?.holdsDraft(true)
+            model.endCreate()
+            try await wait { window.attachedSheet != nil }
+            let buttons = views(in: window.attachedSheet).compactMap { $0 as? NSButton }.filter { $0.action != nil }
+            XCTAssertEqual(
+                buttons.map(\.keyEquivalent).sorted(), ["", "\u{1b}"], "Escape keeps the draft and Return does nothing"
+            )
+            XCTAssertEqual(buttons.first { $0.keyEquivalent.isEmpty }?.hasDestructiveAction, true)
+            try XCTUnwrap(buttons.first { $0.hasDestructiveAction != isKept }).performClick(nil)
+            try await wait { !model.isDiscarding && window.attachedSheet == nil }
+            XCTAssertEqual(model.creating != nil, isKept)
+        }
+        model.create(.project())
+        let creation = try XCTUnwrap(model.creating)
+        creation.holdsDraft(true)
+        model.endCreate()
+        try await wait { window.attachedSheet != nil }
+        // The panel finished by itself, as when what it was saving is saved.
+        model.endCreate(creation)
+        try await wait { window.attachedSheet == nil }
+        XCTAssertNil(model.creating)
+    }
+
+    func testANewerQuestionTakesThePlaceOfTheOneOnTheScreen() async throws {
+        let model = try await show()
+        model.create(.project())
+        model.creating?.holdsDraft(true)
+        let first = Task { await model.letDraftGo() }
+        try await wait { window.attachedSheet != nil }
+        let sheet = window.attachedSheet
+        let stale = try XCTUnwrap(model.discardQuestion)
+        let second = Task { await model.letDraftGo() }
+        let isFirstLetGo = await first.value
+        XCTAssertFalse(isFirstLetGo)
+        model.answer(stale, letsGo: true)
+        XCTAssertNotNil(model.creating, "An answer to the question before is not one to this")
+        try await wait { window.attachedSheet != nil && window.attachedSheet !== sheet }
+        XCTAssertTrue(model.isDiscarding)
+        let buttons = views(in: window.attachedSheet).compactMap { $0 as? NSButton }
+        try XCTUnwrap(buttons.first(where: \.hasDestructiveAction)).performClick(nil)
+        let isSecondLetGo = await second.value
+        XCTAssertTrue(isSecondLetGo)
+        try await wait { !model.isDiscarding && window.attachedSheet == nil }
+    }
+
+    func testAQuestionWithNoWindowToAskOverIsAnsweredWithNo() async throws {
+        let view = MacDiscardQuestion.QuestionView()
+        var answers: [UUID: Bool] = [:]
+        view.answered = { answers[$0] = $1 }
+        let question = UUID()
+        view.question = question
+        try await wait { !answers.isEmpty }
+        XCTAssertEqual(answers, [question: false])
+        XCTAssertNil(view.question)
+    }
+
+    func testAQuestionThatGoesWithItsViewIsAnsweredWithNo() async throws {
+        let model = try await show()
+        model.create(.project())
+        model.creating?.holdsDraft(true)
+        var goes: Bool?
+        Task { goes = await model.letDraftGo() }
+        try await wait { window.attachedSheet != nil }
+        // Whatever still holds the views may not keep the question.
+        let held = window.contentViewController
+        window.contentViewController = nil
+        try await wait { goes == false && !model.isDiscarding && window.attachedSheet == nil }
+        withExtendedLifetime(held) {}
+    }
+
+    func testAWindowEndsItsChoiceOfAParentHoweverItClosesAndLosesItToAnotherWindow() async throws {
+        let projects = ScriptedCollectionScreenModel(state: CollectionState())
+        let model = try await show { $0.collection = { _ in projects } }
+        let closes = { projects.actions.filter { $0 == .tree(.closeMovePicker) }.count }
+        func pick(_ id: String?) {
+            let picker = id.map { MovePicker(projectId: $0, search: "", candidates: []) }
+            projects.publish(CollectionState(tree: ProjectTreeView(picker: picker)))
+        }
+        pick("a")
+        model.movingProjectId = "a"
+        try await field()
+        XCTAssertTrue(model.escape())
+        try await wait { closes() == 1 }
+        pick(nil)
+        try await settle()
+        pick("a")
+        model.movingProjectId = "a"
+        try await field()
+        pick("b")
+        try await wait { model.movingProjectId == nil }
+        XCTAssertFalse(model.isCovered)
+        XCTAssertEqual(closes(), 1)
+    }
+
+    func testTheSearchHandsTheKeyboardToThePanelItOpensAndItGoesBackAfterThat() async throws {
+        let model = try await show { _ in }
+        model.showSemp()
+        let draft = try await field()
+        window.makeFirstResponder(draft)
+        try await wait { draft.currentEditor() != nil }
+        model.showSearch()
+        try await wait { draft.currentEditor() == nil }
+        model.endSearch()
+        model.create(.task())
+        try await wait { fields.count > 1 }
+        try await settle()
+        XCTAssertNil(draft.currentEditor(), "The keyboard is not taken from the new panel")
+        model.endCreate()
+        try await wait { draft.currentEditor() != nil }
+    }
+
+    private var probe: MacDraftProbe.ProbeView? {
+        views(in: window).lazy.compactMap { $0 as? MacDraftProbe.ProbeView }.first
+    }
+
+    private func key(_ code: UInt16) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code
+        ))
+    }
+}

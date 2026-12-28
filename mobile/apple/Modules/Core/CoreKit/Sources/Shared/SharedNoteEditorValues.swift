@@ -134,8 +134,45 @@ extension NoteEditorBlock {
             runs: block.runs.map(NoteEditorRun.init),
             pageId: block.pageId,
             marker: block.marker.map(NoteEditorMarker.init),
-            toggle: block.toggle
+            toggle: block.toggle,
+            isCode: block.isCode
         )
+    }
+
+    /// The block to insert; its marker is drawn, never stored.
+    var shared: SharedSDK.NoteEditorBlock {
+        SharedSDK.NoteEditorBlock(
+            id: id,
+            type: type.shared,
+            indent: Int32(indent),
+            done: done,
+            runs: runs.map(\.shared),
+            pageId: pageId,
+            marker: nil,
+            toggle: toggle,
+            isCode: isCode
+        )
+    }
+}
+
+// MARK: - NoteEditorPathStep
+extension NoteEditorPathStep {
+
+    init(_ step: SharedSDK.NoteEditorPathStep) {
+        self.init(
+            itemId: step.itemId,
+            title: step.title,
+            databaseKey: step.databaseKey,
+            journalPage: step.journalPage.map(JournalPageRef.init)
+        )
+    }
+}
+
+// MARK: - NoteEditorCaret
+extension NoteEditorCaret {
+
+    var shared: SharedSDK.NoteEditorCaret {
+        SharedSDK.NoteEditorCaret(blockId: blockId, offset: Int32(offset))
     }
 }
 

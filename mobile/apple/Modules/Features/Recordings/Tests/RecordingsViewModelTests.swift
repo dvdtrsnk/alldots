@@ -18,6 +18,39 @@ final class RecordingsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheSpaceOfARecordingReachesTheRouterAsItIs() async throws {
+        let router = RouterSpy()
+        let model = ScriptedRecordingsScreenModel(state: RecordingsState())
+        let viewModel = RecordingsViewModel(model: model, router: router)
+        model.emit(.openTranscript(recordingId: "r1", spaceId: "s1"))
+        model.emit(.openTranscript(recordingId: "r2", spaceId: nil))
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        try await eventually { router.calls == ["transcript:r1:s1", "transcript:r2"] }
+    }
+
+    @MainActor
+    func testTheNoticeOfUnreadRecordingsNamesEveryProjectAndIsNoneWithoutOne() throws {
+        let path = try XCTUnwrap(Bundle.module.path(forResource: "cs", ofType: "lproj"))
+        let czech = try XCTUnwrap(Bundle(path: path))
+        let english = Locale(identifier: "en_US")
+        let cases: [(names: [String], bundle: Bundle, locale: Locale, text: String?)] = [
+            ([], .module, english, nil),
+            (["Home"], .module, english, "Could not load the recordings of: Home. The rest is shown."),
+            (["Home", "Camp"], .module, english,
+             "Could not load the recordings of: Home and Camp. The rest is shown."),
+            ([], czech, Locale(identifier: "cs_CZ"), nil),
+            (["Home"], czech, Locale(identifier: "cs_CZ"),
+             "Nepodařilo se načíst nahrávky projektů: Home. Zbytek vidíš."),
+            (["Home", "Camp"], czech, Locale(identifier: "cs_CZ"),
+             "Nepodařilo se načíst nahrávky projektů: Home a Camp. Zbytek vidíš.")
+        ]
+        for (names, bundle, locale, text) in cases {
+            XCTAssertEqual(RecordingsScreen.unavailableText(names, bundle: bundle, locale: locale), text)
+        }
+    }
+
+    @MainActor
     func testIntentsAreForwardedToTheModel() {
         let model = ScriptedRecordingsScreenModel(state: RecordingsState())
         let viewModel = RecordingsViewModel(model: model, router: RouterSpy())
@@ -48,6 +81,23 @@ final class RecordingsViewModelTests: XCTestCase {
         let viewModel = RecordingsViewModel(model: model, router: RouterSpy())
         await viewModel.refresh()
         XCTAssertEqual(model.actions, [.refresh])
+    }
+
+    @MainActor
+    func testRecordingsRefreshLastsWhileTheModelIsRefreshing() async throws {
+        let model = ScriptedRecordingsScreenModel(state: RecordingsState(phase: .content, refreshing: true))
+        let viewModel = RecordingsViewModel(model: model, router: RouterSpy())
+        let flag = RefreshFlag()
+        let refresh = Task { @MainActor in
+            await viewModel.refresh()
+            flag.finished = true
+        }
+        defer { refresh.cancel() }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.actions, [.refresh])
+        XCTAssertFalse(flag.finished, "A pull to refresh lasts while the list refreshes")
+        model.publish(RecordingsState(phase: .content, refreshing: false))
+        try await eventually { flag.finished }
     }
 
     @MainActor

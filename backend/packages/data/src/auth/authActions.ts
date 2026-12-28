@@ -1,9 +1,9 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
-import { withTransaction } from "../db/pool.js";
+import { spaceReadOnlyError, withTransaction } from "../db/pool.js";
 import { hashPassword, verifyPassword } from "./passwordHash.js";
-import { hashToken } from "./token.js";
+import { hashToken, secureCompare } from "./token.js";
 import { anyUserExists, createUser, getUserById } from "./usersStore.js";
 import {
   getActiveSessionByTokenHash,
@@ -15,8 +15,10 @@ import {
 import { issueSession, SESSION_IDLE_TTL_SECONDS_BY_PLATFORM, type LoginDevice } from "./sessionIssuance.js";
 import { recordLoginAttempt, getFailureStreak } from "./loginAttemptsStore.js";
 import { normalizeEmail } from "./emailNormalization.js";
-import { lockoutDurationSeconds } from "./loginLockout.js";
+import { isLockedOut } from "./loginLockout.js";
 import type { SessionPlatform, SessionRow, UserRole, UserRow } from "./types.js";
+import { runAsSystem, type SpaceMember } from "@alldots/shared";
+import { assertOwnerRole, getActiveSpaceMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { getSoleTenantId, getUserByEmailWithTenantStatus, getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { revokePushSubscriptionsForSession } from "../push/pushSubscriptionsStore.js";
 import { seedAccountSystemProjectGuidance } from "../projectAgentGuidance/seedSystemProjectAgentGuidance.js";
@@ -40,6 +42,11 @@ export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** The longest address a mail path carries (RFC 5321). */
 export const MAX_EMAIL_LENGTH = 254;
 
+/** `email` is already normalized. Postgres text cannot hold a NUL, which the address pattern admits. */
+export function isStorableEmail(email: string): boolean {
+  return email.length <= MAX_EMAIL_LENGTH && !email.includes("\u0000") && EMAIL_PATTERN.test(email);
+}
+
 /** NIST SP 800-63B length floor; no further complexity rules are imposed. */
 export const MIN_PASSWORD_LENGTH = 8;
 
@@ -54,7 +61,7 @@ interface CreateAccountInput {
 
 async function createAccount(client: Pool | PoolClient, input: CreateAccountInput): Promise<PublicUser> {
   const email = normalizeEmail(input.email);
-  if (email.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(email)) {
+  if (!isStorableEmail(email)) {
     throw new ValidationError("'email' must be a valid email address");
   }
   if (input.password.length < MIN_PASSWORD_LENGTH) {
@@ -115,19 +122,15 @@ async function lockPasswordHashShared(client: PoolClient, userId: string): Promi
  * success path runs in a transaction, which re-checks the verified password hash and the tenant under lock.
  *
  * A login with a `deviceId` replaces that installation's earlier sessions, under a per-device
- * advisory lock so overlapping logins serialize. See
- * docs/architecture/tenancy-and-security.md#sessions-and-login.
+ * advisory lock so overlapping logins serialize.
  */
 export async function login(pool: Pool, input: LoginInput): Promise<LoginResult> {
   const email = normalizeEmail(input.email);
 
   const streak = await getFailureStreak(pool, email, input.ip);
-  if (streak.lastFailedAt) {
-    const lockedUntil = new Date(streak.lastFailedAt).getTime() + lockoutDurationSeconds(streak.count) * 1000;
-    if (Date.now() < lockedUntil) {
-      await recordLoginAttempt(pool, { email, ip: input.ip, succeeded: false });
-      throw new UnauthorizedError();
-    }
+  if (isLockedOut(streak)) {
+    await recordLoginAttempt(pool, { email, ip: input.ip, succeeded: false });
+    throw new UnauthorizedError();
   }
 
   // Same queries for every outcome, so timing confirms neither the email nor the password.
@@ -167,13 +170,6 @@ export async function login(pool: Pool, input: LoginInput): Promise<LoginResult>
 /** Advisory-lock key for the `/setup` critical section; arbitrary but stable. */
 const SETUP_ADVISORY_LOCK_KEY = 2330n;
 
-/** Constant-time so a network caller can't recover `SETUP_TOKEN` byte-by-byte from response timing. */
-function tokensMatch(provided: string, expected: string): boolean {
-  const providedBuf = Buffer.from(provided);
-  const expectedBuf = Buffer.from(expected);
-  return providedBuf.length === expectedBuf.length && timingSafeEqual(providedBuf, expectedBuf);
-}
-
 export interface BootstrapFirstAccountInput {
   email: string;
   password: string;
@@ -201,7 +197,7 @@ export async function bootstrapFirstAccount(
     await client.query("SELECT pg_advisory_xact_lock($1)", [SETUP_ADVISORY_LOCK_KEY]);
 
     if (await anyUserExists(client)) throw new NotFoundError("Not found");
-    if (!tokensMatch(providedToken, expectedToken)) throw new NotFoundError("Not found");
+    if (!secureCompare(providedToken, expectedToken)) throw new NotFoundError("Not found");
 
     const tenantId = await getSoleTenantId(client);
     const user = await createAccount(client, {
@@ -222,6 +218,8 @@ export interface AuthenticatedIdentity {
   user: PublicUser;
   tenantId: string;
   role: UserRole;
+  /** Set only on the identity a space-scoped request hands its handler: `tenantId` is then the space. */
+  spaceRole?: MembershipRole;
 }
 
 /**
@@ -245,6 +243,32 @@ export async function verifySessionToken(client: Pool | PoolClient, token: strin
     maxLifetimeSeconds: SESSION_MAX_LIFETIME_SECONDS,
   });
   return { session, user: toPublicUser(user), tenantId: binding.tenantId, role: binding.role };
+}
+
+/**
+ * The membership a request names a space by, read before the request body: a user without an active membership in an
+ * active space, a personal tenant and an unknown id are the same `NotFoundError`, a viewer on a `write` route is
+ * refused `space_read_only`, and any member but the owner on an `owner` route `space_owner_required`. `access` is the
+ * route's `space` attribute; a route without one serves no space. The returned identity has the space as `tenantId`,
+ * the role `member` (the account's role says nothing about a space) and the member's role as `spaceRole`.
+ */
+export async function resolveSpaceIdentity(
+  pool: Pool,
+  identity: AuthenticatedIdentity,
+  spaceId: string,
+  access: "read" | "write" | "owner" | undefined,
+): Promise<{ identity: AuthenticatedIdentity; member: SpaceMember }> {
+  if (access === undefined) throw new NotFoundError("Not found");
+  const membership = await runAsSystem("spaceMembership", () =>
+    getActiveSpaceMembership(pool, spaceId, identity.user.id),
+  );
+  if (!membership) throw new NotFoundError("Not found");
+  if (access === "write" && membership.role === "viewer") throw spaceReadOnlyError();
+  if (access === "owner") assertOwnerRole(membership.role);
+  return {
+    identity: { ...identity, tenantId: spaceId, role: "member", spaceRole: membership.role },
+    member: { userId: identity.user.id, role: membership.role, ...(access === "owner" ? { ownerOnly: true } : {}) },
+  };
 }
 
 /** Runs in the caller's transaction so the push-registration cascade commits with the revocation. */

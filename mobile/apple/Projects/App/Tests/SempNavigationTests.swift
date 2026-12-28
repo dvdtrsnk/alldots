@@ -33,6 +33,74 @@ final class SempNavigationTests: XCTestCase {
         XCTAssertFalse(presenter.isPresented)
     }
 
+    @MainActor
+    func testALostSpaceClosesItsRunOnceItIsInFrontAndLeavesTheRestOfTheChat() {
+        let presenter = SempChatPresenter()
+        presenter.present(.approval(id: "a1", spaceId: "s1"))
+        presenter.push(.run(runId: "own", messageId: nil))
+        presenter.push(.run(runId: "r1", messageId: nil, space: "s1"))
+        presenter.push(.approvals)
+
+        presenter.closeSpace("s2")
+        XCTAssertEqual(presenter.path.count, 3)
+        presenter.closeSpace("s1")
+        XCTAssertEqual(presenter.path.count, 3, "The approvals in front belong to no space and must stay")
+
+        presenter.path.removeLast()
+        XCTAssertEqual(presenter.root, .approval(id: "a1", spaceId: "s1"))
+        XCTAssertEqual(presenter.path, [.run(runId: "own", messageId: nil)])
+
+        presenter.present(.run(runId: "r1", messageId: nil, space: "s1"))
+        presenter.push(.status)
+        presenter.push(.run(runId: "r2", messageId: nil, space: "s1"))
+        presenter.closeSpace("s1")
+        XCTAssertEqual(presenter.root, .latest)
+        XCTAssertEqual(presenter.path, [])
+        XCTAssertTrue(presenter.isPresented)
+    }
+
+    @MainActor
+    func testAPersonalThreadOverARunOfALostSpaceStaysAndGoingBackToTheRunClosesIt() {
+        let run = SempRoute.run(runId: "r1", messageId: nil, space: "s1")
+        let thread = SempRoute.thread(start: .existing, threadId: "t1", inboxItemId: nil, title: nil, meta: nil)
+        // A chat that started on the run starts on the latest chat then; another one keeps what is under the run.
+        let chats: [(root: SempRoute, path: [SempRoute], left: SempRoute)] = [
+            (.chats, [run, .approvals, thread], .chats),
+            (run, [.approvals, thread], .latest)
+        ]
+        for chat in chats {
+            let presenter = SempChatPresenter()
+            presenter.present(chat.root)
+            chat.path.forEach(presenter.push)
+
+            presenter.closeSpace("s1")
+            XCTAssertEqual(presenter.root, chat.root)
+            XCTAssertEqual(presenter.path, chat.path, "The thread must stay with what is typed in it")
+
+            presenter.path.removeLast(2)
+            XCTAssertEqual(presenter.root, chat.left)
+            XCTAssertEqual(presenter.path, [])
+        }
+    }
+
+    @MainActor
+    func testARunOfASpaceOpenedAgainAfterTheLossStaysUntilTheSpaceIsLostAgain() {
+        let presenter = SempChatPresenter()
+        let again = SempRoute.run(runId: "r2", messageId: nil, space: "s1")
+        presenter.present(.chats)
+        presenter.push(.run(runId: "r1", messageId: nil, space: "s1"))
+        presenter.push(.approvals)
+        presenter.closeSpace("s1")
+
+        presenter.show(again)
+        XCTAssertEqual(presenter.path.last, again)
+        XCTAssertEqual(presenter.path.count, 3)
+
+        presenter.closeSpace("s1")
+        XCTAssertEqual(presenter.root, .chats)
+        XCTAssertEqual(presenter.path, [])
+    }
+
     // MARK: - Inside the chat
     @MainActor
     func testTheRouterOfAChatPageAddsPagesToTheChatsOwnStack() {
@@ -45,9 +113,10 @@ final class SempNavigationTests: XCTestCase {
 
         router.showHistory()
         router.showNewChat()
-        router.showThread(threadId: "t1", type: .tick, title: "Weekly")
+        router.showThread(threadId: "t1", title: "Weekly")
         router.showChat(threadId: "t2", messageId: "m")
-        router.showRun(runId: "r", messageId: "a")
+        router.showRun(runId: "r", messageId: "a", spaceId: nil)
+        router.showRun(runId: "q", messageId: nil, spaceId: "s1")
         router.showApprovals()
         router.showStatus()
 
@@ -59,6 +128,7 @@ final class SempNavigationTests: XCTestCase {
                 .thread(start: .existing, threadId: "t1", inboxItemId: nil, title: "Weekly", meta: nil),
                 .thread(start: .existing, threadId: "t2", inboxItemId: nil, title: nil, meta: nil),
                 .run(runId: "r", messageId: "a"),
+                .run(runId: "q", messageId: nil, space: "s1"),
                 .approvals,
                 .status
             ]
@@ -73,14 +143,14 @@ final class SempNavigationTests: XCTestCase {
         let presenter = SempChatPresenter()
         let router = router(insideChat: false, presenter: presenter, context: NavigationContext())
 
-        router.showThread(threadId: "t1", type: .tick, title: nil)
+        router.showThread(threadId: "t1", title: nil)
 
         XCTAssertTrue(presenter.isPresented)
         XCTAssertEqual(
             presenter.root,
             .thread(start: .existing, threadId: "t1", inboxItemId: nil, title: nil, meta: nil)
         )
-        router.showRun(runId: "r", messageId: nil)
+        router.showRun(runId: "r", messageId: nil, spaceId: nil)
         XCTAssertEqual(presenter.root, .run(runId: "r", messageId: nil))
         XCTAssertEqual(presenter.path, [])
     }
@@ -108,24 +178,44 @@ final class SempNavigationTests: XCTestCase {
         let router = router(insideChat: true, presenter: presenter, context: context, tab: .calendar)
         presenter.present()
 
-        router.showProject(projectId: "p1")
-        router.showItem(itemId: "t1", databaseKey: "tasks")
-        router.showItem(itemId: "e1", databaseKey: "events")
-        router.showItem(itemId: "x1", databaseKey: "people")
+        router.showProject(projectId: "p1", spaceId: nil)
+        router.showItem(itemId: "t1", databaseKey: "tasks", spaceId: nil)
+        router.showItem(itemId: "e1", databaseKey: "events", spaceId: nil)
+        router.showItem(itemId: "x1", databaseKey: "people", spaceId: nil)
         XCTAssertFalse(presenter.isPresented)
 
         try await eventually { stack.pushed.count == 2 && stack.sheets.count == 2 }
         XCTAssertEqual(
             Set(stack.pushed),
             [
-                .collectionItem(itemId: "p1", databaseKey: "projects"),
-                .collectionItem(itemId: "x1", databaseKey: "people")
+                .collectionItem(itemId: "p1", databaseKey: "projects", tab: .calendar),
+                .collectionItem(itemId: "x1", databaseKey: "people", tab: .calendar)
             ]
         )
         XCTAssertEqual(
             Set(stack.sheets),
             [.details(ItemDetailsTarget(kind: .task, id: "t1")), .details(ItemDetailsTarget(kind: .event, id: "e1"))]
         )
+    }
+
+    // MARK: - In a space
+    @MainActor
+    func testTheRouterOfASpaceOpensARunOnTheTabsStackAndNeverTheChat() {
+        let presenter = SempChatPresenter()
+        let context = NavigationContext()
+        let stack = SempStackSpy()
+        context.register(stack, for: .calendar)
+        let router = AppSempRouter(
+            presenter: presenter, context: context, tab: { .calendar }, insideChat: false, space: "s1"
+        )
+
+        router.showRun(runId: "r1", messageId: nil, spaceId: nil)
+        router.showThread(threadId: "t1", title: nil)
+        router.showItemThread(inboxItemId: "i1", title: "Idea", meta: nil)
+        router.showApprovals()
+
+        XCTAssertEqual(stack.pushed, [.sempSpaceRun(runId: "r1", messageId: nil, tab: .calendar, space: "s1")])
+        XCTAssertFalse(presenter.isPresented)
     }
 
     // MARK: - Destinations
@@ -137,16 +227,19 @@ final class SempNavigationTests: XCTestCase {
 
         AppCollectionsRouter(context: context, tab: .overview).showProjectAgent(projectId: "p1")
 
-        XCTAssertEqual(stack.pushed, [.sempProjectAgent(projectId: "p1")])
+        XCTAssertEqual(stack.pushed, [.sempProjectAgent(projectId: "p1", tab: .overview)])
     }
 
     func testOnlyTheDestinationsPresentedAsSheetsGetTheirOwnBubble() {
         XCTAssertTrue(AppDestination.profile().presentsAsSheet)
         XCTAssertTrue(AppDestination.calendars.presentsAsSheet)
         XCTAssertTrue(AppDestination.newItem(day: "2026-10-21").presentsAsSheet)
-        XCTAssertFalse(AppDestination.sempProjectAgent(projectId: "p").presentsAsSheet)
+        XCTAssertFalse(AppDestination.sempProjectAgent(projectId: "p", tab: .overview).presentsAsSheet)
+        XCTAssertFalse(
+            AppDestination.sempSpaceRun(runId: "r", messageId: nil, tab: .overview, space: "s1").presentsAsSheet
+        )
         XCTAssertFalse(AppDestination.sempStatus.presentsAsSheet)
-        XCTAssertFalse(AppDestination.collectionItem(itemId: "i", databaseKey: nil).presentsAsSheet)
+        XCTAssertFalse(AppDestination.collectionItem(itemId: "i", databaseKey: nil, tab: .overview).presentsAsSheet)
     }
 }
 

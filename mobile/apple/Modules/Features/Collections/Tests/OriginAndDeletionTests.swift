@@ -78,6 +78,32 @@ final class OriginAndDeletionTests: XCTestCase {
         )
     }
 
+    func testADeletionOfAProjectSaysHowManySubprojectsBecomeStandalone() {
+        let impact = { (subprojects: Int) in
+            ImpactView(
+                related: [],
+                nestedItems: 0,
+                nestedPages: 0,
+                takenOverValues: 0,
+                seriesInstances: 0,
+                attachments: 0,
+                hostEvents: 0,
+                subprojects: subprojects
+            )
+        }
+        XCTAssertEqual(
+            DeletionSummary(title: "Renovation", impact: impact(1), names: [:]).message.components(separatedBy: "\n"),
+            [
+                "“Renovation” moves to Recently deleted, where it stays for 30 days. The deletion reaches:",
+                "1 subproject becomes a standalone project"
+            ]
+        )
+        let three = DeletionSummary(title: "Renovation", impact: impact(3), names: [:]).message
+        XCTAssertEqual(three.components(separatedBy: "\n").last, "3 subprojects become standalone projects")
+        let none = DeletionSummary(title: "Renovation", impact: impact(0), names: [:]).message
+        XCTAssertFalse(none.contains("standalone"), "A project without subprojects says nothing about them")
+    }
+
     func testADeletionWithNoImpactOnlyHasItsIntroduction() {
         let none = ImpactView(
             related: [],

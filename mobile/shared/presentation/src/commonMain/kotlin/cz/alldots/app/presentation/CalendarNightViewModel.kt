@@ -21,7 +21,8 @@ abstract class CalendarNightViewModel internal constructor(
     changes: CalendarChanges,
     edit: EditCalendarEntry,
     private val editSleep: EditSleepNight?,
-) : CalendarGestureViewModel(initialDay, loadWindow, changes, edit) {
+    undo: CalendarUndo? = null,
+) : CalendarGestureViewModel(initialDay, loadWindow, changes, edit, undo) {
 
     /**
      * A night is moved or one of its ends dragged: the times it would have are kept as a preview, snapped to the step

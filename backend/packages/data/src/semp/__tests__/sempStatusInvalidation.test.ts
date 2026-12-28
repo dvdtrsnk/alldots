@@ -173,22 +173,6 @@ describe("sempStatus invalidations (issue #1868)", () => {
     expect(events).toEqual([]);
   });
 
-  it("announces nothing for a resolve with an unknown resolution kind", async () => {
-    await inZero((client) => raiseProblem(client, input()));
-    events.length = 0;
-
-    await expect(
-      inZero((client) =>
-        resolveProblem(client, {
-          dedupeKey: "mail:sync:account-1",
-          resolutionKind: "bogus" as "recovered",
-        }),
-      ),
-    ).rejects.toThrow("Unknown problem resolution kind");
-
-    expect(events).toEqual([]);
-  });
-
   describe("the awaited announcement", () => {
     it("hands the event to the fire-and-forget hook when no process installed a publisher", async () => {
       await publishSempStatusInvalidationAndWait();

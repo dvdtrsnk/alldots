@@ -39,19 +39,25 @@ const DATABASE_CREATE_PROPERTY_TYPES = ["text", "number", "select", "date", "che
 export const DATABASE_CREATE_TITLE_PROPERTY_KEY = "name";
 const DATABASE_CREATE_MAX_PROPERTIES = 50;
 
+/** Postgres `text` cannot hold U+0000, so a name or key that does would fail the insert with a 500. */
+const storedName = z
+  .string()
+  .min(1)
+  .refine((text) => !text.includes("\u0000"), "must not hold U+0000");
+
 const DatabaseCreatePropertySchema = z.union([
   z
     .object({
-      key: z.string().min(1),
-      name: z.string().min(1),
+      key: storedName,
+      name: storedName,
       type: z.enum(DATABASE_CREATE_PROPERTY_TYPES),
       config: jsonObject.optional(),
     })
     .strict(),
   z
     .object({
-      key: z.string().min(1),
-      name: z.string().min(1),
+      key: storedName,
+      name: storedName,
       type: z.literal("relation"),
       targetDatabaseId: canonicalUuid,
       cardinality: z.enum(["one_to_one", "one_to_many", "many_to_many"]),
@@ -62,11 +68,11 @@ export type DatabaseCreateProperty = z.infer<typeof DatabaseCreatePropertySchema
 
 export const DatabaseCreateInputSchema = z
   .object({
-    name: z.string().min(1),
+    name: storedName,
     parentItemId: canonicalUuid.optional(),
     icon: DatabaseIconSchema.optional(),
     color: DatabaseColorSchema.optional(),
-    titlePropertyName: z.string().min(1).optional(),
+    titlePropertyName: storedName.optional(),
     properties: z.array(DatabaseCreatePropertySchema).max(DATABASE_CREATE_MAX_PROPERTIES).optional(),
   })
   .strict()
@@ -90,7 +96,7 @@ export const DatabasePatchInputSchema = z
     databaseId: canonicalUuid,
     patch: z
       .object({
-        name: z.string().min(1).optional(),
+        name: storedName.optional(),
         icon: DatabaseIconSchema.nullable().optional(),
         color: DatabaseColorSchema.nullable().optional(),
         overviewHidden: z.boolean().optional(),
@@ -135,8 +141,8 @@ const relationCardinalitySchema = z.enum(["one_to_one", "one_to_many", "many_to_
 
 const relationPropertySideInputSchema = z
   .object({
-    key: z.string().min(1),
-    name: z.string().min(1),
+    key: storedName,
+    name: storedName,
     locked: z.boolean(),
   })
   .strict();
@@ -176,8 +182,8 @@ export const PropertyCreateInputSchema = z.union([
   z
     .object({
       databaseId: canonicalUuid,
-      key: z.string().min(1),
-      name: z.string().min(1),
+      key: storedName,
+      name: storedName,
       type: nonRelationPropertyTypeSchema,
       config: jsonObject.optional(),
     })
@@ -185,8 +191,8 @@ export const PropertyCreateInputSchema = z.union([
   z
     .object({
       databaseId: canonicalUuid,
-      key: z.string().min(1),
-      name: z.string().min(1),
+      key: storedName,
+      name: storedName,
       type: z.literal("relation"),
       targetDatabaseId: canonicalUuid,
       cardinality: relationCardinalitySchema,
@@ -206,7 +212,7 @@ export const PropertyPatchInputSchema = z
     propertyId: canonicalUuid,
     patch: z
       .object({
-        name: z.string().min(1).optional(),
+        name: storedName.optional(),
         type: nonRelationPropertyTypeSchema.optional(),
         config: jsonObject.optional(),
       })
@@ -480,7 +486,8 @@ export type SearchInput = z.infer<typeof SearchInputSchema>;
  * One structured piece of a result's subtitle. The client composes the text (relative words such as "today" depend on
  * the clock and time zone, and MCP clients need no text), so `value` is canonical: a `YYYY-MM-DD` date, an `HH:mm`
  * time, `HH:mm-HH:mm` for a `timeRange`, a stored key for `recurrence`, `relationship` and `status`, a decimal integer
- * for `count`, and the stored title of the linked item for the kinds that carry `itemId`.
+ * for `count`, and the stored title of the linked item for the kinds that carry `itemId`. The date and the times of an
+ * event or a task are on the tenant's clock; an event whose zone, date or times are unreadable keeps its stored ones.
  */
 const SearchSubtitlePartSchema = z
   .object({ kind: z.enum(SEARCH_SUBTITLE_KINDS), value: z.string(), itemId: canonicalUuid.optional() })
@@ -529,6 +536,10 @@ const SearchMailResultSchema = z
     itemId: canonicalUuid,
     databaseId: canonicalUuid,
     databaseKey: z.string().min(1),
+    /** The RFC `Message-ID` of the message of `itemId`, the same in every tenant that holds it; `null` without one. */
+    messageId: z.string().nullable(),
+    /** In a space only: the reader's own thread of this conversation, `null` when they added none. */
+    mine: canonicalUuid.nullable().optional(),
     ...searchResultFields,
   })
   .strict();
@@ -607,7 +618,7 @@ export const ItemCreateInputSchema = z
   });
 export type ItemCreateInput = z.infer<typeof ItemCreateInputSchema>;
 
-/** `ifVersion` is required: only item property patches use optimistic concurrency. */
+/** `ifVersion` is required, unlike the optional one of `page.rename`. */
 export const ItemPatchInputSchema = z
   .object({
     itemId: canonicalUuid,
@@ -642,6 +653,8 @@ export const RelationSetInputSchema = z
     relationPropertyId: canonicalUuid,
     callerItemId: canonicalUuid,
     targetItemId: canonicalUuid.nullable(),
+    /** The target the caller last read, `null` for none: an edge write does not advance the item's `version`. */
+    expectedTargetItemId: canonicalUuid.nullable().optional(),
   })
   .strict();
 export type RelationSetInput = z.infer<typeof RelationSetInputSchema>;
@@ -665,7 +678,13 @@ export const RelationListInputSchema = z
   .strict();
 export type RelationListInput = z.infer<typeof RelationListInputSchema>;
 
-export const RelationRelatedInputSchema = z.object({ itemId: canonicalUuid }).strict();
+/**
+ * `includeSubprojects` (default `true`) matters for a project only: its collections then hold the records of its
+ * subprojects as well, and `false` limits them to the project's own.
+ */
+export const RelationRelatedInputSchema = z
+  .object({ itemId: canonicalUuid, includeSubprojects: z.boolean().optional() })
+  .strict();
 export type RelationRelatedInput = z.infer<typeof RelationRelatedInputSchema>;
 
 export const PageEnsureInputSchema = z.object({ itemId: canonicalUuid }).strict();
@@ -731,16 +750,26 @@ export const PageCreateSubpageInputSchema = z
       .max(PAGE_CREATE_SUBPAGE_MAX_FROM_BLOCKS)
       .refine((ids) => new Set(ids).size === ids.length, "fromBlockIds must not repeat an id")
       .optional(),
+    /** A repeat with the same key answers the first call's pages and creates nothing. */
+    idempotencyKey: z.string().min(1).max(255).optional(),
   })
   .strict();
 export type PageCreateSubpageInput = z.infer<typeof PageCreateSubpageInputSchema>;
 
 /** Duplicates the subpage with every page nested in it. Tree size and Pages membership are checked by the operation. */
-export const PageDuplicateInputSchema = z.object({ pageItemId: canonicalUuid }).strict();
+export const PageDuplicateInputSchema = z
+  .object({
+    pageItemId: canonicalUuid,
+    /** A repeat with the same key answers the first call's copy and copies nothing. */
+    idempotencyKey: z.string().min(1).max(255).optional(),
+  })
+  .strict();
 export type PageDuplicateInput = z.infer<typeof PageDuplicateInputSchema>;
 
 /** The operation normalizes `title` and refuses one that is too long, so no length here. */
-export const PageRenameInputSchema = z.object({ pageItemId: canonicalUuid, title: z.string() }).strict();
+export const PageRenameInputSchema = z
+  .object({ pageItemId: canonicalUuid, title: z.string(), ifVersion: z.string().optional() })
+  .strict();
 export type PageRenameInput = z.infer<typeof PageRenameInputSchema>;
 
 /** Every block type of the block model except `page`. */

@@ -49,6 +49,7 @@ extension SharedMeetingScreenModel {
         MeetingState(
             phase: phase(state.phase),
             failure: state.failure.map(FailureKind.init),
+            refreshing: state.refreshing,
             title: state.title,
             place: state.place,
             date: state.date,
@@ -63,7 +64,15 @@ extension SharedMeetingScreenModel {
             suggestions: state.suggestions.map(suggestionRow),
             recordings: state.recordings.map(RecordingRow.init),
             working: state.working,
-            writeFailure: state.writeFailure.map(Failed.init)
+            writeFailure: state.writeFailure.map(Failed.init),
+            transcriptsEnabled: state.transcriptsEnabled,
+            refusedTask: state.refusedTask,
+            inSpace: state.inSpace,
+            readOnly: state.readOnly,
+            pageRefused: state.pageRefused,
+            attendance: state.attendance.map(ItemAttendance.init),
+            showsPeople: state.showsPeople,
+            invitedNames: state.invitedNames
         )
     }
 

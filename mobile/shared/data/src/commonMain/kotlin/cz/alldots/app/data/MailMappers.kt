@@ -1,11 +1,14 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.SharedMailRef
 import cz.alldots.app.domain.CalendarSyncStatus
 import cz.alldots.app.domain.InternetAccount
 import cz.alldots.app.domain.MailAccount
 import cz.alldots.app.domain.MailAddress
 import cz.alldots.app.domain.MailDraft
+import cz.alldots.app.domain.MailDraftAttachment
 import cz.alldots.app.domain.MailDraftMode
+import cz.alldots.app.domain.MailDraftReply
 import cz.alldots.app.domain.MailFolder
 import cz.alldots.app.domain.MailLink
 import cz.alldots.app.domain.MailLinkBreaker
@@ -88,6 +91,10 @@ internal fun MailDraftDto.toDomain() = MailDraft(
     sourceEmailId = sourceEmailId,
     createdByAgent = createdBy == MailActorDto.AGENT,
     version = version,
+    attachments = attachments.map { MailDraftAttachment(it.fileItemId, it.filename, it.byteSize) },
+    replyTo = replyTo?.let { MailDraftReply(SharedMailRef(it.spaceId, it.emailId), it.projectIds) },
+    updatedAt = updatedAt,
+    isSent = sentAt != null,
 )
 
 internal fun MailMailboxDto.toDomain() = MailAccount(

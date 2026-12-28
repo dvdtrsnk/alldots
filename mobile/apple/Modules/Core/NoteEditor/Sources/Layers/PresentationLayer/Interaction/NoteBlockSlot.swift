@@ -26,6 +26,8 @@ struct NoteBlockSlot<Row: View>: View {
     /// Whether a sideways swipe on the block steps through its styles; when not, the swipe is left to the screen
     /// around the note.
     let swipes: Bool
+    /// Whether a hold selects or moves the block; false for a note that cannot be changed.
+    let isInteractive: Bool
     let onDragged: @MainActor (CGSize, CGPoint) -> Void
     let onReleased: @MainActor () -> Void
     let onHold: @MainActor () -> Void
@@ -47,20 +49,10 @@ struct NoteBlockSlot<Row: View>: View {
                 tray
                 slot.offset(x: presentation.swipe?.translation ?? 0)
             }
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: NoteRowFramesKey.self,
-                        value: [block.id: proxy.frame(in: .named(NoteEditorMetrics.space))]
-                    )
-                }
-            }
-            .scaleEffect(isLifted ? 1.02 : 1)
-            .shadow(color: .black.opacity(presentation.isHeld ? 0.15 : 0), radius: 10, y: 4)
-            .opacity(presentation.isDragged ? 0.3 : 1)
+            .reorderFrame(block.id, in: NoteEditorMetrics.space)
+            .reorderLift(isHeld: presentation.isHeld, isMoved: presentation.isDragged)
             // The whole width of the block takes a swipe or a hold, not only where it has text.
             .contentShape(Rectangle())
-            .animation(.snappy(duration: 0.2), value: presentation.isHeld)
             .sidewaysDrag(
                 in: NoteEditorMetrics.space,
                 isEnabled: swipes,
@@ -72,7 +64,7 @@ struct NoteBlockSlot<Row: View>: View {
             )
             .holdAndDrag(
                 in: NoteEditorMetrics.space,
-                isEnabled: !isEditing,
+                isEnabled: !isEditing && isInteractive,
                 began: onHold,
                 RowGestureActions(changed: { onHoldMoved($0.location) }, ended: onHoldEnded, cancelled: onCancelled)
             )
@@ -82,9 +74,6 @@ struct NoteBlockSlot<Row: View>: View {
 
 // MARK: - Subviews
 private extension NoteBlockSlot {
-
-    /// Held, and not yet moved away from its place.
-    var isLifted: Bool { presentation.isHeld && !presentation.isDragged }
 
     var slot: some View {
         HStack(alignment: .center, spacing: Theme.Spacing.small) {
@@ -103,11 +92,12 @@ private extension NoteBlockSlot {
         // Selected blocks next to each other keep a hairline gap between their backgrounds.
         .background {
             RoundedRectangle(cornerRadius: 6)
-                .fill(presentation.isSelected ? Theme.Colors.accent.opacity(0.14) : .clear)
+                .fill(Theme.Colors.accent.opacity(0.14))
+                .opacity(presentation.isSelected ? 1 : 0)
+                .animation(.easeInOut(duration: 0.22), value: presentation.isSelected)
                 .padding(.vertical, 1)
         }
         .background(Theme.Colors.groupedBackground.opacity(presentation.swipe == nil ? 0 : 1))
-        .animation(.snappy(duration: 0.15), value: presentation.isSelected)
         .accessibilityAddTraits(presentation.isSelected ? .isSelected : [])
     }
 
@@ -137,20 +127,21 @@ private extension NoteBlockSlot {
             .accessibilityHidden(true)
     }
 
-    /// The mark of selection mode on the right: a soft dot when the block is selected, a ring when not.
-    @ViewBuilder var mark: some View {
-        if presentation.isSelected {
-            Circle()
-                .fill(Theme.Colors.accent.opacity(0.75))
-                .frame(width: 16, height: 16)
-                .frame(width: 22, height: 22)
-                .accessibilityHidden(true)
-        } else {
-            Circle()
-                .strokeBorder(Theme.Colors.secondaryText.opacity(0.5), lineWidth: 1.5)
-                .frame(width: 22, height: 22)
-                .accessibilityHidden(true)
-        }
+    /// The mark of selection mode on the right: one small ring of the same size selected or not, in a light tone of
+    /// the accent, which a selected block fills with the same colour.
+    var mark: some View {
+        let tone = Theme.Colors.accent.opacity(0.55)
+        return Circle()
+            .fill(tone)
+            .opacity(presentation.isSelected ? 1 : 0)
+            .overlay {
+                Circle()
+                    .strokeBorder(tone, lineWidth: 1.5)
+                    .opacity(presentation.isSelected ? 0 : 1)
+            }
+            .frame(width: 18, height: 18)
+            .animation(.snappy(duration: 0.2), value: presentation.isSelected)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder var tray: some View {
@@ -171,15 +162,5 @@ private extension NoteBlockSlot {
                 in: .rect(cornerRadius: 10)
             )
         }
-    }
-}
-
-/// Where each block of the note is laid out, by its id.
-struct NoteRowFramesKey: PreferenceKey {
-
-    static let defaultValue: [String: CGRect] = [:]
-
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue()) { _, new in new }
     }
 }

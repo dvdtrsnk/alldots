@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { NodemailerPasswordResetMailer } from "../auth/passwordResetMail.js";
 import { NodemailerInviteMailer } from "../tenancy/inviteMail.js";
+import { buildSpaceInvitationsUrl, NodemailerSpaceInvitationMailer } from "../tenancy/spaceInvitationMail.js";
 import { renderAuthMail } from "../auth/authMailCatalog.js";
 import type { SendExternalIdentityNoticeInput } from "../auth/externalIdentityNoticeMail.js";
 
@@ -53,7 +54,6 @@ async function sentByInvite(locale: string, inviteUrl = PLAIN_URL) {
   await new NodemailerInviteMailer(transporter, "from@example.test").sendInviteEmail({
     to: "to@example.test",
     inviteUrl,
-    expiresAt: "2026-01-01T00:00:00.000Z",
     locale,
   });
   return sentMail(sendMail.mock.calls[0]?.[0]);
@@ -281,5 +281,46 @@ describe("auth mail catalog (issue #1356)", () => {
   it("keeps $ sequences in the URL literal", async () => {
     const rendered = await renderAuthMail("invite", "en", { url: "https://x.test/$&$1" }, (v) => v);
     expect(rendered.text).toContain("https://x.test/$&$1");
+  });
+});
+
+describe("space invitation mail", () => {
+  async function sentBySpaceInvitation(locale: string, names: { projectName: string; inviterName: string }) {
+    const { sendMail, transporter } = sender();
+    await new NodemailerSpaceInvitationMailer(transporter, "from@example.test").sendSpaceInvitationEmail({
+      to: "to@example.test",
+      locale,
+      url: PLAIN_URL,
+      ...names,
+    });
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    const options: unknown = sendMail.mock.calls[0]?.[0];
+    expect(options).toMatchObject({ from: "from@example.test", to: "to@example.test" });
+    return sentMail(options);
+  }
+
+  it.each([
+    ["en", "Olga invited you to the project Family"],
+    ["cs", "Olga vás pozval(a) do projektu Family"],
+    ["de", "Olga invited you to the project Family"],
+  ])("renders the %s subject with the inviter and the project, and falls back to English", async (locale, subject) => {
+    const mail = await sentBySpaceInvitation(locale, { projectName: "Family", inviterName: "Olga" });
+    expect(mail.subject).toBe(subject);
+    expect(mail.text).toContain(PLAIN_URL);
+    expectOneAnchor(mail.html, PLAIN_URL);
+  });
+
+  it("escapes the names in the html part only", async () => {
+    const mail = await sentBySpaceInvitation("en", { projectName: "<b>Home</b>", inviterName: "A & B" });
+    expect(mail.text).toContain('"<b>Home</b>"');
+    expect(mail.html).toContain("&lt;b&gt;Home&lt;/b&gt;");
+    expect(mail.html).toContain("A &amp; B");
+    expect(mail.html).not.toContain("<b>");
+  });
+
+  it("links to the invitations page on the origin of the app address", () => {
+    expect(buildSpaceInvitationsUrl("https://alldots.example.test/some/path?x=1#frag")).toBe(
+      "https://alldots.example.test/?page=project-invitations",
+    );
   });
 });

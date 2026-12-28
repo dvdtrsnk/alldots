@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalPeriodType
+import cz.alldots.app.domain.note.NOTE_MAX_INDENT
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -79,6 +80,7 @@ class NoteEditorViewModelTest : NoteEditorTest() {
                 state.blocks.map { it.marker },
             )
             assertEquals(5, state.wordCount)
+            assertEquals(NOTE_MAX_INDENT, state.maxIndent)
             advanceTimeBy(5_000)
             assertEquals(listOf("info p1", "read p1"), pages.calls)
             vm.close()

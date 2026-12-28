@@ -5,8 +5,8 @@ const weekday = z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
 
 const dailyTimeRule = z.object({ kind: z.literal("dailyTime"), at: timeOfDay });
 const weeklyRule = z.object({ kind: z.literal("weekly"), days: z.array(weekday).min(1), at: timeOfDay });
-const everyNDaysRule = z.object({ kind: z.literal("everyNDays"), n: z.number().int().positive(), at: timeOfDay });
-const intervalRule = z.object({ kind: z.literal("interval"), minutes: z.number().int().positive() });
+const everyNDaysRule = z.object({ kind: z.literal("everyNDays"), n: z.number().int().min(1).max(3650), at: timeOfDay });
+const intervalRule = z.object({ kind: z.literal("interval"), minutes: z.number().int().min(1).max(525_600) });
 const onItemEventRule = z.object({
   kind: z.literal("onItemEvent"),
   databaseId: z.string().uuid(),
@@ -68,9 +68,17 @@ export function isFloatingRuleKind(kind: string): boolean {
   return kind === "everyNDays" || kind === "interval";
 }
 
+/** A module rule kind that is unregistered (its module is inactive) or whose stored rule fails the module's schema. */
+export class ModuleHeartbeatRuleError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ModuleHeartbeatRuleError";
+  }
+}
+
 /**
  * Validates against core's schema for a core kind, otherwise against `moduleRuleKinds`. A kind in
- * neither (e.g. its module was deactivated) is rejected.
+ * neither (e.g. its module was deactivated) is rejected with a `ModuleHeartbeatRuleError`.
  */
 export function parseHeartbeatRule(
   raw: unknown,
@@ -85,13 +93,15 @@ export function parseHeartbeatRule(
   }
   const handler = moduleRuleKinds.get(kind);
   if (!handler) {
-    throw new Error(
+    throw new ModuleHeartbeatRuleError(
       `Unknown heartbeat rule kind "${kind}" (not a core kind, and no active module currently registers it)`,
     );
   }
   const result = handler.schema.safeParse(raw);
   if (!result.success) {
-    throw new Error(`Invalid rule for heartbeat rule kind "${kind}": ${result.error?.message ?? "validation failed"}`);
+    throw new ModuleHeartbeatRuleError(
+      `Invalid rule for heartbeat rule kind "${kind}": ${result.error?.message ?? "validation failed"}`,
+    );
   }
   return result.data as ModuleHeartbeatRule;
 }

@@ -20,6 +20,7 @@ import {
   CAPABILITY_IDS,
   GENERIC_OPERATION_NAMES,
   REST_ONLY_OPERATION_NAMES,
+  RISK_CLASSES,
   runInTenant,
   type AiGatewayClientPort,
   type AiGatewayCompletionInput,
@@ -66,6 +67,16 @@ async function createMcpServerItem(name: string, active: boolean) {
   return withTransaction(pool, (client) =>
     createItemWithClient(client, { databaseId: mcpServersId, properties: { name, active } }),
   );
+}
+
+/** A grant is written only to a live project. */
+async function createProject(): Promise<string> {
+  return withTransaction(pool, async (client) => {
+    const { rows } = await client.query<{ id: string }>(`SELECT id FROM databases WHERE owner_module_id = 'projects'`);
+    if (!rows[0]) throw new Error("The Projects database was not seeded");
+    const item = await createItemWithClient(client, { databaseId: rows[0].id, properties: { name: "Garden" } });
+    return item.id;
+  });
 }
 
 describe("createMcpAgentPageRequestListener", () => {
@@ -147,7 +158,7 @@ describe("createMcpAgentPageRequestListener", () => {
       toolName: "tool",
       toolSchema: {},
     });
-    const projectItemId = randomUUID();
+    const projectItemId = await createProject();
 
     const patchRes = await fetch(`${baseUrl}/api/projects/${projectItemId}/mcp-grants/${registration.id}`, {
       method: "PATCH",
@@ -169,7 +180,7 @@ describe("createMcpAgentPageRequestListener", () => {
     const active = await createMcpServerItem("Active", true);
     const inactive = await createMcpServerItem("Inactive", false);
     const neverCalled = await createMcpServerItem("Never called", true);
-    const projectId = randomUUID();
+    const projectId = await createProject();
     const headers = await authHeader();
     const registrations = [];
     for (const [serverId, name, granted] of [
@@ -365,9 +376,49 @@ describe("createMcpAgentPageRequestListener", () => {
     const res = await fetch(`${baseUrl}/api/mcp-tool-registrations/${randomUUID()}`, {
       method: "PATCH",
       headers: { ...(await authHeader()), "Content-Type": "application/json" },
-      body: JSON.stringify({ riskClass: "high" }),
+      body: JSON.stringify({ riskClass: "destructive" }),
     });
     expect(res.status).toBe(404);
+  });
+
+  describe("riskClass", () => {
+    async function registerTool(): Promise<{ id: string; mcpServerItemId: string }> {
+      const server1 = await createMcpServerItem("Server", true);
+      return upsertMcpToolRegistration(pool, { mcpServerItemId: server1.id, toolName: "tool", toolSchema: {} });
+    }
+
+    async function patchRiskClass(id: string, riskClass: unknown): Promise<Response> {
+      return fetch(`${baseUrl}/api/mcp-tool-registrations/${id}`, {
+        method: "PATCH",
+        headers: { ...(await authHeader()), "Content-Type": "application/json" },
+        body: JSON.stringify({ riskClass }),
+      });
+    }
+
+    it.each(["high", "", 42, null])(
+      "answers 400 validation_failed naming 'riskClass' for %j and leaves the registration untouched",
+      async (riskClass) => {
+        const registration = await registerTool();
+        const res = await patchRiskClass(registration.id, riskClass);
+        expect(res.status).toBe(400);
+        const body: unknown = await res.json();
+        expect(body).toMatchObject({ code: "validation_failed", details: { field: "riskClass" } });
+
+        const { rows } = await pool.query<{ risk_class: string; classification_source: string }>(
+          "SELECT risk_class, classification_source FROM mcp_tool_registrations WHERE id = $1",
+          [registration.id],
+        );
+        expect(rows[0]).toEqual({ risk_class: "unclassified", classification_source: "annotation" });
+      },
+    );
+
+    it.each(RISK_CLASSES)("persists the closed-set class %s", async (riskClass) => {
+      const registration = await registerTool();
+      const res = await patchRiskClass(registration.id, riskClass);
+      expect(res.status).toBe(200);
+      const [after] = await listMcpToolRegistrationsForServer(pool, registration.mcpServerItemId);
+      expect(after).toMatchObject({ riskClass });
+    });
   });
 
   describe("displayLabel", () => {
@@ -898,7 +949,7 @@ describe("createMcpAgentPageRequestListener", () => {
       const res = await fetch(`${baseUrl}/api/mcp-tool-registrations/foo`, {
         method: "PATCH",
         headers: { ...(await authHeader()), "Content-Type": "application/json" },
-        body: JSON.stringify({ riskClass: "high" }),
+        body: JSON.stringify({ riskClass: "destructive" }),
       });
       await expectFieldError(res, "mcpToolRegistrationId");
     });

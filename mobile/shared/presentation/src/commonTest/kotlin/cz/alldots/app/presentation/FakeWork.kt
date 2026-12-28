@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
@@ -10,17 +11,34 @@ import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.EventAttendance
 import cz.alldots.app.domain.EventAttendanceRepository
+import cz.alldots.app.domain.EventBindingRepository
 import cz.alldots.app.domain.EventInvitee
+import cz.alldots.app.domain.EventMergeRepository
+import cz.alldots.app.domain.EventSharing
+import cz.alldots.app.domain.Habit
+import cz.alldots.app.domain.HabitStats
+import cz.alldots.app.domain.Habits
+import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.NewTask
+import cz.alldots.app.domain.ProjectNode
+import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.SeriesPlace
+import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.TaskLists
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 const val WORK_TODAY = "2026-10-16"
 
@@ -36,6 +54,10 @@ fun aTask(
     project: ProjectRef? = null,
     flagged: Boolean = false,
     version: String = "v1",
+    seriesId: String? = null,
+    assignees: List<String> = emptyList(),
+    createdBy: String? = null,
+    lastEditedBy: String? = null,
 ) = WorkItem(
     kind = ItemKind.TASK,
     id = id,
@@ -46,6 +68,10 @@ fun aTask(
     effectiveDate = effective,
     project = project,
     flagged = flagged,
+    series = seriesId?.let { SeriesPlace(it, date.orEmpty()) },
+    assignees = assignees,
+    createdBy = createdBy,
+    lastEditedBy = lastEditedBy,
 )
 
 /**
@@ -54,6 +80,9 @@ fun aTask(
  */
 class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     var onTasks: suspend (TaskScope) -> RepositoryResult<List<WorkItem>> = { RepositoryResult.Content(emptyList()) }
+
+    /** When set, answers the task lists, with the member they are asked for, instead of [onTasks]. */
+    var onTasksOf: (suspend (TaskScope, String?) -> RepositoryResult<List<WorkItem>>)? = null
     var onCreate: suspend (
         NewTask
     ) -> RepositoryResult<WorkItem> = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
@@ -67,12 +96,23 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     ) -> RepositoryResult<WorkItem> = { item, _ -> RepositoryResult.Content(item) }
     var onDelete: suspend (ItemKind, String) -> RepositoryResult<Unit> = { _, _ -> RepositoryResult.Content(Unit) }
     var projectAnswer: RepositoryResult<List<ProjectRef>> = RepositoryResult.Content(listOf(WORK_PROJECT, HOME_PROJECT))
+    var projectTreeAnswer: RepositoryResult<ProjectTree> = RepositoryResult.Content(
+        ProjectTree.of(listOf(WORK_PROJECT, HOME_PROJECT).map { ProjectNode(it.id, it.title, it.parentId, it.color) }),
+    )
     var peopleAnswer: RepositoryResult<List<EntityRef>> = RepositoryResult.Content(listOf(EntityRef("u1", "Karel")))
 
     val scopes = mutableListOf<TaskScope>()
+
+    /** Every task list asked for, as `scope to assignee`. */
+    val taskQueries = mutableListOf<Pair<TaskScope, String?>>()
     val created = mutableListOf<NewTask>()
     val updates = mutableListOf<Pair<WorkItem, ItemChange>>()
+
+    /** What each update, also of the later occurrences, was said to be made over; `null` for what its item holds. */
+    val updatedOver = mutableListOf<ItemChange?>()
     val deleted = mutableListOf<String>()
+    val restored = mutableListOf<String>()
+    var onRestore: suspend (String) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
     /** The items whose later occurrences were asked to go with them. */
     val deletedFollowing = mutableListOf<WorkItem>()
     var onDeleteFollowing: suspend (WorkItem) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
@@ -101,7 +141,44 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     /** The server's reports that the calendar or the invitations changed. */
     val serverChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-    private val attendanceRepository = object : EventAttendanceRepository {
+    /** The series tracked as habits, and every change made to them as `seriesId to tracked`. */
+    val trackedSeries = mutableSetOf<String>()
+    val habitChanges = mutableListOf<Pair<String, Boolean>>()
+
+    /** The series whose habit was stopped: the list of habits holds them as ended. */
+    val endedHabitSeries = mutableSetOf<String>()
+    /** How many times the habits were read. */
+    var habitReads = 0
+
+    var onLoadHabits: suspend () -> RepositoryResult<Habits> = {
+        val listed = (trackedSeries + endedHabitSeries).map { habit(it, ended = it in endedHabitSeries) }
+        RepositoryResult.Content(Habits("", listed))
+    }
+    var onSetTracked: suspend (String, Boolean) -> RepositoryResult<Unit> = { _, _ -> RepositoryResult.Content(Unit) }
+    var onIsTracked: suspend (String) -> RepositoryResult<Boolean> = { RepositoryResult.Content(it in trackedSeries) }
+
+    private val habitsRepository = object : HabitsRepository {
+        override suspend fun load(days: Int): RepositoryResult<Habits> {
+            habitReads += 1
+            return onLoadHabits()
+        }
+
+        override suspend fun complete(seriesId: String, day: String): RepositoryResult<Unit> =
+            RepositoryResult.Content(Unit)
+
+        override suspend fun setTracked(seriesId: String, tracked: Boolean): RepositoryResult<Unit> {
+            habitChanges += seriesId to tracked
+            val result = onSetTracked(seriesId, tracked)
+            if (result is RepositoryResult.Content) {
+                if (tracked) trackedSeries += seriesId else trackedSeries -= seriesId
+            }
+            return result
+        }
+
+        override suspend fun isTracked(seriesId: String): RepositoryResult<Boolean> = onIsTracked(seriesId)
+    }
+
+    val attendanceRepository: EventAttendanceRepository = object : EventAttendanceRepository {
         override suspend fun attendance(eventId: String): RepositoryResult<EventAttendance> {
             attendanceReads += eventId
             return onAttendance(eventId)
@@ -130,9 +207,10 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     }
 
     private val taskRepository = object : TaskRepository {
-        override suspend fun tasks(scope: TaskScope): RepositoryResult<List<WorkItem>> {
+        override suspend fun tasks(scope: TaskScope, assignee: String?): RepositoryResult<List<WorkItem>> {
             scopes += scope
-            return onTasks(scope)
+            taskQueries += scope to assignee
+            return onTasksOf?.invoke(scope, assignee) ?: onTasks(scope)
         }
 
         override suspend fun create(task: NewTask): RepositoryResult<WorkItem> {
@@ -141,10 +219,15 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         }
     }
 
-    private val itemRepository = object : ItemRepository {
+    val itemRepository = object : ItemRepository {
         override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> = onLoad(kind, id)
 
-        override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
+        override suspend fun update(
+            item: WorkItem,
+            change: ItemChange,
+            over: ItemChange?,
+        ): RepositoryResult<WorkItem> {
+            updatedOver += over
             updates += item to change
             return onUpdate(item, change)
         }
@@ -154,16 +237,28 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             return onDelete(kind, id)
         }
 
+        override suspend fun restore(id: String): RepositoryResult<Unit> {
+            restored += id
+            return onRestore(id)
+        }
+
         override suspend fun deleteFollowing(item: WorkItem): RepositoryResult<Unit> {
             deletedFollowing += item
             return onDeleteFollowing(item)
         }
 
-        override suspend fun updateFollowing(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
+        override suspend fun updateFollowing(
+            item: WorkItem,
+            change: ItemChange,
+            over: ItemChange?,
+        ): RepositoryResult<WorkItem> {
+            updatedOver += over
             updatesFollowing += item to change
             return onUpdateFollowing(item, change)
         }
     }
+
+    val catalog: CatalogRepository get() = catalogRepository
 
     private val catalogRepository = object : CatalogRepository {
         override suspend fun projects(): RepositoryResult<List<ProjectRef>> {
@@ -171,17 +266,54 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             return projectAnswer
         }
 
+        override suspend fun projectTree(): RepositoryResult<ProjectTree> = projectTreeAnswer
+
         override suspend fun people(): RepositoryResult<List<EntityRef>> = peopleAnswer
     }
 
-    fun factory() = WorkViewModelFactory(
+    /** The app modules the window reports as on; Habits is on unless a test switches it off. */
+    val enabledAppModules = MutableStateFlow(setOf(AppModuleKey.HABITS))
+    /** The undo center the ViewModels of [factory] store their changes in. */
+    val undo = UndoCenter()
+
+    fun factory(
+        access: SpaceAccess? = null,
+        directory: SpaceDirectory? = null,
+        lists: TaskLists? = null,
+        tenants: ItemTenants = ItemTenants(),
+        me: () -> String? = { null },
+        directoryOf: (String) -> SpaceDirectory? = { null },
+        lostSpaces: Flow<String> = emptyFlow(),
+        spaceChanges: Flow<Unit> = emptyFlow(),
+        sharing: EventSharing? = null,
+        bindings: EventBindingRepository? = null,
+        merges: EventMergeRepository? = null,
+        foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
+        choices: ProjectChoices? = null,
+    ) = WorkViewModelFactory(
         taskRepository,
         itemRepository,
         catalogRepository,
         changes,
-        attendanceRepository,
+        DetailRepositories(attendanceRepository, habitsRepository),
         serverChanges,
         calendarChanges,
+        undo,
+        enabledAppModules,
+        access,
+        directory,
+        lists,
+        tenants,
+        me,
+        directoryOf,
+        lostSpaces,
+        spaceChanges,
+        sharing,
+        bindings,
+        merges,
+        foreignZone,
+        today = { WORK_TODAY },
+        choices = choices,
     )
 }
 
@@ -192,4 +324,26 @@ data class InviteesCall(
     val remove: List<String>,
     val onlyOccurrence: Boolean,
     val mailboxId: String?,
+)
+
+/** The Add the native card sends when the person only typed [title] into a card that holds the list's presets. */
+internal fun TasksViewModel.typed(title: String) = TasksAction.Add(
+    title = title,
+    notes = "",
+    date = state.value.newTaskDate,
+    timeFrom = null,
+    projectId = state.value.projectId,
+    flagged = false,
+    openDetails = false,
+)
+
+private fun habit(seriesId: String, ended: Boolean) = Habit(
+    seriesId = seriesId,
+    name = null,
+    ended = ended,
+    enabledOn = "",
+    endedOn = null,
+    currentItemId = null,
+    stats = HabitStats(0, 0, 0, null, null, null, emptyList(), null, null),
+    days = emptyList(),
 )

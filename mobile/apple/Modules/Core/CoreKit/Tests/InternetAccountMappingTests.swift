@@ -137,13 +137,15 @@ final class InternetAccountMappingTests: XCTestCase {
         let missing = SharedInternetAccountScreenModel.state(accountState(.error, failure: .notFound))
         XCTAssertEqual(missing.phase, .failure(.notFound))
         let state = SharedInternetAccountScreenModel.state(accountState(.content))
+        XCTAssertTrue(state.saving)
         XCTAssertEqual(
             state.account,
             CoreKit.InternetAccountDetail(
                 id: "m1", name: "Gmail", address: "me@gmail.com", provider: "gmail", syncMode: "imap",
                 mailEnabled: false, calendarsEnabled: true, mail: .off, calendars: .pending,
                 lastSuccessfulSyncAt: "2026-10-19T08:12:00Z", failingSince: "2026-10-19T09:12:00Z",
-                connectionLimit: 3, connectionLimitApplies: true, autonomousSendProjectCount: 1,
+                connectionLimit: 3, connectionLimitApplies: true, minConnectionLimit: 1, maxConnectionLimit: 15,
+                autonomousSendProjectCount: 1,
                 syncedMessageCount: 42, signsInInBrowser: true, canSignInAgain: false, canAllowCalendarAccess: false
             )
         )
@@ -173,6 +175,10 @@ final class InternetAccountMappingTests: XCTestCase {
         ).account
         XCTAssertEqual(offers?.canSignInAgain, true)
         XCTAssertEqual(offers?.canAllowCalendarAccess, true)
+    }
+
+    @MainActor
+    func testAccountMapsEachPhaseOfTheRemoval() {
         let phases: [(SharedSDK.InternetAccountRemovalPhase, CoreKit.InternetAccountRemovalPhase)] = [
             (.idle, .idle), (.loadingImpact, .loadingImpact), (.confirming, .confirming), (.removing, .removing)
         ]
@@ -315,7 +321,8 @@ private extension InternetAccountMappingTests {
             signInFailure: signInFailure,
             passwordSignIn: SharedSDK.InternetPasswordSignIn(
                 accountId: "m1", address: "me@gmail.com", icloud: false, submitting: false, failure: .tlsFailed
-            )
+            ),
+            saving: true
         )
     }
 }

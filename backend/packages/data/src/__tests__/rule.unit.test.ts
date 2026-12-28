@@ -12,6 +12,24 @@ describe("parseHeartbeatRule", () => {
     expect(() => parseHeartbeatRule({ kind: "dailyTime", at: "not-a-time" })).toThrow();
   });
 
+  it.each([
+    { rule: { kind: "everyNDays", n: 1, at: "09:00" }, valid: true },
+    { rule: { kind: "everyNDays", n: 3650, at: "09:00" }, valid: true },
+    { rule: { kind: "everyNDays", n: 3651, at: "09:00" }, valid: false },
+    { rule: { kind: "everyNDays", n: 9e15, at: "09:00" }, valid: false },
+    { rule: { kind: "everyNDays", n: 0, at: "09:00" }, valid: false },
+    { rule: { kind: "everyNDays", n: -2, at: "09:00" }, valid: false },
+    { rule: { kind: "interval", minutes: 1 }, valid: true },
+    { rule: { kind: "interval", minutes: 525_600 }, valid: true },
+    { rule: { kind: "interval", minutes: 525_601 }, valid: false },
+    { rule: { kind: "interval", minutes: 9e15 }, valid: false },
+    { rule: { kind: "interval", minutes: 0 }, valid: false },
+    { rule: { kind: "interval", minutes: -5 }, valid: false },
+  ])("bounds a floating rule's number: $rule (valid: $valid)", ({ rule, valid }) => {
+    if (valid) expect(parseHeartbeatRule(rule)).toEqual(rule);
+    else expect(() => parseHeartbeatRule(rule)).toThrow();
+  });
+
   it("validates an active module rule kind against its registered schema", () => {
     const moduleRuleKinds: HeartbeatRuleKindRegistry = new Map([
       [

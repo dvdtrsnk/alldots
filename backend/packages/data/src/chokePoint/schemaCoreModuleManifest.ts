@@ -28,6 +28,12 @@ export {
   heartbeatSetEnabledArgsSchema,
 } from "../scheduler/heartbeatWriteAgentTools.js";
 export {
+  createProjectAgentRunStartTool,
+  createProjectAgentRunGetTool,
+  projectAgentRunStartArgsSchema,
+  projectAgentRunGetArgsSchema,
+} from "../semp/sempSpaceHandoffTools.js";
+export {
   createRegisterPushSubscriptionRouteHandler,
   createRevokePushSubscriptionRouteHandler,
 } from "../push/pushRouteHandlers.js";
@@ -40,10 +46,16 @@ export {
   createPatchNotificationPreferencesRouteHandler,
 } from "../notifications/notificationPreferencesRoutes.js";
 export { createGetAppModulesRouteHandler, createPatchAppModulesRouteHandler } from "../appModules/appModulesRoutes.js";
+export {
+  createGetAppPreferencesRouteHandler,
+  createPatchAppPreferencesRouteHandler,
+} from "../appPreferences/appPreferencesRoutes.js";
 export { createBadgeCountsRouteHandler } from "../notifications/badgeCountsRoute.js";
+export { createSyncChangesRouteHandler } from "../sync/syncChangesRoute.js";
 export { createTriggerHeartbeatRouteHandler } from "../scheduler/triggerHeartbeatRoute.js";
 export { createSetHeartbeatEnabledRouteHandler } from "../scheduler/setHeartbeatEnabledRoute.js";
 export { createProjectHeartbeatsRouteHandler } from "../scheduler/projectHeartbeatsRoute.js";
+export { createCreateHeartbeatRouteHandler } from "../scheduler/createHeartbeatRoute.js";
 export {
   createListAgentDatabaseGrantsRouteHandler,
   createPatchAgentDatabaseGrantRouteHandler,
@@ -66,6 +78,9 @@ export { createProjectAgentSummaryRouteHandler } from "../mcp/projectAgentSummar
  * limited to the run's own project. `heartbeat.create`/`update`/`setEnabled` are `requiresApproval`:
  * the handler runs once after approval, and each `snapshotExport`'s canonical JSON is compared again
  * before it runs (`heartbeatWriteAgentTools.ts`).
+ *
+ * The `project.agentRun.*` tools (`sempSpaceHandoffTools.ts`) declare no `capability` either: `resolveModuleAgentToolsForRun`
+ * offers them only to a run on a chat thread of a personal tenant, and their handlers refuse every other run.
  *
  * `capabilities` registers `CAPABILITY_IDS`, the values generic operations' `requiresCapability` is
  * keyed against. Page capabilities are excluded from automatic project-agent grants; human MCP
@@ -128,6 +143,20 @@ export const manifest: ModuleManifest = {
       requiresApproval: true,
       snapshotExport: "createHeartbeatSetEnabledSnapshot",
     },
+    {
+      name: "project.agentRun.start",
+      handlerExport: "createProjectAgentRunStartTool",
+      argumentSchemaExport: "projectAgentRunStartArgsSchema",
+      approval: "none",
+      riskClass: "write",
+    },
+    {
+      name: "project.agentRun.get",
+      handlerExport: "createProjectAgentRunGetTool",
+      argumentSchemaExport: "projectAgentRunGetArgsSchema",
+      approval: "none",
+      riskClass: "read",
+    },
   ],
   // The baseline holds the whole schema of every module that existed before the first release.
   migrations: ["0001_baseline.sql"],
@@ -152,6 +181,7 @@ export const manifest: ModuleManifest = {
       method: "PATCH",
       path: "/api/heartbeats/:id",
       handlerExport: "createSetHeartbeatEnabledRouteHandler",
+      space: "write",
       justification: "transactional-semantics",
     },
     {
@@ -219,6 +249,22 @@ export const manifest: ModuleManifest = {
       justification: "transactional-semantics",
     },
     {
+      name: "getAppPreferences",
+      method: "GET",
+      path: "/api/app-preferences",
+      handlerExport: "createGetAppPreferencesRouteHandler",
+      // The app's launch: the caller's appearance and layout preferences, or the defaults.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "patchAppPreferences",
+      method: "PATCH",
+      path: "/api/app-preferences",
+      handlerExport: "createPatchAppPreferencesRouteHandler",
+      // The first change inserts the caller's row and the update commits with it in one transaction.
+      justification: "transactional-semantics",
+    },
+    {
       name: "getAppModules",
       method: "GET",
       path: "/api/app-modules",
@@ -243,10 +289,20 @@ export const manifest: ModuleManifest = {
       justification: "single-consumer-read",
     },
     {
+      name: "getSyncChanges",
+      method: "GET",
+      path: "/api/sync/changes",
+      handlerExport: "createSyncChangesRouteHandler",
+      space: "read",
+      // What a reconnecting sync socket missed: the tenant's change log read for the caller, not item state.
+      justification: "single-consumer-read",
+    },
+    {
       name: "triggerHeartbeat",
       method: "POST",
       path: "/api/heartbeats/:id/trigger",
       handlerExport: "createTriggerHeartbeatRouteHandler",
+      space: "write",
       // The active-run and waiting-job checks and the enqueue commit together under the heartbeat's row lock.
       justification: "transactional-semantics",
     },
@@ -258,6 +314,7 @@ export const manifest: ModuleManifest = {
       // The Collections list in a project's Semp settings: sensitive and user-created databases with the
       // project's access.
       justification: "single-consumer-read",
+      space: "owner",
     },
     {
       name: "patchAgentDatabaseGrant",
@@ -267,12 +324,14 @@ export const manifest: ModuleManifest = {
       // The project and database locks, the removal of a default decision and the upsert of any other
       // commit together.
       justification: "transactional-semantics",
+      space: "owner",
     },
     {
       name: "listTrashItems",
       method: "GET",
       path: "/api/trash/items",
       handlerExport: "createTrashItemsRouteHandler",
+      space: "read",
       // The "Recently deleted" screen's trashed cascade roots across the tenant with their purge day; the
       // generic query reads one database at a time and knows neither cascade roots nor retention.
       justification: "single-consumer-read",
@@ -282,6 +341,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/trash/databases",
       handlerExport: "createTrashDatabasesRouteHandler",
+      space: "read",
       // The "Recently deleted" Databases tab: archived user databases with live item counts, which no
       // generic read lists.
       justification: "single-consumer-read",
@@ -291,6 +351,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/trash/restore",
       handlerExport: "createTrashRestoreRouteHandler",
+      space: "write",
       // Each selected id restores in its own savepoint of one transaction, so a refused id rolls back
       // (announcements dropped) while the rest still restore.
       justification: "transactional-semantics",
@@ -303,14 +364,25 @@ export const manifest: ModuleManifest = {
       // A project's agent page: recent runs the caller started with cost and display status; no generic
       // read lists agent runs.
       justification: "single-consumer-read",
+      space: "read",
     },
     {
       name: "listProjectHeartbeats",
       method: "GET",
       path: "/api/projects/:id/heartbeats",
       handlerExport: "createProjectHeartbeatsRouteHandler",
+      space: "read",
       // A project's agent screen: the person's automations with rule label, last outcome and tick thread.
       justification: "single-consumer-read",
+    },
+    {
+      name: "createProjectHeartbeat",
+      method: "POST",
+      path: "/api/projects/:id/heartbeats",
+      handlerExport: "createCreateHeartbeatRouteHandler",
+      space: "write",
+      // The project's share lock and the insert commit together.
+      justification: "transactional-semantics",
     },
     {
       name: "projectAgentSummary",

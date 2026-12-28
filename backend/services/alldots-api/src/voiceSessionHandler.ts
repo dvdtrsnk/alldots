@@ -9,6 +9,7 @@ import {
   type SttStream,
 } from "@alldots/ai-gateway-client";
 import {
+  describeModuleToolFailure,
   getSempThread,
   getSempVoiceDelivery,
   listRunningSempTurnIds,
@@ -19,6 +20,7 @@ import {
 } from "@alldots/data";
 import type { SyncServer, VoiceRunFrame } from "@alldots/realtime";
 import { AiGatewayFailedError, runInTenant } from "@alldots/shared";
+import { logger } from "./logger.js";
 import { DEFAULT_MESSAGE_SPEECH_VOICE } from "./sempSpeechHandler.js";
 import type { VoiceIdentity, VoiceSender, VoiceSessionHandler } from "./voiceChannel.js";
 import { isVoiceStopCommand } from "./voiceStopCommand.js";
@@ -156,7 +158,11 @@ export function createVoiceSessionHandler(
   heartbeatRuleKinds: () => Promise<HeartbeatRuleKindRegistry>,
 ): VoiceSessionHandler {
   const sessions = new Map<string, Session>();
+  function logFailure(error: unknown): void {
+    logger.warn(describeModuleToolFailure(error), "Voice session operation failed");
+  }
   function fail(session: Session, error: unknown): void {
+    logFailure(error);
     if (session.sender.signal.aborted) return;
     session.sender.fail(
       error instanceof SpeechSynthesisCapacityError
@@ -317,6 +323,7 @@ export function createVoiceSessionHandler(
             pump(session);
             return true;
           } catch (error) {
+            logFailure(error);
             session.sender.fail(error instanceof VoiceTextOverloadError ? "overloaded" : "unavailable");
             return false;
           }
@@ -332,6 +339,7 @@ export function createVoiceSessionHandler(
           session.textState.finishMessage(text);
           pump(session);
         } catch (error) {
+          logFailure(error);
           session.sender.fail(error instanceof VoiceTextOverloadError ? "overloaded" : "unavailable");
           return false;
         }

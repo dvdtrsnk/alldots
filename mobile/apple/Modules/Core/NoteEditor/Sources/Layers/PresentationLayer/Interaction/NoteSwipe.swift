@@ -29,13 +29,12 @@ enum NoteSwipeStep: Equatable {
         return level == 0 ? nil : steps[min(level, steps.count) - 1]
     }
 
-    /// Whether the step can do anything to `block`; one that cannot is shown grey and does nothing.
-    /// Whether the step can apply to `block`, which cannot be outdented below `indentFloor`
-    /// (`NoteFolding.indentFloor`).
-    func isValid(for block: NoteEditorBlock, indentFloor: Int = 0) -> Bool {
+    /// Whether the step can do anything to `block`; one that cannot is shown grey and does nothing. An outdent stops at
+    /// `indentFloor` (`NoteFolding.indentFloor`) and an indent at `indentCeiling`.
+    func isValid(for block: NoteEditorBlock, indentFloor: Int = 0, indentCeiling: Int = .max) -> Bool {
         switch self {
         case .outdent: block.indent > indentFloor
-        case .indent: block.indent < 5
+        case .indent: block.indent < indentCeiling
         case .listMenu, .styleMenu, .todo: block.type != .page
         case .select: true
         }
@@ -79,7 +78,7 @@ enum NoteSwipeStep: Equatable {
         switch self {
         case .listMenu: .list
         case .styleMenu: .style
-        default: nil
+        case .outdent, .todo, .select, .indent: nil
         }
     }
 }

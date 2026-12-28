@@ -1,9 +1,11 @@
 import { Pool, type PoolClient } from "pg";
+import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { assertKnownValue } from "../dbRowValidation.js";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantKind, getTenantOwnerUserId, holdSpaceOwner } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { withTransaction, requireSingleRow } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
+import { holdProjectOfRun } from "../projects/projectHold.js";
 import { AGENT_RUN_ERROR_CODES, type AgentRunErrorCode } from "./agentRunErrorCodes.js";
 import { publishAgentRunInvalidation } from "./agentRunInvalidation.js";
 import { raiseAgentHeartbeatProblem, raiseAgentRunProblem } from "../semp/agentProblems.js";
@@ -45,9 +47,9 @@ export interface AgentRunRow {
   startedAt: string;
   finishedAt: string | null;
   /**
-   * Who this run's writes are attributed to: the session user of a root run that supplied one, else the tenant's
-   * user; a delegated run copies its parent's. Agent actor identity is derived from this column alone, never from
-   * tool input.
+   * Who this run's writes are attributed to. In a personal tenant: the session user of a root run that supplied one,
+   * else the tenant's user; a delegated run copies its parent's. In a space: the space's active owner when the run was
+   * created. Agent actor identity is derived from this column alone, never from tool input.
    */
   actorUserId: string;
 }
@@ -122,12 +124,14 @@ export interface CreateAgentRunInput {
   heartbeatOccurrenceId?: string | null;
   /** When omitted and `parentRunId` is set, the parent's `thread_id` is copied, so every delegation inherits it. */
   threadId?: string | null;
+  /** The hand-off of the actor's personal tenant that starts this run of a space; at most one run has it. */
+  handoffId?: string;
   triggeredBy: TriggeredBy;
   unit?: AgentRunUnit;
   task: string;
   /**
-   * The session user creating a root run; when omitted, the tenant's user. Ignored for a delegated run, which
-   * inherits its parent's actor.
+   * The session user creating a root run; when omitted, the tenant's owner. Ignored for a delegated run, which
+   * inherits its parent's actor, and in a space, where the actor is the space's owner.
    */
   userId?: string;
 }
@@ -138,14 +142,22 @@ async function resolveActorUserId(
   parent: AgentRunRow | null,
   userId: string | undefined,
 ): Promise<string> {
-  if (parent) return parent.actorUserId;
-  if (userId) return userId;
-  const tenantUserId = await getTenantUserId(client);
-  if (!tenantUserId) throw new Error("Cannot create an agent run: the current tenant has no user");
-  return tenantUserId;
+  if ((await getTenantKind(client)) !== "space") {
+    if (parent) return parent.actorUserId;
+    if (userId) return userId;
+  }
+  await holdSpaceOwner(client);
+  const ownerUserId = await getTenantOwnerUserId(client);
+  if (!ownerUserId) throw new Error("Cannot create an agent run: the current tenant has no user");
+  return ownerUserId;
 }
 
 export async function createAgentRun(client: Pool | PoolClient, input: CreateAgentRunInput): Promise<AgentRunRow> {
+  // The holds on a project, and on a space's owner, have to last until the run is inserted: a bare pool gets one
+  // transaction.
+  if (client instanceof Pool && (input.projectItemId || (await getTenantKind(client)) === "space")) {
+    return withTransaction(client, (c) => createAgentRun(c, input));
+  }
   let parent: AgentRunRow | null = null;
   if (input.parentRunId) {
     parent = await getAgentRun(client, input.parentRunId);
@@ -154,10 +166,11 @@ export async function createAgentRun(client: Pool | PoolClient, input: CreateAge
     }
   }
   const actorUserId = await resolveActorUserId(client, parent, input.userId);
+  if (input.projectItemId && !(client instanceof Pool)) await holdProjectOfRun(client, input.projectItemId);
   const threadId = input.threadId === undefined ? (parent?.threadId ?? null) : input.threadId;
   const { rows } = await client.query<AgentRunDbRow>(
-    `INSERT INTO agent_runs (project_item_id, parent_run_id, heartbeat_id, retry_of_run_id, attempt, heartbeat_occurrence_id, thread_id, triggered_by, unit, task, actor_user_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    `INSERT INTO agent_runs (project_item_id, parent_run_id, heartbeat_id, retry_of_run_id, attempt, heartbeat_occurrence_id, thread_id, triggered_by, unit, task, actor_user_id, handoff_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      RETURNING ${AGENT_RUN_ROW_COLUMNS}`,
     [
       input.projectItemId ?? null,
@@ -171,6 +184,7 @@ export async function createAgentRun(client: Pool | PoolClient, input: CreateAge
       input.unit ?? "invocation",
       input.task,
       actorUserId,
+      input.handoffId ?? null,
     ],
   );
   const run = mapRow(requireSingleRow(rows, "agent_runs row"));
@@ -180,12 +194,18 @@ export async function createAgentRun(client: Pool | PoolClient, input: CreateAge
 
 /**
  * `null` when the run was already retried: the unique key on `(tenant_id, retry_of_run_id)` decides inside the
- * insert, so of two concurrent callers exactly one gets a row. The retry takes the retried run's actor.
+ * insert, so of two concurrent callers exactly one gets a row. The retry takes the retried run's actor, read after any
+ * running ownership transfer of a space committed.
  */
 export async function createChainedAgentRun(
   client: Pool | PoolClient,
   input: CreateAgentRunInput & { retryOfRunId: string },
 ): Promise<AgentRunRow | null> {
+  if (client instanceof Pool && (input.projectItemId || (await getTenantKind(client)) === "space")) {
+    return withTransaction(client, (c) => createChainedAgentRun(c, input));
+  }
+  await holdSpaceOwner(client);
+  if (input.projectItemId && !(client instanceof Pool)) await holdProjectOfRun(client, input.projectItemId);
   const { rows } = await client.query<AgentRunDbRow>(
     `INSERT INTO agent_runs (project_item_id, parent_run_id, heartbeat_id, retry_of_run_id, attempt, heartbeat_occurrence_id, thread_id, triggered_by, unit, task, actor_user_id)
      SELECT $2, $3, $4, r.id, $5, $6, $7, $8, $9, $10, r.actor_user_id
@@ -214,6 +234,17 @@ export async function createChainedAgentRun(
     throw new NotFoundError(`Agent run '${input.retryOfRunId}' not found`);
   }
   return null;
+}
+
+/** Every run of the tenant in scope whose actor is `fromUserId` gets `toUserId`. */
+export async function reassignAgentRunActor(
+  client: PoolClient,
+  input: { fromUserId: string; toUserId: string },
+): Promise<void> {
+  await client.query("UPDATE agent_runs SET actor_user_id = $2 WHERE actor_user_id = $1", [
+    input.fromUserId,
+    input.toUserId,
+  ]);
 }
 
 export async function getRetrySuccessorId(client: Pool | PoolClient, runId: string): Promise<string | null> {
@@ -258,7 +289,8 @@ export async function getRetryChainFirstRunId(client: Pool | PoolClient, runId: 
  * keeps the first outcome; the loser gets `false` (a normal outcome to log, not an error).
  *
  * An `error` close stores only the canonical `errorCode` (as both `error_code` and `result`), so no exception
- * text or user content stays in the row. Only a close this call performed announces the run.
+ * text or user content stays in the row. Only a close this call performed announces the run and, for the run of a
+ * hand-off, queues the report to the chat that handed it off; a bare pool gets one transaction for the two.
  */
 export function finishAgentRun(
   client: Pool | PoolClient,
@@ -283,13 +315,35 @@ export async function finishAgentRun(
   const detail = parseErrorDetail(errorDetail ?? null);
   const errorCode =
     status === "error" ? assertKnownValue(AGENT_RUN_ERROR_CODES, resultOrErrorCode ?? "", "error code") : null;
-  const updated = await client.query(
+  const close = { agentRunId, status, result: errorCode ?? resultOrErrorCode, errorCode, detail };
+  return client instanceof Pool
+    ? withTransaction(client, (c) => closeRunningRun(c, close))
+    : closeRunningRun(client, close);
+}
+
+async function closeRunningRun(
+  client: PoolClient,
+  close: {
+    agentRunId: string;
+    status: "done" | "error";
+    result: string | null;
+    errorCode: AgentRunErrorCode | null;
+    detail: Record<string, unknown> | null;
+  },
+): Promise<boolean> {
+  const { agentRunId } = close;
+  const updated = await client.query<{ handoff_id: string | null }>(
     `UPDATE agent_runs SET status = $2, result = $3, error_code = $4, error_detail = $5, finished_at = now()
-     WHERE id = $1 AND status = 'running'`,
-    [agentRunId, status, errorCode ?? resultOrErrorCode, errorCode, detail],
+     WHERE id = $1 AND status = 'running'
+     RETURNING handoff_id`,
+    [agentRunId, close.status, close.result, close.errorCode, close.detail],
   );
   if (updated.rowCount === 1) {
+    const { handoff_id: handoffId } = requireSingleRow(updated.rows, "closed agent_runs row");
     await publishAgentRunInvalidation(client, agentRunId);
+    if (handoffId !== null) {
+      await enqueueJob(client, CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT, { handoffId }, { maxAttempts: 5 });
+    }
     return true;
   }
   const { rows } = await client.query<{ status: string }>(`SELECT status FROM agent_runs WHERE id = $1`, [agentRunId]);
@@ -302,7 +356,8 @@ export async function finishAgentRun(
  * the run's `agents` problem land in the same transaction as the close.
  *
  * `transitionInstance` is the run id: a run leaves `running` once, so a replayed close is the same transition.
- * A lost close (`false`) writes nothing. Skips notification and problem when the tenant has no user.
+ * A lost close (`false`) writes nothing. Skips notification and problem when the tenant has no owner. A caller that
+ * locks a run before this call holds the owner of a space itself first (`holdSpaceOwner`).
  */
 export async function finishAgentRunWithErrorNotification(
   client: Pool | PoolClient,
@@ -315,9 +370,10 @@ export async function finishAgentRunWithErrorNotification(
   if (client instanceof Pool) {
     return withTransaction(client, (c) => finishAgentRunWithErrorNotification(c, agentRunId, errorCode, errorDetail));
   }
+  await holdSpaceOwner(client);
   const closed = await finishAgentRun(client, agentRunId, "error", errorCode, errorDetail);
   if (!closed) return false;
-  const userId = await getTenantUserId(client);
+  const userId = await getTenantOwnerUserId(client);
   if (!userId) return true;
   await writeNotification(client, {
     userId,
@@ -412,6 +468,19 @@ export async function getAgentRunsByIds(client: Pool | PoolClient, ids: string[]
   return rows.map(mapRow);
 }
 
+/** The runs started by the given hand-offs, by hand-off id. */
+export async function getAgentRunsOfHandoffs(
+  client: Pool | PoolClient,
+  handoffIds: readonly string[],
+): Promise<Map<string, AgentRunRow>> {
+  const { rows } = await client.query<AgentRunDbRow & { handoff_id: string }>(
+    `SELECT handoff_id, ${AGENT_RUN_ROW_COLUMNS}
+     FROM agent_runs WHERE handoff_id = ANY($1::uuid[])`,
+    [handoffIds],
+  );
+  return new Map(rows.map((row) => [row.handoff_id, mapRow(row)]));
+}
+
 export const AGENT_RUN_ROOT_MAX_HOPS = 32;
 
 /**
@@ -446,7 +515,8 @@ export async function listAgentRunsByHeartbeat(
 ): Promise<AgentRunRow[]> {
   const { rows } = await client.query<AgentRunDbRow>(
     `SELECT ${AGENT_RUN_ROW_COLUMNS}
-     FROM agent_runs WHERE heartbeat_id = $1 ORDER BY started_at DESC` + (limit !== undefined ? ` LIMIT $2` : ``),
+     FROM agent_runs WHERE heartbeat_id = $1 ORDER BY started_at DESC, id DESC` +
+      (limit !== undefined ? ` LIMIT $2` : ``),
     limit !== undefined ? [heartbeatId, limit] : [heartbeatId],
   );
   return rows.map(mapRow);

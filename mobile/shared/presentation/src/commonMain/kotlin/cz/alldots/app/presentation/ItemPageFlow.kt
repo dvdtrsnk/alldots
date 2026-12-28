@@ -31,9 +31,10 @@ internal class ItemPageFlow(
     /**
      * Reads the page again behind the one shown, after it may have changed elsewhere; nothing happens while the page is
      * read, saved or failed. A different version replaces the one shown; a failed read keeps it, as a quiet reread of
-     * the item does.
+     * the item does. A page nobody has begun to read, as the reread took the place of the item's first read, is loaded.
      */
     fun reread() {
+        if (host.state.page.status == PageStatus.LOADING && job?.isActive != true) return load()
         if (host.state.page.status != PageStatus.READY) return
         job?.cancel()
         job = host.scope.launch {

@@ -10,17 +10,7 @@ export interface McpModuleResult {
   mcpServers: DatabaseRow;
 }
 
-/**
- * Seeds the `mcpServers` system database. A server's credential lives in `external_credentials` keyed by
- * the item id, never as a property here.
- *
- * `connectionConfig` is a generic `json` property; its transport-specific shape is validated in
- * mcp/mcpConnectionConfig.ts, not by the schema engine.
- *
- * `syncStatus`/`lastSynced`/`syncError` are system-owned and written only by the "Synchronize tools"
- * action: the choke point refuses caller values for system keys and `assertValidProposalEnvelope`
- * refuses envelopes naming them, so sync is unreachable from proposals without MCP-specific code.
- */
+/** Seeds the "MCP" system project of a personal tenant, with its agent instructions, and the database it owns. */
 export async function seedMcpModuleInTransaction(
   client: PoolClient,
   projectsDatabaseId: string,
@@ -33,12 +23,29 @@ export async function seedMcpModuleInTransaction(
       agents: SYSTEM_PROJECT_AGENT_GUIDANCE_SEED_TEXTS[MCP_SERVERS_MODULE_ID],
     },
   });
+  return { mcpServers: await seedMcpServersDatabaseInTransaction(client, mcpProject.id) };
+}
 
+/**
+ * Seeds the `mcpServers` system database; a space has it without an owning project. A server's credential lives in
+ * `external_credentials` keyed by the item id, never as a property here.
+ *
+ * `connectionConfig` is a generic `json` property; its transport-specific shape is validated in
+ * mcp/mcpConnectionConfig.ts, not by the schema engine.
+ *
+ * `syncStatus`/`lastSynced`/`syncError` are system-owned and written only by the "Synchronize tools"
+ * action: the choke point refuses caller values for system keys and `assertValidProposalEnvelope`
+ * refuses envelopes naming them, so sync is unreachable from proposals without MCP-specific code.
+ */
+export async function seedMcpServersDatabaseInTransaction(
+  client: PoolClient,
+  ownerProjectItemId?: string,
+): Promise<DatabaseRow> {
   const mcpServers = await databasesStore.createDatabase(client, {
     name: "MCP servers",
     system: true,
     ownerModuleId: MCP_SERVERS_MODULE_ID,
-    ownerProjectItemId: mcpProject.id,
+    ownerProjectItemId,
   });
   await createProps(client, mcpServers.id, [
     { key: "name", name: "Name", type: "title", owner: "user" },
@@ -57,5 +64,5 @@ export async function seedMcpModuleInTransaction(
 
   await client.query(`UPDATE databases SET schema_locked = true WHERE id = $1`, [mcpServers.id]);
 
-  return { mcpServers };
+  return mcpServers;
 }

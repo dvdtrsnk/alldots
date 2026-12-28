@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { EMAIL_PATTERN, MAX_EMAIL_LENGTH } from "../auth/authActions.js";
+import { isStorableEmail } from "../auth/authActions.js";
 import { normalizeEmail } from "../auth/emailNormalization.js";
 import { generateOpaqueToken } from "../auth/token.js";
 import { getUserById } from "../auth/usersStore.js";
@@ -99,7 +99,7 @@ export interface CreatedInvite {
  */
 export async function createInvite(client: PoolClient, input: CreateInviteInput): Promise<CreatedInvite> {
   const email = normalizeEmail(input.email);
-  if (email.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(email)) {
+  if (!isStorableEmail(email)) {
     throw new ValidationError("'email' must be a valid email address", { field: "email" });
   }
 
@@ -133,14 +133,12 @@ export async function createInvite(client: PoolClient, input: CreateInviteInput)
     // The invited person has no account yet, so the mail follows the creating admin's language.
     const locale = (await getUserById(client, input.invitedBy))?.locale ?? "en";
     runAfterCommit(client, () => {
-      void mailer
-        .sendInviteEmail({ to: invite.email, inviteUrl, expiresAt: invite.expiresAt, locale })
-        .catch((err: unknown) => {
-          logger.error(
-            { inviteId: invite.id, ...describeMailFailure(err) },
-            "createInvite: failed to send the invitation email",
-          );
-        });
+      void mailer.sendInviteEmail({ to: invite.email, inviteUrl, locale }).catch((err: unknown) => {
+        logger.error(
+          { inviteId: invite.id, ...describeMailFailure(err) },
+          "createInvite: failed to send the invitation email",
+        );
+      });
     });
   }
 

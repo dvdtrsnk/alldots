@@ -3,9 +3,12 @@ import { requireSingleRow } from "../db/pool.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import type { CreatedBy, ViewRow } from "../types.js";
 import { assertKnownValue } from "../dbRowValidation.js";
+import { itemIdOfCondition } from "../views/filterConditionItem.js";
+import type { FilterNode } from "../views/filterTree.js";
 import { parseViewConfig, type ViewConfig } from "../views/viewConfig.js";
 import { getDatabase } from "./databasesStore.js";
-import { getItemsByIds } from "./itemsStore.js";
+import { getItemsByIds, holdItems } from "./itemsStore.js";
+import { isUniqueViolation } from "./propertiesStore.js";
 import {
   getViewTypeDefinition,
   isBuiltinViewType,
@@ -41,11 +44,6 @@ function mapViewRow(row: ViewDbRow): ViewRow {
     createdBy: assertKnownValue(CREATED_BY_VALUES, row.created_by, "view created_by"),
     creatorProjectItemId: row.creator_project_item_id,
   };
-}
-
-function isUniqueViolation(err: unknown, constraint: string): boolean {
-  const pgErr = err as { code?: string; constraint?: string };
-  return pgErr?.code === "23505" && pgErr?.constraint === constraint;
 }
 
 /** Runs a view type's registered `configSchema` and `service.validateConfig`, on both create and patch. */
@@ -86,6 +84,45 @@ async function validateViewTypeConfig(
         `Invalid config for view type '${type}': '${field}' does not reference an existing item`,
         { field: `config.${field}` },
       );
+    }
+  }
+}
+
+/** The items a view's filter and its type's reference fields name. */
+function namedItemIds(type: string, config: ViewConfig, viewTypeRegistry: ViewTypeRegistry): Set<string> {
+  const ids = new Set<string>();
+  const collect = (node: FilterNode): void => {
+    switch (node.type) {
+      case "and":
+      case "or":
+        node.nodes.forEach(collect);
+        break;
+      case "not":
+        collect(node.node);
+        break;
+      default: {
+        const id = itemIdOfCondition(node);
+        if (id !== null) ids.add(id);
+      }
+    }
+  };
+  if (config.filter) collect(config.filter);
+  for (const field of getViewTypeDefinition(viewTypeRegistry, type)?.referenceFields?.itemIds ?? []) {
+    const value = config[field];
+    if (typeof value === "string") ids.add(value.toLowerCase());
+  }
+  return ids;
+}
+
+/**
+ * Holds the items `config` names, which no foreign key ties to the view, and refuses one that is not there. An item
+ * the stored configuration already named may be gone.
+ */
+async function holdNamedItems(client: PoolClient, named: Set<string>, storedNamed: Set<string>): Promise<void> {
+  const held = new Set((await holdItems(client, [...named])).map((item) => item.id));
+  for (const id of named) {
+    if (!held.has(id) && !storedNamed.has(id)) {
+      throw new ValidationError("The view names an item that does not exist", { field: "config" });
     }
   }
 }
@@ -143,6 +180,7 @@ export async function createView(
   }
 
   await validateViewTypeConfig(client, input.type, config, viewTypeRegistry);
+  await holdNamedItems(client, namedItemIds(input.type, config, viewTypeRegistry), new Set());
 
   try {
     const { rows } = await client.query<ViewDbRow>(
@@ -179,15 +217,21 @@ export async function getView(client: PoolClient, id: string): Promise<ViewRow |
   return rows[0] ? mapViewRow(rows[0]) : null;
 }
 
+/** Holds the row lock until the caller's transaction ends, so a guard or merge decided on it cannot go stale. */
+export async function getViewForUpdate(client: PoolClient, id: string): Promise<ViewRow | null> {
+  const { rows } = await client.query<ViewDbRow>(`SELECT ${VIEW_COLUMNS} FROM views WHERE id = $1 FOR UPDATE`, [id]);
+  return rows[0] ? mapViewRow(rows[0]) : null;
+}
+
 async function requireView(client: PoolClient, id: string): Promise<ViewRow> {
-  const view = await getView(client, id);
+  const view = await getViewForUpdate(client, id);
   if (!view) throw new NotFoundError(`View ${id} not found`);
   return view;
 }
 
 export async function listViewsByDatabase(client: PoolClient, databaseId: string): Promise<ViewRow[]> {
   const { rows } = await client.query<ViewDbRow>(
-    `SELECT ${VIEW_COLUMNS} FROM views WHERE database_id = $1 ORDER BY name`,
+    `SELECT ${VIEW_COLUMNS} FROM views WHERE database_id = $1 ORDER BY name, id`,
     [databaseId],
   );
   return rows.map(mapViewRow);
@@ -195,7 +239,7 @@ export async function listViewsByDatabase(client: PoolClient, databaseId: string
 
 export async function listCuratedViews(client: PoolClient): Promise<ViewRow[]> {
   const { rows } = await client.query<ViewDbRow>(
-    `SELECT ${VIEW_COLUMNS} FROM views WHERE database_id IS NULL ORDER BY name`,
+    `SELECT ${VIEW_COLUMNS} FROM views WHERE database_id IS NULL ORDER BY name, id`,
   );
   return rows.map(mapViewRow);
 }
@@ -230,6 +274,11 @@ export async function patchView(
       });
     }
     await validateViewTypeConfig(client, view.type, nextConfig, viewTypeRegistry);
+    await holdNamedItems(
+      client,
+      namedItemIds(view.type, nextConfig, viewTypeRegistry),
+      namedItemIds(view.type, parseViewConfig(view.config), viewTypeRegistry),
+    );
   }
 
   const sets: string[] = [];

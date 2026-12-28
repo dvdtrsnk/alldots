@@ -8,7 +8,6 @@ struct InvitedAttendeeRow: View {
 
     // MARK: - Dependencies
     let attendee: AttendanceAttendee
-    let attendance: ItemAttendance
     let opensPeople: Bool
     let send: (ItemDetailsAction) -> Void
     /// Asks for a change of the invitees, which a recurring event confirms first.
@@ -18,7 +17,7 @@ struct InvitedAttendeeRow: View {
     var body: some View {
         content
             .swipeActions(edge: .trailing) {
-                if let address = InviteeChange.removableAddress(of: attendee, in: attendance) {
+                if let address = attendee.removalAddress {
                     Button(role: .destructive) { change(.remove(address: address)) } label: {
                         Label { Text("details.invitees.remove", bundle: .module) } icon: { Image(systemName: "trash") }
                     }

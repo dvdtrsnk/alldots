@@ -337,6 +337,7 @@ private extension CalendarTimelineView {
                 Text(
                     String(
                         format: String(localized: "calendar.sleep.prep", bundle: .module),
+                        locale: .current,
                         CalendarDates.clock(minutes: minutes)
                     )
                 )

@@ -11,7 +11,8 @@ import type { ItemRow, PropertyRow } from "../types.js";
 import { ValidationError } from "../errors.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { listPropertiesByDatabases } from "./propertiesStore.js";
-import { projectItemForRead } from "./hooks.js";
+import { listSpaceTargets } from "../projectTransfer/personalSpaceLinksStore.js";
+import { projectItemsForRead } from "./itemReadProjection.js";
 import { listUnreadableDatabaseIds, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { itemIdsLinkedToDatabases } from "../agentGrants/inheritedSensitivity.js";
 import {
@@ -42,6 +43,8 @@ export interface RelationExpansionOptions {
    * database in `unreadableDatabaseIds`. Set for an agent's project only.
    */
   hideInheritedSensitiveTargets?: boolean;
+  /** Leaves out the targets in shared projects. Set for every reader but the person. */
+  hidePointerTargets?: boolean;
 }
 /**
  * Hides relation targets in databases the reader may not read, and for an agent's project the targets
@@ -60,6 +63,7 @@ export async function expansionForReader(
     closedDatabaseIds: await listClosedAppModuleDatabaseIds(client, { lock: "" }),
     hideAppModuleSatellites: true,
     ...(typeof reader === "string" ? { hideInheritedSensitiveTargets: true } : {}),
+    ...(typeof reader === "object" && "person" in reader ? {} : { hidePointerTargets: true }),
   };
 }
 
@@ -188,26 +192,28 @@ export async function expandItemRelations(
     created_at: Date;
     updated_at: Date;
     version: string;
+    created_by: string | null;
+    last_edited_by: string | null;
   }>(
-    `SELECT i.id,i.database_id,i.properties,i.computed,i.created_at,i.updated_at,i.version FROM items i
+    `SELECT i.id,i.database_id,i.properties,i.computed,i.created_at,i.updated_at,i.version,i.created_by,i.last_edited_by FROM items i
      JOIN databases db ON db.id=i.database_id AND db.archived_at IS NULL
      WHERE i.id=ANY($1::uuid[]) AND i.database_id=ANY($2::uuid[]) AND i.deleted_at IS NULL`,
     [[...new Set(edgeRows.map((e) => e.target_id))], targetDbIds],
   );
-  const targets = targetRows.rows.map((row) =>
-    projectItemForRead(
-      {
-        id: row.id,
-        databaseId: row.database_id,
-        properties: jsonObject.parse(row.properties),
-        computed: jsonObject.parse(row.computed),
-        createdAt: row.created_at.toISOString(),
-        updatedAt: row.updated_at.toISOString(),
-        deletedAt: null,
-        version: row.version,
-      },
-      dbs.get(row.database_id)?.owner_module_id ?? null,
-    ),
+  const targets = await projectItemsForRead(
+    client,
+    targetRows.rows.map((row): ItemRow => ({
+      id: row.id,
+      databaseId: row.database_id,
+      properties: jsonObject.parse(row.properties),
+      computed: jsonObject.parse(row.computed),
+      createdAt: row.created_at.toISOString(),
+      updatedAt: row.updated_at.toISOString(),
+      deletedAt: null,
+      version: row.version,
+      createdBy: row.created_by,
+      lastEditedBy: row.last_edited_by,
+    })),
   );
   const byId = new Map(targets.map((item) => [item.id, item]));
   const unreadable = options.unreadableDatabaseIds ?? new Set<string>();
@@ -333,6 +339,14 @@ export async function expandItemRelations(
     metadata[entry.key] = { blobId: row.id, byteSize: row.byte_size, mimeType: row.mime_type, filename: row.filename };
     blobs.set(entry.itemId, metadata);
   }
+  // An agent and an external client read none: they act in one tenant.
+  const spaceTargets = options.hidePointerTargets
+    ? []
+    : await listSpaceTargets(
+        client,
+        items.map((item) => item.id),
+        propertyIds,
+      );
   return items.map((item) => {
     const relations: Record<string, ItemRelationTarget[]> = {};
     const relationsTruncated: string[] = [];
@@ -343,7 +357,8 @@ export async function expandItemRelations(
           edge.property_id === property.id &&
           byId.get(edge.target_id)?.databaseId === targetDatabase(property),
       );
-      if (visible.length > 50) relationsTruncated.push(property.key);
+      const elsewhere = spaceTargets.filter((entry) => entry.itemId === item.id && entry.propertyId === property.id);
+      if (visible.length + elsewhere.length > 50) relationsTruncated.push(property.key);
       relations[property.key] = visible.slice(0, 50).map((edge): ItemRelationTarget => {
         const target = byId.get(edge.target_id)!;
         if (unreadable.has(target.databaseId) || hiddenInherited.has(target.id)) return { id: target.id, hidden: true };
@@ -379,10 +394,16 @@ export async function expandItemRelations(
           title: typeof target.properties[titleKey] === "string" ? String(target.properties[titleKey]) : "",
           ...look,
           metadata: edge.metadata,
+          ...(target.sharedRecord === undefined ? {} : { sharedRecord: target.sharedRecord }),
           ...(projection.length ? { properties: values } : {}),
           ...(Object.keys(targetBlobs).length ? { blobs: targetBlobs } : {}),
         };
       });
+      relations[property.key]!.push(
+        ...elsewhere
+          .slice(0, 50 - relations[property.key]!.length)
+          .map((entry) => ({ id: entry.targetId, spaceId: entry.spaceId })),
+      );
     }
     return { ...item, relations, relationsTruncated };
   });

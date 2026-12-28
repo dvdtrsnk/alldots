@@ -129,6 +129,14 @@ describe("createPyannoteDiarizationProvider", () => {
     ["a link-local address beyond the fe80 prefix", "https://[febf::1]/presigned"],
     ["an IPv4-mapped IPv6 loopback address", "https://[::ffff:127.0.0.1]/presigned"],
     ["an IPv4-mapped IPv6 private address", "https://[::ffff:192.168.1.5]/presigned"],
+    ["a NAT64 address embedding a loopback address", "https://[64:ff9b::7f00:1]/presigned"],
+    ["an IPv6 multicast address", "https://[ff02::1]/presigned"],
+    ["a carrier-grade NAT address", "https://100.64.0.1/presigned"],
+    ["the top of the carrier-grade NAT range", "https://100.127.255.254/presigned"],
+    ["an IETF protocol assignment address", "https://192.0.0.1/presigned"],
+    ["a benchmarking address", "https://198.18.0.1/presigned"],
+    ["an IPv4 multicast address", "https://224.0.0.1/presigned"],
+    ["a reserved class E address", "https://240.0.0.1/presigned"],
   ])("rejects a presigned upload URL that targets %s", (_label, url) => {
     it("without uploading to it", async () => {
       const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ url })));
@@ -138,6 +146,77 @@ describe("createPyannoteDiarizationProvider", () => {
         AudioProviderCallError,
       );
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.each(["https://100.63.255.255/presigned", "https://198.20.0.1/presigned", "https://192.0.1.1/presigned"])(
+    "accepts the public address just outside a reserved range: %s",
+    async (url) => {
+      vi.useFakeTimers();
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ url })))
+        .mockResolvedValueOnce(new Response(null, { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ jobId: "job-1" })))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ status: "succeeded", output: { diarization: [] } })));
+      vi.stubGlobal("fetch", fetchMock);
+      const pending = createPyannoteDiarizationProvider("test-key").diarize(REQUEST);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(pending).resolves.toEqual([]);
+      expect(fetchMock).toHaveBeenNthCalledWith(2, url, expect.any(Object));
+    },
+  );
+
+  it("does not follow a redirect of the presigned upload", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ url: "https://upload.example/presigned" })))
+      .mockRejectedValueOnce(new TypeError("fetch failed"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(createPyannoteDiarizationProvider("test-key").diarize(REQUEST)).rejects.toBeInstanceOf(
+      AudioProviderCallError,
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "https://upload.example/presigned",
+      expect.objectContaining({ method: "PUT", redirect: "error" }),
+    );
+  });
+
+  describe.each([
+    ["the media upload request", 0],
+    ["the upload PUT", 1],
+    ["the diarize request", 2],
+    ["the job poll", 3],
+  ])("when %s answers with an error status", (_label, failingStep) => {
+    it("cancels the response body and reports the status only", async () => {
+      vi.useFakeTimers();
+      let cancelled = false;
+      const failure = new Response(
+        new ReadableStream({
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        { status: 503 },
+      );
+      const steps: Array<() => Response> = [
+        () => new Response(JSON.stringify({ url: "https://upload.example/presigned" })),
+        () => new Response(null, { status: 200 }),
+        () => new Response(JSON.stringify({ jobId: "job-1" })),
+      ];
+      const fetchMock = vi.fn(async () => {
+        const index = fetchMock.mock.calls.length - 1;
+        return index === failingStep ? failure : (steps[index] ?? steps[0]!)();
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = createPyannoteDiarizationProvider("test-key").diarize(REQUEST);
+      const rejection = expect(pending).rejects.toThrow(/^pyannoteAI .*responded with HTTP 503$/);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await rejection;
+      expect(cancelled).toBe(true);
     });
   });
 

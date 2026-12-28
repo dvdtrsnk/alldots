@@ -44,7 +44,7 @@ class SempSDKTest {
         thread.close()
         sdk.bubbleViewModel().close()
         sdk.statusViewModel().close()
-        sdk.approvalsViewModel().close()
+        sdk.approvalsViewModel(null, null).close()
         sdk.runViewModel("r1", null).close()
         sdk.projectAgentViewModel("p1").close()
     }
@@ -53,7 +53,7 @@ class SempSDKTest {
         val sdk = HomeSDK().semp
         val chats = sdk.chatsViewModel()
         val status = sdk.statusViewModel()
-        val approvals = sdk.approvalsViewModel()
+        val approvals = sdk.approvalsViewModel(null, null)
         val run = sdk.runViewModel("r1", null)
         val agent = sdk.projectAgentViewModel("p1")
         val thread = sdk.threadViewModel(SempThreadStart.EXISTING, "t1", null, null, null)
@@ -70,13 +70,14 @@ class SempSDKTest {
         listOf(chats, status, approvals, run, agent, thread).forEach { it.close() }
     }
 
-    @Test fun `the session of the bubble is shared by the screens of one SDK and not by another`() =
+    @Test fun `the session of the bubble is shared by the screens of one window and not by another`() =
         runTest(dispatcher) {
             val sdk = HomeSDK().semp
             val other = HomeSDK().semp
             val bubble = sdk.bubbleViewModel()
             val sameWindow = sdk.threadViewModel(SempThreadStart.NEW, null, null, null, null)
             val otherWindow = other.threadViewModel(SempThreadStart.NEW, null, null, null, null)
+            val windowOfTheSameSDK = sdk.forWindow().threadViewModel(SempThreadStart.NEW, null, null, null, null)
             runCurrent()
 
             bubble.onAction(
@@ -90,6 +91,7 @@ class SempSDKTest {
 
             assertEquals(1, sameWindow.state.value.attachments.size)
             assertTrue(otherWindow.state.value.attachments.isEmpty())
-            listOf(bubble, sameWindow, otherWindow).forEach { it.close() }
+            assertTrue(windowOfTheSameSDK.state.value.attachments.isEmpty())
+            listOf(bubble, sameWindow, otherWindow, windowOfTheSameSDK).forEach { it.close() }
         }
 }

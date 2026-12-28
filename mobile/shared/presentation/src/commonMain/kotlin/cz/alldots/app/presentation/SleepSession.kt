@@ -41,7 +41,13 @@ internal class SleepSession(
     val useCases: SleepUseCases,
     private val publishState: (SleepState) -> Unit,
 ) {
-    private var job: Job? = null
+    private var loading: Job? = null
+    private var writing: Job? = null
+    private var rereading: Job? = null
+    private var rereadWaits = false
+
+    /** Whether a change was made elsewhere during the load, which may have read what was before it. */
+    private var changedWhileLoading = false
     var overview: SleepOverview? = null
     private var phase = SleepPhase.LOADING
     private var loadFailure: FailureKind? = null
@@ -58,19 +64,42 @@ internal class SleepSession(
     /** The night on the night view, until the view is left or the night is written; a refresh never replaces it. */
     var nightDraft: SleepDraftEdit? = null
 
-    /** Writes of a draft that were asked for while another write ran; they run in turn, none is dropped. */
-    private val waiting = ArrayDeque<() -> Unit>()
+    /**
+     * The night whose commit waits for a write to end, so that leaving the night view meanwhile does not lose it, and how
+     * many commits wait.
+     */
+    var waitingNight: SleepDraftEdit? = null
+    var waitingNightCommits = 0
+
+    /**
+     * The skipped triggers of the night asked for last, while their write waits or runs; a refresh shows them on top of
+     * the server's night until that write is over.
+     */
+    var pendingSkippedTriggers: PendingSkippedTriggers? = null
+
+    /** The skipped triggers of the night as the server last confirmed them, which a failed trigger write restores. */
+    var savedSkippedTriggers: List<String>? = null
+
+    /** What was asked for while another write ran (a draft write, a commit of the settings); it runs in turn. */
+    val waiting = ArrayDeque<() -> Unit>()
     private var saveFailed = false
     private var saveFailure: FailureKind? = null
 
     fun load() {
-        job?.cancel()
+        loading?.cancel()
+        writing?.cancel()
+        rereading?.cancel()
+        rereadWaits = false
+        changedWhileLoading = false
         waiting.clear()
+        waitingNight = null
+        waitingNightCommits = 0
+        pendingSkippedTriggers = null
         phase = SleepPhase.LOADING
         loadFailure = null
         saving = false
         publish()
-        job = scope.launch {
+        loading = scope.launch {
             val result = attempt { useCases.load(nightDay) }
             ensureActive()
             when (result) {
@@ -80,6 +109,37 @@ internal class SleepSession(
                     loadFailure = result.kind
                 }
             }
+            publish()
+            loading = null
+            if (changedWhileLoading) reread()
+        }
+    }
+
+    /**
+     * Reads the overview again after a change made elsewhere, in place. While a load or a write runs it waits its turn, a
+     * write that begins meanwhile stops it and reads after itself, and a read that fails leaves what is shown. A night's
+     * draft the person did not touch follows the night.
+     */
+    fun reread() {
+        changedWhileLoading = loading?.isActive == true
+        if (changedWhileLoading || overview == null) return
+        if (saving) {
+            if (!rereadWaits) {
+                rereadWaits = true
+                afterWrite {
+                    rereadWaits = false
+                    reread()
+                }
+            }
+            return
+        }
+        rereading?.cancel()
+        rereading = scope.launch {
+            val result = attempt { useCases.load(nightDay) }
+            ensureActive()
+            if (saving || result !is Attempt.Done) return@launch
+            nightDraft = nightDraft?.takeIf { it.current != it.original }
+            show(result.value)
             publish()
         }
     }
@@ -108,8 +168,9 @@ internal class SleepSession(
     /**
      * Writes one change and reads the overview again. A refused or failed write keeps the shown overview and sets
      * [SleepState.saveFailure]; [onFailed] undoes what was shown ahead of the write, and [onDone] runs only after a
-     * successful write, before the overview is read again. While another write runs, a write that [waits] takes its
-     * turn after it and any other is ignored.
+     * successful write, before the overview is read again. A failed read after a successful write is a load failure
+     * ([SleepPhase.ERROR]), not a save failure. While another write runs, a write that [waits] takes its turn after it
+     * and any other is ignored.
      */
     fun <T> write(
         waits: Boolean = false,
@@ -123,11 +184,18 @@ internal class SleepSession(
             publish()
             return
         }
+        // A read that began before the write could answer after it with what was before.
+        val isLoading = loading?.isActive == true
+        val missed = isLoading || rereading?.isActive == true
+        loading?.cancel()
+        rereading?.cancel()
+        // What was loaded before stays on screen, and is read again after the write.
+        if (isLoading) phase = SleepPhase.READY
         saving = true
         saveFailed = false
         saveFailure = null
         publish()
-        job = scope.launch {
+        writing = scope.launch {
             val result = attempt(block)
             ensureActive()
             when (result) {
@@ -141,9 +209,11 @@ internal class SleepSession(
                     saveFailure = result.kind
                     saving = false
                     publish()
+                    // A write that succeeds has read the overview again; after a failed one the read it stopped is due.
+                    if (missed) afterWrite { reread() }
                 }
             }
-            waiting.removeFirstOrNull()?.invoke()
+            while (!saving) (waiting.removeFirstOrNull() ?: break)()
         }
     }
 
@@ -167,8 +237,8 @@ internal class SleepSession(
         when (result) {
             is Attempt.Done -> show(result.value)
             is Attempt.Failed -> {
-                saveFailed = true
-                saveFailure = result.kind
+                phase = SleepPhase.ERROR
+                loadFailure = result.kind
             }
         }
         saving = false
@@ -176,24 +246,39 @@ internal class SleepSession(
         publish()
     }
 
-    /** Shows [loaded], with the settings the person changed and has not written still on top of the server's. */
+    /**
+     * Shows [loaded], with the settings the person changed and has not written, and the skipped triggers still being
+     * written, on top of the server's.
+     */
     private fun show(loaded: SleepOverview) {
         val shown = overview?.settings
         val saved = savedSettings
         val unwritten = if (shown != null && saved != null) shown.differencesFrom(saved) else null
         savedSettings = loaded.settings
-        overview = if (unwritten == null) loaded else loaded.copy(settings = unwritten.applyTo(loaded.settings))
+        savedSkippedTriggers = loaded.night?.skippedTriggerIds
+        val withSettings = if (unwritten == null) loaded else loaded.copy(settings = unwritten.applyTo(loaded.settings))
+        val skipped = pendingSkippedTriggers?.ids
+        val night = withSettings.night
+        overview = if (skipped == null || night == null) {
+            withSettings
+        } else {
+            withSettings.copy(night = night.copy(skippedTriggerIds = skipped))
+        }
         phase = SleepPhase.READY
         loadFailure = null
         ensureNightDraft()
     }
 
-    /** The night view always has a draft: the night as the server resolves it, or the plan's, else the base night. */
+    /**
+     * The night view always has a draft: the one that waits to be written, else the night as the server resolves it, or
+     * the plan's, or the base night.
+     */
     private fun ensureNightDraft() {
         val current = overview ?: return
         if (screen == SleepScreen.NIGHT && nightDraft == null) {
-            val draft = SleepDrafts.ofNight(current.night, current.plans)
-            nightDraft = SleepDraftEdit(planId = null, isNight = true, original = draft, current = draft)
+            nightDraft = waitingNight ?: SleepDrafts.ofNight(current.night, current.plans).let {
+                SleepDraftEdit(planId = null, isNight = true, original = it, current = it)
+            }
         }
     }
 }
@@ -226,6 +311,8 @@ private fun SleepState.withData(data: SleepOverview, editing: SleepDraftEdit?, n
         goalMinutes = goal,
         prepReminder = settings.prepReminder,
         prepReminderMinutes = settings.prepReminderMinutes,
+        turnsOffSleepFocus = settings.turnsOffSleepFocus,
+        shortcutTriggers = settings.shortcutTriggers.map { it.toItem() },
         goalOptions = SleepRules.GOALS,
         reminderLeadOptions = SleepRules.REMINDER_LEADS,
         plans = plans.map { it.toItem() },
@@ -234,3 +321,6 @@ private fun SleepState.withData(data: SleepOverview, editing: SleepDraftEdit?, n
         nightDraft = nightEdit?.toState(plans, goal),
     )
 }
+
+/** The skipped triggers of one toggle, compared by identity so that two toggles with the same list stay apart. */
+internal class PendingSkippedTriggers(val ids: List<String>)

@@ -23,6 +23,14 @@ class ScheduleRulesTest {
         assertNull(ScheduleRules.lengthMinutes(timed.copy(timeFrom = null)))
     }
 
+    @Test fun `the length counts the days between the start and the end`() {
+        val night = Schedule("2026-12-31", "22:00", "02:00", endDate = "2027-01-01")
+        assertEquals(240, ScheduleRules.lengthMinutes(night))
+        assertEquals(240 + 24 * 60, ScheduleRules.lengthMinutes(night.copy(endDate = "2027-01-02")))
+        assertEquals(90, ScheduleRules.lengthMinutes(timed.copy(endDate = timed.date)))
+        assertEquals(night.copy(timeFrom = "23:00", timeTo = "03:00"), ScheduleRules.withTimeFrom(night, "23:00"))
+    }
+
     @Test fun `removing the date removes every time`() {
         assertEquals(Schedule(null, null, null), ScheduleRules.withDate(timed, null))
     }
@@ -48,6 +56,26 @@ class ScheduleRulesTest {
         assertEquals("14:05", ScheduleRules.withTimeTo(timed, "14:00").timeTo)
         assertEquals("18:00", ScheduleRules.withTimeTo(timed, "18:00").timeTo)
         assertNull(ScheduleRules.withTimeTo(timed, null).timeTo)
+    }
+
+    @Test fun `a single-day item that starts at the last pickable minute gets no end that is not after its start`() {
+        val late = Schedule("2026-10-16", "23:55", null)
+        assertEquals(late, ScheduleRules.withDefaultEnd(late))
+        assertEquals(late, ScheduleRules.withTimeTo(late, "00:00"))
+        assertEquals(late, ScheduleRules.withTimeTo(late, "23:59"))
+        assertEquals(late, ScheduleRules.withTimeFrom(Schedule("2026-10-16", "23:00", "23:30"), "23:55"))
+    }
+
+    @Test fun `an item starting shortly before the last pickable minute still gets an end after its start`() {
+        val late = Schedule("2026-10-16", "23:50", null)
+        assertEquals("23:55", ScheduleRules.withDefaultEnd(late).timeTo)
+        assertEquals("23:55", ScheduleRules.withTimeTo(late, "00:00").timeTo)
+    }
+
+    @Test fun `a multi-day event keeps an end that equals its start`() {
+        val span = Schedule("2026-10-16", "23:55", null, endDate = "2026-10-17")
+        assertEquals("23:55", ScheduleRules.withDefaultEnd(span).timeTo)
+        assertEquals("23:55", ScheduleRules.withTimeTo(span, "00:00").timeTo)
     }
 
     @Test fun `an end without a start changes nothing`() {

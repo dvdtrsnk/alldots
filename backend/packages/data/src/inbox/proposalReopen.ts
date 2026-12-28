@@ -8,6 +8,7 @@ import { enqueueJournalInboxRecomputeForProposal } from "./journalInboxCompute.j
 import { adoptCreatedNewOptions } from "./proposalNewOptions.js";
 import { lockLiveProposal, type ProposalActionConfig } from "./proposalActions.js";
 import { assertProposalVersion, incompatibleStatusError } from "./proposalPreconditions.js";
+import { CardInSpaceSignal, readSpaceConfirmMark } from "./spaceConfirmMark.js";
 import { envelopeAllowsRestore } from "./proposalReferenceInvalidation.js";
 import { undoConfirmedProposalWithClient, type KeptItem } from "./undoConfirmedProposal.js";
 
@@ -15,7 +16,10 @@ import { undoConfirmedProposalWithClient, type KeptItem } from "./undoConfirmedP
 // functions, so the import cycle is harmless at module load.
 
 export interface ReopenProposalInput {
-  /** A value other than the card's `updatedAt` refuses reopening a `rejected` or `confirmed` card (`ConflictError`). */
+  /**
+   * A value other than the card's current `version` (the decimal counter string of the card row) refuses reopening a
+   * `rejected` or `confirmed` card (`ConflictError`).
+   */
   ifVersion?: string;
 }
 
@@ -27,14 +31,14 @@ export interface ReopenProposalResult {
 
 /**
  * True when the card still holds the `sourceDeleted` reason it had when discarded and that Inbox item is still
- * deleted. Discarding writes only status and history; a source restored while the card was locked never cleared the
- * reason, because the tick skips locked cards.
+ * deleted (`getItemsByIds` leaves out trashed rows). Discarding writes only status and history; a source restored while
+ * the card was locked never cleared the reason, because the tick skips locked cards.
  */
 async function holdsLiveSourceDeletion(client: PoolClient, proposal: ItemRow): Promise<boolean> {
   const reason = invalidReasonSchema.safeParse(proposal.properties.invalidReason);
   if (!reason.success || reason.data.code !== "sourceDeleted") return false;
   const [source] = await itemsStore.getItemsByIds(client, [reason.data.itemId]);
-  return source === undefined || source.deletedAt !== null;
+  return source === undefined;
 }
 
 export interface ConfirmationReversal {
@@ -65,6 +69,7 @@ export async function reverseConfirmationWithClient(
  * this is the only transition out of `rejected`. `confirmed` first reverses its writes
  * (`undoConfirmedProposalWithClient`) and adopts the options it created; a moved attachment's Files item is returned
  * in `keptItems`. Other statuses are a 400 on `status`, judged before `ifVersion` (409).
+ * A card confirmed into a space raises `CardInSpaceSignal`: `reopenProposalFromSpace` undoes it.
  */
 export async function reopenProposalWithClient(
   client: PoolClient,
@@ -79,6 +84,7 @@ export async function reopenProposalWithClient(
   if (status !== "rejected" && status !== "confirmed") {
     throw incompatibleStatusError(`Cannot reopen a proposal in status '${String(status)}'`, status);
   }
+  if (status === "confirmed" && readSpaceConfirmMark(proposal) !== null) throw new CardInSpaceSignal(proposal.id);
   assertProposalVersion(proposal, input.ifVersion);
 
   const history = appendHistoryEntry(proposal.properties.history, "Reopened by user.", "user", { kind: "reopened" });

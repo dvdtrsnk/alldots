@@ -4,11 +4,13 @@ import { currentTenantScope, runInTenant, type TenantScope } from "@alldots/shar
 import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
 import {
   createRuntimeRolePool,
+  createTestSpace,
   createTestTenant,
   getTenantZeroId,
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
+import { createUser } from "../auth/usersStore.js";
 import { createDatabase } from "../chokePoint/databasesStore.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
@@ -179,6 +181,26 @@ describe("mail live-sync root across tenants (issue #990)", () => {
     expect(errors[0]).toMatchObject({ id: "*", phase: "discover" });
     expect(String((errors[0]?.err as Error).message)).toContain(MAILBOXES_MODULE_ID);
     expect(byAccount.get(m0)?.starts).toHaveLength(1);
+
+    await root.stop();
+  });
+
+  it("passes a space by without an error and hosts the mailboxes of the persons", async () => {
+    const owner = await createUser(pool, {
+      email: "owner@example.test",
+      passwordHash: "unused",
+      tenantId: getTenantZeroId(),
+    });
+    await createTestSpace(pool, { ownerUserId: owner.id });
+    const m0 = await addMailboxToTenantZero(dataPool!);
+    const errors: string[] = [];
+    const { factory, byAccount } = spyFactory();
+    const root = createMailLiveSyncRoot(dataPool!, factory, { onLifecycleError: (_id, phase) => errors.push(phase) });
+
+    await root.reconcileOnce();
+
+    expect(errors).toEqual([]);
+    expect([...byAccount.keys()]).toEqual([m0]);
 
     await root.stop();
   });

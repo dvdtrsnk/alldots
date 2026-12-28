@@ -6,8 +6,8 @@ agent runtime. `backend/` is a pnpm workspace (`packages/`, `services/`),
 `web/` is React + TypeScript on Vite, and `mobile/` holds the native apps
 (placeholder screens for now): Kotlin Multiplatform in `mobile/shared/` owns
 everything from the screen ViewModels down, `mobile/android/` renders them with
-Jetpack Compose, and `mobile/apple/` is one SwiftUI codebase that builds both
-the iOS and the native macOS app (`mobile/docs/architecture.md`).
+Jetpack Compose, and `mobile/apple/` holds the SwiftUI app for iPhone and iPad and the native Mac app,
+two targets over shared core modules (`mobile/docs/architecture.md`).
 
 ## The issue is the law
 
@@ -56,11 +56,14 @@ decision and needs no document. Load `adr-conventions` for the details.
 | `state-writes` | creating, updating or deleting persisted state — items, relations, blocks, rows in any table, or a `NOTIFY` that follows one |
 | `db-migrations` | a schema change, constraint, index, or the seed |
 | `canonical-keys` | a stored key, option value, view type, or any string a user will see |
+| `brand` | the logo, app icon, name or brand colors, any public or marketing material, or the launch animation (manual: `assets/brand/README.md`) |
 | `ai-gateway` | any model call, provider SDK, or provider credential |
 | `io-hardening` | a new HTTP route, handler, WebSocket upgrade, `LISTEN` consumer, pooled-connection consumer, or any network call |
 | `error-handling` | a `catch`, an error mapping, a rollback path, or any decision about what happens on failure |
 | `testing` | writing or changing any test, or claiming a change is covered |
 | `fix-review-findings` | addressing review-bot findings on a pull request |
+| `preview` | the user wants to try the branch on the phone or in the simulator: the thread's backend on the Mac mini and a RoamRun build |
+| `ship-app` | the user asks to send the iOS or Mac app to TestFlight, or for a dev build of either |
 | `finish` | landing a finished branch: pull request, checks, review, merge |
 | `shared-viewmodel` | creating or changing a shared screen ViewModel, its state, actions or effects, or the code that hosts one on Android (`koinViewModel`, `CollectEffects`) or Apple (a CoreKit bridge, `SharedViewModelLease`, `@StateObject`) |
 | `kmp-shared` | anything under `mobile/shared/`, or what the `SharedSDK` framework exports to Swift |
@@ -105,7 +108,8 @@ errors (`error-handling`) follow.
 
 ## What this repository is strict about
 
-1. Every write to item/database state goes through the generic choke-point API.
+1. Every write to item/database state goes through the generic choke-point API;
+   `state-writes` §1 names the only exceptions.
 2. One owner, one writer — per the module contract's ownership model.
 3. The backend handles no versions and no migrations: it always assumes it is
    the first version. A schema change edits `0001_baseline.sql` and the seed
@@ -159,10 +163,12 @@ one:
   (`androidUnitTest`), and instrumented Compose tests in
   `mobile/android/app/src/androidTest/` (`connectedDebugAndroidTest`, on an
   emulator you reserved).
-- Swift XCTest bundles (`CoreKitTests`, `HomeFeatureTests`,
-  `SettingsFeatureTests`, `AlldotsTests`, each from its target's `Tests/`), all
-  hosted in the app and run by the `Alldots` scheme on macOS and on a reserved
-  iOS simulator. `CoreKitTests` drive the real Kotlin ViewModels and check
+- Swift XCTest bundles (`CoreKitTests`, `<Name>FeatureTests` such as
+  `JournalFeatureTests`, `AlldotsTests`, each from its target's `Tests/`), all
+  hosted in the app and run by the `Alldots` scheme on a reserved iOS simulator; those
+  of the Mac app (`Modules/Mac/*`, `AlldotsMacTests`) run on the Mac with
+  `mobile/scripts/mac-tests`, as `CoreKitTests`, `DesignSystemTests` and `ItemMovesTests` also do;
+  `NoteEditorTests` run only on the simulator. `CoreKitTests` drive the real Kotlin ViewModels and check
   every mapping branch of the bridges with Kotlin values; the feature tests
   use `ScriptedScreenModel`; `AlldotsTests` show the real `AppScene` in a
   window and drive its NavigatorUI stacks.
@@ -220,6 +226,21 @@ did not start belongs to someone else:
   group you own.
 - Write scratch logs to a unique path (`mktemp`, or inside your own worktree),
   never a fixed `/tmp/<name>.log`.
+
+## Phases of the work
+
+The work on a branch is in one of three phases. **Unless the user says otherwise the phase is 1**; a phase above 1
+starts only because the user asked for it, and the user may go back from 2 to 1 and forth as often as they like.
+
+1. **Development and bug fixes.** Implement and fix under the rules of this file. Nothing here is specific to a phase.
+2. **Preview.** The user asked to try the work on the phone or in the simulator. Load the `preview` skill: it starts
+   the thread's own backend and database on the Mac mini and publishes a RoamRun build that talks to it. A preview
+   changes no repository state and is no step towards landing.
+3. **Finish.** The user said the work is done. Load the `finish` skill. It leaves the preview running; the Mini retires
+   it six hours after the thread is archived. Never start phase 3 on your own, and never merge without it.
+
+Phase 2 builds what is committed, so commit before it. A preview is a way to look at the branch, not evidence for the
+pull request: the checks of "Before you open a pull request" still apply.
 
 ## Landing a change
 

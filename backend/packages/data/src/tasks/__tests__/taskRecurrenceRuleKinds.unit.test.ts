@@ -215,6 +215,19 @@ describe("task rule schema", () => {
     expect(taskFixedRecurrenceRuleSchema.safeParse({ kind: "monthWorkday", n: 2 }).success).toBe(false);
   });
 
+  it.each([
+    ["days", 365],
+    ["weeks", 52],
+    ["months", 120],
+  ] as const)("a floating rule in %s repeats at most every %i, and no further", (unit, limit) => {
+    expect(floatingRecurrenceRuleSchema.safeParse({ unit, n: limit }).success).toBe(true);
+    for (const n of [limit + 1, 3_000_000_000]) {
+      const result = floatingRecurrenceRuleSchema.safeParse({ unit, n });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.map((issue) => issue.path)).toEqual([["n"]]);
+    }
+  });
+
   it("the Event schema keeps its four kinds and drops the task-only fields", () => {
     expect(fixedRecurrenceRuleSchema.parse({ kind: "weekdays", days: ["mon"], interval: 2, count: 3 })).toEqual({
       kind: "weekdays",

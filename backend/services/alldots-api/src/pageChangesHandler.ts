@@ -5,7 +5,6 @@ import { dispatchGenericOperation, restActor } from "./adapter/genericBinding.js
 import type { RouteDefinition } from "./adapter/routeTable.js";
 import { requireUuidParam } from "./adapter/requestValidation.js";
 
-/** Also the default without a `limit`. */
 const MAX_LIMIT = 500;
 const DEFAULT_LIMIT = 100;
 
@@ -47,6 +46,7 @@ export function createPageChangesRoutes(service: GenericApplicationPort): RouteD
     {
       method: "GET",
       path: "/api/items/:id/page/changes",
+      space: "read",
       handler: async (ctx) => {
         const itemId = requireUuidParam(ctx.params, "id");
         const query = new URL(ctx.req.url ?? "/", "http://localhost").searchParams;

@@ -159,6 +159,8 @@ async function trashSeededSettings(t: SleepTenant): Promise<void> {
 
 const SETTINGS_NAME = "Sleep settings";
 
+const TRIGGER = { id: "trigger-1", anchor: "alarm", offsetMinutes: -15, code: "7G", kind: "custom" };
+
 const PLAN = { name: "Short nights", wakeDays: ["tue"], bedTime: "23:30", wakeTime: "06:00", alarm: true, position: 2 };
 
 beforeAll(async () => {
@@ -193,6 +195,22 @@ describe("sleep settings values (issue gh-1784)", () => {
     ["muteSemp null", "muteSemp", null],
     ["alarmSnooze as text", "alarmSnooze", "true"],
     ["showInCalendar as text", "showInCalendar", "no"],
+    ["wakeRequiresCode as text", "wakeRequiresCode", "yes"],
+    ["turnsOffSleepFocus null", "turnsOffSleepFocus", null],
+    ["wakeCodes as text", "wakeCodes", "4006381333931"],
+    ["wakeCodes holding a number", "wakeCodes", [4006381333931]],
+    ["wakeCodes holding an empty code", "wakeCodes", [""]],
+    ["wakeCodes holding a code with surrounding whitespace", "wakeCodes", [" 4006381333931"]],
+    ["wakeCodes repeating a code", "wakeCodes", ["a", "a"]],
+    ["wakeCodes holding 51 codes", "wakeCodes", Array.from({ length: 51 }, (_, index) => `code-${index}`)],
+    ["shortcutTriggers as an object", "shortcutTriggers", {}],
+    ["shortcutTriggers with an unknown anchor", "shortcutTriggers", [{ ...TRIGGER, anchor: "noon" }]],
+    ["shortcutTriggers with an unknown kind", "shortcutTriggers", [{ ...TRIGGER, kind: "other" }]],
+    ["shortcutTriggers with an offset past 480 minutes", "shortcutTriggers", [{ ...TRIGGER, offsetMinutes: 481 }]],
+    ["shortcutTriggers with a fractional offset", "shortcutTriggers", [{ ...TRIGGER, offsetMinutes: 1.5 }]],
+    ["shortcutTriggers with an empty code", "shortcutTriggers", [{ ...TRIGGER, code: "" }]],
+    ["shortcutTriggers with a key that is not a field", "shortcutTriggers", [{ ...TRIGGER, note: "x" }]],
+    ["shortcutTriggers repeating an id", "shortcutTriggers", [TRIGGER, { ...TRIGGER, code: "8H" }]],
   ];
 
   it.each(REFUSED)("refuses a patch with %s and keeps the stored item", async (_label, field, value) => {
@@ -223,11 +241,35 @@ describe("sleep settings values (issue gh-1784)", () => {
     ["muteSemp", [true, false]],
     ["alarmSnooze", [true, false]],
     ["showInCalendar", [true, false]],
+    ["wakeRequiresCode", [true, false]],
+    ["turnsOffSleepFocus", [true, false]],
   ])("accepts every allowed value of %s", async (field, values) => {
     const [settings] = await liveItems(tenant, tenant.settingsId);
     for (const value of values) {
       await chokePoint(tenant).patch(tenant.settingsId, settings!.id, { [field]: value });
       expect((await storedProperties(tenant, tenant.settingsId, settings!.id))[field]).toBe(value);
+    }
+  });
+
+  it.each([
+    ["wakeCodes", [[], ["4006381333931"], ["4006381333931", "https://example.com/wake"]]],
+    [
+      "shortcutTriggers",
+      [
+        [],
+        [TRIGGER],
+        [
+          TRIGGER,
+          { id: "trigger-2", anchor: "bedtime", offsetMinutes: 0, code: "ON", kind: "sleepModeOn" },
+          { id: "trigger-3", anchor: "bedtime", offsetMinutes: 480, code: "8H", kind: "custom" },
+        ],
+      ],
+    ],
+  ])("stores every allowed list of %s as it was written", async (field, values) => {
+    const [settings] = await liveItems(tenant, tenant.settingsId);
+    for (const value of values) {
+      await chokePoint(tenant).patch(tenant.settingsId, settings!.id, { [field]: value });
+      expect((await storedProperties(tenant, tenant.settingsId, settings!.id))[field]).toEqual(value);
     }
   });
 });
@@ -473,6 +515,8 @@ describe("sleep night values (issue gh-1784)", () => {
     ["wakeTime that is no text", "wakeTime", { night: "2026-10-16", wakeTime: 700 }],
     ["alarm as text", "alarm", { night: "2026-10-16", alarm: "yes" }],
     ["alarm 1", "alarm", { night: "2026-10-16", alarm: 1 }],
+    ["skippedTriggerIds as text", "skippedTriggerIds", { night: "2026-10-16", skippedTriggerIds: "a" }],
+    ["skippedTriggerIds holding a number", "skippedTriggerIds", { night: "2026-10-16", skippedTriggerIds: [1] }],
   ];
 
   it.each(CREATE_REFUSED)("refuses a create with %s and stores nothing", async (_label, field, properties) => {
@@ -515,6 +559,19 @@ describe("sleep night values (issue gh-1784)", () => {
     });
   });
 
+  it("keeps the shortcut triggers turned off for a night as they were written", async () => {
+    const created = await chokePoint(tenant).create(tenant.nightsId, {
+      night: "2026-10-16",
+      skippedTriggerIds: ["trigger-1"],
+    });
+    await chokePoint(tenant).patch(tenant.nightsId, created.id, { skippedTriggerIds: ["trigger-1", "trigger-2"] });
+
+    expect(await storedProperties(tenant, tenant.nightsId, created.id)).toEqual({
+      night: "2026-10-16",
+      skippedTriggerIds: ["trigger-1", "trigger-2"],
+    });
+  });
+
   it("accepts a leap day", async () => {
     const created = await chokePoint(tenant).create(tenant.nightsId, { night: "2028-02-29" });
 
@@ -527,6 +584,7 @@ describe("sleep night values (issue gh-1784)", () => {
     ["bedTime 7:5", "bedTime", { bedTime: "7:5" }],
     ["wakeTime 25:00", "wakeTime", { wakeTime: "25:00" }],
     ["alarm as text", "alarm", { alarm: "yes" }],
+    ["skippedTriggerIds null", "skippedTriggerIds", { skippedTriggerIds: null }],
   ];
 
   it.each(PATCH_REFUSED)("refuses a patch with %s and keeps the stored night", async (_label, field, patch) => {

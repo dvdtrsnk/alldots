@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { escapeIdentifier, type Pool, type PoolClient } from "pg";
@@ -22,6 +23,7 @@ import {
 import {
   currentTenantScope,
   runAsSystem,
+  runInSpace,
   runInTenant,
   type AiGatewayClientPort,
   type AiGatewayCompletionInput,
@@ -37,13 +39,19 @@ import {
   claimSempMessage,
   createAgentRun,
   createApiCoreTaskList,
+  createBlob,
   createChokePoint,
   createDocStore,
+  createFilesTranscriptionTriggerAction,
   createHeartbeat,
   createItemWithClient,
   createPendingApprovalRequest,
   createRelationWithClient,
+  createSempChatThread,
+  createSpace,
+  ensureJournalPeriodDoc,
   createTaskHostEventPutRouteHandler,
+  createTasksDayRolloverAction,
   createUser,
   decideAndEnqueueApprovalRequest,
   ensureItemAutomation,
@@ -55,6 +63,7 @@ import {
   insertAgentRunEvent,
   instantToWallClock,
   loadFullModuleRegistry,
+  materializeEventOccurrence,
   LocalFsBlobStorageWriter,
   mergeModuleTaskListForAffinity,
   mintMcpRunCredential,
@@ -63,6 +72,7 @@ import {
   recordPendingSentCopy,
   removeMailbox,
   resolveMailModuleIds,
+  resolveModuleAgentToolsForRun,
   recordHeartbeatFailure,
   registerCalendarFeedConsumer,
   requestTenantExport,
@@ -86,21 +96,39 @@ import {
   type InvalidationEvent,
   type MailTransportFactory,
   installQueueSchema,
+  startProjectShare,
+  createMailThreadSpaceProjectSetRouteHandler,
+  setSharedMailRuntime,
 } from "@alldots/data";
 import {
   createRuntimeRolePool,
   createTestTenant,
   createThreadTask,
+  createTranscriptRecord,
+  enableAppModulesForTest,
   ensureFolderItem,
   ensureMailAccountSyncState,
   getTenantZeroId,
   getTestPool,
   ingestEmailMessage,
   resetDatabase,
+  setAppModulesForTest,
   storeCredential,
   upsertMailMessageMeta,
   writePageTextBlocks,
 } from "@alldots/data/testSupport";
+import { seedKeptMail } from "@alldots/data/testSupport/keptMail";
+import { writeDiaryLinks } from "@alldots/data/testSupport/projectReturnFixtures";
+import {
+  attachSyncedEvent,
+  FakeCalendarProvider,
+  remoteEvent,
+  runAccountSyncPass,
+  runBoundEventPush,
+  runBoundEventReply,
+  syncAccountCalendars,
+  syncedEventId,
+} from "@alldots/data/testSupport/accountCalendarFixture";
 import { allowLoopbackOutboundForTests } from "@alldots/data/testSupport/mcpContractServers";
 import { createApiActionRegistry } from "../actionRegistryComposition.js";
 import { createMailSyncAdapters } from "../mailSyncAdapters.js";
@@ -162,6 +190,8 @@ interface TenantTaskCase {
   /** The error this composition root's run ends with; `createApiQueueRuntime` wires no mail transport. */
   expectedError?: RegExp;
   expectDone(tenant: Tenant, payload: Payload): Promise<void>;
+  /** After a foreign run: what the seed left in global tables, which no tenant's fingerprint shows. */
+  expectUntouched?(tenant: Tenant, payload: Payload): Promise<void>;
 }
 
 type Check = () => Promise<void>;
@@ -193,8 +223,11 @@ interface SystemTaskCase {
 
 interface GlobalSystemTaskCase {
   tenancy: "system";
+  /** Of the tenants the test compares: A, B and tenant zero. */
   touchesTenantTables: false;
   seed(): Promise<Check>;
+  /** What the job carries; `{}` unless given. Called after `seed`. */
+  payload?(): Payload;
 }
 
 type TaskCase = TenantTaskCase | SystemTaskCase | GlobalSystemTaskCase;
@@ -319,6 +352,22 @@ async function rows<T extends Record<string, unknown>>(
   return inTenant(tenant, async () => (await pool.query<T>(sql, params)).rows);
 }
 
+/** The push of a bound Event and the Event's binding, which is a row of a global table. */
+async function expectBoundPush(
+  tenant: Tenant,
+  payload: Payload,
+  expected: { status: string; binding: string },
+): Promise<void> {
+  await expectRows(
+    tenant,
+    `SELECT p.status, b.state AS binding FROM bound_event_push_state p
+       JOIN space_event_bindings b ON b.tenant_id = p.tenant_id AND b.event_id = p.event_item_id
+      WHERE p.event_item_id = $1`,
+    [str(payload, "eventItemId")],
+    [expected],
+  );
+}
+
 async function expectRows(tenant: Tenant, sql: string, params: unknown[], expected: unknown[]): Promise<void> {
   expect(await rows(tenant, sql, params)).toEqual(expected);
 }
@@ -397,14 +446,16 @@ const NO_EFFECTS = {
   effects: { rowCountDeltas: {}, changedTables: [], notificationKinds: [], queuedJobs: [] },
 };
 
-async function runInBObserved(name: string, payload: Payload) {
-  const before = await sideEffectSnapshot(tenantB);
-  const jobKey = await runJobIn(tenantB, name, payload);
+async function runObservedIn(tenant: Tenant, name: string, payload: Payload) {
+  const before = await sideEffectSnapshot(tenant);
+  const jobKey = await runJobIn(tenant, name, payload);
   const outcome = await jobOutcome(jobKey);
-  const effects = await sideEffectsSince(tenantB, before, jobKey);
+  const effects = await sideEffectsSince(tenant, before, jobKey);
   await removeJob(jobKey);
   return { outcome, effects };
 }
+
+const runInBObserved = (name: string, payload: Payload) => runObservedIn(tenantB, name, payload);
 
 async function runJobIn(tenant: Tenant, name: string, payload: Payload): Promise<string> {
   const jobKey = randomUUID();
@@ -413,9 +464,9 @@ async function runJobIn(tenant: Tenant, name: string, payload: Payload): Promise
   return jobKey;
 }
 
-async function runSystemJob(name: string): Promise<string> {
+async function runSystemJob(name: string, payload: Payload = {}): Promise<string> {
   const jobKey = randomUUID();
-  await runAsSystem("test:enqueue-system-job", () => enqueueJob(pool, name, {}, { jobKey }));
+  await runAsSystem("test:enqueue-system-job", () => enqueueJob(pool, name, payload, { jobKey }));
   await runOnce({ pgPool: pool, taskList });
   return jobKey;
 }
@@ -720,6 +771,38 @@ async function createPersonWithEvent(tenant: Tenant, date: string, timeFrom?: st
   });
 }
 
+const TRANSCRIPT_SPEAKER_NAME = "Transcript speaker";
+
+/**
+ * A person who speaks in a transcript of the past, written as the pipeline writes it, while Transcripts is on. The
+ * speaker edge queues the person's `lastContact` recompute; it is removed here, so only the job under test can set the
+ * value.
+ */
+async function createPersonSpeakingInTranscript(tenant: Tenant, date: string): Promise<string> {
+  const peopleId = await moduleDatabaseId(tenant, "people");
+  const transcriptsId = await moduleDatabaseId(tenant, "transcripts");
+  return inTenant(tenant, async () => {
+    await enableAppModulesForTest(pool, "transcripts");
+    const person = await chokePoint.createItem({ databaseId: peopleId, properties: { name: TRANSCRIPT_SPEAKER_NAME } });
+    const transcript = await createTranscriptRecord(pool, transcriptsId, {
+      name: "Call",
+      date: `${date}T10:00:00.000Z`,
+      segments: [{ speaker: "SPEAKER_00", text: "Hello", startsAt: 0, endsAt: 1 }],
+    });
+    const speakersPropertyId = await propertyId(transcriptsId, "speakers");
+    await withTransaction(pool, (client) =>
+      createRelationWithClient(client, {
+        relationPropertyId: speakersPropertyId,
+        callerItemId: transcript.id,
+        targetItemId: person.id,
+        metadata: { speaker: "SPEAKER_00" },
+      }),
+    );
+    await removeJob(`people-last-contact:${person.id}`);
+    return person.id;
+  });
+}
+
 async function itemProperty(tenant: Tenant, itemId: string, key: string): Promise<unknown> {
   const found = await rows<{ value: unknown }>(
     tenant,
@@ -926,6 +1009,31 @@ async function createAddressedMailbox(client: PoolClient, databaseId: string, ad
   );
 }
 
+/** A card as a confirmation into the space leaves it whose request died before the space was entered. */
+async function seedCardBeingConfirmed(tenant: Tenant, spaceId: string): Promise<string> {
+  const space = { tenantId: spaceId, userId: tenant.userId };
+  const projectsId = await moduleDatabaseId(space, "projects");
+  const project = await inTenant(space, () =>
+    chokePoint.createItem({ databaseId: projectsId, properties: { name: "Garden" } }),
+  );
+  const [cardsId, tasksId] = [
+    await moduleDatabaseId(tenant, "processingProposals"),
+    await moduleDatabaseId(tenant, "tasks"),
+  ];
+  const properties = {
+    kind: "inbox",
+    status: "confirmed",
+    proposal: { entityKind: "database", target: tasksId, properties: { name: "Order soil" } },
+    spaceConfirm: { attemptId: randomUUID(), spaceId, projectId: project.id, state: "writing" },
+  };
+  const card = await inTenant(tenant, () =>
+    withTransaction(pool, (client) =>
+      createItemWithClient(client, { databaseId: cardsId, properties }, { allowedSystemKeys: Object.keys(properties) }),
+    ),
+  );
+  return card.id;
+}
+
 /** The invitation is stored through the system writer, as the invitation code stores it. */
 async function seedInvitation(tenant: Tenant) {
   const mailboxesId = await moduleDatabaseId(tenant, "mailboxes");
@@ -1031,7 +1139,286 @@ const triageGateway: AiGatewayClientPort = {
 
 let journalDaysSeeded = 0;
 
+let startedShare: Awaited<ReturnType<typeof startProjectShare>> | undefined;
+
+/** A share of a new owner: its run moves the project out of that owner's tenant, which is none of those compared. */
+async function startShare() {
+  const tenant = await buildTenant(await createTestTenant(adminPool));
+  const databaseId = await moduleDatabaseId(tenant, "projects");
+  const project = await inTenant(tenant, () => chokePoint.createItem({ databaseId, properties: { name: "Garden" } }));
+  return runAsSystem("test:start-project-share", () =>
+    startProjectShare(pool, { userId: tenant.userId, projectId: project.id }),
+  );
+}
+
+const MOVED_SHARE = { state: "done", error_code: null, status: "active", name: "Garden", is_in_space: true };
+
+/** The outcome of each share, with its space and the tenant its project is in. */
+async function movedShares(transferIds: string[]) {
+  const { rows } = await adminPool.query(
+    `SELECT t.state, t.error_code, s.status, p.name, i.tenant_id = s.id AS is_in_space
+       FROM project_transfers t JOIN tenants s ON s.id = t.space_tenant_id
+       JOIN space_profiles p ON p.tenant_id = s.id JOIN items i ON i.id = t.project_item_id
+      WHERE t.id = ANY($1::uuid[])`,
+    [transferIds],
+  );
+  return rows;
+}
+
+/**
+ * A person of the tenant with a number its copy, in a space of the tenant's own user, does not have yet. The space is
+ * no tenant the cases compare.
+ */
+async function seedFollowedCopy(tenant: Tenant) {
+  const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+  const space = { tenantId: spaceId, userId: tenant.userId };
+  const person = async (where: Tenant, properties: Record<string, string>) => {
+    const databaseId = await moduleDatabaseId(where, "people");
+    return (await inTenant(where, () => chokePoint.createItem({ databaseId, properties }))).id;
+  };
+  const originalId = await person(tenant, { name: "Petra", phones: "1" });
+  const copyId = await person(space, { name: "Petra" });
+  // Raw SQL: only a share or a bring-in records a copy, and both need a whole project.
+  await adminPool.query(
+    `INSERT INTO project_transfer_copies (tenant_id, space_tenant_id, kind, original_id, copy_id, base)
+     VALUES ($1, $2, 'person', $3, $4, '{"name": "Petra"}')`,
+    [tenant.tenantId, spaceId, originalId, copyId],
+  );
+  return { spaceId, originalId };
+}
+
+async function expectCopyFollowed(payload: Payload): Promise<void> {
+  const { rows } = await adminPool.query(
+    `SELECT i.properties ->> 'phones' AS phones FROM project_transfer_copies c
+       JOIN items i ON i.tenant_id = c.space_tenant_id AND i.id = c.copy_id WHERE c.space_tenant_id = $1`,
+    [str(payload, "spaceId")],
+  );
+  expect(rows).toEqual([{ phones: "1" }]);
+}
+
+/** A space of the tenant's own user with one project. */
+async function ownSpaceWithProject(tenant: Tenant): Promise<{ spaceId: string; projectId: string }> {
+  const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+  const projects = await moduleDatabaseId({ tenantId: spaceId, userId: tenant.userId }, "projects");
+  const project = await inTenant({ tenantId: spaceId, userId: tenant.userId }, () =>
+    chokePoint.createItem({ databaseId: projects, properties: { name: "Kept" } }),
+  );
+  return { spaceId, projectId: project.id };
+}
+
+async function ownMailThread(tenant: Tenant): Promise<{ threadId: string; emailId: string }> {
+  const mailboxItemId = await createMailbox(tenant);
+  return inTenant(tenant, () =>
+    withTransaction(pool, async (client) => {
+      const { itemId, threadItemId } = await ingestMessage(client, mailboxItemId);
+      const { rows } = await client.query<{ id: string }>("SELECT id FROM mail_threads WHERE item_id = $1", [
+        threadItemId,
+      ]);
+      if (!rows[0]) throw new Error("expected the ingested message to have a thread");
+      return { threadId: rows[0].id, emailId: itemId };
+    }),
+  );
+}
+
 const cases: Record<string, TaskCase> = {
+  [CORE_TASK_NAMES.SYNC_SHARED_COPY]: {
+    tenancy: "tenant",
+    seed: seedFollowedCopy,
+    async expectDone(_tenant, payload) {
+      await expectCopyFollowed(payload);
+    },
+  },
+  [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const { spaceId } = await seedFollowedCopy(tenant);
+      return { spaceId };
+    },
+    async expectDone(_tenant, payload) {
+      await expectCopyFollowed(payload);
+    },
+  },
+  [CORE_TASK_NAMES.FORGET_SHARED_PROJECT_PLACES]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const spaceId = randomUUID();
+      // Raw SQL: a place is written only for a project that was shared, and only its end queues this job.
+      await adminPool.query(
+        `INSERT INTO shared_project_places (tenant_id, space_tenant_id, project_item_id, areas)
+         VALUES ($1, $2, $3, '{}')`,
+        [tenant.tenantId, spaceId, randomUUID()],
+      );
+      return { spaceId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT project_item_id FROM shared_project_places WHERE space_tenant_id = $1",
+        [str(payload, "spaceId")],
+        [],
+      );
+    },
+  },
+  [CORE_TASK_NAMES.LINK_JOURNAL_SHARED_EVENTS]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+      const space = { tenantId: spaceId, userId: tenant.userId };
+      const events = await moduleDatabaseId(space, "events");
+      const event = await inTenant(space, () =>
+        chokePoint.createItem({ databaseId: events, properties: { name: "Standup", date: "2027-02-01" } }),
+      );
+      const journalItemId = await inTenant(tenant, () =>
+        withTransaction(pool, async (client) => (await ensureJournalPeriodDoc(client, "day", "2027-02-01")).itemId),
+      );
+      await inTenant(tenant, () => writeDiaryLinks(pool, journalItemId, [event.id]));
+      return { journalItemId, eventId: event.id };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT item_a = $1::uuid OR item_b = $1::uuid AS linked FROM personal_space_links WHERE item_a = $1 OR item_b = $1",
+        [str(payload, "journalItemId")],
+        [{ linked: true }],
+      );
+    },
+  },
+  [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      // Bytes no row of the tenant names, as an erased copy leaves them.
+      const storageKey = `${tenant.tenantId}/files/${randomUUID()}-erased`;
+      const storage = new LocalFsBlobStorageWriter(join(blobRoot, "files"));
+      await storage.writeStream(storageKey, Readable.from([Buffer.from(`erased ${tenant.tenantId}`)]));
+      return { recordItemIds: [randomUUID()], storageKeys: [storageKey] };
+    },
+    async expectDone(_tenant, payload) {
+      const [storageKey] = z.array(z.string()).parse(payload.storageKeys);
+      await expect(readFile(join(blobRoot, "files", storageKey!))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  },
+  [CORE_TASK_NAMES.ERASE_SHARED_HEALTH_OF_ACCOUNT]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      return inTenant(tenant, () =>
+        withTransaction(pool, async (client) => {
+          const userId = tenant.userId;
+          await client.query(
+            "INSERT INTO shared_health_records (item_id, user_id, source_item_id) VALUES ($1, $2, $3)",
+            [randomUUID(), userId, randomUUID()],
+          );
+          return { userId };
+        }),
+      );
+    },
+    async expectDone(tenant) {
+      const { rows } = await inTenant(tenant, () =>
+        withTransaction(pool, (client) =>
+          client.query<{ n: number }>("SELECT count(*)::int AS n FROM shared_health_records"),
+        ),
+      );
+      expect(rows[0]?.n).toBe(0);
+    },
+  },
+  [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const target = await ownSpaceWithProject(tenant);
+      const { threadId } = await ownMailThread(tenant);
+      await inTenant(tenant, () =>
+        createMailThreadSpaceProjectSetRouteHandler(pool)({
+          params: { threadId },
+          body: target,
+          identity: { user: { id: tenant.userId } },
+        }),
+      );
+      return { spaceId: target.spaceId, threadId };
+    },
+    async expectDone(_tenant, payload) {
+      const { rows } = await adminPool.query("SELECT 1 FROM mail_message_meta WHERE tenant_id = $1", [
+        str(payload, "spaceId"),
+      ]);
+      expect(rows).toHaveLength(1);
+    },
+  },
+  [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const { spaceId, projectId } = await ownSpaceWithProject(tenant);
+      const kept = await inTenant({ tenantId: spaceId, userId: tenant.userId }, () =>
+        seedKeptMail(pool, { userId: tenant.userId, projectId }),
+      );
+      const answer = await ownMailThread(tenant);
+      return { spaceId, emailId: kept.emailId, draftItemId: answer.emailId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        `SELECT count(*)::int AS links FROM personal_space_links WHERE item_b_tenant_id = $1`,
+        [str(payload, "spaceId")],
+        [{ links: 1 }],
+      );
+    },
+  },
+  [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const projects = await moduleDatabaseId(tenant, "projects");
+      const project = await inTenant(tenant, () =>
+        chokePoint.createItem({ databaseId: projects, properties: { name: "Kept" } }),
+      );
+      await inTenant(tenant, () => seedKeptMail(pool, { userId: tenant.userId, projectId: project.id }));
+      // Raw SQL: a source a removal left for the job.
+      await adminPool.query("UPDATE shared_mail_sources SET removed_at = now() WHERE tenant_id = $1", [
+        tenant.tenantId,
+      ]);
+      return {};
+    },
+    async expectDone(tenant) {
+      await expectRows(tenant, "SELECT count(*)::int AS sources FROM shared_mail_sources", [], [{ sources: 0 }]);
+    },
+  },
+  [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const storageKey = `${tenant.tenantId}/kept-isolation/${randomUUID()}`;
+      await new LocalFsBlobStorageWriter(process.env.FILES_STORAGE_DIR!).writeStream(
+        storageKey,
+        Readable.from([Buffer.from("kept")]),
+      );
+      return { storageKeys: [storageKey] };
+    },
+    async expectDone(_tenant, payload) {
+      const [key] = payload.storageKeys as string[];
+      await expect(readFile(join(process.env.FILES_STORAGE_DIR!, key!))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    async expectUntouched(_tenant, payload) {
+      const [key] = payload.storageKeys as string[];
+      await expect(readFile(join(process.env.FILES_STORAGE_DIR!, key!), "utf8")).resolves.toBe("kept");
+    },
+  },
+  [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const databaseId = await moduleDatabaseId(tenant, "tasks");
+      // Only the Tasks of a space have assignees.
+      const { rowCount } = await adminPool.query(
+        "SELECT 1 FROM properties WHERE database_id = $1 AND key = 'assignees'",
+        [databaseId],
+      );
+      const assignees = rowCount === 0 ? {} : { assignees: [tenant.userId] };
+      await inTenant(tenant, () => chokePoint.createItem({ databaseId, properties: { name: "Held", ...assignees } }));
+      return { userId: tenant.userId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT id FROM items WHERE properties -> 'assignees' ? $1",
+        [str(payload, "userId")],
+        [],
+      );
+    },
+  },
   [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: {
     tenancy: "tenant",
     async seed(tenant) {
@@ -1271,14 +1658,6 @@ const cases: Record<string, TaskCase> = {
       expect(good?.properties.score).toBe(42);
     },
   },
-  // A placeholder handler that reads no payload and writes nothing yet.
-  [CORE_TASK_NAMES.DOC_HISTORY_SQUASH]: {
-    tenancy: "tenant",
-    async seed() {
-      return {};
-    },
-    async expectDone() {},
-  },
   [CORE_TASK_NAMES.LIBRARY_METADATA_PROCESS]: {
     tenancy: "tenant",
     async seed(tenant) {
@@ -1433,6 +1812,166 @@ const cases: Record<string, TaskCase> = {
       );
     },
   },
+  [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const eventsId = await moduleDatabaseId(tenant, "events");
+      const eventItemId = await inTenant(tenant, () =>
+        withTransaction(pool, async (client) => {
+          const event = await createItemWithClient(client, {
+            databaseId: eventsId,
+            properties: { name: "Dinner", date: "2026-11-27" },
+          });
+          // Raw, since the case also runs in a personal tenant, where nothing binds an Event. The member has no remote
+          // event for it, so the job reaches no provider.
+          await client.query(
+            `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, merged, state)
+             VALUES ($1, $2, $3, 'sourceOfTruth', $4, true, false, false, 'active')`,
+            [tenant.tenantId, event.id, tenant.userId, randomUUID()],
+          );
+          return event.id;
+        }),
+      );
+      // The trash of a bound Event records the push, and the push of a trash ends the Event's bindings.
+      await inTenant(tenant, () => chokePoint.softDeleteItem(eventsId, eventItemId));
+      return { eventItemId };
+    },
+    async expectDone(tenant, payload) {
+      await expectBoundPush(tenant, payload, { status: "sent", binding: "ended" });
+    },
+    async expectUntouched(tenant, payload) {
+      await expectBoundPush(tenant, payload, { status: "pending", binding: "active" });
+    },
+  },
+  [CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const eventsId = await moduleDatabaseId(tenant, "events");
+      const eventItemId = await inTenant(tenant, () =>
+        withTransaction(pool, async (client) => {
+          // An Event with no source-of-truth binding pairs nothing; its row must come out of the run as it went in. The
+          // work of this job, the reply and the proposals is in "the calendar copies of a space's members" below.
+          const event = await createItemWithClient(client, {
+            databaseId: eventsId,
+            properties: { name: "Dinner", date: "2026-11-27" },
+          });
+          return event.id;
+        }),
+      );
+      return { eventId: eventItemId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT properties->>'name' AS name, deleted_at IS NULL AS live FROM items WHERE id = $1",
+        [str(payload, "eventId")],
+        [{ name: "Dinner", live: true }],
+      );
+    },
+  },
+  [CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const eventsId = await moduleDatabaseId(tenant, "events");
+      const eventItemId = await inTenant(tenant, () =>
+        withTransaction(pool, async (client) => {
+          // An Event of no account calendar gets no proposal; its row must come out of the run as it went in.
+          const event = await createItemWithClient(client, {
+            databaseId: eventsId,
+            properties: { name: "Dinner", date: "2026-11-27" },
+          });
+          return event.id;
+        }),
+      );
+      return { eventItemIds: [eventItemId] };
+    },
+    async expectDone(tenant) {
+      await expectRows(tenant, "SELECT count(*)::int AS n FROM event_merge_proposals", [], [{ n: 0 }]);
+    },
+  },
+  [CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT]: {
+    tenancy: "tenant",
+    /** The tenant is the space and the actor's personal tenant in one, so both halves of the job act in it. */
+    async seed(tenant) {
+      const projectsId = await moduleDatabaseId(tenant, "projects");
+      const threadId = await inTenant(tenant, () => withTransaction(pool, createSempChatThread));
+      const project = await inTenant(tenant, () =>
+        chokePoint.createItem({ databaseId: projectsId, properties: { name: "Garden" } }),
+      );
+      // Raw SQL: no chat hands work to a project of its own tenant.
+      const { rows: handoffs } = await adminPool.query<{ id: string }>(
+        `INSERT INTO semp_space_handoffs (tenant_id, thread_id, space_tenant_id, project_item_id)
+         VALUES ($1, $2, $1, $3) RETURNING id`,
+        [tenant.tenantId, threadId, project.id],
+      );
+      const handoffId = str({ id: handoffs[0]?.id }, "id");
+      await inTenant(tenant, async () => {
+        const run = await createAgentRun(pool, {
+          projectItemId: project.id,
+          triggeredBy: "user",
+          task: "Plan the garden",
+          userId: tenant.userId,
+          handoffId,
+        });
+        await finishAgentRun(pool, run.id, "done", "Planned");
+      });
+      await discardQueuedJobs();
+      return { handoffId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        `SELECT h.state, m.system_key, m.system_params ->> 'result' AS result
+           FROM semp_space_handoffs h LEFT JOIN semp_messages m ON m.thread_id = h.thread_id
+          WHERE h.id = $1`,
+        [str(payload, "handoffId")],
+        [{ state: "done", system_key: "handoff.outcome.done", result: "Planned" }],
+      );
+    },
+  },
+  [CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]: {
+    tenancy: "tenant",
+    /** Into a space of the tenant's own user, which is no bystander of the case. */
+    async seed(tenant) {
+      const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+      return { proposalId: await seedCardBeingConfirmed(tenant, spaceId) };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        `SELECT properties ->> 'status' AS status, properties -> 'spaceConfirm' ->> 'state' AS state,
+                properties -> 'results' -> 0 -> 'spaceId' = properties -> 'spaceConfirm' -> 'spaceId' AS in_space
+           FROM items WHERE id = $1`,
+        [str(payload, "proposalId")],
+        [{ status: "confirmed", state: "done", in_space: true }],
+      );
+    },
+  },
+  [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const eventsId = await moduleDatabaseId(tenant, "events");
+      const eventItemId = await inTenant(tenant, () =>
+        withTransaction(pool, async (client) => {
+          // The member holds no attendee binding of the Event, so nothing is sent and the row stays as it went in.
+          const event = await createItemWithClient(client, {
+            databaseId: eventsId,
+            properties: { name: "Dinner", date: "2026-11-27" },
+          });
+          return event.id;
+        }),
+      );
+      return { eventItemId, userId: tenant.userId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT properties->>'name' AS name, deleted_at IS NULL AS live FROM items WHERE id = $1",
+        [str(payload, "eventItemId")],
+        [{ name: "Dinner", live: true }],
+      );
+    },
+  },
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: {
     tenancy: "tenant",
     async seed(tenant) {
@@ -1446,6 +1985,33 @@ const cases: Record<string, TaskCase> = {
     },
     // The Event is in no account calendar, so the change waits for it to reach a provider.
     expectedError: /^The Event is not at the provider yet$/,
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT properties->>'name' AS name, deleted_at IS NULL AS live FROM items WHERE id = $1",
+        [str(payload, "eventItemId")],
+        [{ name: "Dinner", live: true }],
+      );
+    },
+  },
+  [CORE_TASK_NAMES.CALENDAR_BOUND_ATTENDEES_CHANGE]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const eventsId = await moduleDatabaseId(tenant, "events");
+      const event = await inTenant(tenant, () =>
+        withTransaction(pool, (client) =>
+          createItemWithClient(client, { databaseId: eventsId, properties: { name: "Dinner", date: "2026-11-27" } }),
+        ),
+      );
+      // The member holds no binding of the Event, so the change is given up and the row stays as it went in.
+      return {
+        eventItemId: event.id,
+        userId: tenant.userId,
+        bindingId: randomUUID(),
+        add: [{ email: "jan@example.test", name: null }],
+        remove: [],
+      };
+    },
     async expectDone(tenant, payload) {
       await expectRows(
         tenant,
@@ -1556,16 +2122,18 @@ const cases: Record<string, TaskCase> = {
         [itemId, personId],
         [],
       );
-      return { personId, addresses: [address] };
+      return { personId };
     },
     async expectDone(tenant, payload) {
-      const parsed = z.object({ addresses: z.array(z.string()).length(1) }).parse(payload);
       await expectRows(
         tenant,
         `SELECT p.key FROM item_relations r JOIN relation_definitions d ON d.id = r.relation_definition_id
          JOIN properties p ON p.id = d.property_id_a JOIN mail_message_meta m ON m.item_id = r.item_a
-         WHERE r.item_b = $1 AND m.envelope @> $2::jsonb ORDER BY p.key`,
-        [str(payload, "personId"), JSON.stringify({ from: { address: parsed.addresses[0] } })],
+         WHERE r.item_b = $1
+           AND m.envelope @> jsonb_build_object(
+             'from', jsonb_build_object('address', (SELECT email FROM person_email_index WHERE item_id = $1)))
+         ORDER BY p.key`,
+        [str(payload, "personId")],
         [{ key: "recipientsPeople" }, { key: "senderPeople" }],
       );
     },
@@ -1952,7 +2520,6 @@ const cases: Record<string, TaskCase> = {
     },
   },
   [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: { tenancy: "system", touchesTenantTables: true, seed: createExpiredTrash },
-  [CORE_TASK_NAMES.TRASH_PURGE]: { tenancy: "system", touchesTenantTables: true, seed: createExpiredTrash },
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: {
     tenancy: "system",
     touchesTenantTables: true,
@@ -1977,6 +2544,20 @@ const cases: Record<string, TaskCase> = {
     },
     async expectDone(tenant, payload) {
       expect(await itemProperty(tenant, str(payload, "personId"), "lastContact")).toBe(PAST_EVENT_DATE);
+    },
+  },
+  [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      await createPersonSpeakingInTranscript(tenant, PAST_EVENT_DATE);
+      return {};
+    },
+    async expectDone(tenant) {
+      const [speaker] = await rows<{ id: string }>(tenant, "SELECT id FROM items WHERE properties ->> 'name' = $1", [
+        TRANSCRIPT_SPEAKER_NAME,
+      ]);
+      if (!speaker) throw new Error("expected the transcript speaker to exist");
+      expect(await itemProperty(tenant, speaker.id, "lastContact")).toBe(PAST_EVENT_DATE);
     },
   },
   [CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE]: {
@@ -2281,6 +2862,32 @@ const cases: Record<string, TaskCase> = {
       };
     },
   },
+  // The run moves the project of a new owner into the space the share made; no other tenant takes part.
+  [CORE_TASK_NAMES.PROJECT_TRANSFER]: {
+    tenancy: "system",
+    touchesTenantTables: false,
+    async seed() {
+      startedShare = await startShare();
+      await discardQueuedJobs();
+      const { id } = startedShare;
+      return async () => {
+        expect(await movedShares([id])).toEqual([MOVED_SHARE]);
+      };
+    },
+    payload: () => ({ transferId: startedShare?.id }),
+  },
+  [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: {
+    tenancy: "system",
+    touchesTenantTables: false,
+    async seed() {
+      const shares = [await startShare(), await startShare()];
+      // Without their jobs only the sweep brings the transfers on; the worker then runs what it queued.
+      await discardQueuedJobs();
+      return async () => {
+        expect(await movedShares(shares.map((share) => share.id))).toEqual([MOVED_SHARE, MOVED_SHARE]);
+      };
+    },
+  },
   [CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP]: {
     tenancy: "system",
     touchesTenantTables: false,
@@ -2302,6 +2909,31 @@ const cases: Record<string, TaskCase> = {
       return async () => {
         const { rows } = await adminPool.query<{ id: string }>(
           "SELECT id FROM external_sign_in_states WHERE id = ANY($1::uuid[])",
+          [[expiredId, liveId]],
+        );
+        expect(rows).toEqual([{ id: liveId }]);
+      };
+    },
+  },
+  [CORE_TASK_NAMES.AUTH_RECORDS_SWEEP]: {
+    tenancy: "system",
+    touchesTenantTables: false,
+    async seed() {
+      // Production only writes tokens valid for thirty minutes; the sweep needs one expired for over a day.
+      const insertToken = async (expiresAt: string): Promise<string> => {
+        const { rows } = await adminPool.query<{ id: string }>(
+          `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+           VALUES ($1, $2, ${expiresAt})
+           RETURNING id`,
+          [tenantA.userId, randomUUID()],
+        );
+        return rows[0]!.id;
+      };
+      const expiredId = await insertToken("now() - interval '2 days'");
+      const liveId = await insertToken("now() + interval '5 minutes'");
+      return async () => {
+        const { rows } = await adminPool.query<{ id: string }>(
+          "SELECT id FROM password_reset_tokens WHERE id = ANY($1::uuid[])",
           [[expiredId, liveId]],
         );
         expect(rows).toEqual([{ id: liveId }]);
@@ -2430,6 +3062,7 @@ const FOREIGN_RUN_CHECKS: Record<string, { quiet?: boolean; check?: () => Promis
     },
   },
   [CORE_TASK_NAMES.MAIL_LINK_PERSON_EMAILS]: { quiet: true },
+  [CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]: { quiet: true },
   [CALENDAR_SEND_EVENT_INVITATION_TASK]: { quiet: true, check: async () => expect(invitationSends).toEqual([]) },
   [CALENDAR_SEND_INVITATION_REPLY_TASK]: { quiet: true, check: async () => expect(invitationSends).toEqual([]) },
   [MAIL_TRIAGE_THREAD_PROJECT_TASK]: { quiet: true, check: async () => expect(triageQuestions).toEqual([]) },
@@ -2534,6 +3167,8 @@ describe("background task isolation across two tenants: api runtime", () => {
     setInvitationReplyDelivery({ pool, transports: invitationTransports });
     setThreadProjectTriageRuntime({ pool, gateway: triageGateway });
     setThreadTaskPeopleDelivery({ pool });
+    const keptStorage = new LocalFsBlobStorageWriter(join(blobRoot, "mail"));
+    setSharedMailRuntime({ providers: { attachmentStorage: keptStorage, filesStorage: keptStorage } });
     taskList = await mergeModuleTaskListForAffinity(coreTaskList, moduleRegistry, "api");
     assertTaskListMatchesAffinity(taskList, (await resolveTaskAffinitySets(moduleRegistry)).api, "api");
 
@@ -2551,6 +3186,7 @@ describe("background task isolation across two tenants: api runtime", () => {
     setEventInvitationDelivery(null);
     setInvitationReplyDelivery(null);
     setThreadProjectTriageRuntime(null);
+    setSharedMailRuntime(null);
     setThreadTaskPeopleDelivery(null);
     await pool?.end();
     await adminPool?.end();
@@ -2711,6 +3347,7 @@ describe("background task isolation across two tenants: api runtime", () => {
         const extra = FOREIGN_RUN_CHECKS[name];
         if (extra?.quiet) expect(foreign).toEqual(NO_EFFECTS);
         await extra?.check?.();
+        await c.expectUntouched?.(tenantA, payload);
         expect(await fingerprint(tenantA)).toEqual(beforeA);
       },
     );
@@ -2764,6 +3401,721 @@ describe("background task isolation across two tenants: api runtime", () => {
     );
   });
 
+  describe("space tenants", () => {
+    /** The jobs a space runs that read or write rows: search indexing, value links, the push of a bound event, the pairing of calendar copies, the reply of an attendee member, a member's change of guests and the unassigning of a deleted account. */
+    const SPACE_JOB_NAMES = [
+      CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL,
+      CORE_TASK_NAMES.ITEM_SEARCH_REINDEX_DEPENDENTS,
+      CORE_TASK_NAMES.ITEM_SEARCH_PAGE_TEXT,
+      CORE_TASK_NAMES.VALUE_LINKS_PROPAGATE,
+      CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH,
+      CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING,
+      CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY,
+      CORE_TASK_NAMES.CALENDAR_BOUND_ATTENDEES_CHANGE,
+      CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN,
+    ] as const;
+
+    let spaceOfA: Tenant;
+    let spaceOfB: Tenant;
+
+    /** A space is seeded like a tenant and owned by `owner`, whose personal tenant is the one a leak would reach. */
+    async function spaceOwnedBy(owner: Tenant): Promise<Tenant> {
+      const tenantId = await createSpace(pool, { ownerUserId: owner.userId, name: `Space ${randomUUID()}` });
+      return { tenantId, userId: owner.userId };
+    }
+
+    beforeAll(async () => {
+      spaceOfA = await spaceOwnedBy(tenantA);
+      spaceOfB = await spaceOwnedBy(tenantB);
+    });
+
+    function tenantCaseOf(name: string): TenantTaskCase {
+      const found = cases[name];
+      if (found?.tenancy !== "tenant") throw new Error(`no tenant case for '${name}'`);
+      return found;
+    }
+
+    it.each(SPACE_JOB_NAMES)(
+      "%s (a): a job of a space naming the space's rows runs and changes nothing of its owner's personal tenant, another space or tenant zero",
+      async (name) => {
+        const c = tenantCaseOf(name);
+        const payload = await c.seed(spaceOfA);
+        await discardQueuedJobs();
+        const bystanders = [tenantA, tenantB, tenantZero, spaceOfB];
+        const before = await Promise.all(bystanders.map((tenant) => fingerprint(tenant)));
+        const spaceBefore = name === CORE_TASK_NAMES.VALUE_LINKS_PROPAGATE ? await fingerprint(spaceOfA) : undefined;
+
+        const jobKey = await runJobIn(spaceOfA, name, payload);
+
+        const outcome = await jobOutcome(jobKey);
+        await removeJob(jobKey);
+        if (c.expectedError) expect(outcome.lastError).toMatch(c.expectedError);
+        else expect(outcome).toEqual(COMPLETED);
+        await c.expectDone(spaceOfA, payload);
+        if (spaceBefore) expect(await fingerprint(spaceOfA)).toEqual(spaceBefore);
+        expect(await Promise.all(bystanders.map((tenant) => fingerprint(tenant)))).toEqual(before);
+      },
+    );
+
+    it.each(SPACE_JOB_NAMES)(
+      "%s (b): a job of another space naming the space's rows ends, and adds there, like one naming random ids",
+      async (name) => {
+        const c = tenantCaseOf(name);
+        const payload = await c.seed(spaceOfA);
+        await discardQueuedJobs();
+        const spaceBefore = await fingerprint(spaceOfA);
+
+        const foreign = await runObservedIn(spaceOfB, name, payload);
+        const random = await runObservedIn(spaceOfB, name, randomizedPayload(payload));
+
+        expect(foreign).toEqual(random);
+        await c.expectUntouched?.(spaceOfA, payload);
+        expect(await fingerprint(spaceOfA)).toEqual(spaceBefore);
+      },
+    );
+
+    /**
+     * The push jobs of a space act on the registrations in the personal tenant of the member they name, so
+     * their seeds and their outcomes sit in the owner's personal tenant, not in the space.
+     */
+    interface SpacePushCase {
+      seed(): Promise<Payload>;
+      expectDone(payload: Payload): Promise<void>;
+      expectForeignUntouched(payload: Payload): Promise<void>;
+    }
+
+    const spacePushCases: Record<string, SpacePushCase> = {
+      [CORE_TASK_NAMES.NOTIFICATION_FANOUT]: {
+        async seed() {
+          await switchSleepMuteOff(tenantA);
+          await inTenant(tenantA, async () => {
+            await revokeAllPushSubscriptionsForUser(pool, tenantA.userId);
+            await upsertWebPushSubscription(pool, {
+              userId: tenantA.userId,
+              sessionId: null,
+              endpoint: `https://push.example/${randomUUID()}`,
+              p256dh: "k",
+              authSecret: "s",
+            });
+          });
+          const notificationId = await inTenant(spaceOfA, () =>
+            withTransaction(pool, (client) =>
+              writeNotification(client, {
+                userId: tenantA.userId,
+                kind: "semp_problem",
+                linkHref: null,
+                sourceTable: "semp_problems",
+                sourceId: randomUUID(),
+                transitionInstance: randomUUID(),
+                payload: { severity: "critical" },
+              }),
+            ),
+          );
+          await discardQueuedJobs();
+          return { notificationId };
+        },
+        async expectDone(payload) {
+          await expectRows(
+            spaceOfA,
+            `SELECT (delivered_at IS NOT NULL OR failed_permanently_at IS NOT NULL) AS settled
+               FROM push_deliveries WHERE notification_id = $1`,
+            [str(payload, "notificationId")],
+            [{ settled: true }],
+          );
+        },
+        async expectForeignUntouched(payload) {
+          await expectRows(
+            spaceOfA,
+            "SELECT 1 FROM push_deliveries WHERE notification_id = $1",
+            [str(payload, "notificationId")],
+            [],
+          );
+        },
+      },
+      [CORE_TASK_NAMES.PUSH_DISMISS]: {
+        async seed() {
+          useVapidConfiguration();
+          await inTenant(tenantA, async () => {
+            await revokeAllPushSubscriptionsForUser(pool, tenantA.userId);
+            await upsertWebPushSubscription(pool, {
+              userId: tenantA.userId,
+              sessionId: null,
+              endpoint: `https://127.0.0.1:9/${randomUUID()}`,
+              p256dh: createECDH("prime256v1").generateKeys().toString("base64url"),
+              authSecret: randomBytes(16).toString("base64url"),
+            });
+          });
+          return { userId: tenantA.userId, notificationIds: [randomUUID()] };
+        },
+        async expectDone() {
+          expect(await pushRegistrationRevoked(tenantA)).toBe(true);
+        },
+        async expectForeignUntouched() {
+          expect(await pushRegistrationRevoked(tenantA)).toBe(false);
+        },
+      },
+      [CORE_TASK_NAMES.PUSH_BADGE_REFRESH]: {
+        async seed() {
+          useUnconfiguredApns();
+          await inTenant(tenantA, async () => {
+            await revokeAllPushSubscriptionsForUser(pool, tenantA.userId);
+            await upsertApnsSubscription(pool, {
+              userId: tenantA.userId,
+              sessionId: null,
+              platform: "ios",
+              deviceToken: randomUUID(),
+              apnsEnvironment: "sandbox",
+            });
+          });
+          return { userId: tenantA.userId };
+        },
+        async expectDone() {
+          expect(await activeApnsTokens(tenantA)).toHaveLength(1);
+        },
+        async expectForeignUntouched() {
+          expect(await activeApnsTokens(tenantA)).toHaveLength(1);
+        },
+      },
+      [CORE_TASK_NAMES.REMINDERS_RESYNC]: {
+        async seed() {
+          return resyncCase("remindersResync").seed(spaceOfA);
+        },
+        async expectDone() {
+          const tokens = await activeApnsTokens(tenantA);
+          expect(tokens).toHaveLength(1);
+          expect(backgroundPushes.sent).toEqual([{ deviceToken: tokens[0], data: { kind: "remindersResync" } }]);
+        },
+        async expectForeignUntouched() {
+          expect(backgroundPushes.sent).toEqual([]);
+        },
+      },
+    };
+
+    it.each(Object.keys(spacePushCases))(
+      "%s (a): a job of a space naming a member runs through the member's own registrations and changes nothing of another tenant",
+      async (name) => {
+        const c = spacePushCases[name];
+        if (!c) throw new Error(`no space push case for '${name}'`);
+        const payload = await c.seed();
+        backgroundPushes.sent.length = 0;
+        const bystanders = [tenantB, tenantZero, spaceOfB];
+        const before = await Promise.all(bystanders.map((tenant) => fingerprint(tenant)));
+
+        const jobKey = await runJobIn(spaceOfA, name, payload);
+
+        expect(await jobOutcome(jobKey)).toEqual(COMPLETED);
+        await removeJob(jobKey);
+        await c.expectDone(payload);
+        expect(await Promise.all(bystanders.map((tenant) => fingerprint(tenant)))).toEqual(before);
+      },
+    );
+
+    it.each(Object.keys(spacePushCases))(
+      "%s (b): a job of another space naming the member ends, and adds there, like one naming random ids",
+      async (name) => {
+        const c = spacePushCases[name];
+        if (!c) throw new Error(`no space push case for '${name}'`);
+        const payload = await c.seed();
+        const spaceBefore = await fingerprint(spaceOfA);
+
+        backgroundPushes.sent.length = 0;
+        const foreign = await runObservedIn(spaceOfB, name, payload);
+        await c.expectForeignUntouched(payload);
+        const random = await runObservedIn(spaceOfB, name, randomizedPayload(payload));
+
+        expect(foreign).toEqual(random);
+        expect(backgroundPushes.sent).toEqual([]);
+        expect(await fingerprint(spaceOfA)).toEqual(spaceBefore);
+      },
+    );
+
+    it("sempSpaceHandoffReport tells the owner's chat from a job of the space, nobody from one of another space", async () => {
+      const projectsId = await moduleDatabaseId(spaceOfA, "projects");
+      const project = await inTenant(spaceOfA, () =>
+        chokePoint.createItem({ databaseId: projectsId, properties: { name: "Garden" } }),
+      );
+      const { call, threadId } = await inTenant(tenantA, async () => {
+        const thread = await withTransaction(pool, createSempChatThread);
+        const chatProjectId = await seededAlldotsProjectItemId(tenantA);
+        const chat = await createAgentRun(pool, {
+          projectItemId: chatProjectId,
+          threadId: thread,
+          triggeredBy: "user",
+          task: "chat",
+          userId: tenantA.userId,
+        });
+        const tools = await resolveModuleAgentToolsForRun(pool, await loadFullModuleRegistry(), chat.id, chatProjectId);
+        const start = tools.find((tool) => tool.name === "project.agentRun.start");
+        if (!start) throw new Error("The chat is offered no hand-off");
+        return { call: start.invoke, threadId: thread };
+      });
+      const started = await inTenant(tenantA, () => call({ projectItemId: project.id, task: "Plan the garden" }));
+      expect(started.error).toBe(false);
+      const { handoffId } = z.object({ handoffId: z.uuid() }).parse(JSON.parse(started.result));
+      await inTenant(spaceOfA, async () => {
+        const runs = await rows(spaceOfA, "SELECT id FROM agent_runs WHERE handoff_id = $1", [handoffId]);
+        const [run] = z.array(z.object({ id: z.uuid() })).parse(runs);
+        if (!run) throw new Error("The hand-off started no run");
+        await finishAgentRun(pool, run.id, "done", "Planned");
+      });
+      await discardQueuedJobs();
+      const outcome = () =>
+        rows(tenantA, "SELECT system_key FROM semp_messages WHERE thread_id = $1 AND role = 'system'", [threadId]);
+      const everyone = [tenantA, tenantB, tenantZero, spaceOfA, spaceOfB];
+      const bystanders = everyone.filter((tenant) => tenant !== tenantA);
+      const reportIn = async (tenant: Tenant) => {
+        const jobKey = await runJobIn(tenant, CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT, { handoffId });
+        expect(await jobOutcome(jobKey)).toEqual(COMPLETED);
+      };
+      const before = await Promise.all(everyone.map((tenant) => fingerprint(tenant)));
+
+      for (const tenant of [spaceOfB, tenantA, tenantB]) await reportIn(tenant);
+
+      expect(await Promise.all(everyone.map((tenant) => fingerprint(tenant)))).toEqual(before);
+      const bystandersBefore = await Promise.all(bystanders.map((tenant) => fingerprint(tenant)));
+
+      await reportIn(spaceOfA);
+
+      expect(await outcome()).toEqual([{ system_key: "handoff.outcome.done" }]);
+      expect(await Promise.all(bystanders.map((tenant) => fingerprint(tenant)))).toEqual(bystandersBefore);
+    });
+
+    it.each(["editor", null] as const)(
+      "inboxSpaceConfirmSettle puts the card of a space its user lost back and changes nothing there (role: %s)",
+      async (role) => {
+        const space = await spaceOwnedBy(tenantB);
+        const proposalId = await seedCardBeingConfirmed(tenantA, space.tenantId);
+        if (role !== null) {
+          // Raw SQL: an accepted invitation without its mail round trip.
+          await adminPool.query(
+            "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, $3, 'active')",
+            [space.tenantId, tenantA.userId, role],
+          );
+        }
+        await discardQueuedJobs();
+        const bystanders = [space, tenantB, tenantZero, spaceOfA, spaceOfB];
+        const before = await Promise.all(bystanders.map((tenant) => fingerprint(tenant)));
+
+        const jobKey = await runJobIn(tenantA, CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE, { proposalId });
+
+        expect(await jobOutcome(jobKey)).toEqual(COMPLETED);
+        await expectRows(
+          tenantA,
+          "SELECT properties ->> 'status' AS status, properties ->> 'spaceConfirm' AS mark FROM items WHERE id = $1",
+          [proposalId],
+          [{ status: "proposed", mark: null }],
+        );
+        expect(await Promise.all(bystanders.map((tenant) => fingerprint(tenant)))).toEqual(before);
+      },
+    );
+
+    describe("the calendar copies of a space's members", () => {
+      const LUNCH = { name: "Lunch", date: "2026-12-10", timeFrom: "12:00", timeTo: "13:00" };
+      const ORGANIZER = { email: "boss@example.test", name: "Boss", role: "CHAIR", status: "ACCEPTED" };
+      const INVITED = { organizer: ORGANIZER, attendees: [ORGANIZER], selfStatus: "needsAction" };
+
+      type Person = Tenant & { fake: FakeCalendarProvider; accountId: string };
+
+      async function newPerson(event: ReturnType<typeof remoteEvent>): Promise<Person> {
+        const person = await buildTenant(await createTestTenant(adminPool, { status: "provisioning" }));
+        const fake = new FakeCalendarProvider();
+        fake.addCalendar({
+          remoteId: "work",
+          url: "/cal/work/",
+          name: "Work",
+          color: null,
+          readOnly: false,
+          ctag: null,
+        });
+        fake.putEvent("work", event);
+        return { ...person, fake, accountId: await syncAccountCalendars(pool, person.tenantId, person.userId, fake) };
+      }
+
+      /**
+       * `attacher` attached a meeting to a space they share with `member`, who holds `copy` of it as a personal Event;
+       * `outsider`, who is no member, holds the same.
+       */
+      async function attachedMeeting(
+        copy: Parameters<typeof remoteEvent>[2],
+        lunch: Parameters<typeof remoteEvent>[1] = LUNCH,
+      ) {
+        const icalUid = `${randomUUID()}@provider.example`;
+        const attacher = await newPerson(remoteEvent("lunch", lunch, { icalUid }));
+        const member = await newPerson(remoteEvent("copy", lunch, { icalUid, ...copy }));
+        const outsider = await newPerson(remoteEvent("copy", lunch, { icalUid, ...copy }));
+        const space = await spaceOwnedBy(attacher);
+        // Raw SQL: an accepted invitation without its mail round trip.
+        await adminPool.query(
+          "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'editor', 'active')",
+          [space.tenantId, member.userId],
+        );
+        const eventId = await attachSyncedEvent(adminPool, pool, attacher, "lunch", space.tenantId);
+        await discardQueuedJobs();
+        return { attacher, member, outsider, space, eventId };
+      }
+
+      type Meeting = Awaited<ReturnType<typeof attachedMeeting>>;
+
+      /** The bindings, rows of a global table no fingerprint holds. */
+      async function bindings() {
+        const { rows } = await adminPool.query(
+          "SELECT id, tenant_id, event_id, user_id, role, state FROM space_event_bindings ORDER BY created_at, id",
+        );
+        return z
+          .array(
+            z.object({
+              id: z.uuid(),
+              tenant_id: z.uuid(),
+              event_id: z.uuid(),
+              user_id: z.uuid().nullable(),
+              role: z.string(),
+              state: z.string(),
+            }),
+          )
+          .parse(rows);
+      }
+
+      const writes = ({ attacher, member, outsider }: Meeting) =>
+        [attacher, member, outsider].flatMap((person) => person.fake.writes);
+
+      /** Everything a job of this meeting could reach outside the queue. */
+      const reach = async (meeting: Meeting) => ({
+        bindings: await bindings(),
+        tenants: await Promise.all(
+          [meeting.space, meeting.attacher, meeting.member, meeting.outsider].map((tenant) => fingerprint(tenant)),
+        ),
+        writes: writes(meeting).length,
+      });
+
+      const activeRoles = async ({ eventId, attacher, member }: Meeting) =>
+        (await bindings())
+          .filter((binding) => binding.event_id === eventId && binding.state === "active")
+          .map(({ user_id: userId, role }) => [
+            userId === attacher.userId ? "attacher" : userId === member.userId ? "member" : "other",
+            role,
+          ]);
+
+      const pairIn = async (tenant: Tenant, { eventId }: Meeting) =>
+        expect(
+          await jobOutcome(await runJobIn(tenant, CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING, { eventId })),
+        ).toEqual(COMPLETED);
+
+      it("are paired by a job of the space, which leaves a non-member's copy alone, not by one of another space", async () => {
+        const meeting = await attachedMeeting({});
+        const before = await reach(meeting);
+
+        await pairIn(spaceOfB, meeting);
+
+        expect(await reach(meeting)).toEqual(before);
+        const outsiderBefore = await fingerprint(meeting.outsider);
+
+        await pairIn(meeting.space, meeting);
+
+        expect(await activeRoles(meeting)).toEqual([
+          ["attacher", "sourceOfTruth"],
+          ["member", "observer"],
+        ]);
+        await expectRows(meeting.member, "SELECT remote_id FROM event_remote_state", [], []);
+        await expectRows(
+          meeting.member,
+          "SELECT remote_id, space_event_id FROM bound_event_remote_state",
+          [],
+          [{ remote_id: "copy", space_event_id: meeting.eventId }],
+        );
+        expect(await fingerprint(meeting.outsider)).toEqual(outsiderBefore);
+        expect(writes(meeting)).toEqual([]);
+      });
+
+      it("leave the space a record of a version that a member's pass brought, and nobody else one", async () => {
+        const meeting = await attachedMeeting({});
+        const { attacher, member, outsider, space, eventId } = meeting;
+        await pairIn(space, meeting);
+        const recordsIn = (tenant: Tenant) =>
+          rows(tenant, "SELECT tenant_id, event_item_id FROM bound_event_sync_records", []);
+        const pass = async (person: Person, remoteId: string) => {
+          const { icalUid } = person.fake.event("work", remoteId);
+          const event = remoteEvent(remoteId, { ...LUNCH, place: "Roof" }, { icalUid: icalUid ?? null, etag: '"2"' });
+          person.fake.putEvent("work", event);
+          await runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+        };
+        const others = () => Promise.all([member, outsider, spaceOfB].map((tenant) => fingerprint(tenant)));
+        const othersBefore = await others();
+
+        await pass(attacher, "lunch");
+
+        expect(await recordsIn(space)).toEqual([{ tenant_id: space.tenantId, event_item_id: eventId }]);
+        expect(await others()).toEqual(othersBefore);
+        const spaceBefore = await fingerprint(space);
+
+        await pass(outsider, "copy");
+
+        for (const tenant of [attacher, member, outsider, spaceOfB]) expect(await recordsIn(tenant)).toEqual([]);
+        expect(await fingerprint(space)).toEqual(spaceBefore);
+      });
+
+      it("get the member's answer once from a job of the space, none from one of another space", async () => {
+        const meeting = await attachedMeeting(INVITED);
+        const { member, space, eventId } = meeting;
+        await pairIn(space, meeting);
+        expect(await activeRoles(meeting)).toEqual([
+          ["attacher", "sourceOfTruth"],
+          ["member", "attendee"],
+        ]);
+        await runInSpace(space.tenantId, { userId: member.userId, role: "editor" }, () =>
+          chokePoint.setPersonalValues(
+            { itemId: eventId, values: { response: "accepted" } },
+            member.userId,
+            member.userId,
+            { writerKind: "user" },
+          ),
+        );
+        await discardQueuedJobs();
+        const payload = { eventItemId: eventId, userId: member.userId };
+        const before = await reach(meeting);
+
+        expect(await runBoundEventReply(pool, spaceOfB.tenantId, payload, member.fake)).toEqual({ kind: "nothing" });
+
+        expect(await reach(meeting)).toEqual(before);
+
+        expect(await runBoundEventReply(pool, space.tenantId, payload, member.fake)).toEqual({ kind: "answered" });
+
+        expect(writes(meeting)).toEqual([{ kind: "respond", calendarRemoteId: "work", remoteId: "copy" }]);
+        expect(member.fake.responses).toMatchObject([{ remoteId: "copy", response: "accepted" }]);
+        expect(await bindings()).toEqual(before.bindings);
+      });
+
+      it.each([
+        {
+          change: "changed",
+          act: (databaseId: string, itemId: string, userId: string) =>
+            chokePoint.updateItem({ databaseId, itemId, propertiesPatch: { name: "Late lunch" } }, userId, userId, {
+              writerKind: "user",
+            }),
+          states: ["lunch", "lunch@2026-12-17T12:00"],
+        },
+        {
+          change: "cancelled",
+          act: (databaseId: string, itemId: string, userId: string) =>
+            chokePoint.softDeleteItem(databaseId, itemId, userId, { writerKind: "user" }),
+          states: ["lunch"],
+        },
+      ])("get one $change day of a series from a job of the space alone, in the source's calendar", async (day) => {
+        const meeting = await attachedMeeting(
+          {},
+          { ...LUNCH, timeZone: "Europe/Prague", recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" },
+        );
+        const { attacher, space, eventId } = meeting;
+        await pairIn(space, meeting);
+        const eventsId = await moduleDatabaseId(space, "events");
+        const inSpace = <T>(fn: () => Promise<T>) =>
+          runInSpace(space.tenantId, { userId: attacher.userId, role: "owner" }, fn);
+        const { item } = await inSpace(() =>
+          withTransaction(pool, (client) =>
+            materializeEventOccurrence(client, {
+              seriesId: eventId,
+              occurrenceDate: "2026-12-17",
+              options: { writer: { writerKind: "user" }, actingUserId: attacher.userId },
+            }),
+          ),
+        );
+        await inSpace(() => day.act(eventsId, item.id, attacher.userId));
+        await discardQueuedJobs();
+        const push = (tenant: Tenant) =>
+          runBoundEventPush(pool, tenant.tenantId, { eventItemId: item.id }, attacher.fake);
+        const before = await reach(meeting);
+
+        expect(await push(spaceOfB)).toEqual({ kind: "nothing" });
+
+        expect(await reach(meeting)).toEqual(before);
+        const others = () => Promise.all([meeting.member, meeting.outsider].map((tenant) => fingerprint(tenant)));
+        const othersBefore = await others();
+
+        expect(await push(space)).toMatchObject({ kind: "sent" });
+
+        expect(await others()).toEqual(othersBefore);
+        expect([meeting.member, meeting.outsider].flatMap((person) => person.fake.writes)).toEqual([]);
+        expect(await bindings()).toEqual(before.bindings);
+        await expectRows(
+          attacher,
+          "SELECT remote_id FROM bound_event_remote_state ORDER BY remote_id",
+          [],
+          day.states.map((remoteId) => ({ remote_id: remoteId })),
+        );
+      });
+
+      it("get a merge proposal for a look-alike from the member's own job, none from one of another user's tenant", async () => {
+        const meeting = await attachedMeeting({ icalUid: `${randomUUID()}@forwarded.example` });
+        const { member, outsider, space, eventId } = meeting;
+        const personalId = await syncedEventId(adminPool, member.tenantId, "copy");
+        const propose = async (tenant: Tenant) =>
+          expect(
+            await jobOutcome(
+              await runJobIn(tenant, CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS, { eventItemIds: [personalId] }),
+            ),
+          ).toEqual(COMPLETED);
+        const proposed = async () =>
+          (
+            await adminPool.query<Record<"tenant_id" | "event_item_id" | "space_tenant_id" | "space_event_id", string>>(
+              "SELECT tenant_id, event_item_id, space_tenant_id, space_event_id FROM event_merge_proposals WHERE event_item_id = $1",
+              [personalId],
+            )
+          ).rows;
+        const before = await reach(meeting);
+
+        for (const tenant of [tenantB, outsider]) await propose(tenant);
+
+        expect(await proposed()).toEqual([]);
+        expect(await reach(meeting)).toEqual(before);
+
+        await propose(member);
+
+        expect(await proposed()).toEqual([
+          {
+            tenant_id: member.tenantId,
+            event_item_id: personalId,
+            space_tenant_id: space.tenantId,
+            space_event_id: eventId,
+          },
+        ]);
+        expect(await bindings()).toEqual(before.bindings);
+        expect(writes(meeting)).toEqual([]);
+      });
+    });
+
+    describe("heartbeat actions", () => {
+      /** An action run in `scope`'s tenant against the ids `seed` made in the tenant it names. */
+      interface ActionCase {
+        seed(tenant: Tenant): Promise<Payload>;
+        run(payload: Payload): Promise<void>;
+        expectDone(tenant: Tenant, payload: Payload): Promise<void>;
+        expectNotDone(tenant: Tenant, payload: Payload): Promise<void>;
+      }
+
+      const todayIn = async (tenant: Tenant): Promise<string> =>
+        inTenant(tenant, async () => {
+          const zone = await getSystemTimezone(pool);
+          return new Date().toLocaleDateString("en-CA", { timeZone: zone });
+        });
+
+      const actionCases: Record<string, ActionCase> = {
+        "tasks day rollover": {
+          async seed(tenant) {
+            const tasksDatabaseId = await moduleDatabaseId(tenant, "tasks");
+            const task = await inTenant(tenant, () =>
+              chokePoint.createItem({
+                databaseId: tasksDatabaseId,
+                properties: { name: "Left over", date: "2020-01-01", status: "notDone" },
+              }),
+            );
+            return { tasksDatabaseId, taskId: task.id };
+          },
+          async run(payload) {
+            await createTasksDayRolloverAction(pool)(
+              { tasksDatabaseId: str(payload, "tasksDatabaseId") },
+              { heartbeatId: randomUUID(), projectItemId: randomUUID() },
+            );
+          },
+          async expectDone(tenant, payload) {
+            await expectRows(
+              tenant,
+              "SELECT properties->>'date' AS date FROM items WHERE id = $1",
+              [str(payload, "taskId")],
+              [{ date: await todayIn(tenant) }],
+            );
+          },
+          async expectNotDone(tenant, payload) {
+            await expectRows(
+              tenant,
+              "SELECT properties->>'date' AS date FROM items WHERE id = $1",
+              [str(payload, "taskId")],
+              [{ date: "2020-01-01" }],
+            );
+          },
+        },
+        "files transcription trigger": {
+          async seed(tenant) {
+            await inTenant(tenant, () => setAppModulesForTest(pool, tenant.tenantId, { transcripts: true }));
+            const filesDatabaseId = await moduleDatabaseId(tenant, "files");
+            const eventsProperty = await inTenant(tenant, () => propertyId(filesDatabaseId, "events"));
+            const fileItemId = await inTenant(tenant, async () => {
+              const blob = await withTransaction(pool, (client) =>
+                createBlob(client, {
+                  mimeType: "audio/mpeg",
+                  byteSize: 1024,
+                  storageKey: `space/${randomUUID()}`,
+                }),
+              );
+              return (
+                await chokePoint.createItem({
+                  databaseId: filesDatabaseId,
+                  properties: { name: "recording", file: { blobId: blob.id } },
+                })
+              ).id;
+            });
+            return { filesDatabaseId, eventsRelationPropertyId: eventsProperty, fileItemId };
+          },
+          async run(payload) {
+            await createFilesTranscriptionTriggerAction(pool)(
+              {
+                filesDatabaseId: str(payload, "filesDatabaseId"),
+                eventsRelationPropertyId: str(payload, "eventsRelationPropertyId"),
+              },
+              { heartbeatId: randomUUID(), projectItemId: randomUUID(), itemId: str(payload, "fileItemId") },
+            );
+          },
+          async expectDone(tenant, payload) {
+            expect(await queuesOfJobsFor(str(payload, "fileItemId"))).toEqual([
+              `transcription-create:${tenant.tenantId}`,
+              `transcription:${tenant.tenantId}`,
+            ]);
+          },
+          async expectNotDone(_tenant, payload) {
+            expect(await queuesOfJobsFor(str(payload, "fileItemId"))).toEqual([]);
+          },
+        },
+      };
+
+      /** The queues of the jobs the trigger enqueues for the file, whose names carry the tenant that ran it. */
+      async function queuesOfJobsFor(fileItemId: string): Promise<Array<string | null>> {
+        const { rows } = await adminPool.query<{ queue_name: string | null }>(
+          "SELECT queue_name FROM graphile_worker.jobs WHERE key = ANY($1::text[]) ORDER BY key",
+          [[`transcription-create:${fileItemId}`, `transcription-job:${fileItemId}`]],
+        );
+        return rows.map((row) => row.queue_name);
+      }
+
+      const names = Object.keys(actionCases);
+
+      it.each(names)(
+        "%s (a): run in a space it works on the space's rows and changes nothing of its owner's personal tenant, another space or tenant zero",
+        async (name) => {
+          const c = actionCases[name]!;
+          const payload = await c.seed(spaceOfA);
+          await discardQueuedJobs();
+          const bystanders = [tenantA, tenantB, tenantZero, spaceOfB];
+          const before = await Promise.all(bystanders.map((tenant) => fingerprint(tenant)));
+
+          await inTenant(spaceOfA, () => c.run(payload));
+
+          await c.expectDone(spaceOfA, payload);
+          expect(await Promise.all(bystanders.map((tenant) => fingerprint(tenant)))).toEqual(before);
+        },
+      );
+
+      it.each(names)("%s (b): run in another space against the ids of a space it leaves them alone", async (name) => {
+        const c = actionCases[name]!;
+        const payload = await c.seed(spaceOfA);
+        await discardQueuedJobs();
+        const before = await fingerprint(spaceOfA);
+
+        await inTenant(spaceOfB, () => c.run(payload));
+
+        await c.expectNotDone(spaceOfA, payload);
+        expect(await fingerprint(spaceOfA)).toEqual(before);
+      });
+    });
+  });
+
   describe("system tasks", () => {
     it.each(casesWhere((c): c is SystemTaskCase => c.tenancy === "system" && c.touchesTenantTables))(
       "%s: with work due in two tenants, one run does each tenant's work in that tenant only",
@@ -2799,14 +4151,14 @@ describe("background task isolation across two tenants: api runtime", () => {
     );
 
     it.each(casesWhere((c): c is GlobalSystemTaskCase => c.tenancy === "system" && !c.touchesTenantTables))(
-      "%s: a run touching no tenant table leaves A, B and tenant zero unchanged",
+      "%s: a run touching no table of A, B and tenant zero leaves them unchanged",
       async (name, c) => {
         await discardQueuedJobs();
         const check = await c.seed();
         const tenants = [tenantA, tenantB, tenantZero];
         const before = await Promise.all(tenants.map((tenant) => fingerprint(tenant)));
 
-        expect(await jobOutcome(await runSystemJob(name))).toEqual(COMPLETED);
+        expect(await jobOutcome(await runSystemJob(name, c.payload?.()))).toEqual(COMPLETED);
 
         await check();
         expect(await Promise.all(tenants.map((tenant) => fingerprint(tenant)))).toEqual(before);

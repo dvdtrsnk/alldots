@@ -284,7 +284,13 @@ describe("getOverviewSummary (issue gh-1837)", () => {
     const summary = await summaryOf(tenant);
 
     // The one problem is the missing AI budget of a fresh tenant.
-    expect(summary).toEqual({ inboxPending: 0, mailUnread: 0, problemCount: 1, collections: summary.collections });
+    expect(summary).toEqual({
+      inboxPending: 0,
+      mailUnread: 0,
+      problemCount: 1,
+      collections: summary.collections,
+      habits: { total: 0, scheduledToday: 0, doneToday: 0 },
+    });
     expect(summary.collections.length).toBeGreaterThan(0);
   });
 
@@ -345,7 +351,7 @@ describe("createOverviewRouteHandler (issue gh-1837)", () => {
     expect(answer.status).toBe(200);
     const body = overviewSummarySchema.parse(answer.body);
     expect(body.inboxPending).toBe(2);
-    expect(Object.keys(body).sort()).toEqual(["collections", "inboxPending", "mailUnread", "problemCount"]);
+    expect(Object.keys(body).sort()).toEqual(["collections", "habits", "inboxPending", "mailUnread", "problemCount"]);
   });
 
   it("counts the approvals of the session user and not of another user", async () => {
@@ -362,7 +368,13 @@ describe("createOverviewRouteHandler (issue gh-1837)", () => {
 
   it("rejects a body with a field the schema does not declare, a negative count and a malformed id", async () => {
     const collection = { databaseId: randomUUID(), ownerModuleId: "tasks" };
-    const valid: OverviewSummary = { inboxPending: 0, mailUnread: 0, collections: [collection], problemCount: 0 };
+    const valid: OverviewSummary = {
+      inboxPending: 0,
+      mailUnread: 0,
+      collections: [collection],
+      problemCount: 0,
+      habits: { total: 0, scheduledToday: 0, doneToday: 0 },
+    };
     expect(overviewSummarySchema.safeParse(valid).success).toBe(true);
     expect(overviewSummarySchema.safeParse({ ...valid, extra: 1 }).success).toBe(false);
     expect(overviewSummarySchema.safeParse({ ...valid, mailUnread: -1 }).success).toBe(false);

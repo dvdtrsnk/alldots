@@ -10,7 +10,7 @@ import Synchronization
 public final class DeviceAlarmBeep: ObservableObject {
 
     // MARK: - Properties
-    private let engine = AVAudioEngine()
+    let engine = AVAudioEngine()
     private var isPlaying = false
     /// The source node the engine renders the beep with while it plays; detached when it stops, so that the next
     /// play does not add a second one beside it.
@@ -20,12 +20,17 @@ public final class DeviceAlarmBeep: ObservableObject {
     public init() {}
 
     // MARK: - Methods
-    /// Plays the beep until the surrounding task is cancelled, which stops it; answers false at once when the system
-    /// refuses, which leaves the system's alarms as the only sound.
+    /// Plays the beep until the surrounding task is cancelled, which stops it, and starts it again whenever the system
+    /// stops the engine meanwhile; answers false at once when the system refuses, which leaves the system's alarms as
+    /// the only sound.
     @discardableResult
     public func play() async -> Bool {
         guard start() else { return false }
-        defer { stop() }
+        let observers = observeStops()
+        defer {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            stop()
+        }
         // Cancelling the task is how the beep ends, so the error of the wait is not one to report.
         try? await Task.sleep(for: .seconds(24 * 3_600))
         return true
@@ -68,6 +73,37 @@ extension DeviceAlarmBeep {
 
 // MARK: - Private
 private extension DeviceAlarmBeep {
+
+    /// Starts the beep again on a new source, because the engine's sample rate follows the output that replaced the
+    /// one it stopped on. When the system refuses, the beep stays silent until the next configuration change or
+    /// interruption end.
+    func restart() {
+        stop()
+        _ = start()
+    }
+
+    /// The engine stops itself when its output changes (a Bluetooth speaker leaves), and on iOS also when a call or
+    /// Siri interrupts the audio session.
+    func observeStops() -> [any NSObjectProtocol] {
+        let center = NotificationCenter.default
+        let configurationChange = Notification.Name.AVAudioEngineConfigurationChange
+        var observers = [
+            center.addObserver(forName: configurationChange, object: engine, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.restart() }
+            }
+        ]
+        #if os(iOS)
+        let interruption = AVAudioSession.interruptionNotification
+        observers.append(
+            center.addObserver(forName: interruption, object: nil, queue: .main) { [weak self] notification in
+                let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                guard rawType.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .ended else { return }
+                MainActor.assumeIsolated { self?.restart() }
+            }
+        )
+        #endif
+        return observers
+    }
 
     func detachSource() {
         guard let source else { return }

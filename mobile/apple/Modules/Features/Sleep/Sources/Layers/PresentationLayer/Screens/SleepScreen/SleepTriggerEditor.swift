@@ -3,7 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// One shortcut trigger: around which moment of the night the notification comes, how long before or after it, the
-/// text it will carry and the code the shortcut filters on. The sheet saves only on Save.
+/// text it will carry and the code the shortcut filters on. The sheet puts the trigger into the shared sleep state
+/// only on Save or when the shortcut is added; the sleep sheet writes it to the server when it commits.
 struct SleepTriggerEditor: View {
 
     private enum Direction: Hashable {
@@ -12,7 +13,9 @@ struct SleepTriggerEditor: View {
 
     // MARK: - Dependencies
     let isNew: Bool
-    let draft: SleepTriggerDraft
+    /// The triggers the sleep state holds, which the edited trigger is saved into.
+    let triggers: [SleepShortcutTrigger]
+    let send: (SleepAction) -> Void
     private let id: String
     private let code: String
     private let kind: SleepTriggerKind
@@ -26,12 +29,18 @@ struct SleepTriggerEditor: View {
     @State private var showsGuide = false
 
     // MARK: - Init
-    init(trigger: SleepShortcutTrigger, isNew: Bool, draft: SleepTriggerDraft) {
+    init(
+        trigger: SleepShortcutTrigger,
+        isNew: Bool,
+        triggers: [SleepShortcutTrigger],
+        send: @escaping (SleepAction) -> Void
+    ) {
         self.isNew = isNew
-        self.draft = draft
+        self.triggers = triggers
+        self.send = send
         id = trigger.id
         kind = trigger.kind
-        let others = Set(draft.triggers.filter { $0.id != trigger.id }.map(\.code))
+        let others = Set(triggers.removing(id: trigger.id).map(\.code))
         code = SleepShortcutFile.bundledCode(for: trigger, others: others) ?? trigger.code
         _anchor = State(initialValue: trigger.anchor)
         let offset = trigger.offsetMinutes
@@ -100,7 +109,7 @@ struct SleepTriggerEditor: View {
                 if !isNew {
                     Section {
                         Button(role: .destructive) {
-                            draft.remove(id: id)
+                            send(.triggers(.replace(triggers.removing(id: id))))
                             dismiss()
                         } label: {
                             Text("sleep.trigger.delete", bundle: .module)
@@ -123,7 +132,7 @@ struct SleepTriggerEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
-                        draft.save(trigger)
+                        save()
                         dismiss()
                     } label: {
                         Text("sleep.trigger.save", bundle: .module)
@@ -144,16 +153,15 @@ struct SleepTriggerEditor: View {
         return SleepShortcutTrigger(id: id, anchor: anchor, offsetMinutes: offset, code: code, kind: kind)
     }
 
-    /// Saves the trigger so the app posts its notifications, puts its code on the pasteboard and shows the guide whose
-    /// button opens the bundled shortcut for that code in Shortcuts.
+    private func save() {
+        send(.triggers(.replace(triggers.saving(trigger))))
+    }
+
+    /// Puts the trigger into the sleep state (it is written when the sleep sheet commits), copies its code to the
+    /// pasteboard and shows the guide whose button opens the bundled shortcut for that code in Shortcuts.
     private func addShortcut() {
-        draft.save(trigger)
-        #if os(iOS)
-        UIPasteboard.general.string = code
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(code, forType: .string)
-        #endif
+        save()
+        TriggerCodePasteboard.copy(code)
         showsGuide = true
     }
 }

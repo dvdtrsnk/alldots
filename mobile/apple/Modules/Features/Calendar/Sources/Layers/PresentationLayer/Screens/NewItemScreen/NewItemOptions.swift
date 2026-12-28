@@ -1,15 +1,11 @@
 import CoreKit
 import Foundation
 
-/// The choices the new item form offers and how it names them: the repeats of an event and of a task, the alert and
-/// travel presets, the words for a number of minutes, and the calendars by where they come from.
+/// The choices the new item form offers and how it names them: the repeats, the alert and travel presets, the words for
+/// a number of minutes, and the calendars and task lists by where they come from.
 enum NewItemOptions {
 
     // MARK: - Constants
-    /// An event repeats at most monthly; the server builds no yearly rule for it.
-    static let eventRepeats: [NewItemRepeat] = [.never, .daily, .weekdays, .weekly, .monthly]
-    static let taskRepeats: [NewItemRepeat] = NewItemRepeat.allCases
-
     /// Alerts of a timed event, minutes before its start.
     static let timedAlerts = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10_080]
     /// Alerts of an all-day event, minutes before nine in the morning of its day.
@@ -21,9 +17,10 @@ enum NewItemOptions {
     static let travelRange = 1...1_440
 
     // MARK: - Names
-    /// The title of a group of calendars: the own calendars', or an account's name and address (`iCloud ·
-    /// david@tresnak.cc`), either alone when the other is missing.
+    /// The title of a group of calendars: a space's name, the own calendars', or an account's name and address
+    /// (`iCloud · david@tresnak.cc`), either alone when the other is missing.
     static func title(of group: NewItemCalendarGroup) -> String {
+        if let space = group.space { return space.name }
         guard let account = group.account else {
             return String(localized: "calendars.group.own", table: "Sheets", bundle: .module)
         }
@@ -43,8 +40,14 @@ enum NewItemOptions {
         case .accountName: calendar.account?.name
             ?? String(localized: "calendars.account.unnamed", table: "Sheets", bundle: .module)
         case .accountAddress: calendar.account?.address
+        case .space: calendar.space?.name
         }
         return [calendar.name, source].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// A space's name, or the person's own tasks for no space.
+    static func name(of space: NewItemSpace?) -> String {
+        space?.name ?? String(localized: "newItem.space.own", table: "Sheets", bundle: .module)
     }
 
     static func name(of repeatRule: NewItemRepeat) -> String {

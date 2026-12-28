@@ -1,10 +1,11 @@
 import AuthFeature
 import CalendarFeature
 import CollectionsFeature
+import CoreKit
 import DesignSystem
+import HabitsFeature
 import JournalFeature
 import MailFeature
-import NavigatorUI
 import SempFeature
 import SleepFeature
 import SwiftUI
@@ -16,8 +17,9 @@ struct AppScene: View {
 
     // MARK: - Properties
     @StateObject private var composition: AppComposition
-    @State private var rootNavigator = Navigator(configuration: .init())
     @State private var selectedTab: AppTab
+    /// Set by Semp's button of the tab bar and cleared at once, which moves the tab bar back to `selectedTab`.
+    @State private var sempSelected = false
     /// Where an item on a screen and the sheet of its details find each other, for the sheet to grow out of it.
     @Namespace private var itemZoom
     @Environment(\.horizontalSizeClass)
@@ -32,51 +34,69 @@ struct AppScene: View {
 
     // MARK: - Body
     var body: some View {
-        // NavigatorUI keeps the destination provider below in the root navigation state for as long as that state
-        // lives, and the root navigator is this view's state. So every closure here calls static functions and
-        // captures only the composition, which holds no root navigation state: capturing `self` would make the root
-        // navigation state keep itself, the composition and its Kotlin SDK alive after the window closes. The
-        // provider captures the composition weakly as well, because the environment holding the root navigator can
-        // outlive the window: AppKit kept a closed macOS window's tab bar environment, root navigator included, alive
-        // in SceneLifetimeTests.
         let composition = composition
-        let rootNavigator = rootNavigator
         let selectedTab = $selectedTab
+        let sempSelected = $sempSelected
         let itemZoom = itemZoom
-        SessionGate(viewModel: SessionViewModel(model: composition.models.makeSession())) {
-            Self.tabs(
-                composition,
-                rootNavigator: rootNavigator,
+        SessionGate(viewModel: SessionViewModel(model: composition.models.makeSession())) { user in
+            SceneTabs(
+                composition: composition,
                 selectedTab: selectedTab,
+                selection: SceneTab.selection(selectedTab, sempSelected: sempSelected, chat: composition.sempChat),
                 showsSempTab: showsSempTab
             )
+                .onChange(of: sempSelected.wrappedValue) { _, selected in
+                    if selected { sempSelected.wrappedValue = false }
+                }
                 .environment(\.itemZoomNamespace, itemZoom)
                 .modifier(LiveUpdates(models: composition.models))
-                .modifier(NotificationUpkeep(notifications: composition.notifications))
+                .modifier(UndoBridge(model: composition.models.makeUndo()))
+                .modifier(
+                    NotificationUpkeep(
+                        notifications: composition.notifications,
+                        account: AppNotifications.account(of: user)
+                    )
+                )
         } signedOut: {
             AuthScreenFactory.login(
                 makeModel: { composition.models.makeLogin() },
                 router: AppAuthRouter(context: composition.navigation)
             )
+                .task { await composition.preview.watch(models: composition.models) }
                 .task {
                     // The tabs made ahead hold the data of the session that ended; the next sign-in makes its own.
                     composition.preparedTabs.discard()
+                    // The stacks of the ended session's tabs are gone; a tab shown again registers its new stack.
+                    composition.navigation.reset()
+                    // The chat of the ended session must not open again with the next one.
+                    composition.sempChat.dismiss()
                     await composition.notifications?.signedOut()
                 }
         }
+        .modifier(PreviewFallbackNotice(support: composition.preview))
+        .task { await composition.preview.start(models: composition.models) }
         .passwordResetLinks(models: composition.models, navigation: composition.navigation)
-        .serverEnvironmentMenu(models: composition.models, navigation: composition.navigation)
+        .serverEnvironmentMenu(models: composition.models, navigation: composition.navigation) {
+            composition.preview.refresh(models: composition.models)
+        }
+        // Below the wake guard, so an alarm that opens the app shows at once instead of waiting for the animation.
+        .launchCover(over: composition.sempDock)
         .wakeGuard(makeModel: { composition.models.makeWakeGuard() }, navigation: composition.navigation)
         // The document scanner `ScanIntoInboxIntent` asks for, shown by the one active scene that claims it.
         .modifier(ScanPresentation(presenter: .shared))
+        // The screen `ShowUnknownAppIntent` asks for, shown by the one active scene that claims it.
+        .modifier(UnknownAppPresentation(presenter: .shared) {
+            composition.sempChat.dismiss()
+            composition.navigation.dismissAllPresented()
+        })
     }
 }
 
 // MARK: - Subviews
-private extension AppScene {
+extension AppScene {
 
     /// Whether the tab bar shows Semp's button: on an iPhone-sized window only, where the tab bar is at the bottom.
-    var showsSempTab: Bool {
+    private var showsSempTab: Bool {
         #if os(iOS)
         horizontalSizeClass == .compact
         #else
@@ -84,126 +104,53 @@ private extension AppScene {
         #endif
     }
 
-    static func tabs(
-        _ composition: AppComposition,
-        rootNavigator: Navigator,
-        selectedTab: Binding<AppTab>,
-        showsSempTab: Bool
-    ) -> some View {
-        // The banner sits above the tab view rather than in a top safe-area inset of it: iOS lays the tabs' navigation
-        // bars out under such an inset, so the banner covered their buttons.
-        VStack(spacing: 0) {
-            SyncStatusBanner(viewModel: SyncStatusViewModel(model: composition.models.makeSyncStatus()))
-            TabView(selection: SceneTab.selection(selectedTab, chat: composition.sempChat)) {
-                Tab("tab.overview", systemImage: "list.bullet.rectangle", value: SceneTab.area(.overview)) {
-                    Self.stack(.overview, composition) { OverviewTab.root(composition) }
-                }
-                .accessibilityIdentifier(AppIdentifiers.overviewTab)
-                Tab("tab.calendar", systemImage: "calendar", value: SceneTab.area(.calendar)) {
-                    Self.stack(.calendar, composition) { CalendarTab.root(composition) }
-                }
-                .accessibilityIdentifier(AppIdentifiers.calendarTab)
-                Tab("tab.journal", systemImage: "book", value: SceneTab.area(.journal)) {
-                    Self.stack(.journal, composition) { JournalTab.root(composition) }
-                }
-                .accessibilityIdentifier(AppIdentifiers.journalTab)
-                // Semp's button, which the system draws apart from the tabs at the trailing end of an iPhone's tab
-                // bar. It opens no page: the Semp bubble docks over it (`SempDock`) and takes its touches. Where the
-                // tab bar is a sidebar or a top bar (iPad, macOS) the bubble floats and the button is not shown.
-                Tab("tab.semp", systemImage: "sparkles", value: SceneTab.semp, role: SceneTab.sempRole) {
-                    Color.clear
-                }
-                .hidden(!showsSempTab)
-                .accessibilityIdentifier(AppIdentifiers.sempTab)
-            }
-            .adaptiveTabNavigation()
-            // A closure, not a method reference: Swift 6.2.1 crashed reabstracting the actor-isolated opaque view
-            // method.
-            .onNavigationProvidedView(AppDestination.self) { [weak composition] destination in
-                if let composition {
-                    // Erased: the nested opaque type of the destinations crashed the Swift 6.2.1 compiler here.
-                    AnyView(Self.destinationView(destination, composition: composition))
-                }
-            }
-            .navigationRoot(rootNavigator)
-        }
-        .sempOverlay(composition)
-        .onAppear { composition.currentTab = selectedTab.wrappedValue }
-        .onChange(of: selectedTab.wrappedValue) { _, tab in composition.currentTab = tab }
-        .onReceive(composition.navigation.tabRequests) { tab in selectedTab.wrappedValue = tab }
-        // Once the first tab is on screen, the other tabs read their content ahead of being opened.
-        .task {
-            // Cancelled when the tabs go away, as on signing out: nothing is made ahead for a session that ended.
-            guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
-            composition.preparedTabs.prepare(today: AppScene.deviceToday())
-        }
-        // Signed in: a tapped notification opens.
-        .onReceive(composition.notificationArrivals) { composition.openTappedNotification() }
-    }
-
-    /// The device's current day, `YYYY-MM-DD`, as the tabs' screens are given it.
-    static func deviceToday(now: Date = Date()) -> String {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: now)
-        return String(format: "%04d-%02d-%02d", parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1)
-    }
-
-    /// One tab's navigation stack around `root`; the stack registers itself with the scene's navigation each time its
-    /// root appears.
-    static func stack<Root: View>(
-        _ tab: AppTab,
-        _ composition: AppComposition,
-        @ViewBuilder root: @escaping () -> Root
-    ) -> some View {
-        TabStack(tab: tab, composition: composition, root: root)
-    }
-
-    /// The view of `destination`; a sheet gets a Semp bubble of its own, because it covers the one of the scene.
-    static func destinationView(_ destination: AppDestination, composition: AppComposition) -> some View {
-        destinationContent(destination, composition: composition)
-            .sempSheetBubble(composition, enabled: destination.presentsAsSheet)
-            .coveredByLaterScreens()
-    }
-
     @ViewBuilder
     static func destinationContent(_ destination: AppDestination, composition: AppComposition) -> some View {
         switch destination {
-        case .pending, .profile, .sempProjectAgent, .sempStatus:
+        case .pending, .profile, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .projectSharing:
             ShellDestination(destination: destination, composition: composition)
-        case .tasks(let start, let tab):
-            TasksScreenFactory.tasks(
-                makeModel: { composition.models.makeTasks(start: start) },
-                router: composition.tasksRouter(in: tab)
-            )
+        case .space(let spaceId, let name, let tab):
+            SpaceDestination(spaceId: spaceId, name: name, tab: tab, composition: composition)
+        case .tasks(let start, let tab, let space):
+            TasksDestination(start: start, tab: tab, space: space, composition: composition)
         case .details(let target): Self.detailsView(target, composition: composition)
-        case .collection(let target):
-            CollectionsScreenFactory.collection(
-                target,
-                makeModel: { composition.models.makeCollection(target: $0) },
-                router: composition.collectionsRouter
+        case .collection(let target, let tab, let space):
+            CollectionDestination(target: target, tab: tab, space: space, composition: composition)
+        case .notes(let itemId, let tab, let trail, let focusTitle, let space):
+            NotesDestination(
+                itemId: itemId, tab: tab, trail: trail, focusTitle: focusTitle, space: space, composition: composition
             )
-        case .notes(let itemId, let tab, let trail, let focusTitle):
-            NotesDestination(itemId: itemId, tab: tab, trail: trail, focusTitle: focusTitle, composition: composition)
         case .inbox(let tab):
             InboxDestination(tab: tab, composition: composition)
         case .recordings, .transcript:
             Self.recordingsDestinationView(destination, composition: composition)
-        case .collectionItem(let itemId, let databaseKey):
+        case .habits(let tab):
+            HabitsScreenFactory.habits(
+                makeModel: { composition.models.makeHabits() },
+                router: composition.habitsRouter(in: tab)
+            )
+        case .collectionItem(let itemId, let databaseKey, let tab, let space):
             CollectionsScreenFactory.item(
                 itemId: itemId,
-                makeModel: { composition.models.makeItem(itemId: itemId, databaseKey: databaseKey) },
-                router: composition.collectionsRouter
+                databaseKey: databaseKey,
+                makeModel: { composition.models(in: space).makeItem(itemId: itemId, databaseKey: databaseKey) },
+                makeNote: { composition.models(in: space).makeNoteEditor(source: $0) },
+                memberPicker: Self.memberPicker(in: space, composition: composition),
+                router: composition.collectionsRouter(in: tab, space: space)
             )
-        case .itemSheet(let itemId, let databaseKey, let tab):
+        case .itemSheet(let itemId, let databaseKey, let tab, let space):
             CollectionsScreenFactory.itemSheet(
                 itemId: itemId,
-                makeModel: { composition.models.makeItem(itemId: itemId, databaseKey: databaseKey) },
-                router: AppCollectionsRouter(context: composition.navigation, tab: tab, closesSheet: true)
+                makeModel: { composition.models(in: space).makeItem(itemId: itemId, databaseKey: databaseKey) },
+                makeNote: { composition.models(in: space).makeNoteEditor(source: $0) },
+                memberPicker: Self.memberPicker(in: space, composition: composition),
+                router: AppCollectionsRouter(context: composition.navigation, tab: tab, closesSheet: true, space: space)
             )
         case .sleepPlan, .sleepNight:
             SleepDestination(destination: destination, composition: composition)
         case .calendars, .invitations, .newItem, .calendarAgenda:
             calendarView(destination, composition: composition)
-        case .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals:
+        case .mailList, .mailThread, .mailFolders, .mailCompose, .projectMail, .projectMailThread, .projectMailSignals:
             mailView(destination, composition: composition)
         }
     }
@@ -225,14 +172,18 @@ private extension AppScene {
                 makeModel: { composition.models.makeCalendarAgenda(from: $0) },
                 router: composition.calendarRouter
             )
-        default:
+        case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
+             .sleepNight, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMail,
+             .projectMailThread, .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus,
+             .appBlockingSettings, .recordings, .transcript, .habits,
+             .projectSharing:
             EmptyView()
         }
     }
 
     /// The Mail screens, type-erased: with their cases inline the destination provider's result type grows so deep
-    /// that the Swift compiler crashes lowering the closure that `tabs` hands to NavigatorUI (the crash `tabs` already
-    /// notes for method references).
+    /// that the Swift compiler crashes lowering the closure that `SceneTabs` hands to NavigatorUI (the crash it
+    /// already notes for method references).
     static func mailView(_ destination: AppDestination, composition: AppComposition) -> AnyView {
         switch destination {
         case .mailList(let start, let title, let tab):
@@ -257,14 +208,64 @@ private extension AppScene {
                     router: composition.mailRouter(in: tab)
                 )
             )
+        case .projectMail(let projectId, let tab, let space):
+            AnyView(
+                MailScreenFactory.projectMail(
+                    makeModel: {
+                        composition.models.makeSpace(spaceId: space).makeProjectMail(projectId: projectId)
+                    },
+                    router: composition.mailRouter(in: tab)
+                )
+            )
+        case .projectMailThread(let threadId, let tab, let space):
+            AnyView(
+                MailScreenFactory.projectMailThread(
+                    spaceId: space,
+                    makeModel: {
+                        composition.models.makeSpace(spaceId: space).makeProjectMailThread(threadId: threadId)
+                    },
+                    router: composition.mailRouter(in: tab)
+                )
+            )
         case .mailCompose(let start):
             AnyView(MailScreenFactory.compose { composition.models.makeMailCompose(start: start) })
-        case .projectMailSignals(let projectId):
+        case .projectMailSignals(let projectId, _):
             AnyView(
                 MailScreenFactory.projectSignals { composition.models.makeProjectMailSignals(projectId: projectId) }
             )
-        default:
+        case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
+             .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempSpaceRun,
+             .sempStatus, .appBlockingSettings, .recordings, .transcript, .calendarAgenda, .habits, .projectSharing:
             AnyView(EmptyView())
+        }
+    }
+}
+
+// MARK: - Destinations
+extension AppScene {
+
+    /// The view of `destination`; a sheet gets a Semp bubble of its own, because it covers the one of the scene.
+    static func destinationView(_ destination: AppDestination, composition: AppComposition) -> some View {
+        MovedDestination(destination, composition: composition)
+    }
+}
+
+// MARK: - Member picker
+extension AppScene {
+
+    /// The picker of the members of the space `space` that an item screen opens over a member property.
+    @MainActor
+    static func memberPicker(
+        in space: String?,
+        composition: AppComposition
+    ) -> @MainActor (_ chosen: [String], _ confirmed: @escaping @MainActor ([String]) -> Void) -> AnyView {
+        { chosen, confirmed in
+            AnyView(
+                TasksScreenFactory.memberPicker(
+                    makeModel: { composition.makeMemberPicker(in: space, chosen: chosen) },
+                    confirmed: confirmed
+                )
+            )
         }
     }
 }

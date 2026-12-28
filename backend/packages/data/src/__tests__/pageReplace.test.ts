@@ -279,6 +279,27 @@ describe("replace a page from Markdown (issue #1765)", () => {
     expect(before?.docs).toBe(0);
   });
 
+  it("keeps a page writable whose linked item was trashed, and refuses a link to it on a page that had none", async () => {
+    const target = await makeHost();
+    const linked = `See [it](alldots://items/${target.id})`;
+    const host = await hostWithText(linked);
+    const other = await hostWithText("Text");
+    await withTransaction(pool, (client) =>
+      itemDeleteWithClient(client, target.databaseId, target.id, {
+        queueAffinity: createActionQueueAffinity(),
+        writer: USER_WRITER,
+      }),
+    );
+
+    await replace(host.id, `${linked}\n\nMore`);
+    expect(await markdownOf(host.id)).toBe(`${linked}\n\nMore`);
+
+    await expect(replace(other.id, linked)).rejects.toMatchObject({ details: { field: "markdown" } });
+    await expect(replace(host.id, `${linked} [X](alldots://items/${randomUUID()})`)).rejects.toMatchObject({
+      details: { field: "markdown" },
+    });
+  });
+
   it("authors every update it stores, the trash of a vanished page and the rename of another included, as the origin named", async () => {
     const host = await hostWithText("Intro");
     const kept = await subpageOf(host.id, "Kept");
@@ -578,63 +599,77 @@ describe("replace a page from Markdown (issue #1765)", () => {
       }
     });
 
-    it("settles a direct trash of a subpage racing a replace that is waiting for the page's document, without a deadlock", async () => {
-      const host = await hostWithText("Intro");
-      const page = await subpageOf(host.id, "Contested");
-      const docId = (await docStore.getDoc(host.id))?.id ?? "";
-      const pagesDatabase = await withTransaction(pool, (client) => getDatabaseByModuleId(client, PAGES_MODULE_ID));
-      if (!pagesDatabase) throw new Error("Missing Pages database");
-      const etag = (await withTransaction(pool, (client) => readPageMarkdown(client, host.id))).etag;
-
-      // A writer in the middle of its own update holds the document's row locks until the test lets it finish.
-      let release: () => void = () => undefined;
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let holding: () => void = () => undefined;
-      const holdsLocks = new Promise<void>((resolve) => {
-        holding = resolve;
-      });
-      const holder = transactionNamed("page-replace-holder", async (client) => {
-        (await loadDocWithClient(client, docId)).destroy();
-        holding();
-        await released;
-      });
-      try {
-        await holdsLocks;
-
-        const replacing = transactionNamed("page-replace-replacer", (client) =>
-          replacePageMarkdown(client, host.id, {
-            markdown: "Intro",
-            expectedEtag: etag,
-            origin: "user",
-            writer: USER_WRITER,
-            actingUserId: randomUUID(),
-          }),
-        ).catch((caught: unknown) => caught);
-        await waitUntilBlocked("page-replace-replacer");
-
-        // The replace already holds the subpage's row, so the trash waits for it instead of taking the document first.
-        const trashing = transactionNamed("page-replace-trasher", (client) =>
-          itemDeleteWithClient(client, pagesDatabase.id, page.pageItemId, {
+    it.each([
+      { holds: "no item link", linksTrashedItem: false },
+      { holds: "a link to a trashed item", linksTrashedItem: true },
+    ])(
+      "settles a direct trash of a subpage racing a replace that is waiting for the document of a page with $holds, without a deadlock",
+      async ({ linksTrashedItem }) => {
+        const target = await makeHost();
+        const text = linksTrashedItem ? `Intro [it](alldots://items/${target.id})` : "Intro";
+        const host = await hostWithText(text);
+        await withTransaction(pool, (client) =>
+          itemDeleteWithClient(client, target.databaseId, target.id, {
             queueAffinity: createActionQueueAffinity(),
             writer: USER_WRITER,
           }),
-        ).catch((caught: unknown) => caught);
-        await waitUntilBlocked("page-replace-trasher");
+        );
+        const page = await subpageOf(host.id, "Contested");
+        const docId = (await docStore.getDoc(host.id))?.id ?? "";
+        const pagesDatabase = await withTransaction(pool, (client) => getDatabaseByModuleId(client, PAGES_MODULE_ID));
+        if (!pagesDatabase) throw new Error("Missing Pages database");
+        const etag = (await withTransaction(pool, (client) => readPageMarkdown(client, host.id))).etag;
 
-        release();
-        await holder;
+        // A writer in the middle of its own update holds the document's row locks until the test lets it finish.
+        let release: () => void = () => undefined;
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let holding: () => void = () => undefined;
+        const holdsLocks = new Promise<void>((resolve) => {
+          holding = resolve;
+        });
+        const holder = transactionNamed("page-replace-holder", async (client) => {
+          (await loadDocWithClient(client, docId)).destroy();
+          holding();
+          await released;
+        });
+        try {
+          await holdsLocks;
 
-        const [replaced, trashed] = await Promise.all([replacing, trashing]);
-        expect(replaced).toMatchObject({ trashedPages: [{ pageItemId: page.pageItemId, title: "Contested" }] });
-        expect(trashed).toMatchObject({ id: page.pageItemId });
-        expect(await isLive(page.pageItemId)).toBe(false);
-        expect(await markdownOf(host.id)).toBe("Intro");
-      } finally {
-        release();
-        await holder.catch(() => undefined);
-      }
-    });
+          const replacing = transactionNamed("page-replace-replacer", (client) =>
+            replacePageMarkdown(client, host.id, {
+              markdown: text,
+              expectedEtag: etag,
+              origin: "user",
+              writer: USER_WRITER,
+              actingUserId: randomUUID(),
+            }),
+          ).catch((caught: unknown) => caught);
+          await waitUntilBlocked("page-replace-replacer");
+
+          // The replace already holds the subpage's row, so the trash waits for it instead of taking the document first.
+          const trashing = transactionNamed("page-replace-trasher", (client) =>
+            itemDeleteWithClient(client, pagesDatabase.id, page.pageItemId, {
+              queueAffinity: createActionQueueAffinity(),
+              writer: USER_WRITER,
+            }),
+          ).catch((caught: unknown) => caught);
+          await waitUntilBlocked("page-replace-trasher");
+
+          release();
+          await holder;
+
+          const [replaced, trashed] = await Promise.all([replacing, trashing]);
+          expect(replaced).toMatchObject({ trashedPages: [{ pageItemId: page.pageItemId, title: "Contested" }] });
+          expect(trashed).toMatchObject({ id: page.pageItemId });
+          expect(await isLive(page.pageItemId)).toBe(false);
+          expect(await markdownOf(host.id)).toBe(text);
+        } finally {
+          release();
+          await holder.catch(() => undefined);
+        }
+      },
+    );
   });
 });

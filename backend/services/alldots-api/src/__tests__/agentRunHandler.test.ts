@@ -237,6 +237,20 @@ describe("createAgentRunRequestListener", () => {
       expect(res.status).toBe(400);
     });
 
+    it("rejects a task that holds U+0000 as validation_failed and writes no run", async () => {
+      const projectItemId = await createTestProjectItem(pool);
+      const res = await fetch(`${baseUrl}/api/agent-runs/mcp-credentials`, {
+        method: "POST",
+        headers: { ...(await authHeader()), "Content-Type": "application/json" },
+        body: JSON.stringify({ projectItemId, capabilities: ["core.item.read"], task: "a\u0000b" }),
+      });
+
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: "validation_failed", details: { field: "task" } });
+      const { rows } = await pool.query<{ runs: string }>("SELECT count(*)::text AS runs FROM agent_runs");
+      expect(rows[0]!.runs).toBe("0");
+    });
+
     it("mints a restricted run credential for the given project item and capabilities", async () => {
       const projectItemId = await createTestProjectItem(pool);
       const res = await fetch(`${baseUrl}/api/agent-runs/mcp-credentials`, {

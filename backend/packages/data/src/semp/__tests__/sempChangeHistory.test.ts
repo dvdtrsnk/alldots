@@ -144,6 +144,7 @@ describe("changed-item cards in the Semp thread history (issue #1888)", () => {
         change: "updated",
         changedKeys: ["date"],
         before: { date: "2026-11-02" },
+        spaceId: null,
         resolved: {
           label: "Write the report",
           databaseKey: "tasks",
@@ -302,6 +303,7 @@ describe("changed-item cards in the Semp thread history (issue #1888)", () => {
           databaseId: record.databaseId,
           change: "updated",
           changedKeys: ["type"],
+          spaceId: null,
           resolved: { label: "Blood test", databaseKey: "healthRecords", state: "active" },
         },
       ]);
@@ -334,6 +336,7 @@ describe("changed-item cards in the Semp thread history (issue #1888)", () => {
         databaseId: linked.databaseId,
         change: "updated",
         changedKeys: ["name"],
+        spaceId: null,
         resolved: { label: "Scan-renamed.pdf", databaseKey: "files", state: "active" },
       });
       expect(cards.find((card) => card.itemId === unlinked.id)?.resolved.values).toEqual({

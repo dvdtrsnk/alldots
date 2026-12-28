@@ -1,0 +1,207 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// Who a meeting invites and what each answered, with adding and removing where the event lets the person do it.
+struct CalendarAttendanceView: View {
+
+    // MARK: - Dependencies
+    let attendance: ItemAttendance
+    @ObservedObject var editor: CalendarEditor
+    @Environment(\.screenModels)
+    private var models
+
+    // MARK: - State
+    @State private var showsAll = false
+
+    /// How many attendees show before the rest is asked for.
+    private static let preview = 5
+
+    // MARK: - Body
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack {
+                Text(verbatim: String(
+                    format: String(localized: "details.invited", bundle: .module), locale: .current,
+                    attendance.attendees.count
+                ))
+                .font(MacTypography.groupHeader)
+                .foregroundStyle(.secondary)
+                Spacer()
+                if attendance.canInvite { inviteButton }
+            }
+            if let organizer = attendance.organizer {
+                CalendarAttendeeRow(name: organizer.name, address: organizer.address, status: nil)
+            }
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, attendee in row(attendee) }
+            if attendance.attendees.count > Self.preview, !showsAll {
+                Button { showsAll = true } label: { Text("details.invited.all", bundle: .module) }
+                    .buttonStyle(.link)
+                    .padding(.top, 2)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(MacCalendarIdentifiers.attendance)
+    }
+
+    private var shown: [AttendanceAttendee] {
+        showsAll ? attendance.attendees : Array(attendance.attendees.prefix(Self.preview))
+    }
+
+    private var inviteButton: some View {
+        Button {
+            models.map { editor.beginInviting($0.makeInviteePicker(invitesByMail: attendance.invitesByMail)) }
+        } label: {
+            Image(systemName: "person.badge.plus")
+        }
+        .macButton(.icon)
+        .macHelp(Text("details.invitees.add", bundle: .module))
+        .accessibilityIdentifier(MacCalendarIdentifiers.invite)
+        .macPopover(
+            isPresented: Binding(get: { editor.isPickingInvitees }, set: { if !$0 { editor.endInviting() } }),
+            edge: .trailing,
+            width: 320
+        ) {
+            if let inviting = editor.inviting { CalendarInviteePicker(store: inviting.store) }
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ attendee: AttendanceAttendee) -> some View {
+        let row = CalendarAttendeeRow(name: attendee.name, address: attendee.address, status: attendee.status)
+        Group {
+            if let personId = attendee.personId {
+                Button { editor.send(.openPerson(personId)) } label: { row }.buttonStyle(.plain)
+            } else {
+                row
+            }
+        }
+        .contextMenu {
+            if attendance.canRemove, !attendee.isSelf, let address = attendee.address {
+                Button(role: .destructive) { editor.change(.remove(address: address)) } label: {
+                    Text("details.invitees.remove", bundle: .module)
+                }
+            }
+        }
+    }
+}
+
+/// One person of a meeting: their initials with the mark of their answer, and their name.
+struct CalendarAttendeeRow: View {
+
+    // MARK: - Dependencies
+    let name: String?
+    let address: String?
+    /// nil for the organizer, whom nobody asks.
+    let status: AttendeeStatus?
+
+    // MARK: - Body
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: symbol).foregroundStyle(tint).font(.system(size: 12)).frame(width: 15)
+            Text(verbatim: shownName).lineLimit(1)
+            if status == nil {
+                Text("details.organizer", bundle: .module).font(MacTypography.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 5)
+        .frame(height: 23)
+        .macRow()
+        .help([name, address, status.map(Self.words)].compactMap { $0 }.joined(separator: "\n"))
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(status.map(Self.words) ?? "")
+    }
+
+    private var shownName: String {
+        for text in [name, address] {
+            if let text = text?.trimmingCharacters(in: .whitespaces), !text.isEmpty { return text }
+        }
+        return String(localized: "details.attendance.unnamed", bundle: .module)
+    }
+
+    private var symbol: String {
+        switch status {
+        case nil: "person.crop.circle.badge.checkmark"
+        case .accepted: "checkmark.circle.fill"
+        case .declined: "xmark.circle.fill"
+        case .tentative: "questionmark.circle.fill"
+        case .needsAction, .unknown: "circle.dashed"
+        }
+    }
+
+    private var tint: Color {
+        switch status {
+        case .accepted: .green
+        case .declined: Theme.Colors.destructive
+        case .tentative: .orange
+        case nil, .needsAction, .unknown: .secondary
+        }
+    }
+
+    private static func words(_ status: AttendeeStatus) -> String {
+        switch status {
+        case .accepted: String(localized: "details.attendance.status.accepted", bundle: .module)
+        case .declined: String(localized: "details.attendance.status.declined", bundle: .module)
+        case .tentative: String(localized: "details.attendance.status.tentative", bundle: .module)
+        case .needsAction, .unknown: String(localized: "details.attendance.status.none", bundle: .module)
+        }
+    }
+}
+
+/// Accept, Maybe and Decline of a meeting the person is invited to, the given answer marked. A recurring one asks first
+/// whether the answer is for this event only.
+struct CalendarAnswerBar: View {
+
+    // MARK: - Dependencies
+    let attendance: ItemAttendance
+    let send: (ItemDetailsAction) -> Void
+    @State private var asking: AttendanceReply?
+
+    // MARK: - Body
+    var body: some View {
+        // The answer that is being asked about is marked already; without a choice the mark goes back.
+        // A click on the marked answer sets it again.
+        Picker(selection: Binding(get: { asking ?? attendance.answer }, set: answer)) {
+            ForEach(AttendanceReply.allCases, id: \.self) { reply in
+                Text(verbatim: Self.title(reply))
+                    .accessibilityIdentifier(MacCalendarIdentifiers.answer(reply))
+                    .tag(AttendanceReply?.some(reply))
+            }
+        } label: {
+            EmptyView()
+        }
+        .macSegments(fills: true)
+        .padding(10)
+        .confirmationDialog(
+            Text("details.attendance.scope", bundle: .module),
+            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+            presenting: asking
+        ) { reply in
+            Button { send(.answerAttendance(reply, onlyOccurrence: true)) } label: {
+                Text("details.attendance.thisEvent", bundle: .module)
+            }
+            Button { send(.answerAttendance(reply, onlyOccurrence: false)) } label: {
+                Text("details.attendance.allEvents", bundle: .module)
+            }
+        }
+    }
+
+    private func answer(_ reply: AttendanceReply?) {
+        guard let reply else { return }
+        if attendance.recurring {
+            asking = reply
+        } else {
+            send(.answerAttendance(reply, onlyOccurrence: false))
+        }
+    }
+
+    private static func title(_ reply: AttendanceReply) -> String {
+        switch reply {
+        case .accept: String(localized: "details.attendance.accept", bundle: .module)
+        case .tentative: String(localized: "details.attendance.tentative", bundle: .module)
+        case .decline: String(localized: "details.attendance.decline", bundle: .module)
+        }
+    }
+}

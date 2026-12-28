@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { openSecret, sealSecret } from "@alldots/credentials";
 import { getOrCreateTenantDataKey, getTenantDataKey } from "../credentials/tenantKeysStore.js";
+import { requireSingleRow } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { ChokePointError } from "../errors.js";
 import { deleteExternalSignInHandoffsOfIdentity } from "./externalSignInHandoffsStore.js";
@@ -45,9 +46,7 @@ export async function insertExternalIdentity(client: PoolClient, input: InsertEx
        RETURNING id`,
       [input.userId, input.provider, input.issuer, input.subject, input.emailAtProvider],
     );
-    const row = rows[0];
-    if (!row) throw new Error("The identity insert returned no row");
-    return row.id;
+    return requireSingleRow(rows, "user_external_identities insert").id;
   } catch (err) {
     const index = violatedUniqueIndex(err);
     if (index === "user_external_identities_issuer_subject_key") throw new ExternalIdentityInUseError();
@@ -149,9 +148,8 @@ function refreshTokenAssociatedData(tenantId: string, identityId: string): Buffe
 /**
  * Stores the refresh token on the user's Apple identity, sealed under the tenant data key (created if the tenant has
  * none). Runs in the tenant's scope, the only one that reaches `tenant_keys`, inside a transaction that holds the user
- * and tenant rows (`lockUserTenantBinding`) with the tenant active: a deletion's status change waits for its commit
- * (see docs/architecture/tenancy-and-security.md, "Account deletion and purge"). `false` when the
- * identity is no longer the user's Apple identity.
+ * and tenant rows (`lockUserTenantBinding`) with the tenant active: a deletion's status change waits for its commit.
+ * `false` when the identity is no longer the user's Apple identity.
  */
 export async function storeAppleRefreshToken(
   client: PoolClient,

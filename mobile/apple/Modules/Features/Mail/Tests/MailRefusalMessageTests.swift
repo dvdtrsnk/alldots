@@ -25,6 +25,21 @@ final class MailRefusalMessageTests: XCTestCase {
         )
     }
 
+    func testEveryFailureKindHasItsSendMessage() {
+        let failed = String(localized: "mail.send.failed", bundle: .module)
+        let expected: [(FailureKind?, String)] = [
+            (.rejected, String(localized: "mail.send.rejected", bundle: .module)),
+            (.unavailable, String(localized: "mail.send.unavailable", bundle: .module)),
+            (.invalidData, failed),
+            (.unauthorized, failed),
+            (.notFound, failed),
+            (nil, failed)
+        ]
+        for (failure, message) in expected {
+            XCTAssertEqual(FailureKind.sendMessage(for: failure), message, "\(String(describing: failure))")
+        }
+    }
+
     func testAnActionAlertWithoutARefusalKeepsTheGenericText() {
         XCTAssertEqual(MailRefusal.actionMessage(for: nil), String(localized: "mail.failure.message", bundle: .module))
         XCTAssertEqual(

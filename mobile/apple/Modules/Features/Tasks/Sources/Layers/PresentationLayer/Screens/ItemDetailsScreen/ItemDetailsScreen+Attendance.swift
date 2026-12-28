@@ -17,7 +17,6 @@ extension ItemDetailsScreen {
             ForEach(Array(preview.shown.enumerated()), id: \.offset) { index, attendee in
                 InvitedAttendeeRow(
                     attendee: attendee,
-                    attendance: attendance,
                     opensPeople: viewModel.opensPeople,
                     send: viewModel.send,
                     change: { requestChange($0, in: attendance) }
@@ -113,6 +112,7 @@ extension ItemDetailsState {
     ItemDetailsScreen(
         viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewMeeting)),
         makeNote: ItemDetailsState.previewNote,
-        makeInvitees: ItemDetailsState.previewInvitees
+        makeInvitees: ItemDetailsState.previewInvitees,
+        makeMembers: ItemDetailsState.previewMembers
     )
 }

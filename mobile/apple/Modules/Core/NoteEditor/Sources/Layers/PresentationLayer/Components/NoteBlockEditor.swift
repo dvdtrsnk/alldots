@@ -29,10 +29,17 @@ struct NoteBlockEditor: View {
     /// The runs sent as typing that the shared layer has not shown back yet. Its state follows the typing with a delay;
     /// showing one of these again would undo what was typed since.
     @State private var sent: [[NoteEditorRun]] = []
+    /// The runs the shared layer gave last, shown or not.
+    @State private var given: [NoteEditorRun] = []
+    /// The runs the typing that waits was typed in: those the shared layer last gave or was last sent.
+    @State private var typedIn: [NoteEditorRun] = []
     /// Set while the line break Shift-Return put in waits to be read as typing.
     @State private var softBreak = false
     @State private var batch = NoteTypingBatch()
     @FocusState private var isFocused: Bool
+    @State private var handoff = NoteFocusHandoff()
+    @Environment(\.noteKeyboardHold)
+    private var keyboardHold
 
     // MARK: - Body
     var body: some View {
@@ -47,29 +54,33 @@ struct NoteBlockEditor: View {
             .overlay(alignment: .topLeading) { placeholderText }
             .onChange(of: text) { old, new in if new != lastRead { read(old: old, new: new) } }
             .onChange(of: selection) { keepAfterSentinel() }
-            .onChange(of: isFocused) { _, focused in if !focused { onBlur() } }
+            .onChange(of: isFocused) { _, focused in if !focused { blurred() } }
             .onChange(of: block.runs) { _, runs in follow(runs) }
             .onChange(of: caretTarget) { _, target in place(target) }
             .onChange(of: pendingMark) { _, mark in if let mark { applyPending(mark) } }
             .modifier(
-                NoteEditorKeys(
+                NoteEditorKeys(actions: NoteKeyActions(
                     blockId: block.id,
                     length: shown.map(\.text).joined().utf16.count,
                     cursor: cursor,
                     onTyping: type,
                     onKey: key,
+                    onEnter: enter,
                     onSoftBreak: breakLine
-                )
+                ))
             )
             .onAppear {
+                given = block.runs
+                typedIn = block.runs
                 layOut(block.runs, keepingCursor: false)
-                place(caretTarget)
-                isFocused = true
+                place(caretTarget, focusing: false)
+                handoff.appeared { takeFocus() }
             }
             .onDisappear {
                 // The editor goes away: an edit still waiting is read now, while its block is still shown.
                 pendingRead?.cancel()
                 pendingRead = nil
+                handoff.cancel()
                 readUnread()
                 batch.flush()
             }
@@ -182,7 +193,11 @@ private extension NoteBlockEditor {
     func send(_ runs: [NoteEditorRun]) {
         batch.flush()
         sent.append(runs)
-        onTyping(.setRuns(blockId: block.id, runs: runs))
+        let from = typedIn
+        typedIn = runs
+        onTyping(.setRuns(blockId: block.id, runs: runs, from: from))
+        // Typing taken back before it was sent changes nothing, so what came meanwhile would not come again.
+        if from == runs, given != runs { follow(given) }
     }
 
     /// Sends an editing action after the typed text that waits, so the shared layer applies it to that text.
@@ -198,34 +213,63 @@ private extension NoteBlockEditor {
 
     /// Shows the block's runs from the shared layer, unless they are only what was typed earlier coming back.
     func follow(_ runs: [NoteEditorRun]) {
+        given = runs
         if let echoed = sent.firstIndex(of: runs) {
             sent.removeFirst(echoed + 1)
             return
         }
-        // Typed text the shared layer has not seen yet would be lost: it goes now, and what it makes comes back.
-        if batch.isWaiting {
-            batch.flush()
-            return
-        }
+        // While keys keep coming the text stays as it is typed; what is sent once they pause is merged with these
+        // runs, and that comes back.
+        if batch.isWaiting { return }
         sent = []
+        typedIn = runs
         layOut(runs, keepingCursor: true)
     }
 
-    /// Lays the text out from `runs` unless it already shows them; the cursor stays at its offset when
-    /// `keepingCursor`.
+    /// Lays the text out from `runs` unless it already shows them; the cursor stays behind the text it stood behind
+    /// when `keepingCursor`.
     func layOut(_ runs: [NoteEditorRun], keepingCursor: Bool) {
         shown = runs
         if keepingCursor, NoteText.editedRuns(text) == runs { return }
-        let offset = cursor.start
+        let old = (NoteText.editedRuns(text) ?? []).map(\.text).joined()
+        let offset = NoteText.offset(cursor.start, of: old, in: runs.map(\.text).joined())
         text = NoteText.editable(runs)
-        if keepingCursor { moveCursor(to: min(offset, runs.map(\.text).joined().utf16.count)) }
+        if keepingCursor { moveCursor(to: offset) }
     }
 
-    func place(_ target: NoteCaretTarget?) {
+    /// The focus left the editor: for good, or only because the editor of the block before it was still letting go
+    /// while this one took it.
+    func blurred() {
+        if !handoff.lost(focus: { takeFocus() }) { onBlur() }
+    }
+
+    func place(_ target: NoteCaretTarget?, focusing: Bool = true) {
         guard let target, target.blockId == block.id else { return }
-        if NoteText.editedRuns(text) != block.runs { layOut(block.runs, keepingCursor: false) }
+        if NoteText.editedRuns(text) != block.runs {
+            typedIn = block.runs
+            layOut(block.runs, keepingCursor: false)
+        }
         moveCursor(to: target.offset)
+        if focusing { takeFocus() }
+    }
+
+    /// Takes the focus, from the hidden field when that holds the keyboard, with the keys that field took meanwhile.
+    func takeFocus() {
+        keyboardHold?.letGo { insertCaught($0) }
         isFocused = true
+    }
+
+    /// Puts in at the cursor what was typed while no editor had the focus. Return moves editing on to the next block,
+    /// whose editor gets the rest.
+    func insertCaught(_ typed: String) {
+        let lines = typed.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        if let line = lines.first, !line.isEmpty {
+            text.replaceSelection(&selection, withCharacters: String(line))
+            readUnread()
+        }
+        guard lines.count > 1 else { return }
+        keyboardHold?.keep(String(lines[1]))
+        enter()
     }
 
     func moveCursor(to offset: Int) {
@@ -261,6 +305,16 @@ private extension NoteBlockEditor {
             attributes.underlineStyle = attributes.underlineStyle == nil ? .single : nil
         }
         selection = AttributedTextSelection(insertionPoint: index, typingAttributes: attributes)
+    }
+
+    /// Return: with a selection the break replaces it, as it does from a software keyboard.
+    func enter() {
+        let (start, end) = cursor
+        if start == end {
+            type(.enter(blockId: block.id, offset: start))
+        } else {
+            text.replaceSelection(&selection, withCharacters: "\n")
+        }
     }
 
     func breakLine() {

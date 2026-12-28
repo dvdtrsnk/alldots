@@ -20,6 +20,15 @@ protocol LocalNotificationCenter: Sendable {
 
     func removePending(_ identifiers: [String])
 
+    /// The notifications of this app that are shown in the notification center.
+    func delivered() async -> [LocalNotification]
+
+    /// Removes the notifications of this app that are already shown in the notification center.
+    func removeAllDelivered()
+
+    /// Removes the shown notifications with these identifiers.
+    func removeDelivered(_ identifiers: [String])
+
     func schedule(_ notification: LocalNotification) async
 
     func setBadge(_ count: Int) async
@@ -70,6 +79,26 @@ struct SystemNotificationCenter: LocalNotificationCenter {
 
     func removePending(_ identifiers: [String]) {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+
+    func delivered() async -> [LocalNotification] {
+        await UNUserNotificationCenter.current().deliveredNotifications().map { notification in
+            LocalNotification(
+                identifier: notification.request.identifier,
+                title: notification.request.content.title,
+                body: notification.request.content.body,
+                userInfo: NotificationPayload.strings(of: notification.request.content.userInfo),
+                date: notification.date
+            )
+        }
+    }
+
+    func removeAllDelivered() {
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+
+    func removeDelivered(_ identifiers: [String]) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
     func schedule(_ notification: LocalNotification) async {

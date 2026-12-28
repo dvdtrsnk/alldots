@@ -8,7 +8,10 @@ struct CollectionBoardView: View {
     // MARK: - Dependencies
     let sections: [CollectionSection]
     let appearance: CollectionAppearance
+    let hasMore: Bool
+    let unavailableProjects: [String]
     let open: (CollectionRow) -> Void
+    let send: (CollectionAction) -> Void
 
     // MARK: - Body
     var body: some View {
@@ -19,6 +22,13 @@ struct CollectionBoardView: View {
                 }
             }
             .padding(Theme.Spacing.medium)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !unavailableProjects.isEmpty {
+                UnavailableProjectsRow(names: unavailableProjects)
+                    .padding(.horizontal, Theme.Spacing.medium)
+                    .padding(.vertical, Theme.Spacing.small)
+            }
         }
     }
 }
@@ -38,6 +48,14 @@ private extension CollectionBoardView {
                     ForEach(section.rows) { row in
                         card(row)
                     }
+                    if hasMore {
+                        // Every column asks, so a board whose columns all fit the screen still loads the next page.
+                        Color.clear.frame(height: 1)
+                            .frame(maxWidth: .infinity)
+                            .id(sections.reduce(0) { $0 + $1.rows.count })
+                            .onAppear { send(.loadMore) }
+                            .accessibilityIdentifier(CollectionsIdentifiers.loadMore)
+                    }
                 }
             }
         }
@@ -50,7 +68,10 @@ private extension CollectionBoardView {
     func card(_ row: CollectionRow) -> some View {
         Button { open(row) } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(row.title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(row.title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
+                    if row.isShared { SharedProjectMark() }
+                }
                 let subtitle = appearance.format.subtitle(row.subtitle)
                 if !subtitle.isEmpty {
                     Text(subtitle).font(.footnote).foregroundStyle(Theme.Colors.secondaryText).lineLimit(2)
@@ -63,6 +84,6 @@ private extension CollectionBoardView {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(CollectionsIdentifiers.rowPrefix + row.id)
-        .dropTarget(appearance.sempTarget(of: row))
+        .sempDropTarget(of: row, appearance)
     }
 }

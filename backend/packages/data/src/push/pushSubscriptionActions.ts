@@ -14,11 +14,31 @@ import {
 } from "./types.js";
 import { validateWebPushEndpoint } from "./webPushEndpointValidation.js";
 
-function nonEmptyString(value: unknown, field: string): string {
+const ENDPOINT_MAX_BYTES = 2048;
+const FIELD_MAX_BYTES = 512;
+/** The device token is spliced into the APNs request path, so it holds no path or control characters. */
+const DEVICE_TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+/** A non-empty string Postgres can store in a text column and that fits under the btree row limit of its index. */
+function storableString(value: unknown, field: string, maxBytes: number): string {
   if (typeof value !== "string" || value.length === 0) {
-    throw new ValidationError(`'${field}' must be a non-empty string`);
+    throw new ValidationError(`'${field}' must be a non-empty string`, { field });
+  }
+  if (value.includes("\u0000")) {
+    throw new ValidationError(`'${field}' must not contain NUL characters`, { field });
+  }
+  if (Buffer.byteLength(value, "utf8") > maxBytes) {
+    throw new ValidationError(`'${field}' must be at most ${maxBytes} bytes`, { field });
   }
   return value;
+}
+
+function deviceTokenString(value: unknown): string {
+  const token = storableString(value, "deviceToken", FIELD_MAX_BYTES);
+  if (!DEVICE_TOKEN_PATTERN.test(token)) {
+    throw new ValidationError("'deviceToken' must contain only letters, digits, '-' and '_'", { field: "deviceToken" });
+  }
+  return token;
 }
 
 export interface RegisterPushSubscriptionInput {
@@ -60,9 +80,9 @@ export async function registerPushSubscription(
     return upsertWebPushSubscription(client, {
       userId: input.userId,
       sessionId: input.sessionId,
-      endpoint: validateWebPushEndpoint(nonEmptyString(input.endpoint, "endpoint")),
-      p256dh: nonEmptyString(input.p256dh, "p256dh"),
-      authSecret: nonEmptyString(input.authSecret, "authSecret"),
+      endpoint: validateWebPushEndpoint(storableString(input.endpoint, "endpoint", ENDPOINT_MAX_BYTES)),
+      p256dh: storableString(input.p256dh, "p256dh", FIELD_MAX_BYTES),
+      authSecret: storableString(input.authSecret, "authSecret", FIELD_MAX_BYTES),
     });
   }
 
@@ -80,7 +100,7 @@ export async function registerPushSubscription(
     userId: input.userId,
     sessionId: input.sessionId,
     platform,
-    deviceToken: nonEmptyString(input.deviceToken, "deviceToken"),
+    deviceToken: deviceTokenString(input.deviceToken),
     apnsEnvironment: input.apnsEnvironment,
   });
 }

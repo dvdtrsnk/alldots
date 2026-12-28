@@ -6,6 +6,7 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import {
+  encodeCursor,
   loadSempThreadTitleResolver,
   parseSempThreadListCursor,
   SEMP_THREAD_KINDS,
@@ -156,9 +157,7 @@ export async function searchSempThreads(
     total,
     items,
     nextCursor:
-      lastListed === undefined
-        ? null
-        : Buffer.from(`${lastListed.activity_cursor}|${lastListed.id}`).toString("base64url"),
+      lastListed === undefined ? null : encodeCursor({ lastActivityAt: lastListed.activity_cursor, id: lastListed.id }),
   };
 }
 

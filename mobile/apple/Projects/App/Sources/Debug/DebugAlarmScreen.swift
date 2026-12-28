@@ -8,12 +8,14 @@ import SwiftUI
 /// lists and cancels the alarms the app holds. Everything it shows and decides comes from the shared ViewModel; this
 /// screen holds only the time being picked and whether the codes are being edited. The stored codes are edited in the
 /// sleep plan's own wake settings, which the form opens as its sheet: a sheet opened from a row of a form inside a
-/// sheet closes that sheet.
+/// sheet closes that sheet. Below the alarms are the shortcut triggers (`DebugTriggerSections`), which post
+/// notifications that debug shortcuts react to.
 struct DebugAlarmScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: DebugAlarmViewModel
     private let makeWakeSettings: @MainActor () -> any WakeSettingsScreenModel
+    private let makeTriggers: @MainActor () -> DebugTriggerViewModel
 
     // MARK: - State
     @State private var repeatsDaily = false
@@ -25,10 +27,12 @@ struct DebugAlarmScreen: View {
     /// `makeModel` runs once per screen, when SwiftUI creates the state object.
     init(
         makeModel: @escaping @MainActor () -> any DebugAlarmScreenModel,
-        makeWakeSettings: @escaping @MainActor () -> any WakeSettingsScreenModel
+        makeWakeSettings: @escaping @MainActor () -> any WakeSettingsScreenModel,
+        makeTriggers: @escaping @MainActor () -> DebugTriggerViewModel = { DebugTriggerViewModel() }
     ) {
         _viewModel = StateObject(wrappedValue: DebugAlarmViewModel(model: makeModel()))
         self.makeWakeSettings = makeWakeSettings
+        self.makeTriggers = makeTriggers
     }
 
     // MARK: - Body
@@ -41,6 +45,7 @@ struct DebugAlarmScreen: View {
                 chosenTime
                 held
             }
+            DebugTriggerSections(makeModel: makeTriggers())
         }
         .formStyle(.grouped)
         // The codes may have changed in the wake settings, so the stored count is read again.

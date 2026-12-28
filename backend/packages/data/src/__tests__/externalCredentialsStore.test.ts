@@ -20,7 +20,7 @@ let dataPool: Pool;
 
 const READ = { actorType: "sync_worker", purpose: "test" } as const;
 
-/** The associated-data bytes the tenant scheme is documented to use: both ids as lowercase canonical UUID text. */
+/** The associated-data bytes a credential is sealed with: both ids as lowercase canonical UUID text. */
 function associatedData(tenantId: string, itemId: string): Buffer {
   return Buffer.from(`alldots:external-credential:v1:${tenantId.toLowerCase()}:${itemId.toLowerCase()}`, "utf8");
 }
@@ -34,8 +34,8 @@ async function insertTenantRow(client: Queryable, tenantId: string, itemId: stri
   const { dataKey } = await getOrCreateTenantDataKey(client);
   const sealed = await sealSecret(plaintext, dataKey, associatedData(tenantId, itemId));
   await client.query(
-    `INSERT INTO external_credentials (tenant_id, item_id, credential_type, ciphertext, nonce, key_version, scheme)
-     VALUES ($1, $2, 'api_key', $3, $4, 1, 'tenant')`,
+    `INSERT INTO external_credentials (tenant_id, item_id, credential_type, ciphertext, nonce)
+     VALUES ($1, $2, 'api_key', $3, $4)`,
     [tenantId, itemId, sealed.ciphertext, sealed.nonce],
   );
 }
@@ -52,8 +52,6 @@ async function tenantZeroItems(...ids: string[]): Promise<void> {
 
 interface StoredRow {
   tenant_id: string;
-  scheme: string;
-  key_version: number;
   credential_type: string;
   ciphertext: Buffer;
   nonce: Buffer;
@@ -61,7 +59,7 @@ interface StoredRow {
 
 async function storedRows(itemId: string): Promise<StoredRow[]> {
   const { rows } = await pool.query<StoredRow>(
-    `SELECT tenant_id, scheme, key_version, credential_type, ciphertext, nonce
+    `SELECT tenant_id, credential_type, ciphertext, nonce
        FROM external_credentials WHERE item_id = $1`,
     [itemId],
   );
@@ -92,7 +90,7 @@ async function expectNoCode(promise: Promise<unknown>): Promise<void> {
   expect(err).not.toHaveProperty("code");
 }
 
-describe("external credentials store, tenant scheme only", () => {
+describe("external credentials store", () => {
   beforeAll(async () => {
     pool = getTestPool();
     dataPool = await createRuntimeRolePool(pool, "alldots_data");
@@ -115,9 +113,7 @@ describe("external credentials store, tenant scheme only", () => {
       await storeCredential(pool, { itemId, credentialType: "api_key", plaintext: "s3cret" });
 
       const rows = await storedRows(itemId);
-      expect(rows.map((r) => ({ tenantId: r.tenant_id, scheme: r.scheme, keyVersion: r.key_version }))).toEqual([
-        { tenantId: tenantZero, scheme: "tenant", keyVersion: 1 },
-      ]);
+      expect(rows.map((r) => r.tenant_id)).toEqual([tenantZero]);
       const key = await getTenantDataKey(pool);
       expect(key?.tenantId).toBe(tenantZero);
       const [row] = rows;
@@ -138,7 +134,7 @@ describe("external credentials store, tenant scheme only", () => {
       await tenantZeroItems(itemId);
       await storeCredential(pool, { itemId, credentialType: "api_key", plaintext: "first" });
       await storeCredential(pool, { itemId, credentialType: "api_key", plaintext: "second" });
-      expect((await storedRows(itemId)).map((r) => r.scheme)).toEqual(["tenant"]);
+      expect(await storedRows(itemId)).toHaveLength(1);
       expect(await getDecryptedCredential(pool, { itemId, ...READ })).toBe("second");
     });
 
@@ -153,9 +149,7 @@ describe("external credentials store, tenant scheme only", () => {
       });
 
       expect(await tenantKeyCount(tenantB)).toBe(1);
-      expect((await storedRows(itemId)).map((r) => ({ tenantId: r.tenant_id, scheme: r.scheme }))).toEqual([
-        { tenantId: tenantB, scheme: "tenant" },
-      ]);
+      expect((await storedRows(itemId)).map((r) => r.tenant_id)).toEqual([tenantB]);
       expect(
         await withTenantTransaction(dataPool, tenantB, (c) => getDecryptedCredential(c, { itemId, ...READ })),
       ).toBe("b-secret");
@@ -199,49 +193,6 @@ describe("external credentials store, tenant scheme only", () => {
         await withTenantTransaction(dataPool, tenantB, (c) => getDecryptedCredential(c, { itemId, ...READ })),
       ).toBe("upper-secret");
       expect(await logCount(itemId)).toBe(1);
-    });
-  });
-
-  describe("scheme", () => {
-    it("throws a plain error for a row whose scheme is not tenant, after logging the attempt", async () => {
-      const itemId = randomUUID();
-      await tenantZeroItems(itemId);
-      await storeCredential(pool, { itemId, credentialType: "api_key", plaintext: "x" });
-      const client = await pool.connect();
-      let failure: { error: unknown } | undefined;
-      try {
-        await client.query("BEGIN");
-        // Owner DDL and raw SQL, rolled back below: the schema forbids any other scheme, so only a test that
-        // drops its constraint can produce the row this guard refuses.
-        await client.query("ALTER TABLE external_credentials DROP CONSTRAINT external_credentials_scheme_tenant_only");
-        await client.query("UPDATE external_credentials SET scheme = 'master' WHERE item_id = $1", [itemId]);
-
-        const error: unknown = await getDecryptedCredential(client, { itemId, ...READ }).then(
-          () => undefined,
-          (e: unknown) => e,
-        );
-        expect(error).toBeInstanceOf(Error);
-        expect((error as Error).message).toBe("Unknown credential scheme in database row: 'master'");
-        expect(error).not.toHaveProperty("code");
-        const { rows } = await client.query<{ n: string }>(
-          "SELECT count(*) AS n FROM credential_access_log WHERE item_id = $1",
-          [itemId],
-        );
-        expect(Number(rows[0]?.n)).toBe(1);
-      } catch (error) {
-        failure = { error };
-      }
-      let rollbackError: Error | undefined;
-      try {
-        await client.query("ROLLBACK");
-      } catch (error) {
-        rollbackError = error instanceof Error ? error : new Error(String(error));
-      }
-      client.release(rollbackError !== undefined);
-      if (failure) throw failure.error;
-      if (rollbackError !== undefined) throw rollbackError;
-
-      expect(await getDecryptedCredential(pool, { itemId, ...READ })).toBe("x");
     });
   });
 

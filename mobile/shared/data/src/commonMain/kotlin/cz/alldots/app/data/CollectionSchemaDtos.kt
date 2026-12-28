@@ -12,10 +12,11 @@ import cz.alldots.app.domain.SortSpec
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
-/** `GET /api/schema`: the calendar day of the tenant and every database with its properties and view hints. */
+/** `GET /api/schema`: the calendar day and the zone of the tenant and every database with its properties and view hints. */
 @Serializable
 internal data class SchemaDto(val tenant: TenantDto, val databases: List<SchemaDatabaseDto>) {
-    fun toDomain(): CollectionSchema = CollectionSchema(tenant.today, databases.map { it.toDomain() })
+    fun toDomain(): CollectionSchema =
+        CollectionSchema(tenant.today, databases.map { it.toDomain() }, tenant.timezone.ifBlank { null })
 }
 
 @Serializable
@@ -62,6 +63,7 @@ internal data class SchemaPropertyDto(
     val name: String = "",
     val owner: String = "user",
     val filterable: Boolean = false,
+    val personal: Boolean = false,
     val options: List<OptionDto> = emptyList(),
     val config: PropertyConfigDto = PropertyConfigDto(),
 ) {
@@ -74,6 +76,7 @@ internal data class SchemaPropertyDto(
         targetDatabaseId = config.targetDatabaseId,
         system = owner == "system",
         filterable = filterable,
+        personal = personal,
     )
 }
 
@@ -134,6 +137,7 @@ private val KINDS = mapOf(
     "image" to PropertyKind.IMAGE,
     "url" to PropertyKind.URL,
     "color" to PropertyKind.COLOR,
+    "member" to PropertyKind.MEMBER,
 )
 
 /** The kind a property type of the server is drawn as; a type no screen draws is [PropertyKind.OTHER]. */

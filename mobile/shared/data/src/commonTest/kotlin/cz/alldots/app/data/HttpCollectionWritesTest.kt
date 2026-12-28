@@ -71,6 +71,17 @@ class HttpCollectionWritesTest {
     }
 
     @Test
+    fun anUpdateOfAnItemOnlyTheQueueKnowsAnswersAnItemOfItsDatabase() = runTest {
+        val f = fixture { json("""{"id":"new","databaseId":"","properties":{"status":"done"},"version":"v2"}""") }
+        val projects = projects(f)
+        val item = f.writes
+            .update(projects, "new", "v1", mapOf("status" to FieldValue.Choices(listOf("done"))))
+            .content()
+        assertEquals(projects.id, item.databaseId)
+        assertEquals(FieldValue.Choices(listOf("done")), item.values["status"])
+    }
+
+    @Test
     fun theVersionAnUpdateAnswersIsWhatTheNextUpdateSendsNotTheUpdatedAt() = runTest {
         val f = fixture { json(PROJECT_JSON) }
         val projects = projects(f)

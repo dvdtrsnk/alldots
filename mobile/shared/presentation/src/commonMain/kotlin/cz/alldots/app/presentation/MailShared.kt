@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.SharedMailRef
 import cz.alldots.app.domain.MailLink
 import cz.alldots.app.domain.MailLinkBreaker
 import cz.alldots.app.domain.MailLinkKind
@@ -7,12 +8,18 @@ import cz.alldots.app.domain.MailLinkKind
 /** The boxes of the thread list; a folder or an account narrows one of them. */
 enum class MailListBox { INBOX, FLAGGED, SEMP_DRAFTS }
 
-/** The thread list a screen starts with: everything of the person, or the threads of a project, a folder. */
+/**
+ * The thread list a screen starts with: everything of the person, or the threads of a project, a folder. The list of a
+ * project holds the threads of its subprojects too unless [includeSubprojects] is `false`. [spaceProject] starts with
+ * the threads linked to that project of a space, instead of those of a [projectId].
+ */
 data class MailListStart(
     val projectId: String? = null,
     val box: MailListBox = MailListBox.INBOX,
     val mailboxId: String? = null,
     val folderId: String? = null,
+    val includeSubprojects: Boolean = true,
+    val spaceProject: MailSpaceProjectRef? = null,
 )
 
 /** Where a link of a value comes from: taken over from [sourceTitles], taken over and since changed, or derived. */
@@ -40,6 +47,16 @@ sealed interface MailComposeStart {
     ) : MailComposeStart
 
     data class Draft(val draftId: String) : MailComposeStart
+
+    /**
+     * A reply, reply-all or forward of the message [replyTo] of a shared project's mail, written in the person's own
+     * account: from the mailbox of their own conversation [ownThreadId] when they have one, else the default one.
+     */
+    data class ProjectReply(
+        val replyTo: SharedMailRef,
+        val mode: MailReplyMode,
+        val ownThreadId: String?,
+    ) : MailComposeStart
 }
 
 enum class MailReplyMode { REPLY, REPLY_ALL, FORWARD }

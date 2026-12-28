@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from "zod";
 import { CORE_TASK_NAMES, registerTask, runOnce } from "@alldots/queue";
 import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
@@ -33,7 +33,13 @@ import { seedSystem } from "../seed/seedSystem.js";
 import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestSpace,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+} from "../testSupport/testDb.js";
 import { createSeriesOccurrence, startTaskSeries } from "../testSupport/taskSeriesFixtures.js";
 
 // Passthrough spy: the real adapter answers not-configured without APNS_* settings, so no network is used.
@@ -104,6 +110,15 @@ async function seededTenant(): Promise<ResyncTenant> {
     passwordHash: "unused",
     locale: "en",
   });
+  return seedDatabases(tenantId, user.id);
+}
+
+async function seededSpace(): Promise<ResyncTenant> {
+  const space = await createTestSpace(adminPool, { locale: "en" });
+  return seedDatabases(space.tenantId, space.ownerUserId);
+}
+
+async function seedDatabases(tenantId: string, userId: string): Promise<ResyncTenant> {
   await runInTenant(tenantId, () => seedSystem(dataPool, createViewTypeRegistry()));
   const databases: Record<string, string> = {};
   for (const moduleId of [EVENTS_MODULE_ID, TASKS_MODULE_ID, CALENDARS_MODULE_ID, PEOPLE_MODULE_ID]) {
@@ -116,7 +131,7 @@ async function seededTenant(): Promise<ResyncTenant> {
   );
   if (!settings) throw new Error("The tenant has no System settings database");
   databases[SYSTEM_SETTINGS_MODULE_ID] = settings.id;
-  return { tenantId, userId: user.id, databases };
+  return { tenantId, userId, databases };
 }
 
 async function resyncJobs(): Promise<ResyncJob[]> {
@@ -240,13 +255,13 @@ describe("enqueueRemindersResync and the reminders write hooks (issue gh-1879)",
   });
 
   it.each([
-    ["date", { date: "2027-11-21" }],
+    ["date", { date: "2099-11-21" }],
     ["timeFrom", { timeFrom: "09:30" }],
     ["notifications", { notifications: true }],
     ["alarm", { alarm: true }],
     ["status", { status: "done" }],
   ])("enqueues the resync of the tenant when a Task's %s changes", async (_key, patch) => {
-    const task = await chokePoint(tenant).create(TASKS_MODULE_ID, { name: "Call", date: "2027-11-20" });
+    const task = await chokePoint(tenant).create(TASKS_MODULE_ID, { name: "Call", date: "2099-11-20" });
     await clearJobs();
 
     await chokePoint(tenant).patch(TASKS_MODULE_ID, task.id, patch);
@@ -456,6 +471,8 @@ describe("enqueueRemindersResync and the reminders write hooks (issue gh-1879)",
         updatedAt: "",
         deletedAt: null,
         version: "1",
+        createdBy: null,
+        lastEditedBy: null,
       },
       properties: EVENT,
       writer: USER,
@@ -815,5 +832,47 @@ describe("enqueueRemindersResync (issue gh-1879)", () => {
     ).rejects.toThrow("rolled back");
 
     expect(await resyncJobs()).toEqual([]);
+  });
+});
+
+describe("the reminders resync in a space", () => {
+  let space: ResyncTenant;
+
+  beforeEach(async () => {
+    await resetDatabase(adminPool);
+    space = await seededSpace();
+    await clearJobs();
+  });
+
+  it("completes a member's own notifications and alarm of a Task, and the enqueued resync wakes the owner's device", async () => {
+    await runInTenant(space.tenantId, () =>
+      upsertApnsSubscription(dataPool, {
+        userId: space.userId,
+        sessionId: null,
+        platform: "ios",
+        deviceToken: randomUUID(),
+        apnsEnvironment: "sandbox",
+      }),
+    );
+
+    const task = await chokePoint(space).create(TASKS_MODULE_ID, {
+      name: "Call",
+      date: "2027-11-20",
+      timeFrom: "10:00",
+    });
+    await clearJobs();
+    await runInSpace(space.tenantId, { userId: space.userId, role: "owner" }, () =>
+      createChokePoint(dataPool).setPersonalValues(
+        { itemId: task.id, values: { notifications: true, alarm: true } },
+        space.userId,
+        space.userId,
+        USER,
+      ),
+    );
+
+    expect((await resyncJobs()).map((job) => job.key)).toEqual([resyncKey(space)]);
+    const send = vi.fn<RemindersResyncSender>(async () => ({ outcome: "delivered" }));
+    await runInTenant(space.tenantId, () => handleRemindersResyncTask(dataPool, { tenantId: space.tenantId }, send));
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

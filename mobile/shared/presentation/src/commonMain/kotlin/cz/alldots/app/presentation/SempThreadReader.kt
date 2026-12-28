@@ -11,6 +11,7 @@ import cz.alldots.app.domain.SempMessage
 import cz.alldots.app.domain.SempStatusSummary
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsQuery
+import cz.alldots.app.domain.Space
 
 /** What opening a chat found: its conversation, or `null` when there is none yet and the first message makes it. */
 internal sealed interface SempOpened {
@@ -27,6 +28,7 @@ internal class SempThreadReader(
     private val list: ListSempThreads,
     private val summary: LoadSempStatusSummary,
     private val getApproval: GetSempApproval,
+    private val listSpaces: suspend () -> RepositoryResult<List<Space>>,
 ) {
     /** Finds the thread [start] names and reads it; a start with no thread to find is [SempOpened.Empty]. */
     suspend fun open(start: SempThreadStart, threadId: String?, inboxItemId: String?): SempOpened = when (start) {
@@ -75,17 +77,25 @@ internal class SempThreadReader(
             if (existing != null && existing.decision in kept) {
                 id to existing
             } else {
-                val read = (guarded { getApproval(id) } as? RepositoryResult.Content)?.value
-                read?.let { id to it.toItem().carrying(existing) }
+                val read = (guarded { getApproval(id, spaceId = null) } as? RepositoryResult.Content)?.value
+                read?.let { id to it.toItem().readAfter(existing) }
             }
         }.toMap()
     }
-}
 
-/** A request read again is still pending, so it keeps the note that the last decision on it failed. */
-private fun SempApprovalItem.carrying(previous: SempApprovalItem?): SempApprovalItem =
-    if (previous != null && decision == SempDecisionState.PENDING) {
-        copy(decisionFailed = previous.decisionFailed, decisionFailure = previous.decisionFailure)
-    } else {
-        this
+    /**
+     * Whether the person has each space of the hand-offs in [messages]. The spaces are read when one of them is not
+     * [known] yet, or [again]; nothing is answered when they are not read or cannot be.
+     */
+    suspend fun spaces(
+        messages: List<SempMessage>,
+        known: Map<String, Boolean>,
+        again: Boolean,
+    ): Map<String, Boolean> {
+        val asked = messages.mapNotNull { it.handoff?.spaceId }.toSet()
+        val answered = asked.isEmpty() || (!again && known.keys.containsAll(asked))
+        val listed = if (answered) null else (guarded { listSpaces() } as? RepositoryResult.Content)?.value
+        val active = listed?.map { it.id }?.toSet() ?: return emptyMap()
+        return asked.associateWith { it in active }
     }
+}

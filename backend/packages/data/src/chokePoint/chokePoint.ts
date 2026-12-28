@@ -12,13 +12,14 @@ import { createPropertyOps } from "./propertyOps.js";
 import { createRelationPropertyOps } from "./relationPropertyOps.js";
 import { createRelationOps } from "./relationOps.js";
 import { createItemWriteOps } from "./itemWrites.js";
+import { createPersonalValueOps } from "./personalValueOps.js";
 import { createItemWithRelationsOps } from "./itemCreateWithRelations.js";
 import { createPropertyOptionRemovalOps } from "./propertyOptionRemoval.js";
 import { createValueLinkOps } from "./valueLinkOps.js";
 import { createItemTrashOps } from "./itemTrash.js";
 import { getValueLinksForItems } from "./valueLinkReads.js";
 import { listItemRelationsWithClient, type ItemRelationEntry, type VisibleItemRelationEntry } from "./relationReads.js";
-import { listRelatedWithClient, type RelatedResolver } from "./relatedOps.js";
+import { listRelatedWithClient, type RelatedReadOptions, type RelatedResolver } from "./relatedOps.js";
 import { withTransaction } from "../db/pool.js";
 import { getDerivedValuesForItems } from "../derived/derivedValueReads.js";
 import { runAutomationBatchReader } from "./hooks.js";
@@ -52,10 +53,16 @@ export function createChokePoint(
 
   /**
    * The collections related to one item; `null` when the item is not found. A `reader` needs `read` on
-   * the item's database and gets no collection it may not read.
+   * the item's database and gets no collection it may not read. `options.includeSubprojects` widens a project's rows to
+   * its subprojects (`listRelatedWithClient`).
    */
-  function listRelatedCollections(itemId: string, resolver: RelatedResolver, reader?: DatabaseReader) {
-    return withTransaction(pool, (client) => listRelatedWithClient(client, itemId, resolver, reader));
+  function listRelatedCollections(
+    itemId: string,
+    resolver: RelatedResolver,
+    reader?: DatabaseReader,
+    options?: RelatedReadOptions,
+  ) {
+    return withTransaction(pool, (client) => listRelatedWithClient(client, itemId, resolver, reader, options));
   }
 
   return mergeOps(
@@ -64,6 +71,7 @@ export function createChokePoint(
     createRelationPropertyOps(deps),
     createRelationOps(deps),
     createItemWriteOps(deps),
+    createPersonalValueOps(deps),
     createItemWithRelationsOps(deps),
     createPropertyOptionRemovalOps(deps),
     createItemReadOps(deps),

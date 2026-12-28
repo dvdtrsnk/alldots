@@ -5,6 +5,7 @@ package cz.alldots.app.core
  *
  * [UNAVAILABLE] is a request that could not complete (no network, a server error), [INVALID_DATA] an answer the
  * app could not read, [UNAUTHORIZED] a missing, expired or refused session or credentials, [NOT_FOUND] a thing
- * the server does not have, and [REJECTED] a request the server refused as invalid or in conflict.
+ * the server does not have or one that a switched-off app module hides, and [REJECTED] a request the server refused
+ * as invalid or in conflict.
  */
 enum class FailureKind { UNAVAILABLE, INVALID_DATA, UNAUTHORIZED, NOT_FOUND, REJECTED }

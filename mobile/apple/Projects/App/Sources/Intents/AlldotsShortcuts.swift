@@ -17,6 +17,24 @@ struct AlldotsShortcuts: AppShortcutsProvider {
             systemImageName: "tray.and.arrow.down"
         )
         AppShortcut(
+            intent: PauseBeforeAppIntent(),
+            phrases: [
+                "Pause before opening an app with \(.applicationName)",
+                "Pause in \(.applicationName)"
+            ],
+            shortTitle: "intent.pauseBeforeApp.shortTitle",
+            systemImageName: "hand.raised"
+        )
+        AppShortcut(
+            intent: PauseCurrentAppIntent(),
+            phrases: [
+                "Pause the current app with \(.applicationName)",
+                "Pause the open app in \(.applicationName)"
+            ],
+            shortTitle: "intent.pauseCurrentApp.shortTitle",
+            systemImageName: "hand.raised.fill"
+        )
+        AppShortcut(
             intent: RefreshAlldotsIntent(),
             phrases: [
                 "Refresh \(.applicationName)",

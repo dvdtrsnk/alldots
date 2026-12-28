@@ -4,6 +4,7 @@
  */
 
 import { currentTenantScope } from "@alldots/shared";
+import { logger } from "./logger.js";
 
 /** The gateway validates it and enters that tenant. */
 const TENANT_ID_HEADER = "x-alldots-tenant-id";
@@ -88,7 +89,13 @@ async function readJsonBodyWithSizeCap(res: Response): Promise<unknown> {
     if (done) break;
     size += value.byteLength;
     if (size > MAX_RESPONSE_BODY_BYTES) {
-      await reader.cancel().catch(() => {});
+      // The size-cap error thrown below is the one the caller must see; a failed cancel only leaves the stream to its own timeout.
+      await reader.cancel().catch((err: unknown) => {
+        logger.warn(
+          { errorName: err instanceof Error ? err.name : typeof err },
+          "Gateway response stream cancel failed",
+        );
+      });
       throw new AudioGatewayCallError("Response body exceeded the maximum allowed size");
     }
     chunks.push(value);

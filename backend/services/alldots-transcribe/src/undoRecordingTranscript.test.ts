@@ -26,6 +26,7 @@ import {
   inTenantZero,
   reopenProposalWithClient,
   resetDatabase,
+  enableAppModulesForTest,
 } from "@alldots/data/testSupport";
 import type { AiGatewayClientPort } from "@alldots/shared";
 import type { AudioGatewayClient } from "./audioGatewayClient.js";
@@ -46,6 +47,7 @@ beforeEach(async () => {
   blobDir = await mkdtemp(join(tmpdir(), "alldots-undo-transcript-"));
   await resetDatabase(pool);
   await seedSystem(pool, createViewTypeRegistry());
+  await enableAppModulesForTest(pool, "transcripts");
 });
 
 afterEach(async () => {

@@ -25,6 +25,8 @@ final class AccountMappingTests: XCTestCase {
         XCTAssertEqual(state.locales, ["cs", "en"])
         XCTAssertNil(state.figures)
         XCTAssertNil(SharedProfileScreenModel.state(profileState(phase: .error)).failure)
+        XCTAssertEqual(state.unsentChanges, 0)
+        XCTAssertEqual(SharedProfileScreenModel.state(profileState(unsentChanges: 3)).unsentChanges, 3)
     }
 
     @MainActor
@@ -204,6 +206,10 @@ final class AccountMappingTests: XCTestCase {
         )
         XCTAssertEqual(state.writeFailure, Failed(kind: .rejected))
         XCTAssertNil(SharedNotificationSettingsScreenModel.state(notificationState(phase: .error)).choices)
+        for saving in [true, false] {
+            let mapped = SharedNotificationSettingsScreenModel.state(notificationState(phase: .content, saving: saving))
+            XCTAssertEqual(mapped.saving, saving)
+        }
     }
 
     @MainActor
@@ -252,7 +258,8 @@ private func profileState(
     figures: SharedSDK.ProfileFigures? = nil,
     localeSaving: Bool = false,
     resetPhase: SharedSDK.ProfileResetPhase = .idle,
-    writeFailure: SharedSDK.Failed? = nil
+    writeFailure: SharedSDK.Failed? = nil,
+    unsentChanges: Int32 = 0
 ) -> SharedSDK.ProfileState {
     SharedSDK.ProfileState(
         phase: phase,
@@ -265,7 +272,8 @@ private func profileState(
         figures: figures,
         localeSaving: localeSaving,
         resetPhase: resetPhase,
-        writeFailure: writeFailure
+        writeFailure: writeFailure,
+        unsentChanges: unsentChanges
     )
 }
 
@@ -316,7 +324,10 @@ private func notificationState(
     phase: SharedSDK.NotificationSettingsPhase,
     failure: SharedSDK.FailureKind? = nil,
     choices: SharedSDK.NotificationChoices? = nil,
-    writeFailure: SharedSDK.Failed? = nil
+    writeFailure: SharedSDK.Failed? = nil,
+    saving: Bool = false
 ) -> SharedSDK.NotificationSettingsState {
-    SharedSDK.NotificationSettingsState(phase: phase, failure: failure, choices: choices, writeFailure: writeFailure)
+    SharedSDK.NotificationSettingsState(
+        phase: phase, failure: failure, choices: choices, writeFailure: writeFailure, saving: saving
+    )
 }

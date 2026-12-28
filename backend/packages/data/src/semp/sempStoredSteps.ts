@@ -4,8 +4,8 @@ import type { SempReplyStep, SempReplyStepParams, SempReplyStepStatus, SempReply
 import { sempUuid } from "./sempReplyToolCalls.js";
 
 /**
- * `semp_messages.steps` is `jsonb`, so a value left in another shape by a backfill or migration is checked here
- * instead of cast, throwing a `... in database row` error.
+ * `semp_messages.steps` is `jsonb`, so the stored value is checked here instead of cast, throwing
+ * a `... in database row` error.
  */
 
 const STEP_KINDS = ["tool", "model"] as const;

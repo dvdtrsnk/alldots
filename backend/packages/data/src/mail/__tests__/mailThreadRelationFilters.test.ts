@@ -292,17 +292,17 @@ describe("mail thread list", () => {
         await direct({ threadIds: [matching.thread_id, nonmatching.thread_id], search: from("other@example.test") }),
       ).toEqual(new Set([nonmatching.thread_id]));
       expect(
-        await direct({ changedThreadIds: [matching.thread_id, readThread.thread_id, recipientThread.thread_id] }),
+        await direct({ amongThreadIds: [matching.thread_id, readThread.thread_id, recipientThread.thread_id] }),
       ).toEqual(new Set([matching.thread_id, readThread.thread_id, recipientThread.thread_id]));
       expect(
         await direct({
-          changedThreadIds: [matching.thread_id, readThread.thread_id, recipientThread.thread_id],
+          amongThreadIds: [matching.thread_id, readThread.thread_id, recipientThread.thread_id],
           projectId: project.id,
         }),
       ).toEqual(new Set([matching.thread_id, readThread.thread_id]));
       expect(
         await direct({
-          changedThreadIds: [matching.thread_id, readThread.thread_id, recipientThread.thread_id],
+          amongThreadIds: [matching.thread_id, readThread.thread_id, recipientThread.thread_id],
           personId: recipientPerson.id,
           search: from("sender@example.test"),
         }),

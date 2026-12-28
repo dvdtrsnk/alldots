@@ -417,6 +417,22 @@
         }
       }
     },
+    "journal.events.unavailable" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se načíst události projektů: %@. Zbytek vidíš."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load the events of: %@. The rest is shown."
+          }
+        }
+      }
+    },
     "journal.inbox" : {
       "localizations" : {
         "cs" : {
@@ -518,13 +534,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Smaže se i vše, co z ní zpracování vytvořilo."
+            "value" : "Smaže se i vše, co z ní zpracování vytvořilo. Co vzniklo ve sdíleném projektu, tam zůstane."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Whatever its processing made is deleted with it."
+            "value" : "Whatever its processing made is deleted with it. What it made in a shared project stays there."
           }
         }
       }
@@ -621,6 +637,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Opens what the item became"
+          }
+        }
+      }
+    },
+    "journal.inbox.refusal.cardEnteringSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky se ještě ukládá do sdíleného projektu. Zkus to za chvíli znovu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card is still being saved to a shared project. Try again in a moment."
+          }
+        }
+      }
+    },
+    "journal.inbox.refusal.cardInSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky je potvrzená do sdíleného projektu, takže položku nejde změnit. Uprav to, co z karty v projektu vzniklo."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card is confirmed into a shared project, so the item can't be changed. Change what the card made in the project instead."
           }
         }
       }
@@ -801,22 +849,6 @@
         }
       }
     },
-    "journal.notes" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Poznámky"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Notes"
-          }
-        }
-      }
-    },
     "journal.problem.dismiss" : {
       "localizations" : {
         "cs" : {
@@ -877,38 +909,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld · today"
-          }
-        }
-      }
-    },
-    "journal.subtitle.month" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Celý měsíc"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The whole month"
-          }
-        }
-      }
-    },
-    "journal.subtitle.year" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Celý rok"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The whole year"
           }
         }
       }

@@ -83,6 +83,7 @@ final class RouterSpy: AccountRouting {
     private(set) var pages: [AccountPage] = []
     private(set) var internetAccounts: [String] = []
     private(set) var permissionRequests = 0
+    private(set) var appBlockingSettingsOpened = 0
 
     // MARK: - Protocol conformance
     func show(_ page: AccountPage) {
@@ -91,6 +92,10 @@ final class RouterSpy: AccountRouting {
 
     func showInternetAccount(accountId: String) {
         internetAccounts.append(accountId)
+    }
+
+    func showAppBlockingSettings() {
+        appBlockingSettingsOpened += 1
     }
 
     func requestNotificationPermission() {

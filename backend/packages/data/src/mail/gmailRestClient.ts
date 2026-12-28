@@ -21,6 +21,7 @@ import type {
 import {
   assertJsonObject,
   AttachmentCapExceededError,
+  discardProviderBody,
   MAX_ATTACHMENT_BYTES,
   MailReauthorizationRequiredError,
   MailRecipientRejectedError,
@@ -29,6 +30,7 @@ import {
 import type { ClassifiedAttachment } from "./attachments.js";
 import type { MailEnvelopeAddress } from "./mailMessageMetaStore.js";
 import { isDeliveryStatusReport, parseContentTypeHeader } from "./dsn.js";
+import { bounded, fits } from "./imapLightFetch.js";
 
 const BASE_URL = "https://gmail.googleapis.com/gmail/v1/users/me";
 /** Ids one listing page holds, and so one write transaction of a sync pass ingests. */
@@ -174,7 +176,9 @@ function normalizedGoogleShareUrl(value: string): string | null {
   if (url.protocol !== "https:" || (url.hostname !== "drive.google.com" && url.hostname !== "docs.google.com"))
     return null;
 
-  const path = url.pathname.replace(/\/+$/, "");
+  let pathEnd = url.pathname.length;
+  while (pathEnd > 0 && url.pathname.charAt(pathEnd - 1) === "/") pathEnd--;
+  const path = url.pathname.slice(0, pathEnd);
   if (!path) return null;
   // `open`/`uc` carry the share identity in the `id` query parameter.
   if (path === "/open" || path === "/uc") {
@@ -185,13 +189,17 @@ function normalizedGoogleShareUrl(value: string): string | null {
   return `${url.hostname}${path}`;
 }
 
+const TRAILING_URL_PUNCTUATION = ".,;:!?)]}>";
+
 function normalizedGoogleShareUrls(text: string | undefined): Set<string> {
   const urls = new Set<string>();
   if (!text) return urls;
   for (const match of text.matchAll(/https:\/\/[^\s<>"']+/gi)) {
-    // Strip trailing prose punctuation so plain-text URLs match those parsed from an href.
-    const trimmed = match[0].replace(/[.,;:!?)\]}>]+$/, "");
-    const normalized = normalizedGoogleShareUrl(trimmed);
+    // Strip trailing prose punctuation so plain-text URLs match those parsed from an href. A loop, not a
+    // `$`-anchored replace, which is quadratic on a long run of punctuation.
+    let end = match[0].length;
+    while (end > 0 && TRAILING_URL_PUNCTUATION.includes(match[0].charAt(end - 1))) end -= 1;
+    const normalized = normalizedGoogleShareUrl(match[0].slice(0, end));
     if (normalized) urls.add(normalized);
   }
   return urls;
@@ -312,31 +320,35 @@ async function toFetchedMessage(
   const bodyHtml = decodePartText(tree.textHtmlPart);
   const contentType = parseContentTypeHeader(partHeader(payload, "Content-Type"));
 
-  const references = Array.isArray(parsedHeaders.references)
-    ? parsedHeaders.references
-    : parsedHeaders.references
-      ? [parsedHeaders.references]
-      : [];
+  const references = (
+    Array.isArray(parsedHeaders.references)
+      ? parsedHeaders.references
+      : parsedHeaders.references
+        ? [parsedHeaders.references]
+        : []
+  ).filter(fits);
+  const toEnvelopeAddress = (a: { name: string; address?: string } | undefined): MailEnvelopeAddress | undefined => {
+    const address = bounded(a?.address);
+    return address ? { name: a?.name || undefined, address } : undefined;
+  };
   const toList = (value: typeof parsedHeaders.to): MailEnvelopeAddress[] => {
     const objects = Array.isArray(value) ? value : value ? [value] : [];
     return objects
       .flatMap((o) => o.value)
-      .filter((a): a is { name: string; address: string } => Boolean(a.address))
-      .map((a) => ({ name: a.name || undefined, address: a.address }));
+      .map(toEnvelopeAddress)
+      .filter((a): a is MailEnvelopeAddress => a !== undefined);
   };
 
   const replyTo = toList(parsedHeaders.replyTo);
 
   return {
     // Unique fallback so messages lacking Message-ID are not merged by dedup-by-messageId.
-    messageId: parsedHeaders.messageId ?? `<${gmailMessageId}@gmail-api>`,
-    inReplyTo: parsedHeaders.inReplyTo ?? null,
+    messageId: bounded(parsedHeaders.messageId) ?? `<${gmailMessageId}@gmail-api>`,
+    inReplyTo: bounded(parsedHeaders.inReplyTo) ?? null,
     references,
     subject: parsedHeaders.subject,
     envelope: {
-      from: parsedHeaders.from?.value[0]?.address
-        ? { name: parsedHeaders.from.value[0].name || undefined, address: parsedHeaders.from.value[0].address }
-        : undefined,
+      from: toEnvelopeAddress(parsedHeaders.from?.value[0]),
       to: toList(parsedHeaders.to),
       cc: toList(parsedHeaders.cc),
       bcc: toList(parsedHeaders.bcc),
@@ -387,7 +399,6 @@ async function sendFailure(response: Response): Promise<Error> {
   return new Error(`Gmail send failed with status ${response.status}`);
 }
 
-/** `GmailMailClient` over the Gmail REST API. Tokens come from `getAccessToken`, so no refresh token is held here. */
 const providerId = z.string().min(1).max(1024);
 
 const historyMessages = z.array(z.object({ message: z.object({ id: providerId }) })).optional();
@@ -416,6 +427,18 @@ const listingPageSchema = z.object({
   nextPageToken: z.string().min(1).optional(),
 });
 
+/** The mailbox profile: the history id a sync resumes from. */
+const profileSchema = z.object({ historyId: providerId });
+
+/** A `messages.get` resource; the payload is read by `parseGmailPayload`. */
+const messageResourceSchema = z.object({
+  id: providerId,
+  threadId: providerId,
+  labelIds: z.array(z.string()).optional(),
+  snippet: z.string().optional(),
+  payload: z.unknown(),
+});
+
 /** A response body of the shape `schema` names, else the fixed failure of an unreadable response. */
 function parseProviderResponse<T>(schema: z.ZodType<T>, body: unknown): T {
   const parsed = schema.safeParse(body);
@@ -423,6 +446,7 @@ function parseProviderResponse<T>(schema: z.ZodType<T>, body: unknown): T {
   return parsed.data;
 }
 
+/** `GmailMailClient` over the Gmail REST API. Tokens come from `getAccessToken`, so no refresh token is held here. */
 export class GmailRestClient implements GmailMailClient {
   constructor(
     private readonly getAccessToken: () => Promise<string>,
@@ -448,7 +472,6 @@ export class GmailRestClient implements GmailMailClient {
     step: "trash" | "untrash" | "add_inbox" | "remove_inbox",
   ): Promise<() => Promise<GmailMoveResult>> {
     if (!messageId || messageId.length > 1024) throw new Error("Invalid Gmail message identity");
-    if (!["trash", "untrash", "add_inbox", "remove_inbox"].includes(step)) throw new Error("Invalid Gmail move step");
     const token = await this.getAccessToken();
     let used = false;
     return () => {
@@ -459,7 +482,10 @@ export class GmailRestClient implements GmailMailClient {
   }
 
   /** 30 s per request; a caller's `signal` ends it earlier. */
-  private async request<T>(path: string, signal?: AbortSignal): Promise<{ status: number; json: T | null }> {
+  private async request(
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ status: number; json: Record<string, unknown> | null }> {
     const token = await this.getAccessToken();
     let response: Response;
     try {
@@ -474,8 +500,14 @@ export class GmailRestClient implements GmailMailClient {
       // eslint-disable-next-line preserve-caught-error
       throw new Error("Gmail sync provider request failed unexpectedly");
     }
-    if (response.status === 404) return { status: 404, json: null };
-    if (!response.ok) throw new Error(`Gmail API request failed with status ${response.status}`);
+    if (response.status === 404) {
+      await discardProviderBody(response.body);
+      return { status: 404, json: null };
+    }
+    if (!response.ok) {
+      await discardProviderBody(response.body);
+      throw new Error(`Gmail API request failed with status ${response.status}`);
+    }
     let parsed: unknown;
     try {
       const read = await readSendBody(response, RESPONSE_MAX_BYTES);
@@ -486,15 +518,14 @@ export class GmailRestClient implements GmailMailClient {
       // eslint-disable-next-line preserve-caught-error
       throw new Error("Gmail sync provider response could not be read");
     }
-    const body = assertJsonObject(parsed, "Gmail API response");
-    return { status: response.status, json: body as T };
+    return { status: response.status, json: assertJsonObject(parsed, "Gmail API response") };
   }
 
   async getCurrentHistoryId(): Promise<string> {
-    const { status, json } = await this.request<{ historyId: string }>("/profile");
+    const { status, json } = await this.request("/profile");
     if (!json)
       throw new Error(`Gmail /profile returned status ${status} with no body — account may be deleted or suspended`);
-    return json.historyId;
+    return parseProviderResponse(profileSchema, json).historyId;
   }
 
   async listHistorySince(startHistoryId: string): Promise<GmailHistoryResult> {
@@ -504,7 +535,7 @@ export class GmailRestClient implements GmailMailClient {
 
     do {
       const query = new URLSearchParams({ startHistoryId, ...(pageToken ? { pageToken } : {}) });
-      const { status, json } = await this.request<unknown>(`/history?${query.toString()}`);
+      const { status, json } = await this.request(`/history?${query.toString()}`);
       if (status === 404) return { invalidated: true, newHistoryId: startHistoryId, records: [] };
       const page = parseProviderResponse(historyPageSchema, json ?? {});
       for (const entry of page.history ?? []) {
@@ -530,7 +561,7 @@ export class GmailRestClient implements GmailMailClient {
       q: query,
       ...(pageToken ? { pageToken } : {}),
     });
-    const { json } = await this.request<unknown>(`/messages?${params.toString()}`);
+    const { json } = await this.request(`/messages?${params.toString()}`);
     // A page token of another type would end the listing with pages left, so it fails the request instead.
     const page = parseProviderResponse(listingPageSchema, json ?? {});
     return { ids: searchHitIds(page.messages, GMAIL_LISTING_PAGE_SIZE), nextPageToken: page.nextPageToken ?? null };
@@ -542,13 +573,13 @@ export class GmailRestClient implements GmailMailClient {
    */
   async searchMessageIds(query: string, limit: number, signal?: AbortSignal): Promise<string[]> {
     const params = new URLSearchParams({ maxResults: String(limit), q: query });
-    const { json } = await this.request<{ messages?: unknown }>(`/messages?${params.toString()}`, signal);
+    const { json } = await this.request(`/messages?${params.toString()}`, signal);
     return searchHitIds(json?.messages, limit);
   }
 
   /** One attachment's decoded bytes (`attachments.get`) by the attachment id of the `format=full` read just made. */
   private async fetchAttachmentBytes(gmailMessageId: string, attachmentId: string): Promise<Buffer> {
-    const { json } = await this.request<Record<string, unknown>>(
+    const { json } = await this.request(
       `/messages/${encodeURIComponent(gmailMessageId)}/attachments/${encodeURIComponent(attachmentId)}`,
     );
     if (!json) throw new Error("Gmail attachment not found");
@@ -570,25 +601,20 @@ export class GmailRestClient implements GmailMailClient {
             ["format", "metadata"],
             ...GMAIL_METADATA_HEADERS.map((name): [string, string] => ["metadataHeaders", name]),
           ]);
-    const { status, json } = await this.request<{
-      id: string;
-      threadId: string;
-      labelIds?: string[];
-      snippet?: string;
-      payload: unknown;
-    }>(`/messages/${encodeURIComponent(id)}?${query.toString()}`);
+    const { status, json } = await this.request(`/messages/${encodeURIComponent(id)}?${query.toString()}`);
     if (status === 404 || !json) return null;
+    const resource = parseProviderResponse(messageResourceSchema, json);
     const message = await toFetchedMessage(
-      json.id,
-      parseGmailPayload(json.payload),
-      format === "full" ? (attachmentId) => this.fetchAttachmentBytes(json.id, attachmentId) : null,
+      resource.id,
+      parseGmailPayload(resource.payload),
+      format === "full" ? (attachmentId) => this.fetchAttachmentBytes(resource.id, attachmentId) : null,
     );
-    const labelIds = json.labelIds ?? [];
+    const labelIds = resource.labelIds ?? [];
     return {
-      id: json.id,
-      threadId: json.threadId,
+      id: resource.id,
+      threadId: resource.threadId,
       labelIds,
-      ...(json.snippet !== undefined ? { snippet: decodeGmailSnippet(json.snippet) } : {}),
+      ...(resource.snippet !== undefined ? { snippet: decodeGmailSnippet(resource.snippet) } : {}),
       message: {
         ...message,
         flags: [
@@ -600,7 +626,7 @@ export class GmailRestClient implements GmailMailClient {
   }
 
   async listLabels(): Promise<GmailLabelRef[]> {
-    const { json } = await this.request<unknown>("/labels");
+    const { json } = await this.request("/labels");
     const body = assertJsonObject(json, "Gmail labels response");
     if (!Array.isArray(body.labels)) throw new Error("Gmail labels response has no label inventory");
     const seen = new Set<string>();
@@ -628,7 +654,10 @@ export class GmailRestClient implements GmailMailClient {
       body: JSON.stringify({ addLabelIds, removeLabelIds }),
       signal: AbortSignal.timeout(30_000),
     });
-    if (!response.ok) throw new Error(`Gmail label modification failed with status ${response.status}`);
+    if (!response.ok) {
+      await discardProviderBody(response.body);
+      throw new Error(`Gmail label modification failed with status ${response.status}`);
+    }
     await response.body?.cancel();
   }
 

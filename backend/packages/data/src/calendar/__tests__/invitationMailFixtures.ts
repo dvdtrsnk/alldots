@@ -83,6 +83,8 @@ export interface MailTenant {
 }
 
 export interface InvitationMail {
+  /** Where the calendar parts of the received messages are kept. */
+  storage: BlobStorageWriter;
   tenant(admin: Pool): Promise<MailTenant>;
   /**
    * A message arrives through the sync writer with one calendar part per text, in that order; `from` is its sender,
@@ -110,6 +112,7 @@ export interface InvitationMail {
 export function createInvitationMail(runtime: Pool): InvitationMail {
   const storage = memoryStorage();
   const mail: InvitationMail = {
+    storage,
     async tenant(admin) {
       const tenantId = await createTestTenant(admin);
       const user = await createUser(admin, {

@@ -8,6 +8,7 @@ struct ProfileScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: ProfileViewModel
+    private let invitations: AnyView?
     @Environment(\.dismiss)
     private var dismiss
 
@@ -16,14 +17,16 @@ struct ProfileScreen: View {
 
     // MARK: - Init
     /// `viewModel` runs once per screen, when SwiftUI creates the state object.
-    init(viewModel: @autoclosure @escaping () -> ProfileViewModel) {
+    init(viewModel: @autoclosure @escaping () -> ProfileViewModel, invitations: AnyView? = nil) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.invitations = invitations
     }
 
     // MARK: - Body
     var body: some View {
         Form {
             identity
+            invitations
             if let figures = viewModel.state.figures {
                 rows(figures)
             } else if viewModel.state.phase == .error {
@@ -43,13 +46,6 @@ struct ProfileScreen: View {
                 Button { dismiss() } label: { Text("profile.done", bundle: .module) }
                     .accessibilityIdentifier(AccountIdentifiers.profileDone)
             }
-        }
-        .confirmationDialog(
-            Text("profile.signOut.confirm", bundle: .module),
-            isPresented: $confirmsSignOut,
-            titleVisibility: .visible
-        ) {
-            Button(role: .destructive) { viewModel.signOut() } label: { Text("profile.signOut", bundle: .module) }
         }
         .alert(
             Text("profile.failed.title", bundle: .module),
@@ -74,6 +70,10 @@ private struct ProfileTile {
 
 // MARK: - Subviews
 private extension ProfileScreen {
+
+    static func unsentText(count: Int) -> String {
+        String(format: String(localized: "profile.signOut.unsent", bundle: .module), locale: .current, count)
+    }
 
     var identity: some View {
         Section {
@@ -164,6 +164,10 @@ private extension ProfileScreen {
                 value: nil,
                 subtitle: nil
             )
+            row(.spaces, ProfileTile(symbol: "person.2.fill", color: .indigo), title: "profile.row.spaces",
+                value: nil,
+                subtitle: nil
+            )
             row(.devices, ProfileTile(symbol: "laptopcomputer.and.iphone", color: .teal), title: "profile.row.devices",
                 value: viewModel.state.figures.map { String($0.activeSessions) },
                 subtitle: nil
@@ -194,13 +198,25 @@ private extension ProfileScreen {
                 Text("profile.signOut", bundle: .module).frame(maxWidth: .infinity)
             }
             .accessibilityIdentifier(AccountIdentifiers.profileSignOut)
+            // On the button itself, so the dialog comes out of it.
+            .confirmationDialog(
+                Text("profile.signOut.confirm", bundle: .module),
+                isPresented: $confirmsSignOut,
+                titleVisibility: .visible
+            ) {
+                Button(role: .destructive) { viewModel.signOut() } label: { Text("profile.signOut", bundle: .module) }
+            } message: {
+                if viewModel.state.unsentChanges > 0 {
+                    Text(Self.unsentText(count: viewModel.state.unsentChanges))
+                }
+            }
         }
     }
 
     @ViewBuilder var footer: some View {
         if let host = AccountFormat.host(of: viewModel.state.serverUrl) {
             Section {} footer: {
-                Text(String(format: String(localized: "profile.server", bundle: .module), host))
+                Text(String(format: String(localized: "profile.server", bundle: .module), locale: .current, host))
                     .frame(maxWidth: .infinity)
             }
         }
@@ -231,12 +247,7 @@ private extension ProfileScreen {
 
     func tile(_ tile: ProfileTile, title: LocalizedStringKey, subtitle: String?) -> some View {
         HStack(spacing: Theme.Spacing.medium) {
-            Image(systemName: tile.symbol)
-                .font(.callout)
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(tile.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .accessibilityHidden(true)
+            AppIconTile(symbol: tile.symbol, tint: tile.color)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title, bundle: .module)
                 if let subtitle {
@@ -257,7 +268,11 @@ private extension ProfileScreen {
     func sempSubtitle(_ figures: ProfileFigures) -> String {
         figures.problemCount == 0
             ? String(localized: "profile.semp.ok", bundle: .module)
-            : String(format: String(localized: "profile.semp.problems", bundle: .module), figures.problemCount)
+            : String(
+                format: String(localized: "profile.semp.problems", bundle: .module),
+                locale: .current,
+                figures.problemCount
+            )
     }
 
     var passwordSubtitle: String? {
@@ -265,6 +280,7 @@ private extension ProfileScreen {
         case .idle, .sending: nil
         case .sent: String(
             format: String(localized: "profile.password.sent", bundle: .module),
+            locale: .current,
             viewModel.state.email ?? ""
         )
         case .failed: String(localized: "profile.password.failed", bundle: .module)
@@ -274,7 +290,11 @@ private extension ProfileScreen {
     /// How many accounts need attention: those that must sign in again.
     var internetAccountsSubtitle: String? {
         guard let reauth = viewModel.state.figures?.mailAccountsNeedingReauth, reauth > 0 else { return nil }
-        return String(format: String(localized: "profile.internetAccounts.reauth", bundle: .module), reauth)
+        return String(
+            format: String(localized: "profile.internetAccounts.reauth", bundle: .module),
+            locale: .current,
+            reauth
+        )
     }
 
     func identifier(_ page: AccountPage) -> String {
@@ -287,6 +307,7 @@ private extension ProfileScreen {
         case .internetAccounts: "internetAccounts"
         case .appearance: "appearance"
         case .modules: "modules"
+        case .spaces: "spaces"
         }
     }
 }

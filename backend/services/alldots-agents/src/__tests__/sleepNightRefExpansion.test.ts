@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, type JsonObject } from "@earendil-works/pi-ai";
 import { closeIdleThreadSessions } from "@alldots/agent-runtime";
@@ -16,6 +16,7 @@ import {
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import type { ModuleRegistry } from "@alldots/module-registry";
 import { createInFlightAgentRuns } from "../inFlightAgentRuns.js";
+import { logger } from "../logger.js";
 import type { GatewayModel } from "../modelComposition.js";
 import { expandSempRefs } from "../refExpansion.js";
 import { MAX_REF_CONTEXT_CHARS } from "../refExpansionLimits.js";
@@ -323,6 +324,19 @@ describe("a sleepNight reference in the agent turn (issue #1853)", () => {
       expect(expanded.context).toEqual([nightRef(NIGHT, ""), missingRun]);
     });
 
+    it("renders the refusal without logging it as a failure", async () => {
+      const failures = vi.spyOn(logger, "error");
+      const warnings = vi.spyOn(logger, "warn");
+      try {
+        await expand(main, [storedNight(NIGHT)], {});
+        expect(failures).not.toHaveBeenCalled();
+        expect(warnings).not.toHaveBeenCalled();
+      } finally {
+        failures.mockRestore();
+        warnings.mockRestore();
+      }
+    });
+
     it("is unavailable when no agent project is known", async () => {
       const expanded = await expand(main, [nightRef(NIGHT)], { project: null });
 
@@ -353,7 +367,7 @@ describe("a sleepNight reference in the agent turn (issue #1853)", () => {
       const task = createSempMessageTask(runtime, registry, gatewayOf(faux), createInFlightAgentRuns());
       const turn = await runTurn(main, task, "about last night", [nightRef(NIGHT)]);
       expect(turn.status).toBe("done");
-      const reconstruct = createSempHistoryReconstruction();
+      const reconstruct = createSempHistoryReconstruction(undefined, () => {});
       const rebuild = async () => {
         const history = await inTenant(main, () =>
           reconstruct(runtime, { threadId: turn.threadId, projectItemId: main.projectItemId }),

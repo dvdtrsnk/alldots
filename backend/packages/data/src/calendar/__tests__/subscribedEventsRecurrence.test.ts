@@ -22,6 +22,7 @@ import { CALENDAR_MODULE_ID } from "../calendarModuleId.js";
 import { logger } from "../logger.js";
 import { importSubscribedEvents } from "../subscribedEventsImport.js";
 import { readCalendarTimeline } from "../timelineRead.js";
+import { MAX_EXPANDED_SERIES_PER_READ } from "../timelineSubscribedEventSource.js";
 import { hideSleepInCalendar } from "./hideSleepInCalendar.js";
 
 /**
@@ -219,7 +220,7 @@ describe("recurring subscribed events (issue gh-1966)", () => {
     it("stops a COUNT=3 series after exactly three occurrences", async () => {
       const calendarId = await subscription(tenantA);
       await runImport(tenantA, calendarId, feed(weekly("", "FREQ=WEEKLY;COUNT=3")));
-      expect(shown(await timelineOf(tenantA, "2026-01-01", "2027-12-31", calendarId))).toEqual([
+      expect(shown(await timelineOf(tenantA, "2026-10-01", "2027-10-31", calendarId))).toEqual([
         "2026-10-20 09:00-10:00 Weekly",
         "2026-10-27 09:00-10:00 Weekly",
         "2026-11-03 09:00-10:00 Weekly",
@@ -480,7 +481,7 @@ describe("recurring subscribed events (issue gh-1966)", () => {
         );
         const master = masterOf(await storedRows(tenantA, calendarId));
         expect(master.properties.recurrenceRule).toContain(stored);
-        const entries = await timelineOf(tenantA, "2026-10-01", "2027-12-31", calendarId);
+        const entries = await timelineOf(tenantA, "2026-10-01", "2027-10-31", calendarId);
         expect(entries.map((item) => [item.id, item.date, item.title])).toEqual([[master.id, "2026-10-20", "Weekly"]]);
       },
     );
@@ -773,6 +774,81 @@ describe("recurring subscribed events (issue gh-1966)", () => {
         Array(11).fill(calendarB),
       );
     });
+  });
+
+  describe("the work one read does", () => {
+    it("expands the oldest series up to the limit and shows each one beyond it once, logging that", async () => {
+      const tenant = await seededTenant(null);
+      const calendarId = await subscription(tenant);
+      const series = Array.from(
+        { length: MAX_EXPANDED_SERIES_PER_READ + 2 },
+        (_, index) =>
+          `UID:cap-${index}@example.test\r\nSUMMARY:Cap ${index}\r\nDTSTART:20261102T100000\r\nRRULE:FREQ=WEEKLY`,
+      );
+      // The rows of one import share their creation time, so the two beyond the limit are created by a later import.
+      await runImport(tenant, calendarId, feed(...series.slice(0, MAX_EXPANDED_SERIES_PER_READ)));
+      await runImport(tenant, calendarId, feed(...series));
+      const stored = await storedRows(tenant, calendarId);
+      const beyond = stored.slice(MAX_EXPANDED_SERIES_PER_READ).map((row) => row.id);
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+      const entries = await timelineOf(tenant, "2026-11-02", "2026-11-15", calendarId);
+
+      // Two weekly occurrences of every expanded series, and the start of each of the two left unexpanded.
+      expect(beyond).toHaveLength(2);
+      expect(entries).toHaveLength(MAX_EXPANDED_SERIES_PER_READ * 2 + 2);
+      expect(
+        entries
+          .filter((item) => !item.id.includes("@"))
+          .map((item) => item.id)
+          .sort(),
+      ).toEqual([...beyond].sort());
+      expect(warn.mock.calls).toEqual([
+        [
+          {
+            databaseId: tenant.subscribedEventsId,
+            series: MAX_EXPANDED_SERIES_PER_READ + 2,
+            limit: MAX_EXPANDED_SERIES_PER_READ,
+          },
+          "Calendar timeline showed the recurring subscribed series beyond the limit once",
+        ],
+      ]);
+    }, 120_000);
+
+    it("lets the event loop run while it expands many series", async () => {
+      const tenant = await seededTenant(null);
+      const calendarId = await subscription(tenant);
+      const series = Array.from(
+        { length: 200 },
+        (_, index) =>
+          `UID:daily-${index}@example.test\r\nSUMMARY:Daily ${index}\r\nDTSTART:20261102T100000\r\nRRULE:FREQ=DAILY`,
+      );
+      await runImport(tenant, calendarId, feed(...series));
+
+      // A tick every turn of the loop: the longest gap between two is how long the loop was held.
+      let longestGap = 0;
+      let last = performance.now();
+      let running = true;
+      const tick = (): void => {
+        if (!running) return;
+        const now = performance.now();
+        longestGap = Math.max(longestGap, now - last);
+        last = now;
+        setImmediate(tick);
+      };
+      setImmediate(tick);
+      const started = performance.now();
+      let entries: Entry[];
+      try {
+        entries = await timelineOf(tenant, "2026-11-02", "2027-02-02", calendarId);
+      } finally {
+        running = false;
+      }
+      const total = performance.now() - started;
+
+      expect(entries).toHaveLength(200 * 93);
+      expect(longestGap).toBeLessThan(total / 2);
+    }, 120_000);
   });
 
   it("reads with a number of statements that does not grow with the number of series", async () => {

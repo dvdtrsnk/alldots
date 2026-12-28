@@ -3,15 +3,23 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.PropertyKind
+import cz.alldots.app.domain.RelationTarget
+import cz.alldots.app.domain.spaceId
+import cz.alldots.app.domain.takesNewParent
 
 private const val MAX_SUBTITLE = 3
 private const val MONTH_LENGTH = 7
 private const val DAY_LENGTH = 10
 private val SUBTITLE_TEXT_KINDS = setOf(PropertyKind.TEXT, PropertyKind.URL)
 
-/** The row of [item]: its title, status, date and the few values that say what it is. */
-internal fun CollectionItem.toRow(database: CollectionDatabase): CollectionRow {
+/**
+ * The row of [this]: its title, status, date and the few values that say what it is. [subtreeOf] is the project whose
+ * subprojects' items the list holds, when it is such a list; an item tied to a project below it carries that
+ * project's name, so the list can tell it from the project's own.
+ */
+internal fun CollectionItem.toRow(database: CollectionDatabase, subtreeOf: String? = null): CollectionRow {
     val titleProperty = database.title
     val title = (titleProperty?.let { values[it.key] } as? FieldValue.Text)?.text.orEmpty()
     val group = database.groupProperty()
@@ -19,6 +27,7 @@ internal fun CollectionItem.toRow(database: CollectionDatabase): CollectionRow {
     val date = database.dateProperty()?.let { (contentOf(it, values[it.key]) as? FieldContent.Day)?.iso }
     val type = database.property("type")?.takeIf { database.uploadProperty() != null }
     val fileType = type?.let { (contentOf(it, values[it.key]) as? FieldContent.Choices)?.options?.firstOrNull()?.label }
+    val subproject = subprojectOf(database, subtreeOf)
     return CollectionRow(
         id = id,
         title = title,
@@ -27,7 +36,30 @@ internal fun CollectionItem.toRow(database: CollectionDatabase): CollectionRow {
         subtitle = subtitleOf(database),
         fileType = fileType,
         rating = ratingOf(database),
+        subproject = subproject?.title,
+        subprojectColor = subproject?.color,
+        color = (values[COLOR_KEY] as? FieldValue.Text)?.text?.takeIf(HEX_COLOR::matches),
+        spaceId = tenant.spaceId,
+        isShared = shared,
+        readOnly = readOnly || sharedRecord != null,
+        takesNewParent = takesNewParent,
     )
+}
+
+private const val COLOR_KEY = "color"
+private val HEX_COLOR = Regex("#[0-9A-Fa-f]{6}")
+
+/**
+ * The project [this] is tied to when it is not tied to [subtreeOf] itself, which for an item in the list of that
+ * project's subtree can only be one below it; `null` for a list that is not one, for an item of the project's own and
+ * for one without a project. An item tied to the project and to a subproject too is the project's own.
+ */
+private fun CollectionItem.subprojectOf(database: CollectionDatabase, subtreeOf: String?): RelationTarget? {
+    if (subtreeOf == null) return null
+    val projects = database.contextRelations()
+        .flatMap { (values[it.key] as? FieldValue.Targets)?.targets.orEmpty() }
+        .filter { it.databaseKey == PROJECTS_DATABASE_KEY }
+    return projects.takeIf { tied -> tied.none { it.id == subtreeOf } }?.firstOrNull()
 }
 
 private const val RATING_KEY = "rating"

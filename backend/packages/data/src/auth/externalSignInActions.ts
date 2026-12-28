@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import * as oidc from "openid-client";
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
@@ -27,10 +26,12 @@ import {
 } from "./externalIdentityNoticeMail.js";
 import type { ExternalIdentityProviderRegistry } from "./externalIdentityProviders.js";
 import { verifyAppleNativeAnswer, type AppleNativeAnswer } from "./appleNativeSignIn.js";
+import { consumeExternalSignInCompletion, createExternalSignInCompletion } from "./externalSignInCompletionsStore.js";
 import {
   consumeExternalSignInHandoff,
   createExternalSignInHandoff,
   findExternalSignInHandoffUser,
+  handoffChallengeOf,
 } from "./externalSignInHandoffsStore.js";
 import {
   consumeExternalSignInState,
@@ -183,7 +184,8 @@ export type ExternalSignInFailure =
 /**
  * `signedIn` and `invitationAccepted` (a browser) carry the new session's token, which only the caller's cookie may
  * carry on. `handoff` (an app) carries the one-time code the app redeems with its verifier at
- * `exchangeExternalSignInHandoff`.
+ * `exchangeExternalSignInHandoff`. `completionPending` (an app's link or re-authentication) carries the one-time code
+ * the app redeems with its verifier and session at `finishExternalSignIn`, which writes the link or the mark.
  */
 export type ExternalSignInOutcome =
   | { result: "linked" }
@@ -191,6 +193,7 @@ export type ExternalSignInOutcome =
   | { result: "signedIn"; token: string }
   | { result: "invitationAccepted"; token: string }
   | { result: "handoff"; code: string }
+  | { result: "completionPending"; code: string }
   | { result: ExternalSignInFailure };
 
 /** The platform of the state the callback answered, which decides where the client is sent back. */
@@ -438,16 +441,51 @@ async function issueHandoff(
 }
 
 /**
+ * An app's link or re-authentication writes nothing in the callback: whoever completes the authorization URL reaches
+ * it, not only the app that started the flow. The verified identity is stored for the state's user and session (see
+ * `createExternalSignInCompletion`) and the one-time code goes to the app through the callback's redirect, so only the
+ * client that opened the browser sheet holds it. The state's session must be active; the checks of the write itself
+ * run when the code is redeemed.
+ */
+async function storeCompletion(
+  pool: Pool,
+  state: {
+    purpose: "link" | "reauthenticate";
+    provider: ExternalSignInProvider;
+    platform: NativeExternalSignInPlatform;
+    handoffChallenge: string;
+    userId: string;
+    sessionId: string;
+  },
+  identity: VerifiedIdentity,
+): Promise<ExternalSignInOutcome> {
+  const tenantId = await tenantIdOfUser(pool, state.userId);
+  if (tenantId === null) return failed("session_or_tenant_inactive");
+  const code = await runInTenant(tenantId, () =>
+    withTransaction(pool, async (client) => {
+      if (!(await lockActiveSession(client, state.userId, state.sessionId))) return null;
+      return createExternalSignInCompletion(client, {
+        ...state,
+        identity: { issuer: identity.issuer, subject: identity.subject, email: identity.email },
+        refreshToken: identity.refreshToken,
+      });
+    }),
+  );
+  return code === null ? failed("session_or_tenant_inactive") : { result: "completionPending", code };
+}
+
+/**
  * The provider's redirect target. No transaction is open across the provider call:
  * 1. The state is consumed (a browser's together with its binding) and committed; it stays used whatever follows. A
  *    state that cannot be used still answers the platform that started it.
  * 2. A provider `error` ends the flow as cancelled.
  * 3. Outside any transaction, `openid-client` redeems the code with the stored verifier and validates the ID token
  *    against the stored state and nonce. Any failure of this step ends the flow as failed (see `grantFailed`).
- * 4. The purpose's write runs in its own transaction: a `link` adds the identity to the state's user and, after its
- *    commit, sends the account's address a notice through `noticeMailer`; a
- *    `reauthenticate` marks the state's session; a `signIn` issues a web session for the identity's user, or for an
- *    app a handoff code; an `acceptInvitation` creates the invited account, then signs it in the same way.
+ * 4. The purpose's write runs in its own transaction: a browser's `link` adds the identity to the state's user and,
+ *    after its commit, sends the account's address a notice through `noticeMailer`; a browser's `reauthenticate` marks
+ *    the state's session; an app's `link` and `reauthenticate` store the identity for `finishExternalSignIn` and answer
+ *    a completion code; a `signIn` issues a web session for the identity's user, or for an app a handoff code; an
+ *    `acceptInvitation` creates the invited account, then signs it in the same way.
  */
 export async function completeExternalSignIn(
   pool: Pool,
@@ -512,8 +550,12 @@ async function completeConsumed(
     return grantFailed(err);
   }
 
-  if (consumed.purpose === "link") return linkIdentity(pool, noticeMailer, consumed, identity);
-  if (consumed.purpose === "reauthenticate") return reauthenticate(pool, consumed, identity);
+  if (consumed.purpose === "link" || consumed.purpose === "reauthenticate") {
+    if (consumed.platform !== "web") return storeCompletion(pool, consumed, identity);
+    return consumed.purpose === "link"
+      ? linkIdentity(pool, noticeMailer, consumed, identity)
+      : reauthenticate(pool, consumed, identity);
+  }
   if (consumed.purpose === "acceptInvitation") {
     const accepted = await acceptInvitationWithIdentity(pool, consumed, identity);
     if (!("tenantId" in accepted)) return accepted;
@@ -644,10 +686,18 @@ export type AppleNativeSignInOutcome =
   | ({ result: "signedIn" } & ExchangedExternalSignInHandoff)
   | { result: ExternalSignInFailure };
 
-/** The shared purposes' outcomes the native flow can see: never a web session or a handoff. */
-function nativeOutcome(outcome: ExternalSignInOutcome): AppleNativeSignInOutcome {
-  if (outcome.result === "signedIn" || outcome.result === "invitationAccepted" || outcome.result === "handoff") {
-    throw new Error(`The native Apple flow got a ${outcome.result} outcome`);
+/** What a request that writes a link or a re-authentication itself answers, or the refusal of its write. */
+export type ExternalSignInWriteOutcome = Exclude<AppleNativeSignInOutcome, { result: "signedIn" }>;
+
+/** The shared purposes' outcomes a request can see: never a web session, a handoff or a pending completion. */
+function writeOutcome(outcome: ExternalSignInOutcome): ExternalSignInWriteOutcome {
+  if (
+    outcome.result === "signedIn" ||
+    outcome.result === "invitationAccepted" ||
+    outcome.result === "handoff" ||
+    outcome.result === "completionPending"
+  ) {
+    throw new Error(`The request got a ${outcome.result} outcome`);
   }
   return { result: outcome.result };
 }
@@ -675,7 +725,7 @@ export async function completeAppleNativeSignIn(
     consumeNativeAppleSignInState(client, {
       state: input.state,
       platform: input.platform,
-      handoffChallenge: createHash("sha256").update(input.handoffVerifier, "utf8").digest("base64url"),
+      handoffChallenge: handoffChallengeOf(input.handoffVerifier),
     }),
   );
   if (consumed === null) return failed("state_unusable");
@@ -696,15 +746,71 @@ export async function completeAppleNativeSignIn(
   if (verified === null) return { result: "external_sign_in_failed" };
   const identity: VerifiedIdentity = { ...verified, name: null };
 
-  if (consumed.purpose === "link") return nativeOutcome(await linkIdentity(pool, noticeMailer, consumed, identity));
-  if (consumed.purpose === "reauthenticate") return nativeOutcome(await reauthenticate(pool, consumed, identity));
+  if (consumed.purpose === "link") return writeOutcome(await linkIdentity(pool, noticeMailer, consumed, identity));
+  if (consumed.purpose === "reauthenticate") return writeOutcome(await reauthenticate(pool, consumed, identity));
   if (consumed.purpose === "acceptInvitation") {
     const accepted = await acceptInvitationWithIdentity(pool, { ...consumed, providerName: input.fullName }, identity);
-    if (!("tenantId" in accepted)) return nativeOutcome(accepted);
+    if (!("tenantId" in accepted)) return writeOutcome(accepted);
     await provisionInvitedAccount(pool, accepted);
     await keepInvitedAccountRefreshToken(pool, accepted, identity);
   }
   return issueAppSession(pool, identity, input);
+}
+
+export interface FinishExternalSignInInput {
+  /** The code the callback's redirect carried to the app. */
+  completion: string;
+  /** The verifier whose S256 challenge the start stored. */
+  handoffVerifier: string;
+  platform: NativeExternalSignInPlatform;
+  /** The authenticated session that started the flow. */
+  userId: string;
+  sessionId: string;
+}
+
+/**
+ * Writes the link or the re-authentication an app's callback verified. The completion is deleted in one guarded
+ * statement (code, platform, the S256 of `handoffVerifier`, user, session) and committed: another verifier, user or
+ * session leaves it as it was, and a code redeems once. The write then runs as a browser's callback does it: a `link`
+ * adds the identity and tells the account's address, a `reauthenticate` marks the session. A refusal answers the shared
+ * callback's codes.
+ */
+export async function finishExternalSignIn(
+  pool: Pool,
+  noticeMailer: ExternalIdentityNoticeMailer,
+  input: FinishExternalSignInInput,
+): Promise<ExternalSignInWriteOutcome> {
+  const tenantId = await tenantIdOfUser(pool, input.userId);
+  if (tenantId === null) return failed("session_or_tenant_inactive");
+  const completion = await runInTenant(tenantId, () =>
+    withTransaction(pool, (client) =>
+      consumeExternalSignInCompletion(client, {
+        code: input.completion,
+        verifier: input.handoffVerifier,
+        platform: input.platform,
+        userId: input.userId,
+        sessionId: input.sessionId,
+      }),
+    ),
+  );
+  if (completion === null) return failed("completion_unusable");
+  const identity: VerifiedIdentity = {
+    issuer: completion.issuer,
+    subject: completion.subject,
+    email: completion.email,
+    name: null,
+    refreshToken: completion.refreshToken,
+  };
+  return writeOutcome(
+    completion.purpose === "link"
+      ? await linkIdentity(
+          pool,
+          noticeMailer,
+          { provider: completion.provider, userId: input.userId, sessionId: input.sessionId },
+          identity,
+        )
+      : await reauthenticate(pool, input, identity),
+  );
 }
 
 /**

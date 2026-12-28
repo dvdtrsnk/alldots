@@ -11,8 +11,7 @@ export type SempProblemCategory = "mail" | "agents" | "guidance" | "automation" 
 export type SempProblemSeverity = "critical" | "warning";
 
 /** `recovered` when the source works again, `sourceDeleted` when the source itself was deleted. */
-const SEMP_PROBLEM_RESOLUTION_KINDS = ["recovered", "sourceDeleted"] as const;
-export type SempProblemResolutionKind = (typeof SEMP_PROBLEM_RESOLUTION_KINDS)[number];
+export type SempProblemResolutionKind = "recovered" | "sourceDeleted";
 
 export type RaiseProblemOutcome = "created" | "merged" | "escalated";
 
@@ -170,9 +169,6 @@ export async function resolveProblem(
   client: PoolClient,
   input: { dedupeKey: string; resolutionKind: SempProblemResolutionKind },
 ): Promise<boolean> {
-  if (!SEMP_PROBLEM_RESOLUTION_KINDS.includes(input.resolutionKind)) {
-    throw new ValidationError(`Unknown problem resolution kind: ${String(input.resolutionKind)}`);
-  }
   const result = await client.query(
     `UPDATE semp_problems SET resolved_at = now(), resolution_kind = $2
       WHERE tenant_id = app_tenant_default() AND dedupe_key = $1 AND resolved_at IS NULL`,
@@ -181,4 +177,23 @@ export async function resolveProblem(
   const changed = (result.rowCount ?? 0) > 0;
   if (changed) publishSempStatusInvalidation(client);
   return changed;
+}
+
+/** Hands the active `agents` and `guidance` problems of `fromUserId` in the tenant in scope to `toUserId`. */
+export async function reassignAgentProblems(
+  client: PoolClient,
+  input: { fromUserId: string; toUserId: string },
+): Promise<void> {
+  const result = await client.query(
+    `UPDATE semp_problems SET user_id = $2
+      WHERE user_id = $1 AND category IN ('agents', 'guidance') AND resolved_at IS NULL`,
+    [input.fromUserId, input.toUserId],
+  );
+  if ((result.rowCount ?? 0) > 0) publishSempStatusInvalidation(client);
+}
+
+/** Deletes every problem of `userId` in the tenant in scope, with its occurrences; returns how many problems. */
+export async function deleteUserProblems(client: PoolClient, userId: string): Promise<number> {
+  const result = await client.query("DELETE FROM semp_problems WHERE user_id = $1", [userId]);
+  return result.rowCount ?? 0;
 }

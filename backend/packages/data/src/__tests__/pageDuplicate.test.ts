@@ -515,6 +515,22 @@ describe("page.duplicate (issue #1722)", () => {
     expect((await writeCounts()).pagesItems).toBe(before.pagesItems + 3);
   });
 
+  it("leaves out a block that names a page which is not a child of the page being copied", async () => {
+    const { project, checklist } = await projectWithChecklist();
+    const child = await subpage(checklist.pageItemId, "Child");
+    const elsewhere = await subpage(project, "Elsewhere");
+    await appendBlocks(elsewhere.pageItemId, [{ type: "text", text: "Elsewhere text" }]);
+    await appendBlocks(checklist.pageItemId, [{ type: "page", pageId: elsewhere.pageItemId, text: "Moved in" }]);
+    const before = await writeCounts();
+
+    const copy = await duplicate(checklist.pageItemId);
+
+    const copied = await readBlocks(copy.pageItemId);
+    expect(copied.map((block) => block.text)).toEqual([[{ insert: "Child" }]]);
+    expect(copied[0]?.pageId).not.toBe(child.pageItemId);
+    expect((await writeCounts()).pagesItems).toBe(before.pagesItems + 2);
+  });
+
   it("ends at a block that names the page itself or one of its ancestors", async () => {
     const { checklist } = await projectWithChecklist();
     const nested = await subpage(checklist.pageItemId, "Nested");

@@ -28,7 +28,7 @@ final class RecordingsNavigationTests: XCTestCase {
         context.register(overview, for: .overview)
         context.register(calendar, for: .calendar)
         let router = AppRecordingsRouter(context: context, tab: .calendar)
-        router.showTranscript(recordingId: "r1")
+        router.showTranscript(recordingId: "r1", spaceId: nil)
         router.showNotes(eventId: "e1")
         XCTAssertEqual(
             calendar.pushed,
@@ -67,6 +67,25 @@ final class RecordingsNavigationTests: XCTestCase {
         XCTAssertTrue(calendar.pushed.isEmpty)
     }
 
+    /// A row of the merged list names the space of its recording; without one, also from the page of an event, the
+    /// recording is the person's own.
+    @MainActor
+    func testATranscriptFromThePersonsListOpensInTheSpaceItNames() {
+        let context = NavigationContext()
+        let calendar = StackSpy()
+        context.register(calendar, for: .calendar)
+        let router = AppRecordingsRouter(context: context, tab: .calendar)
+        router.showTranscript(recordingId: "r1", spaceId: "s1")
+        router.showTranscript(recordingId: "r2", spaceId: nil)
+        XCTAssertEqual(
+            calendar.pushed,
+            [
+                .transcript(recordingId: "r1", tab: .calendar, space: "s1"),
+                .transcript(recordingId: "r2", tab: .calendar)
+            ]
+        )
+    }
+
     // MARK: - The event sheet's own stack
     @MainActor
     func testWhatThePageOfTheSheetOpensGoesIntoTheSheetUntilItCloses() {
@@ -76,7 +95,7 @@ final class RecordingsNavigationTests: XCTestCase {
         context.register(calendar, for: .calendar)
         let router = AppRecordingsRouter(context: context, tab: .calendar)
         context.cover(.calendar, with: sheet)
-        router.showTranscript(recordingId: "r1")
+        router.showTranscript(recordingId: "r1", spaceId: nil)
         router.showTask(taskId: "t1")
         XCTAssertEqual(sheet.pushed, [.transcript(recordingId: "r1", tab: .calendar)])
         XCTAssertEqual(sheet.sheets, [.details(ItemDetailsTarget(kind: .task, id: "t1"))])

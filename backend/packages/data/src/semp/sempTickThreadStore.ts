@@ -7,9 +7,9 @@ import {
 } from "../agentRuns/agentRunsStore.js";
 import { listSempTurnEvents } from "../agentRuns/agentRunEventsStore.js";
 import { deriveReplyOutcome } from "../agentRuns/replyOutcome.js";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId, holdSpaceOwner } from "../auth/usersStore.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
-import { requireSingleRow } from "../db/pool.js";
+import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import { raiseAgentHeartbeatProblem, resolveAgentHeartbeatProblem, resolveAgentRunProblem } from "./agentProblems.js";
 import { allocateSempMessageTimestamp } from "./sempMessageOrder.js";
 import { sempMessageSearchVectorSql } from "./sempMessageSearch.js";
@@ -30,7 +30,7 @@ export async function getOrCreateTickThread(client: PoolClient, heartbeatId: str
     `INSERT INTO semp_threads (kind, heartbeat_id)
      VALUES ('tick', $1)
      ON CONFLICT (tenant_id, heartbeat_id) WHERE kind = 'tick'
-     DO UPDATE SET last_activity_at = now()
+     DO UPDATE SET last_activity_at = GREATEST(semp_threads.last_activity_at, now())
      RETURNING id, tenant_id`,
     [heartbeatId],
   );
@@ -46,6 +46,12 @@ export async function findTickThread(client: PoolClient, heartbeatId: string): P
   );
   const row = rows[0];
   return row ? { id: row.id, tenantId: row.tenant_id, heartbeatId } : null;
+}
+
+/** A heartbeat gets its tick thread on its first run; one that never ran has nothing to announce. */
+export async function announceTickThread(client: PoolClient, heartbeatId: string): Promise<void> {
+  const thread = await findTickThread(client, heartbeatId);
+  if (thread) publishSempThreadInvalidation(client, thread.tenantId, thread.id);
 }
 
 export type TickRunOutcome =
@@ -81,6 +87,8 @@ export async function finishTickRunWithMessage(
   input: { thread: TickThreadRef; agentRunId: string; outcome: TickRunOutcome },
 ): Promise<boolean> {
   const { thread, agentRunId, outcome } = input;
+  // Before the run's row, which an ownership transfer locks after the memberships.
+  await holdSpaceOwner(client);
   const closed =
     outcome.status === "done"
       ? await finishAgentRun(client, agentRunId, "done", outcome.result)
@@ -102,7 +110,7 @@ export async function finishTickRunWithMessage(
       written.event_to_id !== null &&
       (await replyLeftFailedToolCall(client, agentRunId, written.event_from_id, written.event_to_id));
     if (leftFailedToolCall) {
-      const userId = await getTenantUserId(client);
+      const userId = await getTenantOwnerUserId(client);
       if (userId) {
         await raiseAgentHeartbeatProblem(client, {
           userId,
@@ -115,7 +123,11 @@ export async function finishTickRunWithMessage(
       await resolveAgentRunProblem(client, await getRetryChainFirstRunId(client, agentRunId));
     }
   }
-  await client.query(`UPDATE semp_threads SET last_activity_at = now() WHERE id = $1`, [thread.id]);
+  const touched = await client.query(
+    "UPDATE semp_threads SET last_activity_at = GREATEST(last_activity_at, now()) WHERE id = $1",
+    [thread.id],
+  );
+  requireAffectedRows(touched, "touching the tick thread");
   publishSempThreadInvalidation(client, thread.tenantId, thread.id);
   return true;
 }

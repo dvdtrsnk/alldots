@@ -5,7 +5,17 @@ import cz.alldots.app.core.FailureKind
 enum class ProfilePhase { LOADING, CONTENT, ERROR }
 
 /** Where a row of the profile leads. The app decides which screen shows it. */
-enum class AccountPage { DEVICES, NOTIFICATIONS, AI_USAGE, TRASH, SEMP_STATUS, INTERNET_ACCOUNTS, APPEARANCE, MODULES }
+enum class AccountPage {
+    DEVICES,
+    NOTIFICATIONS,
+    AI_USAGE,
+    TRASH,
+    SEMP_STATUS,
+    INTERNET_ACCOUNTS,
+    APPEARANCE,
+    MODULES,
+    SPACES,
+}
 
 /** What the profile asks the app to do: show the screen a row leads to. */
 sealed interface ProfileEffect {
@@ -29,7 +39,8 @@ data class ProfileFigures(
  * The profile of the signed-in person. The identity is known without the server; [figures] arrive with the summary,
  * whose failure is [failure] and leaves the identity and the sign-out where they are. [name] is the display name of
  * the account, `null` when it has none. [locale] is the language of the
- * account and [locales] the languages the server offers.
+ * account and [locales] the languages the server offers. [unsentChanges] counts the changes the device made that have
+ * not reached the server yet, which signing out drops.
  */
 data class ProfileState(
     val phase: ProfilePhase = ProfilePhase.LOADING,
@@ -43,4 +54,5 @@ data class ProfileState(
     val localeSaving: Boolean = false,
     val resetPhase: ProfileResetPhase = ProfileResetPhase.IDLE,
     val writeFailure: Failed? = null,
+    val unsentChanges: Int = 0,
 )

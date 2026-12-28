@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.domain.ContactLines
 import cz.alldots.app.domain.PeopleDirectory
 import cz.alldots.app.domain.PersonContact
 import cz.alldots.app.domain.RepositoryResult
@@ -10,8 +11,7 @@ import kotlinx.serialization.json.put
 
 /**
  * The People database through the generic item API: the search is the database's query with its text (`q`), which
- * matches a person's name, e-mail addresses and phone numbers, and a new person is an item created in it. A person's
- * `emails` hold one address per line or comma-separated, and `phones` one number per line.
+ * matches a person's name, e-mail addresses and phone numbers, and a new person is an item created in it.
  */
 internal class HttpPeopleDirectory(private val items: ItemsApi, private val writes: ItemWrites) : PeopleDirectory {
     override suspend fun search(text: String): RepositoryResult<List<PersonContact>> =
@@ -25,7 +25,7 @@ internal class HttpPeopleDirectory(private val items: ItemsApi, private val writ
                 database,
                 buildJsonObject {
                     put(WorkKeys.NAME, name)
-                    put(EMAILS, address)
+                    put(ContactLines.EMAILS_KEY, address)
                 },
             )
         }.map { it.toContact() }
@@ -33,13 +33,14 @@ internal class HttpPeopleDirectory(private val items: ItemsApi, private val writ
     private fun ItemDto.toContact() = PersonContact(
         id = id,
         name = properties.text(WorkKeys.NAME).orEmpty(),
-        addresses = properties.text(EMAILS).orEmpty().split('\n', ',').map(String::trim).filter(String::isNotEmpty),
-        phones = properties.text(PHONES).orEmpty().lines().map(String::trim).filter(String::isNotEmpty),
+        addresses = contacts(ContactLines.EMAILS_KEY),
+        phones = contacts(ContactLines.PHONES_KEY),
     )
 
+    private fun ItemDto.contacts(key: String): List<String> =
+        ContactLines.read(key, properties.text(key).orEmpty()).orEmpty()
+
     private companion object {
-        const val EMAILS = "emails"
-        const val PHONES = "phones"
         const val SEARCH_LIMIT = 50
     }
 }

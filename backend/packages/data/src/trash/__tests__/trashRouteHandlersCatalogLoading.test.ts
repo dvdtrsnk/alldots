@@ -34,7 +34,7 @@ function list(): Promise<{ status: number; body: unknown }> {
   return runInTenant(tenantId, () =>
     createTrashItemsRouteHandler(dataPool)({
       req: { url: "/api/trash/items" },
-      identity: { user: { locale: "en" } },
+      identity: { user: { id: "reader", locale: "en" } },
     }),
   );
 }

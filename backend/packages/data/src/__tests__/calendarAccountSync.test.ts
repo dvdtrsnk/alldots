@@ -37,7 +37,9 @@ import { createCalendarTimelineRouteHandler } from "../calendar/timelineRouteHan
 import type { CalendarSyncApplyResult } from "../calendar/sync/calendarSyncApply.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { getProfileAccountSummary } from "../tenancy/profileAccountSummary.js";
+import { calendarResource, movedDay, syncedCalDavSeries, WEEKLY } from "../testSupport/calDavSeries.js";
 import { FakeCalendarProvider, remoteFields } from "../testSupport/fakeCalendarSyncAdapter.js";
+import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 const USER_WRITER = { writerKind: "user" } as const;
@@ -567,18 +569,22 @@ describe("calendar sync of internet accounts", () => {
     expect((await remoteState()).events.map((row) => row.remote_id)).not.toContain("lunch");
   });
 
-  it("a full fetch trashes the stored Events of the window it no longer lists", async () => {
-    const fake = provider();
-    const accountId = await enableAndSync(fake);
-    const lunch = await itemByRemoteId("lunch");
-    // Forgetting the cursor makes the next fetch a full one; the provider lost the lunch meanwhile.
-    await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE remote_id = 'work'");
-    fake.deleteEvent("work", "lunch");
+  describe("with the stored Events inside the sync window", () => {
+    pinServerDay("2026-12-01");
 
-    const result = await runPass(accountId, fake);
+    it("a full fetch trashes a stored Event of the window it does not list and the provider no longer has", async () => {
+      const fake = provider();
+      const accountId = await enableAndSync(fake);
+      const lunch = await itemByRemoteId("lunch");
+      // Forgetting the cursor makes the next fetch a full one; the provider lost the lunch meanwhile.
+      await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE remote_id = 'work'");
+      fake.deleteEvent("work", "lunch");
 
-    expect(result).toMatchObject({ kind: "applied", cancelled: [{ eventItemId: lunch.id }] });
-    expect((await itemByRemoteId("standup")).deleted).toBe(false);
+      const result = await runPass(accountId, fake);
+
+      expect(result).toMatchObject({ kind: "applied", cancelled: [{ eventItemId: lunch.id }] });
+      expect((await itemByRemoteId("standup")).deleted).toBe(false);
+    });
   });
 
   it("a calendar the provider stops listing is cleaned up with its Events", async () => {
@@ -938,6 +944,110 @@ describe("calendar sync of internet accounts", () => {
         await holder;
       }
       expect(await recordedRequest(accountId)).toBeNull();
+    });
+  });
+
+  describe("a pass over a CalDAV calendar that leaves an Event to its push or reads a series without its days", () => {
+    type Series = Awaited<ReturnType<typeof syncedCalDavSeries>>;
+    let series: Series;
+
+    beforeEach(async () => {
+      series = await syncedCalDavSeries(admin, runtime, "personal", { vevents: [WEEKLY, movedDay("2026-12-09")] });
+      return () => series.close();
+    });
+
+    const cursor = async (): Promise<string | null> => {
+      const { rows } = await admin.query<{ sync_token: string | null }>(
+        "SELECT sync_token FROM calendar_remote_state WHERE tenant_id = $1 AND remote_id = $2",
+        [series.bound.a.tenantId, series.server.calendarPath("work")],
+      );
+      if (rows.length !== 1) throw new Error(`expected one calendar, found ${rows.length}`);
+      return rows[0]!.sync_token;
+    };
+
+    const renamed = WEEKLY.map((line) => line.replace("SUMMARY:Weekly", "SUMMARY:Weekly review"));
+
+    it("reads a CalDAV series again after its push had nothing to write, and another day is then sent", async () => {
+      const { seriesId } = series;
+      await series.edit(seriesId, { name: "Weekly review" });
+      series.put(renamed, movedDay("2026-12-09"));
+      const { etag: read } = await series.state(seriesId);
+      expect(await series.pass()).toMatchObject({ kind: "applied" });
+      const etag = series.etag();
+
+      expect(await series.push(seriesId)).toEqual({ kind: "merged", overwritten: [] });
+      expect(series.etag()).toBe(etag);
+      expect((await series.state(seriesId)).etag).toBe(read);
+
+      expect(await series.pass()).toMatchObject({ kind: "applied" });
+      expect((await series.state(seriesId)).etag).toBe(etag);
+      const dayId = await series.open("2026-12-16");
+      await series.edit(dayId, { place: "Room B" });
+      expect(await series.push(dayId)).toMatchObject({ kind: "sent" });
+      expect(series.day("2026-12-16")).toContain("LOCATION:Room B");
+    });
+
+    it.each([
+      { what: "a changed series", atProvider: () => void series.put(renamed, movedDay("2026-12-09")) },
+      { what: "a deleted series", atProvider: () => series.server.deleteResource("work", "weekly.ics") },
+    ])("keeps the cursor for $what, until the push ended", async ({ atProvider }) => {
+      await series.edit(series.seriesId, { place: "Room B" });
+      const before = await cursor();
+      atProvider();
+
+      expect(await series.pass()).toMatchObject({ kind: "applied" });
+      expect(await cursor()).toBe(before);
+
+      await series.push(series.seriesId);
+      expect(await series.pass()).toMatchObject({ kind: "applied" });
+      expect(await cursor()).not.toBe(before);
+    });
+
+    it("tells each change of a series it read without its days once", async () => {
+      const { seriesId } = series;
+      const { etag: read } = await series.state(seriesId);
+      series.leaveOut();
+      const told = async () => {
+        const { rows } = await admin.query<{ body: string }>(
+          `SELECT body FROM notifications WHERE tenant_id = $1 AND source_id = $2 AND kind = 'calendar_event_changed'
+            ORDER BY created_at, id`,
+          [series.bound.a.tenantId, seriesId],
+        );
+        return rows.map(({ body }) => body);
+      };
+      const bodies: unknown[] = [];
+      for (const name of ["Weekly review", "Weekly retro"]) {
+        const change = WEEKLY.map((line) => line.replace("SUMMARY:Weekly", `SUMMARY:${name}`));
+        series.put(change, movedDay("2026-12-09"));
+        expect(await series.pass()).toMatchObject({ kind: "applied" });
+        bodies.push(expect.stringContaining(name));
+        expect(await told()).toEqual(bodies);
+      }
+
+      expect(await series.pass()).toMatchObject({ kind: "applied" });
+      expect(await told()).toEqual(bodies);
+      expect((await series.state(seriesId)).etag).toBe(read);
+    });
+
+    it("moves the cursor past a single Event, whose push stores the version it read", async () => {
+      const single = (name: string) =>
+        calendarResource("lunch-uid", [`SUMMARY:${name}`, "DTSTART:20261210T110000Z", "DTEND:20261210T120000Z"]);
+      series.server.putResource("work", "lunch.ics", single("Lunch"));
+      expect(await series.pass()).toMatchObject({ kind: "applied" });
+      const { rows } = await admin.query<{ id: string }>(
+        "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = 'lunch-uid'",
+        [series.bound.a.tenantId],
+      );
+      const lunch = z.uuid().parse(rows[0]?.id);
+      await series.edit(lunch, { place: "Canteen" });
+      const before = await cursor();
+      series.server.putResource("work", "lunch.ics", single("Team lunch"));
+
+      expect(await series.pass()).toMatchObject({ kind: "applied", changed: [] });
+
+      expect(await cursor()).not.toBe(before);
+      expect(await series.push(lunch)).toEqual({ kind: "merged", overwritten: [] });
+      expect(await series.properties(lunch)).toMatchObject({ name: "Team lunch", place: "Canteen" });
     });
   });
 

@@ -64,7 +64,8 @@ extension SharedInternetAccountScreenModel {
             actionFailed: state.actionFailed,
             signingIn: state.signingIn,
             signInFailure: state.signInFailure.map(InternetConnectFailure.init),
-            passwordSignIn: state.passwordSignIn.map(InternetPasswordSignIn.init)
+            passwordSignIn: state.passwordSignIn.map(InternetPasswordSignIn.init),
+            saving: state.saving
         )
     }
 
@@ -138,6 +139,8 @@ extension SharedInternetAccountScreenModel {
             failingSince: account.failingSince,
             connectionLimit: Int(account.connectionLimit),
             connectionLimitApplies: account.connectionLimitApplies,
+            minConnectionLimit: Int(account.minConnectionLimit),
+            maxConnectionLimit: Int(account.maxConnectionLimit),
             autonomousSendProjectCount: Int(account.autonomousSendProjectCount),
             syncedMessageCount: account.syncedMessageCount?.intValue,
             signsInInBrowser: account.signsInInBrowser,

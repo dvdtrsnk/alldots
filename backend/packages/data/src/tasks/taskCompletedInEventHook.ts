@@ -6,10 +6,14 @@ import type { ItemUpdateHook } from "../chokePoint/hooks.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import * as relationsStore from "../chokePoint/relationsStore.js";
+import { deletePointersOfItem, listPointedItems } from "../projectTransfer/personalSpaceLinksStore.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { loadHostEventsRelation, readLiveHostEvents } from "./taskHostEventState.js";
 
 const COMPLETED_IN_EVENT_KEY = "completedInEvent";
+
+/** What a pointer of the relation is named by: the Events database and its property there. */
+export const COMPLETION_POINTER = { databaseKey: "events", relationKey: "completedTasks" } as const;
 
 /** The only writer of the relation; a generic edge write refuses it. */
 const TASKS_CONTEXT = { ownerProcess: TASKS_MODULE_ID };
@@ -52,11 +56,37 @@ async function eventOfCompletion(client: PoolClient, taskId: string): Promise<st
 }
 
 /**
+ * Removes where the task says it was completed: its edge and, for an Event in another tenant, its pointer. The caller
+ * holds the task's row lock.
+ */
+export async function clearCompletedInEvent(
+  client: PoolClient,
+  tasksDatabaseId: string,
+  taskId: string,
+): Promise<void> {
+  await deletePointersOfItem(client, taskId, COMPLETION_POINTER);
+  const relation = await loadCompletedInEventRelation(client, tasksDatabaseId);
+  if (!relation) return;
+  for (const edge of await relationsStore.listRelationsForItem(client, relation.definitionId, taskId)) {
+    // Listed under the task's row lock; a delete finding it gone has nothing to do.
+    await deleteRelationWithClient(
+      client,
+      {
+        relationPropertyId: relation.propertyId,
+        callerItemId: taskId,
+        targetItemId: relationsStore.otherSide(edge, taskId),
+      },
+      TASKS_CONTEXT,
+    );
+  }
+}
+
+/**
  * After a write naming `status`:
  *
- * - A move into `done` or `wontDo` (the transform stores `completedAt` only then) without an edge creates the edge to the
- *   event of the completion, if any.
- * - `notDone` or `missed` deletes the edge, if any.
+ * - A move into `done` or `wontDo` (the transform stores `completedAt` only then) without an edge or a pointer creates
+ *   the edge to the event of the completion, if any.
+ * - `notDone` or `missed` deletes the edge and the pointer, if any.
  *
  * Only the edge is written, as the Tasks process in the status write's transaction, so announcements follow the
  * commit and a refused edge write rolls the status back. A Tasks database without the property is left alone.
@@ -66,30 +96,19 @@ export const taskCompletedInEventHook: ItemUpdateHook = async ({ client, databas
   const { status } = propertiesPatch;
   const enteringDone = (status === "done" || status === "wontDo") && typeof propertiesPatch.completedAt === "string";
   if (!enteringDone && !NOT_COMPLETED_STATUSES.includes(status)) return;
+  if (!enteringDone) {
+    await clearCompletedInEvent(client, database.id, item.id);
+    return;
+  }
   const relation = await loadCompletedInEventRelation(client, database.id);
   if (!relation) return;
   const edges = await relationsStore.listRelationsForItem(client, relation.definitionId, item.id);
-  if (enteringDone) {
-    if (edges.length > 0) return;
-    const eventId = await eventOfCompletion(client, item.id);
-    if (eventId === null) return;
-    await createRelationWithClient(
-      client,
-      { relationPropertyId: relation.propertyId, callerItemId: item.id, targetItemId: eventId },
-      TASKS_CONTEXT,
-    );
-    return;
-  }
-  for (const edge of edges) {
-    // Listed under the task's row lock; a delete finding it gone has nothing to do.
-    await deleteRelationWithClient(
-      client,
-      {
-        relationPropertyId: relation.propertyId,
-        callerItemId: item.id,
-        targetItemId: relationsStore.otherSide(edge, item.id),
-      },
-      TASKS_CONTEXT,
-    );
-  }
+  if (edges.length > 0 || (await listPointedItems(client, item.id, COMPLETION_POINTER)).length > 0) return;
+  const eventId = await eventOfCompletion(client, item.id);
+  if (eventId === null) return;
+  await createRelationWithClient(
+    client,
+    { relationPropertyId: relation.propertyId, callerItemId: item.id, targetItemId: eventId },
+    TASKS_CONTEXT,
+  );
 };

@@ -82,18 +82,6 @@ final class InviteeFormattingTests: XCTestCase {
         )
     }
 
-    func testOnlyAnotherAttendeeWithAnAddressIsRemovedAndOnlyWhereTheEventAllows() {
-        let petr = AttendanceAttendee(name: "Petr", address: "petr@x.test", status: .accepted)
-        let myself = AttendanceAttendee(name: "Me", address: "me@x.test", status: .accepted, isSelf: true)
-        let unnamed = AttendanceAttendee(name: "Jana", address: nil, status: .accepted)
-        let removing = ItemAttendance(organizer: nil, attendees: [petr, myself, unnamed], canRemove: true)
-        let keeping = ItemAttendance(organizer: nil, attendees: [petr, myself, unnamed])
-        XCTAssertEqual(InviteeChange.removableAddress(of: petr, in: removing), "petr@x.test")
-        XCTAssertNil(InviteeChange.removableAddress(of: myself, in: removing))
-        XCTAssertNil(InviteeChange.removableAddress(of: unnamed, in: removing))
-        XCTAssertNil(InviteeChange.removableAddress(of: petr, in: keeping))
-    }
-
     // MARK: - Identifiers
     func testTheInviteeIdentifiersAreDistinctAndNamed() {
         let identifiers = [

@@ -14,7 +14,7 @@ function makeRow(overrides: Partial<McpToolGrant> = {}): McpToolGrant {
     toolName: "search_docs",
     description: "Search the docs",
     requiresApproval: false,
-    riskClass: "low",
+    riskClass: "read",
     mcpServerItemId: "server-1",
     mcpServerName: "Docs server",
     mcpServerOnline: true,
@@ -28,7 +28,7 @@ function stubOperations(overrides: Partial<McpAgentPageOperations> = {}): McpAge
     listMcpToolGrants: vi.fn(async () => []),
     setMcpToolGrant: vi.fn(async (input) => ({ granted: input.granted })),
     reclassifyMcpTool: vi.fn(async (input) => ({
-      riskClass: input.riskClass ?? "low",
+      riskClass: input.riskClass ?? "read",
       requiresApproval: input.requiresApproval ?? false,
     })),
     ...overrides,
@@ -154,7 +154,7 @@ describe("ToolsBlock (issue #127)", () => {
   it("round-trips a riskClass select change to the exact registration", async () => {
     const reclassifyMcpTool = vi.fn(
       async (input: { mcpToolRegistrationId: string; riskClass?: string; requiresApproval?: boolean }) => ({
-        riskClass: input.riskClass ?? "low",
+        riskClass: input.riskClass ?? "read",
         requiresApproval: input.requiresApproval ?? false,
       }),
     );
@@ -167,20 +167,26 @@ describe("ToolsBlock (issue #127)", () => {
 
     await screen.findByRole("checkbox", { name: "search_docs" });
     const select = screen.getByRole("combobox");
-    await userEvent.selectOptions(select, "high");
+    await userEvent.selectOptions(select, "outbound");
 
-    expect(reclassifyMcpTool).toHaveBeenCalledWith({ mcpToolRegistrationId: "reg-1", riskClass: "high" });
+    expect(reclassifyMcpTool).toHaveBeenCalledWith({ mcpToolRegistrationId: "reg-1", riskClass: "outbound" });
   });
 
-  it("shows translated risk-class option labels while the select value stays the raw key", async () => {
+  it("offers exactly the backend's risk classes with translated labels while the select value stays the raw key", async () => {
     renderBlock(stubOperations({ listMcpToolGrants: vi.fn(async () => [makeRow()]) }));
 
     await screen.findByRole("checkbox", { name: "search_docs" });
     const select = screen.getByRole("combobox") as HTMLSelectElement;
 
-    expect(screen.getByRole("option", { name: "Low" })).toHaveValue("low");
-    expect(screen.getByRole("option", { name: "High" })).toHaveValue("high");
-    expect(select.value).toBe("low");
+    expect(Array.from(select.options, (option) => [option.textContent, option.value])).toEqual([
+      ["Read", "read"],
+      ["Unclassified", "unclassified"],
+      ["Write", "write"],
+      ["Destructive", "destructive"],
+      ["Outbound", "outbound"],
+      ["Breaks a link", "breaksLink"],
+    ]);
+    expect(select.value).toBe("read");
   });
 
   it("renders an unknown stored risk class as its raw value", async () => {
@@ -194,7 +200,7 @@ describe("ToolsBlock (issue #127)", () => {
   it("round-trips a requiresApproval checkbox change to the exact registration", async () => {
     const reclassifyMcpTool = vi.fn(
       async (input: { mcpToolRegistrationId: string; riskClass?: string; requiresApproval?: boolean }) => ({
-        riskClass: input.riskClass ?? "low",
+        riskClass: input.riskClass ?? "read",
         requiresApproval: input.requiresApproval ?? false,
       }),
     );

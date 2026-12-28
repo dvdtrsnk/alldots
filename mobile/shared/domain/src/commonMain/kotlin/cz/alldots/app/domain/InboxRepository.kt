@@ -1,7 +1,15 @@
 package cz.alldots.app.domain
 
-/** The item an approved card created or changed, as the answer of the approval names it. */
-data class InboxOutcome(val label: String, val databaseKey: String?, val itemId: String?)
+/**
+ * The item an approved card created or changed, as the answer of the approval names it; [spaceId] is the space it is
+ * in, `null` for the person's own.
+ */
+data class InboxOutcome(
+    val label: String,
+    val databaseKey: String?,
+    val itemId: String?,
+    val spaceId: String? = null,
+)
 
 /**
  * The Inbox of the signed-in person: the cards Semp and the captures wait on, and the changes of their proposals.
@@ -38,6 +46,12 @@ interface InboxRepository {
 interface InboxDecisions {
     /** Approves a proposal: writes what it proposes. [credential] is the secret an MCP server card is approved with. */
     suspend fun confirm(card: InboxCard, credential: String?): RepositoryResult<InboxOutcome?>
+
+    /**
+     * What the confirmation of [cardId] wrote, once the server has it: [confirm] is answered on the device at once, and
+     * then names nothing. `null` when the server did not confirm the card in time, or wrote nothing to show.
+     */
+    suspend fun outcome(cardId: String): RepositoryResult<InboxOutcome?>
 
     /** Discards a proposal without writing anything. */
     suspend fun reject(card: InboxCard): RepositoryResult<Unit>

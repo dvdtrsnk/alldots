@@ -13,6 +13,15 @@ enum class TaskStatus { NOT_DONE, DONE, WONT_DO, MISSED }
  */
 enum class TaskReminder { OFF, NOTIFICATION, ALARM }
 
+/** A member's own answer to an event of a shared space: it is their value of the event's `response`, nobody else's. */
+enum class EventResponse { ACCEPTED, TENTATIVE, DECLINED }
+
+/**
+ * Whether a member's own day holds an item of a shared space, which overrides the rule that decides it (a task
+ * assigned to the member, every event) for that one item; no value means the rule decides.
+ */
+enum class TimelineVisibility { SHOWN, HIDDEN }
+
 /** How a task repeats: one of the server's presets, or [CUSTOM], a rule the person composed (see [RepeatRule]). */
 enum class TaskRepeat { NONE, DAILY, WEEKDAYS, WEEKLY, MONTHLY, YEARLY, CUSTOM }
 
@@ -57,8 +66,29 @@ enum class LinkedValue { PROJECT, PEOPLE }
 /** A thing an item points at: a person, a file, an event, a company. [color] is a `#RRGGBB` string when it has one. */
 data class EntityRef(val id: String, val title: String, val color: String? = null)
 
-/** A project a task or an event can be tied to. [color] is a `#RRGGBB` string when it has one. */
-data class ProjectRef(val id: String, val title: String, val color: String? = null)
+/**
+ * A project a task or an event can be tied to. [color] is a `#RRGGBB` string when it has one. [parentId] is the project
+ * it is nested under, `null` for a top-level project; [ancestors] are the names above it, the top-level project's first
+ * and its own parent's last, empty for a top-level project, so a list can show the path "Parent > Child".
+ */
+data class ProjectRef(
+    val id: String,
+    val title: String,
+    val color: String? = null,
+    val parentId: String? = null,
+    val ancestors: List<String> = emptyList(),
+    /** The shared space the project lives in; `null` for the person's own tenant. */
+    val spaceId: String? = null,
+    /** The root of a shared project, which carries the mark; its subprojects do not. */
+    val isShared: Boolean = false,
+    /** The person can only read the project's tenant. */
+    val readOnly: Boolean = false,
+    /** The color the calendar draws the events of a shared project in; `null` for a personal one. */
+    val eventColor: String? = null,
+) {
+    /** The names from the top-level project down to this one, itself last. */
+    val path: List<String> get() = ancestors + title
+}
 
 /** Where a followed value comes from ([sourceTitle]) and, once broken, whether Semp broke it ([brokenBySemp]). */
 data class ValueLink(val state: LinkState, val sourceTitle: String? = null, val brokenBySemp: Boolean = false)

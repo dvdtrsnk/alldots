@@ -5,6 +5,7 @@ import type { Pool } from "pg";
 import { WebSocket, type RawData } from "ws";
 import {
   APP_MODULES,
+  APP_MODULES_WITH_DATABASES,
   createDocStore,
   setInvalidationHook,
   setInvalidationPublisher,
@@ -30,7 +31,7 @@ import { decodeDocId, parseBinaryFrame } from "../protocolV1.js";
 import { createSyncServer, type SyncServer } from "../syncServer.js";
 import { wireRealtimeHooks } from "../wireHooks.js";
 
-// The realtime row of the leak matrix (`appModulesLeakMatrix.test.ts` in the data package, which cannot reach the sync
+// The realtime row of the leak matrix (`appModulesLeakMatrixHarness.ts` in the data package, which cannot reach the sync
 // server): a client that is connected while an app module is off is told nothing of a change to its data, and is told
 // the same things again about the same changes once the app module is on. The document channel is a row of its own: the
 // pages of the item, of its subpage and of a satellite are neither opened, edited into a frame nor sent an invalidation
@@ -154,7 +155,7 @@ beforeAll(async () => {
   runtimePool = await createRuntimeRolePool(adminPool, "alldots_data");
   await resetDatabase(adminPool);
   world = await seedAppModuleLeakWorld(adminPool, runtimePool);
-  for (const { key } of APP_MODULES) fixtures.set(key, await seedAppModuleLeakData(world, key));
+  for (const { key } of APP_MODULES_WITH_DATABASES) fixtures.set(key, await seedAppModuleLeakData(world, key));
   await startServer();
 }, SEEDING_TEST_TIMEOUT_MS);
 
@@ -262,14 +263,16 @@ function inlineTargetOf(f: AppModuleLeakData) {
 }
 
 /**
- * The items of open databases that a disabled app module hides: the system project that owns its database, the Files
- * item that only the item links to, the item's subpage, the page below the Files item and the pages two steps below the
+ * The items of open databases that a disabled app module hides: the system project that owns its database (an app
+ * module has one unless its database is declared without), the Files item that only the item links to, the item's subpage, the page below the Files item and the pages two steps below the
  * item.
  */
 function hangingItemsOf(f: AppModuleLeakData): Array<{ name: string; databaseId: string; itemId: string }> {
   const pagesDatabaseId = f.subpage.databaseId;
   return [
-    { name: "system project", databaseId: f.systemProject.databaseId, itemId: f.systemProject.id },
+    ...(f.system
+      ? [{ name: "system project", databaseId: f.system.project.databaseId, itemId: f.system.project.id }]
+      : []),
     { name: "Files item", databaseId: f.filesItem.databaseId, itemId: f.filesItem.id },
     { name: "subpage", databaseId: pagesDatabaseId, itemId: f.subpage.id },
     { name: "page below the Files item", databaseId: pagesDatabaseId, itemId: f.satelliteSubpageId },
@@ -397,7 +400,7 @@ async function batchOf(f: AppModuleLeakData, { notified }: { notified: boolean }
     [inlineTargetOf(f).item.id, "<inline item>"],
     [f.inlineRelation.property.id, "<inline relation>"],
     [world.files.id, "<files>"],
-    [f.systemProject.databaseId, "<projects>"],
+    [world.projects.id, "<projects>"],
     [f.subpage.databaseId, "<pages>"],
     ...hangingItemsOf(f).map(({ name, itemId }): [string, string] => [itemId, `<${name}>`]),
   ]);
@@ -491,7 +494,7 @@ async function docBatchOf(f: AppModuleLeakData, pages: DocPage[], expected: read
   };
 }
 
-describe.each(APP_MODULES)("the app module $key", ({ key }) => {
+describe.each(APP_MODULES_WITH_DATABASES)("the app module $key", ({ key }) => {
   it(
     "tells a connected client nothing of a change made while it is off, and the same things again once it is on",
     async () => {
@@ -540,6 +543,52 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
       await drained();
       const reopened = await batchOf(f, { notified: true });
       expect(reopened.frames).toEqual(open.frames);
+    },
+    CASE_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "tells a connected client nothing of a change to a proposal card that writes into it while it is off, and the same again once it is on",
+    async () => {
+      const f = fixtures.get(key);
+      if (!f) throw new Error(`${key} was not seeded`);
+      const cardOps = ["created", "updated", "closed"] as const;
+      // The two cards are told about one after the other, so that a frame of the open card that arrives shows the
+      // closed card's frames were decided before it.
+      const announce = async () => {
+        frames = [];
+        await inTenant(async () => {
+          for (const cardId of [f.card.cardId, f.openCard.cardId]) {
+            for (const op of cardOps) {
+              await publishRealtimeMessage(runtimePool, { type: "invalidation", scope: "inboxCards", op, cardId });
+            }
+          }
+        });
+        await drained();
+        const opsOf = (cardId: string) =>
+          frames.filter((frame) => frame.scope === "inboxCards" && frame.cardId === cardId).map((frame) => frame.op);
+        return { closedCard: opsOf(f.card.cardId), openCard: opsOf(f.openCard.cardId), text: JSON.stringify(frames) };
+      };
+
+      await setModules(ALL_ON);
+      await drained();
+      const open = await announce();
+      expect(open.closedCard).toEqual([...cardOps]);
+      expect(open.openCard).toEqual([...cardOps]);
+
+      await setModules({ [key]: false });
+      await drained();
+      const closed = await announce();
+      // The card of an open database is told about as before, so that the silence is the app module's doing.
+      expect(closed.openCard).toEqual([...cardOps]);
+      expect(closed.closedCard).toEqual([]);
+      expect(closed.text.toLowerCase()).not.toContain(f.card.cardId.toLowerCase());
+
+      await setModules({ [key]: true });
+      await drained();
+      const reopened = await announce();
+      expect(reopened.closedCard).toEqual([...cardOps]);
+      expect(reopened.openCard).toEqual([...cardOps]);
     },
     CASE_TEST_TIMEOUT_MS,
   );

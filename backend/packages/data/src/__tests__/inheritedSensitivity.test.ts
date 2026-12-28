@@ -16,8 +16,9 @@ import { createUser } from "../auth/usersStore.js";
 import { computeDestructiveResourceProjection } from "../chokePoint/destructiveProjection.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
+import { createRelationIfAbsentWithClient, createRelationWithClient } from "../chokePoint/relationOps.js";
 import { insertValueLink } from "../chokePoint/valueLinksStore.js";
+import { insertItem } from "../chokePoint/itemsStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
@@ -33,7 +34,7 @@ import {
   TASKS_MODULE_ID,
   TRANSCRIPTS_MODULE_ID,
 } from "../seed/tenDatabaseKeys.js";
-import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
+import { INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { SLEEP_NIGHTS_MODULE_ID } from "../seed/sleepModuleKeys.js";
 import {
   createRuntimeRolePool,
@@ -41,6 +42,7 @@ import {
   createTestTenant,
   getTestPool,
   resetDatabase,
+  enableAppModulesForTest,
 } from "../testSupport/testDb.js";
 import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 import type { RelationExpansionOptions } from "../chokePoint/relationExpansion.js";
@@ -146,6 +148,7 @@ describe("sensitivity inherited through relation edges (issue #1999)", () => {
     tenantId = await createTestTenant(adminPool);
     await createUser(adminPool, { tenantId, email: `${randomUUID()}@example.test`, passwordHash: "unused" });
     await inTenant(() => seedSystem(dataPool, createViewTypeRegistry()));
+    await inTenant(() => enableAppModulesForTest(dataPool, "transcripts"));
     cp = createChokePoint(dataPool);
     health = await systemDatabase(HEALTH_RECORDS_MODULE_ID);
     sleepNights = await systemDatabase(SLEEP_NIGHTS_MODULE_ID);
@@ -559,6 +562,30 @@ describe("sensitivity inherited through relation edges (issue #1999)", () => {
   });
 
   describe("lists and queries", () => {
+    it("leaves the pages under a sensitive item out of an agent's list, a nested one too, until it may read", async () => {
+      const project = await newProject();
+      const under = async (parentItemId: string) => {
+        const output = await inTransaction((client) =>
+          createSubpageWithClient(client, { parent: { itemId: parentItemId }, title: "Below a record" }, "user"),
+        );
+        const page = output.pages[0];
+        if (!page) throw new Error("Missing subpage");
+        return page.pageItemId;
+      };
+      const subpage = await under((await newRecord()).id);
+      const nested = await under(subpage);
+      const { rows } = await adminPool.query<{ database_id: string }>("SELECT database_id FROM items WHERE id = $1", [
+        subpage,
+      ]);
+      const listed = async () =>
+        ids(await inTenant(() => cp.listItems(rows[0]!.database_id, { reader: project, limit: 200 })));
+
+      expect(await listed()).not.toContain(subpage);
+      expect(await listed()).not.toContain(nested);
+      await setGrant(project, health.id, "read");
+      expect(await listed()).toEqual(expect.arrayContaining([subpage, nested]));
+    });
+
     it("leaves the linked file out of item lists and database.query for an agent and keeps the unlinked files", async () => {
       const project = await newProject();
       const [linked, free] = [await newFile("Linked"), await newFile("Free")];
@@ -1332,6 +1359,61 @@ describe("sensitivity inherited through relation edges (issue #1999)", () => {
       expect(await attachedFiles(project, task)).toMatchObject({
         names: expect.arrayContaining(["agenda.pdf", "blood-test.pdf"]),
       });
+    });
+
+    /** A Processing proposals card for `entry`, as the Inbox pipeline relates it through `sourceInbox`. */
+    async function newProposalCard(entry: ItemRow): Promise<ItemRow> {
+      const proposals = await systemDatabase(PROCESSING_PROPOSALS_MODULE_ID);
+      const sourceInbox = await propertyOf(proposals, "sourceInbox");
+      return inTransaction(async (client) => {
+        const card = await insertItem(client, {
+          databaseId: proposals.id,
+          properties: { kind: "inbox", fingerprint: randomUUID(), proposal: {}, history: [], status: "proposed" },
+        });
+        await createRelationWithClient(
+          client,
+          { relationPropertyId: sourceInbox.id, callerItemId: card.id, targetItemId: entry.id },
+          { ownerProcess: PROCESSING_PROPOSALS_MODULE_ID },
+        );
+        return card;
+      });
+    }
+
+    /** The `inboxRelated` part of a proposal card's context as an agent's project (or a person) reads it. */
+    async function inboxRelatedOf(project: string | undefined, card: ItemRow) {
+      const context = await inTransaction((client) =>
+        readSempRefContext(
+          client,
+          { kind: "item", itemId: card.id, databaseId: card.databaseId },
+          project === undefined ? undefined : { agentProjectItemId: project },
+        ),
+      );
+      const details = context?.details;
+      if (typeof details !== "object" || details === null || !("inboxRelated" in details))
+        throw new Error("Missing inboxRelated context");
+      return details.inboxRelated;
+    }
+
+    it("hides the Inbox entry of a proposal card while it is linked to a record the project may not read", async () => {
+      const project = await newProject();
+      const entry = await newInboxEntry("Doctor said something private");
+      const edge = await link(inboxToHealth, entry, await newRecord());
+      const card = await newProposalCard(entry);
+      const visible = {
+        items: [{ id: entry.id, properties: expect.objectContaining({ text: "Doctor said something private" }) }],
+        truncated: false,
+      };
+
+      expect(await inboxRelatedOf(project, card)).toEqual({
+        items: [{ id: entry.id, hidden: true }],
+        truncated: false,
+      });
+      expect(await inboxRelatedOf(undefined, card)).toEqual(visible);
+      await setGrant(project, health.id, "read");
+      expect(await inboxRelatedOf(project, card)).toEqual(visible);
+      await setGrant(project, health.id, "none");
+      await unlink(edge);
+      expect(await inboxRelatedOf(project, card)).toEqual(visible);
     });
   });
 });

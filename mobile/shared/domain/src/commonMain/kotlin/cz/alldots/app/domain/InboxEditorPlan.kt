@@ -38,7 +38,18 @@ fun InboxCard.editorGroups(): List<InboxGroup> = when (kind) {
     InboxCardKind.TRANSCRIPT_EVENT ->
         matchGroups + if (envelope?.entityKind == InboxEntityKind.DATABASE) schema?.groups.orEmpty() else emptyList()
     InboxCardKind.RECORDING -> recordingGroups
-    else -> schema?.groups.orEmpty()
+    InboxCardKind.TASK,
+    InboxCardKind.EVENT,
+    InboxCardKind.PAGE,
+    InboxCardKind.JOURNAL,
+    InboxCardKind.PROJECT,
+    InboxCardKind.COMPANY,
+    InboxCardKind.PERSON,
+    InboxCardKind.HEALTH,
+    InboxCardKind.FILE,
+    InboxCardKind.MCP,
+    InboxCardKind.INVALID,
+    -> schema?.groups.orEmpty()
 }
 
 /** The groups the card shows now: only the fields whose condition holds, and no group left empty. */
@@ -59,10 +70,14 @@ fun InboxCard.optionsOf(field: InboxField): List<InboxChoice>? = when {
     field.control == InboxControl.SEG && field.options.isNotEmpty() ->
         field.options.map { InboxChoice(id = it, label = "") }
     field.key == InboxFieldKeys.EVENT_ID -> recordingEvents()
-    field.control == InboxControl.COLOR || field.control == InboxControl.SELECT || field.control == InboxControl.SEG ->
+    field.control in PROPERTY_CONTROLS ->
         properties[propertyKey(field.key)]?.options.orEmpty()
     else -> emptyList()
 }
+
+/** The controls whose choices are the options of the property they edit. */
+private val PROPERTY_CONTROLS =
+    setOf(InboxControl.COLOR, InboxControl.SELECT, InboxControl.SEG, InboxControl.MULTI)
 
 private fun InboxCard.recordingEvents(): List<InboxChoice> {
     val events = (context as? InboxContext.Recording)?.candidates.orEmpty()

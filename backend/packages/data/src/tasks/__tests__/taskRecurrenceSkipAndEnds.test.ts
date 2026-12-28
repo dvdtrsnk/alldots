@@ -178,6 +178,32 @@ describe("task rules that start on their own days, end, and skip", () => {
     expect(await series()).toMatchObject({ item_id: id, anchor_date: "2026-12-07" });
   });
 
+  it("skips once for a repeat with the same Idempotency-Key and answers the first skip again", async () => {
+    const id = await task({ date: "2026-12-07" });
+    await put(id, { mode: "fixed", rule: { kind: "weekdays", days: ["mon", "thu"] } });
+    const keyedSkip = (key: string) =>
+      runInTenant(tenant, () =>
+        createTaskRecurrenceSkipRouteHandler(pool)({
+          params: { id },
+          body: undefined,
+          identity,
+          req: { headers: { "idempotency-key": key } },
+        }),
+      );
+
+    const first = await keyedSkip("skip-1");
+    const repeat = await keyedSkip("skip-1");
+
+    expect(first.item.properties).toMatchObject({ date: "2026-12-10", occurrenceDate: "2026-12-10" });
+    expect(repeat).toEqual(first);
+    expect(await tasks()).toEqual([
+      expect.objectContaining({ id, properties: expect.objectContaining({ date: "2026-12-10" }) }),
+    ]);
+
+    const unkeyed = await skip(id);
+    expect(unkeyed.item.properties).toMatchObject({ date: "2026-12-14" });
+  });
+
   it("skips a floating occurrence by its own step", async () => {
     const id = await task({ date: "2026-12-07" });
     await put(id, { mode: "floating", rule: { unit: "weeks", n: 2 } });

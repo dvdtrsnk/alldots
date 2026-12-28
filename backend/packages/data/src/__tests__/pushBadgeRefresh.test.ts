@@ -7,6 +7,8 @@ import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
 import { runInTenant } from "@alldots/shared";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { createUser } from "../auth/usersStore.js";
+import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
 import { decideAndEnqueueApprovalRequest } from "../mcp/approvalDecisionAction.js";
 import { createPendingApprovalRequest } from "../mcp/approvalRequestsStore.js";
@@ -19,6 +21,7 @@ import { BADGE_REFRESH_DELAY_MS, enqueueBadgeRefresh } from "../push/badgeRefres
 import { handlePushBadgeRefreshTask } from "../push/pushBadgeRefreshJob.js";
 import type { PushBadgeSenders, PushSendResult, PushSenders } from "../push/pushSenders.js";
 import { upsertApnsSubscription, upsertWebPushSubscription } from "../push/pushSubscriptionsStore.js";
+import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // Passthrough spy: the default job-to-adapter wiring is observable without a network.
@@ -109,6 +112,20 @@ function createRequest(tenant: BadgeTenant, toolCallId?: string) {
   });
 }
 
+/** An open Inbox proposal card of a provisioned tenant, written through the choke point. */
+function createOpenCard(tenant: BadgeTenant) {
+  return inTenant(tenant.tenantId, async (client) => {
+    const database = await getDatabaseByModuleId(client, "processingProposals");
+    if (!database) throw new Error("no processingProposals database");
+    const properties = { kind: "inbox", status: "proposed", proposal: null };
+    return createItemWithClient(
+      client,
+      { databaseId: database.id, properties },
+      { allowedSystemKeys: Object.keys(properties) },
+    );
+  });
+}
+
 function decide(tenant: BadgeTenant, approvalRequestId: string, decision: "approved" | "rejected") {
   return inTenant(tenant.tenantId, (client) =>
     decideAndEnqueueApprovalRequest(client, { approvalRequestId, decision, decidedByUserId: tenant.userId }),
@@ -122,7 +139,7 @@ function patchPreferences(tenant: BadgeTenant, body: unknown) {
 }
 
 function badgeOf(tenant: BadgeTenant, userId = tenant.userId): Promise<number> {
-  return inTenant(tenant.tenantId, (client) => computeBadgeForUser(client, userId));
+  return computeBadgeForUser(dataPool, userId);
 }
 
 interface PendingJob {
@@ -262,6 +279,23 @@ describe("computeBadgeForUser (issue #1891)", () => {
     expect(await badgeOf(other)).toBe(0);
   });
 
+  it("adds the open Inbox cards to the approvals while the Inbox switch is on, and leaves them out while it is off", async () => {
+    const tenant = await newTenant();
+    await provisionTenant(dataPool, tenant.tenantId);
+    await createRequest(tenant);
+    await createOpenCard(tenant);
+    await createOpenCard(tenant);
+
+    await patchPreferences(tenant, { badgeInbox: false });
+    expect(await badgeOf(tenant)).toBe(1);
+
+    await patchPreferences(tenant, { badgeInbox: true });
+    expect(await badgeOf(tenant)).toBe(3);
+
+    await patchPreferences(tenant, { badgeApprovals: false });
+    expect(await badgeOf(tenant)).toBe(2);
+  });
+
   it("drops a request from the badge once it is decided", async () => {
     const tenant = await newTenant();
     const kept = await createRequest(tenant);
@@ -276,7 +310,7 @@ describe("computeBadgeForUser (issue #1891)", () => {
     expect(kept.status).toBe("pending");
   });
 
-  it("never includes another user's counts, which the runtime role cannot even see", async () => {
+  it("counts only the asked user's own tenants", async () => {
     const a = await newTenant();
     const b = await newTenant();
     await createRequest(a);
@@ -285,8 +319,20 @@ describe("computeBadgeForUser (issue #1891)", () => {
 
     expect(await badgeOf(a)).toBe(1);
     expect(await badgeOf(b)).toBe(2);
-    // Asking in A's scope for B's user reads B's preferences and counts through row-level security: nothing.
-    expect(await badgeOf(a, b.userId)).toBe(0);
+  });
+
+  it("counts the tenants of the asked user whichever tenant scope the call runs in", async () => {
+    const a = await newTenant();
+    const b = await newTenant();
+    await createRequest(a);
+    await createRequest(b);
+    await createRequest(b);
+
+    const askedInA = await inTenant(a.tenantId, () => computeBadgeForUser(dataPool, b.userId));
+    const askedForAInB = await inTenant(b.tenantId, () => computeBadgeForUser(dataPool, a.userId));
+
+    expect(askedInA).toBe(2);
+    expect(askedForAInB).toBe(1);
   });
 });
 

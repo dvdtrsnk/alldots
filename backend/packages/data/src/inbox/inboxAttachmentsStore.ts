@@ -12,13 +12,13 @@ import {
 } from "./attachmentExtraction.js";
 import { inboxAttachmentMetadataSchema, type InboxAttachmentMetadata } from "./inboxAttachmentMetadata.js";
 import { lockInboxSource, lockInboxSourceIfPresent } from "./inboxSourceGuard.js";
+import type { InboxAttachmentSource } from "./inboxAttachmentSource.js";
 import { enqueueJournalInboxRecomputeForInboxItem } from "./journalInboxCompute.js";
 
 // `deleteBlobIfUnreferenced` counts these rows (and the derived `thumbnail_blob_id`/`reduced_blob_id`), so a blob's
 // bytes stay while any attachment names it.
 
-/** Must match the table's CHECK constraint. */
-export type InboxAttachmentSource = "camera" | "scan" | "photoLibrary" | "files" | "share";
+export type { InboxAttachmentSource };
 
 export interface NewInboxAttachment {
   blobId: string;

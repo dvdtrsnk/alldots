@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { enqueueJob } from "@alldots/queue";
 import "../domainWriteHooks.js";
@@ -28,8 +28,11 @@ import { storeCredential } from "../credentials/externalCredentialsStore.js";
 import type { ImapMailClient } from "../mail/imapReconcile.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { mailProblemKey } from "../semp/sourceProblemKeys.js";
+import { TRANSFER_STEPS, type TransferStep, type TransferSteps } from "../projectTransfer/transferSteps.js";
+import { letLeaseRunOut, newShareOwner, runTransfer, startShare } from "../testSupport/projectTransferFixtures.js";
 import { elapseMailSyncBackoff } from "../testSupport/mailSyncBackoff.js";
 import { handleObservabilityCheckSystemTask } from "../observability/observabilityCheckSystem.js";
+import { logger } from "../observability/logger.js";
 
 let pool: Pool;
 
@@ -250,6 +253,29 @@ describe("observability.checkSystem (issue #169)", () => {
     );
     await runCheck();
     expect((await getCheck("queue:backlog"))?.status).toBe("ok");
+  });
+
+  it("does not count jobs scheduled for later as a backlog, and still alerts on due jobs among them", async () => {
+    await createTestUser();
+    await markAllProcessesFresh();
+
+    for (let i = 0; i < 101; i += 1) {
+      await enqueueJob(pool, "someUnregisteredTask", { i }, { runAt: new Date(Date.now() + 3_600_000) });
+    }
+
+    await runCheck();
+    const scheduled = await getCheck("queue:backlog");
+    expect(scheduled?.status).toBe("ok");
+    expect(await notificationsFor(scheduled!.id)).toHaveLength(0);
+
+    for (let i = 0; i < 101; i += 1) {
+      await enqueueJob(pool, "someUnregisteredTask", { due: i });
+    }
+
+    await runCheck();
+    const due = await getCheck("queue:backlog");
+    expect(due?.status).toBe("alerting");
+    expect(await notificationsFor(due!.id)).toMatchObject([{ kind: "queue_backlog" }]);
   });
 
   it("flags a permanently-failed job (attempts >= max_attempts) as queue_backlog", async () => {
@@ -972,10 +998,16 @@ describe("observability.checkSystem (issue #169)", () => {
       const jobId = randomUUID();
       try {
         await failNotificationsFor(adminB);
+        const logged = vi.spyOn(logger, "error");
         await expect(runCheck(jobId, runtimePool)).rejects.toBeInstanceOf(AggregateError);
         expect((await getCheck("process:agents"))?.status).not.toBe("alerting");
         expect((await alertRows("process_stale")).map((row) => row.user_id)).toEqual([adminZero]);
+        expect(logged).toHaveBeenCalledTimes(1);
+        const [fields] = logged.mock.calls[0] ?? [];
+        expect(fields).toEqual({ errorName: expect.any(String), tenantId: expect.any(String) });
+        expect(JSON.stringify(fields)).not.toContain("injected recipient failure");
       } finally {
+        vi.restoreAllMocks();
         await removeNotificationFailure();
       }
 
@@ -997,6 +1029,34 @@ describe("observability.checkSystem (issue #169)", () => {
       } finally {
         await removeNotificationFailure();
       }
+    });
+
+    it("still evaluates the later global and tenant checks while an earlier check keeps failing", async () => {
+      await runCheck(randomUUID(), runtimePool);
+      await makeAgentsStale();
+      for (let i = 0; i < 101; i += 1) {
+        await enqueueJob(pool, "someUnregisteredTask", { i });
+      }
+      const mailboxId = randomUUID();
+      await runInTenant(getTenantZeroId(), () =>
+        withTransaction(pool, async (client) => {
+          await insertItemsWithIds(client, [mailboxId]);
+          await ensureMailAccountSyncState(client, { itemId: mailboxId, syncMode: "imap" });
+          await recordSyncError(client, mailboxId, "boom", "other");
+        }),
+      );
+      await beatMailbox(mailboxId, 0);
+      try {
+        await failNotificationsFor(adminB);
+        await expect(runCheck(randomUUID(), runtimePool)).rejects.toBeInstanceOf(AggregateError);
+      } finally {
+        await removeNotificationFailure();
+      }
+
+      // Each later stage ran: its alert reached the admin whose write works.
+      expect((await alertRows("queue_backlog")).map((row) => row.user_id)).toEqual([adminZero]);
+      expect((await alertRows("mail_sync_stalled")).map((row) => row.user_id)).toEqual([adminZero]);
+      expect((await getTenantCheck(`mail:${mailboxId}`))?.status).toBe("alerting");
     });
 
     it("skips an admin of a suspended tenant and still records the transition with no admin at all", async () => {
@@ -1034,6 +1094,54 @@ describe("observability.checkSystem (issue #169)", () => {
         recipients.map((recipient) => ({ ...recipient, payload: { count: 1 } })),
       );
       expect(rows).toHaveLength(4);
+    });
+
+    it("alerts once while a shared project fails to settle for the tenth time, and ends when it settles", async () => {
+      const owner = await newShareOwner(pool, runtimePool);
+      const projectId = await owner.world.newProject({ name: "Secret garden" });
+      const transfer = await startShare(runtimePool, owner, projectId);
+      const settling = (run: TransferStep["run"]): TransferSteps => ({
+        ...TRANSFER_STEPS,
+        share: { ...TRANSFER_STEPS.share, settle: [{ name: "settleInTest", run }] },
+      });
+      const failOnce = async (): Promise<void> => {
+        await runTransfer(
+          runtimePool,
+          transfer.id,
+          settling(() => Promise.reject(new Error("Settling failed"))),
+        );
+        await letLeaseRunOut(pool, transfer.id);
+      };
+      for (let attempt = 1; attempt <= 9; attempt += 1) await failOnce();
+
+      await runCheck(randomUUID(), runtimePool);
+      expect(await getCheck("projectTransfers")).toMatchObject({ status: "ok" });
+      expect(await alertRows("process_stale")).toEqual([]);
+
+      await failOnce();
+      await runCheck(randomUUID(), runtimePool);
+      await failOnce();
+      await runCheck(randomUUID(), runtimePool);
+      expect(await getCheck("projectTransfers")).toMatchObject({ status: "alerting" });
+      const { rows: stored } = await pool.query<{ progress_at: Date }>(
+        "SELECT progress_at FROM project_transfers WHERE id = $1",
+        [transfer.id],
+      );
+      const payload = { process: "projectTransfer", beatAt: stored[0]?.progress_at.toISOString() };
+      const alerts = sortedBy([
+        { user_id: adminZero, tenant_id: getTenantZeroId(), payload },
+        { user_id: adminB, tenant_id: tenantB, payload },
+      ]);
+      expect(await alertRows("process_stale")).toEqual(alerts);
+
+      await runTransfer(
+        runtimePool,
+        transfer.id,
+        settling(() => Promise.resolve()),
+      );
+      await runCheck(randomUUID(), runtimePool);
+      expect(await getCheck("projectTransfers")).toMatchObject({ status: "ok" });
+      expect(await alertRows("process_stale")).toEqual(alerts);
     });
 
     it("notifies only the tenant's own user of a mailbox stall and keeps mailbox content out of operator rows", async () => {

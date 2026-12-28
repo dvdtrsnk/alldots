@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import {
   createRuntimeRolePool,
   createTenantZeroUser,
@@ -24,6 +24,7 @@ import {
   login,
   mintMcpRunCredential,
   seedSystem,
+  TRANSIENT_CONFLICT_ATTEMPTS,
   withTransaction,
   type ChokePoint,
 } from "@alldots/data";
@@ -590,6 +591,99 @@ describe("createMcpRequestListener (issue #220)", () => {
       expect(ungrantedBody.error?.code).toBe(-32601);
     });
 
+    it("answers a missing item of a granted tool with -32000 and not_found, not as an unknown tool", async () => {
+      const { server, baseUrl } = await startServer(ALL_CAPABILITIES);
+      servers.push(server);
+
+      const res = await rpc(baseUrl, await authHeader(), {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "alldots.item.get", arguments: { itemId: randomUUID() } },
+      });
+
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as JsonRpcResponse).error).toMatchObject({
+        code: -32000,
+        data: { code: "not_found" },
+      });
+    });
+
+    describe("a Postgres error inside the tool's transaction", () => {
+      type Condition = "serialization_failure" | "unique_violation";
+
+      /** Raises a real PostgreSQL error with the given SQLSTATE condition name. */
+      async function raise(client: PoolClient, condition: Condition): Promise<never> {
+        await client.query(`DO $$ BEGIN RAISE EXCEPTION 'injected' USING ERRCODE = '${condition}'; END $$`);
+        throw new Error("The injected error was not raised");
+      }
+
+      const cases: {
+        name: string;
+        condition: Condition;
+        failures: number;
+        attempts: number;
+        error: { code: number; data: { code: string } } | null;
+      }[] = [
+        {
+          name: "reruns the transaction after one serialization failure and answers the tool's result",
+          condition: "serialization_failure",
+          failures: 1,
+          attempts: 2,
+          error: null,
+        },
+        {
+          name: "answers a serialization failure that outlasts the retries as transaction_conflict",
+          condition: "serialization_failure",
+          failures: Infinity,
+          attempts: TRANSIENT_CONFLICT_ATTEMPTS,
+          error: { code: -32000, data: { code: "transaction_conflict" } },
+        },
+        {
+          name: "answers a unique violation as unique_violation without a rerun",
+          condition: "unique_violation",
+          failures: Infinity,
+          attempts: 1,
+          error: { code: -32000, data: { code: "unique_violation" } },
+        },
+      ];
+
+      it.each(cases)("$name", async ({ condition, failures, attempts, error }) => {
+        const database = await chokePoint.createDatabase({ name: "Conflict DB" });
+        const item = await chokePoint.createItem({ databaseId: database.id, properties: {} });
+        let runs = 0;
+        const conflicting: GenericOperationGateway = {
+          listOperations: (granted) => gateway.listOperations(granted),
+          invoke: (operation, actor, granted, raw, options) =>
+            withTransaction(pool, async (client) => {
+              runs++;
+              if (runs <= failures) await raise(client, condition);
+              return gateway.invoke(operation, actor, granted, raw, options);
+            }),
+        };
+        const server = createServer(
+          await createMcpRequestListener(pool, conflicting, ALL_CAPABILITIES, new ModuleRegistry(() => new Set())),
+        );
+        await new Promise<void>((resolve) => server.listen(0, resolve));
+        servers.push(server);
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
+
+        const res = await rpc(`http://127.0.0.1:${address.port}`, await authHeader(), {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "alldots.item.get", arguments: { itemId: item.id } },
+        });
+
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as JsonRpcResponse;
+        if (error === null) expect(body.result).toBeDefined();
+        else expect(body.error).toMatchObject(error);
+        expect(runs).toBe(attempts);
+      });
+    });
+
     it("executes a granted, valid, non-destructive tool and returns its real output", async () => {
       const { server, baseUrl } = await startServer(ALL_CAPABILITIES);
       servers.push(server);
@@ -768,7 +862,7 @@ describe("createMcpRequestListener (issue #220)", () => {
             jsonrpc: "2.0",
             id: 1,
             method: "tools/call",
-            params: { name: "alldots.database.list", arguments: {} },
+            params: { name: "alldots.item.get", arguments: { itemId: randomUUID() } },
           },
         );
 

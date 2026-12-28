@@ -562,6 +562,19 @@ describe("durable Semp thread history", () => {
     },
   );
 
+  it("refuses a NUL character in the text on both message routes without effects", async () => {
+    const tenant = await createTestTenant(admin);
+    const { token } = await signIn(tenant);
+    const threadId = await chatThread(tenant);
+    const before = await effects(tenant);
+    for (const path of bothRoutes(threadId)) {
+      for (const text of ["hi\u0000", "\u0000", "he\u0000llo"]) {
+        await expectRefused(await send(token, path, { text }), "text", `${path} ${JSON.stringify(text)}`);
+        expect(await effects(tenant)).toEqual(before);
+      }
+    }
+  });
+
   it("accepts owned and trashed item refs and refuses foreign, random and mismatched refs without effects", async () => {
     const tenant = await createTestTenant(admin);
     const { token } = await signIn(tenant);
@@ -716,6 +729,7 @@ describe("durable Semp thread history", () => {
     const tenant = await createTestTenant(admin);
     const { token } = await signIn(tenant);
     const { tasks, transcripts } = await databaseIds(tenant, "tasks", "transcripts");
+    await setAppModulesForTest(pool, tenant, { transcripts: true });
     const fixture = await runInTenant(tenant, async () => {
       const items = await withTransaction(pool, async (client) => ({
         itemId: (await createItemWithClient(client, { databaseId: tasks, properties: { name: "Page" } })).id,
@@ -749,6 +763,7 @@ describe("durable Semp thread history", () => {
     const { token } = await signIn(tenant);
     const createTranscript = async (tenantId: string) => {
       const { transcripts } = await databaseIds(tenantId, "transcripts");
+      await setAppModulesForTest(pool, tenantId, { transcripts: true });
       const item = await runInTenant(tenantId, () =>
         createChokePoint(pool).createItem({ databaseId: transcripts, properties: { name: "Recording" } }),
       );
@@ -1332,6 +1347,7 @@ describe("durable Semp thread history", () => {
         changedKeys: ["date"],
         before: { date: "2026-11-02" },
         resolved: { label: "Moved task", databaseKey: "tasks", state: "active", values: { date: "2026-11-09" } },
+        spaceId: null,
       },
       {
         itemId: deleted,
@@ -1339,6 +1355,7 @@ describe("durable Semp thread history", () => {
         change: "deleted",
         changedKeys: [],
         resolved: { label: "Deleted task", databaseKey: "tasks", state: "trashed", values: {} },
+        spaceId: null,
       },
     ]);
     expect(Object.hasOwn(rows.find((row) => row.role === "user") ?? {}, "changes")).toBe(false);

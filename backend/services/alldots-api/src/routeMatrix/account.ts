@@ -8,6 +8,7 @@ export const ACCOUNT_ROUTES: RouteMatrixEntry[] = [
     path: "/api/account/exports",
     surface: "api",
     public: false,
+    space: "owner",
     tenancy: "tenant",
   },
   {
@@ -16,6 +17,7 @@ export const ACCOUNT_ROUTES: RouteMatrixEntry[] = [
     path: "/api/account/exports",
     surface: "api",
     public: false,
+    space: "owner",
     tenancy: "tenant",
   },
   {
@@ -24,6 +26,7 @@ export const ACCOUNT_ROUTES: RouteMatrixEntry[] = [
     path: `/api/account/exports/${EXAMPLE_ID}/download`,
     surface: "api",
     public: false,
+    space: "owner",
     tenancy: "tenant",
   },
   {

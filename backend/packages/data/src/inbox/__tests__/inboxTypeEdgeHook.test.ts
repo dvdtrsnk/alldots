@@ -27,7 +27,7 @@ import {
   resetDatabase,
 } from "../../testSupport/testDb.js";
 import { ALLDOTS_TICK_ACTION_ID } from "../inboxTickKeys.js";
-import { createInboxTypeWithClient, deleteInboxTypeWithClient } from "../inboxTypesStore.js";
+import { createInboxTypeWithClient } from "../inboxTypesStore.js";
 
 /**
  * The edge-changed hook of the Inbox `type` relation. Edge writes go through the choke point on a `alldots_data` pool
@@ -238,30 +238,6 @@ describe("Inbox type edge changed hook (issue #1718)", () => {
         tickJob(p, itemId),
       ]),
     );
-    expect(jobs.recompute).toEqual([recomputeJob(p, dayId)]);
-  });
-
-  it("fires the update tick of every Inbox item whose type edge a type deletion clears", async () => {
-    const typeId = await createType(p, "Note");
-    const firstItemId = await capture(p, "First", typeId);
-    const secondItemId = await capture(p, "Second", typeId);
-    const dayId = await dayOf(p, firstItemId);
-    await discardQueuedJobs();
-
-    await runInTenant(tenant, () =>
-      withTransaction(pool, (client) =>
-        deleteInboxTypeWithClient(client, {
-          inboxDatabaseId: p.inboxId,
-          inboxItemTypesDatabaseId: p.typesId,
-          processingProposalsDatabaseId: p.proposalsId,
-          typeItemId: typeId,
-        }),
-      ),
-    );
-
-    const jobs = await tickAndRecomputeJobs();
-    expect(jobs.tick).toHaveLength(2);
-    expect(jobs.tick).toEqual(expect.arrayContaining([tickJob(p, firstItemId), tickJob(p, secondItemId)]));
     expect(jobs.recompute).toEqual([recomputeJob(p, dayId)]);
   });
 

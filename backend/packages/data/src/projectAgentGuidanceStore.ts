@@ -1,16 +1,16 @@
 import type { Pool, PoolClient } from "pg";
-import { GuidanceReferenceNotFoundError } from "@alldots/shared";
+import { currentActingUserId, GuidanceReferenceNotFoundError } from "@alldots/shared";
 import type {
   GuidanceReferenceStore,
   ProjectAgentGuidance,
   ProjectAgentGuidanceStore,
   TransactionRunner,
 } from "@alldots/shared";
-import { requireSingleRow, withTransaction } from "./db/pool.js";
+import { requireAffectedRows, requireSingleRow, withTransaction } from "./db/pool.js";
 import { NotFoundError } from "./errors.js";
 import { getDatabaseByModuleId } from "./chokePoint/databasesStore.js";
 import { getItemById } from "./chokePoint/itemsStore.js";
-import { getTenantUserId, getUserById } from "./auth/usersStore.js";
+import { getTenantOwnerUserId, getUserById, holdSpaceOwner } from "./auth/usersStore.js";
 import { PROJECTS_MODULE_ID } from "./seed/tenDatabaseKeys.js";
 import { projectAgentGuidanceVersionStore } from "./projectAgentGuidanceVersionStore.js";
 import { publishProjectAgentInvalidation } from "./projectAgent/projectAgentInvalidation.js";
@@ -64,37 +64,73 @@ export const projectAgentGuidanceStore: ProjectAgentGuidanceStore<PoolClient> = 
   },
 
   async upsert(tx, row) {
-    // `owner_user_id` is absent from `DO UPDATE`: only `transfer` may change an existing row's owner.
+    // `owner_user_id` is absent from `DO UPDATE`: an existing row keeps its owner.
     const current = await lockGuidance(tx, row.projectItemId);
     const version = await projectAgentGuidanceVersionStore.next(tx, row.projectItemId, current?.updated_at ?? null);
     const { rows } = await tx.query<ProjectAgentGuidanceRow>(
-      `INSERT INTO project_agent_guidance (project_item_id, owner_user_id, markdown, updated_at)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (project_item_id)
-       DO UPDATE SET markdown = EXCLUDED.markdown, updated_at = EXCLUDED.updated_at
+      `INSERT INTO project_agent_guidance (project_item_id, owner_user_id, markdown, updated_at, updated_by)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (tenant_id, project_item_id)
+       DO UPDATE SET markdown = EXCLUDED.markdown, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by
        RETURNING project_item_id, owner_user_id, markdown, updated_at`,
-      [row.projectItemId, row.ownerUserId, row.markdown, version],
+      [row.projectItemId, row.ownerUserId, row.markdown, version, currentActingUserId()],
     );
     publishProjectAgentInvalidation(tx, row.projectItemId);
     return mapRow(requireSingleRow(rows, "project_agent_guidance upsert"));
   },
-
-  async transfer(tx, projectItemId, newOwnerUserId) {
-    const current = await lockGuidance(tx, projectItemId);
-    if (!current) throw new NotFoundError(`Project agent guidance for project ${projectItemId} not found`);
-    const version = await projectAgentGuidanceVersionStore.next(tx, projectItemId, current.updated_at);
-    const result = await tx.query<ProjectAgentGuidanceRow>(
-      `UPDATE project_agent_guidance SET owner_user_id = $2, updated_at = $3
-       WHERE project_item_id = $1
-       RETURNING project_item_id, owner_user_id, markdown, updated_at`,
-      [projectItemId, newOwnerUserId, version],
-    );
-    if (result.rowCount === 0) {
-      throw new NotFoundError(`Project agent guidance for project ${projectItemId} not found`);
-    }
-    return mapRow(requireSingleRow(result.rows, "project_agent_guidance transfer"));
-  },
 };
+
+/** Who wrote the instructions last, of a row the caller holds locked. */
+export async function loadGuidanceWriter(tx: PoolClient, projectItemId: string): Promise<string | null> {
+  const { rows } = await tx.query<{ updated_by: string | null }>(
+    "SELECT updated_by FROM project_agent_guidance WHERE project_item_id = $1",
+    [projectItemId],
+  );
+  return requireSingleRow(rows, "project_agent_guidance writer").updated_by;
+}
+
+export async function setGuidanceWriter(tx: PoolClient, projectItemId: string, writer: string | null): Promise<void> {
+  const updated = await tx.query("UPDATE project_agent_guidance SET updated_by = $2 WHERE project_item_id = $1", [
+    projectItemId,
+    writer,
+  ]);
+  requireAffectedRows(updated, "project_agent_guidance writer");
+}
+
+/** A text written by someone else that no agent reads until the owner accepts it as the project's instructions. */
+export interface GuidanceProposal {
+  markdown: string;
+  version: string;
+  byName: string | null;
+}
+
+export async function loadGuidanceProposal(tx: PoolClient, projectItemId: string): Promise<GuidanceProposal | null> {
+  const { rows } = await tx.query<{
+    proposed_markdown: string;
+    proposed_version: Date;
+    proposed_by_name: string | null;
+  }>(
+    `SELECT proposed_markdown, proposed_version, proposed_by_name
+     FROM project_agent_guidance WHERE project_item_id = $1 AND proposed_markdown IS NOT NULL`,
+    [projectItemId],
+  );
+  const row = rows[0];
+  return row
+    ? { markdown: row.proposed_markdown, version: row.proposed_version.toISOString(), byName: row.proposed_by_name }
+    : null;
+}
+
+/**
+ * Ends the proposed text of a row the caller holds locked and says whether it had one. The caller announces the change.
+ */
+export async function clearGuidanceProposal(tx: PoolClient, projectItemId: string): Promise<boolean> {
+  const { rowCount } = await tx.query(
+    `UPDATE project_agent_guidance SET proposed_markdown = NULL, proposed_version = NULL, proposed_by_name = NULL
+     WHERE project_item_id = $1 AND proposed_markdown IS NOT NULL`,
+    [projectItemId],
+  );
+  return (rowCount ?? 0) > 0;
+}
 
 /**
  * `requireProjectsItem` looks the item up in the Projects database: no foreign key ties an id to one logical
@@ -114,21 +150,23 @@ export const guidanceReferenceStore: GuidanceReferenceStore<PoolClient> = {
   },
 
   async requireUser(tx, userId) {
-    await requireTenantUser(tx, userId);
+    await requireTenantOwner(tx, userId);
   },
 
   async requireUserLocale(tx, userId) {
-    return (await requireTenantUser(tx, userId)).locale;
+    return (await requireTenantOwner(tx, userId)).locale;
   },
+
+  holdOwner: holdSpaceOwner,
 };
 
 /**
- * Resolves `userId` only when it is the current tenant's user; anything else fails the same way, so no user outside
+ * Resolves `userId` only when it is the current tenant's owner; anything else fails the same way, so no user outside
  * the tenant can be named owner or drift recipient.
  */
-async function requireTenantUser(tx: PoolClient, userId: string) {
+async function requireTenantOwner(tx: PoolClient, userId: string) {
   const user = await getUserById(tx, userId);
-  if (!user || (await getTenantUserId(tx)) !== userId) {
+  if (!user || (await getTenantOwnerUserId(tx)) !== userId) {
     throw new GuidanceReferenceNotFoundError(`User ${userId} not found`);
   }
   return user;
@@ -139,4 +177,15 @@ export function createPoolClientTransactionRunner(pool: Pool): TransactionRunner
   return {
     withTransaction: (options, work) => withTransaction(pool, work, { isolation: options.isolation }),
   };
+}
+
+/** Every instruction row of the tenant in scope that names `fromUserId` names `toUserId`; the instructions stay. */
+export async function reassignGuidanceOwner(
+  client: PoolClient,
+  input: { fromUserId: string; toUserId: string },
+): Promise<void> {
+  await client.query("UPDATE project_agent_guidance SET owner_user_id = $2 WHERE owner_user_id = $1", [
+    input.fromUserId,
+    input.toUserId,
+  ]);
 }

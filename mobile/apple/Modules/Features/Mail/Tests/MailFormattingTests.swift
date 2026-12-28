@@ -43,6 +43,20 @@ final class MailFormattingTests: XCTestCase {
         XCTAssertFalse(MailFormatting.messageTime("2026-10-12T10:00:00Z", calendar: calendar, locale: locale).isEmpty)
     }
 
+    func testADueDayKeepsItsDateInEveryTimeZone() {
+        for zone in ["America/New_York", "UTC", "Pacific/Auckland"] {
+            var zoned = Calendar(identifier: .gregorian)
+            zoned.timeZone = TimeZone(identifier: zone) ?? .gmt
+            XCTAssertEqual(MailFormatting.dueDay("2026-12-10", calendar: zoned, locale: locale), "Thu, Dec 10", zone)
+        }
+    }
+
+    func testDueDaysNeedARealDay() {
+        XCTAssertNil(MailFormatting.dueDay(nil, calendar: calendar, locale: locale))
+        XCTAssertNil(MailFormatting.dueDay("tomorrow", calendar: calendar, locale: locale))
+        XCTAssertNil(MailFormatting.dueDay("2026-12", calendar: calendar, locale: locale))
+    }
+
     // MARK: - People
     func testInitialsAreTheFirstLettersOfTheFirstAndLastWord() {
         XCTAssertEqual(MailFormatting.initials(name: "Petr Novák", address: "p@x.cz"), "PN")
@@ -101,5 +115,25 @@ final class MailFormattingTests: XCTestCase {
             ["link", "personalhotspot.slash", "arrow.turn.down.right"]
         )
         XCTAssertEqual(Set([inherited, byUser, derived].map(MailLinkTexts.title)).count, 3)
+    }
+
+    func testThePersonTagJoinsTheRelationshipAndTheProjectOrElseTheCompany() {
+        XCTAssertEqual(
+            MailFormatting.personTag(relationship: "Client", project: "Alpha", company: "Acme", fromSubproject: false),
+            "Client \u{00B7} Alpha"
+        )
+        XCTAssertEqual(
+            MailFormatting.personTag(relationship: nil, project: nil, company: "Acme", fromSubproject: false),
+            "Acme"
+        )
+        XCTAssertNil(MailFormatting.personTag(relationship: nil, project: nil, company: nil, fromSubproject: false))
+    }
+
+    func testAThreadOfASubprojectLeavesTheProjectToItsOwnChip() {
+        XCTAssertEqual(
+            MailFormatting.personTag(relationship: "Client", project: "Alpha", company: "Acme", fromSubproject: true),
+            "Client \u{00B7} Acme"
+        )
+        XCTAssertNil(MailFormatting.personTag(relationship: nil, project: "Alpha", company: nil, fromSubproject: true))
     }
 }

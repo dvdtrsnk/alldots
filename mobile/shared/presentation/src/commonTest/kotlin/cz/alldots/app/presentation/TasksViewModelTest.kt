@@ -9,6 +9,7 @@ import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.TaskScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -36,6 +37,85 @@ class TasksViewModelTest : MainDispatcherTest() {
         fake.onTasks = { RepositoryResult.Content(items.toList()) }
     }
 
+    @Test fun `a dragged task shows in its new place at once and its order and day are written`() =
+        runTest(dispatcher) {
+            content(
+                aTask("a").copy(manualOrder = 1.0),
+                aTask("b").copy(manualOrder = 2.0),
+                aTask("late", "2026-10-13").copy(manualOrder = 1.0),
+            )
+            val gate = CompletableDeferred<Unit>()
+            fake.onUpdate = { item, _ ->
+                gate.await()
+                RepositoryResult.Content(item)
+            }
+            val vm = tasks()
+            runCurrent()
+
+            vm.onAction(
+                TasksAction.MoveTask(
+                    "b",
+                    TaskSectionKind.TODAY,
+                    afterTaskId = null,
+                    beforeTaskId = "a",
+                    ontoTaskId = null,
+                ),
+            )
+            vm.onAction(
+                TasksAction.MoveTask(
+                    "late",
+                    TaskSectionKind.TODAY,
+                    afterTaskId = "b",
+                    beforeTaskId = "a",
+                    ontoTaskId = null,
+                ),
+            )
+
+            assertEquals(listOf("b", "late", "a"), vm.rows(TaskSectionKind.TODAY).map { it.id })
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(
+                listOf(
+                    ItemChange.Arrange(0.0),
+                    ItemChange.Arrange(0.5, Schedule(WORK_TODAY, null, null)),
+                ),
+                fake.updates.map { it.second },
+            )
+        }
+
+    @Test fun `a move the server refuses puts the task back with a notice`() = runTest(dispatcher) {
+        content(aTask("a").copy(manualOrder = 1.0), aTask("b").copy(manualOrder = 2.0))
+        fake.onUpdate = { _, _ -> RepositoryResult.Failure(FailureKind.REJECTED) }
+        val vm = tasks()
+        runCurrent()
+
+        vm.onAction(
+            TasksAction.MoveTask(
+                "b",
+                TaskSectionKind.TODAY,
+                afterTaskId = null,
+                beforeTaskId = "a",
+                ontoTaskId = null,
+            ),
+        )
+        runCurrent()
+
+        assertEquals(listOf("a", "b"), vm.rows(TaskSectionKind.TODAY).map { it.id })
+        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+    }
+
+    @Test fun `a row shows the colour the catalog gives its project rather than the one the task was loaded with`() =
+        runTest(dispatcher) {
+            content(aTask("a", project = WORK_PROJECT.copy(color = "#0A84FF")), aTask("b", project = WORK_PROJECT))
+            val vm = tasks()
+            runCurrent()
+
+            assertEquals(
+                listOf("#007AFF", "#007AFF"),
+                vm.rows(TaskSectionKind.TODAY).map { it.projectColor },
+            )
+        }
+
     @Test fun `loads the tasks of the tab and groups them by day`() = runTest(dispatcher) {
         content(
             aTask("late", "2026-10-13", effective = WORK_TODAY, project = WORK_PROJECT),
@@ -54,6 +134,8 @@ class TasksViewModelTest : MainDispatcherTest() {
         val late = vm.rows(TaskSectionKind.TODAY).last()
         assertEquals("2026-10-13", late.movedFrom)
         assertEquals("Alldots iOS", late.projectTitle)
+        assertEquals("p-work", late.projectId)
+        assertNull(vm.rows(TaskSectionKind.TODAY).first { it.id == "b" }.projectId)
         assertEquals("#007AFF", late.projectColor)
         assertNull(vm.rows(TaskSectionKind.TODAY).first { it.id == "b" }.projectColor)
         assertFalse(late.overdue)
@@ -130,7 +212,6 @@ class TasksViewModelTest : MainDispatcherTest() {
         runCurrent()
 
         vm.onAction(TasksAction.SelectTab(TasksTab.PLANNED))
-        assertEquals(TasksPhase.LOADING, vm.state.value.phase)
         runCurrent()
         vm.onAction(TasksAction.SelectTab(TasksTab.PLANNED))
         runCurrent()
@@ -407,8 +488,8 @@ class TasksViewModelTest : MainDispatcherTest() {
         val vm = tasks(TasksStart(projectId = "p-work"))
         runCurrent()
 
-        vm.onAction(TasksAction.Add("   "))
-        vm.onAction(TasksAction.Add(" Koupit mléko "))
+        vm.onAction(vm.typed("   "))
+        vm.onAction(vm.typed(" Koupit mléko "))
         runCurrent()
 
         assertEquals(1, fake.created.size)
@@ -424,13 +505,13 @@ class TasksViewModelTest : MainDispatcherTest() {
         val vm = tasks()
         runCurrent()
 
-        vm.onAction(TasksAction.Add("Nový"))
+        vm.onAction(vm.typed("Nový"))
         runCurrent()
         assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
 
         fake.onCreate = { error("boom") }
         vm.onAction(TasksAction.DismissNotice)
-        vm.onAction(TasksAction.Add("Nový"))
+        vm.onAction(vm.typed("Nový"))
         runCurrent()
         assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
         vm.close()

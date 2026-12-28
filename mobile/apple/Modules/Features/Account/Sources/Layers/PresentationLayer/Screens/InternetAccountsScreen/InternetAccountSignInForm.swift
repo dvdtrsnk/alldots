@@ -43,11 +43,7 @@ struct InternetAccountSignInForm: View {
                 Button {
                     signIn(provider, calendars, BrowserSignIn(webAuthenticationSession))
                 } label: {
-                    if state.connecting {
-                        ProgressView()
-                    } else {
-                        Text("internetAccounts.add.signIn.submit", bundle: .module)
-                    }
+                    Text("internetAccounts.add.signIn.submit", bundle: .module)
                 }
                 .disabled(state.connecting)
                 .accessibilityIdentifier(AccountIdentifiers.addSignInSubmit)

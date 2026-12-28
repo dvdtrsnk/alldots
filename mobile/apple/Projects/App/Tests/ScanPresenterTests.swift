@@ -88,6 +88,21 @@ final class ScanPresenterTests: XCTestCase {
         XCTAssertEqual(captures.reported, 0, "A capture that was not kept is not reported")
     }
 
+    func testACancelledCaptureAnswersCancelledAndIsNotReported() async throws {
+        let captures = CaptureRecorder(cancels: true)
+        let presenter = try presenter(captures)
+
+        let scan = Task { await presenter.scan(Self.request) }
+        try await eventually { presenter.request != nil }
+        presenter.finish(pages: [page()])
+        let outcome = await scan.value
+
+        XCTAssertEqual(outcome, .cancelled, "A cancelled capture keeps nothing and is no failure")
+        XCTAssertEqual(captures.calls.count, 1)
+        await Task.yield()
+        XCTAssertEqual(captures.reported, 0, "A capture that was not kept is not reported")
+    }
+
     func testAScanFinishedWithNoPageCapturesNothingAndAnswersCancelled() async throws {
         let captures = CaptureRecorder()
         let presenter = try presenter(captures)
@@ -191,7 +206,9 @@ final class ScanPresenterTests: XCTestCase {
         let parts = DateComponents(year: 2026, month: 11, day: 27, hour: 7, minute: 45)
         let now = try XCTUnwrap(Calendar.current.date(from: parts))
         return ScanPresenter(
-            capture: { day, time, file in captures.record(CaptureRecorder.Call(day: day, time: time, file: file)) },
+            capture: { day, time, file in
+                try captures.record(CaptureRecorder.Call(day: day, time: time, file: file))
+            },
             captured: captured ?? { captures.reported += 1 },
             now: { now }
         )
@@ -219,15 +236,19 @@ private final class CaptureRecorder {
     /// How often the presenter reported a kept capture.
     var reported = 0
     private let answer: Failed?
+    /// Whether the capture throws as a cancelled one does.
+    private let cancels: Bool
 
     // MARK: - Init
-    init(answer: Failed? = nil) {
+    init(answer: Failed? = nil, cancels: Bool = false) {
         self.answer = answer
+        self.cancels = cancels
     }
 
     // MARK: - Methods
-    func record(_ call: Call) -> Failed? {
+    func record(_ call: Call) throws -> Failed? {
         calls.append(call)
+        if cancels { throw CancellationError() }
         return answer
     }
 }

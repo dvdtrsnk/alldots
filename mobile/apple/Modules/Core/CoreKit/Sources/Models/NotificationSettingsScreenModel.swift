@@ -84,17 +84,21 @@ public struct NotificationSettingsState: Equatable, Sendable {
     public var failure: FailureKind?
     public var choices: NotificationChoices?
     public var writeFailure: Failed?
+    /// Whether a change is being written.
+    public var saving: Bool
 
     public init(
         phase: NotificationSettingsPhase = .loading,
         failure: FailureKind? = nil,
         choices: NotificationChoices? = nil,
-        writeFailure: Failed? = nil
+        writeFailure: Failed? = nil,
+        saving: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
         self.choices = choices
         self.writeFailure = writeFailure
+        self.saving = saving
     }
 }
 

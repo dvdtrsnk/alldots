@@ -2,6 +2,7 @@ import { hasUnsettledMailMove } from "./mailMessageMoveSyncStore.js";
 import { lockMailThreadMutation } from "./mailThreadMutationGuard.js";
 import { touchMailThreads } from "./mailThreadChanges.js";
 import type { PoolClient } from "pg";
+import { withSavepoint } from "../db/pool.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
@@ -22,7 +23,9 @@ import {
   recordIndexedAttachments,
   type ClassifiedAttachment,
   type IndexedAttachment,
+  type MailAttachmentPart,
 } from "./attachments.js";
+import { storableMailText } from "./storableMailText.js";
 import type { BlobStorageWriter } from "./blobStorage.js";
 import { reindexItemSearch } from "./search.js";
 import { buildMailSearchText } from "./mailSearchText.js";
@@ -107,6 +110,59 @@ async function isOwnMessage(client: PoolClient, input: IngestEmailMessageInput):
   return (input.mailboxAliases ?? []).map(normalizeEmailAddress).includes(normalizeEmailAddress(sender));
 }
 
+function storableAddress(address: MailEnvelopeAddress): MailEnvelopeAddress {
+  return {
+    ...(address.name !== undefined ? { name: storableMailText(address.name) } : {}),
+    address: storableMailText(address.address),
+  };
+}
+
+function storableEnvelope(envelope: MailEnvelope): MailEnvelope {
+  return {
+    ...(envelope.from ? { from: storableAddress(envelope.from) } : {}),
+    ...(envelope.to ? { to: envelope.to.map(storableAddress) } : {}),
+    ...(envelope.cc ? { cc: envelope.cc.map(storableAddress) } : {}),
+    ...(envelope.bcc ? { bcc: envelope.bcc.map(storableAddress) } : {}),
+    ...(envelope.replyTo ? { replyTo: envelope.replyTo.map(storableAddress) } : {}),
+  };
+}
+
+function storableAttachment<T extends MailAttachmentPart>(attachment: T): T {
+  return {
+    ...attachment,
+    filename: storableMailText(attachment.filename),
+    contentType: storableMailText(attachment.contentType),
+    contentId: attachment.contentId === null ? null : storableMailText(attachment.contentId),
+  };
+}
+
+function storableOptionalText(value: string | undefined): string | undefined {
+  return value === undefined ? undefined : storableMailText(value);
+}
+
+/** The text a provider supplied (decoded headers, bodies, filenames) in a form the item and meta columns accept. */
+function storableIngestInput(input: IngestEmailMessageInput): IngestEmailMessageInput {
+  const storable = {
+    ...input,
+    subject: storableOptionalText(input.subject),
+    envelope: storableEnvelope(input.envelope),
+  };
+  return input.contentState === "full"
+    ? {
+        ...storable,
+        contentState: input.contentState,
+        bodyText: storableOptionalText(input.bodyText),
+        bodyHtml: storableOptionalText(input.bodyHtml),
+        attachments: input.attachments.map(storableAttachment),
+      }
+    : {
+        ...storable,
+        contentState: input.contentState,
+        snippet: storableOptionalText(input.snippet),
+        attachments: input.attachments.map(storableAttachment),
+      };
+}
+
 export interface IngestEmailMessageResult {
   itemId: string;
   /** false when the call converged onto an already-ingested message. */
@@ -126,8 +182,9 @@ export interface IngestEmailMessageResult {
  */
 export async function ingestEmailMessage(
   client: PoolClient,
-  input: IngestEmailMessageInput,
+  providerInput: IngestEmailMessageInput,
 ): Promise<IngestEmailMessageResult> {
+  const input = storableIngestInput(providerInput);
   await lockMailThreadMutation(client);
   const existing = await getMailMessageMetaByMailboxAndMessageId(client, input.mailboxItemId, input.messageId);
   let itemId: string;
@@ -139,131 +196,130 @@ export async function ingestEmailMessage(
     itemId = existing.itemId;
   } else {
     // Two passes can race to ingest different Message-IDs naming the same provider message. The
-    // loser's writes run under a SAVEPOINT, roll back on the unique-index conflict and converge
-    // onto the winner; the folder relation below is still linked.
-    await client.query("SAVEPOINT ingest_provider_msg_conflict");
+    // loser's writes run in a savepoint step, which a unique-index conflict rolls back together with
+    // the after-commit work they queued, and converge onto the winner; the folder relation below is still linked.
     try {
-      const threadId = await resolveThreadId(client, {
-        messageId: input.messageId,
-        inReplyTo: input.inReplyTo,
-        references: input.references,
-        subjectHint: input.subject,
-      });
+      const ingested = await withSavepoint(client, async () => {
+        const threadId = await resolveThreadId(client, {
+          messageId: input.messageId,
+          inReplyTo: input.inReplyTo,
+          references: input.references,
+          subjectHint: input.subject,
+        });
 
-      const item = await createItemWithClient(
-        client,
-        {
-          databaseId: input.emailsDatabaseId,
-          properties: {
-            name: input.subject ?? "(no subject)",
-            sender: input.envelope.from ? formatAddress(input.envelope.from) : "",
-            recipients: formatAddressList(input.envelope.to),
-            body: input.contentState === "full" ? (input.bodyHtml ?? input.bodyText ?? "") : "",
-            ...(input.date ? { date: input.date.toISOString() } : {}),
-            // Seeded from the server only at creation; later passes must not overwrite user changes.
-            ...messageFlagProperties(input.flags),
+        const item = await createItemWithClient(
+          client,
+          {
+            databaseId: input.emailsDatabaseId,
+            properties: {
+              name: input.subject ?? "(no subject)",
+              sender: input.envelope.from ? formatAddress(input.envelope.from) : "",
+              recipients: formatAddressList(input.envelope.to),
+              body: input.contentState === "full" ? (input.bodyHtml ?? input.bodyText ?? "") : "",
+              ...(input.date ? { date: input.date.toISOString() } : {}),
+              // Seeded from the server only at creation; later passes must not overwrite user changes.
+              ...messageFlagProperties(input.flags),
+            },
           },
-        },
-        { allowedSystemKeys: EMAIL_INGEST_ALLOWED_SYSTEM_KEYS },
-      );
-      itemId = item.id;
+          { allowedSystemKeys: EMAIL_INGEST_ALLOWED_SYSTEM_KEYS },
+        );
+        const itemId = item.id;
+
+        const deliveredToAddress = resolveDeliveredToAddress({
+          candidates: {
+            deliveredToHeaders: input.deliveredToHeaders ?? [],
+            xOriginalTo: input.xOriginalTo,
+            envelopeTo: input.envelopeTo,
+          },
+          structuredTo: input.envelope.to ?? [],
+          structuredCc: input.envelope.cc ?? [],
+          mailboxAliases: input.mailboxAliases ?? [],
+        });
+
+        // RFC 3464: a DSN's References/In-Reply-To name the original outgoing message.
+        const dsnOriginalMessageId = input.isDsn
+          ? (input.inReplyTo ?? input.references?.[input.references.length - 1] ?? null)
+          : null;
+
+        await upsertMailMessageMeta(client, {
+          itemId,
+          mailboxItemId: input.mailboxItemId,
+          messageId: input.messageId,
+          inReplyTo: input.inReplyTo,
+          references: input.references,
+          threadId,
+          providerThreadId: input.providerThreadId,
+          providerMessageId: input.providerMessageId,
+          envelope: input.envelope,
+          deliveredToAddress: deliveredToAddress ?? null,
+          messageKind: input.isDsn ? "dsn" : "message",
+          // First ingest only: the upsert's DO UPDATE never touches is_bulk.
+          isBulk: detectBulkMail({ ...input.bulkHeaders, senderAddress: input.envelope.from?.address }),
+          dsnOriginalMessageId,
+          previewText:
+            input.contentState === "full"
+              ? buildMailPreviewFromBody(input.bodyText, input.bodyHtml)
+              : buildMailPreview(input.snippet ?? ""),
+          ingestedAt: new Date(),
+          arrival: input.arrival,
+          contentState: input.contentState,
+        });
+
+        const searchedEnvelope = {
+          subject: input.subject,
+          senderName: input.envelope.from?.name,
+          senderAddress: input.envelope.from?.address,
+        };
+        if (input.contentState === "full") {
+          const { extractedTexts } = await ingestAttachments(client, {
+            messageItemId: itemId,
+            threadItemId: await getMailThreadItemId(client, threadId),
+            filesDatabaseId: input.filesDatabaseId,
+            attachmentsRelationPropertyId: input.attachmentsRelationPropertyId,
+            attachments: input.attachments,
+            storage: input.storage,
+            storageKeyPrefix: input.storageKeyPrefix,
+          });
+          // Attachment text is folded into the message's own search text; there is no per-attachment index.
+          await reindexItemSearch(client, {
+            itemId,
+            databaseId: input.emailsDatabaseId,
+            text: buildMailSearchText({
+              ...searchedEnvelope,
+              bodyText: input.bodyText,
+              bodyHtml: input.bodyHtml,
+              extractedTexts,
+            }),
+          });
+        } else {
+          await recordIndexedAttachments(client, itemId, input.attachments);
+          await reindexItemSearch(client, {
+            itemId,
+            databaseId: input.emailsDatabaseId,
+            text: buildMailSearchText({
+              ...searchedEnvelope,
+              bodyText: input.snippet ?? "",
+              extractedTexts: input.attachments.map((attachment) => attachment.filename),
+            }),
+          });
+        }
+
+        return { threadId, itemId };
+      });
+      itemId = ingested.itemId;
       created = true;
-
-      const deliveredToAddress = resolveDeliveredToAddress({
-        candidates: {
-          deliveredToHeaders: input.deliveredToHeaders ?? [],
-          xOriginalTo: input.xOriginalTo,
-          envelopeTo: input.envelopeTo,
-        },
-        structuredTo: input.envelope.to ?? [],
-        structuredCc: input.envelope.cc ?? [],
-        mailboxAliases: input.mailboxAliases ?? [],
-      });
-
-      // RFC 3464: a DSN's References/In-Reply-To name the original outgoing message.
-      const dsnOriginalMessageId = input.isDsn
-        ? (input.inReplyTo ?? input.references?.[input.references.length - 1] ?? null)
-        : null;
-
-      await upsertMailMessageMeta(client, {
-        itemId,
-        mailboxItemId: input.mailboxItemId,
-        messageId: input.messageId,
-        inReplyTo: input.inReplyTo,
-        references: input.references,
-        threadId,
-        providerThreadId: input.providerThreadId,
-        providerMessageId: input.providerMessageId,
-        envelope: input.envelope,
-        deliveredToAddress: deliveredToAddress ?? null,
-        messageKind: input.isDsn ? "dsn" : "message",
-        // First ingest only: the upsert's DO UPDATE never touches is_bulk.
-        isBulk: detectBulkMail({ ...input.bulkHeaders, senderAddress: input.envelope.from?.address }),
-        dsnOriginalMessageId,
-        previewText:
-          input.contentState === "full"
-            ? buildMailPreviewFromBody(input.bodyText, input.bodyHtml)
-            : buildMailPreview(input.snippet ?? ""),
-        ingestedAt: new Date(),
-        arrival: input.arrival,
-        contentState: input.contentState,
-      });
-
-      const searchedEnvelope = {
-        subject: input.subject,
-        senderName: input.envelope.from?.name,
-        senderAddress: input.envelope.from?.address,
-      };
-      if (input.contentState === "full") {
-        const { extractedTexts } = await ingestAttachments(client, {
-          messageItemId: itemId,
-          threadItemId: await getMailThreadItemId(client, threadId),
-          filesDatabaseId: input.filesDatabaseId,
-          attachmentsRelationPropertyId: input.attachmentsRelationPropertyId,
-          attachments: input.attachments,
-          storage: input.storage,
-          storageKeyPrefix: input.storageKeyPrefix,
-        });
-        // Attachment text is folded into the message's own search text; there is no per-attachment index.
-        await reindexItemSearch(client, {
-          itemId,
-          databaseId: input.emailsDatabaseId,
-          text: buildMailSearchText({
-            ...searchedEnvelope,
-            bodyText: input.bodyText,
-            bodyHtml: input.bodyHtml,
-            extractedTexts,
-          }),
-        });
-      } else {
-        await recordIndexedAttachments(client, itemId, input.attachments);
-        await reindexItemSearch(client, {
-          itemId,
-          databaseId: input.emailsDatabaseId,
-          text: buildMailSearchText({
-            ...searchedEnvelope,
-            bodyText: input.snippet ?? "",
-            extractedTexts: input.attachments.map((attachment) => attachment.filename),
-          }),
-        });
-      }
-
-      await client.query("RELEASE SAVEPOINT ingest_provider_msg_conflict");
       // Publishes the thread's tenant-wide `mailThread` invalidation after commit; a converged provider-id conflict
       // never reaches here.
-      touchMailThreads(client, [threadId]);
-      newMessageThreadId = threadId;
+      touchMailThreads(client, [ingested.threadId]);
+      newMessageThreadId = ingested.threadId;
     } catch (err) {
       if (!isProviderMessageIdConflict(err)) throw err;
-      await client.query("ROLLBACK TO SAVEPOINT ingest_provider_msg_conflict");
-      await client.query("RELEASE SAVEPOINT ingest_provider_msg_conflict");
 
       // The constraint that just fired guarantees a winning row exists under this provider id.
       if (input.providerMessageId == null) throw err;
       const winner = await getMailMessageMetaByProviderMessageId(client, input.providerMessageId);
       if (!winner) throw err;
       itemId = winner.itemId;
-      created = false;
     }
   }
 

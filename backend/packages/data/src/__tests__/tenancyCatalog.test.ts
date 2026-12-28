@@ -20,6 +20,11 @@ const GLOBAL_TABLES = [
   "observability_checks",
   "schema_migrations",
   "tenants",
+  "tenant_memberships",
+  "space_invitations",
+  "space_calendar_feeds",
+  "space_event_bindings",
+  "project_transfers",
 ];
 
 const TENANT_TABLES = [
@@ -33,6 +38,7 @@ const TENANT_TABLES = [
   "idempotency_keys",
   "rollup_dependencies",
   "task_recurrence",
+  "task_habits",
   "project_kept_dates",
   "project_mail_signals",
   "item_automation",
@@ -57,6 +63,7 @@ const TENANT_TABLES = [
   "project_agent_guidance",
   "project_agent_guidance_versions",
   "agent_guidance_drift_findings",
+  "space_profiles",
   "manifest_drift_findings",
   "notifications",
   "push_deliveries",
@@ -68,6 +75,9 @@ const TENANT_TABLES = [
   "mail_thread_aliases",
   "mail_thread_change_counters",
   "mail_thread_changes",
+  "shared_mail_messages",
+  "shared_mail_sources",
+  "shared_project_places",
   "mail_message_meta",
   "mail_attachments",
   "mail_message_content_cache",
@@ -88,6 +98,7 @@ const TENANT_TABLES = [
   "semp_threads",
   "semp_messages",
   "semp_message_speech",
+  "semp_space_handoffs",
   "value_links",
   "value_link_sources",
   "item_origins",
@@ -98,10 +109,34 @@ const TENANT_TABLES = [
   "idempotent_responses",
   "calendar_feed_state",
   "calendar_remote_state",
+  "event_merge_proposals",
   "event_remote_state",
   "calendar_account_sync_state",
+  "bound_event_push_state",
+  "bound_event_kept_days",
+  "bound_event_remote_state",
+  "bound_event_sync_records",
+  "event_calendar_facts",
+  "event_days_elsewhere",
+  "member_calendar_addresses",
+  "shared_companion_events",
+  "shared_event_mail",
   "calendar_event_push_state",
   "calendar_push_channels",
+  "app_preferences",
+  "member_property_values",
+  "sync_changes",
+  "moved_create_keys",
+  "moved_ids",
+  "personal_space_links",
+  "project_returned_pages",
+  "project_returned_values",
+  "project_transfer_copies",
+  "shared_health_record_items",
+  "shared_health_records",
+  "project_transfer_parked_rows",
+  "project_transfer_blobs",
+  "project_transfer_pages",
 ];
 
 type Queryable = Pick<Pool | PoolClient, "query">;
@@ -341,11 +376,16 @@ async function listUniquenessViolations(db: Queryable): Promise<string[]> {
  */
 const COMPOSITE_FK_EXCEPTIONS: { table: string; columns: string[]; reason: string }[] = [
   { table: "tenant_ai_budgets", columns: ["updated_by"], reason: "written by an admin of any tenant (#1039)" },
+  {
+    table: "tenant_memberships",
+    columns: ["user_id"],
+    reason: "the membership is the row that user references of tenant tables point at",
+  },
 ];
 
 interface ForeignKeyRow {
   table_name: string;
-  parent_oid: number;
+  parent_name: string;
   columns: string[];
   parent_columns: string[];
   validated: boolean;
@@ -354,11 +394,11 @@ interface ForeignKeyRow {
 /**
  * Every foreign key from a tenant table to a tenant table or users that neither maps tenant_id itself nor has a
  * validated (tenant_id, <same columns>) twin. FK checks ignore RLS, so without the twin another tenant's parent
- * satisfies the key.
+ * satisfies the key. The twin of a key to users points at tenant_memberships (tenant_id, user_id).
  */
 async function listCompositeForeignKeyViolations(db: Queryable): Promise<string[]> {
   const { rows } = await db.query<ForeignKeyRow>(
-    `SELECT c.relname::text AS table_name, k.confrelid::int AS parent_oid,
+    `SELECT c.relname::text AS table_name, p.relname::text AS parent_name,
             ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY u(attnum, ord)
                     JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.attnum
                    ORDER BY u.ord) AS columns,
@@ -376,7 +416,7 @@ async function listCompositeForeignKeyViolations(db: Queryable): Promise<string[
              OR EXISTS (SELECT 1 FROM pg_attribute ta
                          WHERE ta.attrelid = c.oid AND ta.attname = 'tenant_id' AND NOT ta.attisdropped))
         AND p.relnamespace = 'public'::regnamespace
-        AND (obj_description(p.oid, 'pg_class') = 'alldots:tenancy=tenant' OR p.relname = 'users')
+        AND (obj_description(p.oid, 'pg_class') = 'alldots:tenancy=tenant' OR p.relname IN ('users', 'tenant_memberships'))
       ORDER BY c.relname, k.conname`,
   );
   const mapsTenantId = (row: ForeignKeyRow): boolean =>
@@ -390,9 +430,10 @@ async function listCompositeForeignKeyViolations(db: Queryable): Promise<string[
         (twin) =>
           twin.validated &&
           twin.table_name === row.table_name &&
-          twin.parent_oid === row.parent_oid &&
+          twin.parent_name === (row.parent_name === "users" ? "tenant_memberships" : row.parent_name) &&
           twin.columns.join(",") === ["tenant_id", ...row.columns].join(",") &&
-          twin.parent_columns.join(",") === ["tenant_id", ...row.parent_columns].join(","),
+          twin.parent_columns.join(",") ===
+            (row.parent_name === "users" ? ["tenant_id", "user_id"] : ["tenant_id", ...row.parent_columns]).join(","),
       );
     })
     .map((row) => `${row.table_name}.${row.columns.join(",")}`);
@@ -656,7 +697,7 @@ describe("tenancy classification catalog", () => {
           AND c.relnamespace = 'public'::regnamespace AND NOT c.relispartition
         ORDER BY k.conname`,
     );
-    expect(twins).toHaveLength(38);
+    expect(twins).toHaveLength(49);
     expect(twins).toContainEqual({
       table_name: "agent_guidance_drift_findings",
       constraint_name: "agent_guidance_drift_findings_resolved_by_tenant_fkey",

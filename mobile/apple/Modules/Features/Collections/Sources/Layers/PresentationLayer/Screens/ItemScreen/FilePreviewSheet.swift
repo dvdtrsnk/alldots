@@ -8,6 +8,7 @@ struct FilePreviewSheet: View {
 
     // MARK: - Dependencies
     let preview: PreviewView
+    let fields: [FieldView]
     let format: FieldFormat
     let send: (ItemAction) -> Void
 
@@ -29,7 +30,11 @@ struct FilePreviewSheet: View {
                     }
                 }
         }
-        .task(id: preview.status) { shareURL = temporaryFile }
+        .task(id: preview.status) {
+            removeShareFile()
+            shareURL = temporaryFile
+        }
+        .onDisappear { removeShareFile() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(CollectionsIdentifiers.previewSheet)
     }
@@ -44,7 +49,9 @@ private extension FilePreviewSheet {
             StatusView(.loading)
         case .error:
             StatusView(.failure(message: Text(FailureKind.message(for: preview.failure)), retry: {
-                send(.preview(.close))
+                if let propertyKey = Self.propertyKey(of: preview.blobId, in: fields) {
+                    send(.preview(.load(propertyKey: propertyKey)))
+                }
             }))
         case .ready:
             if let image = decoded {
@@ -69,7 +76,47 @@ private extension FilePreviewSheet {
     var temporaryFile: URL? {
         guard preview.status == .ready, let data else { return nil }
         let name = (preview.filename ?? preview.blobId).replacingOccurrences(of: "/", with: "-")
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        return (try? data.write(to: url, options: .atomic)) == nil ? nil : url
+        return Self.writeTemporaryFile(data, named: name)
+    }
+
+    func removeShareFile() {
+        guard let shareURL else { return }
+        Self.removeTemporaryFile(shareURL)
+        self.shareURL = nil
+    }
+}
+
+// MARK: - Temporary file
+extension FilePreviewSheet {
+
+    /// Writes `data` as `name` into a folder of its own in the temporary directory, so two previews of equal names
+    /// never share a file; nil when it cannot be written.
+    static func writeTemporaryFile(_ data: Data, named name: String) -> URL? {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let url = folder.appendingPathComponent(name)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)) != nil,
+            (try? data.write(to: url, options: .atomic)) != nil
+        else {
+            try? FileManager.default.removeItem(at: folder)
+            return nil
+        }
+        return url
+    }
+
+    /// Removes the folder `writeTemporaryFile` made for `url`.
+    static func removeTemporaryFile(_ url: URL) {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+}
+
+// MARK: - Retry
+extension FilePreviewSheet {
+
+    /// The key of the file property that holds the blob `blobId`, which is what loading a preview is asked by.
+    static func propertyKey(of blobId: String, in fields: [FieldView]) -> String? {
+        fields.first { field in
+            guard case .blob(let id, _, _, _) = field.content else { return false }
+            return id == blobId
+        }?.propertyKey
     }
 }

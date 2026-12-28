@@ -1,5 +1,5 @@
-import type { PoolClient } from "pg";
-import { requireAffectedRows, requireSingleRow, type Queryable } from "../db/pool.js";
+import { Pool, type PoolClient } from "pg";
+import { requireAffectedRows, requireSingleRow, withTransaction, type Queryable } from "../db/pool.js";
 import { RISK_CLASSES, type RiskClass } from "@alldots/shared";
 import { AGENT_RUN_ROOT_MAX_HOPS } from "../agentRuns/agentRunsStore.js";
 import { lockAppModuleSwitches } from "../appModules/closedAppModuleDatabases.js";
@@ -10,10 +10,12 @@ import {
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { assertKnownValue, assertShape } from "../dbRowValidation.js";
 import { ValidationError } from "../errors.js";
+import { getTenantKind, holdSpaceOwner } from "../auth/usersStore.js";
 import { enqueueBadgeRefresh } from "../push/badgeRefreshEnqueue.js";
 import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { touchSempThreadActivityOfRun } from "../semp/sempThreadActivity.js";
 import type { ApprovalOutcomeKind } from "./approvalConflictReason.js";
+import { logger } from "./logger.js";
 import { isMcpItemId, parseMcpInvokeFailure, type McpInvokeFailure } from "./mcpFailure.js";
 
 /** Mirrored by the `approval_requests_reason_length_check` constraint. */
@@ -149,6 +151,8 @@ export interface ApprovalRequest {
   reason: string | null;
   /** `null` for older requests and paths without one. */
   toolCallId: string | null;
+  /** The space the operation of the request acts in; `null` when it acts in the request's own tenant. */
+  actingSpaceTenantId: string | null;
   /** `null` for older requests. */
   description: ApprovalDescription | null;
 }
@@ -239,6 +243,7 @@ interface ApprovalRequestRow {
   execution_result_jsonb: unknown;
   reason: string | null;
   tool_call_id: string | null;
+  acting_space_tenant_id: string | null;
   description: unknown;
 }
 
@@ -346,6 +351,7 @@ function rowToApprovalRequest(row: ApprovalRequestRow): ApprovalRequest {
     executionResult: row.execution_result_jsonb,
     reason: row.reason,
     toolCallId: assertNullableString(row.tool_call_id, "tool_call_id"),
+    actingSpaceTenantId: assertNullableString(row.acting_space_tenant_id, "acting_space_tenant_id"),
     description: assertDescriptionShape(row.description),
   };
 }
@@ -359,6 +365,8 @@ export interface CreatePendingApprovalRequestInput {
   /** Stored as `NULL` when absent. */
   reason?: string | null;
   toolCallId?: string | null;
+  /** Set when the operation acts in another tenant than the request is stored in. */
+  actingSpaceTenantId?: string;
   /** Computed by the caller in the same transaction. */
   description?: ApprovalDescription | null;
 }
@@ -379,12 +387,18 @@ export async function insertPendingApprovalRequest(
   client: Queryable,
   input: CreatePendingApprovalRequestInput,
 ): Promise<{ request: ApprovalRequest; inserted: boolean }> {
+  // In a space the hold on its owner has to last until the request is inserted, so a bare pool gets one transaction.
+  if (client instanceof Pool && (await getTenantKind(client)) === "space") {
+    return withTransaction(client, (c) => insertPendingApprovalRequest(c, input));
+  }
   const toolCallId = input.toolCallId ?? null;
+  // An ownership transfer of a space waits for this request, and then tells the new owner of it.
+  await holdSpaceOwner(client);
   // Read before the insert, while the item, property or view the request names exists; see `approvalRequestClosedSql`.
   const databaseIds = await listDatabaseIdsNamedByApprovalRequest(client, input);
   const { rows } = await client.query<ApprovalRequestRow>(
-    `INSERT INTO approval_requests (agent_run_id, tool_name, risk_class, payload, resource_snapshot, reason, tool_call_id, description, database_ids)
-     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8::jsonb, $9::uuid[])
+    `INSERT INTO approval_requests (agent_run_id, tool_name, risk_class, payload, resource_snapshot, reason, tool_call_id, description, database_ids, acting_space_tenant_id)
+     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8::jsonb, $9::uuid[], $10)
      ON CONFLICT (tenant_id, agent_run_id, tool_call_id) WHERE tool_call_id IS NOT NULL DO NOTHING
      RETURNING *`,
     [
@@ -397,6 +411,7 @@ export async function insertPendingApprovalRequest(
       toolCallId,
       input.description ? JSON.stringify(input.description) : null,
       databaseIds,
+      input.actingSpaceTenantId ?? null,
     ],
   );
   if (rows.length === 0 && toolCallId !== null) {
@@ -421,6 +436,32 @@ export async function insertPendingApprovalRequest(
     requireSingleRow(actor.rows, "agent_runs actor lookup for a new approval request").actor_user_id,
   );
   return { request: created, inserted: true };
+}
+
+/**
+ * Names `toUserId` as the recorded actor of every generic operation of `fromUserId` that may still execute, so its
+ * replay matches the run whose actor moved to that user.
+ */
+export async function reassignApprovalRequestActor(
+  client: PoolClient,
+  input: { fromUserId: string; toUserId: string },
+): Promise<void> {
+  await client.query(
+    `UPDATE approval_requests SET payload = jsonb_set(payload, '{actor,userId}', to_jsonb($2::text))
+      WHERE payload #>> '{actor,userId}' = $1 AND (status = 'pending' OR execution_status = 'queued')`,
+    [input.fromUserId, input.toUserId],
+  );
+}
+
+/**
+ * Every pending request of the tenant in scope, whoever decides it, one that names what a disabled app module hides
+ * included. Oldest first.
+ */
+export async function listEveryPendingApprovalRequest(client: PoolClient): Promise<ApprovalRequest[]> {
+  const { rows } = await client.query<ApprovalRequestRow>(
+    "SELECT * FROM approval_requests WHERE status = 'pending' ORDER BY requested_at, id",
+  );
+  return rows.map(rowToApprovalRequest);
 }
 
 /** `forUpdate` row-locks the request so a concurrent decide/replay cannot race a half-finished execution. */
@@ -545,17 +586,20 @@ export async function listApprovalRequestStatesByIdsForOwner(
   return rows.map(rowToApprovalRequestState);
 }
 
+const MAX_PENDING_APPROVAL_REQUESTS = 100;
+
 /**
- * Oldest first. Decided requests never appear, and neither do the requests that name what a disabled app module hides:
- * they are kept and listed again once the app module is on.
+ * The oldest `MAX_PENDING_APPROVAL_REQUESTS`, oldest first. Decided requests never appear, and neither do the requests
+ * that name what a disabled app module hides: they are kept and listed again once the app module is on.
  */
 export async function listPendingApprovalRequests(client: Queryable, ownerUserId: string): Promise<ApprovalRequest[]> {
   const { rows } = await client.query<ApprovalRequestRow>(
     `SELECT ar.* FROM approval_requests ar
        JOIN agent_runs r ON r.id = ar.agent_run_id
       WHERE ar.status = 'pending' AND r.actor_user_id = $1 AND NOT ${approvalRequestClosedSql("ar")}
-      ORDER BY ar.requested_at ASC`,
-    [ownerUserId],
+      ORDER BY ar.requested_at ASC, ar.id ASC
+      LIMIT $2`,
+    [ownerUserId, MAX_PENDING_APPROVAL_REQUESTS],
   );
   return rows.map(rowToApprovalRequest);
 }
@@ -803,6 +847,15 @@ export async function claimApprovalRequestExecution(client: Queryable, id: strin
     [id],
   );
   return rows[0] ? rowToApprovalRequest(rows[0]) : null;
+}
+
+/** Frees a claim whose execution mutated nothing, so a later delivery runs it. */
+export async function releaseApprovalRequestClaim(client: Queryable, id: string): Promise<void> {
+  const { rowCount } = await client.query(
+    "UPDATE approval_requests SET executed_at = NULL WHERE id = $1 AND execution_status = 'queued'",
+    [id],
+  );
+  if (rowCount === 0) logger.info({ approvalRequestId: id }, "An approval claim to free was settled meanwhile");
 }
 
 export interface ApprovalRequestOutcome {

@@ -1,12 +1,19 @@
 import { randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import type { Pool, PoolClient } from "pg";
-import { markManagedTransactionRollbackOnly, runAfterCommit, withTransaction } from "../db/pool.js";
+import {
+  healthRecordLockedError,
+  isCommitOutcomeUnknown,
+  markManagedTransactionRollbackOnly,
+  runAfterCommit,
+  withTransaction,
+} from "../db/pool.js";
 import { safeStorageFilename } from "../mail/attachments.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { findFileItemByBlobId } from "../chokePoint/itemsStore.js";
 import { lockAppModuleSwitches } from "../appModules/closedAppModuleDatabases.js";
+import { hideClosedComputedValues } from "../appModules/closedComputedValues.js";
 import { findOrCreateBlob, lockBlobById, recordDetectedBlobMimeType, tenantBlobStorageKey } from "./blobsStore.js";
 import { UnsupportedMediaTypeError, ValidationError } from "../errors.js";
 import type { BlobRow, ItemRow } from "../types.js";
@@ -30,6 +37,32 @@ async function readHead(storage: BlobStorageWriter, storageKey: string, byteSize
   return Buffer.concat(chunks);
 }
 
+/**
+ * Best effort, for an upload that failed with `error` after its bytes were written. They stay when the `COMMIT` has no
+ * known outcome: the committed row may name them, and later uploads of the same bytes are matched to it.
+ */
+async function deleteBytesOfFailedUpload(
+  storage: BlobStorageWriter,
+  storageKey: string,
+  error: unknown,
+): Promise<void> {
+  if (isCommitOutcomeUnknown(error)) return;
+  try {
+    await storage.delete(storageKey);
+  } catch (deleteErr) {
+    logger.error(
+      { errCode: deleteErr instanceof Error && "code" in deleteErr ? String(deleteErr.code) : undefined },
+      "Failed to delete upload bytes after a failed transaction",
+    );
+  }
+}
+
+/** An upload of the bytes of a shown health record's file would be matched to the copy, which nobody writes. */
+async function refuseBytesOfHealthCopy(client: PoolClient, blobId: string): Promise<void> {
+  const { rows } = await client.query<{ copy: boolean }>("SELECT is_health_copy_blob($1::text) AS copy", [blobId]);
+  if (rows[0]?.copy) throw healthRecordLockedError();
+}
+
 export interface IngestUploadedFileInput {
   filesDatabaseId: string;
   filename: string;
@@ -40,6 +73,11 @@ export interface IngestUploadedFileInput {
   /** Enforced while streaming. */
   maxBytes: number;
   storage: BlobStorageWriter;
+  /**
+   * Runs first in the transaction, before the blob is locked: for a row lock the caller has to wait for, because an
+   * item update takes its item before its blobs. A refusal rolls back and the streamed bytes are deleted.
+   */
+  beforeBlob?: (client: PoolClient) => Promise<void>;
 }
 
 export interface IngestUploadedFileResult {
@@ -55,8 +93,8 @@ export interface IngestUploadedFileResult {
  * before checking for an existing Files item, so a concurrent filing waits and then sees the committed item.
  *
  * Bytes must be written before the transaction because the hash only exists afterwards. On rollback they are garbage
- * and deleted from the `catch`; on a dedup hit they are deleted after commit, because a failed delete inside the
- * transaction would abort otherwise-good database work.
+ * and deleted from the `catch`, except after a `COMMIT` without a known outcome; on a dedup hit they are deleted after
+ * commit, because a failed delete inside the transaction would abort otherwise-good database work.
  */
 export async function ingestUploadedFile(
   pool: Pool,
@@ -93,6 +131,7 @@ export async function ingestUploadedFileWithTransaction<T>(
     // Type and mime come from the stored bytes, never from the client's `Content-Type` or the filename.
     const detected = detectFileType(await readHead(input.storage, storageKey, byteSize));
     return await withTransaction(pool, async (client) => {
+      await input.beforeBlob?.(client);
       const blob = await findOrCreateBlob(client, {
         mimeType: detected?.mimeType ?? UNKNOWN_CONTENT_MIME,
         byteSize,
@@ -101,6 +140,7 @@ export async function ingestUploadedFileWithTransaction<T>(
       });
       // Dedup hit: the streamed bytes are a duplicate; delete them only after commit.
       if (blob.storageKey !== storageKey) {
+        await refuseBytesOfHealthCopy(client, blob.id);
         runAfterCommit(client, () => {
           void input.storage.delete(storageKey).catch((err) => {
             logger.error(
@@ -120,7 +160,10 @@ export async function ingestUploadedFileWithTransaction<T>(
       // read holds them, so a `PATCH /api/app-modules` that disables the app module waits for this upload and an
       // upload that starts after it committed sees the item as a satellite.
       await lockAppModuleSwitches(client);
-      const existing = await findFileItemByBlobId(client, input.filesDatabaseId, blob.id, { hideSatellites: true });
+      const found = await findFileItemByBlobId(client, input.filesDatabaseId, blob.id, { hideSatellites: true });
+      // The reused item is answered to the person without a reader, so what a disabled app module keeps in its
+      // `computed` (the checkpoints of a transcription) is left out here.
+      const existing = found === null ? null : (await hideClosedComputedValues(client, [found]))[0]!;
       const item =
         existing ??
         (await createItemWithClient(client, {
@@ -140,15 +183,7 @@ export async function ingestUploadedFileWithTransaction<T>(
       }
     });
   } catch (err) {
-    // Nothing committed references these bytes.
-    try {
-      await input.storage.delete(storageKey);
-    } catch (deleteErr) {
-      logger.error(
-        { errCode: deleteErr instanceof Error && "code" in deleteErr ? String(deleteErr.code) : undefined },
-        "Failed to delete upload bytes after a failed transaction",
-      );
-    }
+    await deleteBytesOfFailedUpload(input.storage, storageKey, err);
     throw err;
   }
 }
@@ -215,6 +250,7 @@ export async function ingestUploadedBlob(
       }
       await recordDetectedBlobMimeType(client, blob.id, detectedMimeType);
       if (blob.storageKey === storageKey) return { blob, created: true };
+      await refuseBytesOfHealthCopy(client, blob.id);
       // Dedup hit: delete the duplicate bytes after commit.
       runAfterCommit(client, () => {
         void input.storage.delete(storageKey).catch((err) => {
@@ -227,14 +263,7 @@ export async function ingestUploadedBlob(
       return { blob, created: false };
     });
   } catch (err) {
-    try {
-      await input.storage.delete(storageKey);
-    } catch (deleteErr) {
-      logger.error(
-        { errCode: deleteErr instanceof Error && "code" in deleteErr ? String(deleteErr.code) : undefined },
-        "Failed to delete upload bytes after a failed transaction",
-      );
-    }
+    await deleteBytesOfFailedUpload(input.storage, storageKey, err);
     throw err;
   }
 }

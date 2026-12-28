@@ -1,3 +1,4 @@
+import type { SharedRecordMark } from "@alldots/shared";
 export type PropertyOwner = "user" | "system";
 export type MigrationStatus = "stable" | "pending" | "running" | "done" | "partial";
 
@@ -26,6 +27,8 @@ export const PROPERTY_TYPES = [
   "image",
   // Arbitrary JSON object/array (e.g. Processing proposals' `proposal`/`history`), distinct from string types.
   "json",
+  // A list of distinct user ids, each an active member of the item's tenant when written.
+  "member",
 ] as const;
 export type PropertyType = (typeof PROPERTY_TYPES)[number];
 
@@ -78,6 +81,8 @@ export interface PropertyRow {
   owner: PropertyOwner;
   ownerProcess: string | null;
   migrationStatus: MigrationStatus;
+  /** Set by the seed only. In a space each member keeps their own value; in a personal tenant it is an ordinary value. */
+  personal: boolean;
 }
 
 export interface RelationDefinitionRow {
@@ -101,8 +106,14 @@ export interface ItemRow {
    * Every write that advances `updatedAt` increments it.
    */
   version: string;
+  /** The member who created the item; `null` for a create with no acting member. */
+  createdBy: string | null;
+  /** The member whose write last changed the properties; `null` when none did or that write had no acting member. */
+  lastEditedBy: string | null;
   /** Set by reads only: true when the item was created from an Inbox proposal. Absent on write results. */
   fromInbox?: boolean;
+  /** Set by reads of a member of a space only. */
+  sharedRecord?: SharedRecordMark | null;
 }
 
 export interface ItemRelationRow {
@@ -147,6 +158,8 @@ export interface DocRow {
   /** Time of the last recorded edit; equals `createdAt` when no edit was recorded. */
   lastEditedAt: string;
   lastEditedBy: CreatedBy | null;
+  /** The member whose edit was the last; `null` when that edit had no acting member. */
+  lastEditedByUserId: string | null;
 }
 
 /**
