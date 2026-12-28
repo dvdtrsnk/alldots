@@ -17,10 +17,10 @@ extension MacAlert {
     }
 
     /// Tells why a shared project cannot be deleted yet; confirming opens its sharing, which lists the events.
-    static func eventsInTheWay(_ block: ProjectSharingBlock, obstacle: ProjectTransferObstacle?) -> MacAlert {
+    static func eventsInTheWay(_ reason: String, obstacle: ProjectTransferObstacle?) -> MacAlert {
         MacAlert(
             title: ProjectTransferObstacle.macFailedText(.return, obstacle: obstacle),
-            message: block.macMessage,
+            message: reason,
             confirm: String(localized: "project.share", bundle: .module),
             cancel: String(localized: "sharing.cancel", bundle: .module)
         )

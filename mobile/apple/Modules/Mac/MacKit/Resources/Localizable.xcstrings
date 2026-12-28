@@ -1491,6 +1491,22 @@
           }
         }
       }
+    },
+    "sharing.blocked.eventsNotSaved.end" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These events could not be saved to your connected calendar yet. Open each one, change or delete it, then end the sharing again."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tyto události se zatím nepodařilo uložit do připojeného kalendáře. Každou otevři, uprav nebo smaž a pak sdílení ukonči znovu."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -13,8 +13,8 @@ struct SharingFailedRows: View {
     // MARK: - Body
     var body: some View {
         SharingNotice(Text(verbatim: ProjectTransferObstacle.macFailedText(direction, obstacle: state.obstacle)))
-        if let block = state.obstacle?.eventsBlock {
-            Text(verbatim: block.macMessage).fixedSize(horizontal: false, vertical: true)
+        if let reason = state.obstacle?.macReason(after: direction) {
+            Text(verbatim: reason).fixedSize(horizontal: false, vertical: true)
             SharingBlockedEvents(events: state.obstacleEvents, open: open)
         }
     }

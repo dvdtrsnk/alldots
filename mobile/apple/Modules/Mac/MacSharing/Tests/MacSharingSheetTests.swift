@@ -57,7 +57,7 @@ final class MacSharingSheetTests: XCTestCase {
     func testEventsInTheWayAreListedAndNothingCanBeTriedAgain() async throws {
         let events = [BlockingEvent(id: "e1", name: "Standup", date: "2026-12-30"), BlockingEvent(id: "e2")]
         for obstacle in [ProjectTransferObstacle.eventsNotSaved, .calendarSignIn] {
-            let block = try XCTUnwrap(obstacle.eventsBlock)
+            let block: ProjectSharingBlock = obstacle == .calendarSignIn ? .calendarSignIn : .eventsNotSaved
             let states = [
                 ProjectSharingState(phase: .preview, blocked: block, blockedEvents: events),
                 ProjectSharingState(
@@ -78,6 +78,14 @@ final class MacSharingSheetTests: XCTestCase {
                 sheet.close()
             }
         }
+    }
+
+    func testAFailedEndAsksForTheSharingToBeEndedAgain() {
+        XCTAssertNotEqual(
+            ProjectTransferObstacle.eventsNotSaved.macReason(after: .return),
+            ProjectTransferObstacle.eventsNotSaved.macReason(after: .share)
+        )
+        XCTAssertNil(ProjectTransferObstacle.storageFull.macReason(after: .return))
     }
 
     func testAFullDiskSaysSoAndOffersAnotherTry() async throws {

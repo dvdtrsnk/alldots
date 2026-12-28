@@ -17,12 +17,13 @@ extension ProjectSharingBlock {
 
 extension ProjectTransferObstacle {
 
-    /// The reason to give for an obstacle that events make; nil for a full disk, which names none.
-    public var eventsBlock: ProjectSharingBlock? {
-        switch self {
-        case .eventsNotSaved: .eventsNotSaved
-        case .calendarSignIn: .calendarSignIn
-        case .storageFull: nil
+    /// The reason to give for events in the way of a move in `direction`; nil for a full disk, which names none.
+    public func macReason(after direction: ProjectTransferDirection) -> String? {
+        switch (self, direction) {
+        case (.eventsNotSaved, .share): ProjectSharingBlock.eventsNotSaved.macMessage
+        case (.eventsNotSaved, .return): String(localized: "sharing.blocked.eventsNotSaved.end", bundle: .module)
+        case (.calendarSignIn, _): ProjectSharingBlock.calendarSignIn.macMessage
+        case (.storageFull, _): nil
         }
     }
 

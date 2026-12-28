@@ -97,11 +97,9 @@ final class MacSharedProjectDeletionTests: XCTestCase {
         XCTAssertEqual(model.actions, [])
     }
 
-    func testEventsInTheWayOfTheEndAskNothingSendNothingAndOfferTheSharing() async {
-        let cases: [(ProjectTransferObstacle, ProjectSharingBlock)] = [
-            (.eventsNotSaved, .eventsNotSaved), (.calendarSignIn, .calendarSignIn)
-        ]
-        for (obstacle, block) in cases {
+    func testEventsInTheWayOfTheEndAskNothingSendNothingAndOfferTheSharing() async throws {
+        for obstacle in [ProjectTransferObstacle.eventsNotSaved, .calendarSignIn] {
+            let reason = try XCTUnwrap(obstacle.macReason(after: .return))
             for agrees in [false, true] {
                 alerts = []
                 isConfirming = agrees
@@ -112,7 +110,7 @@ final class MacSharedProjectDeletionTests: XCTestCase {
                 let outcome = await deletion(model)("p", title: "Alldots", over: nil) { shares += 1 }
                 XCTAssertEqual(outcome, .handled)
                 XCTAssertEqual(model.actions, [])
-                XCTAssertEqual(alerts.map(\.message), [block.macMessage])
+                XCTAssertEqual(alerts.map(\.message), [reason])
                 XCTAssertEqual(
                     alerts.map(\.title), [ProjectTransferObstacle.macFailedText(.return, obstacle: obstacle)]
                 )

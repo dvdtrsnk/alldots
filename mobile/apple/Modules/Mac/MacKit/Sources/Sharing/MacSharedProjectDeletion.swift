@@ -50,8 +50,8 @@ public struct MacSharedProjectDeletion {
             return .handled
         case .shared:
             let isOwner = read.role == .owner
-            if isOwner, let block = read.obstacle?.eventsBlock {
-                let told = await present(.eventsInTheWay(block, obstacle: read.obstacle), window)
+            if isOwner, let reason = read.obstacle?.macReason(after: .return) {
+                let told = await present(.eventsInTheWay(reason, obstacle: read.obstacle), window)
                 if told, !Task.isCancelled, session == MacPageWork.shared.endedSessions { share() }
                 return .handled
             }
