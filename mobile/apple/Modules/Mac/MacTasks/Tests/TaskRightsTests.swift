@@ -32,6 +32,19 @@ final class TaskRightsTests: XCTestCase {
         }
     }
 
+    // MARK: - Habit
+    func testAViewerSwitchesTheHabitOfARepeatingTaskOnly() {
+        let cases: [(repeats: TaskRepeat, readOnly: Bool, takes: Bool)] = [
+            (.daily, false, true), (.never, false, true), (.daily, true, true), (.never, true, false)
+        ]
+        for (repeats, readOnly, takes) in cases {
+            var state = ItemDetailsState()
+            state.repeats = repeats
+            state.readOnly = readOnly
+            XCTAssertEqual(state.takesHabitSwitch, takes, "\(repeats) \(readOnly)")
+        }
+    }
+
     // MARK: - Dragging
     func testATreeIsOfOneTenantAndATaskOnlyReadKeepsItsPlace() {
         XCTAssertTrue(TaskDropRule.canBeBelow([shared], shared))
