@@ -6,6 +6,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
+import { hashPassword } from "../auth/passwordHash.js";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import {
@@ -14,12 +15,14 @@ import {
   createTaskHabitDisableRouteHandler,
   createTaskHabitEnableRouteHandler,
 } from "../tasks/taskHabitRoutes.js";
+import { deactivateTaskRecurrenceSeries, replaceTaskRecurrenceRule } from "../tasks/taskRecurrenceStore.js";
+import { deleteOwnAccount } from "../tenancy/deleteAccount.js";
 import { leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
 import { handleTenantExportTask } from "../tenancy/tenantExportJob.js";
 import { requestTenantExport } from "../tenancy/tenantExportsStore.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
-import { endShare, shareWithEditor } from "../testSupport/projectReturnFixtures.js";
+import { endShare, purgeDeletedTenants, shareWithEditor } from "../testSupport/projectReturnFixtures.js";
 import { newShareOwner, runTransferStrictly, type ShareOwner } from "../testSupport/projectTransferFixtures.js";
 import { readZip } from "../testSupport/readZip.js";
 import { createSeriesOccurrence, startTaskSeries } from "../testSupport/taskSeriesFixtures.js";
@@ -258,5 +261,69 @@ describe("habits in a shared project", () => {
     expect(await habitOwners(owner.tenantId)).toEqual([owner.userId]);
     expect(await habitOwners(spaceId)).toEqual([]);
     expect(await list(editor, null)).toEqual([]);
+  });
+});
+
+describe("habits of a series that several members track", () => {
+  const PASSWORD = "correct horse battery staple";
+  let sharedSeries: string;
+
+  /** The stored habit of every member who tracks the series. */
+  async function storedHabits() {
+    const { rows } = await adminPool.query<{ user_id: string; ended_on: Date | null; epochs: number }>(
+      `SELECT user_id, ended_on, jsonb_array_length(schedule_epochs) AS epochs
+         FROM task_habits WHERE tenant_id = $1 AND series_id = $2 ORDER BY user_id`,
+      [spaceId, sharedSeries],
+    );
+    return rows;
+  }
+
+  beforeAll(async () => {
+    projectId = await owner.world.run(() => owner.world.newProject({ name: "Garden" }));
+    ({ seriesId: sharedSeries } = await newSeries("Weed", daysAgo(10), [daysAgo(9)]));
+    ({ spaceId } = await shareWithEditor(adminPool, pool, owner, projectId, editor));
+    await enable(owner, "owner", sharedSeries);
+    await enable(editor, "editor", sharedSeries);
+  }, 300_000);
+
+  it("deletes the habits of a member whose account is deleted, and keeps the others'", async () => {
+    const leaver = await newShareOwner(adminPool, pool);
+    await setHabits(leaver, true);
+    await adminPool.query("UPDATE users SET password_hash = $2 WHERE id = $1", [
+      leaver.userId,
+      await hashPassword(PASSWORD),
+    ]);
+    await runInTenant(spaceId, () =>
+      withTransaction(pool, (client) => activateMembership(client, spaceId, leaver.userId, "editor")),
+    );
+    await enable(leaver, "editor", sharedSeries);
+    expect(await storedHabits()).toHaveLength(3);
+
+    await runAsSystem("test", () =>
+      deleteOwnAccount(pool, { userId: leaver.userId, tenantId: leaver.tenantId, password: PASSWORD, ip: "127.0.0.1" }),
+    );
+    await runAsSystem("test", () => purgeDeletedTenants(pool));
+
+    expect((await storedHabits()).map((habit) => habit.user_id)).toEqual([owner.userId, editor.userId].sort());
+  });
+
+  it("gives every member's habit a changed schedule and ends each with the series", async () => {
+    await as(editor, "editor", () =>
+      withTransaction(pool, (client) =>
+        replaceTaskRecurrenceRule(client, sharedSeries, {
+          mode: "fixed",
+          rule: { kind: "weekdays", days: ["sat", "sun"] },
+        }),
+      ),
+    );
+    expect(await storedHabits()).toMatchObject([
+      { epochs: 2, ended_on: null },
+      { epochs: 2, ended_on: null },
+    ]);
+
+    await as(editor, "editor", () =>
+      withTransaction(pool, (client) => deactivateTaskRecurrenceSeries(client, sharedSeries)),
+    );
+    expect((await storedHabits()).map((habit) => habit.ended_on !== null)).toEqual([true, true]);
   });
 });

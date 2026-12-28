@@ -387,7 +387,7 @@ mail names.
   `alarm` (its reminder rings as a system alarm on the phone) and `null` minutes; a
   virtual occurrence takes its series' values, and a subscribed event has none. An Event whose `cancelled` is set has
   `null` for both minutes, whatever is stored. The mobile apps plan their local reminders from these values and not from
-  the `status`.
+  the `status`. In a space they are the requesting member's, on the entries of that member's day.
 - In a space the timeline and the agenda, which keeps what the timeline keeps, are the requesting member's own day:
   - Every stored row is read with the member's personal values projected onto it (`projectPersonalValues`), so the
     `alertMinutes` and `travelMinutes` of an Event entry and the `notifications` and `alarm` of a Task entry are the
@@ -396,7 +396,8 @@ mail names.
   - `applyMemberDay` (`calendar/timelineMemberDay.ts`) runs once after the sources. A Task entry (a Task, its traces
     and its occurrences, a virtual occurrence following its series' Task) is kept when the member's
     `timelineVisibility` of the Task is `shown`, or is empty and the Task's `assignees` contain the member or are
-    empty. A Task that is not kept reminds the member of nothing. An Event
+    empty. A Task that is not kept has no timeline entry, so a client that plans reminders from the timeline plans none
+    for it. An Event
     entry is dropped when the member's value is `hidden`: an occurrence item's own value, else its series' value; a
     virtual occurrence has the value of its series. Hidden calendars stay a display preference that the clients apply.
   - A personal tenant's timeline and agenda are not filtered, and its reminder values are the stored ones.
@@ -2372,9 +2373,10 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
 
 - A habit is a recurring series the person tracks, stored in `task_habits` (one row per person and `series_id`:
   `enabled_on`, `ended_on`, `schedule_epochs`), not as an item property: restarting a series gives it a new `series_id`, and a rule
-  edit overwrites the rule in `task_recurrence`, so the habit keeps its own record. Only the Tasks module writes it
-  (`tasks/taskHabitStore.ts`), directly like `task_recurrence`, holding the series row lock after the current
-  occurrence item.
+  edit overwrites the rule in `task_recurrence`, so the habit keeps its own record. The Tasks module writes it
+  (`tasks/taskHabitStore.ts`) directly like `task_recurrence`; enabling, ending and a schedule change hold the series
+  row lock after the current occurrence item. The end of a membership deletes the member's rows without that lock, and
+  a share or a return moves the owner's rows (`projectTransfer/parts/habits.ts`).
 - `schedule_epochs` lists the schedules the series followed, each from a day on. The first starts on the series'
   `anchor_date`, so a series turned into a habit has its history from its start under the schedule it has then.
   `replaceTaskRecurrenceRule` starts a new epoch on today (tenant zone) while the habit runs, and
