@@ -31,11 +31,16 @@ export async function insertSharedCompanions(
 }
 
 /** Deletes the rows of the space's companions in the tenant in scope and returns them. */
-export async function takeSharedCompanions(client: PoolClient, spaceId: string): Promise<SharedCompanion[]> {
+export async function takeSharedCompanions(
+  client: PoolClient,
+  spaceId: string,
+  eventIds: readonly string[] | null,
+): Promise<SharedCompanion[]> {
   const { rows } = await client.query<Record<string, unknown>>(
     `DELETE FROM shared_companion_events WHERE space_tenant_id = $1
+        AND ($2::uuid[] IS NULL OR space_event_id = ANY($2))
       RETURNING companion_key, space_tenant_id, space_event_id`,
-    [spaceId],
+    [spaceId, eventIds],
   );
   return rows.map((row) => companionOf(companionRow.parse(row)));
 }

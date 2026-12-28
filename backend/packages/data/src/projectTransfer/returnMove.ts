@@ -38,7 +38,7 @@ import { logger } from "./logger.js";
 import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenants.js";
 import { insertRows } from "./movedRows.js";
 import { deleteMovedCreateKeys } from "./movedCreateKeysStore.js";
-import { deleteParkedRows, insertParkedRows } from "./parkedRowsStore.js";
+import { deleteParkedRows, insertParkedRows, listParkedRows, type ReadParked } from "./parkedRowsStore.js";
 import { bringAgent } from "./parts/agentReturn.js";
 import { enqueueRollups } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
@@ -94,6 +94,7 @@ import { listUnclassified, listUnclassifiedTasks } from "./transferTables.js";
 /** What only a space has; an item of a personal tenant carries none of it. */
 const SPACE_ONLY_KEYS = ["assignees", "response", "timelineVisibility"];
 const PRIVATE_NOTE_KEY = "privateNote";
+const databaseRowSchema = z.object({ id: z.uuid() });
 
 /**
  * Brings the project back, makes its space `deleting` and the transfer `settling`, all in one transaction. A space with
@@ -146,7 +147,18 @@ export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, 
     writeHalf: async (half, content) => {
       if (!health) throw new Error("The read half of a move did not run");
       const places = first ? await takePlaces(half) : [];
-      await bringContent(half, content, health, { first, places });
+      const { client: target, transfer: returning } = half;
+      const ended = health;
+      await bringContent(half, content, {
+        first,
+        places,
+        parked: (table) => listParkedRows(target, returning.spaceTenantId, table),
+        health: {
+          owners: ended.owners,
+          // Before the pointers become edges: a task linked to a copy is linked to its original again.
+          handBack: () => handBackHealthRecords(target, returning.spaceTenantId, returning.personalTenantId, ended),
+        },
+      });
       const { client, transfer: moving } = half;
       await publishSyncReset(client);
       await enqueueRemindersResync(client, moving.personalTenantId);
@@ -182,11 +194,44 @@ async function takePlaces({ client, transfer }: TransferHalf): Promise<SharedPro
   return places;
 }
 
-async function bringContent(
+/** What the move of one item adds to the way back, where the space goes on. */
+export interface LeavingItem {
+  /** By a copy that stays in the space, the original it stands for in the tenant in scope. */
+  originals: ReadonlyMap<string, string>;
+  /**
+   * Of the edges that came with the items, those whose ends are both in the tenant in scope once the items are in;
+   * every other one becomes the owner's pointer.
+   */
+  splitEdges: (
+    content: SpaceContent,
+    ids: ReadonlyMap<string, string>,
+    arriving: ReadonlySet<string>,
+  ) => Promise<SpaceContent>;
+  /** Without the rows that name what stayed in the space, once the items and databases are in. */
+  prune: (content: SpaceContent, ids: ReadonlyMap<string, string>) => Promise<SpaceContent>;
+  /** Puts the item into its project, before any other edge takes its place there. */
+  attach: () => Promise<void>;
+  /** Removes what was read of the parked rows, and the rows of the copies that folded. */
+  forget: (foldedCopyIds: readonly string[], hiddenIds: readonly string[]) => Promise<void>;
+}
+
+export interface Arrival {
+  /** Whether the content arrives with the move itself, not with a later look for late rows. */
+  first: boolean;
+  places: readonly SharedProjectPlace[];
+  parked: ReadParked;
+  health: {
+    owners: EndedHealthRecords["owners"];
+    handBack: () => Promise<void>;
+  };
+  leaving?: LeavingItem;
+}
+
+/** Puts what `takeSpaceContent` took into the owner's tenant in scope. */
+export async function bringContent(
   half: TransferHalf,
   content: SpaceContent,
-  health: EndedHealthRecords,
-  { first, places }: { first: boolean; places: readonly SharedProjectPlace[] },
+  { first, places, parked: readParked, health, leaving }: Arrival,
 ): Promise<void> {
   const { client, transfer } = half;
   const { ownerUserId, spaceTenantId } = transfer;
@@ -200,7 +245,13 @@ async function bringContent(
 
   const options = await addReturnedOptions(client, content, target);
   const renamedColumns = await insertReturnedSchema(client, content, systemIds);
-  const hiddenDatabases = await listCopies(client, spaceTenantId, "database");
+  const everyHidden = await listCopies(client, spaceTenantId, "database");
+  // A space that goes on keeps the databases that did not leave, and what was hidden for them.
+  const leavingDatabases =
+    leaving && new Set(content.databases.map((row) => databaseRowSchema.parse(JSON.parse(row)).id));
+  const hiddenDatabases = leavingDatabases
+    ? new Map([...everyHidden].filter(([original]) => leavingDatabases.has(original)))
+    : everyHidden;
   await takeBackTrashedRows(client, hiddenDatabases);
 
   const preparedBlobs = await readPreparedBlobs(client, transfer.id);
@@ -210,9 +261,11 @@ async function bringContent(
   const fold = await foldReturnedCopies(client, spaceTenantId, items, content, transfer.projectItemId);
   const { originals: folded, addressed, originalsOfPages, plans, dropped, differences, persons } = fold;
   for (const [copy, original] of mail.folded) folded.set(copy, original);
-  const ids = new Map([...systemIds, ...folded]);
   const arriving = items.filter((item) => !folded.has(item.id) && !dropped.has(item.id));
   const arrivingIds = arriving.map((item) => item.id);
+  // A copy that leaves the space and does not fold is itself from here on, not its original.
+  const stayingCopies = [...(leaving?.originals ?? [])].filter(([copy]) => !arrivingIds.includes(copy));
+  const ids = new Map([...systemIds, ...stayingCopies, ...folded]);
   await insertItems(client, arriving, systemIds, ownerUserId);
   await createReturnedPages(client, plans, { title: projectNameOf(content, transfer.projectItemId), ownerUserId });
   const returnedPages = new Map(plans.map((plan) => [plan.copyId, plan.pageId]));
@@ -238,6 +291,7 @@ async function bringContent(
     prepared: await readPreparedPages(client, transfer.id),
     ownerUserId,
     spaceTenantId,
+    renameDocs: leaving !== undefined,
   });
   await noteDifferences(client, plans, differences);
   await parkPrivateNotes(
@@ -246,23 +300,35 @@ async function bringContent(
     items.filter((item) => folded.has(item.id) || !dropped.has(item.id)),
   );
   await indexEmailsOfPeople(client, target, [...arrivingIds, ...addressed]);
-  await insertRest(client, content, ids, folded, new Set([...dropped].filter((id) => !folded.has(id))));
+  const named = leaving ? await leaving.prune(content, ids) : content;
+  await insertRest(client, named, ids, folded, new Set([...dropped].filter((id) => !folded.has(id))));
   await releaseUnusedBlobs(client, transfer.id, preparedBlobs);
-  if (first) await dropOriginalsOfPurgedItems(client, spaceTenantId);
-  const parked = await restoreParked(client, { spaceTenantId, ids, arrivingIds }, unrestored);
-  await settleProposalsOfReturnedProject(client, spaceTenantId);
+  if (first && !leaving) await dropOriginalsOfPurgedItems(client, spaceTenantId);
+  const parked = await restoreParked(client, { spaceTenantId, ids, arrivingIds }, unrestored, readParked);
+  if (!leaving) await settleProposalsOfReturnedProject(client, spaceTenantId);
 
-  // Before the pointers become edges: a task linked to a copy is linked to its original again.
-  await handBackHealthRecords(client, spaceTenantId, transfer.personalTenantId, health);
-  const droppedLinks = await settleOwnThreadLinks(client, spaceTenantId, content, mail, target, transfer);
+  await health.handBack();
+  const left = leaving && new Set(arrivingIds);
+  const droppedLinks = await settleOwnThreadLinks(client, spaceTenantId, content, mail, target, transfer, left);
   for (let i = 0; i < droppedLinks; i += 1) unrestored.add("pointers");
-  const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored);
-  await deleteMovedCreateKeys(client, spaceTenantId);
+  // A pointer to a copy that folded left with it.
+  const pointersTo = left && new Set([...left, ...folded.values()]);
+  const pointers = await readPointerEdges(
+    client,
+    spaceTenantId,
+    transfer.personalTenantId,
+    folded,
+    unrestored,
+    pointersTo,
+  );
+  if (!leaving) await deleteMovedCreateKeys(client, spaceTenantId);
   await enqueueRollups(client);
+  await leaving?.attach();
+  const arrivingEdges = leaving ? await leaving.splitEdges(content, ids, new Set(arrivingIds)) : content;
 
   // Last, but for what follows from the edges: the cardinality trigger locks each relation of the owner until the commit.
   const { own, touching } = sortEdges(
-    { ...content, edges: withoutKeptMailEdges(content.edges, mail, content.schema) },
+    { ...content, edges: withoutKeptMailEdges(arrivingEdges.edges, mail, content.schema) },
     target,
     ids,
     new Set(arrivingIds),
@@ -284,24 +350,53 @@ async function bringContent(
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
-  for (const bring of content.partReturns) await bring(half, ids);
+  for (const bring of content.partReturns) await bring(half, ids, readParked);
   await linkKeptThreads(client, content, mail, target, transfer.projectItemId);
   await settleReturnedValueLinks(client, parked.links);
   const trashAfter = transfer.trashAfter === true;
   await bringAgent(
     client,
     content.agent,
-    { spaceTenantId, ownerUserId, trashAfter, itemIds: arrivingIds, systemIds },
+    {
+      spaceTenantId,
+      ownerUserId,
+      trashAfter,
+      itemIds: arrivingIds,
+      systemIds,
+      spaceLives: leaving !== undefined,
+    },
     unrestored,
+    readParked,
   );
   if (first && transfer.trashAfter) await trashProject(client, target, transfer.projectItemId);
 
   await recordUnrestored(client, transfer.id, unrestored.counts);
+  const moved = movedIds(content, target, {
+    systemIds,
+    folded,
+    documents,
+    hiddenDatabases,
+    blobIds,
+    renamedOptions: options,
+  });
+  if (leaving) {
+    // The space goes on and is asked for by its own words; only a page needs to say where it went.
+    await keepMovedIds(
+      client,
+      spaceTenantId,
+      moved.filter((row) => row.kind === "document"),
+    );
+    await leaving.forget(
+      [...folded.keys()].filter((id) => content.items.some((item) => item.id === id)),
+      [...hiddenDatabases.values()],
+    );
+    return;
+  }
   await deleteParkedRows(client, spaceTenantId);
   // A device that still talks to the space names these.
   await keepMovedIds(client, spaceTenantId, [
     ...renamedColumns,
-    ...movedIds(content, target, { systemIds, folded, documents, hiddenDatabases, blobIds, renamedOptions: options }),
+    ...moved,
     ...health.owners.map((owner): MovedId => ({
       kind: owner.file ? "file" : "item",
       scope: "",

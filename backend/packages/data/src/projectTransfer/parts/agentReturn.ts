@@ -14,11 +14,16 @@ import type { CarriedOutcome } from "../../scheduler/carriedOutcomes.js";
 import { listLastFinishedOccurrenceRuns } from "../../scheduler/schedulerStore.js";
 import { getAgentRun } from "../../agentRuns/agentRunsStore.js";
 import { closeSpaceHandoff, deleteStartingSpaceHandoff } from "../../semp/sempSpaceHandoffsStore.js";
-import { listParkedRows } from "../parkedRowsStore.js";
+import type { ReadParked } from "../parkedRowsStore.js";
 import type { Unrestored } from "../restoreParked.js";
 import { isAsMade, mapIds } from "./agent.js";
 import { insertHeartbeats, lockHeartbeats, type MovedHeartbeat } from "./agentHeartbeats.js";
-import { bringNotifications, readSpaceNotifications, resolveDriftNotifications } from "./agentNotifications.js";
+import {
+  bringNotifications,
+  deleteSpaceNotifications,
+  readSpaceNotifications,
+  resolveDriftNotifications,
+} from "./agentNotifications.js";
 import { closeApprovals, closeRuns, listWorkingRuns, takeDueTimes } from "./agentStops.js";
 import { requireAffectedRows } from "../../db/pool.js";
 import { logger } from "../logger.js";
@@ -42,11 +47,16 @@ export interface SpaceAgent {
   notifications: readonly string[];
 }
 
-/** Stops what runs in the space in scope and reads what comes back. The rows stay and are purged with the space. */
+/**
+ * Stops what runs in the space in scope and reads what comes back. The rows stay and are purged with the space; with
+ * `ofSet` the space goes on, so what names a leaving project there is switched off or deleted, and only the chats that
+ * handed work to a run of one of them are answered.
+ */
 export async function takeSpaceAgent(
   client: PoolClient,
   ownerUserId: string,
   itemIds: readonly string[],
+  ofSet: boolean,
 ): Promise<SpaceAgent> {
   const heartbeats = await lockHeartbeats(client, itemIds);
   const heartbeatIds = heartbeats.map((heartbeat) => heartbeat.id);
@@ -70,8 +80,15 @@ export async function takeSpaceAgent(
   );
   const handoffRuns = await client.query<{ handoff_id: string; id: string; status: string }>(
     `SELECT handoff_id, id, status FROM agent_runs
-      WHERE tenant_id = app_tenant_default() AND handoff_id IS NOT NULL`,
+      WHERE tenant_id = app_tenant_default() AND handoff_id IS NOT NULL
+        AND (NOT $1::boolean OR project_item_id = ANY($2::uuid[]))`,
+    [ofSet, itemIds],
   );
+  const notifications = await readSpaceNotifications(client, ownerUserId, itemIds);
+  if (ofSet) {
+    await dropAgentOfLeavingProjects(client, itemIds);
+    await deleteSpaceNotifications(client, ownerUserId, itemIds);
+  }
   return {
     guidance: guidance.rows,
     clearedByOwner: new Set(cleared.rows.map((row) => row.project_item_id)),
@@ -81,8 +98,31 @@ export async function takeSpaceAgent(
       carried_outcome: outcomes.get(heartbeat.id) ?? null,
     })),
     handoffRuns: handoffRuns.rows,
-    notifications: await readSpaceNotifications(client, ownerUserId, itemIds),
+    notifications,
   };
+}
+
+/**
+ * A heartbeat stays for the runs that name it, but nothing of a project that left fires or waits there. It is marked as
+ * gone elsewhere, so a later move of the project does not take it again.
+ */
+async function dropAgentOfLeavingProjects(client: PoolClient, itemIds: readonly string[]): Promise<void> {
+  const heartbeats = await client.query(
+    `UPDATE project_heartbeats
+        SET enabled = false, next_fire_at = NULL, transferred_to = coalesce(transferred_to, gen_random_uuid())
+      WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])`,
+    [itemIds],
+  );
+  const dropped = [heartbeats.rowCount];
+  for (const table of ["project_agent_guidance", "project_agent_guidance_versions", "project_mcp_grants"]) {
+    // The names of this list are what is interpolated.
+    const result = await client.query(
+      `DELETE FROM ${table} WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])`,
+      [itemIds],
+    );
+    dropped.push(result.rowCount);
+  }
+  logger.info({ step: "agentOfLeavingProjects", dropped }, "project_transfer_agent");
 }
 
 async function readLastOutcomes(
@@ -115,6 +155,8 @@ export interface ReturnedAgent {
   itemIds: readonly string[];
   /** From the ids of the space to the owner's. */
   systemIds: ReadonlyMap<string, string>;
+  /** Whether the space goes on, so that only the chats of the taken runs are answered. */
+  spaceLives: boolean;
 }
 
 export async function bringAgent(
@@ -122,11 +164,12 @@ export async function bringAgent(
   agent: SpaceAgent,
   returned: ReturnedAgent,
   unrestored: Unrestored,
+  read: ReadParked,
 ): Promise<void> {
-  await bringGuidance(client, agent, returned);
-  await bringHeartbeats(client, agent, returned);
+  await bringGuidance(client, agent, returned, read);
+  await bringHeartbeats(client, agent, returned, read);
   await settleDriftHeartbeats(client, returned.itemIds);
-  await bringGrants(client, returned, unrestored);
+  await bringGrants(client, returned, unrestored, read);
   if (returned.trashAfter) {
     const { rowCount: switchedOff } = await client.query(
       `UPDATE project_heartbeats SET enabled = false, next_fire_at = NULL
@@ -135,9 +178,14 @@ export async function bringAgent(
     );
     logger.info({ step: "trashedHeartbeats", switchedOff }, "project_transfer_agent");
   }
-  await finishHandoffs(client, returned.spaceTenantId, agent.handoffRuns);
+  await finishHandoffs(client, returned, agent.handoffRuns);
   await resolveDriftNotifications(client, returned.itemIds);
-  await bringNotifications(client, returned.spaceTenantId, agent.notifications);
+  await bringNotifications(
+    client,
+    returned.spaceTenantId,
+    agent.notifications,
+    returned.spaceLives ? returned.itemIds : null,
+  );
 }
 
 /**
@@ -147,11 +195,10 @@ export async function bringAgent(
 async function bringGuidance(
   client: PoolClient,
   agent: SpaceAgent,
-  { spaceTenantId, ownerUserId, itemIds }: ReturnedAgent,
+  { ownerUserId, itemIds }: ReturnedAgent,
+  read: ReadParked,
 ): Promise<void> {
-  const parked = new Map(
-    (await listParkedRows(client, spaceTenantId, "project_agent_guidance")).map((row) => [row.project_item_id, row]),
-  );
+  const parked = new Map((await read("project_agent_guidance")).map((row) => [row.project_item_id, row]));
   const current = new Map(agent.guidance.map((row) => [row.project_item_id, row]));
   const arrived = new Set(itemIds);
   for (const projectItemId of [...new Set([...parked.keys(), ...current.keys()])].sort()) {
@@ -193,10 +240,13 @@ async function bringGuidance(
  * it takes the space's values; otherwise it takes them switched off and marked for review. A heartbeat made in the space
  * is inserted under the same rule. An original whose copy the space no longer has waits for review too.
  */
-async function bringHeartbeats(client: PoolClient, agent: SpaceAgent, returned: ReturnedAgent): Promise<void> {
-  const parked = new Map(
-    (await listParkedRows(client, returned.spaceTenantId, "project_heartbeats")).map((row) => [row.id, row]),
-  );
+async function bringHeartbeats(
+  client: PoolClient,
+  agent: SpaceAgent,
+  returned: ReturnedAgent,
+  read: ReadParked,
+): Promise<void> {
+  const parked = new Map((await read("project_heartbeats")).map((row) => [row.id, row]));
   const { rows } = await client.query<{ id: string; transferred_to: string }>(
     `SELECT id, transferred_to FROM project_heartbeats
       WHERE tenant_id = app_tenant_default() AND transferred_to = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
@@ -290,8 +340,9 @@ async function settleDriftHeartbeats(client: PoolClient, itemIds: readonly strin
 /** A parked grant returns where its tool and server still exist and nothing of its project waits for the owner. */
 async function bringGrants(
   client: PoolClient,
-  { spaceTenantId, itemIds }: ReturnedAgent,
+  { itemIds }: ReturnedAgent,
   unrestored: Unrestored,
+  read: ReadParked,
 ): Promise<void> {
   const waiting = await client.query<{ project_item_id: string }>(
     `SELECT project_item_id FROM project_agent_guidance
@@ -302,7 +353,7 @@ async function bringGrants(
   );
   const blocked = new Set(waiting.rows.map((row) => row.project_item_id));
   const arrived = new Set(itemIds);
-  for (const grant of await listParkedRows(client, spaceTenantId, "project_mcp_grants")) {
+  for (const grant of await read("project_mcp_grants")) {
     const restored =
       arrived.has(grant.project_item_id) &&
       !blocked.has(grant.project_item_id) &&
@@ -323,14 +374,15 @@ async function bringGrants(
 /** A chat that handed work to the space is not left waiting for a report from it. */
 async function finishHandoffs(
   client: PoolClient,
-  spaceTenantId: string,
+  { spaceTenantId, spaceLives }: ReturnedAgent,
   runs: SpaceAgent["handoffRuns"],
 ): Promise<void> {
   const { rows } = await client.query<{ id: string; agent_run_id: string | null }>(
     `SELECT id, agent_run_id FROM semp_space_handoffs
       WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND state IN ('starting', 'running')
+        AND (NOT $2::boolean OR id = ANY($3::uuid[]))
       ORDER BY id FOR UPDATE`,
-    [spaceTenantId],
+    [spaceTenantId, spaceLives, runs.map((run) => run.handoff_id)],
   );
   for (const handoff of rows) {
     const run = runs.find((candidate) => candidate.handoff_id === handoff.id);

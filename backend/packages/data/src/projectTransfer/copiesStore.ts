@@ -94,6 +94,22 @@ export async function forgetGoneCopies(
   if (rowCount) logger.info({ spaceTenantId, copies: rowCount }, "Forgot the copies the space no longer has");
 }
 
+/** Forgets those among the copies of a space that left it and are their originals again. */
+export async function deleteCopiesById(
+  client: PoolClient,
+  spaceTenantId: string,
+  copyIds: readonly string[],
+): Promise<void> {
+  const result = await client.query(
+    `DELETE FROM project_transfer_copies
+      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND copy_id = ANY($2::uuid[])`,
+    [spaceTenantId, copyIds],
+  );
+  if (result.rowCount !== copyIds.length) {
+    throw new Error(`Expected to forget ${copyIds.length} copies, forgot ${result.rowCount ?? "none"}`);
+  }
+}
+
 /** Forgets the copies of a space, once its project has come back. */
 export async function deleteCopies(client: PoolClient, spaceTenantId: string): Promise<void> {
   await client.query(

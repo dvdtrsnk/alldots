@@ -933,10 +933,15 @@ export async function bindEventRemoteStates(
 }
 
 /** Deletes and returns the member's states that point at the space, which is ending. */
-export async function takeBoundStatesOfSpace(client: Queryable, spaceTenantId: string): Promise<BoundRemoteEvent[]> {
+export async function takeBoundStatesOfSpace(
+  client: Queryable,
+  spaceTenantId: string,
+  eventIds: readonly string[] | null,
+): Promise<BoundRemoteEvent[]> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `DELETE FROM bound_event_remote_state WHERE space_tenant_id = $1 RETURNING ${BOUND_REMOTE_COLUMNS}`,
-    [spaceTenantId],
+    `DELETE FROM bound_event_remote_state WHERE space_tenant_id = $1
+        AND ($2::uuid[] IS NULL OR space_event_id = ANY($2)) RETURNING ${BOUND_REMOTE_COLUMNS}`,
+    [spaceTenantId, eventIds],
   );
   return rows.map(boundRemoteOf);
 }

@@ -157,11 +157,16 @@ export interface TakenBoundEventPush {
 }
 
 /** Deletes and returns every push state of the space in scope. */
-export async function takeBoundEventPushes(client: Queryable): Promise<TakenBoundEventPush[]> {
+export async function takeBoundEventPushes(
+  client: Queryable,
+  eventIds: readonly string[] | null,
+): Promise<TakenBoundEventPush[]> {
   const { rows } = await client.query<Record<string, unknown>>(
     `DELETE FROM bound_event_push_state
+      WHERE $1::uuid[] IS NULL OR event_item_id = ANY($1)
      RETURNING event_item_id, operation, status, last_error_code,
        coalesce(lease_until > now(), false) AS leased`,
+    [eventIds],
   );
   return rows.map((raw) => {
     const row = eventItemIdRow

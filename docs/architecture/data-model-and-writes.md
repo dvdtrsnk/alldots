@@ -30,8 +30,10 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   or notification with it. Devices are told with one `reset` per tenant instead of one message per row.
   The same module may write these tables for the move of a single item between tenants, only inside
   `moveBetweenOwnTenants` (_Tenant kinds and memberships_ in [tenancy-and-security.md](tenancy-and-security.md)). It
-  takes the set of the named item (`itemSet.ts`), locks it and reads it again, takes its edges to former projects, links
-  it to the copies the space already has, inserts the rows in the space and attaches them to the target project.
+  takes the set of the named item (`itemSet.ts`), locks it and reads it again and takes its edges to former projects.
+  Into a space it links the set to the copies the space already has, inserts the rows there and attaches them to the
+  target project; out of a space it brings them into the personal tenant as a return does (`moveItemOut.ts`) and
+  attaches them to the target project, when one is named (_Project spaces_ there).
   The third is the writer of a shared project's copies of health records
   (`data/projectTransfer/sharedHealthRecords/`): it writes a copy's items, options, relations and documents in the space
   and erases them past the trash, so that no hook, rule or transcription runs on a copy, which is no event.

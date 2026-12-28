@@ -26,11 +26,23 @@ import { lockSharing } from "./sharedHealthRecords/follow.js";
 import { shareProjectHealthRecords } from "./sharedHealthRecords/lifecycle.js";
 import { fetchKeptBodies, removeMemberMailLinks } from "./returnMail.js";
 import { shareProjectMail } from "./shareMail.js";
+import {
+  moveOutOfSpace,
+  fetchLeavingKeptBodies,
+  prepareLeavingContent,
+  removeLeftMemberMailLinks,
+} from "./moveItemOut.js";
 import { moveIntoSpace, queueSearchAfterShare } from "./shareMove.js";
 import { deletePreparedPages } from "./transferPagesStore.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
 import type { TransferStorages } from "./transferStorage.js";
-import { blockedCode, TransferFailedError, type ProjectTransfer, type TransferDirection } from "./transferStore.js";
+import {
+  isWayOut,
+  blockedCode,
+  TransferFailedError,
+  type ProjectTransfer,
+  type TransferDirection,
+} from "./transferStore.js";
 
 /** One run of the job on one transfer, as its steps see it. A step enters each tenant of `transfer` on its own. */
 export interface TransferRun {
@@ -71,7 +83,8 @@ export interface TransferPlan {
   settle: readonly TransferStep[];
 }
 
-export type TransferSteps = Readonly<Record<TransferDirection, TransferPlan>>;
+/** `itemOut` is the plan of an `item` transfer that leaves a space; `item` of one that goes into one. */
+export type TransferSteps = Readonly<Record<TransferDirection | "itemOut", TransferPlan>>;
 
 /** The project's name as the name of its space: trimmed, cut to the limit, and the neutral word when it has none. */
 async function spaceNameOf(projectName: unknown, locale: SupportedLocale): Promise<string> {
@@ -171,7 +184,7 @@ export const settleTransferFiles: TransferStep = {
   name: "settleTransferFiles",
   async run({ pool, transfer, hold, storage }) {
     await settleBlobs(pool, transfer, storage, hold);
-    if (transfer.direction !== "return") return;
+    if (transfer.direction !== "return" && !isWayOut(transfer)) return;
     await runInTenant(transfer.personalTenantId, () =>
       withTransaction(pool, async (client) => {
         await hold(client);
@@ -197,6 +210,11 @@ export const TRANSFER_STEPS: TransferSteps = {
     prepare: [prepareShareContent],
     move: moveIntoSpace,
     settle: [queueSearchAfterShare, shareProjectMail, settleTransferFiles, shareProjectHealthRecords],
+  },
+  itemOut: {
+    prepare: [fetchLeavingKeptBodies, prepareLeavingContent],
+    move: moveOutOfSpace,
+    settle: [queueSearchAfterReturn, removeLeftMemberMailLinks, settleTransferFiles],
   },
   return: {
     prepare: [fetchKeptBodies, prepareReturnContent],

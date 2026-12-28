@@ -67,6 +67,7 @@ export async function takeEventsBack(
   { client, transfer }: TransferHalf,
   itemIds: readonly string[],
   space: SystemSchema,
+  ofSet: boolean,
 ): Promise<PartReturn> {
   const { rows } = await client.query<{ id: string; master_id: string }>(
     `SELECT id, coalesce(properties->>$3, id::text) AS master_id FROM items
@@ -80,7 +81,9 @@ export async function takeEventsBack(
     events.map((event) => event.id),
   );
 
-  const pushes = await takeBoundEventPushes(client);
+  // A space that goes on keeps what it holds of its other Events.
+  const only = ofSet ? events.map((event) => event.id) : null;
+  const pushes = await takeBoundEventPushes(client, only);
   if (pushes.some((push) => push.leased)) throw new NotPreparedError("a calendar push runs");
   const daysElsewhere = await takeDaysElsewhere(
     client,
@@ -101,7 +104,7 @@ export async function takeEventsBack(
     if (await hasWaitingBoundAttendeesChange(client, masterId)) throw new NotPreparedError("a change of guests waits");
   }
   const bindings = new Map<string, OwnBinding>();
-  for (const binding of await endBindingsOfSpace(client, transfer.spaceTenantId)) {
+  for (const binding of await endBindingsOfSpace(client, transfer.spaceTenantId, only)) {
     if (binding.userId !== transfer.ownerUserId) continue;
     const isSource = binding.role === "sourceOfTruth";
     // Else the mirror, whose copy the Event took its values from.
@@ -110,8 +113,8 @@ export async function takeEventsBack(
     }
   }
   return async (half) => {
-    await bringEventsBack(half, events, bindings, pushes, daysElsewhere);
-    await returnMailMeetings(half);
+    await bringEventsBack(half, events, bindings, pushes, daysElsewhere, only);
+    await returnMailMeetings(half, only);
   };
 }
 
@@ -121,15 +124,16 @@ async function bringEventsBack(
   bindings: ReadonlyMap<string, OwnBinding>,
   pushes: readonly TakenBoundEventPush[],
   daysElsewhere: readonly DayElsewhere[],
+  only: readonly string[] | null,
 ): Promise<void> {
   const ids = await resolveCalendarSyncIds(client);
   if (ids === null) throw new Error("The tenant has no calendar databases");
   await guardOwnAccounts(client, ids, bindings);
 
-  const states = await takeBoundStatesOfSpace(client, transfer.spaceTenantId);
+  const states = await takeBoundStatesOfSpace(client, transfer.spaceTenantId, only);
   const followed = await followAgain(client, ids, events, bindings, states);
   await placeInCalendars(client, ids, events, followed);
-  await restoreCompanionKeys(client, transfer.spaceTenantId);
+  await restoreCompanionKeys(client, transfer.spaceTenantId, only);
   await followSplits(client, ids, daysElsewhere);
   await restoreDaysElsewhere(client, ids, daysElsewhere, states);
   await handOverPushes(client, events, bindings, pushes);
@@ -213,8 +217,12 @@ async function restoreDaysElsewhere(
 }
 
 /** A companion that moved into the space is the page of its subscribed event again. */
-async function restoreCompanionKeys(client: PoolClient, spaceId: string): Promise<void> {
-  const companions = await takeSharedCompanions(client, spaceId);
+async function restoreCompanionKeys(
+  client: PoolClient,
+  spaceId: string,
+  only: readonly string[] | null,
+): Promise<void> {
+  const companions = await takeSharedCompanions(client, spaceId, only);
   const result = await client.query(
     `UPDATE items SET properties = properties || jsonb_build_object($3::text, c.key)
        FROM unnest($1::uuid[], $2::text[]) AS c(event_id, key)

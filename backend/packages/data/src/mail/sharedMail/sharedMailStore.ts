@@ -235,14 +235,21 @@ export async function deleteSharedMailContributions(
 
 /**
  * Deletes every record of the space in scope about who added what, and returns the sources with how many kept messages
- * stood for one of a member.
+ * stood for one of a member. With `itemIds` only those of the threads and messages among them.
  */
 export async function takeSharedMailRecords(
   client: PoolClient,
+  itemIds: readonly string[] | null,
 ): Promise<{ sources: SharedMailSource[]; contributions: number }> {
-  const contributions = await client.query("DELETE FROM shared_mail_messages WHERE tenant_id = app_tenant_default()");
+  const contributions = await client.query(
+    "DELETE FROM shared_mail_messages WHERE tenant_id = app_tenant_default() AND ($1::uuid[] IS NULL OR email_id = ANY($1))",
+    [itemIds],
+  );
   const sources = await client.query(
-    `DELETE FROM shared_mail_sources WHERE tenant_id = app_tenant_default() RETURNING ${SOURCE_COLUMNS}`,
+    `DELETE FROM shared_mail_sources WHERE tenant_id = app_tenant_default() AND ($1::uuid[] IS NULL OR thread_id IN
+       (SELECT t.id FROM mail_threads t WHERE t.tenant_id = app_tenant_default() AND t.item_id = ANY($1)))
+     RETURNING ${SOURCE_COLUMNS}`,
+    [itemIds],
   );
   return {
     sources: sources.rowCount === 0 ? [] : sources.rows.map(toSource),
@@ -250,17 +257,58 @@ export async function takeSharedMailRecords(
   };
 }
 
+/**
+ * Takes the sources that name one of `leftProjectIds` off those threads, which stay in the space in scope, and answers
+ * them. A member left with no source of a thread keeps one, at a project that still shows it by the relation
+ * `definitionId`.
+ */
+export async function takeSharedMailSourcesOfProjects(
+  client: PoolClient,
+  target: { threadItemIds: readonly string[]; definitionId: string; leftProjectIds: readonly string[] },
+): Promise<SharedMailSource[]> {
+  const threadItemIds = [...target.threadItemIds];
+  const left = [...target.leftProjectIds];
+  await client.query(
+    `INSERT INTO shared_mail_sources (thread_id, user_id, source_thread_id, project_item_id, removed_at)
+     SELECT s.thread_id, s.user_id, s.source_thread_id, staying.project_id, s.removed_at
+       FROM shared_mail_sources s
+       JOIN mail_threads t ON t.tenant_id = s.tenant_id AND t.id = s.thread_id AND t.item_id = ANY($1::uuid[])
+       CROSS JOIN LATERAL (
+         SELECT CASE WHEN e.item_a = t.item_id THEN e.item_b ELSE e.item_a END AS project_id FROM item_relations e
+          WHERE e.tenant_id = t.tenant_id AND e.relation_definition_id = $2 AND t.item_id IN (e.item_a, e.item_b)
+            AND NOT (e.item_a = ANY($3::uuid[]) OR e.item_b = ANY($3::uuid[]))
+          ORDER BY 1 LIMIT 1) staying
+      WHERE s.tenant_id = app_tenant_default() AND s.project_item_id = ANY($3::uuid[])
+        AND NOT EXISTS (SELECT 1 FROM shared_mail_sources other WHERE other.tenant_id = s.tenant_id
+              AND other.thread_id = s.thread_id AND other.user_id = s.user_id
+              AND other.project_item_id <> ALL($3::uuid[]))
+     ON CONFLICT (tenant_id, thread_id, user_id, source_thread_id, project_item_id) DO NOTHING`,
+    [threadItemIds, target.definitionId, left],
+  );
+  const deleted = await client.query(
+    `DELETE FROM shared_mail_sources WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($2::uuid[])
+        AND thread_id IN (SELECT t.id FROM mail_threads t
+              WHERE t.tenant_id = app_tenant_default() AND t.item_id = ANY($1::uuid[]))
+     RETURNING ${SOURCE_COLUMNS}`,
+    [threadItemIds, left],
+  );
+  return deleted.rowCount === 0 ? [] : deleted.rows.map(toSource);
+}
+
 /** The members' conversations of which a kept message has its snippet only. */
 export async function listUnfilledSourceThreads(
   client: PoolClient,
+  /** Of these messages alone. */
+  emailIds?: readonly string[],
 ): Promise<{ userId: string; sourceThreadId: string }[]> {
   const { rows } = await client.query(
     `SELECT DISTINCT s.user_id, src.source_thread_id FROM shared_mail_messages s
        JOIN mail_message_meta m ON m.tenant_id = s.tenant_id AND m.item_id = s.email_id AND m.content_state = 'index'
        JOIN shared_mail_sources src ON src.tenant_id = s.tenant_id AND src.thread_id = m.thread_id
          AND src.user_id = s.user_id AND src.removed_at IS NULL
-      WHERE s.tenant_id = app_tenant_default()
+      WHERE s.tenant_id = app_tenant_default() AND ($1::uuid[] IS NULL OR s.email_id = ANY($1::uuid[]))
       ORDER BY s.user_id, src.source_thread_id`,
+    [emailIds ?? null],
   );
   return rows.map((raw) => {
     const row = z.object({ user_id: z.uuid(), source_thread_id: z.uuid() }).parse(raw);

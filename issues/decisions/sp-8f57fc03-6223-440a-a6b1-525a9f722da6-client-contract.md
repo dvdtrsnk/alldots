@@ -194,7 +194,7 @@ Server: sp-929bcb78-87d6-4d43-9da6-a271f6aca09d (into a shared project, the refu
 | has files or pages | `202 { "transfer": { "id", "state": "preparing" } }`; the item stays where it is, and then a read of the old address is `410 item_moved`. A move that ends without moving it leaves the item where it is and is told by the notification `item_move_failed` (section 3) |
 | refused | `403 space_read_only`, `403 space_owner_required` (out of a shared project by somebody else than its owner), `404`, `409 project_shared` (the root), `409 project_transfer_running`, `409 item_not_shareable`: with `details: { "reason": "eventsNotSaved | calendarSignIn", "events": [...] }` as in section 1, for the dry run too; with `"reason": null` and `[]` for a kind of item that belongs to no shared project (no event any more) |
 
-Until sp-c3dd6585-716f-478e-a47c-313d4b248808 lands, a move out of a shared project by its owner, and until sp-de1fcaa0-ba73-474f-9c17-0a2ffb23a92e lands, one between two that they own, is `409 item_not_shareable` with `"reason": null` and `[]`, for the dry run too.
+Until sp-de1fcaa0-ba73-474f-9c17-0a2ffb23a92e lands, a move of an item between two shared projects by the owner of both is `409 item_not_shareable` with `"reason": null` and `[]`, for the dry run too.
 
 A subproject moved out of a shared project goes this way too, with everything below it; so does a project moved into one.
 

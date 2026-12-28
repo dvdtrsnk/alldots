@@ -1,15 +1,17 @@
 // The request that moves one item to a project of another tenant of the person: who may, what is refused, what the
-// person is told before, and the start of the transfer. `dryRun` and the move are decided by the same function. Today
-// an item moves from the personal tenant into a shared project; every way out of one is refused.
+// person is told before, and the start of the transfer. `dryRun` and the move are decided by the same function. An item
+// moves from the personal tenant into a shared project and out of one into the personal tenant; between two shared
+// projects it is refused.
 import type { Pool, PoolClient } from "pg";
-import { runInTenant } from "@alldots/shared";
+import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
+import { listUnfilledSourceThreads } from "../mail/sharedMail/sharedMailStore.js";
 import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from "../errors.js";
 import { listProjectAncestorIds, lockProjectTree } from "../projects/projectTree.js";
 import { spaceOwnerRequiredError } from "../tenancy/membershipsStore.js";
 import { getSpaceProject } from "../tenancy/spaceProfilesStore.js";
 import { getUserTenantBinding } from "../tenancy/tenantsStore.js";
-import { listBlobReferences } from "./blobReferences.js";
+import { listBlobReferences, listMailBlobIds } from "./blobReferences.js";
 import {
   changeProject,
   detachableProjectIds,
@@ -21,10 +23,18 @@ import {
   type SpaceFacts,
 } from "./itemSet.js";
 import { locateProject, type ProjectPlace } from "./locateProject.js";
-import { itemsHeldIn, listPlaces, inPlace, type MovedItemUser, type TenantPlace } from "./locateMovedItem.js";
+import {
+  itemsHeldIn,
+  listPlaces,
+  inPlace,
+  personalPlace,
+  type MovedItemUser,
+  type TenantPlace,
+} from "./locateMovedItem.js";
 import { readPageSources } from "./pageDocs.js";
 import { blobOwnerIds } from "./parts/files.js";
 import { classifyEvents, eventsInTheWayOf } from "./parts/eventKinds.js";
+import { readLeavingSet } from "./moveItemOut.js";
 import { listPageOwnerIds } from "./preparePages.js";
 import { readContents, withSharedSubprojects, type OwnContents, type SharingContents } from "./preview.js";
 import { handleProjectTransferTask } from "./transferJob.js";
@@ -95,16 +105,17 @@ async function findTarget(
 }
 
 /**
- * The refusals of a move out of a space, in the order the person is told them. A move out, or between two spaces, is
- * then refused as of a kind that no move takes.
+ * The refusals of a move out of a space, in the order the person is told them. Only the move into the person's own
+ * tenant is made.
  */
 async function refuseOutOfSpace(
   pool: Pool,
   user: MovedItemUser,
   source: TenantPlace,
   target: Target,
-  itemId: string,
-): Promise<never> {
+  item: { itemId: string; kind: MovableKind | "notMovable" },
+): Promise<void> {
+  const { itemId } = item;
   const role = source.member?.role;
   if (role === "viewer")
     throw new ForbiddenError("You can only read this shared project", undefined, "space_read_only");
@@ -115,7 +126,12 @@ async function refuseOutOfSpace(
     throw new ConflictError("The shared project is the root of its space", { projectId: itemId }, "project_shared");
   }
   await refuseWhileSharingChanges(pool, [source.tenantId, ...(target.shared ? [target.tenantId] : [])], itemId);
-  throw notShareable();
+  // A space made by hand has no project to leave.
+  if (!root || item.kind === "notMovable") throw notShareable();
+  if (target.shared) {
+    await inPlace(user, source, () => withTransaction(pool, (client) => refuseWhileItemCrosses(client, itemId)));
+    throw notShareable();
+  }
 }
 
 async function refuseWhileSharingChanges(pool: Pool, spaceIds: readonly string[], itemId: string): Promise<void> {
@@ -165,7 +181,16 @@ interface IntoSpace {
   facts: SpaceFacts;
 }
 
-type Decision = { kind: "sameTenant"; place: TenantPlace; itemKind: MovableKind } | ({ kind: "intoSpace" } & IntoSpace);
+interface OutOfSpace {
+  source: TenantPlace;
+  /** `null` for no project in the person's tenant. */
+  projectId: string | null;
+}
+
+type Decision =
+  | { kind: "sameTenant"; place: TenantPlace; itemKind: MovableKind }
+  | ({ kind: "intoSpace" } & IntoSpace)
+  | ({ kind: "outOfSpace" } & OutOfSpace);
 
 /** Who may, between which tenants, and what is refused before the content of the item is looked at. */
 async function decide(pool: Pool, user: MovedItemUser, input: MoveItemInput): Promise<Decision> {
@@ -189,7 +214,16 @@ async function decide(pool: Pool, user: MovedItemUser, input: MoveItemInput): Pr
   if (shared?.role === "viewer") {
     throw new ForbiddenError("You can only read this shared project", undefined, "space_read_only");
   }
-  if (source.member !== null) return refuseOutOfSpace(pool, user, source, target, itemId);
+  if (source.member !== null) {
+    await refuseOutOfSpace(pool, user, source, target, { itemId, kind: itemKind });
+    const { projectId } = input;
+    if (projectId !== null) {
+      await runInTenant(user.personalTenantId, () =>
+        withTransaction(pool, (client) => requireLiveProject(client, projectId)),
+      );
+    }
+    return { kind: "outOfSpace", source, projectId };
+  }
   if (shared === null) throw new NotFoundError("Project not found", { projectId: input.projectId });
   await refuseWhileSharingChanges(pool, [shared.spaceId], itemId);
   if (itemKind === "notMovable") throw notShareable();
@@ -201,7 +235,7 @@ async function decide(pool: Pool, user: MovedItemUser, input: MoveItemInput): Pr
 }
 
 /**
- * Refuses a change of project for an item that waits to cross into a space, which would take it there afterwards. The
+ * Refuses a change of project for an item that waits to cross to another tenant, which would take it away afterwards. The
  * tree lock is the one the start of such a move holds.
  */
 async function refuseWhileItemCrosses(client: PoolClient, itemId: string): Promise<void> {
@@ -251,12 +285,94 @@ async function startTransfer(
           userId: user.userId,
           personalTenantId: user.personalTenantId,
           spaceTenantId: spaceId,
+          leaving: false,
           itemId,
           targetProjectId: projectId,
         });
         // A move the request makes itself is the job's only once the request has had its time.
         const runAt = side.needsPreparation ? undefined : new Date(Date.now() + REQUEST_RUNS_MS);
         await enqueueProjectTransfer(client, transfer.id, { runAt });
+        return { transfer, fresh: true, needsPreparation: side.needsPreparation };
+      }),
+    ),
+  );
+}
+
+/** The conversations among the items; a space holds only kept mail. */
+async function listLiveThreadItems(client: PoolClient, itemIds: readonly string[]): Promise<string[]> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT t.item_id AS id FROM mail_threads t
+       JOIN items i ON i.tenant_id = t.tenant_id AND i.id = t.item_id AND i.deleted_at IS NULL
+      WHERE t.tenant_id = app_tenant_default() AND t.item_id = ANY($1::uuid[])`,
+    [itemIds],
+  );
+  return rows.map((row) => row.id);
+}
+
+/** What the space says about a move out of it, read in the transaction of the caller. */
+async function readSpaceSide(
+  client: PoolClient,
+  input: { itemId: string; spaceId: string; projectId: string | null },
+): Promise<PersonalSide> {
+  const { itemId, spaceId, projectId } = input;
+  const leaving = await readLeavingSet(client, itemId, spaceId);
+  if (!leaving) throw notShareable();
+  const { item, set } = leaving;
+  const projects = await detachableProjectIds(client, item);
+  for (const id of [...projects]) projects.push(...(await listProjectAncestorIds(client, id)));
+  const preparing = await listPreparingTransfers(client, [...set.itemIds, ...projects]);
+  const underWay =
+    preparing.find(
+      (transfer) =>
+        transfer.direction === "item" && transfer.projectItemId === itemId && transfer.targetProjectId === projectId,
+    ) ?? null;
+  if (preparing.some((transfer) => transfer.id !== underWay?.id)) throw running(itemId);
+  const mailIds = [...set.itemIds, ...set.copiedMailIds];
+  const needsPreparation =
+    (await listBlobReferences(client, set.itemIds)).length > 0 ||
+    (await listMailBlobIds(client, mailIds)).length > 0 ||
+    (await listUnfilledSourceThreads(client, mailIds)).length > 0 ||
+    (await readPageSources(client, set.itemIds)).length > 0;
+  return {
+    underWay,
+    needsPreparation,
+    // A way out locks no Event and connects none. A space holds no calendars or folders of mail to tell kinds by.
+    contents: () => readContents(client, item.set, [], () => listLiveThreadItems(client, mailIds)),
+  };
+}
+
+/**
+ * Writes the transfer of an item that leaves its space, or returns the one already under way. The space's project tree
+ * lock is held to the end, so of two moves at once the second sees what the first wrote.
+ */
+async function startWayOut(
+  pool: Pool,
+  user: MovedItemUser,
+  itemId: string,
+  { source, projectId }: OutOfSpace,
+): Promise<{ transfer: ProjectTransfer; fresh: boolean; needsPreparation: boolean }> {
+  const spaceId = source.tenantId;
+  return inPlace(user, source, () =>
+    retryingTransientConflicts(() =>
+      withTransaction(pool, async (client) => {
+        await lockProjectTree(client);
+        const side = await readSpaceSide(client, { itemId, spaceId, projectId });
+        if (side.underWay) {
+          return { transfer: side.underWay, fresh: false, needsPreparation: side.needsPreparation };
+        }
+        const transfer = await insertItemTransfer(client, {
+          userId: user.userId,
+          personalTenantId: user.personalTenantId,
+          spaceTenantId: spaceId,
+          leaving: true,
+          itemId,
+          targetProjectId: projectId,
+        });
+        const runAt = side.needsPreparation ? undefined : new Date(Date.now() + REQUEST_RUNS_MS);
+        // The job is the person's: one of the space would go with it.
+        await runDetachedAsSystem("movedItems", () =>
+          runInTenant(user.personalTenantId, () => enqueueProjectTransfer(client, transfer.id, { runAt })),
+        );
         return { transfer, fresh: true, needsPreparation: side.needsPreparation };
       }),
     ),
@@ -296,25 +412,56 @@ export async function moveItemToProject(pool: Pool, input: MoveItemInput): Promi
     const own = await previewInTenant(pool, user, decision.place, itemId);
     return { kind: "preview", changesAudience: false, contents: await withSharedSubprojects(pool, user.userId, own) };
   }
-  const { spaceId, projectId, role } = decision.target.shared;
   if (input.dryRun) {
-    const own = await runInTenant(user.personalTenantId, () =>
-      withTransaction(pool, async (client) => {
-        const side = await readPersonalSide(client, { itemId, spaceId, projectId, facts: decision.facts });
-        return side.contents();
-      }),
-    );
+    const own = await previewAcross(pool, user, itemId, decision);
     return { kind: "preview", changesAudience: true, contents: await withSharedSubprojects(pool, user.userId, own) };
   }
-  const { transfer, fresh, needsPreparation } = await startTransfer(pool, user, itemId, decision);
+  const { transfer, fresh, needsPreparation } =
+    decision.kind === "intoSpace"
+      ? await startTransfer(pool, user, itemId, decision)
+      : await startWayOut(pool, user, itemId, decision);
   if (fresh && !needsPreparation) {
     await handleProjectTransferTask(pool, { transferId: transfer.id });
     const state = (await getTransfer(pool, transfer.id))?.state;
     // A `settling` transfer has moved the item; its job finishes the rest.
     if (state === "done" || state === "settling") {
-      return { kind: "moved", place: { tenantId: spaceId, member: { userId: input.userId, role } } };
+      return { kind: "moved", place: placeAfter(user, decision) };
     }
     if (state === "failed" || state === "cancelled") throw notShareable();
   }
   return { kind: "transfer", transferId: transfer.id };
+}
+
+async function previewAcross(
+  pool: Pool,
+  user: MovedItemUser,
+  itemId: string,
+  decision: ({ kind: "intoSpace" } & IntoSpace) | ({ kind: "outOfSpace" } & OutOfSpace),
+): Promise<OwnContents> {
+  if (decision.kind === "outOfSpace") {
+    const { source, projectId } = decision;
+    return inPlace(user, source, () =>
+      withTransaction(pool, async (client) => {
+        const side = await readSpaceSide(client, { itemId, spaceId: source.tenantId, projectId });
+        return side.contents();
+      }),
+    );
+  }
+  const { spaceId, projectId } = decision.target.shared;
+  return runInTenant(user.personalTenantId, () =>
+    withTransaction(pool, async (client) => {
+      const side = await readPersonalSide(client, { itemId, spaceId, projectId, facts: decision.facts });
+      return side.contents();
+    }),
+  );
+}
+
+/** Where the item is once it has moved. */
+function placeAfter(
+  user: MovedItemUser,
+  decision: ({ kind: "intoSpace" } & IntoSpace) | ({ kind: "outOfSpace" } & OutOfSpace),
+): TenantPlace {
+  if (decision.kind === "outOfSpace") return personalPlace(user);
+  const { spaceId, role } = decision.target.shared;
+  return { tenantId: spaceId, member: { userId: user.userId, role } };
 }

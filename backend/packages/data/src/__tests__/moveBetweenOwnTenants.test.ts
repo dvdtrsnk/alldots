@@ -214,6 +214,7 @@ describe("moveBetweenOwnTenants, of a single item", () => {
           userId: editor.userId,
           personalTenantId: editor.tenantId,
           spaceTenantId: spaceId,
+          leaving: false,
           itemId: task,
           targetProjectId: root,
         }),
@@ -250,12 +251,12 @@ describe("moveBetweenOwnTenants, of a single item", () => {
     [
       "a source that is not the person's personal tenant",
       "UPDATE project_transfers SET source_tenant_id = gen_random_uuid() WHERE space_tenant_id = $1 AND owner_user_id = $2",
-      "personal tenant into the space",
+      "personal tenant and the space",
     ],
     [
       "a target that is not the space",
       "UPDATE project_transfers SET target_tenant_id = gen_random_uuid() WHERE space_tenant_id = $1 AND owner_user_id = $2",
-      "personal tenant into the space",
+      "personal tenant and the space",
     ],
   ])("enters no tenant for %s", async (_label, change, message) => {
     const { transfer, editor, spaceId } = await newItemTransfer();
@@ -296,4 +297,66 @@ it("no other source than the pool and this move sets the tenant of a connection"
     "packages/data/src/db/pool.ts",
     "packages/data/src/projectTransfer/moveBetweenOwnTenants.ts",
   ]);
+});
+
+describe("moveBetweenOwnTenants, of a single item leaving a space", () => {
+  /** The owner of a shared project and the transfer of a task of it back to them. */
+  async function newLeavingTransfer() {
+    const root = await owner.world.newProject({ name: "Shed" });
+    const task = await owner.world.newLinkedItem("tasks", "project", root, { name: "Saw" });
+    const { spaceId } = await shareWithEditor(adminPool, pool, owner, root);
+    const transfer = await runInTenant(owner.tenantId, () =>
+      withTransaction(pool, (client) =>
+        insertItemTransfer(client, {
+          userId: owner.userId,
+          personalTenantId: owner.tenantId,
+          spaceTenantId: spaceId,
+          leaving: true,
+          itemId: task,
+          targetProjectId: null,
+        }),
+      ),
+    );
+    return { transfer, spaceId };
+  }
+
+  it("runs the first half in the space and the second in the person's tenant", async () => {
+    const { transfer, spaceId } = await newLeavingTransfer();
+    const seen: unknown[] = [];
+
+    await inSystem(() =>
+      moveBetweenOwnTenants(pool, transfer.id, {
+        readHalf: async ({ client }) => void seen.push(await tenantSetting(client)),
+        writeHalf: async ({ client }) => void seen.push(await tenantSetting(client)),
+      }),
+    );
+
+    expect(seen).toEqual([spaceId, owner.tenantId]);
+  });
+
+  it.each([
+    [
+      "a person who owns the space no more",
+      "UPDATE tenant_memberships SET role = 'editor' WHERE tenant_id = $1 AND user_id = $2",
+      "space_closed",
+    ],
+    [
+      "a person who is no member any more",
+      "UPDATE tenant_memberships SET state = 'removed' WHERE tenant_id = $1 AND user_id = $2",
+      "space_closed",
+    ],
+  ])("enters no tenant for %s", async (_label, change, message) => {
+    const { transfer, spaceId } = await newLeavingTransfer();
+    await adminPool.query(change, [spaceId, owner.userId]);
+    let started = false;
+    const halves = {
+      ...NOTHING,
+      readHalf: async () => {
+        started = true;
+      },
+    };
+
+    await expect(inSystem(() => moveBetweenOwnTenants(pool, transfer.id, halves))).rejects.toThrow(message);
+    expect(started).toBe(false);
+  });
 });

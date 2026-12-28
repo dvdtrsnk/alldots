@@ -96,8 +96,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   `project_item_id`, `direction`, `trash_after`, `state`, `lease_id`, `lease_until`, `attempts`, `progress_at`,
   `error_code`, `bytes_total`, `bytes_done`, `calendar_write_through`, `removed_member_ids`, `unrestored_counts`, `created_at`,
   `finished_at`, `source_tenant_id`, `target_tenant_id`, `target_project_id`) with the primary key `id`: one move of a
-  project between its owner's personal tenant and the space it has of its own, or of a single item into a shared project
-  (direction `item`; see _Project spaces_). It holds ids and states and
+  project between its owner's personal tenant and the space it has of its own, or of a single item into or out of a shared
+  project (direction `item`; see _Project spaces_). It holds ids and states and
   no content; a failure is stored as a code. Two partial unique indexes allow one `preparing` transfer per project and one
   per space; the second leaves out the direction `item`, of which several items may be on their way at once. The space and the project have no key, since a finished transfer outlives the purge of its space; the owner
   and the personal tenant have one. Its only writer is `projectTransfer/transferStore.ts`, and only `alldots_data` holds a
@@ -179,12 +179,14 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   that member, in separate transactions. What crosses is the conversation the member added: the messages with their
   headers but Bcc, bodies and attachments, as copies with blobs of the space. No Bcc, draft, message only in Junk or
   Trash, flag, folder, label, mailbox, credential, signal, summary or personal link crosses. No other member causes a
-  read of the adder's mailbox, with one exception: when the owner ends the sharing of a project, each member's bodies
-  never read are asked for once more before the space is gone (`fetchKeptBodies`). Taking a conversation out, or erasing the adder's account, erases every copy no other
+  read of the adder's mailbox, with two exceptions, both started by the owner: when the sharing of a project ends
+  (`fetchKeptBodies`) and when a project is moved out of a shared project (`fetchLeavingKeptBodies`), each member's
+  bodies never read of the mail that leaves are asked for once more before it does. Taking a conversation out, or erasing the adder's account, erases every copy no other
   member's source holds, past the trash, files included.
 - `project_transfer_blobs` and `project_transfer_pages` are tenant tables of a personal tenant that hold what a
   transfer prepared. The page rows of a share stay until its return, which finds by them the originals of items purged
-  in the space.
+  in the space. A move of an item out of the space drops those of the items that leave, whose originals are theirs
+  again.
 - `personal_space_links`, `project_transfer_copies`, `project_transfer_parked_rows` and `moved_create_keys` are tenant
   tables of a personal tenant that hold what a project left behind when it moved into its space. A pointer
   (`personal_space_links`) is an edge between an item of the owner's and one of the space: the names of its relation
@@ -193,7 +195,9 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   value of each field the copy last took from it, what the original has where a member keeps another value, and the edge
   to each company that came from the original (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows
   stay in. A member's answer to an invitation whose meeting is already an Event of a project writes a pointer too
-  (`projectTransfer/projectEventLinks.ts`). A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
+  (`projectTransfer/projectEventLinks.ts`), and before such an answer the pointer or the `shared_event_mail` row whose
+  Event has left the space is deleted, so that the member answers in their own calendar (`forgetLeftProjectEvent`); an
+  Event in the trash is still there. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
   for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
   key, because it is a row of another tenant. Each is written through its own store of
   `projectTransfer/`, by it alone, but for `personal_space_links`: `mail/` writes the pointers with `database_key`
@@ -422,10 +426,15 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
 a file, a transcript or a project with its subtree into another project (`projectTransfer/moveItemToProject.ts`, which
 decides the dry run and the move alike). Within one tenant it is the ordinary change of the relation. From the person's
 personal tenant into a shared project it is a transfer with the direction `item`, which its owner and editors may start;
-every way out of a shared project is refused (`409 item_not_shareable` for its owner). What moves is closed as the set of
-a project is (`projectTransfer/itemSet.ts`), loses its former projects and gets the target one, and its tasks are
-assigned to the person who moves it. A copy the space already has of a person, a company or a file of the same original
-is used and keeps its `base`. A move without files and pages is done in the request; another one, or one the request could
+out of a shared project the direction `item` runs from the space to the personal tenant of its owner, who alone may start
+it, and a move between two shared projects is refused (`409 item_not_shareable` for the owner of both). What moves is closed as the set of
+a project is (`projectTransfer/itemSet.ts`), loses its former projects and gets the target one. On the way in its tasks
+are assigned to the person who moves it, and a copy the space already has of a person, a company or a file of the same
+original is used and keeps its `base`. On the way out what moves is taken and brought as a return does for a whole space, restricted to the set, and the space
+lives on (`projectTransfer/moveItemOut.ts`): the tasks lose their assignees, the copies of people and companies stay and
+the items are linked to their originals, a copied file or page folds into the one the person has, an edge to something
+that stays becomes a pointer of theirs, and a page leaves a detached document and a `document` row of `moved_ids` behind.
+A move without files and pages is done in the request; another one, or one the request could
 not finish, is the transfer's job, and the item stays where it is until the commit. While an item's transfer is
 `preparing`, this route refuses to move that item elsewhere, within their own tenant neither; an ordinary relation write
 is not refused, and the commit replaces the project it set with the target one. And a return of the target
@@ -634,9 +643,11 @@ The rules:
   one transaction over two tenants. It starts in a system scope outside every transaction. Under the lock of the
   transfer's row it takes both tenants from that row alone, and it checks that the transfer waits for its move, that the
   personal tenant is the person's, that their account is active and that they are the active owner of the space. For
-  the direction `item` the source and the target must be that personal tenant and the space, and the person an active
-  owner or editor of it, with the tenant row of the space and then the membership held `FOR SHARE` to the commit, so a
-  removal, a change of role and the end of the sharing wait for the move or refuse it. An account that is not active
+  the direction `item` the source and the target must be that personal tenant and the space. Into the space the person is
+  an active owner or editor of it, with the tenant row of the space and then the membership held `FOR SHARE` to the
+  commit, so a removal, a change of role and the end of the sharing wait for the move or refuse it. Out of the space the
+  person is its active owner, and the tenant row and every membership are locked as the return locks them, so no member
+  writes while the set is read and taken. An account that is not active
   moves nothing and leaves the transfer `preparing`. A return that has moved already, run
   again by the purge for rows that came late, is accepted in `settling` or `done` when the space is `deleting`; it has
   no membership left to check. `readHalf` runs in the scope of the tenant
@@ -731,7 +742,7 @@ nobody edits. Everything of it is in `projectTransfer/sharedHealthRecords/`, the
   rows, so a removal that comes before it makes the row itself.
 - **Erasure** is in the space's transaction that ends the showing, past the trash (items, pages, search rows, edges,
   unreferenced blobs; the bytes by `deleteSharedHealthBytes`): the link removed by either side, the last live project of
-  the space gone, the membership ended, the end of the sharing (before the content moves back). An original in the trash
+  the space gone, a project moved out of it (of the copies no project that stays shows), the membership ended, the end of the sharing (before the content moves back). An original in the trash
   erases the copy and keeps the record's row suspended until it is restored. A record shown nowhere keeps the space's
   row and the person's, until its original is purged, the membership ends or the sharing ends. A run deletes the person's
   row only when it shows nothing or the original is gone, so a say given while the run lasted stays, and the request

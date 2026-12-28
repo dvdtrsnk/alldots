@@ -104,10 +104,15 @@ export async function lockSharedEventMailByUid(client: PoolClient, icalUid: stri
 }
 
 /** The space's rows, locked until the transaction ends. */
-export async function listSharedEventMailOfSpace(client: PoolClient, spaceId: string): Promise<SharedEventMail[]> {
+export async function listSharedEventMailOfSpace(
+  client: PoolClient,
+  spaceId: string,
+  eventIds: readonly string[] | null,
+): Promise<SharedEventMail[]> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT ${COLUMNS} FROM shared_event_mail WHERE space_tenant_id = $1 ORDER BY event_id FOR UPDATE`,
-    [spaceId],
+    `SELECT ${COLUMNS} FROM shared_event_mail WHERE space_tenant_id = $1
+        AND ($2::uuid[] IS NULL OR event_id = ANY($2)) ORDER BY event_id FOR UPDATE`,
+    [spaceId, eventIds],
   );
   return rows.map(rowOf);
 }
@@ -168,10 +173,15 @@ export async function setSharedAdoptedFields(
 }
 
 /** Deletes the rows of the space in the tenant in scope and returns them. */
-export async function takeSharedEventMail(client: PoolClient, spaceId: string): Promise<SharedEventMail[]> {
+export async function takeSharedEventMail(
+  client: PoolClient,
+  spaceId: string,
+  eventIds: readonly string[] | null,
+): Promise<SharedEventMail[]> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `DELETE FROM shared_event_mail WHERE space_tenant_id = $1 RETURNING ${COLUMNS}`,
-    [spaceId],
+    `DELETE FROM shared_event_mail WHERE space_tenant_id = $1
+        AND ($2::uuid[] IS NULL OR event_id = ANY($2)) RETURNING ${COLUMNS}`,
+    [spaceId, eventIds],
   );
   return rows.map(rowOf);
 }

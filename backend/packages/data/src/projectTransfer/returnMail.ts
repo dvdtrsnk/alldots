@@ -13,6 +13,7 @@ import { getSharedMailRuntime, handleShareMailThreadTask } from "../mail/sharedM
 import {
   listUnfilledSourceThreads,
   takeSharedMailRecords,
+  takeSharedMailSourcesOfProjects,
   type SharedMailSource,
 } from "../mail/sharedMail/sharedMailStore.js";
 import { requireSpaceDatabaseId } from "../mail/sharedMail/spaceThreads.js";
@@ -25,7 +26,7 @@ import { clearMailThreadLinkAddState, deleteMailThreadLinks, listMailThreadLinks
 import { insertEdgeWithRoom } from "./returnEdges.js";
 import type { ReturnedEdge, ReturnedItem, SpaceContent } from "./returnTake.js";
 import { requireDefinition, type SystemSchema } from "./systemSchema.js";
-import type { TransferStep } from "./transferSteps.js";
+import type { TransferRun, TransferStep } from "./transferSteps.js";
 
 /** The mail rows of the space, as they left it. */
 export interface TakenMail {
@@ -53,27 +54,173 @@ const messageRow = z.object({
   message_id: z.string(),
   envelope: z.object({ from: z.object({ address: z.string().optional() }).optional() }),
 });
+const ownIdRow = z.object({ id: z.uuid() });
 const attachmentRow = z.object({ message_item_id: z.uuid(), blob_id: z.uuid().nullable() });
 const aliasRow = z.object({ to_thread_id: z.uuid() });
 const searchRow = z.object({ item_id: z.uuid() });
 
 const normalized = (address: string | null | undefined): string | null => address?.trim().toLowerCase() ?? null;
 
-/** Takes the mail rows of the space in scope. The caller holds the space's purge lock and nobody is a member of it. */
-export async function takeMail(client: PoolClient): Promise<TakenMail> {
+/** The kept mail that leaves with projects: the thread and message items of the conversations shown at them. */
+export interface LeavingMail {
+  /** Of conversations that show at no other project: they move. */
+  taken: string[];
+  /** Of conversations that a project which stays shows too: they stay, and what leaves gets a copy. */
+  copied: string[];
+}
+
+/** By `Threads.project`, whose definition is `definitionId`. */
+export async function listMailItemsOfProjects(
+  client: PoolClient,
+  definitionId: string,
+  projectIds: readonly string[],
+): Promise<LeavingMail> {
+  const { rows } = await client.query<{ id: string; stays: boolean }>(
+    `WITH threads AS (
+       SELECT t.id, t.item_id, bool_or(NOT (edge.item_a = ANY($2::uuid[]) OR edge.item_b = ANY($2::uuid[]))) AS stays
+         FROM mail_threads t
+         JOIN item_relations edge ON edge.tenant_id = t.tenant_id AND t.item_id IN (edge.item_a, edge.item_b)
+        WHERE t.tenant_id = app_tenant_default() AND edge.relation_definition_id = $1
+        GROUP BY t.id, t.item_id
+       HAVING bool_or(edge.item_a = ANY($2::uuid[]) OR edge.item_b = ANY($2::uuid[]))
+     )
+     SELECT item_id AS id, stays FROM threads
+     UNION SELECT m.item_id, threads.stays FROM mail_message_meta m JOIN threads ON threads.id = m.thread_id
+      WHERE m.tenant_id = app_tenant_default()`,
+    [definitionId, projectIds],
+  );
+  const of = (stays: boolean): string[] => rows.filter((row) => row.stays === stays).map((row) => row.id);
+  return { taken: of(false), copied: of(true) };
+}
+
+/** Rows of kept mail as JSON text, with who added them. */
+interface MailRows {
+  sources: readonly SharedMailSource[];
+  aliases: readonly string[];
+  attachments: readonly string[];
+  searchRows: readonly string[];
+  messages: readonly string[];
+  threads: readonly string[];
+}
+
+/** What the tenant of a person gets of the conversations that stay in the space, all of it under ids of its own. */
+export interface CopiedMail {
+  items: string[];
+  edges: ReturnedEdge[];
+  mail: MailRows;
+}
+
+const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+
+/**
+ * Copies the conversations of `itemIds`, which stay in the space in scope, for the projects among `leftItemIds`, and
+ * takes those projects off their sources. The copy names what the original names, but for `Threads.project`.
+ */
+export async function copyKeptMail(
+  client: PoolClient,
+  projectDefinitionId: string,
+  itemIds: readonly string[],
+  leftItemIds: readonly string[],
+): Promise<CopiedMail> {
   await lockMailThreadMutation(client);
-  const { sources, contributions } = await takeSharedMailRecords(client);
+  const read = async (sql: string): Promise<string[]> =>
+    (await client.query<{ row: string }>(sql, [itemIds])).rows.map((row) => row.row);
+  // Only these literals are interpolated.
+  const rowsOf = (
+    table: "items" | "mail_threads" | "mail_message_meta" | "mail_attachments" | "item_search_index",
+    column: "id" | "item_id" | "message_item_id",
+  ): Promise<string[]> =>
+    read(
+      `SELECT to_jsonb(x)::text AS row FROM ${table} x
+        WHERE x.tenant_id = app_tenant_default() AND x.${column} = ANY($1::uuid[])`,
+    );
+  const items = await rowsOf("items", "id");
+  const threads = await rowsOf("mail_threads", "item_id");
+  const messages = await rowsOf("mail_message_meta", "item_id");
+  const attachments = await rowsOf("mail_attachments", "message_item_id");
+  const searchRows = await rowsOf("item_search_index", "item_id");
+  const { rows: edges } = await client.query<{
+    id: string;
+    relation_definition_id: string;
+    item_a: string;
+    item_b: string;
+    metadata: string;
+  }>(
+    `SELECT id, relation_definition_id, item_a, item_b, metadata::text AS metadata FROM item_relations
+      WHERE tenant_id = app_tenant_default() AND (item_a = ANY($1::uuid[]) OR item_b = ANY($1::uuid[]))
+        AND relation_definition_id <> $2`,
+    [itemIds, projectDefinitionId],
+  );
+  const sources = await takeSharedMailSourcesOfProjects(client, {
+    threadItemIds: itemIds,
+    definitionId: projectDefinitionId,
+    leftProjectIds: leftItemIds,
+  });
+
+  const own = [...threads, ...attachments].map((row) => ownIdRow.parse(JSON.parse(row)).id);
+  const fresh = new Map([...itemIds, ...own].map((id) => [id, crypto.randomUUID()]));
+  const renamed = (id: string): string => fresh.get(id) ?? id;
+  const copy = (rows: readonly string[]): string[] => rows.map((row) => row.replace(UUID_PATTERN, renamed));
+  return {
+    items: copy(items),
+    edges: edges.map((edge) => ({
+      id: crypto.randomUUID(),
+      definitionId: edge.relation_definition_id,
+      itemA: renamed(edge.item_a),
+      itemB: renamed(edge.item_b),
+      metadata: edge.metadata,
+    })),
+    mail: {
+      sources: sources.map((source) => ({ ...source, threadId: renamed(source.threadId) })),
+      // An alias stays with the conversation it was made for.
+      aliases: [],
+      attachments: copy(attachments),
+      searchRows: copy(searchRows),
+      messages: copy(messages),
+      threads: copy(threads),
+    },
+  };
+}
+
+/**
+ * Takes the mail rows of the space in scope, or with `itemIds` those of the threads and messages among them, and adds
+ * `copies` to them. The caller holds the space's purge lock and nobody can write as a member of it.
+ */
+export async function takeMail(client: PoolClient, itemIds?: readonly string[], copies?: MailRows): Promise<TakenMail> {
+  await lockMailThreadMutation(client);
+  const only = itemIds ? [...itemIds] : null;
+  const { sources, contributions } = await takeSharedMailRecords(client, only);
   logger.debug({ sources: sources.length, contributions }, "Taking the kept mail out of the space");
-  const aliases = await takeRows(client, "mail_thread_aliases", "true", []);
-  const attachments = await takeRows(client, "mail_attachments", "true", []);
+  const ofThread = `$1::uuid[] IS NULL OR x.to_thread_id IN (SELECT t.id FROM mail_threads t
+    WHERE t.tenant_id = x.tenant_id AND t.item_id = ANY($1::uuid[]))`;
+  const aliases = await takeRows(client, "mail_thread_aliases", ofThread, [only]);
+  const attachments = await takeRows(
+    client,
+    "mail_attachments",
+    "$1::uuid[] IS NULL OR x.message_item_id = ANY($1::uuid[])",
+    [only],
+  );
   const searchRows = await takeRows(
     client,
     "item_search_index",
-    "x.item_id IN (SELECT m.item_id FROM mail_message_meta m WHERE m.tenant_id = x.tenant_id)",
-    [],
+    `x.item_id IN (SELECT m.item_id FROM mail_message_meta m
+       WHERE m.tenant_id = x.tenant_id AND ($1::uuid[] IS NULL OR m.item_id = ANY($1::uuid[])))`,
+    [only],
   );
-  const messages = await takeRows(client, "mail_message_meta", "true", []);
-  const threads = await takeRows(client, "mail_threads", "true", []);
+  const ofItem = "$1::uuid[] IS NULL OR x.item_id = ANY($1::uuid[])";
+  const messages = await takeRows(client, "mail_message_meta", ofItem, [only]);
+  const threads = await takeRows(client, "mail_threads", ofItem, [only]);
+  return readTakenMail({
+    sources: [...sources, ...(copies?.sources ?? [])],
+    aliases: [...aliases, ...(copies?.aliases ?? [])],
+    attachments: [...attachments, ...(copies?.attachments ?? [])],
+    searchRows: [...searchRows, ...(copies?.searchRows ?? [])],
+    messages: [...messages, ...(copies?.messages ?? [])],
+    threads: [...threads, ...(copies?.threads ?? [])],
+  });
+}
+
+function readTakenMail({ sources, aliases, attachments, searchRows, messages, threads }: MailRows): TakenMail {
   return {
     sources,
     searchRows: searchRows.map((row) => ({ itemId: searchRow.parse(JSON.parse(row)).item_id, row })),
@@ -309,10 +456,13 @@ export async function settleOwnThreadLinks(
   plan: KeptMailPlan,
   target: SystemSchema,
   transfer: { ownerUserId: string; projectItemId: string },
+  /** The projects that left the space, when only some did: links to the others stay as they are. */
+  leftProjects?: ReadonlySet<string>,
 ): Promise<number> {
+  const leaves = (projectId: string): boolean => leftProjects?.has(projectId) ?? true;
   const stands = new Set([...plan.into.values()].flat().map((own) => own.threadId));
   for (const source of content.mail.sources) {
-    if (source.userId !== transfer.ownerUserId) continue;
+    if (source.userId !== transfer.ownerUserId || !leaves(source.projectId)) continue;
     const thread = await readThreadWithAliases(client, source.sourceThreadId);
     if (thread === null || (source.removedAt === null && stands.has(thread.threadId))) continue;
     await deleteMailThreadLinks(client, {
@@ -323,7 +473,9 @@ export async function settleOwnThreadLinks(
     });
   }
   const definition = requireDefinition(target, `${THREADS_MODULE_ID}.project`);
-  const links = await listMailThreadLinks(client, { spaceId: spaceTenantId });
+  const links = (await listMailThreadLinks(client, { spaceId: spaceTenantId })).filter((link) =>
+    leaves(link.projectId),
+  );
   let dropped = 0;
   for (const threadItemId of new Set(links.map((link) => link.threadItemId))) {
     const own = links.filter((link) => link.threadItemId === threadItemId);
@@ -336,7 +488,7 @@ export async function settleOwnThreadLinks(
       dropped += 1;
     }
   }
-  const settled = await clearMailThreadLinkAddState(client, spaceTenantId);
+  const settled = await clearMailThreadLinkAddState(client, spaceTenantId, leftProjects && [...leftProjects]);
   logger.debug({ links: settled, dropped }, "Settled the owner's mail links of the returned space");
   return dropped;
 }
@@ -392,67 +544,82 @@ const BODY_WAIT_MS = 2 * 60 * 1000;
  * Asks each member's provider once more for the bodies the space has a snippet of. What is still missing afterwards
  * comes back with its snippet; a read that outlasts the wait goes on and writes nothing once the space has ended.
  */
-export const fetchKeptBodies: TransferStep = {
-  name: "fetchKeptBodies",
-  async run({ pool, transfer, progress }) {
-    const runtime = getSharedMailRuntime();
-    if (runtime === null) return;
-    const spaceId = transfer.spaceTenantId;
-    const threads = await runInTenant(spaceId, () => withTransaction(pool, listUnfilledSourceThreads));
-    const deadline = Date.now() + BODY_WAIT_MS;
-    for (const { userId, sourceThreadId } of threads) {
-      const left = deadline - Date.now();
-      if (left <= 0) return;
-      const binding = await getUserTenantBinding(pool, userId);
-      if (binding === null || binding.status !== "active") continue;
-      const read = runDetachedAsSystem("shared-project-mail", () =>
-        runInTenant(binding.tenantId, () =>
-          handleShareMailThreadTask(pool, runtime, { spaceId, threadId: sourceThreadId }),
-        ),
-      ).catch((error: unknown) => {
-        // The class only: the error of a copy can carry the text of mail or the name of a file.
-        const errorName = error instanceof Error ? error.name : typeof error;
-        logger.info({ transferId: transfer.id, spaceId, errorName }, "A kept body could not be read before the return");
-      });
-      let timer: NodeJS.Timeout | undefined;
-      await Promise.race([read, new Promise<void>((resolve) => (timer = setTimeout(resolve, left)))]);
-      clearTimeout(timer);
-      await progress();
-    }
-  },
-};
+export async function askForKeptBodies(
+  { pool, transfer, progress }: TransferRun,
+  emailIds?: readonly string[],
+): Promise<void> {
+  const runtime = getSharedMailRuntime();
+  if (runtime === null) return;
+  const spaceId = transfer.spaceTenantId;
+  const threads = await runInTenant(spaceId, () =>
+    withTransaction(pool, (client) => listUnfilledSourceThreads(client, emailIds)),
+  );
+  const deadline = Date.now() + BODY_WAIT_MS;
+  for (const { userId, sourceThreadId } of threads) {
+    const left = deadline - Date.now();
+    if (left <= 0) return;
+    const binding = await getUserTenantBinding(pool, userId);
+    if (binding === null || binding.status !== "active") continue;
+    const read = runDetachedAsSystem("shared-project-mail", () =>
+      runInTenant(binding.tenantId, () =>
+        handleShareMailThreadTask(pool, runtime, { spaceId, threadId: sourceThreadId }),
+      ),
+    ).catch((error: unknown) => {
+      // The class only: the error of a copy can carry the text of mail or the name of a file.
+      const errorName = error instanceof Error ? error.name : typeof error;
+      logger.info({ transferId: transfer.id, spaceId, errorName }, "A kept body could not be read before the move");
+    });
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([read, new Promise<void>((resolve) => (timer = setTimeout(resolve, left)))]);
+    clearTimeout(timer);
+    await progress();
+  }
+}
+
+export const fetchKeptBodies: TransferStep = { name: "fetchKeptBodies", run: (run) => askForKeptBodies(run) };
 
 /**
- * Ends the links other members had to the space, in their own tenants. Their mail stays as it is, also a thread without
- * a mailbox that is left with no project: somebody else ended the sharing, so nothing of theirs goes to the trash.
+ * Ends the links other members had to projects of the space that `listStanding` does not name, in their own tenants.
+ * Their mail stays as it is, also a thread without a mailbox that is left with no project: somebody else moved the
+ * project, so nothing of theirs goes to the trash.
  */
+export async function endMemberMailLinks(
+  { pool, transfer }: TransferRun,
+  listStanding: (projectIds: readonly string[]) => Promise<ReadonlySet<string>>,
+): Promise<void> {
+  const spaceId = transfer.spaceTenantId;
+  for (const member of await listSpaceMembers(pool, spaceId)) {
+    if (member.userId === transfer.ownerUserId) continue;
+    const binding = await getUserTenantBinding(pool, member.userId);
+    // The tenant of a deleted account goes with its links.
+    if (binding === null || binding.status === "deleting") continue;
+    const inMember = <T>(work: (client: PoolClient) => Promise<T>): Promise<T> =>
+      runDetachedAsSystem("shared-project-mail", () =>
+        runInTenant(binding.tenantId, () => withTransaction(pool, work)),
+      );
+    const linked = await inMember((client) => listMailThreadLinks(client, { spaceId }));
+    if (linked.length === 0) continue;
+    const standing = await listStanding(linked.map((link) => link.projectId));
+    await inMember(async (client) => {
+      await lockMailThreadMutation(client);
+      const gone = (await listMailThreadLinks(client, { spaceId })).filter((link) => !standing.has(link.projectId));
+      for (const { threadItemId, projectId } of gone) {
+        await deleteMailThreadLinks(client, { threadItemId, spaceId, projectId });
+      }
+      const { rows } = await client.query<{ id: string }>(
+        "SELECT id FROM mail_threads WHERE tenant_id = app_tenant_default() AND item_id = ANY($1::uuid[])",
+        [gone.map((link) => link.threadItemId)],
+      );
+      touchMailThreads(
+        client,
+        rows.map((row) => row.id),
+      );
+    });
+  }
+}
+
+/** Ends every link other members had to the space. */
 export const removeMemberMailLinks: TransferStep = {
   name: "removeMemberMailLinks",
-  async run({ pool, transfer }) {
-    const spaceId = transfer.spaceTenantId;
-    for (const member of await listSpaceMembers(pool, spaceId)) {
-      if (member.userId === transfer.ownerUserId) continue;
-      const binding = await getUserTenantBinding(pool, member.userId);
-      // The tenant of a deleted account goes with its links.
-      if (binding === null || binding.status === "deleting") continue;
-      await runDetachedAsSystem("shared-project-mail", () =>
-        runInTenant(binding.tenantId, () =>
-          withTransaction(pool, async (client) => {
-            await lockMailThreadMutation(client);
-            const links = await listMailThreadLinks(client, { spaceId });
-            const threadItemIds = [...new Set(links.map((link) => link.threadItemId))];
-            for (const threadItemId of threadItemIds) await deleteMailThreadLinks(client, { threadItemId, spaceId });
-            const { rows } = await client.query<{ id: string }>(
-              "SELECT id FROM mail_threads WHERE tenant_id = app_tenant_default() AND item_id = ANY($1::uuid[])",
-              [threadItemIds],
-            );
-            touchMailThreads(
-              client,
-              rows.map((row) => row.id),
-            );
-          }),
-        ),
-      );
-    }
-  },
+  run: (run) => endMemberMailLinks(run, async () => new Set()),
 };

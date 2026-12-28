@@ -1,5 +1,5 @@
-// The read half of the move back: everything the space holds that its seed did not make leaves the space, live or
-// trashed, whether or not it hangs in the project's tree.
+// The read half of a move out of a space. The move back takes everything the space holds that its seed did not make,
+// live or trashed, whether or not it hangs in the project's tree; the move of one item takes the rows of its set.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
@@ -14,11 +14,12 @@ import {
   type SourceBlob,
 } from "./blobReferences.js";
 import { assertUnreferenced, takeRows } from "./movedRows.js";
+import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { takeSpaceAgent, type SpaceAgent } from "./parts/agentReturn.js";
 import type { TransferHalf } from "./moveBetweenOwnTenants.js";
 import { contentNotMovable, SPACE_SEEDED_AT_SQL, type PartReturn } from "./parts/part.js";
-import { takeMail, type TakenMail } from "./returnMail.js";
+import { copyKeptMail, takeMail, type TakenMail } from "./returnMail.js";
 import { readSpacePages, takeDocs, type SpacePage, type TakenDocs, type WaitingOriginal } from "./returnPages.js";
 import { DATABASE_KEY_SQL, readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
@@ -131,26 +132,46 @@ async function assertContentCanReturn(client: PoolClient, schema: SystemSchema):
   }
 }
 
-/** Takes the space's content. The caller holds the space's tenant row and all its memberships, so nobody writes. */
+/** The part of a space that leaves it: the items, those of its kept mail among them, and their inline databases. */
+export interface LeavingSet {
+  itemIds: readonly string[];
+  databaseIds: readonly string[];
+  /** Items of kept mail that a project which stays shows too: they stay, and the content holds a copy of them. */
+  copiedMailIds: readonly string[];
+}
+
+/**
+ * Takes the space's content, or with `set` the rows of that set alone, whose pages leave a detached document behind.
+ * The caller holds the space's tenant row and all its memberships, so nobody writes.
+ */
 export async function takeSpaceContent(
   half: TransferHalf,
   waiting: ReadonlyMap<string, WaitingOriginal>,
+  set?: LeavingSet,
 ): Promise<SpaceContent> {
   const { client } = half;
   const { ownerUserId } = half.transfer;
   const schema = await readSystemSchema(client);
-  await assertContentCanReturn(client, schema);
+  if (!set) await assertContentCanReturn(client, schema);
 
   const databaseIds = await listIds(
     client,
-    "SELECT id FROM databases WHERE tenant_id = app_tenant_default() AND NOT system ORDER BY id FOR UPDATE",
+    `SELECT id FROM databases WHERE tenant_id = app_tenant_default() AND NOT system
+        AND ($1::uuid[] IS NULL OR id = ANY($1)) ORDER BY id FOR UPDATE`,
+    [set?.databaseIds ?? null],
   );
-  const itemIds = await listReturnedItemIds(client);
+  const itemIds = set ? [...set.itemIds] : await listReturnedItemIds(client);
   await client.query(
     "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
     [itemIds],
   );
-  const agent = await takeSpaceAgent(client, ownerUserId, itemIds);
+  // Before anything of the set is deleted: the copy names what its original names.
+  const threadsProject = schema.properties.get(`${THREADS_MODULE_ID}.project`)?.definition;
+  const copies =
+    set && set.copiedMailIds.length > 0 && threadsProject
+      ? await copyKeptMail(client, threadsProject.id, set.copiedMailIds, itemIds)
+      : undefined;
+  const agent = await takeSpaceAgent(client, ownerUserId, itemIds, set !== undefined);
   // The columns of members' databases, and the columns they added to system databases to point at one of them.
   const propertyIds = await listIds(
     client,
@@ -194,11 +215,14 @@ export async function takeSpaceContent(
                 v.value`,
     [itemIds],
   );
-  const responses = await client.query<{ row: string }>(
-    `SELECT to_jsonb(r)::text AS row FROM idempotent_responses r
-      WHERE r.tenant_id = app_tenant_default() AND r.user_id = $1 AND r.expires_at > now()`,
-    [ownerUserId],
-  );
+  // A stored response belongs to a request, not to an item: it stays with a space that goes on.
+  const responses = set
+    ? { rows: [] }
+    : await client.query<{ row: string }>(
+        `SELECT to_jsonb(r)::text AS row FROM idempotent_responses r
+          WHERE r.tenant_id = app_tenant_default() AND r.user_id = $1 AND r.expires_at > now()`,
+        [ownerUserId],
+      );
   const calendarProjectIds = await listIds(
     client,
     `SELECT owner_project_item_id AS id FROM databases
@@ -220,10 +244,11 @@ export async function takeSpaceContent(
     [itemIds, definitionIds],
   );
 
+  const copied = new Set(set?.copiedMailIds);
   const pages = await readSpacePages(client, itemIds, waiting);
-  const docs = await takeDocs(client, pages);
+  const docs = await takeDocs(client, pages, { leaveDetached: set !== undefined });
   const blobReferences = await listBlobReferences(client, itemIds);
-  const mailBlobs = await listMailBlobIds(client, itemIds);
+  const mailBlobs = await listMailBlobIds(client, [...itemIds, ...(set?.copiedMailIds ?? [])]);
   const blobs = await readSourceBlobs(client, [
     ...new Set([...blobReferences.map((reference) => reference.blobId), ...mailBlobs]),
   ]);
@@ -231,7 +256,7 @@ export async function takeSpaceContent(
 
   const partReturns: PartReturn[] = [];
   for (const part of TRANSFER_PARTS) {
-    const bring = await part.takeBack?.(half, itemIds, schema);
+    const bring = await part.takeBack?.(half, itemIds, schema, set !== undefined);
     if (bring) partReturns.push(bring);
   }
 
@@ -239,17 +264,41 @@ export async function takeSpaceContent(
   const createKeys = await takeRows(client, "idempotency_keys", "x.item_id = ANY($1::uuid[])", all);
   const series = await takeRows(client, "task_recurrence", "x.item_id = ANY($1::uuid[])", all);
   const keptDates = await takeRows(client, "project_kept_dates", "x.item_id = ANY($1::uuid[])", all);
-  const valueLinkSources = await takeRows(client, "value_link_sources", "true", []);
-  const valueLinks = await takeRows(client, "value_links", "true", []);
-  const grants = await takeRows(client, "agent_database_grants", "true", []);
-  const viewItems = await takeViewItems(client);
-  const views = await takeRows(client, "views", "x.database_id = ANY($1::uuid[]) OR x.created_by <> 'system'", [
-    databaseIds,
+  const ofSet = set !== undefined;
+  const valueLinkSources = await takeRows(
+    client,
+    "value_link_sources",
+    `NOT $1::boolean OR x.source_item_id = ANY($2::uuid[]) OR x.link_id IN (SELECT l.id FROM value_links l
+       WHERE l.tenant_id = x.tenant_id AND l.item_id = ANY($2::uuid[]))`,
+    [ofSet, itemIds],
+  );
+  const valueLinks = await takeRows(client, "value_links", "NOT $1::boolean OR x.item_id = ANY($2::uuid[])", [
+    ofSet,
+    itemIds,
   ]);
+  const grants = await takeRows(
+    client,
+    "agent_database_grants",
+    "NOT $1::boolean OR x.project_item_id = ANY($2::uuid[]) OR x.database_id = ANY($3::uuid[])",
+    [ofSet, itemIds, databaseIds],
+  );
+  const viewItems = await takeRows(
+    client,
+    "view_items",
+    `NOT $1::boolean OR x.item_id = ANY($2::uuid[]) OR x.view_id IN (SELECT v.id FROM views v
+       WHERE v.tenant_id = x.tenant_id AND v.database_id = ANY($3::uuid[]))`,
+    [ofSet, itemIds, databaseIds],
+  );
+  const views = await takeRows(
+    client,
+    "views",
+    "x.database_id = ANY($2::uuid[]) OR (NOT $1::boolean AND x.created_by <> 'system')",
+    [ofSet, databaseIds],
+  );
   const origins = await takeWholeRows(client, "item_origins", "item_id", itemIds);
   const signals = await takeWholeRows(client, "project_mail_signals", "project_item_id", itemIds);
 
-  const mail = await takeMail(client);
+  const mail = await takeMail(client, set && itemIds, copies?.mail);
 
   await deleteWhatReturnsAsNew(client, itemIds);
   await assertUnreferenced(client, "items", itemIds);
@@ -270,19 +319,25 @@ export async function takeSpaceContent(
     partReturns,
     schema,
     agent,
-    items: rows.map((row) => ({ ...itemSchema.parse(JSON.parse(row)), row })),
+    items: [...rows, ...(copies?.items ?? [])].map((row) => ({ ...itemSchema.parse(JSON.parse(row)), row })),
     calendarProjectIds,
     databases,
     properties,
     definitions,
     dependencies,
-    edges: edges.rows.map((row) => ({
-      id: row.id,
-      definitionId: row.relation_definition_id,
-      itemA: row.item_a,
-      itemB: row.item_b,
-      metadata: row.metadata,
-    })),
+    edges: [
+      // An edge of a conversation that stays ends with what left; the copy has its own.
+      ...edges.rows
+        .filter((row) => !copied.has(row.item_a) && !copied.has(row.item_b))
+        .map((row) => ({
+          id: row.id,
+          definitionId: row.relation_definition_id,
+          itemA: row.item_a,
+          itemB: row.item_b,
+          metadata: row.metadata,
+        })),
+      ...(copies?.edges ?? []),
+    ],
     views,
     viewItems,
     series,
@@ -301,7 +356,7 @@ export async function takeSpaceContent(
       propertyKey: row.property_key,
       value: row.value,
     })),
-    options: options.rows,
+    options: set ? usedOptions(options.rows, schema, rows, memberValues.rows) : options.rows,
     pages,
     docs,
     blobReferences,
@@ -311,11 +366,28 @@ export async function takeSpaceContent(
   };
 }
 
-async function takeViewItems(client: PoolClient): Promise<string[]> {
-  const { rows } = await client.query<{ row: string }>(
-    "DELETE FROM view_items x WHERE x.tenant_id = app_tenant_default() RETURNING to_jsonb(x)::text AS row",
-  );
-  return rows.map((row) => row.row);
+/** The options the values of the taken items name. */
+function usedOptions(
+  options: readonly SpaceOption[],
+  schema: SystemSchema,
+  itemRows: readonly string[],
+  memberValues: readonly { database_key: string; property_key: string; value: unknown }[],
+): SpaceOption[] {
+  const databaseKeys = new Map([...schema.databases].map(([key, id]) => [id, key]));
+  const used = new Set<string>();
+  const add = (name: string, value: unknown): void => {
+    for (const entry of Array.isArray(value) ? (value as unknown[]) : [value]) {
+      if (typeof entry === "string") used.add(`${name}=${entry}`);
+    }
+  };
+  for (const row of itemRows) {
+    const item = itemSchema.parse(JSON.parse(row));
+    const databaseKey = databaseKeys.get(item.database_id);
+    if (databaseKey === undefined) continue;
+    for (const [key, value] of Object.entries(item.properties)) add(`${databaseKey}.${key}`, value);
+  }
+  for (const value of memberValues) add(`${value.database_key}.${value.property_key}`, value.value);
+  return options.filter((option) => used.has(`${option.name}=${option.key}`));
 }
 
 async function takeWholeRows(

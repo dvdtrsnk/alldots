@@ -171,7 +171,7 @@ async function requireCopies(client: PoolClient, copyIds: readonly string[]): Pr
 }
 
 /** Holds the project the item is put into, which stays live until the move commits. */
-async function requireTargetProject(client: PoolClient, projectId: string): Promise<void> {
+export async function requireTargetProject(client: PoolClient, projectId: string): Promise<void> {
   const { rowCount } = await client.query(
     "SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = $1 AND deleted_at IS NULL FOR SHARE",
     [projectId],
