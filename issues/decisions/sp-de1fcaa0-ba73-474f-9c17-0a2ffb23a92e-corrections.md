@@ -53,8 +53,36 @@ In `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-client-contract.md`
 
 - ````` For a move out of a shared project into the personal tenant `lockedEvents` ````` became ````` For a move out of a shared project, into the personal tenant or into another shared project, `lockedEvents` `````
 
+## A new copy has no offer (2026-12-28)
+
+Question: does the way between write `offer` for a new copy in B? Agreed by the controller.
+
+- **It stays empty, as for a share** (chosen): `offer` holds a write that is not finished yet, and this copy is written whole in one transaction.
+- *Writing it* is rejected: it would announce a write that nobody finishes.
+
+Exact change:
+
+- ````` Here the new copies for B get their ids, are read from the originals, and their `base` and `offer` are written. ````` became ````` Here the new copies for B get their ids, are read from the originals, and their `base` is written; `offer` stays empty, as for a share. `````
+
+## How the tables of the take are compared (2026-12-28)
+
+Question: how does a test prove that B's step writes every table that is taken? Agreed by the controller.
+
+- **A list of the tables, and a move of a full project that compares those it fills** (chosen). The list has each table with whether B's step writes it and why not, so a new one is noticed; the move names the tables it does not fill, whose inserts are the ones of the return with its own tests.
+- *A comparison worked out from the classes alone* is rejected: a class says what happens to a table, not which statement writes it.
+- *A project that fills every table* is rejected: it would test the inserts of the return a second time.
+
+Exact changes:
+
+- ````` A test compares the tables the take of a set reads or deletes with those B's step writes, on the classes of the parts (`transferTables.ts`). A table that is taken and not written fails it, unless it is listed there with a reason. ````` became ````` A test lists every table a take of a set can touch by the classes of the parts (`transferTables.ts`) with whether B's step writes it and why not; a move of a full project compares the rows and statements of the tables it fills, and names those it does not fill, whose inserts are the ones of the return with its own tests. A new table of the take fails the test until it is listed. `````
+- ````` - A table added to the take and not to B's step fails the comparison of the tables, and so does a table of the personal tenant that names a space and is not in the list of P's step. ````` became ````` - A table added to the take fails the test of the tables until it is listed with whether B's step writes it and why not, and a table of the personal tenant that names a space fails the second test until it is in the list of P's step. The move of a full project compares the rows and statements of the tables it fills and names the others. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
 
 Actor of *The numbers of the dry run, the helpers and the pages*: the same, 2026-12-28.
+
+Actor of *A new copy has no offer*: the same, 2026-12-28.
+
+Actor of *How the tables of the take are compared*: the same, 2026-12-28.
