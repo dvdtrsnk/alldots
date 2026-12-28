@@ -23,6 +23,7 @@ import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { handleItemSearchPageTextTask } from "../search/pageTextJob.js";
 import { TRANSFER_STEPS, type TransferStep, type TransferSteps } from "../projectTransfer/transferSteps.js";
 import { transferSpaceOwnership } from "../tenancy/spaceMembers.js";
+import { readingAnswersAfter } from "../testSupport/lostConnection.js";
 import { appendPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {
   asEditor,
@@ -34,6 +35,7 @@ import {
 } from "../testSupport/projectReturnFixtures.js";
 import {
   letLeaseRunOut,
+  MOVE_MARK,
   newShareOwner,
   runTransfer,
   runTransferStrictly,
@@ -714,3 +716,29 @@ describe("a project that comes back to a person who shared it before", () => {
 });
 
 const waitingMove = { name: "waitingMove", run: async () => {} };
+
+describe("a return of a page whose original waits with its owner", () => {
+  it("reads nothing of the page's document in the move", async () => {
+    const root = await owner.world.newProject({ name: "Garden" });
+    const text = `Sow in May ${randomUUID()}`;
+    await own(() => writePageTextBlocks(pool, root, [text]));
+    await shareWithEditor(adminPool, pool, owner, root);
+    const back = await endShare(pool, owner, root);
+
+    const encoded = Buffer.from(text).toString("hex");
+    let answers = 0;
+    const carrying: string[] = [];
+    const observed = readingAnswersAfter(pool, MOVE_MARK, (rows) => {
+      answers += 1;
+      const answer = JSON.stringify(rows, (_key, value: unknown) =>
+        value instanceof Uint8Array ? Buffer.from(value).toString("hex") : value,
+      );
+      if (answer.includes(encoded)) carrying.push(answer.slice(0, 200));
+    });
+    await runTransferStrictly(observed, back.id);
+
+    expect(answers).toBeGreaterThan(0);
+    expect(carrying).toEqual([]);
+    expect(await pageTexts(root)).toEqual([text]);
+  });
+});
