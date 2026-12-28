@@ -21,14 +21,14 @@ Exact changes in `issues/items/sp-01b69e94-1796-4eed-8b73-12f6a153c2ce.md`:
 - ````` a file and a subpage of it likewise. ````` became ````` a file of it likewise; a subpage of it is read-only, without that line (known limit). `````
 - ````` in the place of `sharing.failed.return`; `sharing.end` ````` became ````` in the place of `sharing.failed.return`, and for `eventsNotSaved` the sentence `sharing.blocked.eventsNotSaved.end`; `sharing.end` `````
 - ````` | `sharing.blocked.calendarSignIn` | ````` became ````` | `sharing.blocked.eventsNotSaved.end` (after a failed end) | These events could not be saved to your connected calendar yet. Open each one, change or delete it, then end the sharing again. | Tyto události se zatím nepodařilo uložit do připojeného kalendáře. Každou otevři, uprav nebo smaž a pak sdílení ukonči znovu. |⏎| `sharing.blocked.calendarSignIn` | `````
-- ````` each row of the table of step 4b, for both reasons; ````` became ````` each row of the table of step 4b, for both reasons, the sentence after a failed end speaking of ending and the others of sharing; `````
+- ````` each row of the table of step 4b, for both reasons; ````` became ````` each row of the table of step 4b, for both reasons; for `eventsNotSaved` the sentence after a failed end speaks of ending and in the other two places of sharing, `calendarSignIn` has one sentence for all three; `````
 - ````` SmokeFlowTests+SpaceMail.swift ( ````` became ````` SmokeFlowTests+SharedProject.swift ( `````
 
 Exact changes in `issues/items/sp-84bd84f8-1812-40cb-a373-a219e9327689.md`:
 
 - ````` in `.none` and in `.shared` with an `obstacle` of events; there ````` became ````` in `.none` and in `.shared` with an `obstacle` of events, where the sentence for `eventsNotSaved` is `sharing.blocked.eventsNotSaved.end`; there `````
 - ````` tells `sharing.failed.return.events` with the sentence of the reason in an alert ````` became ````` tells `sharing.failed.return.events` with the sentence of the reason after a failed end in an alert `````
-- ````` in each of the three phases and for both reasons: the sentence, ````` became ````` in each of the three phases and for both reasons: the sentence (after a failed end it speaks of ending), `````
+- ````` in each of the three phases and for both reasons: the sentence, ````` became ````` in each of the three phases and for both reasons: the sentence (for `eventsNotSaved` after a failed end `sharing.blocked.eventsNotSaved.end`; `calendarSignIn` has one for all three), `````
 
 ## Actor and model
 
