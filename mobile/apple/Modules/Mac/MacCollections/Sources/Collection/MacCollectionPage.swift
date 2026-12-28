@@ -40,7 +40,7 @@ struct MacCollectionPage: View {
     @State private var isDropping = false
     @State private var deletion: PendingDeletion?
     /// Where an item the shared layer was asked to open is to open, once it says which one it is.
-    @State private var opening: Opening?
+    @State private var openings: [Opening] = []
 
     // MARK: - Init
     /// - Parameters:
@@ -293,7 +293,7 @@ private extension MacCollectionPage {
         // The person's own health record in a shared project opens as the original, which the shared layer finds.
         if spaceId != nil, databaseKey == "healthRecords" {
             // The keys held at the click; by the time of the answer they are released.
-            opening = Opening(disposition: disposition ?? MacDisposition.requested)
+            openings.append(Opening(disposition: disposition ?? MacDisposition.requested))
             return send(.openItem(id: row.id))
         }
         let destination = MacDestination.item(
@@ -323,8 +323,9 @@ private extension MacCollectionPage {
         case .openItem(let id, let databaseKey, let named):
             // The shared layer names the tenant; none is the person's own.
             let destination = MacDestination.item(id: id, databaseKey: databaseKey, spaceId: named)
-            if let asked = opening {
-                opening = nil
+            // Every click is answered once, so a click keeps its own way of opening while an earlier one waits.
+            if !openings.isEmpty {
+                let asked = openings.removeFirst()
                 return navigator.open(destination, asked.disposition ?? destination.naturalDisposition)
             }
             let made = work.created(id) {

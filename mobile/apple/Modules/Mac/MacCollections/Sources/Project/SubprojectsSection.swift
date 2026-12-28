@@ -54,7 +54,6 @@ struct SubprojectsSection: View {
         }
         .toggleStyle(.switch)
         .controlSize(.mini)
-        .disabled(readOnly)
         .help(Text("project.onlyThis.footer", bundle: .module))
         .accessibilityIdentifier(MacCollectionsIdentifiers.onlyThisProject)
     }

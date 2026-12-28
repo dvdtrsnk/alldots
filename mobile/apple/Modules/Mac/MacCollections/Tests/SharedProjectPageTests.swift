@@ -94,12 +94,15 @@ final class SharedProjectPageTests: XCTestCase {
         }
         try await host.wait { tile() != nil }
         tile().map(SharedPageHost.press)
-        try await host.wait { model.actions.contains(.openItem(id: "copy")) }
+        tile().map(SharedPageHost.press)
+        try await host.wait { model.actions.filter { $0 == .openItem(id: "copy") }.count == 2 }
         XCTAssertEqual(recording.calls, [])
         model.emit(.openItem(itemId: "own", databaseKey: "healthRecords", spaceId: nil))
-        try await host.wait { !recording.calls.isEmpty }
+        model.emit(.openItem(itemId: "own", databaseKey: "healthRecords", spaceId: nil))
+        try await host.wait { recording.calls.count == 2 }
         let original = MacDestination.item(id: "own", databaseKey: "healthRecords", spaceId: nil)
-        XCTAssertEqual(recording.calls, [.open(original, original.naturalDisposition)])
+        let opened = RecordingMacNavigator.Call.open(original, original.naturalDisposition)
+        XCTAssertEqual(recording.calls, [opened, opened])
     }
 
     // MARK: - Question before a move
@@ -215,6 +218,11 @@ final class SharedProjectPageTests: XCTestCase {
         XCTAssertFalse(host.identifiers().contains(MacCollectionsIdentifiers.originPrefix + "locked"))
         let title = host.nodes().first { $0.accessibilityIdentifier?() == MacCollectionsIdentifiers.itemTitle }
         XCTAssertEqual(title?.accessibilityRole?(), .staticText)
+        // It only filters what the page shows.
+        let filter = host.nodes().first {
+            $0.accessibilityIdentifier?() == MacCollectionsIdentifiers.onlyThisProject
+        }
+        XCTAssertEqual(filter?.isAccessibilityEnabled?(), true)
         for node in host.nodes() where [locked, own].contains(node.accessibilityIdentifier?() ?? "") {
             SharedPageHost.press(node)
         }
