@@ -50,7 +50,7 @@ import {
   listSharedProjectPlaces,
   type SharedProjectPlace,
 } from "../projects/sharedProjectPlacesStore.js";
-import { bringPages } from "./returnPages.js";
+import { bringPages, readWaitingOriginals } from "./returnPages.js";
 import { COMPANIES_PROPERTY_KEY, insertReturnedValues } from "./returnedValuesStore.js";
 import { settleReturnedValueLinks } from "./returnValueLinks.js";
 import { insertReturnedEdges, readPointerEdges } from "./returnEdges.js";
@@ -123,8 +123,11 @@ export const moveBackFromSpace: TransferStep = {
  * write left in the space since, and changes neither the space nor the transfer.
  */
 export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, "pool" | "transfer" | "hold">) {
-  const unknown = await runInTenant(transfer.personalTenantId, () =>
-    withTransaction(pool, async (client) => [...(await listUnclassified(client)), ...listUnclassifiedTasks()]),
+  const { unknown, waiting } = await runInTenant(transfer.personalTenantId, () =>
+    withTransaction(pool, async (client) => ({
+      unknown: [...(await listUnclassified(client)), ...listUnclassifiedTasks()],
+      waiting: await readWaitingOriginals(client, transfer),
+    })),
   );
   if (unknown.length > 0) throw new Error(`The move of a project does not know: ${unknown.join(", ")}`);
   const first = transfer.state === "preparing";
@@ -135,7 +138,7 @@ export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, 
       await lockTrashPurge(half.client);
       // Before the content leaves: no copy of a health record comes to the owner.
       health = await endSharedHealthRecords(half.client, half.transfer.ownerUserId);
-      const content = await takeSpaceContent(half);
+      const content = await takeSpaceContent(half, waiting);
       await publishSyncReset(half.client);
       if (first) await endSpace(half);
       return content;

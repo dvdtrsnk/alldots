@@ -132,3 +132,19 @@ export function afterEachStatement(target: Pool, work: (statement: string) => Pr
     return result;
   });
 }
+
+/** `target` on which `work` gets the rows of every answer in a transaction that sent a statement containing `text`. */
+export function readingAnswersAfter(target: Pool, text: string, work: (rows: readonly unknown[]) => void): Pool {
+  return interceptingQueries(target, () => {
+    let sent = false;
+    return async (statement, run) => {
+      if (typeof statement === "string" && statement.includes(text)) sent = true;
+      const result = await run();
+      if (sent && typeof result === "object" && result !== null && "rows" in result && Array.isArray(result.rows)) {
+        work(result.rows);
+      }
+      if (statement === "COMMIT" || statement === "ROLLBACK") sent = false;
+      return result;
+    };
+  });
+}
