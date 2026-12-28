@@ -14,6 +14,7 @@ export {
 export {
   adaptItemValues,
   readRequestTranslation,
+  saveFollowedAreas,
   translateText,
   translateValue,
   type RequestTranslation,
