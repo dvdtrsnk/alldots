@@ -10,6 +10,9 @@ struct StackDepth: Equatable {
     let stack: UUID
     let count: Int
     let hasSheet: Bool
+}
+
+extension StackDepth {
 
     @MainActor
     init(_ navigator: Navigator) {

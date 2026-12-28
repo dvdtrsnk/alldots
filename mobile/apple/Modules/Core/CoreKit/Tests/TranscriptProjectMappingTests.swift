@@ -16,7 +16,7 @@ final class TranscriptProjectMappingTests: XCTestCase {
                 projects: [
                     SharedSDK.ProjectRef(
                         id: "p1", title: "Chata", color: nil, parentId: nil, ancestors: [], spaceId: "s1",
-                        isShared: true, readOnly: false
+                        isShared: true, readOnly: false, eventColor: nil
                     )
                 ],
                 phase: shared

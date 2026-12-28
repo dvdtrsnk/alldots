@@ -147,8 +147,12 @@ private extension CalendarListScreen {
             Section {
                 ForEach(rows) { CalendarListRow(calendar: $0, send: send) }
             } header: {
-                Text(space.name)
-                    .accessibilityIdentifier(CalendarSheetIdentifiers.calendarSpace(space.id))
+                HStack(spacing: 4) {
+                    Text(space.name)
+                    SharedProjectMark()
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(CalendarSheetIdentifiers.calendarSpace(space.id))
             }
         }
     }

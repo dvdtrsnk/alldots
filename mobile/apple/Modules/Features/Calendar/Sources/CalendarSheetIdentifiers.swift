@@ -74,6 +74,11 @@ enum CalendarSheetIdentifiers {
     static let newItemUrl = "newItem.url"
     static let newItemFlag = "newItem.flag"
     static let newItemSpace = "newItem.space"
+    static let newItemProject = "newItem.project"
+    static let newItemProjectNone = "newItem.project.none"
+    /// Followed by the project's id.
+    static let newItemProjectRowPrefix = "newItem.project."
+    static let newItemAssignees = "newItem.assignees"
 
     /// A calendar of the new item's calendar chooser, by the calendar's id.
     static func newItemCalendarOption(_ id: String) -> String { "newItem.calendar.option.\(id)" }

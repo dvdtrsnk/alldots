@@ -59,6 +59,22 @@ Exact changes in `issues/items/sp-5c245428-a287-4510-a69a-8b09b356ad28.md`:
 - ````` the epic has seventeen. ````` became ````` the epic has twenty-two. `````
 - ````` sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 of epic 13 comes before ````` became ````` The review in 09/09 found five defects, which it waits for: sp-c0049ebc-bc8d-49e3-b05b-668db8bdd34d (18/22, a page back at a former owner), sp-86dc6b01-ab40-4a41-9f14-97c143375a75 (19/22, a refused deletion of an account), sp-342ad9ca-d0f4-418f-876d-e0fd02c9c2a7 (20/22, late areas, after 13/01), sp-08e66a87-9cf5-4c75-a7db-632a64fd3731 (21/22, a deleted day of another project) and sp-e0cd3e2e-4e72-43d8-8f73-494a92c7fc77 (22/22, the documents a return carries, after 18/22 and 13/01). 18, 19 and 21 start at once, and nothing in epic 13 waits for the five. They share files with issues of epic 13 that may run beside them: `returnMove.ts` (18 with 13/01), `membershipsStore.ts` (19 with 13/02), `eventsReturn.ts` (21 with 13/03), and `returnPages.ts`, `returnTake.ts` and `returnMove.ts` (18 and 22 with 13/13). This is an accepted exception to the rule on overlapping `## Touches`: each repairs functions of its own, a block would hold a repair of lost data or a whole epic, and whoever merges second takes the base in and runs the tests of the shared file again. sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 of epic 13 comes before `````
 
+## The audit of the five issues, and one cell of the architecture (2026-12-28)
+
+Question: step 5 asks for the audit of Phase 5 on each issue of a finding, and the five issues of 2026-12-28 had another one. And the exit check found a cell of `docs/architecture/data-model-and-writes.md` that says less than the code does, in a file outside *Touches*. Agreed by the controller.
+
+- **The audits that were made count** (chosen by the controller), for these five alone: that of the decision agent before the approval (first section above) and that of two fresh subagents on the merged diffs. *Phase 5 now* is rejected: it audits a text before it is built, and the five are built or being built. *Dropping the audit from the step* is rejected: an issue of a later finding still gets it.
+- **The cell is corrected here** (chosen). It says that the return deletes the originals of the items purged in the space. `dropOriginalsOfPurgedItems` in `projectTransfer/returnMove.ts` takes only the items whose pages the share into this space took (`takeSharedPageItems`), so the original of an earlier share stays detached when its item is purged. *An issue of its own* is rejected for one sentence. *Deleting those too* is rejected here: this issue changes no product code, and no route reads a detached document.
+
+Exact changes:
+
+- ````` SKILL.md` Phase 5 says, and added to ````` became ````` SKILL.md` Phase 5 says (for the five issues of 2026-12-28 the audit of the decision agent and that of two fresh subagents on the merged diffs count as this), and added to `````
+- ````` the measurements, the review, the limits. Run ````` became ````` the measurements, the review, the limits. Correct the cell of `docs.detached_item_id` in `docs/architecture/data-model-and-writes.md`: once the returned pages have their originals back, a return deletes the originals its own share made that are left; the original of an earlier share stays detached. Run `````
+- ````` - issues/items/, issues/handovers/, issues/decisions/ ````` became ````` - issues/items/, issues/handovers/, issues/decisions/⏎- docs/architecture/data-model-and-writes.md (the cell of `docs.detached_item_id`) `````
+- ````` the records and the issues of findings. ````` became ````` the records and the issues of findings, and the one cell of step 6. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+
+Actor of *The audit of the five issues, and one cell of the architecture*: the same, 2026-12-28.

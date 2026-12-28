@@ -26,6 +26,10 @@ struct NewItemForm: Equatable {
     var calendarId = ""
     /// The space a task is put in; empty for the person's own tasks. An event goes where its calendar is.
     var spaceId = ""
+    /// The project of the new item, empty for none; it decides the item's tenant.
+    var projectId = ""
+    /// Whom a new task of a shared project is for, `nil` leaving it to the maker.
+    var assignees: [String]?
     var notes = ""
     var url = ""
     /// Minutes before the start an event alerts, `nil` for no alert.
@@ -85,8 +89,64 @@ struct NewItemForm: Equatable {
             repeatRule: repeatRule,
             flagged: !isEvent && flagged,
             repeatEnd: isEvent && repeatRule != .never ? repeatEnd ?? "" : "",
-            spaceId: isEvent ? "" : spaceId
+            spaceId: isEvent ? "" : spaceId,
+            projectId: projectId,
+            assignees: isEvent ? nil : assignees
         )
+    }
+
+    /// The chosen project when it is a shared one's, whose tenant the item is then made in.
+    func sharedProject(in projects: [ProjectRef]) -> ProjectRef? {
+        projects.first { $0.id == projectId && $0.spaceId != nil }
+    }
+
+    /// Puts the item in another project. A project of another tenant, and none, forgets the people picked, who are
+    /// members of the tenant left. The chosen space and calendar are kept for when the project is taken away again.
+    mutating func setProject(_ id: String, in projects: [ProjectRef]) {
+        if Self.space(of: id, in: projects) != Self.space(of: projectId, in: projects) { assignees = nil }
+        projectId = id
+    }
+
+    /// The space the form shows as chosen: none under a project of the person's own, whose task is their own.
+    func shownSpaceId(in projects: [ProjectRef]) -> String {
+        isOwn(projectId, in: projects) ? "" : spaceId
+    }
+
+    /// The calendar the form shows as chosen, empty for the default one, which also stands in for a space's calendar
+    /// under a project of the person's own.
+    func shownCalendarId(in projects: [ProjectRef], groups: [NewItemCalendarGroup]) -> String {
+        isOwn(projectId, in: projects) && Self.isSpaceCalendar(calendarId, in: groups) ? "" : calendarId
+    }
+
+    /// Puts a task in a space, which takes the place of a project of the person's own.
+    mutating func setSpace(_ id: String, in projects: [ProjectRef]) {
+        spaceId = id
+        if !id.isEmpty && isOwn(projectId, in: projects) { projectId = "" }
+    }
+
+    /// Puts an event on a calendar; a space's calendar takes the place of a project of the person's own.
+    mutating func setCalendar(_ id: String, in projects: [ProjectRef], groups: [NewItemCalendarGroup]) {
+        calendarId = id
+        if Self.isSpaceCalendar(id, in: groups) && isOwn(projectId, in: projects) { projectId = "" }
+    }
+
+    private func isOwn(_ id: String, in projects: [ProjectRef]) -> Bool {
+        projects.contains { $0.id == id && $0.spaceId == nil }
+    }
+
+    private static func isSpaceCalendar(_ id: String, in groups: [NewItemCalendarGroup]) -> Bool {
+        groups.contains { group in group.space != nil && group.calendars.contains { $0.id == id } }
+    }
+
+    /// A chosen project that is gone leaves the item without one; what was typed stays.
+    mutating func keep(_ projects: [ProjectRef], previous: [ProjectRef]) {
+        guard !projectId.isEmpty, !projects.contains(where: { $0.id == projectId }) else { return }
+        if Self.space(of: projectId, in: previous) != nil { assignees = nil }
+        projectId = ""
+    }
+
+    private static func space(of id: String, in projects: [ProjectRef]) -> String? {
+        projects.first { $0.id == id }?.spaceId
     }
 
     /// Moves the start and keeps the duration, so the end follows; the end stops at the last time of the day.

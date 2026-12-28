@@ -103,6 +103,8 @@ private extension EventSheet {
 
     var details: some View {
         TasksScreenFactory.details(
+            kind: target.kind,
+            itemId: target.id,
             makeModel: { [composition, target] in
                 composition.models(in: target.space).makeItemDetails(kind: target.kind, itemId: target.id)
             },

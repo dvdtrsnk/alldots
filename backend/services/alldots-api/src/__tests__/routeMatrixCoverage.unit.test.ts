@@ -189,6 +189,7 @@ describe("ROUTE_MATRIX coverage of the mounted routes", () => {
       () => resolveModuleRuleKinds(moduleRegistry),
       createGenericApplicationService(pool, resolver),
       resolver,
+      () => {},
     );
   });
 

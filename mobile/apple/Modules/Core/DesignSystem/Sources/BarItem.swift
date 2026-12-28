@@ -83,6 +83,8 @@ public struct BarMenuEntry {
     let isDestructive: Bool
     /// Whether the entry shows a checkmark; `nil` for an entry that is not a choice.
     let isSelected: Bool?
+    /// What VoiceOver reads where the title says less than the entry shows.
+    let accessibilityLabel: String?
     let kind: Kind
 
     // MARK: - Init
@@ -92,6 +94,7 @@ public struct BarMenuEntry {
         systemImage: String? = nil,
         isDestructive: Bool = false,
         isSelected: Bool? = nil,
+        accessibilityLabel: String? = nil,
         action: @escaping @MainActor () -> Void
     ) -> BarMenuEntry {
         BarMenuEntry(
@@ -100,6 +103,7 @@ public struct BarMenuEntry {
             systemImage: systemImage,
             isDestructive: isDestructive,
             isSelected: isSelected,
+            accessibilityLabel: accessibilityLabel,
             kind: .action(action)
         )
     }
@@ -119,6 +123,7 @@ public struct BarMenuEntry {
             systemImage: systemImage,
             isDestructive: false,
             isSelected: nil,
+            accessibilityLabel: nil,
             kind: .group(inline: inline, entries)
         )
     }
@@ -147,7 +152,7 @@ extension BarMenuEntry {
     static func signature(of entries: [BarMenuEntry]) -> String {
         entries.map { entry in
             let head = "\(entry.id)|\(entry.title)|\(entry.systemImage ?? "")|\(entry.isDestructive)"
-                + "|\(entry.isSelected.map(String.init) ?? "")"
+                + "|\(entry.isSelected.map(String.init) ?? "")|\(entry.accessibilityLabel ?? "")"
             switch entry.kind {
             case .action: return head
             case .group(let inline, let children): return "\(head)|\(inline)[\(signature(of: children))]"

@@ -48,10 +48,10 @@ final class HabitsViewModelTests: XCTestCase {
     func testTheTaskEffectOpensTheTaskOnceAlsoWhenRaisedBeforeObservation() async throws {
         let model = ScriptedHabitsScreenModel(state: HabitsState())
         let viewModel = HabitsViewModel(model: model, router: RouterSpy())
-        model.emit(.showTask(itemId: "item-1"))
+        model.emit(.showTask(itemId: "item-1", spaceId: "s1"))
         let observer = Task { await viewModel.observe() }
         defer { observer.cancel() }
-        try await eventually { viewModel.openedTask == "item-1" }
+        try await eventually { viewModel.openedTask == OpenedHabitTask(itemId: "item-1", spaceId: "s1") }
         viewModel.openedTask = nil
         observer.cancel()
         let second = Task { await viewModel.observe() }
@@ -64,8 +64,11 @@ final class HabitsViewModelTests: XCTestCase {
     func testTheDetailsOfATaskComeFromTheRouter() {
         let router = RouterSpy()
         let viewModel = HabitsViewModel(model: ScriptedHabitsScreenModel(state: HabitsState()), router: router)
-        _ = viewModel.taskDetails("item-2")
-        XCTAssertEqual(router.tasks, ["item-2"])
+        _ = viewModel.taskDetails(OpenedHabitTask(itemId: "item-2", spaceId: nil))
+        _ = viewModel.taskDetails(OpenedHabitTask(itemId: "item-3", spaceId: "s1"))
+        XCTAssertEqual(router.tasks, [
+            OpenedHabitTask(itemId: "item-2", spaceId: nil), OpenedHabitTask(itemId: "item-3", spaceId: "s1")
+        ])
     }
 }
 
@@ -73,10 +76,10 @@ final class HabitsViewModelTests: XCTestCase {
 @MainActor
 private final class RouterSpy: HabitsRouting {
 
-    var tasks: [String] = []
+    var tasks: [OpenedHabitTask] = []
 
-    func taskDetails(taskId: String) -> AnyView {
-        tasks.append(taskId)
+    func taskDetails(taskId: String, spaceId: String?) -> AnyView {
+        tasks.append(OpenedHabitTask(itemId: taskId, spaceId: spaceId))
         return AnyView(EmptyView())
     }
 }

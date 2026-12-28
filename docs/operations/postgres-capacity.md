@@ -24,6 +24,17 @@ Measured on PostgreSQL 16.15: `postgres -C shared_memory_size` reports 143 MB wi
 `max_locks_per_transaction=64` and 233 MB with 2048, so the setting costs about 90 MB of shared
 memory.
 
+## Connections of the API
+
+`ALLDOTS_API_POOL_SIZE` (the `settings` group, 5 to 100, 10 when unset) is the most connections the request pool of
+`alldots-api` opens. The listening connections of the sync server, of the tenant deactivation listener and of the
+queue worker come out of it and are held, and requests and jobs share the rest; a request that finds none free waits
+up to 10 s and then fails. `GET /api/sync/connect` and `POST /api/batch-read` read one tenant after the other, so
+one of them holds at most one connection at a time, however many tenants it names.
+
+The process holds further connections outside this pool: up to 4 of the read-aloud guard pool, and those of the
+other services. All of them together have to stay under `max_connections`.
+
 ## Watching use
 
 ```sql

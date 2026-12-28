@@ -116,7 +116,7 @@ extension TrailingBarItemsBridge {
             let image = entry.systemImage.flatMap { UIImage(systemName: $0) }
             switch entry.kind {
             case .action:
-                return UIAction(
+                let action = UIAction(
                     title: entry.title,
                     image: image,
                     attributes: entry.isDestructive ? .destructive : [],
@@ -124,6 +124,8 @@ extension TrailingBarItemsBridge {
                 ) { [handlers] _ in
                     MainActor.assumeIsolated { handlers.run[path]?() }
                 }
+                action.accessibilityLabel = entry.accessibilityLabel
+                return action
             case .group(let inline, let children):
                 return UIMenu(
                     title: entry.title,

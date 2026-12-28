@@ -123,4 +123,26 @@ final class CalendarSheetsCopyTests: XCTestCase {
         XCTAssertEqual(Set(messages).count, kinds.count)
         XCTAssertFalse(messages.contains { $0.hasPrefix("sheets.") }, "A message must come from the Sheets catalog")
     }
+
+    func testTheWordsOfTheProjectOfANewItemAreInEnglishAndCzech() throws {
+        let keys = [
+            "newItem.project", "newItem.project.none", "newItem.project.search", "newItem.project.noMatch",
+            "calendars.detail.hint.space"
+        ]
+        for key in keys {
+            var words: [String] = []
+            for language in ["en", "cs"] {
+                let path = try XCTUnwrap(Bundle.calendarFeature.path(forResource: language, ofType: "lproj"))
+                let bundle = try XCTUnwrap(Bundle(path: path))
+                words.append(bundle.localizedString(forKey: key, value: "<missing>", table: "Sheets"))
+            }
+            XCTAssertFalse(words.contains("<missing>"), key)
+            XCTAssertNotEqual(words[0], words[1], key)
+        }
+    }
+}
+
+extension Bundle {
+
+    fileprivate static var calendarFeature: Bundle { Bundle(for: NewItemViewModel.self) }
 }

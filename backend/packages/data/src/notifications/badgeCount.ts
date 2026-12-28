@@ -4,6 +4,7 @@ import { countOpenInboxCards } from "../inbox/openInboxCount.js";
 import { countPendingApprovalRequests } from "../mcp/approvalRequestsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { acrossUserTenants, inPersonalTenantOf } from "../tenancy/userTenants.js";
+import { leaveOutFailedSpace } from "./failedSpace.js";
 import { getNotificationPreferences } from "./notificationPreferencesStore.js";
 
 export interface BadgeCounts {
@@ -24,11 +25,15 @@ async function loadTenantBadgeCounts(client: PoolClient, userId: string): Promis
 
 /**
  * The user's counts summed over their personal tenant and every space they are an active member of, read one tenant
- * at a time. Shared by `GET /api/badge-counts` and `computeBadgeForUser` so preview and device badge agree.
+ * at a time. A space that cannot be read is logged and counts as nothing. Shared by `GET /api/badge-counts` and
+ * `computeBadgeForUser` so preview and device badge agree.
  */
 export async function loadBadgeCounts(pool: Pool, userId: string): Promise<BadgeCounts> {
-  const perTenant = await acrossUserTenants(pool, userId, () =>
-    withTransaction(pool, (client) => loadTenantBadgeCounts(client, userId)),
+  const perTenant = await acrossUserTenants(
+    pool,
+    userId,
+    () => withTransaction(pool, (client) => loadTenantBadgeCounts(client, userId)),
+    leaveOutFailedSpace,
   );
   return perTenant.reduce<BadgeCounts>(
     (sum, { value }) => ({

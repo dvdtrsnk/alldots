@@ -38,7 +38,9 @@ extension ItemDetailsScreen {
     private var hasNoEnd: Bool { controls.offersDayTime && state.timeFrom != nil && state.timeTo == nil }
 
     /// Shown only while the Reminder row is, so the footer never explains a row that is not there.
-    private var ringsAsAlarm: Bool { state.date != nil && state.reminder == .alarm }
+    private var ringsAsAlarm: Bool {
+        state.offersReminder && state.date != nil && state.reminder == .alarm
+    }
 
     /// Shown only while the Repeat row is, so the footer never explains a row that is not there.
     private var repeatLock: RepeatLock? {
@@ -91,24 +93,27 @@ extension ItemDetailsScreen {
             }
         }
         if state.date != nil {
-            if controls.offersRecurrence { recurrenceRows }
-            reminderRow
+            recurrenceRows
+            if state.offersReminder { reminderRow }
         }
     }
 
-    /// The repeat, the habit and the skip of an occurrence; a task of a space has no habit.
+    /// The repeat, the habit and the skip of an occurrence. A member who can only read sees the habit switch off and
+    /// has no repeat or skip to use.
     @ViewBuilder private var recurrenceRows: some View {
-        Group {
-            if state.repeatLock == nil {
-                NavigationLink(value: ItemDetailsPage.repeats) { repeatRow }
-                    .disabled(!controls.canEdit)
-            } else {
-                // A locked repeat is read only: no chevron, greyed, explained in the footer.
-                repeatRow.foregroundStyle(.secondary)
+        if controls.offersRecurrence {
+            Group {
+                if state.repeatLock == nil {
+                    NavigationLink(value: ItemDetailsPage.repeats) { repeatRow }
+                        .disabled(!controls.canEdit)
+                } else {
+                    // A locked repeat is read only: no chevron, greyed, explained in the footer.
+                    repeatRow.foregroundStyle(.secondary)
+                }
             }
+            .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
         }
-        .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
-        if state.canTrackHabit && controls.offersHabits { habitRow.disabled(!controls.canEdit) }
+        if state.canTrackHabit { habitRow.disabled(!controls.canEdit) }
         if state.canSkipOccurrence && controls.canEdit {
             Button {
                 skipping = true
@@ -244,17 +249,7 @@ extension ItemDetailsScreen {
 
     var relationsSection: some View {
         Section {
-            linked(subject: .project, link: state.projectLink) {
-                NavigationLink(value: ItemDetailsPage.project) {
-                    LabeledContent {
-                        Text(state.project?.title ?? String(localized: "details.none", bundle: .module))
-                    } label: {
-                        rowLabel("details.project", symbol: "folder", tint: .purple)
-                    }
-                }
-                .disabled(!controls.canEdit)
-                .accessibilityIdentifier(TasksIdentifiers.detailsProject)
-            }
+            linked(subject: .project, link: state.projectLink) { projectRow }
             linked(subject: .people, link: state.peopleLink) {
                 NavigationLink(value: ItemDetailsPage.people) {
                     LabeledContent {
@@ -268,6 +263,32 @@ extension ItemDetailsScreen {
             }
             if isEvent { companyRow }
             if !isEvent { flagRow }
+        }
+    }
+
+    /// The project of the item. While a move to another tenant is on its way the row waits with it.
+    @ViewBuilder private var projectRow: some View {
+        if state.move.working || state.move.preparing {
+            HStack {
+                projectContent
+                ProgressView()
+            }
+            .accessibilityIdentifier(TasksIdentifiers.detailsProject)
+        } else {
+            NavigationLink(value: ItemDetailsPage.project) { projectContent }
+                .disabled(!controls.canEdit)
+                .accessibilityIdentifier(TasksIdentifiers.detailsProject)
+        }
+    }
+
+    private var projectContent: some View {
+        LabeledContent {
+            HStack(spacing: 4) {
+                Text(state.project?.title ?? String(localized: "details.none", bundle: .module))
+                if state.project?.isShared == true { SharedProjectMark() }
+            }
+        } label: {
+            rowLabel("details.project", symbol: "folder", tint: .purple)
         }
     }
 

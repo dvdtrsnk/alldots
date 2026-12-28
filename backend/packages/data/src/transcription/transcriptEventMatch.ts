@@ -1,4 +1,7 @@
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
+import { inSharedSpace } from "../calendar/sharedEventMailSpace.js";
+import { withTransaction } from "../db/pool.js";
+import { listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
 import { z } from "zod";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
@@ -23,7 +26,7 @@ import { expandEventOccurrences, readLiveEventSeries } from "../calendar/eventOc
 import { eventRecurrenceOccursOn } from "../calendar/eventRecurrenceRule.js";
 import { readEventSeries } from "../calendar/eventSeries.js";
 import { createCalendarTimelineLookups } from "../calendar/timelineLookups.js";
-import { getTenantLocale } from "../auth/usersStore.js";
+import { getTenantKind, getTenantLocale, getTenantUserId } from "../auth/usersStore.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import type { ItemRow } from "../types.js";
 import { renderMeetingNotes, parseStoredMeetingNotes } from "./meetingNotesRendering.js";
@@ -56,6 +59,8 @@ export interface MatchTranscriptToEventInput {
   transcriptId: string;
   /** The recording ends this long after the transcript's `date`. */
   durationSeconds: number;
+  /** The recording also overlaps an Event of a shared project of the person (`recordingOverlapsSharedEvent`). */
+  overlapsSharedEvent?: boolean;
 }
 
 /**
@@ -559,8 +564,45 @@ async function lockTranscript(client: PoolClient, transcriptId: string): Promise
 }
 
 /**
+ * Whether the transcript's recording overlaps a meeting or standup of a shared project the user of the personal tenant
+ * in scope is a member of, by the rule of their own Events, each space read in its own time zone. `false` in any other
+ * tenant and for a transcript without a recording date. Called with no transaction open.
+ */
+export async function recordingOverlapsSharedEvent(pool: Pool, input: MatchTranscriptToEventInput): Promise<boolean> {
+  const own = await withTransaction(pool, async (client) => {
+    if ((await getTenantKind(client)) !== "personal") return null;
+    const transcriptsDatabaseId = await requireDatabaseId(client, TRANSCRIPTS_MODULE_ID);
+    const transcript = await itemsStore.getItemById(client, transcriptsDatabaseId, input.transcriptId);
+    const startMs = parseRecordingStart(transcript?.properties.date);
+    const userId = await getTenantUserId(client);
+    return startMs === null || userId === null
+      ? null
+      : { userId, startMs, spaces: await listActiveSpaceMemberships(client, userId) };
+  });
+  if (own === null) return false;
+  const recording = { startMs: own.startMs, endMs: own.startMs + input.durationSeconds * 1000 };
+  for (const { tenantId } of own.spaces) {
+    const overlaps = await inSharedSpace(pool, tenantId, own.userId, async (client) => {
+      const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+      if (!events) return false;
+      const clock = await getCalendarClock(client);
+      return (
+        (await listOverlappingEvents(client, events.id, recording, clock)).length > 0 ||
+        (await listVirtualOccurrences(client, events.id, recording, clock)).length > 0
+      );
+    });
+    if (overlaps === true) return true;
+  }
+  return false;
+}
+
+/**
  * Pipeline step `match`: mechanical, no model call. Runs in the caller's transaction and row-locks the
  * transcript first, so concurrent runs serialize and every check still holds when the write lands.
+ *
+ * A recording that overlaps a shared project's Event is never linked directly: alone it is `unlinked`, with Events of
+ * one's own it is `ambiguous`. The overlap is what the caller read before this transaction: the spaces' rows are not
+ * locked by it.
  *
  * A re-run never writes a second edge or card. An edge to a trashed Event is no link; that Event is held
  * `FOR SHARE`, so its restore waits for this transaction. One stored candidate and no virtual one is
@@ -579,7 +621,10 @@ export async function matchTranscriptToEvent(
   if (typeof open === "string") return open;
 
   const [onlyCandidate] = open.events;
-  if (open.events.length === 1 && onlyCandidate && open.occurrences.length === 0) {
+  const overlapsShared = input.overlapsSharedEvent === true;
+  // The recording may be the shared Event's: it is neither linked here nor proposed as a new meeting.
+  if (overlapsShared && open.events.length + open.occurrences.length === 0) return "unlinked";
+  if (!overlapsShared && open.events.length === 1 && onlyCandidate && open.occurrences.length === 0) {
     await releaseTrashedEventEdges(client, { eventPropertyId: open.eventPropertyId, transcriptId: transcript.id });
     await createRelationWithClient(client, {
       relationPropertyId: open.eventPropertyId,

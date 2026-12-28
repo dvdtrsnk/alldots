@@ -671,8 +671,8 @@ describe("the link of a mail thread to a project of a space", () => {
   describe("the thread's personal project", () => {
     interface ProjectSource {
       name: string;
-      /** Gives the linked thread a reason for one personal project and returns that project. */
-      assign: (world: MailProjectTreeWorld, thread: { threadId: string; threadItemId: string }) => Promise<string>;
+      /** Gives the linked thread a reason for one personal project. */
+      assign: (world: MailProjectTreeWorld, thread: { threadId: string; threadItemId: string }) => Promise<void>;
     }
     const answering = (projectId: string | null): AiGatewayClientPort => ({
       complete: async () => ({ content: { projectId, confidence: 0.95 }, usage: { inputTokens: 1, outputTokens: 1 } }),
@@ -686,8 +686,7 @@ describe("the link of a mail thread to a project of a space", () => {
           const triaged = await world.tree.run(() =>
             triageThreadProject({ pool, gateway: answering(project) }, thread.threadItemId),
           );
-          expect(triaged).toBe("assigned");
-          return project;
+          expect(triaged).toBe("leftForShared");
         },
       },
       {
@@ -698,8 +697,7 @@ describe("the link of a mail thread to a project of a space", () => {
           const triaged = await world.tree.run(() =>
             triageThreadProject({ pool, gateway: answering(null) }, thread.threadItemId),
           );
-          expect(triaged).toBe("assignedFromSignals");
-          return project;
+          expect(triaged).toBe("leftForShared");
         },
       },
       {
@@ -710,20 +708,19 @@ describe("the link of a mail thread to a project of a space", () => {
           await world.addProjectToCompany(project, company);
           await world.setThreadCompany(thread.threadItemId, company);
           await world.runPropagation();
-          return project;
         },
       },
     ];
 
-    it.each(sources)("comes from $name for a thread with a link too, and leaves the link", async ({ assign }) => {
+    it.each(sources)("does not come from $name for a thread with a link, and leaves the link", async ({ assign }) => {
       const world = await createMailProjectTreeWorld(pool, admin, owner.tenantId);
       const thread = await world.receive({ from: "jana@acme.test" });
       await link(thread.threadId, garden);
       expect(await world.threadProjects(thread.threadItemId)).toEqual([]);
 
-      const project = await assign(world, thread);
+      await assign(world, thread);
 
-      expect(await world.threadProjects(thread.threadItemId)).toEqual([project]);
+      expect(await world.threadProjects(thread.threadItemId)).toEqual([]);
       expect(await spaceProjectOf(thread.threadId)).toEqual({ spaceId, projectId: garden });
     });
   });

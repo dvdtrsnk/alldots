@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import NoteEditor
 import SwiftUI
 
@@ -31,10 +32,10 @@ struct ItemDetailsScreen<Principal: View>: View {
     @Environment(\.dismiss)
     private var dismiss
     @State var path: [ItemDetailsPage] = []
-    @State private var confirmingDelete = false
+    @State var confirmingDelete = false
     /// Set by the skip button until the occurrence moves or a notice is dismissed, so a refused skip is explained.
     @State var skipping = false
-    @State private var showingHistory = false
+    @State var showingHistory = false
     @State var showingInvitees = false
     @State var showingMembers = false
     @State var showingShare = false
@@ -93,6 +94,14 @@ struct ItemDetailsScreen<Principal: View>: View {
                 .navigationDestination(for: ItemDetailsPage.self) { page in pageView(page) }
                 .noteFormatBar(descriptionFocus)
         }
+        // On the stack and not on a page of it, so that it survives the page the choice was made on leaving.
+        .itemMoveQuestion(
+            viewModel.state.move,
+            isReady: !isShowingSheet && path.isEmpty,
+            confirm: { viewModel.send(.confirmMove) },
+            dismiss: { viewModel.send(.dismissMove) }
+        )
+        .holdsScreen(holds)
         .alert(
             Text("tasks.notice.title", bundle: .module),
             isPresented: noticeShown,
@@ -375,23 +384,4 @@ private extension ItemDetailsScreen {
             InvitedPage(attendance: state.attendance, opensPeople: viewModel.opensPeople, send: viewModel.send)
         }
     }
-}
-
-// MARK: - Preview
-#Preview("Task") {
-    ItemDetailsScreen(
-        viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewTask)),
-        makeNote: ItemDetailsState.previewNote,
-        makeInvitees: ItemDetailsState.previewInvitees,
-        makeMembers: ItemDetailsState.previewMembers
-    )
-}
-
-#Preview("Event") {
-    ItemDetailsScreen(
-        viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewEvent)),
-        makeNote: ItemDetailsState.previewNote,
-        makeInvitees: ItemDetailsState.previewInvitees,
-        makeMembers: ItemDetailsState.previewMembers
-    )
 }

@@ -90,6 +90,8 @@ import { sendJson } from "./adapter/http.js";
 import { createClientIpThrottle, type ClientIpThrottle } from "./clientIpThrottle.js";
 import { createSharedProjectRoutes } from "./sharedProjectsHandler.js";
 import { createSpaceRoutes } from "./spacesHandler.js";
+import { createSyncConnectRoutes } from "./syncConnectHandler.js";
+import { createBatchReadRoutes, type Dispatch } from "./batchReadHandler.js";
 import { createProjectSharingRoutes } from "./projectSharingHandler.js";
 import { createSpaceMembersRoutes } from "./spaceMembersHandler.js";
 import { createMailContentProviders } from "./mailSyncAdapters.js";
@@ -156,6 +158,8 @@ export function createResourceRouteDefinitions(
   heartbeatRuleKinds: () => Promise<HeartbeatRuleKindRegistry>,
   genericApplicationService: GenericApplicationPort,
   collectionMetadataResolver: CollectionMetadataResolver,
+  /** Serves each entry of `POST /api/batch-read`. */
+  dispatchEntry: Dispatch,
   throttle: ClientIpThrottle = createClientIpThrottle(),
 ): RouteDefinition[] {
   return [
@@ -172,6 +176,8 @@ export function createResourceRouteDefinitions(
     ...createItemRoutes(genericApplicationService, pool, collectionMetadataResolver),
     ...createPageChangesRoutes(genericApplicationService),
     ...createSearchRoutes(genericApplicationService),
+    ...createSyncConnectRoutes(pool, options.moduleRegistry),
+    ...createBatchReadRoutes(dispatchEntry),
   ];
 }
 
@@ -248,6 +254,7 @@ export async function createDispatcher(
       heartbeatRuleKinds,
       genericApplicationService,
       collectionMetadataResolver,
+      dispatch,
       routeDependencies.throttle,
     ),
   );
