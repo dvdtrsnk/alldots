@@ -55,3 +55,22 @@ Exact changes in `issues/items/sp-cd07c67e-bf38-4b68-b629-f4f673cf8248.md`:
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28; *The shared rule for a move, asked and not copied* 2026-12-28; *The mark at the project of the details* 2026-12-28.
+
+## The color of a shared project without one (2026-12-28)
+
+Question of the controller: step 7 gives `#FF9500`, which is `SHARED_EVENT_COLOR` of the shared layer, and both forms wrote it into Swift. Where does Swift take it from?
+
+- **Chosen: one function of the presentation layer, `sharedEventColor`, which the mapping of a calendar entry uses too, and `ProjectRef.eventColor` in CoreKit.** The form and the calendar then cannot differ, and the Mac takes the same.
+- *Rejected: the constant itself exported.* Each form would repeat the choice between the project's color and it.
+- *Rejected: `ProjectRef.color` filled by the shared layer.* A project without a color is drawn without one everywhere else.
+- *Rejected: a constant in DesignSystem.* It is a second copy.
+
+Exact changes in `issues/items/sp-cd07c67e-bf38-4b68-b629-f4f673cf8248.md`:
+
+- ````` has the project's color, `#FF9500` without one, which is the color the calendar will draw. ````` became ````` has the project's color, `SHARED_EVENT_COLOR` without one, which is the color the calendar will draw. Swift has no copy of that color. The domain is not exported to Swift, so the presentation layer gets `sharedEventColor(projectColor: String?): String` (public, in `CalendarMapping.kt`, whose mapping of an entry uses it), and CoreKit `ProjectRef.eventColor: String` (new `Sources/Shared/ProjectRef+EventColor.swift`), which only calls it. The form asks for `project.eventColor`. `````
+- ````` `Sources/Shared/TaskRow+Tenant.swift` and `Tests/TaskRowTenantTests.swift` (new) ⏎ ````` became ````` `Sources/Shared/TaskRow+Tenant.swift` and `Tests/TaskRowTenantTests.swift` (new); `Sources/Shared/ProjectRef+EventColor.swift` (new) and `Tests/ProjectRefMappingTests.swift` (step 7) ⏎ `````
+- ````` `ItemDetailsViewModel.kt` (its use only); nothing else ````` became ````` `ItemDetailsViewModel.kt` (its use only), `CalendarMapping.kt` and `CalendarSpacesTest.kt` (the color of step 7); nothing else `````
+- ````` the color, orange without one; ````` became ````` the color, `SHARED_EVENT_COLOR` through `eventColor` without one; `````
+- ````` - The table of step 9 is in the pull request. ````` became ````` - `CalendarSpacesTest` (Kotlin, run) and `ProjectRefMappingTests` (CoreKit): a project with a color gives it, one without gives the color its events have. No Swift source draws a shared project with a color written there. ⏎ - The table of step 9 is in the pull request. `````
+
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
