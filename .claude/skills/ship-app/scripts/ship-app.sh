@@ -129,11 +129,11 @@ got_name="$(plist CFBundleDisplayName "$app/Info.plist")"
 got_env="$(plist AlldotsDefaultServerEnvironment "$app/Info.plist")"
 codesign -d --entitlements :- "$app" > "$work/entitlements.plist" 2>/dev/null
 got_aps="$(plist aps-environment "$work/entitlements.plist")"
-echo "bundle $got_id, build $got_build, variant $got_variant, name '$got_name', default backend '${got_env:-production}', aps $got_aps"
+echo "bundle $got_id, build $got_build, variant $got_variant, name '$got_name', default backend '${got_env:-production}', archive aps $got_aps (export re-signs it)"
 want_env=""; [[ "$variant" == "dev" ]] && want_env="development"
 [[ "$got_id" == "$bundle_id" && "$got_build" == "$build" && "$got_variant" == "$variant" && "$got_name" == "$display" \
-   && "$got_env" == "$want_env" && "$got_aps" == "production" ]] \
-  || { echo "FAIL verify archive: unexpected bundle, build, variant, name, backend or aps-environment" >&2; exit 1; }
+   && "$got_env" == "$want_env" ]] \
+  || { echo "FAIL verify archive: unexpected bundle, build, variant, name or backend" >&2; exit 1; }
 echo "PASS verify archive"
 
 if [[ "$variant" == "prod" ]]; then

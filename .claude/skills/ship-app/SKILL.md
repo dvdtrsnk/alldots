@@ -41,8 +41,8 @@ Build numbers: prod uses the minutes since 2026-01-01 UTC (it must fit a 32-bit 
 Store Connect; dev uses RoamRun's highest build for `app.alldots.dev` plus one. The version bump and the signing
 settings (`CODE_SIGN_STYLE Automatic`, team `Z9RF348FQB`) exist only in the temporary worktree; do not commit them.
 
-The script checks the archive before it exports: bundle id, build, variant, display name, default backend and
-`aps-environment production`. A mismatch stops the run.
+The script checks the archive before it exports: bundle id, build, variant, display name, and default backend.
+A mismatch stops the run. The archive's `aps-environment` is development; the export re-signs it as production.
 
 ## One-time setup for TestFlight
 
