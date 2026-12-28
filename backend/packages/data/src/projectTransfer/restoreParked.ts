@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { readTrail, trailToStored, type TrailEntry } from "../tasks/taskTrail.js";
-import { listParkedRows, type ParkedRow, type ParkedTable } from "./parkedRowsStore.js";
+import type { ParkedRow, ParkedTable, ReadParked } from "./parkedRowsStore.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
 import type { ReturnedEdge } from "./returnTake.js";
 
@@ -73,16 +73,16 @@ export interface RestoredLinks {
   sources: readonly ParkedRow<"value_link_sources">[];
 }
 
-/** Restores every parked row of the space's project. */
+/** Restores the parked rows `read` answers. */
 export async function restoreParked(
   client: PoolClient,
   project: ReturnedProject,
   unrestored: Unrestored,
+  read: ReadParked,
 ): Promise<RestoredRows> {
-  const { spaceTenantId } = project;
-  const swapped = await restoreSchema(client, spaceTenantId, unrestored);
-  await restoreItemValues(client, spaceTenantId, unrestored);
-  for (const row of await listParkedRows(client, spaceTenantId, "item_origins")) {
+  const swapped = await restoreSchema(client, read, unrestored);
+  await restoreItemValues(client, read, unrestored);
+  for (const row of await read("item_origins")) {
     const named = async (id: string | null) => ((await exists(client, "items", [id])) ? id : null);
     const origin = {
       ...row,
@@ -91,19 +91,19 @@ export async function restoreParked(
     };
     await restoreRow(client, unrestored, "item_origins", origin, await exists(client, "items", [row.item_id]));
   }
-  for (const row of await listParkedRows(client, spaceTenantId, "project_mail_signals")) {
+  for (const row of await read("project_mail_signals")) {
     const found = await exists(client, "items", [row.project_item_id]);
     await restoreRow(client, unrestored, "project_mail_signals", row, found);
   }
-  const links = await restoreValueLinks(client, spaceTenantId, unrestored);
-  for (const row of await listParkedRows(client, spaceTenantId, "agent_database_grants")) {
+  const links = await restoreValueLinks(client, read, unrestored);
+  for (const row of await read("agent_database_grants")) {
     const found =
       (await exists(client, "items", [row.project_item_id])) && (await exists(client, "databases", [row.database_id]));
     await restoreRow(client, unrestored, "agent_database_grants", row, found);
   }
-  await restoreViews(client, project, unrestored);
-  await restoreSeries(client, project, unrestored);
-  const edges = (await listParkedRows(client, spaceTenantId, "item_relations")).map((row) => {
+  await restoreViews(client, project, read, unrestored);
+  await restoreSeries(client, project, read, unrestored);
+  const edges = (await read("item_relations")).map((row) => {
     const [itemA, itemB] = swapped.has(row.relation_definition_id)
       ? [row.item_b, row.item_a]
       : [row.item_a, row.item_b];
@@ -118,20 +118,16 @@ export async function restoreParked(
   return { edges, links };
 }
 
-async function restoreValueLinks(
-  client: PoolClient,
-  spaceTenantId: string,
-  unrestored: Unrestored,
-): Promise<RestoredLinks> {
+async function restoreValueLinks(client: PoolClient, read: ReadParked, unrestored: Unrestored): Promise<RestoredLinks> {
   const parked: ParkedRow<"value_links">[] = [];
-  for (const row of await listParkedRows(client, spaceTenantId, "value_links")) {
+  for (const row of await read("value_links")) {
     const found = await exists(client, "items", [row.item_id]);
     if (found && (await insertRow(client, "value_links", row))) parked.push(row);
     else unrestored.add("value_links");
   }
   const ownLinks = new Set(parked.map((row) => row.id));
   const sources: ParkedRow<"value_link_sources">[] = [];
-  for (const row of await listParkedRows(client, spaceTenantId, "value_link_sources")) {
+  for (const row of await read("value_link_sources")) {
     const found =
       (await exists(client, "value_links", [row.link_id])) && (await exists(client, "items", [row.source_item_id]));
     if (found && (await insertRow(client, "value_link_sources", row))) {
@@ -147,8 +143,8 @@ const relationTargetSchema = z.object({ targetDatabaseId: z.uuid() });
  * The columns of inline databases that pointed to a database that stayed, with their relations and rollups. Returns
  * the relations whose two sides changed places, because only the column on the second side is left.
  */
-async function restoreSchema(client: PoolClient, spaceTenantId: string, unrestored: Unrestored): Promise<Set<string>> {
-  const properties = await listParkedRows(client, spaceTenantId, "properties");
+async function restoreSchema(client: PoolClient, read: ReadParked, unrestored: Unrestored): Promise<Set<string>> {
+  const properties = await read("properties");
   for (const row of properties.filter((property) => property.type !== "rollup")) {
     const target = relationTargetSchema.safeParse(row.config);
     const found =
@@ -158,10 +154,10 @@ async function restoreSchema(client: PoolClient, spaceTenantId: string, unrestor
   }
   const swapped = new Set<string>();
   const parkedColumns = new Set(properties.map((row) => row.id));
-  for (const row of await listParkedRows(client, spaceTenantId, "relation_definitions")) {
+  for (const row of await read("relation_definitions")) {
     if (await restoreDefinition(client, row, parkedColumns, unrestored)) swapped.add(row.id);
   }
-  const dependencies = await listParkedRows(client, spaceTenantId, "rollup_dependencies");
+  const dependencies = await read("rollup_dependencies");
   const readable = async (row: ParkedRow<"rollup_dependencies">) =>
     (await exists(client, "relation_definitions", [row.relation_definition_id])) &&
     (await exists(client, "databases", [row.source_database_id]));
@@ -237,8 +233,8 @@ async function restoreDefinition(
 }
 
 /** The events in the trail of a task, which a space is never told. */
-async function restoreItemValues(client: PoolClient, spaceTenantId: string, unrestored: Unrestored): Promise<void> {
-  for (const row of await listParkedRows(client, spaceTenantId, "items")) {
+async function restoreItemValues(client: PoolClient, read: ReadParked, unrestored: Unrestored): Promise<void> {
+  for (const row of await read("items")) {
     const { rows } = await client.query<{ properties: Record<string, unknown> }>(
       "SELECT properties FROM items WHERE tenant_id = app_tenant_default() AND id = $1 FOR NO KEY UPDATE",
       [row.id],
@@ -294,9 +290,14 @@ async function trailWithEvents(
  * A view gets its creator and the items picked into it back, and its columns and filters unless somebody changed them
  * in the space.
  */
-async function restoreViews(client: PoolClient, project: ReturnedProject, unrestored: Unrestored): Promise<void> {
-  const { spaceTenantId, ids } = project;
-  for (const row of await listParkedRows(client, spaceTenantId, "views")) {
+async function restoreViews(
+  client: PoolClient,
+  project: ReturnedProject,
+  read: ReadParked,
+  unrestored: Unrestored,
+): Promise<void> {
+  const { ids } = project;
+  for (const row of await read("views")) {
     const { rows } = await client.query<{ config: unknown }>(
       "SELECT config FROM views WHERE tenant_id = app_tenant_default() AND id = $1 FOR UPDATE",
       [row.id],
@@ -324,7 +325,7 @@ async function restoreViews(client: PoolClient, project: ReturnedProject, unrest
       } else unrestored.add("views");
     }
   }
-  for (const row of await listParkedRows(client, spaceTenantId, "view_items")) {
+  for (const row of await read("view_items")) {
     const found = (await exists(client, "views", [row.view_id])) && (await exists(client, "items", [row.item_id]));
     await restoreRow(client, unrestored, "view_items", row, found);
   }
@@ -338,7 +339,12 @@ const CURRENT_TASK_IS_LIVE = `EXISTS (SELECT 1 FROM items task
  * A series skips no day any more whose task is live again. The reminders in the template of a returned series are those
  * of its current task, which are the owner's now; only a series without a live one gets the parked ones back.
  */
-async function restoreSeries(client: PoolClient, project: ReturnedProject, unrestored: Unrestored): Promise<void> {
+async function restoreSeries(
+  client: PoolClient,
+  project: ReturnedProject,
+  read: ReadParked,
+  unrestored: Unrestored,
+): Promise<void> {
   await client.query(
     `UPDATE task_recurrence series
         SET template = series.template || jsonb_build_object(
@@ -349,7 +355,7 @@ async function restoreSeries(client: PoolClient, project: ReturnedProject, unres
         AND task.tenant_id = series.tenant_id AND task.id = series.item_id AND task.deleted_at IS NULL`,
     [project.arrivingIds],
   );
-  for (const row of await listParkedRows(client, project.spaceTenantId, "task_recurrence")) {
+  for (const row of await read("task_recurrence")) {
     if ("template" in row) {
       const { rows } = await client.query<{ live: boolean }>(
         `SELECT ${CURRENT_TASK_IS_LIVE} AS live FROM task_recurrence series

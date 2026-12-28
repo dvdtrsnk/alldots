@@ -119,7 +119,7 @@ export async function handleSharedCompanionPayload(pool: Pool, payload: unknown)
   if ("companionsLeft" in parsed.data) {
     const { spaceId } = parsed.data.companionsLeft;
     // Without its row a feed's own entry is shown again.
-    await withTransaction(pool, (client) => takeSharedCompanions(client, spaceId));
+    await withTransaction(pool, (client) => takeSharedCompanions(client, spaceId, null));
     return true;
   }
   const spaceId = scope.tenantId;

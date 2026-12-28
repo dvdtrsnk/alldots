@@ -235,14 +235,21 @@ export async function deleteSharedMailContributions(
 
 /**
  * Deletes every record of the space in scope about who added what, and returns the sources with how many kept messages
- * stood for one of a member.
+ * stood for one of a member. With `itemIds` only those of the threads and messages among them.
  */
 export async function takeSharedMailRecords(
   client: PoolClient,
+  itemIds: readonly string[] | null,
 ): Promise<{ sources: SharedMailSource[]; contributions: number }> {
-  const contributions = await client.query("DELETE FROM shared_mail_messages WHERE tenant_id = app_tenant_default()");
+  const contributions = await client.query(
+    "DELETE FROM shared_mail_messages WHERE tenant_id = app_tenant_default() AND ($1::uuid[] IS NULL OR email_id = ANY($1))",
+    [itemIds],
+  );
   const sources = await client.query(
-    `DELETE FROM shared_mail_sources WHERE tenant_id = app_tenant_default() RETURNING ${SOURCE_COLUMNS}`,
+    `DELETE FROM shared_mail_sources WHERE tenant_id = app_tenant_default() AND ($1::uuid[] IS NULL OR thread_id IN
+       (SELECT t.id FROM mail_threads t WHERE t.tenant_id = app_tenant_default() AND t.item_id = ANY($1)))
+     RETURNING ${SOURCE_COLUMNS}`,
+    [itemIds],
   );
   return {
     sources: sources.rowCount === 0 ? [] : sources.rows.map(toSource),

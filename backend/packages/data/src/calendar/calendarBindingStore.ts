@@ -853,12 +853,13 @@ export async function endAllEventBindings(
 export async function endBindingsOfSpace(
   client: PoolClient,
   spaceId: string,
+  eventIds: readonly string[] | null,
 ): Promise<(SpaceEventBinding & { eventId: string })[]> {
   const { rows } = await client.query<Record<string, unknown>>(
     `UPDATE space_event_bindings SET state = 'ended', ended_at = now()
-      WHERE tenant_id = $1 AND state = 'active'
+      WHERE tenant_id = $1 AND state = 'active' AND ($2::uuid[] IS NULL OR event_id = ANY($2))
       RETURNING event_id, ${BINDING_COLUMNS}`,
-    [spaceId],
+    [spaceId, eventIds],
   );
   return rows.map((row) => ({ ...bindingOf(bindingRow.parse(row)), eventId: eventIdRow.parse(row).event_id }));
 }

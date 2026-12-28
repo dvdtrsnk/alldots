@@ -105,8 +105,11 @@ async function takePages(half: TransferHalf, set: ProjectSet, target: SystemSche
         repointed,
       });
     }
-    // What was prepared of a page that is gone since.
-    await into.query("DELETE FROM docs WHERE tenant_id = app_tenant_default() AND item_id IS NULL");
+    // What was prepared of a page that is gone since. A document a page left behind here says where it went, and stays.
+    await into.query(
+      "DELETE FROM docs WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND item_id IS NULL",
+      [[...prepared.values()].map((page) => page.preparedDocId)],
+    );
   };
 }
 

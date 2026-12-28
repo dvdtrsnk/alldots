@@ -393,3 +393,90 @@ export async function handBackHealthRecords(
   await enqueueByteDeletion(client, ended.bytes);
   for (const record of ended.others) await queueInOwnerTenant(client, spaceTenantId, record);
 }
+
+/** What projects that leave a space which goes on take from the copies of health records shown at them. */
+export interface LeftHealthRecords {
+  /** The copies of the person's own records and of their files, with the item of theirs each stands for. */
+  originals: Map<string, string>;
+  /** The edges between a leaving item and such a copy, as edges to the original. */
+  edges: { id: string; definitionId: string; itemA: string; itemB: string; metadata: string }[];
+  /** The leaving projects each record of the person was shown at. */
+  own: { originalId: string; projectIds: string[] }[];
+  others: { userId: string; sourceItemId: string }[];
+}
+
+/**
+ * Ends the showing of every record at the projects of `projectIds`, in the space in scope, while their items are still
+ * there. A copy that no other live project shows is erased. Somebody else's record is told the removal, which takes
+ * their link too; the person's own keeps its link and returns it in `edges`, with those of the other leaving items.
+ */
+export async function takeHealthRecordsOfProjects(
+  client: PoolClient,
+  ownerUserId: string,
+  leaving: { itemIds: readonly string[]; projectIds: readonly string[] },
+): Promise<LeftHealthRecords> {
+  const records = await store.lockRecords(client);
+  const own = records.filter((record) => record.userId === ownerUserId);
+  const originals = new Map([
+    ...own.map((record) => [record.itemId, record.sourceItemId] as const),
+    ...(await store.listParts(client, ownerUserId)).map((part) => [part.itemId, part.sourceItemId] as const),
+  ]);
+  // Before a copy goes, whose edges go with it.
+  const { rows } = await client.query<{
+    id: string;
+    relation_definition_id: string;
+    item_a: string;
+    item_b: string;
+    metadata: string;
+  }>(
+    `SELECT id, relation_definition_id, item_a, item_b, metadata::text AS metadata FROM item_relations
+      WHERE tenant_id = app_tenant_default()
+        AND ((item_a = ANY($1::uuid[]) AND item_b = ANY($2::uuid[])) OR (item_b = ANY($1::uuid[]) AND item_a = ANY($2::uuid[])))`,
+    [leaving.itemIds, [...originals.keys()]],
+  );
+  const edges = rows.map((row) => ({
+    id: row.id,
+    definitionId: row.relation_definition_id,
+    itemA: originals.get(row.item_a) ?? row.item_a,
+    itemB: originals.get(row.item_b) ?? row.item_b,
+    metadata: row.metadata,
+  }));
+
+  const projectIds = new Set(leaving.projectIds);
+  const left: LeftHealthRecords = { originals, edges, own: [], others: [] };
+  for (const record of records) {
+    const shown = (await listShownAt(client, record.itemId)).filter((id) => projectIds.has(id));
+    if (shown.length === 0) continue;
+    const mine = record.userId === ownerUserId;
+    for (const projectId of shown) {
+      if (!mine) await store.markRemoval(client, record.itemId, projectId);
+      await deleteProjectEdge(client, record.itemId, projectId);
+    }
+    if (mine) left.own.push({ originalId: record.sourceItemId, projectIds: shown });
+    else left.others.push(record);
+    if ((await listShownAt(client, record.itemId)).length > 0) continue;
+    await eraseCopies(client, [record.itemId]);
+    if (mine) await store.deleteRecord(client, record.itemId);
+    else await store.setRecordState(client, record.itemId, {});
+  }
+  return left;
+}
+
+/**
+ * The second half, in the person's tenant: their records stop being shown at the projects that left, and the job of every
+ * other record follows the removal.
+ */
+export async function handBackLeftHealthRecords(
+  client: PoolClient,
+  spaceTenantId: string,
+  left: LeftHealthRecords,
+): Promise<void> {
+  for (const { originalId, projectIds } of left.own) {
+    const [row] = await store.lockShownRows(client, { spaceTenantId, originalId });
+    if (!row) continue;
+    row.shownProjectIds = row.shownProjectIds.filter((id) => !projectIds.includes(id));
+    if (row.shownProjectIds.length === 0) await store.deleteShownRow(client, spaceTenantId, originalId);
+    else await store.saveShownRow(client, row);
+  }
+  for (const record of left.others) await queueInOwnerTenant(client, spaceTenantId, record);
+}

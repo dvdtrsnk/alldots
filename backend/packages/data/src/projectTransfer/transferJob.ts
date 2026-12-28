@@ -8,6 +8,7 @@ import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
 import { deleteSpaceInvitations } from "../tenancy/spaceInvitations.js";
 import { abandonProvisioningSpace, getTenantStatus, getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { publishTenantDeactivated } from "../tenancy/tenantStatusSignal.js";
+import { isWayOut } from "./moveItemOut.js";
 import { logger } from "./logger.js";
 import { tellItemMoveFailed } from "./itemMoveNotice.js";
 import { deleteDoc } from "./pageDocs.js";
@@ -111,7 +112,8 @@ async function discardPrepared(pool: Pool, transferId: string, storage: () => Tr
   if (!transfer || transfer.finishedAt === null || transfer.state === "done") return;
   if (transfer.direction === "item") {
     await tellItemMoveFailed(pool, transfer);
-    await discardPreparedPagesOfItem(pool, transfer);
+    // On the way out what was prepared was appended to the person's own originals, which stay.
+    if (!isWayOut(transfer)) await discardPreparedPagesOfItem(pool, transfer);
   }
   await discardBlobs(pool, transfer, storage());
   await runInTenant(transfer.personalTenantId, () =>
@@ -233,7 +235,7 @@ async function advance(
     await step.run(run);
   };
 
-  const plan = steps[claimed.direction];
+  const plan = steps[isWayOut(claimed) ? "itemOut" : claimed.direction];
   let transfer = claimed;
   if (transfer.state === "preparing") {
     for (const step of plan.prepare) await runStep(step, transfer);

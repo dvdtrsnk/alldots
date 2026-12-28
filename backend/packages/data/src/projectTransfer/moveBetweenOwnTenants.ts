@@ -81,11 +81,11 @@ export async function moveBetweenOwnTenants<Moved, Result>(
 export function tenantsOf(transfer: ProjectTransfer): readonly [string, string] {
   if (transfer.direction === "share") return [transfer.personalTenantId, transfer.spaceTenantId];
   if (transfer.direction === "return") return [transfer.spaceTenantId, transfer.personalTenantId];
-  const { sourceTenantId, targetTenantId } = transfer;
-  if (sourceTenantId !== transfer.personalTenantId || targetTenantId !== transfer.spaceTenantId) {
-    throw new Error("An item moves from its person's personal tenant into the space alone");
-  }
-  return [sourceTenantId, targetTenantId];
+  const { sourceTenantId, targetTenantId, personalTenantId, spaceTenantId } = transfer;
+  const into = sourceTenantId === personalTenantId && targetTenantId === spaceTenantId;
+  const out = sourceTenantId === spaceTenantId && targetTenantId === personalTenantId;
+  if (!into && !out) throw new Error("An item moves between its person's personal tenant and the space alone");
+  return into ? [personalTenantId, spaceTenantId] : [spaceTenantId, personalTenantId];
 }
 
 async function enterTenant(client: PoolClient, tenantId: string): Promise<void> {
@@ -110,8 +110,11 @@ async function lockMovableTransfer(client: PoolClient, transferId: string): Prom
   if (owner.status !== "active") return null;
   if (transfer.direction === "item") {
     // Held to the end, so the sharing neither ends nor takes the role back while the item crosses.
-    const role = await lockSharing(client, transfer.spaceTenantId, transfer.ownerUserId);
-    if (role !== "owner" && role !== "editor") throw new TransferFailedError("space_closed");
+    if (transfer.sourceTenantId === transfer.spaceTenantId) await lockLeftSpace(client, transfer);
+    else {
+      const role = await lockSharing(client, transfer.spaceTenantId, transfer.ownerUserId);
+      if (role !== "owner" && role !== "editor") throw new TransferFailedError("space_closed");
+    }
     // A return starts under the space's row, so one that began first is seen here; it would take the item back.
     if (await hasUnfinishedTransfer(client, transfer.spaceTenantId, { returnInPreparationOnly: true })) {
       throw new TransferFailedError("space_closed");
@@ -139,4 +142,18 @@ async function lockMovableTransfer(client: PoolClient, transferId: string): Prom
   }
   if (!(await ready())) throw new Error("The space of the transfer is not ready for the move");
   return transfer;
+}
+
+/**
+ * Out of a space its owner alone moves an item, and the space is locked as a return locks it: its tenant row and every
+ * membership, so nobody writes while the set is read and taken.
+ */
+async function lockLeftSpace(client: PoolClient, transfer: ProjectTransfer): Promise<void> {
+  const { rowCount } = await client.query(
+    "SELECT 1 FROM tenants WHERE id = $1 AND kind = 'space' AND status = 'active' FOR NO KEY UPDATE",
+    [transfer.spaceTenantId],
+  );
+  if (rowCount === 0) throw new TransferFailedError("space_closed");
+  const membership = (await lockAllSpaceMemberships(client, transfer.spaceTenantId)).get(transfer.ownerUserId);
+  if (membership?.state !== "active" || membership.role !== "owner") throw new TransferFailedError("space_closed");
 }

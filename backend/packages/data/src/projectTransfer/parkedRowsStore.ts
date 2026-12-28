@@ -177,6 +177,89 @@ export async function listParkedRows<T extends ParkedTable>(
   return rows.map((row) => shape.parse(row.parked_row));
 }
 
+/** Reads the rows of one table that are parked for the space a move leaves. */
+export type ReadParked = <T extends ParkedTable>(table: T) => Promise<ParkedRow<T>[]>;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function namedIds(value: unknown): string[] {
+  return typeof value === "string" && UUID.test(value) ? [value] : [];
+}
+
+/** Of a parked row, the columns that decide whether it can come back: ids of the rows it hangs on. */
+const REFERENCES: Readonly<Record<ParkedTable, readonly string[]>> = {
+  items: ["id"],
+  item_origins: ["item_id"],
+  project_mail_signals: ["project_item_id"],
+  value_links: ["item_id"],
+  value_link_sources: ["link_id", "source_item_id"],
+  properties: ["database_id"],
+  relation_definitions: ["property_id_a", "property_id_b"],
+  rollup_dependencies: ["rollup_property_id", "source_database_id"],
+  item_relations: ["item_a", "item_b"],
+  private_notes: ["item_id"],
+  agent_database_grants: ["project_item_id", "database_id"],
+  views: ["id", "creator_project_item_id"],
+  view_items: ["view_id", "item_id"],
+  task_recurrence: ["item_id", "series_id"],
+  transcript_action_item_states: ["transcript_item_id", "task_item_id", "owner_person_id"],
+  recording_requests: ["file_item_id", "project_item_id", "event_item_id"],
+  project_agent_guidance: ["project_item_id"],
+  project_heartbeats: ["project_item_id"],
+  project_mcp_grants: ["project_item_id"],
+};
+
+/**
+ * The parked rows of a space that a few items leaving it bring along: those that name one of `moved` and nothing that
+ * is still away. `isHere` says whether an id is that of a row of the tenant in scope. Every other row stays parked.
+ * `read` answers the same rows however often a table is asked for, and `deleteRead` removes them.
+ */
+export function movedParkedRows(
+  client: PoolClient,
+  spaceTenantId: string,
+  moved: ReadonlySet<string>,
+  isHere: (ids: readonly string[]) => Promise<ReadonlySet<string>>,
+): { read: ReadParked; deleteRead: () => Promise<void> } {
+  const known = new Set(moved);
+  const readIds: string[] = [];
+  const cache = new Map<ParkedTable, unknown[]>();
+  const read: ReadParked = async <T extends ParkedTable>(table: T): Promise<ParkedRow<T>[]> => {
+    const cached = cache.get(table);
+    if (cached) return cached as ParkedRow<T>[];
+    const { rows } = await client.query<{ id: string; parked_row: unknown }>(
+      `SELECT id, parked_row FROM project_transfer_parked_rows
+        WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND table_name = $2 ORDER BY created_at, id`,
+      [spaceTenantId, table],
+    );
+    const shape: z.ZodType<ParkedRow<T>> = PARKED_ROWS[table] as unknown as z.ZodType<ParkedRow<T>>;
+    const taken: ParkedRow<T>[] = [];
+    for (const row of rows) {
+      const parsed = shape.parse(row.parked_row);
+      const named = REFERENCES[table].flatMap((column) => namedIds((parsed as Record<string, unknown>)[column]));
+      if (!named.some((id) => known.has(id))) continue;
+      const away = named.filter((id) => !known.has(id));
+      if (away.length > 0 && (await isHere(away)).size < new Set(away).size) continue;
+      // What a row brings back is there for the rows read after it.
+      const own = (parsed as { id?: unknown }).id;
+      if (typeof own === "string") known.add(own);
+      readIds.push(row.id);
+      taken.push(parsed);
+    }
+    cache.set(table, taken);
+    return taken;
+  };
+  const deleteRead = async (): Promise<void> => {
+    const result = await client.query(
+      "DELETE FROM project_transfer_parked_rows WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+      [readIds],
+    );
+    if (result.rowCount !== readIds.length) {
+      throw new Error(`Expected to delete ${readIds.length} parked rows, deleted ${result.rowCount ?? "none"}`);
+    }
+  };
+  return { read, deleteRead };
+}
+
 /** Removes what was parked for the space of a project, but the private notes, which wait for the next sharing. */
 export async function deleteParkedRows(client: PoolClient, spaceTenantId: string): Promise<void> {
   await client.query(

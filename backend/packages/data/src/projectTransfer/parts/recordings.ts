@@ -24,7 +24,8 @@ import {
 } from "../../transcription/transcriptionJob.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import { insertRows, requireRowCount, takeRows } from "../movedRows.js";
-import { insertParkedRows, listParkedRows } from "../parkedRowsStore.js";
+import { insertParkedRows } from "../parkedRowsStore.js";
+import type { ReadParked } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
 import { requireDatabaseId, type SystemSchema } from "../systemSchema.js";
 import { NotPreparedError } from "../transferStorage.js";
@@ -279,9 +280,9 @@ async function detachFromWhatStays(client: PoolClient, itemIds: readonly string[
 }
 
 /** Gives what was parked back to the rows that have nothing in its place, where its item is there again. */
-async function restoreParkedLinks(client: PoolClient, spaceTenantId: string): Promise<void> {
+async function restoreParkedLinks(client: PoolClient, read: ReadParked): Promise<void> {
   const here = "(SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ";
-  for (const row of await listParkedRows(client, spaceTenantId, "recording_requests")) {
+  for (const row of await read("recording_requests")) {
     await client.query(
       `UPDATE recording_requests SET project_item_id = coalesce(project_item_id, ${here}$2)),
           event_item_id = coalesce(event_item_id, ${here}$3))
@@ -289,7 +290,7 @@ async function restoreParkedLinks(client: PoolClient, spaceTenantId: string): Pr
       [row.file_item_id, row.project_item_id, row.event_item_id],
     );
   }
-  for (const row of await listParkedRows(client, spaceTenantId, "transcript_action_item_states")) {
+  for (const row of await read("transcript_action_item_states")) {
     await client.query(
       `UPDATE transcript_action_item_states SET task_item_id = coalesce(task_item_id, ${here}$3)),
           owner_person_id = coalesce(owner_person_id, ${here}$4))
@@ -299,19 +300,26 @@ async function restoreParkedLinks(client: PoolClient, spaceTenantId: string): Pr
   }
 }
 
-async function takeForOwner(half: TransferHalf, itemIds: readonly string[]): Promise<PartReturn> {
+async function takeForOwner(
+  half: TransferHalf,
+  itemIds: readonly string[],
+  _space: SystemSchema,
+  ofSet: boolean,
+): Promise<PartReturn> {
   const taken = await takeRecordings(half, itemIds);
-  return async ({ client, transfer }, ids) => {
+  // What stays in a space that goes on names a moved item no longer.
+  if (ofSet) await detachFromWhatStays(half.client, itemIds);
+  return async ({ client }, ids, read) => {
     const own = `coalesce(($3::jsonb ->> x.owner_person_id::text)::uuid, x.owner_person_id)`;
     await insertRecordings(client, taken, itemIds, ids, own);
-    const parked = await listParkedRows(client, transfer.spaceTenantId, "items");
+    const parked = await read("items");
     // What was parked for an item that was purged in the space has nowhere to go back to.
     const returned = new Set(itemIds);
     await addComputed(
       client,
       parked.flatMap(({ id, computed }) => (computed && returned.has(id) ? [{ id, computed }] : [])),
     );
-    await restoreParkedLinks(client, transfer.spaceTenantId);
+    await restoreParkedLinks(client, read);
   };
 }
 

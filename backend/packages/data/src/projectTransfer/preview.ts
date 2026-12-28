@@ -125,6 +125,7 @@ export async function readContents(
   client: PoolClient,
   set: ProjectSet,
   series: readonly MovedSeries[],
+  listThreads = () => listProjectMailThreadIds(client, set.itemIds),
 ): Promise<OwnContents> {
   const closed = await readClosedDatabaseIds(client);
   const items = await readItemsByDatabase(client, set);
@@ -147,7 +148,7 @@ export async function readContents(
         "project_heartbeats WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])",
         [set.itemIds],
       ),
-      mailThreads: (await listProjectMailThreadIds(client, set.itemIds)).length,
+      mailThreads: (await listThreads()).length,
       lockedEvents: events.locked,
       hasAgentInstructions: await hasAgentInstructions(client, set),
     },

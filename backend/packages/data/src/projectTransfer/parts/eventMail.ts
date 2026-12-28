@@ -230,8 +230,11 @@ export async function requireNoWaitingMail(
  * In the owner's tenant, once the items are back: the guests of each meeting get their invitations onto the `people`
  * edges again, linked anew where the space unlinked them, and the rows go.
  */
-export async function returnMailMeetings({ client, transfer }: TransferHalf): Promise<void> {
-  const locked = await listSharedEventMailOfSpace(client, transfer.spaceTenantId);
+export async function returnMailMeetings(
+  { client, transfer }: TransferHalf,
+  only: readonly string[] | null,
+): Promise<void> {
+  const locked = await listSharedEventMailOfSpace(client, transfer.spaceTenantId, only);
   for (const row of locked) await tryLockMeetingUid(client, row.icalUid);
   // A change of guests writes only the owner's row: one that committed before the lock left its messages queued.
   await requireNoWaitingMail(
@@ -239,7 +242,7 @@ export async function returnMailMeetings({ client, transfer }: TransferHalf): Pr
     transfer.spaceTenantId,
     locked.map((row) => row.eventId),
   );
-  const rows = await takeSharedEventMail(client, transfer.spaceTenantId);
+  const rows = await takeSharedEventMail(client, transfer.spaceTenantId, only);
   if (rows.length === 0) return;
   const definition = requireDefinition(await readSystemSchema(client), "events.people");
   for (const row of rows) {

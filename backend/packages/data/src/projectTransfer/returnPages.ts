@@ -290,8 +290,15 @@ export interface TakenDocs {
   versions: readonly string[];
 }
 
-/** Deletes the documents of the pages from the space and returns the rows of those that cross. */
-export async function takeDocs(client: PoolClient, pages: readonly SpacePage[]): Promise<TakenDocs> {
+/**
+ * Deletes the documents of the pages from the space and returns the rows of those that cross. With `leaveDetached` each
+ * document leaves a detached one behind, which says whose it was.
+ */
+export async function takeDocs(
+  client: PoolClient,
+  pages: readonly SpacePage[],
+  { leaveDetached }: { leaveDetached: boolean },
+): Promise<TakenDocs> {
   const docIds = pages.filter((page) => page.documentCarried).map((page) => page.docId);
   const of = (table: "doc_snapshots" | "doc_updates" | "doc_history_updates" | "doc_snapshot_history") =>
     takeRows(client, table, "x.doc_id = ANY($1::uuid[])", [docIds]);
@@ -302,11 +309,17 @@ export async function takeDocs(client: PoolClient, pages: readonly SpacePage[]):
   const docs = await takeRows(client, "docs", "x.id = ANY($1::uuid[])", [docIds]);
   // Their other rows go with them, by the foreign keys, and none is sent back.
   const left = pages.filter((page) => !page.documentCarried).map((page) => page.docId);
-  const { rowCount } = await client.query(
-    "DELETE FROM docs WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
-    [left],
-  );
-  requireRowCount({ rowCount }, left.length, "the delete of documents that stay behind");
+  const leftDocs = await takeRows(client, "docs", "x.id = ANY($1::uuid[])", [left]);
+  requireRowCount({ rowCount: leftDocs.length }, left.length, "the delete of documents that stay behind");
+  const gone = [...docs, ...leftDocs];
+  if (leaveDetached && gone.length > 0) {
+    const detached = await client.query(
+      `INSERT INTO docs (id, detached_item_id, kind, created_at)
+       SELECT x.id, x.item_id, x.kind, x.created_at FROM jsonb_populate_recordset(null::docs, $1::jsonb) x`,
+      [`[${gone.join(",")}]`],
+    );
+    requireRowCount(detached, gone.length, "the detached documents of moved items");
+  }
   return { docs, snapshots, updates, history, versions };
 }
 
