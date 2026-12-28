@@ -5,8 +5,6 @@ import Foundation
 @MainActor
 public protocol ContentScreenModelFactory: AnyObject, Sendable {
 
-    func makeOverview() -> any OverviewScreenModel
-    func makeTasks(start: TasksStart) -> any TasksScreenModel
     func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel
     func makeCollection(target: CollectionTarget) -> any CollectionScreenModel
     func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel
@@ -42,6 +40,10 @@ public protocol SpaceScreenModelFactory: ContentScreenModelFactory {
 /// space has its own `makeSpace(spaceId:)`.
 @MainActor
 public protocol ScreenModelFactory: ContentScreenModelFactory {
+
+    // MARK: - Screens
+    func makeOverview() -> any OverviewScreenModel
+    func makeTasks(start: TasksStart) -> any TasksScreenModel
 
     // MARK: - Windows
     /// The same screen models over the same data for one of several windows of an app that shares one factory: the
@@ -111,12 +113,9 @@ public protocol ScreenModelFactory: ContentScreenModelFactory {
     func makeInternetAccount(accountId: String) -> any InternetAccountScreenModel
 
     // MARK: - Spaces
-    /// The shared spaces of the person and the invitations waiting for an answer.
-    func makeSpaces() -> any SpacesScreenModel
-    /// One space: its profile, members and invitations; `spaceId` is the id of the space.
-    func makeSpaceSettings(spaceId: String) -> any SpaceSettingsScreenModel
-    /// The screens of the shared space `spaceId`: its overview, tasks, collections, items and pages, over the space's
-    /// data only. `makeLostSpaces()` says when the person is no member of the space any more.
+    /// The screens over the data of the shared space `spaceId` only, which a shared project's content is in: its
+    /// collections, items, pages and records. `makeLostSpaces()` says when the person is no member of the space any
+    /// more.
     func makeSpace(spaceId: String) -> any SpaceScreenModelFactory
     /// The ids of the spaces the person lost, each once, after the device deleted what it kept of the space.
     func makeLostSpaces() -> any LostSpacesModel

@@ -14,8 +14,8 @@ import kotlin.test.assertIs
 
 private val NOW = Instant.parse("2026-10-16T00:00:00Z")
 private val TODAY = CalendarDay(2026, 10, 16)
-private val FAMILY = Space("s1", SpaceRole.EDITOR, "Europe/Prague", "Family", "en")
-private val CLUB = Space("s2", SpaceRole.VIEWER, "UTC", "Club", "en")
+private val FAMILY = Space("s1", SpaceRole.EDITOR, "Europe/Prague", "en", SpaceProject("p-s1", "Family"))
+private val CLUB = Space("s2", SpaceRole.VIEWER, "UTC", "en", SpaceProject("p-s2", "Club"))
 
 private val PREFS = AccountNotificationPrefs(
     approvals = true,

@@ -1,25 +1,13 @@
 import CoreKit
-import OverviewFeature
 import XCTest
 
 @testable import Alldots
 
-/// The recordings and the transcripts of a shared space: the Recordings row of its overview, the routes that stay in
-/// the space, and the models of its screens, which come from the space's factory and never from the person's own data.
+/// The recordings and the transcripts of a shared space: the routes that stay in the space, and the models of its
+/// screens, which come from the space's factory and never from the person's own data.
 final class SpaceRecordingsNavigationTests: XCTestCase {
 
     // MARK: - Routes
-    @MainActor
-    func testTheRecordingsRowOfASpaceOverviewPushesTheRecordingsOfThatSpace() {
-        let context = NavigationContext()
-        let overview = SpaceStackSpy()
-        context.register(overview, for: .overview)
-
-        AppOverviewRouter(context: context, space: "s1").show(.recordings)
-
-        XCTAssertEqual(overview.pushed, [.recordings(tab: .overview, space: "s1")])
-    }
-
     @MainActor
     func testARecordingOfASpaceOpensItsTranscriptTheNotesAndTheTaskAndEventSheetsInTheSpace() {
         let context = NavigationContext()

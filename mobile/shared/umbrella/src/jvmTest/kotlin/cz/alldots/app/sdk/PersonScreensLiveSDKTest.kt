@@ -119,21 +119,8 @@ class PersonScreensLiveSDKTest {
         approvals.close()
     }
 
-    @Test fun `without the screens of shared projects nothing of them is asked`() = runBlocking<Unit> {
-        val home = HomeSDK(sessionStorage = storage, offersSpaces = false)
-
-        assertEquals(listOf("own-event" to null), diaryEvents(home))
-        assertEquals(setOf("own-recording" to null), recordingRows(home))
-        approvals(home)
-
-        assertTrue(
-            server.asked.none { it.startsWith("/api/spaces") || it.startsWith("/api/shared-projects") },
-            "${server.asked}",
-        )
-    }
-
     @Test fun `the diary's day and the recordings hold those of a shared project`() = runBlocking<Unit> {
-        val home = HomeSDK(sessionStorage = storage, offersSpaces = true)
+        val home = HomeSDK(sessionStorage = storage)
 
         assertEquals(listOf("own-event" to null, "shared-event" to SPACE), diaryEvents(home))
         assertEquals(setOf("own-recording" to null, "shared-recording" to SPACE), recordingRows(home))

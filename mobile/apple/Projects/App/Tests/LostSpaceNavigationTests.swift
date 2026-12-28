@@ -23,7 +23,7 @@ final class LostSpaceNavigationTests: XCTestCase {
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(.overview, of: scene)
         let start = TasksStart()
-        scene.navigation.push(.space(spaceId: "s1", name: "Family", tab: .overview), in: .overview)
+        scene.navigation.push(projectPage("p1", in: "s1"), in: .overview)
         scene.navigation.push(.tasks(start, tab: .overview, space: "s1"), in: .overview)
         scene.navigation.presentSheet(
             .details(ItemDetailsTarget(kind: .task, id: "t1", tab: .overview, space: "s1")),
@@ -135,7 +135,7 @@ final class LostSpaceNavigationTests: XCTestCase {
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         _ = try await registeredStack(.overview, of: scene)
-        scene.navigation.push(.space(spaceId: "s1", name: "Family", tab: .overview), in: .overview)
+        scene.navigation.push(projectPage("p1", in: "s1"), in: .overview)
         XCTAssertFalse(window.presentsSheet, "No notice may show before a space is lost")
 
         lost.send("s1")
@@ -167,6 +167,11 @@ final class LostSpaceNavigationTests: XCTestCase {
     }
 
     // MARK: - Helpers
+    /// The page of the shared project `itemId` of the space, on the Overview tab.
+    func projectPage(_ itemId: String, in space: String) -> AppDestination {
+        .collectionItem(itemId: itemId, databaseKey: "projects", tab: .overview, space: space)
+    }
+
     let reply = MailComposeStart.reply(sourceEmailId: "e1", mailboxId: "m1", mode: .reply)
 
     /// A scene in its window that is a member of the space `s1`, whose models are `space`, and of `s2`, and what tells

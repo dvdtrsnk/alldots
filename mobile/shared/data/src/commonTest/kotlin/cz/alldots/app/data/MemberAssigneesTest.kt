@@ -75,23 +75,7 @@ class MemberAssigneesTest {
         assertEquals(json("""{"properties":{"assignees":null},"ifVersion":"3"}"""), patchBody())
     }
 
-    @Test fun `a list asked for one member adds the in filter to the filter of the list`() = runTest {
-        val scopes = listOf(TaskScope.TODAY, TaskScope.PLANNED, TaskScope.ALL)
-        for (scope in scopes) {
-            requests.clear()
-            bodies.clear()
-            assertIs<RepositoryResult.Content<List<WorkItem>>>(work().tasks.tasks(scope, "u1"))
-
-            val filter = json(bodies.last()).getValue("filter").jsonObject
-            assertEquals("and", filter.getValue("type").jsonPrimitive.content, "$scope")
-            val nodes = filter.getValue("nodes").jsonArray
-            assertEquals(2, nodes.size, "$scope")
-            assertEquals(TaskFilters.forScope(scope), nodes[0], "$scope")
-            assertEquals(json("""{"type":"in","property":"assignees","value":["u1"]}"""), nodes[1], "$scope")
-        }
-    }
-
-    @Test fun `a list asked for no member keeps the filter of the list`() = runTest {
+    @Test fun `a list keeps the filter of the list`() = runTest {
         for (scope in listOf(TaskScope.TODAY, TaskScope.PLANNED, TaskScope.ALL)) {
             bodies.clear()
             assertIs<RepositoryResult.Content<List<WorkItem>>>(work().tasks.tasks(scope))
@@ -100,4 +84,5 @@ class MemberAssigneesTest {
             assertEquals(false, "assignees" in sent.toString(), "$scope")
         }
     }
+
 }

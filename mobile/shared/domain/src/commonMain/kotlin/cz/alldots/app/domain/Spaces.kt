@@ -8,15 +8,14 @@ data class SpaceProject(val id: String, val name: String)
 
 /**
  * A shared space the person is an active member of, with their [role] in it; [locale] is `cs` or `en`. [project] is
- * the project the space holds, `null` for a space made by hand.
+ * the project the space holds.
  */
 data class Space(
     val id: String,
     val role: SpaceRole,
     val timezone: String,
-    val name: String,
     val locale: String,
-    val project: SpaceProject? = null,
+    val project: SpaceProject,
 )
 
 /** Whether a member belongs to the space now, left it, or was removed from it. */
@@ -40,18 +39,14 @@ data class SpaceInvitation(
     val expiresAt: String,
 )
 
-/**
- * An invitation addressed to the person, which they accept or decline. [project] is the project it invites to, `null`
- * for a space made by hand; [spaceName] is empty when the server names neither.
- */
+/** An invitation addressed to the person, which they accept or decline; [project] is the project it invites to. */
 data class SpaceInvitationOffer(
     val id: String,
-    val spaceName: String,
     val inviterName: String,
     val role: SpaceRole,
     val createdAt: String,
     val expiresAt: String,
-    val project: SpaceProject? = null,
+    val project: SpaceProject,
 )
 
 /** What an accepted invitation gave the person access to. */
@@ -62,13 +57,6 @@ data class AcceptedInvitation(val spaceId: String, val project: SpaceProject)
  * reach it, and how many events of the space live in their connected calendar ([connectedEvents]).
  */
 data class CalendarWriteThrough(val writeThrough: Boolean, val connectedEvents: Int)
-
-/** The fields of a space's profile to change; a `null` field stays as it is. */
-data class SpaceProfileChange(
-    val name: String? = null,
-    val timezone: String? = null,
-    val locale: String? = null,
-)
 
 /** The calendar feed link of the person in a space: whether it is [active] and, when it is, since when ([createdAt]). */
 data class SpaceFeedLink(val active: Boolean, val createdAt: String?)
@@ -89,16 +77,8 @@ sealed interface SpaceOutcome<out T> {
  */
 @Suppress("TooManyFunctions") // One port holds every route of the spaces API.
 interface SpacesRepository {
-    /** The spaces the person is an active member of, sorted by name; what the content of a space is read from. */
+    /** The spaces the person is an active member of, in the order of the server; what their content is read from. */
     suspend fun spaces(): RepositoryResult<List<Space>>
-
-    suspend fun create(name: String): RepositoryResult<SpaceOutcome<Space>>
-
-    /** Owner only. */
-    suspend fun update(spaceId: String, change: SpaceProfileChange): RepositoryResult<SpaceOutcome<Space>>
-
-    /** Owner only; the server deletes the space only when [name] is its current name. */
-    suspend fun delete(spaceId: String, name: String): RepositoryResult<SpaceOutcome<Unit>>
 
     /** Every member the space ever had, whatever their [SpaceMember.state], as the device may keep them. */
     suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>>
@@ -143,8 +123,7 @@ interface SpacesRepository {
 
     suspend fun offers(): RepositoryResult<List<SpaceInvitationOffer>>
 
-    /** Answers the space and the project, or `null` when the server does not name them. */
-    suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation?>>
+    suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation>>
 
     suspend fun decline(invitationId: String): RepositoryResult<SpaceOutcome<Unit>>
 }

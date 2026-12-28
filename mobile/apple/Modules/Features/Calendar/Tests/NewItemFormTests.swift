@@ -232,34 +232,6 @@ final class NewItemFormTests: XCTestCase {
         XCTAssertEqual(form.calendarId, "work")
     }
 
-    func testTheLaterChoiceOfAPersonalProjectOrASpaceWins() {
-        let space = NewItemSpace(id: "s1", name: "Family")
-        let groups = [
-            NewItemCalendarGroup(calendars: [NewItemCalendar(id: "work", name: "Work", color: "#0B8043")]),
-            NewItemCalendarGroup(calendars: [NewItemCalendar(id: "f", name: "Family", color: "#007AFF", space: space)])
-        ]
-        var form = makeForm()
-
-        form.setSpace("s1", in: projects)
-        form.setCalendar("f", in: projects, groups: groups)
-        form.setProject("own", in: projects)
-        XCTAssertEqual([form.shownSpaceId(in: projects), form.shownCalendarId(in: projects, groups: groups)], ["", ""])
-        form.setProject("", in: projects)
-        XCTAssertEqual([form.spaceId, form.calendarId], ["s1", "f"], "No project brings them back")
-
-        form.setProject("own", in: projects)
-        form.setSpace("s1", in: projects)
-        XCTAssertEqual([form.projectId, form.shownSpaceId(in: projects)], ["", "s1"])
-
-        form.setProject("own", in: projects)
-        form.setCalendar("f", in: projects, groups: groups)
-        XCTAssertEqual([form.projectId, form.shownCalendarId(in: projects, groups: groups)], ["", "f"])
-
-        form.setCalendar("work", in: projects, groups: groups)
-        form.setProject("own", in: projects)
-        XCTAssertEqual([form.projectId, form.calendarId], ["own", "work"], "An own calendar goes with the project")
-    }
-
     @MainActor
     func testTheBarHasTheColorTheCalendarWillDraw() {
         let work = NewItemCalendar(id: "work", name: "Work", color: "#0B8043", isDefault: true)

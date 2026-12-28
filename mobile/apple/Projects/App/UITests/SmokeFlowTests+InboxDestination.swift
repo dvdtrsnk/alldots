@@ -9,7 +9,7 @@ extension SmokeFlowTests {
     /// started with. A run that fails between the two leaves the card approved, which reaches no other run: the runner
     /// starts a new server for each. Without that server the flow is skipped.
     @MainActor
-    func testAnInboxCardIsApprovedIntoAProjectOfASpaceAndTakenBack() throws {
+    func testAnInboxCardIsApprovedIntoASharedProjectAndTakenBack() throws {
         try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
         let app = XCUIApplication()
         app.launchSignedIn()
@@ -24,7 +24,7 @@ extension SmokeFlowTests {
         pickTheSharedProject(in: app, from: field)
         let notice = app.descendants(matching: .any)[InboxIdentifiers.destinationNotice].firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 5), "The card must say who will see what it creates")
-        XCTAssertTrue(notice.label.contains(UITestServer.projectName), "...and name the shared project")
+        XCTAssertTrue(notice.label.contains(UITestServer.sharedProjectName), "...and name the shared project")
 
         app.descendants(matching: .any)[InboxIdentifiers.approve].firstMatch.tap()
         let undo = app.descendants(matching: .any)[InboxIdentifiers.toastUndo].firstMatch
@@ -44,7 +44,7 @@ extension SmokeFlowTests {
         field.tap()
         let picker = app.descendants(matching: .any)[InboxIdentifiers.picker].firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "The field must open its picker")
-        let project = row(InboxIdentifiers.optionPrefix, named: UITestServer.projectName, in: app)
+        let project = row(InboxIdentifiers.optionPrefix, named: UITestServer.sharedProjectName, in: app)
         XCTAssertTrue(project.waitForExistence(timeout: 15), "The picker must list the shared project")
         project.tap()
         XCTAssertTrue(picker.waitForNonExistence(timeout: 5), "Picking a project must close the picker")

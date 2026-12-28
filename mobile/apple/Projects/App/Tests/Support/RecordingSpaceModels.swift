@@ -6,10 +6,6 @@ import CoreKit
 final class RecordingSpaceModels: SpaceScreenModelFactory {
 
     // MARK: - Properties
-    /// The overview of the space; a test scripts the rows it raises.
-    let overview: ScriptedOverviewScreenModel
-    private(set) var overviews = 0
-    private(set) var tasks: [TasksStart] = []
     private(set) var itemDetails: [String] = []
     /// The kind of each item whose details were asked for, in order.
     private(set) var itemDetailKinds: [ItemKind] = []
@@ -35,22 +31,7 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     private(set) var projectMail: [String] = []
     private(set) var projectMailThreads: [String] = []
 
-    // MARK: - Init
-    init(overview: ScriptedOverviewScreenModel = ScriptedOverviewScreenModel(state: .loading)) {
-        self.overview = overview
-    }
-
     // MARK: - Protocol conformance
-    func makeOverview() -> any OverviewScreenModel {
-        overviews += 1
-        return overview
-    }
-
-    func makeTasks(start: TasksStart) -> any TasksScreenModel {
-        tasks.append(start)
-        return ScriptedTasksScreenModel(state: TasksState(inSpace: true))
-    }
-
     func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {
         itemDetails.append(itemId)
         itemDetailKinds.append(kind)

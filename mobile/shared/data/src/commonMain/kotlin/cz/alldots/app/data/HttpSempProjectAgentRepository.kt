@@ -42,7 +42,7 @@ internal data class SempProposedDto(val text: String, val version: Int, val save
 internal data class SempGuidanceDto(
     val sections: SempGuidanceSectionsDto,
     val updatedAt: String? = null,
-    val proposed: SempProposedDto? = null,
+    val proposed: SempProposedDto?,
 )
 
 @Serializable

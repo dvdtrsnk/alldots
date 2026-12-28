@@ -24,7 +24,6 @@ import cz.alldots.app.data.HttpAuthRepository
 import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
 import cz.alldots.app.data.HttpEventMergeRepository
-import cz.alldots.app.data.HttpEventSharingRepository
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpInboxRepository
 import cz.alldots.app.data.HttpInboxSpaceRepository
@@ -50,7 +49,6 @@ import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.EventMergeRepository
-import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.ItemChanges
@@ -148,8 +146,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * alarms. [serverEnvironments] keeps which deployment the sign-in goes to (the user defaults on Apple); the default is
  * production, forgotten with the process. [previewServerUrl] gives the address of a preview build's backend and is
  * called when a request goes there; with it the sign-in goes there until another deployment is chosen, and without it
- * that deployment is not offered. With [offersSpaces] off, for an app that has no screens of the shared spaces, no
- * screen of the personal tenant lists, merges in or offers anything of a space ([offeredSpaces]).
+ * that deployment is not offered.
  *
  * The sync socket of the window ([sync]) tells the calendar, invitation and mailbox screens of this SDK, and an
  * open event's or task's Podrobnosti sheet, when the server changed what they show; a change of any other item
@@ -172,7 +169,6 @@ class HomeSDK(
     debugAlarms: DebugAlarms? = null,
     serverEnvironments: ServerEnvironmentStorage = InMemoryServerEnvironmentStorage(),
     previewServerUrl: (() -> String)? = null,
-    offersSpaces: Boolean = true,
 ) {
     private val repository = InMemoryPlaceholderRepository()
     private val offline: OfflineLayer? = dataDirectory?.let(OfflineLayer::shared)
@@ -205,11 +201,11 @@ class HomeSDK(
         )
     private val collectionReads = HttpCollectionReads(auth.api)
 
-    private val spacesRepository = auth.api.offeredSpaces(offersSpaces)
+    private val spacesRepository = HttpSpacesRepository(auth.api)
 
     /** The shared projects among the person's own, what each tenant holds, and the move of an item between them. */
     internal val shared: SharedContent =
-        SharedContent(auth.api, spacesRepository, offersSpaces) { space(it).api }
+        SharedContent(auth.api, spacesRepository) { space(it).api }
 
     init {
         // Unconfined, so that a lost space is forgotten before whoever found it out goes on.
@@ -219,23 +215,18 @@ class HomeSDK(
     }
 
     private val collectionViewReads: CollectionReads =
-        if (offersSpaces) MergedCollectionReads(Tenant.Personal, collectionReads, shared) else collectionReads
+        MergedCollectionReads(Tenant.Personal, collectionReads, shared)
 
-    private val overviewRepository: OverviewRepository = HttpOverviewRepository(auth.api).let { personal ->
-        if (offersSpaces) MergedOverviewRepository(personal, shared) else personal
-    }
+    private val overviewRepository: OverviewRepository =
+        MergedOverviewRepository(HttpOverviewRepository(auth.api), shared)
 
     init {
         val threads = HttpMailRepository(auth.api)
         val mailLists = SyncMailThreadList(threads, threads, threadLists)
-        val merged = if (offersSpaces) {
-            WarmupMerge(
-                MergedCollectionReads(Tenant.Personal, HttpCollectionReads(auth.api), shared),
-                MergedOverviewRepository(HttpOverviewRepository(auth.api), shared),
-            )
-        } else {
-            null
-        }
+        val merged = WarmupMerge(
+            MergedCollectionReads(Tenant.Personal, HttpCollectionReads(auth.api), shared),
+            MergedOverviewRepository(HttpOverviewRepository(auth.api), shared),
+        )
         offline?.warmUpWith(
             OfflineWarmup(
                 auth.api,
@@ -280,9 +271,6 @@ class HomeSDK(
         shared,
         syncChanges.changesOfSpaces(SyncTopic.ITEMS),
     )
-
-    /** The shared spaces of the person: the list with its invitations, and the settings of one space. */
-    val spaces: SpacesSDK = SpacesSDK.create(auth.api)
 
     /** The sharing of a project and the invitations to projects. */
     val sharing: ProjectSharingSDK = ProjectSharingSDK.create(auth.api)
@@ -401,7 +389,6 @@ class HomeSDK(
         auth,
         sharedChanges,
         auth.api.enabledAppModules,
-        spacesRepository,
         auth.api.lostSpaces,
         mailChanges = syncChanges.changes(SyncTopic.MAIL_THREADS),
     )
@@ -409,14 +396,8 @@ class HomeSDK(
     // The calendar data changes of the window, which its calendar and its Podrobnosti sheets share.
     private val calendarChanges = CalendarChanges()
 
-    // What an event's sheet offers of the spaces; the sheet has neither without them.
-    internal val eventSharing: EventSharing? = if (offersSpaces) {
-        EventSharing(spacesRepository, HttpEventSharingRepository(auth.api)) { space(it).catalog }
-    } else {
-        null
-    }
-    internal val eventMerges: EventMergeRepository? =
-        if (offersSpaces) NamedEventMerges(HttpEventMergeRepository(auth.api), shared.sharedProjects) else null
+    internal val eventMerges: EventMergeRepository =
+        NamedEventMerges(HttpEventMergeRepository(auth.api), shared.sharedProjects)
 
     // The habits of the person's own tenant and of every shared project.
     private val mergedHabits =
@@ -439,7 +420,6 @@ class HomeSDK(
             directoryOf = { space(it).directory },
             lostSpaces = auth.api.lostSpaces,
             spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
-            sharing = eventSharing,
             merges = eventMerges,
             choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves, shared.sharedCopies),
         )

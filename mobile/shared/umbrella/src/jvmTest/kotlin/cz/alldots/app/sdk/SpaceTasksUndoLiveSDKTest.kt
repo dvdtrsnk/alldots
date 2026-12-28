@@ -41,7 +41,7 @@ private const val LIST_DATABASES = """{"databases":[
 private val LIST_NAME = Regex(""""name":"([^"]*)"""")
 private val LIST_VERSION = Regex(""""ifVersion":"(\d+)"""")
 
-/** The server of three tasks of a space, which refuses a write that names a version its task no longer has. */
+/** The server of three tasks of a shared project, which refuses a write that names a version its task no longer has. */
 private class TaskListServer {
     /** The title and the version of each task. */
     val tasks = ConcurrentHashMap((1..3).associate { "t$it" to ("Plan $it" to 1) })
@@ -67,13 +67,17 @@ private class TaskListServer {
 
     private suspend fun ApplicationCall.answer() {
         val body = if (request.httpMethod == HttpMethod.Get) "" else receiveText()
+        val inSpace = request.path().startsWith("/api/spaces/$LIST_SPACE/")
         val path = request.path().removePrefix("/api/spaces/$LIST_SPACE")
         val id = path.removePrefix("/api/items/").takeIf(tasks::containsKey)
         when {
             path == "/api/spaces" -> json(
-                """{"spaces":[{"id":"$LIST_SPACE","role":"editor","timezone":"UTC","name":"S","locale":"en"}]}""",
+                """{"spaces":[{"id":"$LIST_SPACE","role":"editor","timezone":"UTC","locale":"en",""" +
+                    """"project":{"id":"root","name":"Root"}}]}""",
             )
+            path == "/api/shared-projects/places" -> json("""{"places":[]}""")
             path == "/api/databases" -> json(LIST_DATABASES)
+            !inSpace && path.endsWith("/query") -> json("""{"items":[],"nextCursor":null}""")
             path == "/api/databases/db-task/query" ->
                 json("""{"items":[${tasks.keys.sorted().joinToString(",", transform = ::item)}],"nextCursor":null}""")
             path.endsWith("/query") -> json("""{"items":[],"nextCursor":null}""")
@@ -95,7 +99,7 @@ private class TaskListServer {
         respondText(body, ContentType.Application.Json, status)
 }
 
-/** What the undo of one gesture does to several tasks of a space, over a real server and the real queue. */
+/** What the undo of one gesture does to several tasks of a shared project, over a real server and the real queue. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SpaceTasksUndoLiveSDKTest {
     private val server = TaskListServer()
@@ -121,7 +125,7 @@ class SpaceTasksUndoLiveSDKTest {
                 dataDirectory = directory.path,
             )
             val status = sdk.sync.statusViewModel().also { closers += { it.closeAndJoin() } }
-            val list = sdk.space(LIST_SPACE).tasksViewModel({ "2026-12-10" }, TasksStart())
+            val list = sdk.tasksViewModel({ "2026-12-10" }, TasksStart())
             closers += { list.closeAndJoin() }
             withTimeout(LIST_WAIT_MILLIS) { list.state.first { it.phase == TasksPhase.CONTENT } }
 

@@ -3,8 +3,8 @@ package cz.alldots.app.sdk
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.presentation.CollectionTarget
-import cz.alldots.app.presentation.OverviewPhase
-import cz.alldots.app.presentation.OverviewViewModel
+import cz.alldots.app.presentation.CollectionPhase
+import cz.alldots.app.presentation.CollectionViewModel
 import cz.alldots.app.presentation.SempAgentPhase
 import cz.alldots.app.presentation.SempRunPhase
 import io.ktor.http.ContentType
@@ -69,7 +69,8 @@ private class SpaceServer {
             get("/api/spaces") {
                 asked += "/api/spaces"
                 val listed = spaces.joinToString(",") {
-                    """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en"}"""
+                    """{"id":"$it","role":"editor","timezone":"UTC","locale":"en",""" +
+                    """"project":{"id":"root","name":"Root"}}"""
                 }
                 call.respondText("""{"spaces":[$listed]}""", ContentType.Application.Json)
             }
@@ -128,30 +129,11 @@ class SpaceContentLiveSDKTest {
         server.stop()
     }
 
-    private fun open(sdk: HomeSDK): OverviewViewModel {
-        val viewModel = sdk.space(OWN_SPACE).overviewViewModel()
+    private fun open(sdk: HomeSDK): CollectionViewModel {
+        val viewModel = sdk.space(OWN_SPACE).collections.collectionViewModel(CollectionTarget.Whole("projects", null))
         closers += viewModel::close
         return viewModel
     }
-
-    @Test fun `the overview of a space loads its databases and pinned projects through the space route`() =
-        runBlocking<Unit> {
-            val sdk = HomeSDK(sessionStorage = storage)
-            val overview = open(sdk)
-
-            val shown = withTimeout(SPACE_WAIT_MILLIS) { overview.state.first { it.phase == OverviewPhase.CONTENT } }
-
-            assertEquals(listOf("Roof"), shown.projects.map { it.name })
-            assertEquals(setOf("Projects", "Books"), shown.collections.map { it.name }.toSet())
-            assertEquals(
-                setOf(
-                    "/api/spaces/$OWN_SPACE/api/databases",
-                    "/api/spaces/$OWN_SPACE/api/databases/$SPACE_PROJECTS/query",
-                ),
-                server.asked.toSet(),
-            )
-            assertTrue("/api/overview" !in server.asked)
-        }
 
     @Test fun `the agent of a project and its run are read in the space by what the member's role allows`() =
         runBlocking<Unit> {
@@ -174,8 +156,8 @@ class SpaceContentLiveSDKTest {
     @Test fun `a space that answers not found and is gone from the list is lost and its screens are told`() =
         runBlocking<Unit> {
             val sdk = HomeSDK(sessionStorage = storage)
-            val overview = open(sdk)
-            withTimeout(SPACE_WAIT_MILLIS) { overview.state.first { it.phase == OverviewPhase.CONTENT } }
+            val projects = open(sdk)
+            withTimeout(SPACE_WAIT_MILLIS) { projects.state.first { it.phase == CollectionPhase.CONTENT } }
             val before = sdk.space(OWN_SPACE)
             assertSame(before, sdk.space(OWN_SPACE))
             val lost = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { before.lost.first() }

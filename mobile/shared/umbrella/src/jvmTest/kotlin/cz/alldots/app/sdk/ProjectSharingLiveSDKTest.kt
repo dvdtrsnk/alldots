@@ -97,7 +97,8 @@ private class SharingServer {
                 call.json(sharing(), HttpStatusCode.Accepted)
             }
             get("/api/spaces") {
-                val space = """{"id":"$SPACE","role":"owner","timezone":"UTC","name":"S","locale":"en"}"""
+                val space = """{"id":"$SPACE","role":"owner","timezone":"UTC","name":"S","locale":"en",""" +
+                    """"project":{"id":"root","name":"Root"}}"""
                 call.json("""{"spaces":[$space]}""")
             }
             get("/api/spaces/{space}/members") { call.json(PEOPLE) }

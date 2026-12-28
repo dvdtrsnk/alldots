@@ -14,7 +14,6 @@ import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.EventBindingRepository
 import cz.alldots.app.domain.EventInvitee
 import cz.alldots.app.domain.EventMergeRepository
-import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.Habit
 import cz.alldots.app.domain.HabitStats
 import cz.alldots.app.domain.Habits
@@ -81,8 +80,6 @@ fun aTask(
 class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     var onTasks: suspend (TaskScope) -> RepositoryResult<List<WorkItem>> = { RepositoryResult.Content(emptyList()) }
 
-    /** When set, answers the task lists, with the member they are asked for, instead of [onTasks]. */
-    var onTasksOf: (suspend (TaskScope, String?) -> RepositoryResult<List<WorkItem>>)? = null
     var onCreate: suspend (
         NewTask
     ) -> RepositoryResult<WorkItem> = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
@@ -104,7 +101,6 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     val scopes = mutableListOf<TaskScope>()
 
     /** Every task list asked for, as `scope to assignee`. */
-    val taskQueries = mutableListOf<Pair<TaskScope, String?>>()
     val created = mutableListOf<NewTask>()
     val updates = mutableListOf<Pair<WorkItem, ItemChange>>()
 
@@ -207,10 +203,9 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     }
 
     private val taskRepository = object : TaskRepository {
-        override suspend fun tasks(scope: TaskScope, assignee: String?): RepositoryResult<List<WorkItem>> {
+        override suspend fun tasks(scope: TaskScope): RepositoryResult<List<WorkItem>> {
             scopes += scope
-            taskQueries += scope to assignee
-            return onTasksOf?.invoke(scope, assignee) ?: onTasks(scope)
+            return onTasks(scope)
         }
 
         override suspend fun create(task: NewTask): RepositoryResult<WorkItem> {
@@ -285,7 +280,6 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         directoryOf: (String) -> SpaceDirectory? = { null },
         lostSpaces: Flow<String> = emptyFlow(),
         spaceChanges: Flow<Unit> = emptyFlow(),
-        sharing: EventSharing? = null,
         bindings: EventBindingRepository? = null,
         merges: EventMergeRepository? = null,
         foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
@@ -302,13 +296,12 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         enabledAppModules,
         access,
         directory,
-        lists,
+        lists ?: TaskLists { scope -> taskRepository.tasks(scope).map { TaskList(it) } },
         tenants,
         me,
         directoryOf,
         lostSpaces,
         spaceChanges,
-        sharing,
         bindings,
         merges,
         foreignZone,

@@ -4,15 +4,14 @@ import SwiftUI
 
 /// The fields of the new item sheet, laid out as the system Calendar lays out a new event and a new reminder. An
 /// event has a bar in its calendar's colour beside its title and its time, then its place, its calendar, alert and
-/// travel time, and its notes and link. A task has its notes under its title, its day and time, its repeat, the
-/// space it belongs to when the person may add to one, and a flag. Either takes a project; a shared project's item
-/// has no calendar or space of its own to choose, and its task says who it is for.
+/// travel time, and its notes and link. A task has its notes under its title, its day and time, its repeat and a
+/// flag. Either takes a project; a shared project's item has no calendar of its own to choose, and its task says who
+/// it is for.
 struct NewItemFormView: View {
 
     // MARK: - Dependencies
     @Binding var form: NewItemForm
-    /// The calendars a new event can be put on, by where they come from; a space's calendar stands for the space a
-    /// new task can be put in.
+    /// The calendars a new event can be put on, by where they come from.
     let groups: [NewItemCalendarGroup]
     /// The projects a new item can be put in, and the user id of the person.
     let projects: [ProjectRef]
@@ -187,26 +186,16 @@ private extension NewItemFormView {
     var calendar: Binding<String> {
         Binding(
             get: {
-                let shown = form.shownCalendarId(in: projects, groups: groups)
-                guard shown.isEmpty else { return shown }
+                guard form.calendarId.isEmpty else { return form.calendarId }
                 return (calendars.first(where: \.isDefault) ?? calendars.first)?.id ?? ""
             },
-            set: { form.setCalendar($0, in: projects, groups: groups) }
+            set: { form.calendarId = $0 }
         )
     }
 }
 
 // MARK: - Task
 private extension NewItemFormView {
-
-    /// The spaces a task can be put in.
-    var spaces: [NewItemSpace] {
-        groups.compactMap(\.space)
-    }
-
-    var space: Binding<String> {
-        Binding(get: { form.shownSpaceId(in: projects) }, set: { form.setSpace($0, in: projects) })
-    }
 
     @ViewBuilder var taskFields: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
@@ -232,12 +221,6 @@ private extension NewItemFormView {
             NewItemRepeatMenu(repeatRule: $form.repeatRule, choices: NewItemRepeat.choices(for: .task))
         }
         .newItemCard()
-        if !spaces.isEmpty && shared == nil {
-            NewItemRow(systemImage: "person.2", key: "newItem.space") {
-                NewItemSpaceMenu(spaceId: space, spaces: spaces)
-            }
-            .newItemCard()
-        }
         if !projects.isEmpty {
             projectRow.newItemCard()
         }

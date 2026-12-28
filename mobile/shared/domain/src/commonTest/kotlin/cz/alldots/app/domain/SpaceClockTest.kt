@@ -232,7 +232,7 @@ class SpaceZonesTest {
         schema
     }
 
-    private fun space(id: String, zone: String) = Space(id, SpaceRole.EDITOR, zone, id, "en")
+    private fun space(id: String, zone: String) = Space(id, SpaceRole.EDITOR, zone, "en", SpaceProject("p-$id", id))
 
     @Test fun `each space has the clock of its zone and the personal zone is read once and only for a space`() =
         runTest {

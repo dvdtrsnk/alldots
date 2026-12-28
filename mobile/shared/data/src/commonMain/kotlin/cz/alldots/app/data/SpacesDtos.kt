@@ -10,18 +10,13 @@ import kotlinx.serialization.Serializable
 @Serializable
 internal data class SpacesDto(val spaces: List<SpaceDto>)
 
-/** `POST` and `PATCH` of a space answer `{ space }`. */
-@Serializable
-internal data class SpaceAnswerDto(val space: SpaceDto)
-
 @Serializable
 internal data class SpaceDto(
     val id: String,
     val role: String,
     val timezone: String,
-    val name: String,
     val locale: String,
-    val project: SpaceProjectDto? = null,
+    val project: SpaceProjectDto,
 )
 
 /** The project a space holds, as a space, an invitation and an acceptance name it. */
@@ -36,7 +31,7 @@ internal data class SpaceMembersDto(val members: List<SpaceMemberDto>)
 internal data class SpaceMemberDto(
     val userId: String,
     val displayName: String? = null,
-    val email: String? = null,
+    val email: String?,
     val role: String,
     val state: String,
 )
@@ -61,8 +56,7 @@ internal data class SpaceInvitationOffersDto(val invitations: List<SpaceInvitati
 @Serializable
 internal data class SpaceInvitationOfferDto(
     val id: String,
-    val spaceName: String? = null,
-    val project: SpaceProjectDto? = null,
+    val project: SpaceProjectDto,
     val inviterName: String,
     val role: String,
     val createdAt: String,
@@ -71,7 +65,7 @@ internal data class SpaceInvitationOfferDto(
 
 /** `POST /api/space-invitations/:id/accept`. */
 @Serializable
-internal data class SpaceAcceptanceDto(val spaceId: String? = null, val project: SpaceProjectDto? = null)
+internal data class SpaceAcceptanceDto(val spaceId: String, val project: SpaceProjectDto)
 
 /** `GET /api/spaces/:spaceId/api/calendar/feed-link`. */
 @Serializable
@@ -79,7 +73,7 @@ internal data class SpaceFeedLinkDto(val active: Boolean, val createdAt: String?
 
 /** `GET` and `PUT /api/spaces/:spaceId/api/calendar/write-through`. */
 @Serializable
-internal data class WriteThroughDto(val writeThrough: Boolean, val connectedEvents: Int = 0)
+internal data class WriteThroughDto(val writeThrough: Boolean, val connectedEvents: Int)
 
 /** `POST /api/spaces/:spaceId/api/calendar/feed-link`: the path of the link, shown once. */
 @Serializable
@@ -89,13 +83,8 @@ internal fun WriteThroughDto.toSwitch() = CalendarWriteThrough(writeThrough, con
 
 internal fun SpaceProjectDto.toProject() = SpaceProject(id, name)
 
-/** `null` when the server names no space or no project. */
-internal fun SpaceAcceptanceDto.toAccepted(): AcceptedInvitation? {
-    val space = spaceId ?: return null
-    return project?.let { AcceptedInvitation(space, it.toProject()) }
-}
+internal fun SpaceAcceptanceDto.toAccepted() = AcceptedInvitation(spaceId, project.toProject())
 
 internal fun SpaceInvitationOfferDto.toOffer(): SpaceInvitationOffer? = role.toRole()?.let {
-    val named = spaceName ?: project?.name.orEmpty()
-    SpaceInvitationOffer(id, named, inviterName, it, createdAt, expiresAt, project?.toProject())
+    SpaceInvitationOffer(id, inviterName, it, createdAt, expiresAt, project.toProject())
 }

@@ -3,7 +3,7 @@ import XCTest
 
 @testable import CoreKit
 
-/// The Kotlin overview and search states the mapping tests map, and the tests of a space.
+/// The Kotlin overview and search states the mapping tests map, and the tests of search results from a shared project.
 extension OverviewMappingTests {
 
     @MainActor
@@ -36,24 +36,6 @@ extension OverviewMappingTests {
         XCTAssertEqual(SharedSearchScreenModel.state(searchState(.recents)).unavailableSpaces, [])
     }
 
-    @MainActor
-    func testOverviewMapsTheSpacesAndWhetherItIsTheOverviewOfASpace() {
-        let spaces = [
-            SharedSDK.OverviewSpaceItem(id: "s1", name: "Family"), SharedSDK.OverviewSpaceItem(id: "s2", name: "Work")
-        ]
-        guard case .content(let personal) = SharedOverviewScreenModel.state(overviewState(.content, spaces: spaces))
-        else { return XCTFail("Content expected") }
-        XCTAssertEqual(
-            personal.spaces,
-            [OverviewSpace(id: "s1", name: "Family"), OverviewSpace(id: "s2", name: "Work")]
-        )
-        XCTAssertFalse(personal.inSpace)
-        guard case .content(let inSpace) = SharedOverviewScreenModel.state(overviewState(.content, inSpace: true))
-        else { return XCTFail("Content expected") }
-        XCTAssertTrue(inSpace.inSpace)
-        XCTAssertEqual(inSpace.spaces, [])
-    }
-
     func overviewState(
         _ phase: SharedSDK.OverviewPhase,
         failure: SharedSDK.FailureKind? = nil,
@@ -65,8 +47,6 @@ extension OverviewMappingTests {
         financeEnabled: Bool = false,
         habitsEnabled: Bool = false,
         appBlockingEnabled: Bool = false,
-        spaces: [SharedSDK.OverviewSpaceItem] = [],
-        inSpace: Bool = false,
         unavailableProjects: [String] = []
     ) -> SharedSDK.OverviewState {
         SharedSDK.OverviewState(
@@ -87,8 +67,7 @@ extension OverviewMappingTests {
             financeEnabled: financeEnabled,
             habitsEnabled: habitsEnabled,
             appBlockingEnabled: appBlockingEnabled,
-            spaces: spaces,
-            inSpace: inSpace, unavailableProjects: unavailableProjects
+            unavailableProjects: unavailableProjects
         )
     }
 

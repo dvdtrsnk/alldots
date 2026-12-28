@@ -99,13 +99,6 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case toggleSubtask(taskId: String)
     /// Opens the People item of an attendee.
     case openPerson(String)
-    /// Reads the projects of the space, which the share sheet picks one of.
-    case loadShareProjects(spaceId: String)
-    /// Moves the personal event into the space, under its project when there is one; with `privateDetails` the space
-    /// keeps neither the description nor the link.
-    case shareToSpace(spaceId: String, projectId: String?, privateDetails: Bool)
-    /// Closes the message of the sharing state's refusal.
-    case dismissShareRefusal
     /// Merges the personal event into the space event of the proposal.
     case acceptMerge(proposalId: String)
     /// Keeps the personal event and the space event of the proposal apart.
@@ -124,7 +117,7 @@ public enum ItemDetailsEffect: Equatable, Sendable {
     case deleted
     /// Shows the People item `personId`.
     case showPerson(personId: String)
-    /// The personal event moved or was merged into the space, where it is the event `eventId`: the sheet closes.
+    /// An accepted proposal merged the personal event into the space as the event `eventId`: the sheet closes.
     case sharedToSpace(spaceId: String, eventId: String)
     /// The item is in another tenant now, `spaceId` `nil` for the personal one: the sheet is replaced.
     case moved(itemId: String, spaceId: String?)

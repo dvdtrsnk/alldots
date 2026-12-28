@@ -1,7 +1,6 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
-import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadOlderSempMessages
 import cz.alldots.app.domain.LoadSempRunSteps
 import cz.alldots.app.domain.spaceId
@@ -52,7 +51,6 @@ class SempThreadViewModel internal constructor(
     private val session: SempSession,
     private val services: SempThreadServices,
     lostSpaces: Flow<String> = emptyFlow(),
-    private val tenants: ItemTenants = ItemTenants(),
 ) : ScreenViewModel<SempThreadState, SempThreadAction, SempThreadEffect>(initialData(origin).render()) {
     private val store = SempThreadStore(viewModelScope, initialData(origin)) { next -> update { next } }
     private val loader = SempThreadLoader(store, services.reader, services.older, services.now)
@@ -103,10 +101,10 @@ class SempThreadViewModel internal constructor(
         effect?.let(::emit)
     }
 
-    /** The item in the space its change names, else in the one the window knows it to be in. */
+    /** The item in the space its change names. */
     private fun openItem(itemId: String, databaseKey: String?): SempThreadEffect.OpenItem {
         val card = state.value.entries.asSequence().flatMap { it.changes }.firstOrNull { it.itemId == itemId }
-        return SempThreadEffect.OpenItem(itemId, databaseKey, card?.spaceId ?: tenants.of(itemId).spaceId)
+        return SempThreadEffect.OpenItem(itemId, databaseKey, card?.spaceId)
     }
 
     private fun handoffRun(messageId: String): SempThreadEffect? =

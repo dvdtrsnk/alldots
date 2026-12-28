@@ -153,34 +153,6 @@ class HttpItemRepositoryTest {
             ),
             expanded,
         )
-        assertEquals("kind,readOnly", requests.first().url.parameters["relations.calendar"])
-    }
-
-    @Test fun `an event is on a writable account calendar only when its calendar is an account's that takes changes`() =
-        runTest {
-            val cases = listOf(
-                """{"kind":"account","readOnly":false}""" to true,
-                """{"kind":"account"}""" to true,
-                """{"kind":"account","readOnly":true}""" to false,
-                """{"kind":"own"}""" to false,
-                """{"kind":"subscription","readOnly":true}""" to false,
-            )
-            for ((properties, writable) in cases) {
-                val body = """{"id":"ev1","databaseId":"db-ev","version":"3","properties":{"name":"Meet"},""" +
-                    """"relations":{"calendar":[{"id":"c1","title":"Work","properties":$properties}]}}"""
-                val repo = repository { json(body) }
-                val item = assertIs<RepositoryResult.Content<WorkItem>>(repo.load(ItemKind.EVENT, "ev1")).value
-
-                assertEquals(writable, item.onWritableAccountCalendar, properties)
-            }
-        }
-
-    @Test fun `an event without a calendar relation is not on one`() = runTest {
-        val repo = repository { json(task("ev1", "notDone", "2026-12-12").replace("db-task", "db-ev")) }
-
-        val item = assertIs<RepositoryResult.Content<WorkItem>>(repo.load(ItemKind.EVENT, "ev1")).value
-
-        assertEquals(false, item.onWritableAccountCalendar)
     }
 
     @Test fun `an event the provider cancelled reads as cancelled and anything else does not`() = runTest {

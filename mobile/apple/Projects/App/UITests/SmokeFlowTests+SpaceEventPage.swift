@@ -3,12 +3,12 @@ import XCTest
 extension SmokeFlowTests {
 
     // MARK: - Tests
-    /// The event of the space named `UI test space` that the test server seeded for today opens from the Calendar in a
-    /// sheet whose switch shows the event's page, which is that space's page: it is the page of the event, and its
-    /// owner may add a task to it. Reading the page makes it in the space, which the server this run started holds
-    /// alone. It needs the test server of the runner, so it is skipped without one.
+    /// The event of the shared project that the test server seeded for today opens from the Calendar in a sheet whose
+    /// switch shows the event's page: it is the page of the event, and its owner may add a task to it. Reading the page
+    /// makes it, on the server this run started alone. It needs the test server of the runner, so it is skipped
+    /// without one.
     @MainActor
-    func testTheSeededEventOfASpaceOpensFromTheCalendarOnItsPage() throws {
+    func testTheSeededEventOfTheSharedProjectOpensFromTheCalendarOnItsPage() throws {
         try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
         let app = XCUIApplication()
         app.launchSignedIn()
@@ -23,13 +23,13 @@ extension SmokeFlowTests {
                 UITestServer.eventTitle
             ))
             .firstMatch
-        XCTAssertTrue(block.waitForExistence(timeout: 30), "The Calendar must show the seeded event of the space today")
+        XCTAssertTrue(block.waitForExistence(timeout: 30), "The Calendar must show the seeded event today")
         block.tap()
 
         let pageSwitch = app.descendants(matching: .any)[AppIdentifiers.eventSheetSwitch].firstMatch
         XCTAssertTrue(
             pageSwitch.waitForExistence(timeout: 15),
-            "The event of a space must offer its page beside Podrobnosti"
+            "The event of a shared project must offer its page beside Podrobnosti"
         )
         pageSwitch.buttons.element(boundBy: 1).tap()
 

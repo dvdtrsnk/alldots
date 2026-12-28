@@ -168,7 +168,7 @@ class ProjectMailLiveSDKTest {
     }
 
     private fun sdk(data: File = directory) =
-        HomeSDK(sessionStorage = storage, dataDirectory = data.path, offersSpaces = true)
+        HomeSDK(sessionStorage = storage, dataDirectory = data.path)
             .also { sdk ->
                 sdks += sdk
                 activeDirectories += data

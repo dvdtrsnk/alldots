@@ -8,9 +8,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-private val OWNED = Space("S1", SpaceRole.OWNER, "Europe/Prague", "Family", "en")
-private val EDITED = Space("S2", SpaceRole.EDITOR, "Europe/Prague", "Team", "en")
-private val VIEWED = Space("S3", SpaceRole.VIEWER, "Europe/Prague", "Club", "en")
+private val OWNED = Space("S1", SpaceRole.OWNER, "Europe/Prague", "en", SpaceProject("p-S1", "Family"))
+private val EDITED = Space("S2", SpaceRole.EDITOR, "Europe/Prague", "en", SpaceProject("p-S2", "Team"))
+private val VIEWED = Space("S3", SpaceRole.VIEWER, "Europe/Prague", "en", SpaceProject("p-S3", "Club"))
 
 private val UNAVAILABLE = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
 
@@ -109,10 +109,13 @@ class SempApprovalUseCasesTest {
         }
 
     @Test
-    fun `rows and unavailable ones are named by the project of the space and a hand-made space by its name`() =
+    fun `rows and unavailable ones are named by the project of the space`() =
         runTest {
             spaces = RepositoryResult.Content(
-                listOf(OWNED.copy(project = SpaceProject("p1", "Cottage")), OWNED.copy(id = "S4", name = "Hand")),
+                listOf(
+                    OWNED.copy(project = SpaceProject("p1", "Cottage")),
+                    OWNED.copy(id = "S4", project = SpaceProject("p4", "Garden")),
+                ),
             )
             inSpaces["S1"] = TenantApprovals(null to page(request("s1", 20)))
             inSpaces["S4"] = TenantApprovals(null to UNAVAILABLE)
@@ -120,7 +123,7 @@ class SempApprovalUseCasesTest {
             val shown = content()
 
             assertEquals(listOf("s1" to "Cottage"), shown.shown())
-            assertEquals(listOf(SempApprovalSpace("S4", "Hand")), shown.unavailableSpaces)
+            assertEquals(listOf(SempApprovalSpace("S4", "Garden")), shown.unavailableSpaces)
         }
 
     @Test

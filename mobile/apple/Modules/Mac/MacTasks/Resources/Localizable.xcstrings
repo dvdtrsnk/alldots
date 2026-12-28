@@ -5701,22 +5701,6 @@
         }
       }
     },
-    "tasks.tab.assignedToMe" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Přiřazeno mně"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Assigned to me"
-          }
-        }
-      }
-    },
     "tasks.tab.planned" : {
       "localizations" : {
         "cs" : {

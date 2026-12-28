@@ -81,11 +81,6 @@ final class AppComposition: ObservableObject {
         return models.makeInviteePicker(invitesByMail: invitesByMail)
     }
 
-    /// The router of the overview of the shared space `space`, shown on the stack of `tab`.
-    func overviewRouter(inSpace space: String, tab: AppTab) -> AppOverviewRouter {
-        AppOverviewRouter(context: navigation, tab: tab, space: space)
-    }
-
     /// Closes the screens of each project the person loses, and has the screens of each item that moved follow it,
     /// until the surrounding task ends with the scene, which also ends the waits for abandoned deletions.
     func watchLostSpaces() async {

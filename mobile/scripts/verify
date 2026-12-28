@@ -432,11 +432,11 @@ ui_tests_with_server() {
         sleep 1
         waited=$((waited + 1))
     done
-    local url email password space
+    local url email password shared_project
     url=$(plutil -extract serverUrl raw -o - "$ready") &&
         email=$(plutil -extract email raw -o - "$ready") &&
         password=$(plutil -extract password raw -o - "$ready") &&
-        space=$(plutil -extract spaceName raw -o - "$ready") || {
+        shared_project=$(plutil -extract sharedProjectName raw -o - "$ready") || {
         echo "the test server did not print a usable ready line"
         cat "$messages"
         stop_ui_test_server "$server_pid"
@@ -444,7 +444,7 @@ ui_tests_with_server() {
     }
     echo "test server: started after ${waited}s at $url"
     export TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL=$url TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL=$email \
-        TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD=$password TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME=$space
+        TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD=$password TEST_RUNNER_ALLDOTS_UI_TEST_SHARED_PROJECT_NAME=$shared_project
     xcodebuild_test "$@" || status=$?
     stop_ui_test_server "$server_pid"
     return "$status"

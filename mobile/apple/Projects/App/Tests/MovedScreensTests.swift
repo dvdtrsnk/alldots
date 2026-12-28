@@ -134,10 +134,6 @@ final class MovedScreensTests: XCTestCase {
         let back = move("p1", "s1", nil, everything: true)
         let inSpace = MailListStart(spaceProject: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"))
 
-        XCTAssertEqual(
-            AppDestination.space(spaceId: "s1", name: "Family", tab: .overview).moved(by: back),
-            .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview)
-        )
         let run = AppDestination.sempSpaceRun(runId: "r1", messageId: nil, tab: .overview, space: "s1")
         XCTAssertEqual(run.moved(by: back), .sempProjectAgent(projectId: "p1", tab: .overview))
         XCTAssertEqual(

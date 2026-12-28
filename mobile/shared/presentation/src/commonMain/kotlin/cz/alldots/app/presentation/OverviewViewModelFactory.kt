@@ -6,7 +6,6 @@ import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.RecentSearches
 import cz.alldots.app.domain.RememberRecentSearch
 import cz.alldots.app.domain.SearchEverywhere
-import cz.alldots.app.domain.SpacesRepository
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.debounce
@@ -32,14 +31,12 @@ class OverviewViewModelFactory(
     private val auth: AuthRepository,
     private val changes: Flow<Unit> = emptyFlow(),
     private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
-    private val spaces: SpacesRepository? = null,
     private val lostSpaces: Flow<String> = emptyFlow(),
-    private val inSpace: Boolean = false,
     private val mailChanges: Flow<Unit> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun overviewViewModel(): OverviewViewModel =
-        OverviewViewModel(loadOverview, auth, changes, enabledAppModules, spaces, lostSpaces, inSpace)
+        OverviewViewModel(loadOverview, auth, changes, enabledAppModules, lostSpaces)
 
     /**
      * The same for a window that shows the overview all the time and does not open it again: its unread mail follows
@@ -51,9 +48,7 @@ class OverviewViewModelFactory(
         auth,
         merge(changes, mailChanges.debounce(MAIL_PAUSE)),
         enabledAppModules,
-        spaces,
         lostSpaces,
-        inSpace,
     )
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */

@@ -193,8 +193,8 @@ class SharedTasksLiveSDKTest {
         activeDirectories.clear()
     }
 
-    private fun sdk(data: File, offersSpaces: Boolean = true) =
-        HomeSDK(sessionStorage = storage, dataDirectory = data.path, offersSpaces = offersSpaces)
+    private fun sdk(data: File) =
+        HomeSDK(sessionStorage = storage, dataDirectory = data.path)
             .also {
                 sdks += it
                 activeDirectories += data
@@ -281,17 +281,4 @@ class SharedTasksLiveSDKTest {
             }
             assertTrue(server.requests.none { "move-to-project" in it })
         }
-
-    @Test fun `without spaces the list, the sheet and the habits ask no space`() = runBlocking<Unit> {
-        val sdk = sdk(directory, offersSpaces = false)
-        sdk.list().shown { it.titles() == setOf("Own") }
-        val sheet = sdk.itemDetailsViewModel(ItemKind.TASK, OWN_TASK)
-            .also { screen -> closers += { screen.closeAndJoin() } }
-        withTimeout(SHARED_WAIT_MILLIS) { sheet.state.first { it.phase == ItemDetailsPhase.CONTENT } }
-        val habits = sdk.habits.habitsViewModel().also { screen -> closers += { screen.closeAndJoin() } }
-        withTimeout(SHARED_WAIT_MILLIS) { habits.state.first { it.phase == HabitsPhase.CONTENT } }
-
-        assertEquals(emptyList(), server.toSpaces())
-        assertTrue(server.requests.none { it == "GET /api/spaces" })
-    }
 }

@@ -243,15 +243,6 @@ enum CalendarKotlin {
                 SharedSDK.NewItemCalendarGroup(
                     account: SharedSDK.NewItemAccount(id: "", name: nil, address: nil),
                     calendars: []
-                ),
-                SharedSDK.NewItemCalendarGroup(
-                    account: nil,
-                    calendars: [
-                        SharedSDK.NewItemCalendar(
-                            id: "s1c", name: "Shared", color: "#34C759", isDefault: true, account: nil,
-                            qualifier: .space, space: SharedSDK.NewItemSpace(id: "s1", name: "Family")
-                        )
-                    ]
                 )
             ],
             defaultDay: "2026-10-17",

@@ -39,7 +39,6 @@ import cz.alldots.app.domain.SpaceInvitation
 import cz.alldots.app.domain.SpaceInvitationOffer
 import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceOutcome
-import cz.alldots.app.domain.SpaceProfileChange
 import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SpacesRepository
@@ -95,11 +94,11 @@ private const val PRAGUE = "Europe/Prague"
 private const val LONDON = "Europe/London"
 
 private fun space(id: String, name: String, role: SpaceRole = SpaceRole.EDITOR, zone: String = PRAGUE) =
-    Space(id, role, zone, name, "en")
+    Space(id, role, zone, "en", SpaceProject("p-$id", name))
 
 /** A space of the shared project [project], named apart from it. */
 private fun sharedSpace(id: String, project: String, role: SpaceRole = SpaceRole.EDITOR) =
-    Space(id, role, PRAGUE, "Space of $project", "en", SpaceProject(project, project))
+    Space(id, role, PRAGUE, "en", SpaceProject(project, project))
 
 private fun treeOf(vararg projects: ProjectNode): RepositoryResult<ProjectTree> =
     RepositoryResult.Content(ProjectTree.of(projects.toList()))
@@ -126,13 +125,6 @@ private class ListedSpaces(var listed: RepositoryResult<List<Space>>) : SpacesRe
     override suspend fun spaces() = listed
 
     private fun unused(): Nothing = throw UnsupportedOperationException()
-
-    override suspend fun create(name: String): RepositoryResult<SpaceOutcome<Space>> = unused()
-
-    override suspend fun update(spaceId: String, change: SpaceProfileChange): RepositoryResult<SpaceOutcome<Space>> =
-        unused()
-
-    override suspend fun delete(spaceId: String, name: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
 
     override suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> = unused()
 
@@ -175,7 +167,7 @@ private class ListedSpaces(var listed: RepositoryResult<List<Space>>) : SpacesRe
 
     override suspend fun offers(): RepositoryResult<List<SpaceInvitationOffer>> = unused()
 
-    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation?>> =
+    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation>> =
         unused()
 
     override suspend fun decline(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
@@ -449,17 +441,9 @@ class MergedCalendarsTest {
             projects = tree
             val listed = assertIs<RepositoryResult.Content<List<CalendarInfo>>>(catalog.calendars()).value.single()
 
-            val shown = listOf(listed.spaceName, listed.color, listed.sharedProjectId)
-            assertEquals(listOf("house", color, "house"), shown)
+            val shown = listOf(listed.spaceName, listed.color)
+            assertEquals(listOf("house", color), shown)
         }
-
-        spaces.listed = RepositoryResult.Content(listOf(space(SPACE_A, "Family")))
-        projectReads = 0
-        read()
-        agendaPage()
-        val byHand = assertIs<RepositoryResult.Content<List<CalendarInfo>>>(catalog.calendars()).value.single()
-        assertEquals(listOf("Family", "#007AFF", null), listOf(byHand.spaceName, byHand.color, byHand.sharedProjectId))
-        assertEquals(0, projectReads, "with only spaces made by hand the project tree is not read")
     }
 
     @Test fun `a calendar added without a connection gets the id the personal tenant gave it`() = runTest {
@@ -1120,7 +1104,7 @@ class MergedCalendarsBatchTest {
         val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
         val api = AuthenticatedApi(ApiClient(server.engine), storage) {}
         val spaces = HttpSpacesRepository(api)
-        val content = SharedContent(api, spaces, offersSpaces = true) { api.inSpace(it) }
+        val content = SharedContent(api, spaces) { api.inSpace(it) }
         val tenants = mutableMapOf<String, SpaceCalendars>()
         val spaceOf = { space: String ->
             tenants.getOrPut(space) {

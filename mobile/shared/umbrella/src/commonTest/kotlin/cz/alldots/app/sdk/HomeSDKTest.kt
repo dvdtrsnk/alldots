@@ -38,8 +38,6 @@ class HomeSDKTest {
             sdk.detailViewModel("item-1") to sdk.detailViewModel("item-1"),
             sdk.settingsViewModel() to sdk.settingsViewModel(),
             sdk.serverEnvironment.viewModel() to sdk.serverEnvironment.viewModel(),
-            sdk.spaces.spacesViewModel() to sdk.spaces.spacesViewModel(),
-            sdk.spaces.spaceSettingsViewModel("s1") to sdk.spaces.spaceSettingsViewModel("s1"),
             sdk.sharing.sharingViewModel("p1") to sdk.sharing.sharingViewModel("p1"),
             sdk.sharing.invitationsViewModel() to sdk.sharing.invitationsViewModel(),
             sdk.passwordReset.viewModel("https://alldots.app", "t") to

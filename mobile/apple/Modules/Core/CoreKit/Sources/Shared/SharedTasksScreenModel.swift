@@ -67,8 +67,6 @@ extension SharedTasksScreenModel {
             matchesNothing: state.matchesNothing,
             notice: state.notice.map(FailureKind.init),
             deleted: state.deleted.map { DeletedTask(id: $0.id, title: $0.title, count: Int($0.count)) },
-            inSpace: state.inSpace,
-            readOnly: state.readOnly,
             me: state.me,
             unavailableProjects: state.unavailableProjects,
             assignedToMeOnly: state.assignedToMeOnly,

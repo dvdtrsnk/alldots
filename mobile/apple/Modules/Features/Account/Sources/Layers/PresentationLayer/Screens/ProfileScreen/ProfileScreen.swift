@@ -164,10 +164,6 @@ private extension ProfileScreen {
                 value: nil,
                 subtitle: nil
             )
-            row(.spaces, ProfileTile(symbol: "person.2.fill", color: .indigo), title: "profile.row.spaces",
-                value: nil,
-                subtitle: nil
-            )
             row(.devices, ProfileTile(symbol: "laptopcomputer.and.iphone", color: .teal), title: "profile.row.devices",
                 value: viewModel.state.figures.map { String($0.activeSessions) },
                 subtitle: nil
@@ -307,7 +303,6 @@ private extension ProfileScreen {
         case .internetAccounts: "internetAccounts"
         case .appearance: "appearance"
         case .modules: "modules"
-        case .spaces: "spaces"
         }
     }
 }

@@ -33,14 +33,13 @@ final class MovedDestinationTests: XCTestCase {
 
     @MainActor
     func testTheTasksOfAProjectStayTheSameScreen() async throws {
-        let (scene, space, window) = try await scene()
+        let (scene, _, window) = try await scene()
         let tasks = AppDestination.tasks(TasksStart(tab: .all, projectId: "p1"), tab: .overview)
         scene.navigation.push(tasks, in: .overview)
 
         scene.navigation.moved.record(shared)
         try await Task.sleep(for: .milliseconds(300))
 
-        XCTAssertEqual(space.tasks, [])
         XCTAssertEqual(models.ownContentModels.filter { $0 == "tasks" }.count, 1, "They are made once, personally")
         XCTAssertEqual(tasks.moved(by: shared).screen, tasks.screen)
         window.close()
@@ -129,7 +128,7 @@ final class MovedDestinationTests: XCTestCase {
 
     @MainActor
     func testTheTasksOfAProjectInASpaceAreReadWithThePersonsOwnModels() async throws {
-        let (scene, space, window) = try await scene()
+        let (scene, _, window) = try await scene()
 
         scene.navigation.push(
             .tasks(TasksStart(tab: .all, projectId: "p1"), tab: .overview, space: "s1"),
@@ -138,7 +137,6 @@ final class MovedDestinationTests: XCTestCase {
         try await eventually { self.models.ownContentModels.contains("tasks") }
 
         XCTAssertTrue(models.ownContentModels.contains("tasks"))
-        XCTAssertEqual(space.tasks, [])
         window.close()
     }
 

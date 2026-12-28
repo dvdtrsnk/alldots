@@ -212,8 +212,7 @@ final class SharedWakeTests: XCTestCase {
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
             wakeStorage: storage,
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
-            dataDirectory: nil,
-            offersSpaces: true
+            dataDirectory: nil
         )
         let home = Self.homeSDK(over: push)
         let model = SharedWakeGuardScreenModel(home.sleep.wakeGuardViewModel())
@@ -255,8 +254,7 @@ private extension SharedWakeTests {
             sleepAlarms: push.sleepAlarms,
             debugAlarms: push.debugAlarms,
             serverEnvironments: SharedSDK.InMemoryServerEnvironmentStorage(),
-            previewServerUrl: nil,
-            offersSpaces: true
+            previewServerUrl: nil
         )
     }
 

@@ -12,7 +12,7 @@ import kotlin.test.assertIs
 private const val DAY = "2026-12-21"
 
 /** The person's clock is Prague's, the space's an hour less in winter. */
-private val TEAM = Space("space-team", SpaceRole.VIEWER, "UTC", "Team", "en")
+private val TEAM = Space("space-team", SpaceRole.VIEWER, "UTC", "en", SpaceProject("p-space-team", "Team"))
 
 private fun match(id: String?, vararg parts: Pair<SearchSubtitleKind, String>) =
     SearchResult(id, null, null, "Roof", parts.map { SearchSubtitlePart(it.first, it.second, null) }, null, null, null)

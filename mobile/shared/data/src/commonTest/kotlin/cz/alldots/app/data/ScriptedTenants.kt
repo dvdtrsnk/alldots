@@ -64,8 +64,6 @@ private val DATABASES =
 class ScriptedTenants(offline: OfflineLayer? = null) {
     var projects = emptyList<Shared>()
 
-    /** The ids of the spaces made by hand. */
-    var byHand = emptyList<String>()
     var copies = emptyList<Triple<String, String, String>>()
     val items = mutableMapOf<String, MutableList<Scripted>>()
     val related = mutableMapOf<String, Map<String, Int>>()
@@ -116,7 +114,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         api
     }
 
-    val shared = SharedContent(api, HttpSpacesRepository(api), true) { apiOf(Tenant.Space(it)) }
+    val shared = SharedContent(api, HttpSpacesRepository(api)) { apiOf(Tenant.Space(it)) }
 
     fun signIn(token: String) = storage.save(StoredSession("https://s.example", token))
 
@@ -243,17 +241,6 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                                 put("name", project.name)
                             }
                         )
-                    },
-                )
-            }
-            byHand.forEach { id ->
-                add(
-                    buildJsonObject {
-                        put("id", id)
-                        put("role", "owner")
-                        put("timezone", "UTC")
-                        put("name", id)
-                        put("locale", "en")
                     },
                 )
             }

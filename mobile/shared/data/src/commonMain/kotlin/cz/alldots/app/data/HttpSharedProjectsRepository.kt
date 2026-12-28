@@ -45,15 +45,13 @@ internal class HttpSharedProjectsRepository(
             is RepositoryResult.Content -> read.value
         }
         // The places are of shared projects alone, so a person without one asks for none.
-        if (listed.none { it.project != null }) return RepositoryResult.Content(emptyList())
+        if (listed.isEmpty()) return RepositoryResult.Content(emptyList())
         val places = api.send(HttpMethod.Get, "/api/shared-projects/places").decodeEveryField<PlacesDto>()
         val rows = (places as? RepositoryResult.Content)?.value?.places.orEmpty().groupBy { it.spaceId }
         return RepositoryResult.Content(
-            listed.mapNotNull { space ->
-                space.project?.let { project ->
-                    val own = rows[space.id].orEmpty().associate { it.projectId to it.toPlace() }
-                    SharedProject(space, project.id, project.name, own)
-                }
+            listed.map { space ->
+                val own = rows[space.id].orEmpty().associate { it.projectId to it.toPlace() }
+                SharedProject(space, space.project.id, space.project.name, own)
             },
         )
     }

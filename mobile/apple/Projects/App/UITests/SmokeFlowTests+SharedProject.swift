@@ -16,11 +16,11 @@ extension SmokeFlowTests {
             .matching(NSPredicate(
                 format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
                 CollectionsIdentifiers.rowPrefix,
-                UITestServer.projectName
+                UITestServer.sharedProjectName
             ))
             .firstMatch
         app.scrollUntilHittable(project)
-        XCTAssertTrue(project.isHittable, "All projects must list the project of the space")
+        XCTAssertTrue(project.isHittable, "All projects must list the shared project")
         project.tap()
 
         let mail = app.descendants(matching: .any)[CollectionsIdentifiers.projectLinkedMail].firstMatch
@@ -31,7 +31,7 @@ extension SmokeFlowTests {
     }
 
     /// The first line of the page of a shared project opens the sheet of its sharing. It reads and changes nothing. It
-    /// is skipped where the server has no shared project, as the runner's own server has none.
+    /// is skipped where the server has no shared project.
     @MainActor
     func testTheSharedLineOfAProjectOpensItsSharing() throws {
         try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
@@ -49,8 +49,7 @@ extension SmokeFlowTests {
         let line = app.descendants(matching: .any)[CollectionsIdentifiers.projectSharedLine].firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 15), "A shared project's page must say it is shared")
         line.tap()
-        // The identifier of the sharing sheet, whose declaration this target does not compile.
-        let sharing = app.descendants(matching: .any)["sharing.screen"].firstMatch
+        let sharing = app.descendants(matching: .any)[SharingIdentifiers.screen].firstMatch
         XCTAssertTrue(sharing.waitForExistence(timeout: 10), "The line must open the sharing sheet")
     }
 }

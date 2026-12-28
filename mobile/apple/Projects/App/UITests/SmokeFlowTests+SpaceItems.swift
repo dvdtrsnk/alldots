@@ -3,12 +3,11 @@ import XCTest
 extension SmokeFlowTests {
 
     // MARK: - Tests
-    /// A new event put on the calendar of the space named `UI test space` is that space's event and shows in the
-    /// calendar. The test deletes the event from its menu, so it leaves
-    /// the space as it found it. It needs a signed-in session on a server that has the space, so it is skipped
-    /// on a fresh simulator.
+    /// A new event put into the shared project by its project field is an event of that project and shows in the
+    /// calendar. The test deletes the event from its menu, so it leaves the project as it found it. It needs a
+    /// signed-in session on a server that has the shared project, so it is skipped on a fresh simulator.
     @MainActor
-    func testAnEventPutOnTheCalendarOfASpaceShowsInTheCalendarAsTheSpacesEvent() throws {
+    func testAnEventPutIntoASharedProjectShowsInTheCalendar() throws {
         let app = XCUIApplication()
         app.launchSignedIn()
         let calendarTab = app.descendants(matching: .any)[AppIdentifiers.calendarTab].firstMatch
@@ -18,32 +17,24 @@ extension SmokeFlowTests {
         XCTAssertTrue(add.waitForExistence(timeout: 10), "The Calendar must offer a new item")
         add.tap()
 
-        let title = "Smoke space \(UUID().uuidString.prefix(8))"
+        let title = "Smoke shared \(UUID().uuidString.prefix(8))"
         let field = app.descendants(matching: .any)["newItem.title"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "The new item must take a title")
         field.tap()
         field.typeText(title)
 
-        let calendarRow = app.descendants(matching: .any)["newItem.calendar"].firstMatch
-        XCTAssertTrue(calendarRow.waitForExistence(timeout: 15), "The new event must offer its calendars")
-        calendarRow.tap()
+        let projectRow = app.descendants(matching: .any)["newItem.project"].firstMatch
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 15), "The new event must offer its project")
+        projectRow.tap()
         let option = app.descendants(matching: .any)
             .matching(NSPredicate(
                 format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
-                "newItem.calendar.option.",
-                UITestServer.spaceName
+                "newItem.project.",
+                UITestServer.sharedProjectName
             ))
             .firstMatch
-        let chooser = app.descendants(matching: .any)["newItem.calendar.chooser"].firstMatch
-        var swipes = 0
-        while !option.waitForExistence(timeout: 3), swipes < 5 {
-            chooser.swipeUp()
-            swipes += 1
-        }
-        XCTAssertTrue(
-            option.exists,
-            "The calendars must list the calendar of the space named \(UITestServer.spaceName)"
-        )
+        app.scrollUntilHittable(option)
+        XCTAssertTrue(option.exists, "The projects must list \(UITestServer.sharedProjectName)")
         option.tap()
         let addButton = app.descendants(matching: .any)["newItem.add"].firstMatch
         XCTAssertTrue(addButton.waitForExistence(timeout: 5), "The new event must offer to be added")

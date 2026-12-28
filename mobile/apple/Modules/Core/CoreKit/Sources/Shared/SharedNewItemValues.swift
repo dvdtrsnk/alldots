@@ -50,17 +50,8 @@ extension NewItemCalendar {
             color: calendar.color,
             isDefault: calendar.isDefault,
             account: calendar.account.map(NewItemAccount.init),
-            qualifier: NewItemCalendarQualifier(calendar.qualifier),
-            space: calendar.space.map(NewItemSpace.init)
+            qualifier: NewItemCalendarQualifier(calendar.qualifier)
         )
-    }
-}
-
-// MARK: - NewItemSpace
-extension NewItemSpace {
-
-    init(_ space: SharedSDK.NewItemSpace) {
-        self.init(id: space.id, name: space.name)
     }
 }
 
@@ -73,7 +64,6 @@ extension NewItemCalendarQualifier {
         case .own: self = .own
         case .accountName: self = .accountName
         case .accountAddress: self = .accountAddress
-        case .space: self = .space
         }
     }
 }

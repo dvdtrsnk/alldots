@@ -54,7 +54,7 @@ internal val COPIED_DATABASES = setOf(WorkKeys.PEOPLE, COMPANIES_KEY, FILES_KEY,
 /**
  * The reads of a screen of [own] where the person shares projects: its lists, counts and pages hold what every tenant
  * has of them, as one. Everything not merged goes to [reads], the reads of [own]. Every item answered says which tenant
- * it is of. Without a shared project, and in a space made by hand, everything is read as [reads] does it.
+ * it is of. Without a shared project everything is read as [reads] does it.
  */
 @OptIn(ExperimentalAtomicApi::class)
 @Suppress("TooManyFunctions") // The reads of the generic item API, each with its merge.
@@ -79,10 +79,8 @@ class MergedCollectionReads(
     @Suppress("ReturnCount") // Each early return is a failure or a case with nothing more to do.
     private suspend fun described(schema: CollectionSchema): RepositoryResult<CollectionSchema> {
         var areas = schema
-        val space = own.spaceId
-        if (space != null) {
-            // A space made by hand is answered as it is; a shared project is shown with the person's areas.
-            if (shared.projects(own).none { it.space.id == space }) return RepositoryResult.Content(schema)
+        if (own != Tenant.Personal) {
+            // A shared project is shown with the person's areas.
             when (val personal = shared.personalReads.schema()) {
                 is RepositoryResult.Failure -> return personal
                 is RepositoryResult.Content -> areas = schema.withAreasOf(personal.value)
@@ -98,9 +96,8 @@ class MergedCollectionReads(
         database: CollectionDatabase,
         query: CollectionQuery,
     ): RepositoryResult<CollectionPage> = shared.tenants.startingHere {
-        val projects = shared.projects(own)
+        val projects = shared.projects()
         val read = listed(database, query, projects)
-        if (isMadeByHand(projects)) return@startingHere read
         // A list asks no title and nothing else for the projects its rows name.
         return@startingHere read.map { page ->
             page.copy(items = page.items.map { it.withSharedProjects(projects) })
@@ -146,10 +143,6 @@ class MergedCollectionReads(
         database.key in COPIED_DATABASES || query.scope != CollectionScope.Everything -> shared.copies.copies(anew)
         else -> CopyList()
     }
-
-    /** Whether [own] is a space that is no shared project's, whose screens hold what is in it alone. */
-    private fun isMadeByHand(projects: List<SharedProject>): Boolean =
-        own != Tenant.Personal && projects.none { Tenant.Space(it.space.id) == own }
 
     /** The list of [own] alone, each item saying it is of [own]. */
     private suspend fun readOwn(
@@ -361,7 +354,7 @@ class MergedCollectionReads(
     ): RepositoryResult<List<Source>?> {
         val alone = RepositoryResult.Content(null)
         val key = database.key
-        if (key == null || projects.isEmpty() || isMadeByHand(projects)) return alone
+        if (key == null || projects.isEmpty()) return alone
         val everything = query.scope == CollectionScope.Everything
         val queries: List<Pair<SharedProject, CollectionQuery>> = when {
             key == PROJECTS_DATABASE_KEY && everything -> projects.map { it to query }
@@ -490,7 +483,7 @@ class MergedCollectionReads(
         query: CollectionQuery,
         propertyKeys: List<String>,
     ): RepositoryResult<List<FacetResult>> = shared.tenants.startingHere {
-        val projects = shared.projects(own)
+        val projects = shared.projects()
         val copies = copiesFor(database, query, projects, anew = false)
         val sources = when (val read = sourcesOf(database, query, projects, copies)) {
             is RepositoryResult.Failure -> return@startingHere read
@@ -532,11 +525,11 @@ class MergedCollectionReads(
         itemId: String,
         expand: List<String>,
     ): RepositoryResult<CollectionItem> = shared.tenants.startingHere {
-        val projects = shared.projects(own)
+        val projects = shared.projects()
         val tenant = shared.tenants.of(itemId, own)
         if (tenant != own) return@startingHere itemElsewhere(tenant, itemId, expand, projects)
         val read = reads.item(itemId, expand)
-        if (projects.isEmpty() || isMadeByHand(projects)) return@startingHere read.map { it.copy(tenant = own) }
+        if (projects.isEmpty()) return@startingHere read.map { it.copy(tenant = own) }
         return@startingHere read.then { item -> described(item.copy(tenant = own), projects) }
     }
 
@@ -586,11 +579,11 @@ class MergedCollectionReads(
      * list. What it cannot be shown with is left out, as the write is not undone by a read that fails.
      */
     internal suspend fun seenAs(database: CollectionDatabase, item: CollectionItem, tenant: Tenant): CollectionItem {
-        val projects = shared.projects(tenant)
+        val projects = shared.projects()
         val project = projects.firstOrNull { Tenant.Space(it.space.id) == tenant }
         val stamped = item.copy(tenant = tenant)
         val known = seen(database, listOf(stamped), project, parentsOf(database, project, listOf(stamped))).single()
-        return if (isMadeByHand(projects)) known else known.withSharedProjects(projects)
+        return known.withSharedProjects(projects)
     }
 
     /** [item], just read from [tenant], as the person knows it. */
@@ -599,7 +592,7 @@ class MergedCollectionReads(
         item: CollectionItem,
         tenant: Tenant,
     ): RepositoryResult<CollectionItem> {
-        val project = shared.projects(tenant).firstOrNull { Tenant.Space(it.space.id) == tenant }
+        val project = shared.projects().firstOrNull { Tenant.Space(it.space.id) == tenant }
         return seenAlone(database, item.copy(tenant = tenant), project)
     }
 

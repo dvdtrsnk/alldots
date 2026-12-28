@@ -52,8 +52,7 @@ public final class SharedAppBlockingPauses: AppPauseBackend {
                 serverEnvironments: DefaultsServerEnvironmentStorage(),
                 previewServerUrl: PreviewConfiguration.current.map { built in
                     { @Sendable in (PreviewConfiguration.reachable ?? built).serverURL }
-                },
-                offersSpaces: true
+                }
             ).appBlocking
         }
     }

@@ -47,4 +47,12 @@ extension SharedDetailsMappingTests {
         XCTAssertEqual(dismiss.proposalId, "m2")
         XCTAssertTrue(Details.action(.dismissMergeRefusal) is SharedSDK.ItemDetailsActionDismissMergeRefusal)
     }
+
+    @MainActor
+    func testDetailsMapTheSharedToSpaceEffect() {
+        XCTAssertEqual(
+            Details.effect(SharedSDK.ItemDetailsEffectSharedToSpace(spaceId: "s1", eventId: "e2")),
+            .sharedToSpace(spaceId: "s1", eventId: "e2")
+        )
+    }
 }

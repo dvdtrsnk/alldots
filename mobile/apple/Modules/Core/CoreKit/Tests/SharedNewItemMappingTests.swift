@@ -44,20 +44,10 @@ final class SharedNewItemMappingTests: XCTestCase {
                         )
                     ]
                 ),
-                CoreKit.NewItemCalendarGroup(account: CoreKit.NewItemAccount(id: ""), calendars: []),
-                CoreKit.NewItemCalendarGroup(
-                    calendars: [
-                        CoreKit.NewItemCalendar(
-                            id: "s1c", name: "Shared", color: "#34C759", isDefault: true, qualifier: .space,
-                            space: CoreKit.NewItemSpace(id: "s1", name: "Family")
-                        )
-                    ]
-                )
+                CoreKit.NewItemCalendarGroup(account: CoreKit.NewItemAccount(id: ""), calendars: [])
             ]
         )
-        XCTAssertEqual(state.calendars.map(\.id), ["c1", "g1", "g2", "g3", "s1c"])
-        XCTAssertEqual(state.spaces, [CoreKit.NewItemSpace(id: "s1", name: "Family")])
-        XCTAssertEqual(state.groups.map(\.space?.id), [nil, nil, nil, "s1"])
+        XCTAssertEqual(state.calendars.map(\.id), ["c1", "g1", "g2", "g3"])
         XCTAssertEqual(state.defaultDay, "2026-10-17")
     }
 

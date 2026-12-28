@@ -5,6 +5,7 @@ import cz.alldots.app.domain.ListSempApprovals
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApprovalTenants
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceProject
 import io.ktor.client.engine.mock.toByteArray
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -30,7 +31,7 @@ class BatchedSempApprovalReadsTest {
     private suspend fun list(owned: Int) {
         val tenants = SempApprovalTenants(
             HttpSempApprovalRepository(recorder.api),
-            { RepositoryResult.Content((1..owned).map { Space("s$it", SpaceRole.OWNER, "UTC", "S$it", "en") }) },
+            { RepositoryResult.Content((1..owned).map { Space("s$it", SpaceRole.OWNER, "UTC", "en", SpaceProject("p-s$it", "S$it")) }) },
             {},
             { HttpSempApprovalRepository(recorder.api.inSpace(it)) },
             BatchedSempApprovalReads(recorder.api),

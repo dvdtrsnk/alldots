@@ -12,8 +12,6 @@ import CoreKit
 public final class ScriptedSpaceScreenModelFactory: SpaceScreenModelFactory {
 
     // MARK: - Scripts
-    public var overview: (@MainActor () -> any OverviewScreenModel)?
-    public var tasks: (@MainActor (TasksStart) -> any TasksScreenModel)?
     public var itemDetails: (@MainActor (ItemKind, String) -> any ItemDetailsScreenModel)?
     public var collection: (@MainActor (CollectionTarget) -> any CollectionScreenModel)?
     public var item: (@MainActor (String, String?) -> any ItemScreenModel)?
@@ -41,10 +39,6 @@ public final class ScriptedSpaceScreenModelFactory: SpaceScreenModelFactory {
     }
 
     // MARK: - SpaceScreenModelFactory
-    public func makeOverview() -> any OverviewScreenModel { overview?() ?? real.makeOverview() }
-
-    public func makeTasks(start: TasksStart) -> any TasksScreenModel { tasks?(start) ?? real.makeTasks(start: start) }
-
     public func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {
         itemDetails?(kind, itemId) ?? real.makeItemDetails(kind: kind, itemId: itemId)
     }

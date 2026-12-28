@@ -9,7 +9,6 @@ import cz.alldots.app.domain.OverviewProject
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.Space
-import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -362,10 +361,9 @@ class OverviewSharedProjectsTest : MainDispatcherTest() {
         unavailableProjects = listOf("Club"),
     )
 
-    private fun viewModel(spaces: List<Space> = emptyList()) = overviewFactory(
+    private fun viewModel() = overviewFactory(
         overview = ScriptedOverviewRepository({ RepositoryResult.Content(overview) }),
         auth = FakeAuthRepository(SessionStatus.SignedIn(testSession)),
-        spaces = FakeSpaces(spaces),
     ).overviewViewModel()
 
     @Test fun `a shared project is marked, opens in its tenant and an unread one is named`() = runTest(dispatcher) {
@@ -388,13 +386,4 @@ class OverviewSharedProjectsTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a space that shares a project is not listed as a space`() = runTest(dispatcher) {
-        val shared = Space("s2", SpaceRole.EDITOR, "Europe/Prague", "Garden", "en", SpaceProject("p", "Garden"))
-        val plain = Space("s3", SpaceRole.EDITOR, "Europe/Prague", "Family", "en")
-        val vm = viewModel(listOf(shared, plain))
-        runCurrent()
-
-        assertEquals(listOf("s3"), vm.state.value.spaces.map { it.id })
-        vm.close()
-    }
 }

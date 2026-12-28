@@ -51,10 +51,9 @@ object NewItemRepeats {
 /**
  * What a calendar's name is shown with when another calendar offered has the same name: nothing ([NONE]), the own
  * calendars' title ([OWN]), its account's name ([ACCOUNT_NAME]) or, when that name is missing or another account has
- * it too, its account's address ([ACCOUNT_ADDRESS]). The calendar of a space is always shown with the space's name
- * ([SPACE]).
+ * it too, its account's address ([ACCOUNT_ADDRESS]).
  */
-enum class NewItemCalendarQualifier { NONE, OWN, ACCOUNT_NAME, ACCOUNT_ADDRESS, SPACE }
+enum class NewItemCalendarQualifier { NONE, OWN, ACCOUNT_NAME, ACCOUNT_ADDRESS }
 
 /**
  * The internet account calendars are synced from, with its name and primary address when the server gave them. The
@@ -62,13 +61,7 @@ enum class NewItemCalendarQualifier { NONE, OWN, ACCOUNT_NAME, ACCOUNT_ADDRESS, 
  */
 data class NewItemAccount(val id: String, val name: String?, val address: String?)
 
-/** A shared space the member may add to: a new item put in it is the space's. */
-data class NewItemSpace(val id: String, val name: String)
-
-/**
- * A calendar a new event can be put on; [account] is `null` for an own calendar, and [space] is the space a calendar of
- * a space belongs to, `null` for one of the person's own tenant.
- */
+/** A calendar a new event can be put on; [account] is `null` for an own calendar. */
 data class NewItemCalendar(
     val id: String,
     val name: String,
@@ -76,24 +69,16 @@ data class NewItemCalendar(
     val isDefault: Boolean,
     val account: NewItemAccount? = null,
     val qualifier: NewItemCalendarQualifier = NewItemCalendarQualifier.NONE,
-    val space: NewItemSpace? = null,
 )
 
-/**
- * The calendars of one source: the own ones when [account] and [space] are both `null`, else those of one internet
- * account or those of one space.
- */
-data class NewItemCalendarGroup(val account: NewItemAccount?, val calendars: List<NewItemCalendar>) {
-    val space: NewItemSpace?
-        get() = calendars.firstOrNull()?.space
-}
+/** The calendars of one source: the own ones when [account] is `null`, else those of one internet account. */
+data class NewItemCalendarGroup(val account: NewItemAccount?, val calendars: List<NewItemCalendar>)
 
 /**
  * The new item sheet. [groups] are the calendars a new event can be put on, by where they come from: the own ones
- * first, then the writable ones of each internet account in the order the list names them, then the calendar of each
- * space without a shared project the member may add to; no group is empty. [calendars] are the same calendars in one
- * list, and [spaces] the spaces a new task can be put in. [projects] are the projects a new item can be put in, shared
- * ones too, but none the member only reads. [defaultDay] is the day the sheet was opened for.
+ * first, then the writable ones of each internet account in the order the list names them; no group is empty. Only the
+ * calendars of the person's own tenant are offered. [calendars] are the same calendars in one list. [projects] are the
+ * projects a new item can be put in, shared ones too, but none the member only reads. [defaultDay] is the day the sheet was opened for.
  * [failure] explains [NewItemPhase.FAILED]: [FailureKind.REJECTED] is a form the rules refused before the server was
  * asked (no title, an end before the start). The server refusing a form the rules let through says nothing about what
  * to change, so it is an unexpected failure (`null`).
@@ -109,18 +94,14 @@ data class NewItemState(
 ) {
     val calendars: List<NewItemCalendar>
         get() = groups.flatMap { it.calendars }
-
-    val spaces: List<NewItemSpace>
-        get() = groups.mapNotNull { it.space }
 }
 
 sealed interface NewItemAction {
     /**
      * Creates the item. [startMinutes] and [endMinutes] are times of day and are read only when [timed]; the end only
      * when [hasEnd]. [place] and [calendarId] apply to an event; an empty [calendarId] is the default calendar.
-     * [projectId] is the project of the new item and decides its tenant: with one of a shared tenant [calendarId] and
-     * [spaceId] are not read. Without a project an event is created in the tenant of its calendar, and a task in the
-     * space [spaceId], or in the person's own tasks when it is empty.
+     * [projectId] is the project of the new item and decides its tenant: with one of a shared tenant [calendarId] is
+     * not read. Without a project the item is created in the person's own tenant.
      * [endDay] is the last day of an event that lasts several days, empty for one that ends on [day]. [url],
      * [alertMinutes] (minutes before the start) and [travelMinutes] belong to an event, [flagged] to a task; `null`
      * is no alert or no travel time. [repeatEnd] is the last day a repeating event occurs on, empty for no end.
@@ -143,7 +124,6 @@ sealed interface NewItemAction {
         val repeat: NewItemRepeat = NewItemRepeat.NEVER,
         val flagged: Boolean = false,
         val repeatEnd: String = "",
-        val spaceId: String = "",
         val projectId: String = "",
         /** Who a task of a shared project is given to; `null` without a choice. */
         val assignees: List<String>? = null,
@@ -212,7 +192,7 @@ class NewCalendarItemViewModel internal constructor(
                     is RepositoryResult.Content -> it.copy(
                         phase = NewItemPhase.EDITING,
                         groups = newItemGroups(
-                            result.value.filter { it.takesNewEvents && it.sharedProjectId == null },
+                            result.value.filter { it.takesNewEvents && it.tenant == Tenant.Personal },
                         ),
                     )
                     // The form still works without the list: the server puts the event on the default calendar.
@@ -230,13 +210,9 @@ class NewCalendarItemViewModel internal constructor(
             kind = action.kind.toDomain(),
             projectId = action.projectId,
             calendarId = action.calendarId,
-            spaceId = action.spaceId,
             assignees = action.assignees,
         )
-        val calendarSpaces = state.value.calendars
-            .mapNotNull { calendar -> calendar.space?.let { calendar.id to it.id } }
-            .toMap()
-        val draft = choice.place(state.value.projects, calendarSpaces)?.let { action.toDraft(key, it) }
+        val draft = choice.place(state.value.projects)?.let { action.toDraft(key, it) }
         if (draft == null) {
             update { it.copy(phase = NewItemPhase.FAILED, failure = FailureKind.REJECTED) }
             return
@@ -266,12 +242,10 @@ class NewCalendarItemViewModel internal constructor(
 }
 
 /**
- * The calendars in their groups: the own ones, then one group per account in the order its first calendar is listed,
- * then one per space in the order its first calendar is listed. A calendar of the person's own tenant whose name
- * another one has too is given the qualifier that tells them apart.
+ * The calendars in their groups: the own ones, then one group per account in the order its first calendar is listed.
+ * A calendar whose name another one has too is given the qualifier that tells them apart.
  */
-private fun newItemGroups(calendars: List<CalendarInfo>): List<NewItemCalendarGroup> {
-    val personal = calendars.filter { it.tenant == Tenant.Personal }
+private fun newItemGroups(personal: List<CalendarInfo>): List<NewItemCalendarGroup> {
     val accounts = personal.filter { it.kind == CalendarKind.ACCOUNT }
         .map { NewItemAccount(it.accountId.orEmpty(), it.accountName, it.accountAddress) }
         .distinctBy { it.id }
@@ -293,25 +267,7 @@ private fun newItemGroups(calendars: List<CalendarInfo>): List<NewItemCalendarGr
         val members = personal.filter { it.kind == CalendarKind.ACCOUNT && it.accountId.orEmpty() == account.id }
         NewItemCalendarGroup(account, members.map { choice(it, account) })
     }
-    val bySpace = calendars.mapNotNull { calendar -> (calendar.tenant as? Tenant.Space)?.let { calendar to it } }
-        .groupBy({ it.second.id }, { it.first })
-        .map { (spaceId, members) ->
-            val space = NewItemSpace(spaceId, members.first().spaceName.orEmpty())
-            NewItemCalendarGroup(
-                null,
-                members.map {
-                    NewItemCalendar(
-                        id = it.id,
-                        name = it.name,
-                        color = it.color,
-                        isDefault = it.isDefault,
-                        qualifier = NewItemCalendarQualifier.SPACE,
-                        space = space,
-                    )
-                },
-            )
-        }
-    return listOfNotNull(NewItemCalendarGroup(null, own).takeIf { own.isNotEmpty() }) + byAccount + bySpace
+    return listOfNotNull(NewItemCalendarGroup(null, own).takeIf { own.isNotEmpty() }) + byAccount
 }
 
 private fun String.comparable(): String = trim().lowercase()

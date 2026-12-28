@@ -93,8 +93,6 @@ public enum NotificationTarget: Equatable, Sendable {
     /// A personal task; with a `spaceId`, the task of that space a notification of the space names.
     case task(id: String, spaceId: String? = nil)
     case invitations
-    /// The spaces page of the profile: an invitation to a space or another change of one.
-    case spaces
     /// The invitations to projects that wait for an answer.
     case projectInvitations
     /// A shared project; `spaceId` is where its content lives.

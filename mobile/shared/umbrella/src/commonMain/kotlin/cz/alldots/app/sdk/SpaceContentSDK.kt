@@ -17,7 +17,6 @@ import cz.alldots.app.data.HttpSempProjectAgentRepository
 import cz.alldots.app.data.HttpSempProjectTaskRepository
 import cz.alldots.app.data.HttpSempRunRepository
 import cz.alldots.app.data.HttpSempSpaceAgentRepository
-import cz.alldots.app.data.HttpSpaceOverviewRepository
 import cz.alldots.app.data.MergedCollectionReads
 import cz.alldots.app.data.MergedCollectionWrites
 import cz.alldots.app.data.RecordingsData
@@ -28,12 +27,9 @@ import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.CollectionWrites
-import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
-import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.SearchEverything
-import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SempApprovalRepository
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SpaceDirectory
@@ -49,8 +45,6 @@ import cz.alldots.app.presentation.DetailRepositories
 import cz.alldots.app.presentation.ItemDetailsViewModel
 import cz.alldots.app.presentation.MeetingViewModel
 import cz.alldots.app.presentation.MemberPickerViewModel
-import cz.alldots.app.presentation.OverviewViewModel
-import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.PlayerSeats
 import cz.alldots.app.presentation.ProjectChoices
 import cz.alldots.app.presentation.ProjectMailThreadViewModel
@@ -63,8 +57,6 @@ import cz.alldots.app.presentation.SempProjectAgentViewModelFactory
 import cz.alldots.app.presentation.SempRunViewModel
 import cz.alldots.app.presentation.SempSpace
 import cz.alldots.app.presentation.SpaceRecordingsViewModelFactory
-import cz.alldots.app.presentation.TasksStart
-import cz.alldots.app.presentation.TasksViewModel
 import cz.alldots.app.presentation.TranscriptViewModel
 import cz.alldots.app.presentation.UndoCenter
 import cz.alldots.app.presentation.WorkViewModelFactory
@@ -140,15 +132,6 @@ class SpaceContentSDK internal constructor(
 
     /** The approval requests of the space's runs, which the person's own list merges with theirs when they own it. */
     internal val approvals: SempApprovalRepository = HttpSempApprovalRepository(api)
-
-    private val overviewViewModels = OverviewViewModelFactory(
-        LoadOverview(HttpSpaceOverviewRepository(api)),
-        SearchEverywhere(search),
-        InMemoryRecentSearches(),
-        auth,
-        api.changes.events,
-        inSpace = true,
-    )
 
     private val projectChoices =
         ProjectChoices(Tenant.Space(spaceId), shared.catalog, shared.moves, shared.sharedCopies)
@@ -253,9 +236,6 @@ class SpaceContentSDK internal constructor(
     /** The run [runId] of an agent of the space; [messageId] narrows it to one answer of a chat run. */
     fun runViewModel(runId: String, messageId: String?): SempRunViewModel = agents.runViewModel(runId, messageId)
 
-    /** The overview of the space: its pinned projects and its collections. */
-    fun overviewViewModel(): OverviewViewModel = overviewViewModels.overviewViewModel()
-
     /** The recordings of the space, newest first. */
     fun recordingsViewModel(): RecordingsViewModel = recordingViewModels.recordingsViewModel()
 
@@ -268,10 +248,6 @@ class SpaceContentSDK internal constructor(
     /** The transcript of the recording [transcriptId] of the space. */
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
         recordingViewModels.transcriptViewModel(transcriptId)
-
-    /** The tasks of the space. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
-    fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =
-        workViewModels.tasksViewModel(today, start)
 
     /** Picks members of the space; [chosen] are the user ids of the members that start marked. */
     fun memberPickerViewModel(chosen: List<String>): MemberPickerViewModel =

@@ -246,8 +246,7 @@ class MovedUndoLiveSDKTest {
         )
         val status = sdk.sync.statusViewModel().also { closers += { it.closeAndJoin() } }
         val content = from?.let(sdk::space)
-        val shown = content?.tasksViewModel({ "2026-12-10" }, TasksStart())
-        val list = shown ?: sdk.tasksViewModel({ "2026-12-10" }, TasksStart())
+        val list = sdk.tasksViewModel({ "2026-12-10" }, TasksStart())
         closers += { list.closeAndJoin() }
         val editor = (content?.noteEditor ?: sdk.noteEditor)
             .noteEditorViewModel(NoteEditorSource.Page(PAGE, false)).also { closers += { it.closeAndJoin() } }

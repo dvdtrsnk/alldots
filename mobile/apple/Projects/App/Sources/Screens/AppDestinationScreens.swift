@@ -89,7 +89,7 @@ struct TasksDestination: View {
     var body: some View {
         let tenant = start.projectId == nil ? space : nil
         TasksScreenFactory.tasks(
-            makeModel: { composition.models(in: tenant).makeTasks(start: start) },
+            makeModel: { composition.models.makeTasks(start: start) },
             makeMembers: makeMembers,
             router: composition.tasksRouter(in: tab, space: tenant)
         )
@@ -144,26 +144,6 @@ struct NotesDestination: View {
     }
 }
 
-/// The overview of a shared space, on the stack of `tab`, titled with the space's `name`. Its rows open the tasks, the
-/// projects and the collections of that space only.
-struct SpaceDestination: View {
-
-    let spaceId: String
-    let name: String
-    let tab: AppTab
-    let composition: AppComposition
-
-    var body: some View {
-        OverviewScreenFactory.overview(
-            title: name,
-            makeModel: { composition.models(in: spaceId).makeOverview() },
-            // A space's overview has no search: the screen never asks for the model.
-            makeSearch: { ScriptedSearchScreenModel(state: SearchState()) },
-            router: composition.overviewRouter(inSpace: spaceId, tab: tab)
-        )
-    }
-}
-
 /// The Inbox, on the stack of `tab`.
 struct InboxDestination: View {
 
@@ -199,7 +179,7 @@ struct SleepDestination: View {
                 makeWakeSettings: { composition.models.makeWakeSettings() }
             )
             .itemZoomDestination(ItemZoomID.sleep(night: night))
-        case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .calendars,
+        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
              .projectMail, .projectMailThread, .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus,
              .appBlockingSettings, .recordings,
@@ -252,7 +232,7 @@ struct ShellDestination: View {
                 makeModel: { composition.models.makeProjectSharing(projectId: projectId) },
                 router: AppSharingRouter(context: composition.navigation, tab: tab, projectId: projectId)
             )
-        case .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight, .calendars,
+        case .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
              .projectMail, .projectMailThread, .projectMailSignals, .recordings, .transcript, .calendarAgenda, .habits:
             EmptyView()

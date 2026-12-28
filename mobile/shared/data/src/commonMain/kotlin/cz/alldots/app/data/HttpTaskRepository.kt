@@ -14,17 +14,17 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** The query of the task list [scope], the same bytes for every tenant it is asked of. */
-internal fun taskListQuery(scope: TaskScope, assignee: String? = null): ItemQuery =
-    ItemQuery(filter = TaskFilters.forScope(scope, assignee), relations = WorkKeys.listRelations)
+internal fun taskListQuery(scope: TaskScope): ItemQuery =
+    ItemQuery(filter = TaskFilters.forScope(scope), relations = WorkKeys.listRelations)
 
 /** The task lists, read from the `tasks` database of the generic item API. */
 internal class HttpTaskRepository(
     private val items: ItemsApi,
     private val writes: ItemWrites,
 ) : TaskRepository {
-    override suspend fun tasks(scope: TaskScope, assignee: String?): RepositoryResult<List<WorkItem>> =
+    override suspend fun tasks(scope: TaskScope): RepositoryResult<List<WorkItem>> =
         items.databaseId(WorkKeys.TASKS).then { database ->
-            items.queryAll(database, taskListQuery(scope, assignee))
+            items.queryAll(database, taskListQuery(scope))
                 .map { found -> found.map { it.toWorkItem(ItemKind.TASK) } }
         }
 

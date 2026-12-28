@@ -81,7 +81,7 @@ Dependencies      -> CoreKit, FactoryKit
 NoteEditor        -> CoreKit, DesignSystem
 ItemMoves         -> CoreKit, DesignSystem
 <X>Feature        -> CoreKit, DesignSystem   (Account, Auth, Calendar, Habits, Mail, Overview, Semp,
-                                              Sharing, Sleep, Spaces)
+                                              Sharing, Sleep)
 RecordingsFeature -> CoreKit, DesignSystem, ItemMoves
 CollectionsFeature, TasksFeature -> CoreKit, DesignSystem, ItemMoves, NoteEditor
 InboxFeature, JournalFeature -> CoreKit, DesignSystem, NoteEditor
@@ -92,7 +92,7 @@ MacShell, MacCalendar -> CoreKit, DesignSystem, ItemMoves, MacKit
 MacInbox, MacJournal -> CoreKit, DesignSystem, MacKit, MacNotes
 MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, ItemMoves, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
-Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the sixteen feature modules, NavigatorUI
+Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the fifteen feature modules, NavigatorUI
 
 CoreKitTests          -> CoreKit (its import of SharedSDK links the framework through autolinking)
 DesignSystemTests     -> DesignSystem
@@ -114,7 +114,7 @@ release the mark.
 `AlldotsUITests` finds elements by the identifiers the app and the features
 declare, so its sources are `Projects/App/UITests/**` plus ten files it
 compiles from the targets it does not link: `Projects/App/Sources/AppIdentifiers.swift`
-and the identifiers of the Account, Auth, Collections, Journal, Overview, Semp, Sleep, Spaces and Tasks features
+and the identifiers of the Account, Auth, Collections, Journal, Overview, Semp, Sharing, Sleep and Tasks features
 (`Modules/Features/<Name>/Sources/<Name>Identifiers.swift`). `ARCH-APPLE`
 checks the imports of those files against the policy of `AlldotsUITests`.
 
@@ -208,10 +208,9 @@ iPhone and iPad app; the Mac app differs in this:
   `nil` for the person's own), and `contentModels` are the models of it. An effect of a
   screen that can lead to another tenant names it; one that carries an id alone opens in the
   tenant of its page. `openSharedProject` of `MacWindowModel`, for an
-  accepted invitation and a notification, opens the page of the project. CoreKit passes
-  `offersSpaces = true` to `HomeSDK` and `DevicePushSDK`, so the shared layer merges shared
-  projects into the search, the calendar, the lists, the Inbox and the reminders of the
-  personal tenant (`offeredSpaces`), as on the iPhone. A notification that names a task or an
+  accepted invitation and a notification, opens the page of the project. The shared layer merges shared
+  projects into the search, the calendar, the lists, the Inbox and the reminders of the personal tenant, as on the
+  iPhone. A notification that names a task or an
   event of a shared project opens it in its tenant. Semp takes an item of every tenant as
   what a question is about, but a run of the person's own only. The number on the Dock icon
   is the server's count over all of the person's tenants, as on every device, so it includes
@@ -1029,7 +1028,7 @@ differ between the two platforms or where an app does something only its platfor
 | `apple/Modules/Core/DesignSystem/Sources/MessageComposer.swift`, `View+MessageComposer.swift` | the system message composer, iOS only: `MessageComposer.swift`, wrapped whole in `#if os(iOS)`, is the app's second UIKit view controller, a `UIViewControllerRepresentable` over MessageUI's `MFMessageComposeViewController`, which SwiftUI has no view for, reached through `import SwiftUI` and the one file that imports `MessageUI` (`docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md`). `MessageDraft` holds the recipient and the text and answers `canSend`, false on macOS and wherever the device cannot send messages; `messageComposer(draft:)` shows the composer as a sheet on iOS and nothing on macOS. One place shows it: the Tasks feature's invitee picker offers "Send Link in Messages" for a person or number without an e-mail address when `canSend`, with the Event's title, day, time and place as the text |
 | `apple/Modules/Core/DesignSystem/Sources/BarItem.swift`, `View+TrailingBarItems.swift`, `TrailingBarItemsBridge.swift` | the trailing items of a pushed screen's navigation bar (`docs/adr/2026-12-21-mobile-pushed-screens-list-their-trailing-bar-items-through-the-design-system.md`). A screen lists `BarItem`s (icon buttons and menus whose `BarMenuEntry`s are actions, choices, inline groups and submenus) with `trailingBarItems(_:)`. On iOS `TrailingBarItemsBridge.swift`, wrapped whole in `#if os(iOS)` with UIKit reached through `import SwiftUI`, holds a `UIViewControllerRepresentable` in the screen's background whose controller writes `navigationItem.rightBarButtonItems` of the controller the stack pushed in `viewWillAppear` and when the items' signature changes, because SwiftUI's `.toolbar` reaches that item only after the screen is laid out and its icons then appear after the push's slide. On macOS the same list is a SwiftUI `.toolbar` |
 | `apple/Projects/App/Sources/Background/CaptureBackgroundTasks.swift`, `CaptureBackgroundTask.swift`, `CaptureSending.swift`, `apple/Projects/App/Tests/CaptureBackgroundTasksTests.swift` | the background sending of the Inbox captures waiting in the outbox (`docs/adr/2026-11-27-apple-app-sends-waiting-inbox-captures-from-background-tasks.md`): the two `BGTaskScheduler` tasks, their scheduling and the only `import BackgroundTasks` are iOS only and wrapped whole in `#if os(iOS)`, because macOS has no `BGTaskScheduler` for apps; `CaptureSending` is compiled into both apps and sends when the app becomes active, and only on iOS schedules the tasks after a capture and when the app moves to the background |
-| `apple/Modules/Core/DesignSystem/Sources/ShortcutImporter.swift`, `apple/Modules/Features/Sleep/Sources/Layers/PresentationLayer/Screens/SleepScreen/TriggerCodePasteboard.swift`, `apple/Modules/Features/Spaces/Sources/Layers/PresentationLayer/Screens/SpaceSettingsScreen/FeedLinkPasteboard.swift`, `apple/Modules/Features/Sharing/Sources/Layers/PresentationLayer/Screens/SharingScreen/FeedLinkPasteboard.swift` | platform files, all reached through `import SwiftUI` and never `import UIKit` or `import AppKit`. `ShortcutImporter` (used by the Sleep and Account features and the app) opens a `.shortcut` file with SwiftUI's `openURL` on both platforms; on iOS, when the system refuses to open it, `#if os(iOS)` presents a `UIActivityViewController` that offers Shortcuts, because SwiftUI cannot present a share sheet from the answer of a failed open (`ShareLink` needs a tap). `TriggerCodePasteboard` writes a trigger's code and `FeedLinkPasteboard` a calendar feed link's address to `UIPasteboard` on iOS and `NSPasteboard` on macOS, because SwiftUI has no API that writes the pasteboard |
+| `apple/Modules/Core/DesignSystem/Sources/ShortcutImporter.swift`, `apple/Modules/Features/Sleep/Sources/Layers/PresentationLayer/Screens/SleepScreen/TriggerCodePasteboard.swift`,  `apple/Modules/Features/Sharing/Sources/Layers/PresentationLayer/Screens/SharingScreen/FeedLinkPasteboard.swift` | platform files, all reached through `import SwiftUI` and never `import UIKit` or `import AppKit`. `ShortcutImporter` (used by the Sleep and Account features and the app) opens a `.shortcut` file with SwiftUI's `openURL` on both platforms; on iOS, when the system refuses to open it, `#if os(iOS)` presents a `UIActivityViewController` that offers Shortcuts, because SwiftUI cannot present a share sheet from the answer of a failed open (`ShareLink` needs a tap). `TriggerCodePasteboard` writes a trigger's code and `FeedLinkPasteboard` a calendar feed link's address to `UIPasteboard` on iOS and `NSPasteboard` on macOS, because SwiftUI has no API that writes the pasteboard |
 | `scripts/kmp-framework` | `SDK_NAME` selects the Kotlin target (`iphoneos`: `IosArm64`, `iphonesimulator`: `IosSimulatorArm64`, `macosx`: `MacosArm64`) and the embed folder (`.app/Frameworks` or `.app/Contents/Frameworks`) |
 | `build-logic/src/main/kotlin/alldots.kmp.gradle.kts` | the `macosArm64` target is built for `macosMinimum`, the iOS targets for `iosMinimum` |
 
@@ -1113,8 +1112,20 @@ id of the space the sharing names.
   with what the person changed. When the waiting writes cannot be sent, they are not sent either.
 - Nothing of the sharing is kept on the device and nothing of it is queued: its routes are not in `OfflineRoutes`.
 - The invitations are read at the start, on a retry and after a change the window sees; no notification is needed.
-- A space may answer with no project, and an invitation with no space name; the app takes both until the screens that
-  manage a space by its own id are removed (sp-095075f8-d646-4718-a275-e72b19a0fec9).
+- The sharing sheet lists the members of the space as the server has them (`SpacesRepository.currentMembers`, past the
+  kept answer), while names and the member picker read the kept list (`members`). A `404` to an action on a member or an
+  invitation means that row is gone, and the sheet reads the sharing and its people again. An open member picker reads
+  its list again on every change the window learns of, keeps the marks and ignores a failed read.
+- Every member, a viewer included, has one calendar feed link of a shared project, which the sheet offers
+  (`SpacesRepository.feedLink`, `replaceFeedLink` and `revokeFeedLink` call
+  `/api/spaces/<id>/api/calendar/feed-link`). `ProjectSharingState.feed` holds whether the link is active and since when;
+  the address of a link just made, the session's server address with the path the server answered, stays in it until the
+  next write of the sheet succeeds or a read shows another link, because the server never shows it again. A
+  failed write leaves the previous state with its failure. The Apple sheet offers Copy and Subscribe in Calendar (the
+  same address with the `webcal` scheme) for that address, and asks before it replaces or revokes a link.
+- An owner and an editor have the switch of writing members' changes to their calendar, a viewer does not
+  (`SpacesRepository.writeThrough` and `setWriteThrough`, `/api/spaces/<id>/api/calendar/write-through`); a failed write
+  leaves the previous value with its failure.
 
 On the iPhone and iPad the feature `Sharing` shows them. "Share" on a project page opens the sharing sheet of that
 project over its tab. The waiting invitations are a card on top of the overview and a section of the profile sheet,
@@ -1227,12 +1238,11 @@ them through `SpaceRecordingsViewModelFactory` over the repositories of the spac
 transcript's reads and writes go to `/api/spaces/<id>/api/...`, and `AuthenticatedApi.playbackSource` gives a recording's
 audio the blob URL of the same tenant. `RecordingsState.readOnly`, `TranscriptState.readOnly` and `TranscriptState.inSpace`
 follow the member's `SpaceAccess`; the recorder and the transcript drop their writes for a viewer, whose screens show no
-recorder and no editing control. The Apple space overview always has its Recordings row (a space's Transcripts is on from
-its provisioning), the destinations `.recordings` and `.transcript` carry the space. On the iPhone and iPad the project
+recorder and no editing control. The Apple
+destinations `.recordings` and `.transcript` carry the space. On the iPhone and iPad the project
 row of a transcript opens a sheet of the projects for a person who may change it (`TranscriptProjectSheet`); a move that
 changes who sees the recording is asked about once the sheet is gone, and one of a recording between tenants, which
-copies its file, is said to be prepared while the transcript stays open. In an app with the screens of shared projects
-the person's own list of recordings (`MergedRecordingsRepository`) holds those of every shared project too, newest first and at most 100. A shared project
+copies its file, is said to be prepared while the transcript stays open. The person's own list of recordings (`MergedRecordingsRepository`) holds those of every shared project too, newest first and at most 100. A shared project
 that cannot be read is left out and named in `RecordingsState.unavailableProjects`, one without Transcripts unnamed, and
 a row names its space. The list is polled only in the tenants that have a recording in process. A recording of an event
 and an upload stay the person's. `TranscriptViewModel` can give a transcript, the person's own or a space's, a project
@@ -1335,46 +1345,21 @@ iPad names the project alone. The routers of Semp and the diary take the tenant 
 of the recordings takes it from the effect for a transcript, and opens the events, notes and tasks in the space its
 screen was created for.
 
-A personal event moves into a space from its Podrobnosti sheet
-(`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads
-the event's `calendar` relation with its `kind` and `readOnly`, `ItemDetailsState.canShare` says it is an account
-calendar that takes changes and `shareSpaces` lists the spaces the person owns or edits, without those of a shared
-project.
-`ItemDetailsAction.LoadShareProjects` reads the projects of the picked space through that space's catalog, and
-`ShareToSpace` calls `POST /api/events/<id>/attach-to-space` (`EventSharingRepository`). The request waits for the edits
-of the sheet before it and names the event they left, then goes out last (above); after an edit that failed it is not
-sent and the notice of that edit stays. A refusal (`EventShareRefusal`) is in `shareRefusal` and leaves the event as it
-was; success emits `SharedToSpace`, which the app routes to the event sheet of the space event. While a share runs and
-after it succeeded, an edit or a delete asked for in the sheet is not made and shows the `REJECTED` notice, and a read
-that no longer finds the personal event does not close the sheet; when the share ends in a refusal or a failure, the
-sheet makes such a read again, so an event that is gone closes it. The Apple sheet asks before it moves the event.
-
 A personal event that looks like an event of one of the person's spaces has a merge proposal, which the Podrobnosti
 sheet offers; nothing merges until the person accepts it. The sheet of a personal event reads
 `GET /api/events/<id>/merge-proposals` (`EventMergeRepository`; the series' id for an occurrence) with every read of its
 item, and `ItemDetailsState.mergeProposals` names for each the event and its space, or the project where the space is a shared
 project's and the project names can be read (`NamedEventMerges`); a failed read keeps what is shown.
 `AcceptMerge` calls `POST /api/calendar/merge-proposals/<id>/accept`: success announces the change and emits
-`SharedToSpace` with the space event, as sharing does. A `409 event_not_mergeable` sets `mergeRefusal` (`linkedContent`,
+`SharedToSpace` with the space event, which the app routes to the event sheet of that event. A `409 event_not_mergeable` sets `mergeRefusal` (`linkedContent`,
 `spaceEventGone` or `notPairable`) and keeps the proposal, a `404` removes it, and a second accept or a dismissal while
-one runs is dropped. While an accept runs, a read that no longer finds the personal event does not close the sheet.
+one runs is dropped. While an accept runs and after it succeeded, an edit or a delete asked for in the sheet is not made and shows the
+`REJECTED` notice, and a read that no longer finds the personal event does not close the sheet; when the accept ends in a
+refusal or a failure, the sheet makes such a read again, so an event that is gone closes it.
 `DismissMerge` calls `.../dismiss`, where a `404` counts as dismissed, and removes the proposal. Neither write is
-queued; an accept waits for the edits of the sheet and goes out last, as sharing does, and the sheet takes no edit
-meanwhile either. The Apple sheet shows "This looks like <event> in <space>" with "Merge", which asks first, and "Keep
+queued; an accept waits for the edits of the sheet and goes out last (above), and names the event they left; after an edit that
+failed it is not sent and the notice of that edit stays. The Apple sheet shows "This looks like <event> in <space>" with "Merge", which asks first, and "Keep
 apart".
-
-The settings of a space list its members as the server has them (`SpacesRepository.currentMembers`, past the kept
-answer), while names and the member picker read the kept list (`members`). A `404` to an action on a member or an
-invitation means that row is gone: the space is read again and shown, and only a space that is gone closes the page. An
-open member picker reads its list again on every change the window learns of, keeps the marks and ignores a failed read.
-
-Every member of a space, a viewer included, has one calendar feed link of it, which the space settings page offers
-(`SpacesRepository.feedLink`, `replaceFeedLink` and `revokeFeedLink` call `/api/spaces/<id>/api/calendar/feed-link`).
-`SpaceSettingsState` holds whether the link is active and since when; the address of a link just made, the session's
-server address with the path the server answered, stays in `feedLinkUrl` only until the next write succeeds or the page
-is loaded again, because the server never shows it again. A failed write leaves the previous state with its failure. The
-Apple page offers Copy and Subscribe in Calendar (the same address with the `webcal` scheme) for that address, and asks
-before it replaces or revokes a link.
 
 A space event can be bound to the calendars of several members, each with a role: the calendar its content is synced
 with (`sourceOfTruth`), a copy that follows it (`observer`) or the copy that carries a member's invitation (`attendee`).
@@ -1394,10 +1379,8 @@ with `403 calendar_binding_read_only` is counted by the space's `SpaceAccess` (`
 server names, the series' master for an occurrence) instead of ending the member's right to write. The open sheet of
 that event shows `bindingRefused` for each refusal since it opened, also one of a write that waited in the queue, and
 `DismissNotice` clears it; after a write that was sent directly it reads the binding again. A queued write refused with
-`403` is listed among the refused changes as `REJECTED`. The member's switch is read and set on the space settings page
-through `SpacesRepository.writeThrough` and `setWriteThrough` (`/api/spaces/<id>/api/calendar/write-through`): an owner
-and an editor have it (`SpaceSettingsState.writeThrough`, `SetWriteThrough`), a viewer does not, and a failed write
-leaves the previous value with its failure.
+`403` is listed among the refused changes as `REJECTED`. The member's switch is on
+the sharing sheet of the project (*Sharing a project*).
 
 The calendar merges the tenants of the person on the device
 (`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`, narrowed by
@@ -1407,8 +1390,7 @@ The calendar merges the tenants of the person on the device
 active space through the tenant's own repository, so each answer is kept per tenant, and with an active space the reads
 of all of them, the projects of each among them, go out many in one `POST /api/batch-read` (`batched`). The window and
 the agenda merge the entries by time; the calendars list holds the personal calendars first and then each space's. A
-failed personal read fails the screen; a space whose read fails is left out and named in `unavailableSpaces`. A space
-that holds a project is named by the project in the calendar, the agenda and the calendars list, and an item two tenants
+failed personal read fails the screen; a space whose read fails is left out and named in `unavailableSpaces`. A space is named by its project in the calendar, the agenda and the calendars list, and an item two tenants
 answer is shown as the space has it; `ItemTenants` learns where each item read is. An entry of a space has the color of the person's area
 of its project, else the one it was answered with, else the project's (the merged project tree), and an event without
 any is `#FF9500`, whatever its calendar; a personal event keeps the color of its calendar. The calendar of a shared
@@ -1428,23 +1410,19 @@ reach over midnight is cut at `24:00` (`CalendarEntry.spaceSchedule` keeps the s
 change them), and a repeating draft whose days the space's rule cannot name is refused. A space's holidays are
 left out, since the personal tenant gives the same days. The key of an item on screen
 (`CalendarItem.key`, `CalendarAgendaEntry.key`) includes its space, so two tenants' items with one id stay two; a space's
-item opens in its space, is moved there and is read-only for a viewer. An editor of a space made without a project puts
-a new event on its calendar (`NewCalendarItemViewModel` offers it as a group of its own, and an event without a project
-goes to the tenant of its calendar) and a new task in a space the form names (`NewItemAction.Create.spaceId`); a
-member's personal values of the item are set with
+item opens in its space, is moved there and is read-only for a viewer. A new item goes into a
+shared project by that project alone: the form's groups of calendars are the person's own. A member's personal values of the item are set with
 `PUT /api/items/:id/personal`, never in the create or the series body.
 
 Today, search and the device's reminders follow the same tenants. The tasks tab of the person shows one list over every
 tenant (`MergedTaskRepository`): the personal tenant and the space of each shared project are asked with the same plain
 query of the scope, which is what the warm-up keeps for offline. Each task carries its `tenant`, an id two tenants
-answer counts once as the space has it, a project whose space fails is named in `TasksState.unavailableProjects`, and a
-space made by hand is not read. Today and Planned then keep what is in the person's day (`WorkItem.isInDayOf`: their own
+answer counts once as the space has it, a project whose space fails is named in `TasksState.unavailableProjects`. Today and Planned then keep what is in the person's day (`WorkItem.isInDayOf`: their own
 `timelineVisibility`, and without one what is assigned to them or to nobody); All keeps every task. A new task of a
 shared project is its maker's unless they chose otherwise (`assigneesOfNew`). Writes follow the item to its tenant, a
 viewer's row takes only a new place in the order, a task goes under a task of its own tenant only, and a lost project's
 rows leave at once. Choosing a project of another tenant for a task or an event, or none for one of a shared project,
-moves it (`ItemMoveFlow`), after the person confirms when the move changes who sees the item. A space made by hand
-is no shared project: its sheet offers its own projects only. The habits of every shared project are read into the one habits
+moves it (`ItemMoveFlow`), after the person confirms when the move changes who sees the item.  The habits of every shared project are read into the one habits
 list too (`MergedHabitsRepository`). A space's task or event offers the switch "In my day"
 (`ItemChange.InMyDay`, `PUT /api/items/:id/personal` with `timelineVisibility`), which a viewer can set. A viewer's own
 values (the reminder and alert, the travel time, the answer, the private note and "In my day") of an occurrence that is
@@ -1458,8 +1436,7 @@ in `SearchState.unavailableSpaces`. The Calendar tab's search (`SearchCalendar`,
 match keeps its space in `CalendarAgendaEntry.spaceId` and `key`, and its day and times are converted with the clock
 `SpaceZones` gives for the space, as the agenda's are. A space that fails for one of the two kinds is named in
 `CalendarAgendaState.unavailableSpaces` and keeps its matches of the other; one whose clock is not known is named and
-left out. While there is a search that list holds the search's missing spaces, otherwise the agenda's. A space's own
-overview offers no search. The device's reminders read each active space's calendar windows too (Notifications).
+left out. While there is a search that list holds the search's missing spaces, otherwise the agenda's. The device's reminders read each active space's calendar windows too (Notifications).
 
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`)
 writes them as JSON files under `mail-threads/` of the directory `HomeSDK(cacheDirectory:)` names (Apple: the caches
@@ -1708,8 +1685,7 @@ Every project the collection reads read from the space of a shared project, in a
 - A list, its counts and its pages are merged behind `CollectionReads` and its writes behind `CollectionWrites`
   (`MergedCollectionReads`, `MergedCollectionWrites`,
   `docs/adr/2026-12-26-mobile-shared-projects-are-merged-behind-the-collection-ports.md`), so a screen reads and
-  writes a shared project as any other. A window without the screens of shared spaces (`offersSpaces = false`) is not
-  merged; without a shared project, and on a screen of a space made by hand, everything is read and written as before.
+  writes a shared project as any other. Without a shared project everything is read and written as the personal tenant alone.
   A project a relation names has its mark and its tenant in a list as on the page of an item, and a list asks nothing
   more for it.
 
@@ -1773,11 +1749,10 @@ together with other values writes the areas last.
 A viewer of a shared project may change `pinned`, its areas, the parent of its root and every property the schema
 marks `personal`, which are their own; every other write to a row they only read is ignored.
 
-- **Search** asks every space of the person, shared projects and spaces made by hand, in one batched read
+- **Search** asks every space of the person in one batched read
   (`BatchedSpaceSearches`). The server orders by a rank it does
   not answer, so the lists are interleaved, the personal one first, cut to the limit of the group, with the total of
-  all; an id counts once and a copy whose original matched is left out. A match of a space carries the project's name
-  when the space is a shared project, else the space's.
+  all; an id counts once and a copy whose original matched is left out. A match of a space carries the name of its project.
 - **Unreachable project.** A shared tenant that cannot be read is named where the screen can say it, and empties
   nothing else; a lost space is forgotten by `ItemTenants`.
 - **Offline.** The places, the copies and a project's personal links are kept, and a place write waits in the queue,
@@ -1803,4 +1778,5 @@ marks `personal`, which are their own; every other write to a row they only read
 - [`docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md`](../../docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md)
 - [`docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md`](../../docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md)
 - [`docs/adr/2026-12-25-mobile-an-item-is-routed-to-the-tenant-the-reads-named.md`](../../docs/adr/2026-12-25-mobile-an-item-is-routed-to-the-tenant-the-reads-named.md)
+- [`docs/adr/2026-12-28-mobile-a-project-is-shared-and-its-space-is-never-shown.md`](../../docs/adr/2026-12-28-mobile-a-project-is-shared-and-its-space-is-never-shown.md)
 - [`docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md`](../../docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md)

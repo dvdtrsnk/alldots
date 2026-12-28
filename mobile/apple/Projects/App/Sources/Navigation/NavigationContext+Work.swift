@@ -21,10 +21,9 @@ extension NavigationContext {
         )
     }
 
-    /// Pushes the Tasks screen, started as `start` says (today or the tasks of a project), onto the stack of `tab`;
-    /// `space` is the shared space whose tasks it shows, nil for the person's own.
-    func showTasks(_ start: TasksStart, in tab: AppTab, space: String? = nil) {
-        push(.tasks(start, tab: tab, space: space), in: tab)
+    /// Pushes the Tasks screen, started as `start` says (today or the tasks of a project), onto the stack of `tab`.
+    func showTasks(_ start: TasksStart, in tab: AppTab) {
+        push(.tasks(start, tab: tab), in: tab)
     }
 }
 
