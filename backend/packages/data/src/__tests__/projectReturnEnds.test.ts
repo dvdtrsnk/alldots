@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { currentTenantScope, runAsSystem, runInSpace, runInTenant, runMemberlessContentWork } from "@alldots/shared";
+import {
+  currentTenantScope,
+  runAsSystem,
+  runDetachedAsSystem,
+  runInSpace,
+  runInTenant,
+  runMemberlessContentWork,
+} from "@alldots/shared";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createSession, markSessionReauthenticated } from "../auth/sessionsStore.js";
 import { updateUserPasswordHash } from "../auth/usersStore.js";
@@ -576,6 +583,57 @@ describe("the deletion of an account with a shared project", () => {
     await expect(deleteAccountWith(joining, sessionId)).rejects.toMatchObject({ code: "space_ownership_pending" });
 
     expect(await transfersOf(adminPool, other)).toMatchObject([{ state: "done" }, { state: "preparing" }]);
+  });
+
+  it("leaves every shared project when a person joins one after the deletion of another has begun", async () => {
+    const other = await owner.world.newProject({ name: "Shed" });
+    const second = await shareWithEditor(adminPool, pool, owner, other, shared.editor);
+    const spaces = [shared.spaceId, second.spaceId];
+    for (const spaceId of spaces) {
+      await asSystem(() =>
+        removeSpaceMember(pool, { spaceId, actorUserId: owner.userId, memberUserId: shared.editor.userId }),
+      );
+    }
+    let joined = false;
+    const joining = beforeStatementsAfter(pool, "UPDATE tenants SET status", async (statement) => {
+      if (joined || statement !== "COMMIT") return;
+      joined = true;
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM tenants WHERE id = ANY($1::uuid[]) AND status = 'active' ORDER BY id",
+        [spaces],
+      );
+      // The other space, which no transaction of the deletion holds yet.
+      const free = await Promise.all(
+        rows.map(async ({ id }) => {
+          const client = await adminPool.connect();
+          try {
+            await client.query("BEGIN");
+            const { rowCount } = await client.query("SELECT 1 FROM tenants WHERE id = $1 FOR UPDATE SKIP LOCKED", [id]);
+            await client.query("ROLLBACK");
+            return rowCount === 1 ? [id] : [];
+          } finally {
+            client.release();
+          }
+        }),
+      );
+      const [spaceId] = free.flat();
+      if (spaceId === undefined) return;
+      await runDetachedAsSystem("test", () =>
+        runInTenant(spaceId, () =>
+          withTransaction(pool, (client) => activateMembership(client, spaceId, shared.editor.userId, "editor")),
+        ),
+      );
+    });
+
+    const outcome = await deleteAccountWith(joining, await reauthenticatedSession()).then(
+      () => "deleted",
+      () => "refused",
+    );
+    expect(joined).toBe(true);
+    await purgeDeletedTenants(pool);
+
+    const { rows } = await adminPool.query("SELECT id FROM items WHERE id = ANY($1::uuid[])", [[projectId, other]]);
+    expect({ outcome, projects: rows.length }).toEqual({ outcome, projects: outcome === "refused" ? 2 : 0 });
   });
 
   it("refuses a password changed after the first confirmation", async () => {
