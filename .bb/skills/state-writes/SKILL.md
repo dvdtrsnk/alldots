@@ -27,7 +27,8 @@ emission and audit history all live there; a bypassing write is invisible to the
 Four exceptions: an issue whose explicit Task is to build or extend the
 choke-point itself, the purge of a whole tenant (`tenancy-and-security.md`,
 *Account deletion and purge*), the move of a project between its owner's
-personal tenant and the project's space (`data/projectTransfer/`), and the writer
+personal tenant and the project's space (`data/projectTransfer/`) and of a single
+item through the same module, only inside `moveBetweenOwnTenants`, and the writer
 of a shared project's copies of health records
 (`data/projectTransfer/sharedHealthRecords/`). The rules of the last two are in
 `docs/architecture/data-model-and-writes.md` (*One write path*). The writer of the
