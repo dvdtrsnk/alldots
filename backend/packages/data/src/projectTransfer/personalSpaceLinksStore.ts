@@ -292,7 +292,8 @@ export async function deletePersonalSpaceLinkOfEnds(
 export async function lockPointerEnd(client: PoolClient, end: PointerEnd): Promise<void> {
   await client.query(
     "SELECT pg_advisory_xact_lock(hashtextextended('pointerEnd:' || app_tenant_default()::text || ':' || $1, 0))",
-    [`${end.itemId}:${end.databaseKey}:${end.relationKey}`],
+    // One lock for an item however a request spells its id.
+    [`${end.itemId.toLowerCase()}:${end.databaseKey}:${end.relationKey}`],
   );
 }
 
@@ -650,6 +651,11 @@ export async function insertPointerOfEnd(
      ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO NOTHING`,
     [end.databaseKey, end.relationKey, end.sideA, end.itemId, target.spaceId, target.itemId],
   );
+}
+
+/** `lockPointerEnd` of the parent of a shared project's root, which the pointers of `Projects.subprojects` name. */
+export async function lockPointerParent(client: PoolClient, rootItemId: string): Promise<void> {
+  await lockPointerEnd(client, { databaseKey: "projects", relationKey: "subprojects", side: "b", itemId: rootItemId });
 }
 
 /** Makes the pointer from a project of the tenant in scope to the root of a shared project lead from `parentId`; returns how many went. */

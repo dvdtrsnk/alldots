@@ -23,7 +23,6 @@ import {
   DATABASE_KEY_SQL,
   mapSystemIds,
   requireDatabaseId,
-  requireDefinition,
   type SystemSchema,
 } from "../systemSchema.js";
 import { saveSharedProjectPlaces } from "../../projects/sharedProjectPlacesStore.js";
@@ -328,25 +327,14 @@ export async function insertPersonalValues(
   requireRowCount(result, values.length, "the insert of the owner's personal values");
 }
 
-/** The owner's own place of each moved project: its areas, and for the root the project it was below. */
+/** The owner's own place of each moved project: its areas. The edge to the root's parent becomes a pointer instead. */
 async function savePlaces({ client, transfer }: TransferHalf, set: ProjectSet): Promise<void> {
-  const { rows } = await client.query<{ id: string; areas: unknown; parent_id: string | null }>(
+  const { rows } = await client.query<{ id: string; areas: unknown }>(
     `SELECT project.id,
-            CASE WHEN jsonb_typeof(project.properties -> $3) = 'array' THEN project.properties -> $3 END AS areas,
-            (SELECT edge.item_a FROM item_relations edge
-              WHERE edge.tenant_id = app_tenant_default() AND edge.relation_definition_id = $4
-                AND edge.item_b = project.id AND project.id = $5 AND edge.item_a <> ALL($1::uuid[])
-              LIMIT 1) AS parent_id
+            CASE WHEN jsonb_typeof(project.properties -> $3) = 'array' THEN project.properties -> $3 END AS areas
        FROM items project
       WHERE project.tenant_id = app_tenant_default() AND project.id = ANY($1::uuid[]) AND project.database_id = $2`,
-    [
-      set.itemIds,
-      requireDatabaseId(set.schema, PROJECTS_MODULE_ID),
-      AREAS_KEY,
-      requireDefinition(set.schema, "projects.subprojects").id,
-      // A moved item gets its place in the space, so none of its own is saved as a project root's.
-      transfer.direction === "item" ? null : set.rootItemId,
-    ],
+    [set.itemIds, requireDatabaseId(set.schema, PROJECTS_MODULE_ID), AREAS_KEY],
   );
   await saveSharedProjectPlaces(
     client,
@@ -354,7 +342,7 @@ async function savePlaces({ client, transfer }: TransferHalf, set: ProjectSet): 
       spaceId: transfer.spaceTenantId,
       projectId: row.id,
       areas: areasSchema.parse(row.areas ?? []),
-      parentProjectId: row.parent_id,
+      parentProjectId: null,
     })),
   );
 }

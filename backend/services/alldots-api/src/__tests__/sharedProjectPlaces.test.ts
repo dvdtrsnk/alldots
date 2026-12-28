@@ -107,6 +107,7 @@ describe("a shared project in a person's own list", () => {
     });
     expect(own.find((place) => place.projectId === child)).toMatchObject({ areas: [], parentProjectId: null });
     expect(await read(editor)).toEqual([]);
+    expect(await keptParents(owner, project.id)).toEqual({ pointers: [parent], column: null });
 
     const transfer = await endShare(harness.runtimePool, owner, project.id);
     await runTransferStrictly(harness.runtimePool, transfer.id);
@@ -164,6 +165,153 @@ describe("a shared project in a person's own list", () => {
       [owner.tenantId, parent, project.id],
     );
     expect(rowCount).toBe(0);
+  });
+
+  /** Where the person's parent of the shared project is kept. */
+  async function keptParents(who: Person, projectId: string) {
+    const pointers = await harness.adminPool.query<{ item_a: string }>(
+      `SELECT item_a FROM personal_space_links
+        WHERE tenant_id = $1 AND item_b = $2 AND database_key = 'projects' AND relation_key = 'subprojects'`,
+      [who.tenantId, projectId],
+    );
+    const row = await harness.adminPool.query<{ parent_project_id: string | null }>(
+      "SELECT parent_project_id FROM shared_project_places WHERE tenant_id = $1 AND project_item_id = $2",
+      [who.tenantId, projectId],
+    );
+    return { pointers: pointers.rows.map((each) => each.item_a), column: row.rows[0]?.parent_project_id ?? null };
+  }
+
+  /** `shared`, with an area and two projects of the editor's own, and a parent the owner holds. */
+  async function placedByEditor() {
+    const world = await shared();
+    const { editor, project, read } = world;
+    const area = await areaOf(editor, "Mine");
+    const first = await make(editor, "projects", { name: "First" });
+    const second = await make(editor, "projects", { name: "Second" });
+    const put = async (body: Record<string, unknown>, who: Person = editor) => {
+      const answer = await harness.call(who, "PUT", `/api/shared-projects/${project.id}/place`, body);
+      expect(answer.status).toBe(200);
+    };
+    const rootOf = async (who: Person) => (await read(who)).find((place) => place.projectId === project.id);
+    const handover = async (from: Person, to: Person) => {
+      const answer = await harness.call(from, "POST", `/api/spaces/${world.spaceId}/ownership`, { userId: to.userId });
+      expect(answer.status).toBe(200);
+    };
+    // The shared project holds one parent, so from its side the link is the value of its `parent`.
+    const link = async (method: "PUT" | "DELETE", from: "parent" | "child") => {
+      const toChild = `/api/items/${second}/relations/subprojects/${project.id}`;
+      const toParent = `/api/items/${project.id}/relations/parent`;
+      const answer =
+        from === "parent"
+          ? await harness.call(editor, method, toChild, method === "PUT" ? {} : undefined)
+          : method === "PUT"
+            ? await harness.call(editor, method, toParent, { targetItemId: second })
+            : await harness.call(editor, method, `${toParent}/${second}`);
+      expect(answer.status).toBe(200);
+    };
+    return { ...world, area, first, second, put, rootOf, handover, link };
+  }
+
+  const otherMember = async (who: Person, projectId: string, read: (who: Person) => Promise<unknown>) => ({
+    places: await read(who),
+    kept: await keptParents(who, projectId),
+  });
+
+  it.each([
+    ["from the parent's side", "parent", "never"],
+    ["from the shared project's side, open to the owner alone", "child", "before the link"],
+    ["by a member who became the owner before the link", "parent", "before the link"],
+    ["by a member who became the owner after the unlink", "parent", "after the unlink"],
+  ] as const)("shows no earlier parent of a place after a link and an unlink %s", async (_label, from, handed) => {
+    const { owner, editor, project, read, area, first, second, put, rootOf, handover, link } = await placedByEditor();
+    await put({ areas: [area], parentProjectId: first });
+    if (handed === "before the link") await handover(owner, editor);
+    const others = await otherMember(owner, project.id, read);
+
+    await link("PUT", from);
+    expect(await rootOf(editor)).toMatchObject({ areas: [area], parentProjectId: second });
+    expect(await keptParents(editor, project.id)).toEqual({ pointers: [second], column: null });
+    await link("DELETE", from);
+    expect(await rootOf(editor)).toMatchObject({ areas: [area], parentProjectId: null });
+    expect(await otherMember(owner, project.id, read)).toEqual(others);
+
+    if (handed === "never") return;
+    if (handed === "after the unlink") await handover(owner, editor);
+    const transfer = await endShare(harness.runtimePool, editor, project.id);
+    await runTransferStrictly(harness.runtimePool, transfer.id);
+    expect(await parentsOf(editor, project.id)).toEqual([]);
+  });
+
+  it.each([
+    ["after unlinking it", false],
+    ["after writing the areas alone and unlinking it", true],
+  ])("shows the owner who shared the project no parent once they handed it over %s", async (_label, areasAlone) => {
+    const { owner, editor, project, parent, areas, read, first, put, rootOf, handover } = await placedByEditor();
+    await put({ parentProjectId: first });
+    const others = await otherMember(editor, project.id, read);
+    expect(await rootOf(owner)).toMatchObject({ parentProjectId: parent });
+
+    if (areasAlone) await put({ areas }, owner);
+    const unlinked = await harness.call(owner, "DELETE", `/api/items/${parent}/relations/subprojects/${project.id}`);
+    expect(unlinked.status).toBe(200);
+    await handover(owner, editor);
+
+    expect(await rootOf(owner)).toMatchObject({ areas, parentProjectId: null });
+    expect(await otherMember(editor, project.id, read)).toEqual(others);
+  });
+
+  it.each(["place", "link"] as const)("keeps a member's parent set by a %s when areas alone are written", async (by) => {
+    const { owner, editor, project, read, area, second, put, rootOf, link } = await placedByEditor();
+    const others = await otherMember(owner, project.id, read);
+    if (by === "place") await put({ parentProjectId: second });
+    else await link("PUT", "parent");
+    const kept = await keptParents(editor, project.id);
+
+    await put({ areas: [area] });
+
+    expect(await rootOf(editor)).toMatchObject({ areas: [area], parentProjectId: second });
+    expect(await keptParents(editor, project.id)).toEqual(kept);
+    expect(await otherMember(owner, project.id, read)).toEqual(others);
+  });
+
+  /** Runs `second` while `first` is inside its transaction, held there after the statement the trigger names. */
+  async function atOnce(after: string, first: () => Promise<void>, second: () => Promise<void>) {
+    await harness.adminPool.query(
+      "CREATE FUNCTION pause_write() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(1); RETURN NULL; END'",
+    );
+    try {
+      await harness.adminPool.query(
+        `CREATE TRIGGER zz_pause AFTER ${after} ON personal_space_links EXECUTE FUNCTION pause_write()`,
+      );
+      const running = first();
+      await expect
+        .poll(async () => {
+          const { rowCount } = await harness.adminPool.query(
+            "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'",
+          );
+          return rowCount;
+        })
+        .toBe(1);
+      await Promise.all([running, second()]);
+    } finally {
+      await harness.adminPool.query("DROP FUNCTION pause_write() CASCADE");
+    }
+  }
+
+  it.each(["place", "link"] as const)("leaves one parent when a place and a link meet, the %s first", async (ahead) => {
+    const { owner, editor, project, read, first, second, put, rootOf, link } = await placedByEditor();
+    const others = await otherMember(owner, project.id, read);
+    const place = () => put({ parentProjectId: first });
+    const relate = () => link("PUT", "parent");
+
+    // A member's place deletes their pointers, a link inserts one.
+    if (ahead === "place") await atOnce("DELETE", place, relate);
+    else await atOnce("INSERT", relate, place);
+
+    const kept = await keptParents(editor, project.id);
+    expect(kept).toEqual(ahead === "place" ? { pointers: [second], column: null } : { pointers: [], column: first });
+    expect((await rootOf(editor))?.parentProjectId).toBe(ahead === "place" ? second : first);
+    expect(await otherMember(owner, project.id, read)).toEqual(others);
   });
 
   it("lets each member set their own place, seen by nobody else", async () => {
@@ -612,6 +760,10 @@ describe("a shared project in a person's own list", () => {
     if (mode === "member") expect((await place()).status).toBe(200);
     const handover = await harness.call(owner, "POST", `/api/spaces/${spaceId}/ownership`, { userId: editor.userId });
     expect(handover.status).toBe(200);
+    if (mode === "member") {
+      const own = places.parse((await harness.call(editor, "GET", "/api/shared-projects/places")).body).places;
+      expect(own.find((each) => each.projectId === project.id)?.parentProjectId).toBe(mine);
+    }
     if (mode === "unlinked") {
       expect((await place()).status).toBe(200);
       const path = `/api/items/${mine}/relations/subprojects/${project.id}`;
