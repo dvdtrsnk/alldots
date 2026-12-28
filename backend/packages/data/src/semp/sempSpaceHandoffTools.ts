@@ -30,6 +30,7 @@ import {
   type SpaceHandoffRow,
   type SpaceHandoffState,
 } from "./sempSpaceHandoffsStore.js";
+import { markRunReadSharedText, runHoldsSharedText } from "./untrustedShared.js";
 
 const SPACE_HANDOFF_TASK_MAX_LENGTH = 4000;
 
@@ -119,6 +120,7 @@ function startRunInSpace(
   handoffId: string,
   spaceId: string,
   { projectItemId, task }: SpaceAgentRunStartArgs,
+  holdsSharedText: boolean,
 ): Promise<string | null> {
   // An ownership transfer locks the memberships of the old and the new owner in user id order, while this transaction
   // holds the owner's before the others, so the two can deadlock.
@@ -135,6 +137,8 @@ function startRunInSpace(
         userId,
         handoffId,
       });
+      // The task is written by a model that has read this text, so the run it starts holds it too.
+      if (holdsSharedText) await markRunReadSharedText(client, run.id);
       await enqueueJob(
         client,
         AGENT_TASK_NAMES.AGENT_RUN,
@@ -182,9 +186,10 @@ export function createProjectAgentRunStartTool(pool: Pool): SpaceHandoffTool {
       insertSpaceHandoff(client, { threadId, spaceTenantId: spaceId, projectItemId }),
     );
 
+    const holdsSharedText = await runHoldsSharedText(pool, currentRunId);
     let agentRunId: string | null;
     try {
-      agentRunId = await startRunInSpace(pool, userId, handoffId, spaceId, parsed.data);
+      agentRunId = await startRunInSpace(pool, userId, handoffId, spaceId, parsed.data, holdsSharedText);
     } catch (error) {
       agentRunId = await recoverStart(pool, userId, handoffId, spaceId);
       if (agentRunId === null) throw error;

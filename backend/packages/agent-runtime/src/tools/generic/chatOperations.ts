@@ -55,6 +55,8 @@ export interface TenantAnswer {
   /** The arguments as that tenant was asked. */
   args: unknown;
   output: unknown;
+  /** The positions of the asked `items` that this tenant answered, when it could not be asked all of them. */
+  answeredItems?: number[];
 }
 
 export interface ChatAnswer {
@@ -143,7 +145,8 @@ async function readSchemaNames(pool: Pool, ids: readonly string[]): Promise<Sche
 }
 
 /** `absent`: the tenant has nothing of what the call names. `unmatched`: it cannot be told there which it is. */
-type Translation = { kind: "ready"; args: unknown } | { kind: "absent" } | { kind: "unmatched" };
+type Translation =
+  { kind: "ready"; args: unknown; answeredItems?: number[] } | { kind: "absent" } | { kind: "unmatched" };
 
 /**
  * `args` with the person's own databases, properties and views replaced by those of the tenant in scope with the same
@@ -186,12 +189,16 @@ async function translate(pool: Pool, names: SchemaNames, args: unknown): Promise
   }
   if (Array.isArray(args.items)) {
     const entries = [];
-    for (const entry of args.items) {
+    const positions: number[] = [];
+    for (const [position, entry] of args.items.entries()) {
       const translated = await translate(pool, names, entry);
-      if (translated.kind === "ready") entries.push(translated.args);
+      if (translated.kind !== "ready") continue;
+      entries.push(translated.args);
+      positions.push(position);
     }
     if (entries.length === 0) return { kind: "absent" };
     replaced.items = entries;
+    if (entries.length < args.items.length) return { kind: "ready", args: replaced, answeredItems: positions };
   }
   return { kind: "ready", args: replaced };
 }
@@ -237,27 +244,28 @@ interface Merged {
 function mergePages(answers: readonly TenantAnswer[]): Merged {
   const items: unknown[] = [];
   const more: Pending[] = [];
-  let total: number | undefined;
+  let totalCount: number | undefined;
   for (const { project, output } of answers) {
     if (!isRecord(output)) continue;
     if (Array.isArray(output.items)) items.push(...output.items.map((row) => namedRow(row, project)));
-    if (typeof output.total === "number") total = (total ?? 0) + output.total;
+    if (typeof output.totalCount === "number") totalCount = (totalCount ?? 0) + output.totalCount;
     if (typeof output.nextCursor === "string") {
       more.push({ tenant: project?.spaceId ?? null, cursor: output.nextCursor });
     }
   }
-  return { output: { items, ...(total === undefined ? {} : { total }) }, more };
+  return { output: { items, ...(totalCount === undefined ? {} : { totalCount }) }, more };
 }
 
 /** Each group holds the results of every tenant; a search of one type goes on in each tenant that has more. */
 function mergeSearch(answers: readonly TenantAnswer[], oneType: boolean): Merged {
-  const groups = new Map<string, { type: string; items: unknown[]; more?: true }>();
+  const groups = new Map<string, { type: string; items: unknown[]; total: number; more?: true }>();
   const more: Pending[] = [];
   for (const { project, output } of answers) {
     if (!isRecord(output) || !Array.isArray(output.groups)) continue;
     for (const group of output.groups) {
       if (!isRecord(group) || typeof group.type !== "string" || !Array.isArray(group.items)) continue;
-      const merged = groups.get(group.type) ?? { type: group.type, items: [] };
+      const merged = groups.get(group.type) ?? { type: group.type, items: [], total: 0 };
+      if (typeof group.total === "number") merged.total += group.total;
       merged.items.push(...group.items.map((row) => namedRow(row, project)));
       groups.set(group.type, merged);
       if (typeof group.nextCursor !== "string") continue;
@@ -272,8 +280,9 @@ function mergeSearch(answers: readonly TenantAnswer[], oneType: boolean): Merged
 function listAnswers(answers: readonly TenantAnswer[]): Merged {
   return {
     output: {
-      results: answers.map(({ project, output }) => ({
+      results: answers.map(({ project, output, answeredItems }) => ({
         ...(project === null ? {} : { sharedProject: project.name }),
+        ...(answeredItems === undefined ? {} : { answeredItems }),
         answer: output,
       })),
     },
@@ -335,7 +344,8 @@ export async function invokeForChat(
         gateway.invoke(operation, actor, capabilities, translated.args, { ...options, approvalHome }),
       );
       const output = await nameAssignees(pool, project.spaceId, context.userId, answered);
-      return { kind: "answered" as const, answer: { project, args: translated.args, output } };
+      const { args: asked, answeredItems } = translated;
+      return { kind: "answered" as const, answer: { project, args: asked, output, answeredItems } };
     });
   };
 
@@ -373,7 +383,8 @@ export async function invokeForChat(
 
   const answers: TenantAnswer[] = [];
   const failed: Pending[] = [];
-  const unmatched: string[] = [];
+  // Tenants that cannot answer this call, which no cursor asks again.
+  const unanswerable: string[] = [];
   for (const entry of resumed.slice(0, CHAT_TENANTS_PER_CALL)) {
     const project = projects.find((candidate) => candidate.spaceId === entry.tenant) ?? null;
     const callArgs: unknown = isRecord(args) ? { ...args, cursor: entry.cursor } : args;
@@ -381,7 +392,7 @@ export async function invokeForChat(
     try {
       const result = await invokeIn(project, callArgs);
       if (result.kind === "answered") answers.push(result.answer);
-      else if (result.kind === "unmatched") unmatched.push(nameOf(entry.tenant));
+      else if (result.kind === "unmatched") unanswerable.push(nameOf(entry.tenant));
     } catch (error) {
       // The person's own tenant refuses what is wrong with the call itself.
       if (project === null) throw error;
@@ -394,7 +405,9 @@ export async function invokeForChat(
         },
         "A shared project did not answer a chat call",
       );
-      failed.push(entry);
+      // A refusal would be the same on every retry.
+      if (error instanceof ChokePointError) unanswerable.push(nameOf(entry.tenant));
+      else failed.push(entry);
     }
   }
 
@@ -406,7 +419,7 @@ export async function invokeForChat(
         ? mergePages(answers)
         : listAnswers(answers);
   const pending = [...merged.more, ...later, ...failed];
-  const notRead = [...later, ...failed].map((entry) => nameOf(entry.tenant)).concat(unmatched);
+  const notRead = [...later, ...failed].map((entry) => nameOf(entry.tenant)).concat(unanswerable);
   const output = {
     ...(isRecord(merged.output) ? merged.output : {}),
     ...(notRead.length === 0 ? {} : { notRead }),

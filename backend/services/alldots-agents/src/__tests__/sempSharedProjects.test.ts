@@ -699,3 +699,55 @@ describe("the agent of a shared project", () => {
     expect(rows).toEqual([{ read_shared_text: true }]);
   });
 });
+
+describe("what a chat carries on from a shared project", () => {
+  it("counts the matches of a query and of a search over the person's tenants", async () => {
+    const person = await newPerson(admin, pool);
+    for (const name of ["Nursery north", "Nursery south"]) {
+      await share(pool, person, await newProject(person, name));
+    }
+    await newProject(person, "Nursery home");
+    const projects = await databaseIdOf(pool, person.tenantId, "projects");
+
+    const turn = await say(person, [
+      { name: "database_query", args: { databaseId: projects, includeCount: true } },
+      { name: "search", args: { q: "Nursery" } },
+    ]);
+
+    const [queried, searched] = turn.results;
+    expect(answerOf(queried!)).toMatchObject({ totalCount: rowsOf(queried!).length });
+    const { groups } = answerOf(searched!) as { groups: { items: unknown[]; total: number }[] };
+    expect(groups.length).toBeGreaterThan(0);
+    for (const group of groups) expect(group.total).toBe(group.items.length);
+  });
+
+  it.each([
+    { read: true, label: "after it read the project" },
+    { read: false, label: "when it read nothing of the project" },
+  ])("hands a task over marked as the chat is, $label", async ({ read }) => {
+    const { spaceId, projectId } = await sharedWithMembers(`Press ${String(read)}`);
+
+    await say(owner, [
+      ...(read ? [{ name: "item_get", args: { itemId: projectId } }] : []),
+      { name: "project_agentRun_start", args: { projectItemId: projectId, task: "Plan" } },
+    ]);
+
+    const { rows } = await admin.query<{ read_shared_text: boolean }>(
+      "SELECT read_shared_text FROM agent_runs WHERE tenant_id = $1 AND handoff_id IS NOT NULL",
+      [spaceId],
+    );
+    expect(rows).toEqual([{ read_shared_text: read }]);
+  });
+
+  it("marks a new chat that a run which read shared text is attached to", async () => {
+    const { projectId } = await sharedWithMembers("Kiln");
+    const first = await say(owner, [{ name: "item_get", args: { itemId: projectId } }]);
+    const { rows } = await admin.query<{ id: string }>("SELECT id FROM agent_runs WHERE thread_id = $1", [
+      first.threadId,
+    ]);
+
+    const second = await say(owner, [], { context: [{ kind: "agentRun", agentRunId: rows[0]!.id }] });
+
+    expect(await readSharedText(second.threadId)).toBe(true);
+  });
+});

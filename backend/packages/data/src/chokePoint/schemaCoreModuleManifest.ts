@@ -79,7 +79,7 @@ export { createProjectAgentSummaryRouteHandler } from "../mcp/projectAgentSummar
  * the handler runs once after approval, and each `snapshotExport`'s canonical JSON is compared again
  * before it runs (`heartbeatWriteAgentTools.ts`).
  *
- * The `space.*` tools (`sempSpaceHandoffTools.ts`) declare no `capability` either: `resolveModuleAgentToolsForRun`
+ * The `project.agentRun.*` tools (`sempSpaceHandoffTools.ts`) declare no `capability` either: `resolveModuleAgentToolsForRun`
  * offers them only to a run on a chat thread of a personal tenant, and their handlers refuse every other run.
  *
  * `capabilities` registers `CAPABILITY_IDS`, the values generic operations' `requiresCapability` is

@@ -779,23 +779,22 @@ async function replayInProjectTenant(
 
   const { locked, request } = claimed;
   const person = chatPersonOf(request.actor.userId);
-  const project = (await listProjectTenants(pool, person.userId)).find((entry) => entry.spaceId === spaceId);
   let replayed: ReplayResult;
-  if (!project || project.role === "viewer") {
-    replayed = { kind: "conflict", details: { reason: project ? "space_read_only" : "not_found" } };
-  } else {
-    try {
-      replayed = await inProjectTenant(person.userId, project, () =>
-        withTransaction(pool, (client) => replayOn(client, locked, request)),
-      );
-    } catch (err) {
-      // The transaction rolled back, so nothing was mutated: a refusal is the outcome, anything else frees the claim.
-      if (err instanceof ChokePointError && !(err instanceof ApprovalResourceBusyError)) {
-        replayed = revalidationConflict(err);
-      } else {
-        await withTransaction(pool, (client) => releaseApprovalRequestClaim(client, requestId));
-        throw err;
-      }
+  try {
+    const project = (await listProjectTenants(pool, person.userId)).find((entry) => entry.spaceId === spaceId);
+    replayed =
+      !project || project.role === "viewer"
+        ? { kind: "conflict", details: { reason: project ? "space_read_only" : "not_found" } }
+        : await inProjectTenant(person.userId, project, () =>
+            withTransaction(pool, (client) => replayOn(client, locked, request)),
+          );
+  } catch (err) {
+    // Nothing was mutated: a refusal is the outcome, anything else frees the claim.
+    if (err instanceof ChokePointError && !(err instanceof ApprovalResourceBusyError)) {
+      replayed = revalidationConflict(err);
+    } else {
+      await withTransaction(pool, (client) => releaseApprovalRequestClaim(client, requestId));
+      throw err;
     }
   }
   return withTransaction(pool, async (client) => {

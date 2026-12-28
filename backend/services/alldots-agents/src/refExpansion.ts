@@ -3,6 +3,7 @@ import type { Readable } from "node:stream";
 import {
   ForbiddenError,
   actsInSharedProject,
+  runHoldsSharedText,
   extractAttachmentText,
   getTenantOwnerUserId,
   holdsDraftQuotingKeptMail,
@@ -132,7 +133,8 @@ export async function expandSempRefs(
           const shared =
             resolved !== null &&
             ((ref.kind === "item" && (await holdsDraftQuotingKeptMail(client, [ref.itemId]))) ||
-              (ref.kind === "approvalRequest" && (await actsInSharedProject(client, ref.approvalRequestId))));
+              (ref.kind === "approvalRequest" && (await actsInSharedProject(client, ref.approvalRequestId))) ||
+              (ref.kind === "agentRun" && (await runHoldsSharedText(client, ref.agentRunId))));
           const ownerUserId = resolved ? null : await getTenantOwnerUserId(client);
           return { resolved, primary, shared, ownerUserId };
         },
