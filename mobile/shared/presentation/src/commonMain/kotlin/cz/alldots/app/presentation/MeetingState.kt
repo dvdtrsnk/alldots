@@ -81,11 +81,14 @@ data class MeetingState(
             val listed = people.map { it.name }.toSet()
             val organizer = invited.organizer?.let { Guest(it.name, it.address, null) }
             val guests = listOfNotNull(organizer) + invited.attendees.map { Guest(it.name, it.address, it.personId) }
-            // One entry per address, so that the organizer and a guest named once and not the other time are one.
-            return guests.groupBy { it.address?.lowercase() ?: it.name }.values
+            // One entry per address; a guest without one is the same person as an addressed guest of that name.
+            val (addressed, unaddressed) = guests.partition { it.address != null }
+            val addressedNames = addressed.mapNotNull { it.name }.toSet()
+            val byAddress = addressed.groupBy { it.address?.lowercase() }.values
+            val byName = unaddressed.filter { it.name !in addressedNames }.groupBy { it.name }.values
+            return (byAddress + byName)
                 .filter { same -> same.none { it.personId in linked && it.personId != null || it.name in listed } }
                 .mapNotNull { same -> same.firstNotNullOfOrNull { it.name } ?: same.first().address }
-                .distinct()
         }
 }
 

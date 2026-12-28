@@ -29,6 +29,18 @@ class MeetingStateTest {
 
         assertEquals(listOf("Bob", "cy@example.test", "Dee"), state.invitedNames)
 
+        val namesakes = state.copy(
+            attendance = state.attendance?.copy(
+                organizer = null,
+                attendees = listOf(
+                    attendee("Eve", "eve@a.test"),
+                    attendee("Eve", "eve@b.test"),
+                    attendee("Eve", null),
+                ),
+            ),
+        )
+        assertEquals(listOf("Eve", "Eve"), namesakes.invitedNames)
+
         val organizerLinked = state.copy(
             attendance = state.attendance?.copy(
                 attendees = listOf(attendee("Robert", "bob@example.test", personId = "p1")),
