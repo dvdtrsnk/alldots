@@ -46,6 +46,14 @@ final class ItemDetailsSessionTests: XCTestCase {
         XCTAssertEqual(model.actions, [.setTitle("New", shown: "Old"), .setPlace("Home")])
     }
 
+    func testAPrivateNoteIsSentWhenItIsLeft() {
+        let session = session()
+        session.type("Bring paint", into: .privateNote)
+        XCTAssertEqual(model.actions, [])
+        session.leave(.privateNote)
+        XCTAssertEqual(model.actions, [.setPrivateNote("Bring paint")])
+    }
+
     func testAnUnchangedAndACancelledTextAreNotSent() {
         let session = session()
         session.type("Old", into: .title)
