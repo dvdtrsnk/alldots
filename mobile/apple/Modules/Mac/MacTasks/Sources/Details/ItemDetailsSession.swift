@@ -156,8 +156,14 @@ private extension ItemDetailsSession {
     /// The end of the app waits for the writes, too.
     func keep() -> Task<Void, Never> {
         MacPageWork.shared.keep(
-            while: { self.isAsking || self.store.currentState.askingScope || self.store.currentState.saving },
-            isRefused: { self.store.currentState.notice != nil }
+            while: {
+                let state = self.store.currentState
+                return self.isAsking || state.askingScope || state.saving || state.move.isBeingMade
+            },
+            isRefused: {
+                let state = self.store.currentState
+                return state.notice != nil || state.bindingRefused || state.move.isRefused
+            }
         )
     }
 

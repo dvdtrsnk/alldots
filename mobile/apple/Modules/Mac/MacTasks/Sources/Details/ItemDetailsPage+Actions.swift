@@ -13,6 +13,11 @@ extension ItemDetailsPage {
             }
             .macHelp(Text(state.flagged ? "tasks.row.unflag" : "tasks.row.flag", bundle: .module))
             .accessibilityIdentifier(MacTasksIdentifiers.detailsFlagButton)
+        } else if state.phase == .content, !isEvent, state.flagged {
+            // A person who may not change the flag still sees it.
+            Image(systemName: "flag.fill")
+                .foregroundStyle(.orange)
+                .accessibilityLabel(Text("tasks.row.flagged", bundle: .module))
         }
     }
 

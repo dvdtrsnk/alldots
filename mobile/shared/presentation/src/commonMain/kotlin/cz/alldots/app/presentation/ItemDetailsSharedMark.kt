@@ -4,10 +4,10 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.RepositoryResult
-import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * The mark of a shared project on the project of the sheet's item, which the item's own answer does not carry: the

@@ -88,6 +88,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let spaceId: String?
     /// The task is a viewer's in its space: it does not change.
     public let readOnly: Bool
+    /// Tasks with the same key can be below one another; `nil` for one that keeps its place in its tree.
+    public let treeKey: String?
     /// The task can be deleted from the list it is shown in.
     public let canDelete: Bool
     /// The row's project is the root of a shared one.
@@ -123,6 +125,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         canOutdent: Bool = false,
         spaceId: String? = nil,
         readOnly: Bool = false,
+        treeKey: String? = "",
         canDelete: Bool = true,
         projectShared: Bool = false,
         assignees: [MemberView] = []
@@ -154,6 +157,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.canOutdent = canOutdent
         self.spaceId = spaceId
         self.readOnly = readOnly
+        self.treeKey = treeKey
         self.canDelete = canDelete
         self.projectShared = projectShared
         self.assignees = assignees

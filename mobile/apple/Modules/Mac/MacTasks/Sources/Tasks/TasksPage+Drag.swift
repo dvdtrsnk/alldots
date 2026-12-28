@@ -66,7 +66,7 @@ extension TasksPage {
             in: dropLines,
             moving: TaskBulk.withSubtasks(dragged, in: groups),
             areLate: dragged.isSubset(of: late),
-            canNest: { id in mayBeBelow(id) && moved.allSatisfy { $0.nestTargets.contains(id) } },
+            canNest: { id in moved.allSatisfy { $0.nestTargets.contains(id) } },
             canIndent: mayBeBelow
         )
     }

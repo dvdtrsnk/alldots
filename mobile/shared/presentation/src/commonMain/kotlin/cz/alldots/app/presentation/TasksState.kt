@@ -65,7 +65,13 @@ data class TaskRow(
     val projectShared: Boolean = false,
     /** Who a task of a shared project is assigned to, as far as the members list named them. */
     val assignees: List<MemberView> = emptyList(),
-)
+) {
+    /**
+     * Tasks with the same key can be below one another: a task tree is of one tenant. `null` for a task the person
+     * only reads, which keeps its place in its tree, its own and as a parent.
+     */
+    val treeKey: String? get() = if (readOnly) null else spaceId.orEmpty()
+}
 
 /** A task just moved to the trash, which the person can still bring back, the first of [count] deleted together. */
 data class DeletedTask(val id: String, val title: String, val count: Int = 1)

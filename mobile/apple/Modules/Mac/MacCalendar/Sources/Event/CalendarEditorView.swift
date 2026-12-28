@@ -53,7 +53,7 @@ private extension CalendarEditorView {
 
     var state: ItemDetailsState { store.state }
     var isEvent: Bool { editor.kind == .event }
-    var canEdit: Bool { item.editable }
+    var canEdit: Bool { item.isEditable(in: state) }
 
     var content: some View {
         VStack(spacing: 0) {

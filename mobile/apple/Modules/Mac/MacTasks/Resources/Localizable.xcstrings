@@ -5316,6 +5316,22 @@
         }
       }
     },
+    "tasks.row.flagged" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flagged"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Označeno vlaječkou"
+          }
+        }
+      }
+    },
     "tasks.row.fromSubproject" : {
       "localizations" : {
         "cs" : {

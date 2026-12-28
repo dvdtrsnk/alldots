@@ -44,6 +44,8 @@ struct ItemDetailsPage: View {
     @State var showsAllInvited = false
     @State var showsHistory = false
     @State var openEditor: Editor?
+    /// Whom the item had when the choice of its assignees opened, which the change names.
+    @State var assigneesShown: [String] = []
     @State private var side = Side.details
     @State private var gutter: CGFloat = 0
     /// The sides shown so far; each is made when it is first shown and then stays as it was.

@@ -186,4 +186,33 @@ final class TaskDraftTests: XCTestCase {
         XCTAssertNil(draft.assigneesTitle(of: nil))
         XCTAssertEqual(draft.chosenAssignees(of: nil, me: "me"), [])
     }
+
+    func testARefusedTaskKeepsWhomItWasFor() {
+        for assignees in [["2"], [], nil] {
+            let task = RefusedTask(title: "Call", projectId: "p2", assignees: assignees)
+            let draft = TaskDraft(refused: task)
+            XCTAssertEqual(draft.assignees, assignees)
+            XCTAssertEqual(
+                draft.addAction(),
+                .add(
+                    title: "Call", notes: "", date: nil, timeFrom: nil, projectId: "p2", flagged: false,
+                    openDetails: false, assignees: assignees
+                )
+            )
+        }
+    }
+
+    func testAMoveIsAWriteThePageWaitsForAndItsFailureIsARefusal() {
+        let cases: [(move: ItemMoveView, writing: Bool, refused: Bool)] = [
+            (ItemMoveView(), false, false),
+            (ItemMoveView(working: true), true, false),
+            (ItemMoveView(failure: .unavailable), false, true),
+        ]
+        for entry in cases {
+            var state = TasksState()
+            state.move = entry.move
+            XCTAssertEqual(state.isWriting, entry.writing, "\(entry.move)")
+            XCTAssertEqual(state.isRefused, entry.refused, "\(entry.move)")
+        }
+    }
 }

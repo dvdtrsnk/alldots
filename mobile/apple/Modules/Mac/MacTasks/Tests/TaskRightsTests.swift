@@ -8,8 +8,8 @@ final class TaskRightsTests: XCTestCase {
 
     // MARK: - Properties
     private let own = TaskRow(id: "a", title: "A")
-    private let shared = TaskRow(id: "b", title: "B", spaceId: "s")
-    private let read = TaskRow(id: "c", title: "C", spaceId: "s", readOnly: true)
+    private let shared = TaskRow(id: "b", title: "B", spaceId: "s", treeKey: "s")
+    private let read = TaskRow(id: "c", title: "C", spaceId: "s", readOnly: true, treeKey: nil)
 
     // MARK: - Rights
     func testOnlyAWritableTaskOfASharedProjectHasPeopleToAssign() {
@@ -29,19 +29,6 @@ final class TaskRightsTests: XCTestCase {
         }
         for command in [TaskCommand.open, .openInTab, .askSemp] {
             XCTAssertEqual(command.targets(in: rows).map(\.id), ["a", "b", "c"], "\(command)")
-        }
-    }
-
-    // MARK: - Habit
-    func testAViewerSwitchesTheHabitOfARepeatingTaskOnly() {
-        let cases: [(repeats: TaskRepeat, readOnly: Bool, takes: Bool)] = [
-            (.daily, false, true), (.never, false, true), (.daily, true, true), (.never, true, false)
-        ]
-        for (repeats, readOnly, takes) in cases {
-            var state = ItemDetailsState()
-            state.repeats = repeats
-            state.readOnly = readOnly
-            XCTAssertEqual(state.takesHabitSwitch, takes, "\(repeats) \(readOnly)")
         }
     }
 

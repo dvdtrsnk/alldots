@@ -2257,6 +2257,22 @@
         }
       }
     },
+    "details.binding.refused" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tato událost je synchronizovaná s kalendářem někoho jiného, proto se tvá změna neuložila."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This event is synced with somebody else's calendar, so your change was not saved."
+          }
+        }
+      }
+    },
     "details.close" : {
       "localizations" : {
         "cs" : {

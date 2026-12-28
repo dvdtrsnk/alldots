@@ -102,7 +102,7 @@ struct TasksPage: View {
             .onChange(of: isActive) { _, active in if active { reopenUnsaved() } else { commit() } }
             .macSavesOnLeaving {
                 commit()
-                store.keep(while: \.saving, isRefused: { $0.notice != nil })
+                store.keep(while: \.isWriting, isRefused: \.isRefused)
             }
             .onDisappear {
                 following?.cancel()
@@ -111,6 +111,15 @@ struct TasksPage: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacTasksIdentifiers.page)
     }
+}
+
+// MARK: - Leaving
+extension TasksState {
+
+    /// Whether a change or a move to another project still waits for the server.
+    var isWriting: Bool { saving || move.isBeingMade }
+    /// Whether the last change or move was not made.
+    var isRefused: Bool { notice != nil || move.isRefused }
 }
 
 // MARK: - Content

@@ -43,6 +43,7 @@ struct TaskDraft: Equatable {
         timeFrom = task.timeFrom
         projectId = task.projectId
         flagged = task.flagged
+        assignees = task.assignees
     }
 
     // MARK: - Values

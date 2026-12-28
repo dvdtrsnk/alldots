@@ -84,6 +84,33 @@ internal class ItemDetailsDependencies(
     val items: ItemRepository get() = undo.items
     val attendance: EventAttendanceRepository = details.attendance
     val habits: HabitsRepository = details.habits
+
+    /** The person's own people with no copy in the shared project, none for a member who only reads. */
+    suspend fun ownPeople(
+        query: String,
+        readOnly: Boolean,
+    ): RepositoryResult<List<EntityRef>> {
+        val source = choices?.copies
+        val spaceId = choices?.own?.spaceId
+        if (source == null || spaceId == null || readOnly) return RepositoryResult.Content(emptyList())
+        return source.own(spaceId, PEOPLE_RELATION, query).map { rows -> rows.map { EntityRef(it.id, it.title) } }
+    }
+
+    /**
+     * [change] once more against the item as the server holds it now, which [reload] reads, when [first] refused it, most
+     * often because the item changed elsewhere since it was read; else [first]. The caller leaves out a split of a series,
+     * whose refusal does not come from a version. A change of a space is not made again either: it was compared with what
+     * another member wrote.
+     */
+    suspend fun madeAgain(
+        change: ItemChange,
+        first: RepositoryResult<WorkItem>,
+        reload: suspend () -> RepositoryResult<WorkItem>,
+    ): RepositoryResult<WorkItem> {
+        val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
+        val fresh = if (refused && access == null) reload() else null
+        return if (fresh is RepositoryResult.Content) items.guardedUpdate(fresh.value, change) else first
+    }
 }
 
 /**
@@ -162,7 +189,7 @@ class ItemDetailsViewModel internal constructor(
     private val choiceFlow = ItemDetailsChoicesFlow(
         host, dependencies,
         ItemDetailsChoiceCallbacks(
-            current = { choices }, ownPeople = ::ownPeople, setOwn = { ownChoices = it },
+            current = { choices }, ownPeople = { dependencies.ownPeople(it, readOnly) }, setOwn = { ownChoices = it },
             setHandMade = { handMadeSpace = it },
             finished = { found ->
                 if (found != null) choices = found
@@ -367,7 +394,7 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.DeleteFollowing ->
                 if (staying()) delete(undoable = false) { dependencies.items.deleteFollowing(it) }
             // The change was asked for while the person could still make it: a locked sheet only ends the question.
-            is ItemDetailsAction.ApplyScope -> answerScope(action.scope.takeUnless { !takesScoped() })
+            is ItemDetailsAction.ApplyScope -> answerScope(action.scope.takeIf { takesScoped() })
             ItemDetailsAction.CancelScope -> answerScope(null)
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
                 meeting?.handle(action)
@@ -533,14 +560,6 @@ class ItemDetailsViewModel internal constructor(
                 }
             }
         }
-
-    /** The person's own people with no copy in the shared project, none for a member who only reads. */
-    private suspend fun ownPeople(query: String): RepositoryResult<List<EntityRef>> {
-        val source = dependencies.choices?.copies
-        val spaceId = dependencies.choices?.own?.spaceId
-        if (source == null || spaceId == null || readOnly) return RepositoryResult.Content(emptyList())
-        return source.own(spaceId, PEOPLE_RELATION, query).map { rows -> rows.map { EntityRef(it.id, it.title) } }
-    }
 
     private fun edit(action: ItemDetailsAction) {
         val current = item ?: return
@@ -708,7 +727,7 @@ class ItemDetailsViewModel internal constructor(
                     // Only a space compares; a personal split moves the series from where the occurrence is by now.
                     val seen = replacedBy(made, over).takeIf { dependencies.access != null }
                     val first = dependencies.items.guardedUpdate(target, change, following, seen)
-                    val result = if (following) first else madeAgain(change, first)
+                    val result = if (following) first else dependencies.madeAgain(change, first, reload = ::guardedLoad)
                     ensureActive()
                     pendingWrites -= 1
                     if (result is RepositoryResult.Failure) writes.failed()
@@ -749,21 +768,6 @@ class ItemDetailsViewModel internal constructor(
             ?: answered.over(itemId, made.change, made.shown)
             ?: made.shown?.takeIf { it in notMade || it is ItemChange.SeriesEnd }
         return notMade[named] ?: named
-    }
-
-    /**
-     * [change] once more against the item as the server holds it now, when [first] refused it, most often because the
-     * item changed elsewhere since it was read; else [first]. The caller leaves out a split of a series, whose refusal
-     * does not come from a version. A change of a space is not made again either: it was compared with what another
-     * member wrote.
-     */
-    private suspend fun madeAgain(
-        change: ItemChange,
-        first: RepositoryResult<WorkItem>,
-    ): RepositoryResult<WorkItem> {
-        val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
-        val fresh = if (refused && dependencies.access == null) guardedLoad() else null
-        return if (fresh is RepositoryResult.Content) dependencies.items.guardedUpdate(fresh.value, change) else first
     }
 
     /**

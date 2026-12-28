@@ -55,7 +55,10 @@ extension ItemDetailsPage {
                     isEmpty: state.assignees.isEmpty,
                     isReadOnly: !mayEdit,
                     identifier: MacTasksIdentifiers.detailsAssignees,
-                    action: { openEditor = .assignees },
+                    action: {
+                        assigneesShown = state.assignees.map(\.userId)
+                        openEditor = .assignees
+                    },
                     label: {
                         PersonInitials(names: state.assignees.map(\.name)).accessibilityHidden(true)
                         Text(verbatim: MemberWords.line(state.assignees)).lineLimit(2)
@@ -63,10 +66,9 @@ extension ItemDetailsPage {
                 )
                 .help(mayEdit ? Text("member.assignees.edit", bundle: .module) : Text(verbatim: ""))
                 .macPopover(isPresented: isOpen(.assignees), width: 290) {
-                    let chosen = state.assignees.map(\.userId)
-                    MemberPicker(spaceId: spaceId, chosen: chosen, models: models) { ids in
+                    MemberPicker(spaceId: spaceId, chosen: assigneesShown, models: models) { ids in
                         openEditor = nil
-                        send(.setAssignees(ids, shown: chosen))
+                        send(.setAssignees(ids, shown: assigneesShown))
                     }
                 }
             }

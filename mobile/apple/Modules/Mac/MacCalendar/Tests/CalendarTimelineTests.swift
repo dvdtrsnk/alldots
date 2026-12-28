@@ -98,20 +98,6 @@ final class CalendarTimelineTests: XCTestCase {
     }
 
     // MARK: - Tasks of events
-    func testOnlyAViewerOfAnEventWithoutALockClicksNoRing() {
-        let cases: [(spaceId: String?, editable: Bool, lock: EventLock?, onlyReads: Bool)] = [
-            (nil, false, nil, false), ("s", true, nil, false), ("s", false, nil, true),
-            ("s", false, .readOnlyCalendar, false)
-        ]
-        for (spaceId, editable, lock, onlyReads) in cases {
-            let event = CalendarItem(
-                id: "a", kind: .event, title: "a", color: "#007AFF", date: monday.key, allDay: false,
-                editable: editable, spaceId: spaceId, calendarLock: lock
-            )
-            XCTAssertEqual(event.onlyReads, onlyReads, "\(event)")
-        }
-    }
-
     func testATaskGoesIntoTheEventItIsHeldOverAndOutOfItsOwn() {
         let task = item("task", from: 900, to: 930, kind: .task)
         let host = item("host", from: 600, to: 720)

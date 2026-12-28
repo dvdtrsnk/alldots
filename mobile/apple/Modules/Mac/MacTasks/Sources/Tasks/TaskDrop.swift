@@ -45,10 +45,9 @@ enum TaskDropRule {
     /// The part of a row, from its top and its bottom, that means "between" rather than "onto".
     private static let edge = 0.28
 
-    /// Whether the `dragged` tasks may be below `row` in the tree: a tree is of one tenant, and a task the person only
-    /// reads keeps its place in it, its own and as a parent.
+    /// Whether the `dragged` tasks may be below `row` in the tree, which their keys tell.
     static func canBeBelow(_ dragged: [TaskRow], _ row: TaskRow) -> Bool {
-        row.mayChange && dragged.allSatisfy { $0.mayChange && $0.spaceId == row.spaceId }
+        row.treeKey != nil && dragged.allSatisfy { $0.treeKey == row.treeKey }
     }
 
     /// `lines` are the shown ones from top to bottom, `moving` the dragged tasks with the ones shown below them, and

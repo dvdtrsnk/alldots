@@ -136,6 +136,17 @@ final class CalendarEditor: ObservableObject, Identifiable {
             if isEmptied || sent[field] == nil { typed[field] = nil }
             return
         }
+        // The shared details ignore a change the person may no longer make, so the loss of the text is told here.
+        let current = store.currentState
+        guard !current.readOnly, !current.bindingReadOnly else {
+            typed[field] = nil
+            if current.bindingReadOnly {
+                say({ $0.tellBindingRefused(near: $1, done: $2) }) { $0.tell($0.store.currentState) }
+            } else {
+                tell(.rejected) { $0.tell($0.store.currentState) }
+            }
+            return
+        }
         let held = stored(field, in: store.currentState)
         let before = sent[field] == nil ? shown[field].flatMap { $0 == held ? nil : $0 } : nil
         sent[field] = trimmed
@@ -150,7 +161,8 @@ final class CalendarEditor: ObservableObject, Identifiable {
 
     /// Lets go of a text the details now hold, and of every sent one when a change was refused.
     private func settle(_ state: ItemDetailsState) {
-        for (field, text) in sent where state.notice != nil || stored(field, in: state) == text {
+        let isRefused = state.notice != nil || state.bindingRefused
+        for (field, text) in sent where isRefused || stored(field, in: state) == text {
             sent[field] = nil
             if typed[field]?.trimmingCharacters(in: .whitespacesAndNewlines) == text { typed[field] = nil }
         }
@@ -191,7 +203,7 @@ final class CalendarEditor: ObservableObject, Identifiable {
     var isWaitingForPerson: Bool {
         guard !isAbandoned else { return false }
         let state = store.currentState
-        return state.askingScope || askedOccurrences > 0 || state.notice != nil || isTelling
+        return state.askingScope || askedOccurrences > 0 || state.notice != nil || state.bindingRefused || isTelling
             || state.move.isQuestion
     }
 
@@ -199,7 +211,7 @@ final class CalendarEditor: ObservableObject, Identifiable {
     var isBusy: Bool {
         guard !isAbandoned else { return false }
         // While a move is prepared the server works alone and nothing waits for the editor.
-        return !waiting.isEmpty || store.currentState.saving || store.currentState.move.working || isWaitingForPerson
+        return !waiting.isEmpty || store.currentState.saving || store.currentState.move.isBeingMade || isWaitingForPerson
             || inviting.map { $0.isSaving || !isPickingInvitees } ?? false
     }
 
@@ -281,18 +293,35 @@ extension CalendarEditor {
     }
 
     private func tell(_ state: ItemDetailsState) {
+        if state.bindingRefused {
+            say({ $0.tellBindingRefused(near: $1, done: $2) }) { $0.store.send(.dismissNotice) }
+            return
+        }
         guard let notice = state.notice else { return }
         tell(notice.kind) { editor in
             let current = editor.store.currentState
             // Another refusal that came meanwhile was not told yet.
-            if current.notice == notice { editor.store.send(.dismissNotice) } else { editor.tell(current) }
+            // Dismissing takes both away, so an untold one of the binding goes first.
+            if current.notice == notice, !current.bindingRefused {
+                editor.store.send(.dismissNotice)
+            } else {
+                editor.tell(current)
+            }
         }
     }
 
     private func tell(_ failure: FailureKind?, done: @escaping @MainActor (CalendarEditor) -> Void) {
+        say({ $0.tell(failure, near: $1, done: $2) }, done: done)
+    }
+
+    /// Shows one message at a time.
+    private func say(
+        _ message: (any CalendarAsking, NSWindow?, @escaping @MainActor () -> Void) -> Void,
+        done: @escaping @MainActor (CalendarEditor) -> Void
+    ) {
         guard !isTelling else { return }
         isTelling = true
-        asker.tell(failure, near: board?.window) { [weak self] in
+        message(asker, board?.window) { [weak self] in
             guard let self, !isAbandoned else { return }
             isTelling = false
             done(self)
@@ -401,10 +430,4 @@ struct CalendarScopeQuestion: ViewModifier {
             message: { Text("calendar.scope.message", bundle: .module) }
         )
     }
-}
-
-extension ItemMoveView {
-
-    /// Whether the move waits for the person: an offer to confirm, or why it did not happen.
-    var isQuestion: Bool { offer != nil || refusal != nil || failure != nil }
 }

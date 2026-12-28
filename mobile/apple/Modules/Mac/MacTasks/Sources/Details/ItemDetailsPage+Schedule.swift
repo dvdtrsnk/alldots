@@ -189,15 +189,6 @@ extension ItemDetailsPage {
 }
 
 // MARK: - Habit
-extension ItemDetailsState {
-
-    /// A task that does not repeat starts repeating with the habit, which a locked repeat and a person who only reads
-    /// the project refuse; the habit of a repeating task is the person's own.
-    var takesHabitSwitch: Bool {
-        !habitSaving && (repeats != .never || (repeatLock == nil && !readOnly))
-    }
-}
-
 // MARK: - Event
 extension ItemDetailsPage {
 
