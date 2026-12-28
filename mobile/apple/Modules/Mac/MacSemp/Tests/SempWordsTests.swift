@@ -49,9 +49,9 @@ final class SempWordsTests: XCTestCase {
         }
         XCTAssertNil(card(.failed, errorCode: "later").failureReason)
         XCTAssertNil(card(.done).failureReason)
-        XCTAssertEqual(card(.done, space: "Family", project: "Holiday").place, "Family \u{00B7} Holiday")
+        XCTAssertEqual(card(.done, space: "Family", project: "Holiday").place, "Holiday")
         XCTAssertEqual(card(.done, project: "Holiday").place, "Holiday")
-        XCTAssertNil(card(.done).place)
+        XCTAssertNil(card(.done, space: "Family").place)
     }
 
     private func card(

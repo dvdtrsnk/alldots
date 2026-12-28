@@ -8,6 +8,7 @@ struct SempTaskRowView: View {
 
     // MARK: - Dependencies
     let task: SempTaskRow
+    let canEdit: Bool
     let send: (SempProjectAgentAction) -> Void
     @Environment(\.macNavigator)
     private var navigator
@@ -48,6 +49,7 @@ struct SempTaskRowView: View {
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.mini)
+            .disabled(!canEdit)
             .accessibilityIdentifier(MacSempIdentifiers.taskPrefix + task.id)
         }
         .padding(.leading, 4)
@@ -73,17 +75,27 @@ struct SempTaskRowView: View {
     }
 }
 
-/// One of the latest runs. It can be given to Semp: dragged onto the panel or from its context menu.
+/// One of the latest runs. A run of the person's own can be given to Semp: dragged onto the panel or from its context
+/// menu. The chat knows no run of a shared project.
 struct SempAgentRunView: View {
 
     // MARK: - Dependencies
     let run: SempAgentRunRow
+    let spaceId: String?
     let open: () -> Void
     @Environment(\.macNavigator)
     private var navigator
 
     // MARK: - Body
     var body: some View {
+        if spaceId == nil {
+            row.sempDraggable(target).contextMenu { menu }
+        } else {
+            row.contextMenu { menu }
+        }
+    }
+
+    private var row: some View {
         Button(action: open) {
             HStack(spacing: 10) {
                 Image(systemName: run.trigger.symbol)
@@ -106,13 +118,17 @@ struct SempAgentRunView: View {
         }
         .buttonStyle(.plain)
         .help("\(run.title)\n\(meta)")
-        .sempDraggable(target)
-        .contextMenu {
-            SempOpenMenu(destination: .semp(.run(id: run.runId, messageId: run.messageId)), navigator: navigator)
+        .accessibilityIdentifier(MacSempIdentifiers.runRowPrefix + run.id)
+    }
+
+    @ViewBuilder private var menu: some View {
+        SempOpenMenu(
+            destination: .semp(.run(id: run.runId, messageId: run.messageId, spaceId: spaceId)), navigator: navigator
+        )
+        if spaceId == nil {
             Divider()
             Button { navigator.showSemp(about: [target]) } label: { Text("semp.menu.ask", bundle: .module) }
         }
-        .accessibilityIdentifier(MacSempIdentifiers.runRowPrefix + run.id)
     }
 
     // MARK: - Values

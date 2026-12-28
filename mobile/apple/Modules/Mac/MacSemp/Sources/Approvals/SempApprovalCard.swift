@@ -24,9 +24,7 @@ struct SempApprovalCard<Details: View>: View {
                 if let target = item.target {
                     Text(verbatim: target).font(MacTypography.body).foregroundStyle(.secondary)
                 }
-                if showsSource {
-                    Text(verbatim: source).font(MacTypography.caption).foregroundStyle(.tertiary).padding(.top, 1)
-                }
+                if showsSource { origin.padding(.top, 1) }
             }
             .textSelection(.enabled)
             details
@@ -53,6 +51,28 @@ private extension SempApprovalCard {
                 .foregroundStyle(item.risk.color)
                 .macChip(tint: item.risk.color)
         }
+    }
+
+    /// The shared project the request comes from, with its mark, before what asked for it.
+    var origin: some View {
+        HStack(spacing: 4) {
+            if let project = item.spaceName {
+                Text(verbatim: project).lineLimit(1).foregroundStyle(.secondary)
+                SharedProjectMark().fixedSize()
+                Text(verbatim: "\u{00B7}")
+            }
+            Text(verbatim: source).lineLimit(1)
+        }
+        .font(MacTypography.caption)
+        .foregroundStyle(.tertiary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: spokenOrigin))
+    }
+
+    var spokenOrigin: String {
+        guard let project = item.spaceName else { return source }
+        let shared = String(localized: "project.shared", bundle: .module)
+        return [project, shared, source].joined(separator: ", ")
     }
 
     var source: String {
