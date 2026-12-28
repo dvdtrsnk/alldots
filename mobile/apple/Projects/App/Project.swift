@@ -2,6 +2,7 @@ import ProjectDescription
 import ProjectDescriptionHelpers
 
 let app = ProjectConfiguration.appName
+let variant = ProjectConfiguration.variant
 
 let project = Project(
     name: "App",
@@ -12,13 +13,13 @@ let project = Project(
             name: app,
             destinations: AlldotsProject.Platform.iOS.destinations,
             product: .app,
-            bundleId: ProjectConfiguration.appleBundleId,
+            bundleId: variant.bundleId,
             deploymentTargets: AlldotsProject.Platform.iOS.deploymentTargets,
             // Tuist's default app plist holds keys the app does not want (a Main storyboard, an armv7 requirement), so
             // the app lists its keys itself; Xcode adds the platform keys of the SDK.
             infoPlist: .dictionary([
                 "CFBundleDevelopmentRegion": "en",
-                "CFBundleDisplayName": .string(app),
+                "CFBundleDisplayName": .string(variant.displayName),
                 "CFBundleExecutable": "$(EXECUTABLE_NAME)",
                 "CFBundleIdentifier": "$(PRODUCT_BUNDLE_IDENTIFIER)",
                 "CFBundleInfoDictionaryVersion": "6.0",
@@ -50,9 +51,9 @@ let project = Project(
                 // The background tasks that send the Inbox captures waiting in the device's outbox
                 // (`CaptureBackgroundTasks`, iOS only): a processing task that needs the network and an app refresh.
                 "BGTaskSchedulerPermittedIdentifiers": [
-                    "cz.alldots.app.inboxCaptures.send",
-                    "cz.alldots.app.inboxCaptures.refresh",
-                    "cz.alldots.app.notifications.refresh",
+                    "app.alldots.inboxCaptures.send",
+                    "app.alldots.inboxCaptures.refresh",
+                    "app.alldots.notifications.refresh",
                 ],
                 // `remote-notification` lets a silent push wake the app to read its reminders again; `fetch` and
                 // `processing` let the system run the app refresh and processing tasks above.
@@ -61,17 +62,23 @@ let project = Project(
                 "AlldotsApnsEnvironment": "$(ALLDOTS_APNS_ENVIRONMENT)",
                 // The launch screen the system shows until the first frame, which `LaunchCover` takes over.
                 "UILaunchStoryboardName": "LaunchScreen",
+                // The build the app is: `prod` (App Store, TestFlight) or `dev` (RoamRun). It decides whether the debug
+                // menu is always there (`DebugMenuAccess`) and which backend a fresh install signs in to.
+                "AlldotsVariant": .string(variant.key),
+                "AlldotsDefaultServerEnvironment": .string(variant.defaultServerEnvironment),
+                // The app talks HTTPS only, which is exempt from the export compliance questions of App Store Connect.
+                "ITSAppUsesNonExemptEncryption": false,
                 // The types a drag carries within the app and between its windows: a calendar item (other apps take
                 // the iCalendar and plain-text forms the same drag also offers) and a row of a sectioned collection
                 // moved to another section (other apps take its title as plain text).
                 "UTExportedTypeDeclarations": [
                     [
-                        "UTTypeIdentifier": "cz.alldots.calendar-item",
+                        "UTTypeIdentifier": "app.alldots.calendar-item",
                         "UTTypeDescription": "Alldots calendar item",
                         "UTTypeConformsTo": ["public.data"],
                     ],
                     [
-                        "UTTypeIdentifier": "cz.alldots.collection-item",
+                        "UTTypeIdentifier": "app.alldots.collection-item",
                         "UTTypeDescription": "Alldots collection item",
                         "UTTypeConformsTo": ["public.data"],
                     ],
@@ -114,8 +121,9 @@ let project = Project(
             settings: .settings(
                 base: AlldotsProject.kotlinFrameworkScriptSettings
                     .merging([
-                        // `Resources/AppIcon.icon`, an Icon Composer file, is the icon of the Mac app too.
-                        "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+                        // `variant.iconName`: `Resources/AppIcon.icon`, an Icon Composer file, for production and
+                        // the `AppIconDev` set of `Resources/Assets.xcassets` for the dev build.
+                        "ASSETCATALOG_COMPILER_APPICON_NAME": .string(variant.iconName),
                         "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": "Entitlements/\(app)-iOS.entitlements",
                     ]) { _, new in new },
                 configurations: [

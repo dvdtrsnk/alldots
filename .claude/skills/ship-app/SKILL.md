@@ -1,0 +1,80 @@
+---
+name: ship-app
+description: Build the Alldots iOS app from a committed ref in its production variant and upload it to TestFlight (App Store Connect), or in its dev variant and publish it over RoamRun OTA, with one script. Use when the user asks to send, ship, upload or publish the app to TestFlight, to the App Store, as a prod build, or as a dev build on their iPhone or over RoamRun, or invokes /ship-app.
+---
+
+# Ship the app: prod to TestFlight, dev to RoamRun
+
+The app is built in two variants from the same sources. The variant is chosen when the project is generated
+(`TUIST_ALLDOTS_VARIANT=dev tuist generate`; anything else is production):
+
+| | prod | dev |
+|---|---|---|
+| bundle id | `app.alldots` | `app.alldots.dev` |
+| name, icon | Alldots, dark mark | Alldots Dev, light mark |
+| backend a fresh install signs in to | `api.alldots.app` | `api-dev.alldots.app` |
+| debug menu | hidden until the version label at the bottom of the profile sheet is tapped 7 times, then kept shown | always shown |
+| distribution | TestFlight (App Store Connect) | RoamRun OTA, Ad Hoc profile |
+
+Both live on one phone side by side. The backend can still be switched in either build with the sign-in form's debug
+code (`0000` as the e-mail, ten taps on Sign in). The variant reaches the app through `AlldotsVariant` and
+`AlldotsDefaultServerEnvironment` of its Info.plist (`BuildVariant`, `DebugMenuAccess`,
+`DefaultsServerEnvironmentStorage`); the manifests are `Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift`
+(`AppVariant`) and `Projects/App/Project.swift`.
+
+## Run it
+
+Commit first: the script builds `--ref` (default `HEAD`) in a temporary detached worktree, so uncommitted changes
+are not in the build and nothing in your worktree changes.
+
+```
+.claude/skills/ship-app/scripts/ship-app.sh prod   # archive, verify, upload to TestFlight
+.claude/skills/ship-app/scripts/ship-app.sh dev    # archive, verify, roamrun ota
+```
+
+Options: `--ref <git-ref>`, `--build <n>`, `--repo <path>`, `--dry-run` (stop after the project is generated),
+`--no-upload` (prod: export the `.ipa` and stop). Call it with the sandbox disabled and a 600000 ms timeout:
+archiving and provisioning need the network and the Xcode account, and a run takes 5 to 15 minutes. Every step
+prints PASS or stops with FAIL and the last 40 lines of its log; the last line starts with `DONE`.
+
+Build numbers: prod uses the UTC time `yymmddHHMM`, so every upload is above the previous one without asking App
+Store Connect; dev uses RoamRun's highest build for `app.alldots.dev` plus one. The version bump and the signing
+settings (`CODE_SIGN_STYLE Automatic`, team `Z9RF348FQB`) exist only in the temporary worktree; do not commit them.
+
+The script checks the archive before it exports: bundle id, build, variant, display name, default backend and
+`aps-environment production`. A mismatch stops the run.
+
+## One-time setup for TestFlight
+
+1. The app record must exist in App Store Connect (My Apps, +, New App): platform iOS, bundle id `app.alldots`
+   (register it under team `Z9RF348FQB` if it is missing), any SKU. Without the record the upload fails with
+   "Cannot determine the Apple ID".
+2. Xcode (Settings, Accounts) must be signed in to the account of team `Z9RF348FQB`; the script uses that session
+   for signing and for the upload, so no API key is stored. Ask the user to sign in; never type credentials.
+3. In App Store Connect, TestFlight, add the user as an internal tester. A build shows up there after processing,
+   usually 5 to 30 minutes after the `DONE` line. Export compliance is answered by `ITSAppUsesNonExemptEncryption`
+   in the Info.plist, so there is no prompt.
+
+## When it fails
+
+- `archive` with "Failed Registering Bundle Identifier" or missing capabilities: wrong team, or Xcode lost its Apple
+  account. The dev bundle id registers itself on the first run, with Sign in with Apple, Associated Domains and push.
+- `export` with "No Accounts" or an upload error about the app: the Xcode account or the missing app record above.
+- Validation errors about the icon: `Projects/App/Resources/Assets.xcassets` holds `AppIcon` and `AppIconDev`
+  (1024 px, opaque); keep them opaque and without alpha.
+- An anchor not found in `version and signing`: the project files changed shape; update the regex in the script,
+  then rerun with `--dry-run`.
+- `tuist install` asking for a version: the `tuist` on PATH is the old tuistenv wrapper; the script already uses
+  `~/.tuist/Versions/<pinned>/tuist`, so run that binary yourself when generating by hand.
+
+## Known limits of the dev build
+
+- Universal links (`applinks:alldots.app`) and Sign in with Apple only fully work for `app.alldots`; the dev
+  bundle id has the entitlements, but alldots.app's association file names the production app.
+- Push notifications for the dev build need the dev backend to send to the topic `app.alldots.dev`.
+
+## Afterwards
+
+Tell the user the variant, the build number, the commit and, for dev, the OTA link
+`https://megumethods-mac-mini.taile37a99.ts.net:41443/`; for prod say the build appears in TestFlight after
+processing.

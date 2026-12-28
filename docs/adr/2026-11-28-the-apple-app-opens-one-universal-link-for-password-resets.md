@@ -12,7 +12,7 @@ superseded-by: null
 
 The server mails a password-reset link as `<APP_BASE_URL>/?page=password-reset#token=<token>`, with
 `APP_BASE_URL` `https://alldots.app`, and serves `/.well-known/apple-app-site-association` on that
-domain with `applinks` for `CX4M83TG32.cz.alldots.app` and the one component `/` with the query
+domain with `applinks` for `CX4M83TG32.app.alldots` and the one component `/` with the query
 `page=password-reset`. The Apple app could ask for a link (the sign-in form) but not open one, so a reset
 only worked in the browser.
 

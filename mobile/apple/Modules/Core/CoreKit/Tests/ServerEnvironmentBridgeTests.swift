@@ -86,9 +86,20 @@ final class ServerEnvironmentBridgeTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        XCTAssertNil(DefaultsServerEnvironmentStorage(defaults: defaults).load())
-        DefaultsServerEnvironmentStorage(defaults: defaults).save(key: "development")
-        XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults).load(), "development")
+        XCTAssertNil(DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: nil).load())
+        DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: nil).save(key: "development")
+        XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: nil).load(), "development")
+    }
+
+    func testTheBuildDefaultAppliesUntilAChoiceIsSavedAndAnEmptyOneMeansNone() throws {
+        let suite = "ServerEnvironmentBridgeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: "development").load(), "development")
+        XCTAssertNil(DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: "").load())
+        DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: "development").save(key: "production")
+        XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults, buildDefault: "development").load(), "production")
     }
 
     func testAPreviewBuildForgetsTheChoiceOfAnEarlierBuildOnce() throws {

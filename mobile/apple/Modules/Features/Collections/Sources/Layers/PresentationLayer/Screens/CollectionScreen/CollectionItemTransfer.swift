@@ -10,7 +10,7 @@ struct CollectionItemTransfer: Codable, Equatable, Transferable {
 
     // MARK: - Constants
     /// The type of the drag's own representation, declared by the app; read only by Alldots.
-    static let typeIdentifier = "cz.alldots.collection-item"
+    static let typeIdentifier = "app.alldots.collection-item"
     static let contentType = UTType(exportedAs: typeIdentifier)
 
     // MARK: - Properties

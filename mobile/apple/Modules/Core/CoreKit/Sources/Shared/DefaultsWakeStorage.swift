@@ -16,8 +16,8 @@ final class DefaultsWakeStorage: NSObject {
     // MARK: - Init
     init(
         defaults: UserDefaults = .standard,
-        settingsKey: String = "cz.alldots.wakeSettings",
-        missionsKey: String = "cz.alldots.wakeMissions"
+        settingsKey: String = "app.alldots.wakeSettings",
+        missionsKey: String = "app.alldots.wakeMissions"
     ) {
         self.defaults = defaults
         self.settingsKey = settingsKey

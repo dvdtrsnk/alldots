@@ -24,7 +24,7 @@ import time
 import uuid
 from pathlib import Path
 
-BUNDLE_ID = "cz.alldots.app"
+BUNDLE_ID = "app.alldots"
 COUNT = 32
 LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 DIGITS = "23456789"

@@ -59,8 +59,9 @@ final class SmokeFlowTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)[SleepIdentifiers.wakeRequiresCode].firstMatch.exists)
     }
 
-    /// Opens the debug alarm tool from the profile sheet, which is in every build. It needs a signed-in session, so it
-    /// is skipped on a fresh simulator. The Simulator has no AlarmKit, so the tool shows its permission as unavailable.
+    /// Opens the debug alarm tool from the profile sheet. The production build hides the debug menu until the version
+    /// label is tapped seven times, so the test taps it when the button is missing. It needs a signed-in session, so
+    /// it is skipped on a fresh simulator. The Simulator has no AlarmKit, so the tool shows its permission as unavailable.
     @MainActor
     func testTheDebugAlarmToolOpensFromTheProfileSheet() throws {
         let app = XCUIApplication()
@@ -69,6 +70,11 @@ final class SmokeFlowTests: XCTestCase {
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
         profile.tap()
         let debugOpen = app.descendants(matching: .any)[AppIdentifiers.debugOpen].firstMatch
+        if !debugOpen.waitForExistence(timeout: 3) {
+            let version = app.descendants(matching: .any)[AppIdentifiers.profileVersion].firstMatch
+            XCTAssertTrue(version.waitForExistence(timeout: 10), "The profile sheet must show the version label")
+            for _ in 0..<7 { version.tap() }
+        }
         XCTAssertTrue(debugOpen.waitForExistence(timeout: 10), "The profile sheet must offer the debug menu")
         debugOpen.tap()
 

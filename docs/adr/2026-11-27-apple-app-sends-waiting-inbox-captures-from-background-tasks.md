@@ -31,10 +31,10 @@ Rejected:
 
 ## Decision
 
-- **Two tasks, one send.** On iOS the app registers a processing task `cz.alldots.app.inboxCaptures.send`
-  (`requiresNetworkConnectivity = true`) and an app refresh task `cz.alldots.app.inboxCaptures.refresh`, both listed in
+- **Two tasks, one send.** On iOS the app registers a processing task `app.alldots.inboxCaptures.send`
+  (`requiresNetworkConnectivity = true`) and an app refresh task `app.alldots.inboxCaptures.refresh`, both listed in
   `BGTaskSchedulerPermittedIdentifiers`, with the `fetch` and `processing` background modes. The identifiers start with
-  the app's bundle id `cz.alldots.app`. Apple does not require that prefix, but it keeps the names clear of other
+  the app's bundle id `app.alldots.app`. Apple does not require that prefix, but it keeps the names clear of other
   apps'. Both tasks run the same thing: `InboxCaptureSDK.send()` through the CoreKit bridge `InboxShortcutCapture`, the
   headless entry of the system entry points. No Swift code sends a capture itself.
 - **Where they are registered.** In `AppDelegate.application(_:didFinishLaunchingWithOptions:)`, the iOS app delegate

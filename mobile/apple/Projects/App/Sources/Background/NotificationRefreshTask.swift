@@ -11,7 +11,7 @@ final class NotificationRefreshTask {
 
     // MARK: - Identifiers
     /// Listed in `BGTaskSchedulerPermittedIdentifiers`.
-    static let identifier = "cz.alldots.app.notifications.refresh"
+    static let identifier = "app.alldots.notifications.refresh"
     /// How long after a request the task may run at the earliest.
     static let interval: TimeInterval = 4 * 60 * 60
 

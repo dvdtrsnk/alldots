@@ -38,8 +38,8 @@ final class WakeDeviceTests: XCTestCase {
     @MainActor
     func testStoredValuesThatCannotBeReadCountAsNothingStored() throws {
         let defaults = try Self.isolatedDefaults()
-        defaults.set(Data("not json".utf8), forKey: "cz.alldots.wakeSettings")
-        defaults.set(Data("not json".utf8), forKey: "cz.alldots.wakeMissions")
+        defaults.set(Data("not json".utf8), forKey: "app.alldots.wakeSettings")
+        defaults.set(Data("not json".utf8), forKey: "app.alldots.wakeMissions")
 
         let storage = DefaultsWakeStorage(defaults: defaults)
 
@@ -172,7 +172,7 @@ final class WakeDeviceTests: XCTestCase {
 private extension WakeDeviceTests {
 
     static func isolatedDefaults() throws -> UserDefaults {
-        try XCTUnwrap(UserDefaults(suiteName: "cz.alldots.tests.\(UUID().uuidString)"))
+        try XCTUnwrap(UserDefaults(suiteName: "app.alldots.tests.\(UUID().uuidString)"))
     }
 
     /// Notifications to a main-queue observer arrive on a later pass of the run loop.
