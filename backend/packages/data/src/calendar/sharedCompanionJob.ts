@@ -1,6 +1,6 @@
 // Keeps a companion of a subscribed event that moved into a space in step with the side of the member who moved it: the
 // fields the feed gives it, and whether their timeline leaves the feed's own entry out, which holds while the Event is
-// live in the space. That member losing the space, or handing it over, ends both. All run as jobs of the pairing task,
+// live in the space. That member losing the space, becoming its viewer or handing it over ends both. All run as jobs of the pairing task,
 // for they cross between the two tenants.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";

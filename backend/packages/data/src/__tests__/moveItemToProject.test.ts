@@ -28,7 +28,7 @@ import { setupMailAttachmentWorld } from "../testSupport/mailAttachmentFixtures.
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { createSession, markSessionReauthenticated } from "../auth/sessionsStore.js";
 import { deleteOwnAccount } from "../tenancy/deleteAccount.js";
-import { removeSpaceMember } from "../tenancy/spaceMembers.js";
+import { changeSpaceMemberRole, removeSpaceMember } from "../tenancy/spaceMembers.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
 import { ensureEventPage } from "../calendar/eventPages.js";
@@ -472,8 +472,8 @@ describe("what goes with the item that is moved in", () => {
     expect(suggestions).toEqual([{ tenant_id: editor.tenantId }]);
   });
 
-  it("goes on following the feed of the editor who moves a subscribed event", async () => {
-    const { root: project, shared } = await sharedProject();
+  it("goes on following the feed of the editor who moves a subscribed event, while they may write", async () => {
+    const { owner, root: project, shared } = await sharedProject();
     const { editor } = shared;
     const calendar = (
       await editor.world.run(() =>
@@ -520,6 +520,20 @@ describe("what goes with the item that is moved in", () => {
     expect((await rowsOf(companion)).map((row) => [row.tenant_id, row.properties.name])).toEqual([
       [shared.spaceId, "Townhall moved"],
     ]);
+
+    const kept = async () =>
+      (await adminPool.query("SELECT 1 FROM shared_companion_events WHERE tenant_id = $1", [editor.tenantId])).rowCount;
+    expect(await kept()).toBe(1);
+    await runInSpace(shared.spaceId, { userId: owner.userId, role: "owner" }, () =>
+      changeSpaceMemberRole(pool, {
+        spaceId: shared.spaceId,
+        actorUserId: owner.userId,
+        memberUserId: editor.userId,
+        role: "viewer",
+      }),
+    );
+    await runQueuedPairingJobs(adminPool, pool, editor.tenantId);
+    expect(await kept()).toBe(0);
   });
 });
 

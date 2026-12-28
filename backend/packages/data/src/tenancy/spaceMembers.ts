@@ -77,8 +77,11 @@ export async function changeSpaceMemberRole(pool: Pool, action: SpaceMemberActio
     await assertNoReturnRunning(client, action.spaceId);
     await setMembershipRole(client, action.spaceId, action.memberUserId, role);
     // A viewer changes no shared content, so no event follows their calendar as its source of truth any more; their
-    // observer and attendee bindings write nothing and stay.
-    if (role === "viewer") await endMemberSourceBindings(client, action.spaceId, action.memberUserId);
+    // observer and attendee bindings write nothing and stay. No companion of theirs is refreshed there either.
+    if (role === "viewer") {
+      await endMemberSourceBindings(client, action.spaceId, action.memberUserId);
+      await enqueueSharedCompanionsLeft(client, action.spaceId, action.memberUserId);
+    }
   });
   await notifyMembershipChange(pool, {
     spaceId: action.spaceId,
