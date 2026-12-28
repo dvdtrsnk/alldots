@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { writePointerEdge } from "@alldots/data";
+import { setOwnPointerEdge, writePointerEdge } from "@alldots/data";
 import { shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
 import { movedItemsHarness, type Person } from "./movedItemsHarness.js";
 
@@ -8,7 +8,11 @@ import { movedItemsHarness, type Person } from "./movedItemsHarness.js";
 
 vi.mock("@alldots/data", async (importOriginal) => {
   const original = await importOriginal<typeof import("@alldots/data")>();
-  return { ...original, writePointerEdge: vi.fn(original.writePointerEdge) };
+  return {
+    ...original,
+    writePointerEdge: vi.fn(original.writePointerEdge),
+    setOwnPointerEdge: vi.fn(original.setOwnPointerEdge),
+  };
 });
 
 // Each case shares two projects before it starts.
@@ -16,8 +20,11 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
   const harness = movedItemsHarness();
   const { newPerson, call, newProject } = harness;
   let write: typeof writePointerEdge;
+  let setOwn: typeof setOwnPointerEdge;
   beforeAll(async () => {
-    write = (await vi.importActual<typeof import("@alldots/data")>("@alldots/data")).writePointerEdge;
+    const actual = await vi.importActual<typeof import("@alldots/data")>("@alldots/data");
+    write = actual.writePointerEdge;
+    setOwn = actual.setOwnPointerEdge;
   });
 
   const share = (owner: Person, projectId: string) =>
@@ -60,10 +67,7 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     const link = (projectId: string) => call(owner, "PUT", `${relation}/${projectId}`, {});
     const unlink = (projectId: string) => call(owner, "DELETE", `${relation}/${projectId}`);
     const links = () => linksOf(owner, task);
-    /** An edge another write of the personal tenant makes, which a route would refuse beside a pointer. */
-    const stored = (projectId: string) => owner.world.link("tasks", "project", task, projectId);
     return {
-      stored,
       secondPlace,
       owner,
       task,
@@ -90,41 +94,34 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     expect(await links()).toEqual({ edges: [], pointers: [] });
   });
 
-  it("takes back its own pointer alone when the clear is refused", async () => {
-    const { set, stored, unlink, links, secondPlace, home, third, first, second } = await world();
+  it("takes back the pointer of a space's item when clearing its edge is refused", async () => {
+    const { owner, home, second } = await world();
+    const { rows } = await harness.adminPool.query<{ id: string }>(
+      `SELECT i.id FROM items i JOIN item_relations r ON r.tenant_id = i.tenant_id AND i.id IN (r.item_a, r.item_b)
+        WHERE $1 IN (r.item_a, r.item_b) AND i.id <> $1 LIMIT 1`,
+      [second],
+    );
+    const spaceTask = rows[0]?.id ?? "";
     vi.mocked(writePointerEdge).mockImplementationOnce(async (pool, user, request, metadata, admit) => {
       const written = await write(pool, user, request, metadata, admit);
-      // Meanwhile the relation was set anew, and another request wrote a pointer of its own.
-      await write(pool, user, { ...request, targetId: second, target: secondPlace }, {});
-      await unlink(home);
-      await stored(third);
+      expect((await call(owner, "DELETE", `/api/items/${spaceTask}`)).status).toBeLessThan(300);
       return written;
     });
 
-    expect(await set(first, home)).toMatchObject({ status: 409, body: { error: { code: "version_conflict" } } });
-    expect(await links()).toEqual({ edges: [third], pointers: [second] });
+    const answer = await call(owner, "PUT", `/api/items/${spaceTask}/relations/project`, { targetItemId: home });
+
+    expect(answer.status).toBeGreaterThanOrEqual(400);
+    expect((await linksOf(owner, spaceTask)).pointers).toEqual([]);
   });
 
   it("leaves the edge when the target vanishes before the pointer is written", async () => {
     const { set, links, home, first } = await world();
-    vi.mocked(writePointerEdge).mockResolvedValueOnce(null);
+    vi.mocked(setOwnPointerEdge).mockResolvedValueOnce(null);
 
     const answer = await set(first, home);
 
     expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
     expect(await links()).toEqual({ edges: [home], pointers: [] });
-  });
-
-  it("shows the old edge alone when stopped between the writes, and the repeat finishes", async () => {
-    const { owner, task, set, stored, links, home, first } = await world();
-    expect((await set(first, home)).status).toBe(200);
-    await stored(home);
-    expect(await links()).toEqual({ edges: [home], pointers: [first] });
-    const read = await call(owner, "GET", `/api/items/${task}`);
-    expect(JSON.stringify(read.body)).not.toContain(first);
-
-    expect((await set(first, home)).status).toBe(200);
-    expect(await links()).toEqual({ edges: [], pointers: [first] });
   });
 
   it.each([
@@ -142,21 +139,12 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     expect(await links()).toEqual(before);
   });
 
-  it("replaces an edge and a pointer when the pointer meets the precondition, the edge first", async () => {
-    const { set, stored, links, home, third, first } = await world();
-    expect((await set(first, home)).status).toBe(200);
-    await stored(third);
-
-    expect((await set(home, first)).status).toBe(200);
-    expect(await links()).toEqual({ edges: [home], pointers: [] });
-  });
-
   it("refuses a set whose precondition another pointer write overtook", async () => {
     const { set, links, secondPlace, home, first, second } = await world();
-    vi.mocked(writePointerEdge).mockImplementationOnce(async (pool, user, request, metadata, admit) => {
+    vi.mocked(setOwnPointerEdge).mockImplementationOnce(async (pool, user, request, expected) => {
       // Another request wrote its pointer after this one checked the precondition.
       await write(pool, user, { ...request, targetId: second, target: secondPlace }, {});
-      return write(pool, user, request, metadata, admit);
+      return setOwn(pool, user, request, expected);
     });
 
     expect(await set(first, home)).toMatchObject({ status: 409, body: { error: { code: "version_conflict" } } });
@@ -165,9 +153,9 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
 
   it("takes the place of a pointer another write made meanwhile", async () => {
     const { set, links, secondPlace, first, second } = await world();
-    vi.mocked(writePointerEdge).mockImplementationOnce(async (pool, user, request, metadata, admit) => {
+    vi.mocked(setOwnPointerEdge).mockImplementationOnce(async (pool, user, request, expected) => {
       await write(pool, user, { ...request, targetId: second, target: secondPlace }, {});
-      return write(pool, user, request, metadata, admit);
+      return setOwn(pool, user, request, expected);
     });
 
     expect((await set(first)).status).toBe(200);
@@ -181,6 +169,21 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     expect(await link(second)).toMatchObject({ status: 409, body: { error: { code: "cardinality_violation" } } });
     expect((await link(first)).status).toBe(200);
     expect(await links()).toEqual({ edges: [], pointers: [first] });
+  });
+
+  it("adds an edge beside a pointer whose target was purged, which goes with it", async () => {
+    const { set, link, links, home, third, first } = await world();
+    expect((await set(first, home)).status).toBe(200);
+    // A pointer whose target is in no tenant any more, as one a purge leaves behind.
+    await harness.adminPool.query(
+      `UPDATE personal_space_links SET item_a = CASE WHEN item_a = $1 THEN $2 ELSE item_a END,
+              item_b = CASE WHEN item_b = $1 THEN $2 ELSE item_b END
+        WHERE $1 IN (item_a, item_b)`,
+      [first, randomUUID()],
+    );
+
+    expect((await link(third)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [third], pointers: [] });
   });
 
   it("adds no edge beside the pointer of a relation that holds one item, from either side", async () => {

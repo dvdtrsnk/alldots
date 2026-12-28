@@ -26,6 +26,7 @@ import { deleteInvitationsToAddress, deleteSpaceInvitations } from "./spaceInvit
 import { mayPurgeProjectSpace } from "../projectTransfer/projectSpaceRemnants.js";
 import { deleteOwnerTransfers } from "../projectTransfer/transferStore.js";
 import { asHealthCopyWriter } from "../projectTransfer/sharedHealthRecords/scope.js";
+import { forgetPlacesOfSpace } from "../projects/sharedProjectPlacesHooks.js";
 import { orderTablesForPurge, type TableForeignKey } from "./tenantPurgeOrder.js";
 import { enqueueFormerMemberUnassign } from "../tasks/unassignFormerMember.js";
 
@@ -274,6 +275,7 @@ async function finalise(ctx: PurgeContext): Promise<void> {
     await deleteSpaceInvitations(client, ctx.tenantId);
     await deleteSpaceCalendarFeeds(client, ctx.tenantId);
     await deleteSpaceEventBindings(client, ctx.tenantId);
+    await forgetPlacesOfSpace(client, ctx.tenantId);
     await deleteTenantMemberships(client, ctx.tenantId);
     for (const user of users) {
       const email = normalizeEmail(user.email);

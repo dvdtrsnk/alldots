@@ -96,9 +96,10 @@ answer an empty list. An item of a disabled app module is not looked for.
 - A create or a relation write that links an item that stayed to one that moved leads to the latter's copy, or becomes
   a pointer edge, which takes no metadata except the `addedAt` of a task's host event. A link from a space's item to the member's own item becomes a pointer only
   for the owner of the shared project; for any other member the write, and a whole create that asks for it, stays
-  refused. A link that leads to a copy is not restricted by this. A single-valued relation that becomes a pointer is written as the pointer
-  first and the cleared edge second, so no failure loses both, and a repeat finishes the clear; an edge that replaces a
-  pointer is written before the pointer is removed. `expectedTargetItemId` is met by the pointer or by the edge, and a
+  refused. A link that leads to a copy is not restricted by this. A single value of a personal item is replaced, edge or
+  pointer, in one transaction of the personal tenant. For a space's item the pointer is written first and the cleared
+  edge second, so no failure loses both, and a repeat finishes the clear; an edge that replaces its pointer is written
+  before the pointer is removed. `expectedTargetItemId` is met by the pointer or by the edge, and a
   pointer another request wrote since it was checked refuses the write with `409 version_conflict`. Between two shared
   projects it is `409 item_link_elsewhere`. A task put into an Event elsewhere, or closed in one, is a pointer too,
   and only while the task is live. A personal task's completion writes the `completedInEvent` pointer and the status in

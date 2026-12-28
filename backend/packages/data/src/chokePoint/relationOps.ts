@@ -24,8 +24,8 @@ import type { ChokePointDeps } from "./chokePointDeps.js";
 import * as itemsStore from "./itemsStore.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
+import { assertNoPointerHoldsValue, isSingleValuedSide, assertExpectedCurrentValue } from "./relationPointerValues.js";
 import { relationTargetBlock } from "./relationTargetState.js";
-import { assertExpectedRelationTarget } from "./expectedRelationTarget.js";
 import {
   assertRelationDatabasesAppModuleOpen,
   assertRelationDatabasesNotArchived,
@@ -404,6 +404,7 @@ export async function createRelationWithClient(
     input.targetItemId,
   );
   return runRelationMutation(client, edgeContext, context, input, true, hooks, async () => {
+    await assertNoPointerHoldsValue(client, edgeContext, itemA, itemB);
     const { edge, inserted } = await relationsStore.createItemRelationReportingInsert(client, {
       relationDefinitionId: edgeContext.reldef.id,
       itemA,
@@ -470,6 +471,7 @@ export async function createRelationIfAbsentWithClient(
     input.targetItemId,
   );
   return runRelationMutation(client, edgeContext, context, input, true, hooks, async () => {
+    await assertNoPointerHoldsValue(client, edgeContext, itemA, itemB);
     const inserted = await relationsStore.insertItemRelationIfAbsent(client, {
       id: writer.writerKind === "system" ? input.edgeId : undefined,
       relationDefinitionId: edgeContext.reldef.id,
@@ -740,10 +742,7 @@ export async function setRelationWithClient(
     ...(input.targetItemId !== null ? { targetItemId: input.targetItemId } : {}),
   });
   const sideA = edgeContext.reldef.propertyIdA === input.relationPropertyId;
-  if (
-    edgeContext.reldef.cardinality !== "one_to_one" &&
-    !(edgeContext.reldef.cardinality === "one_to_many" && !sideA)
-  ) {
+  if (!isSingleValuedSide(edgeContext.reldef.cardinality, sideA)) {
     throw new ValidationError("Relation property is not single-valued", { field: "relationPropertyId" });
   }
   const caller = await itemsStore.lockItemById(client, edgeContext.property.databaseId, input.callerItemId);
@@ -767,7 +766,7 @@ export async function setRelationWithClient(
     });
     return existing;
   }
-  await assertExpectedRelationTarget(client, edgeContext, caller, oldTarget, input, writer);
+  await assertExpectedCurrentValue(client, edgeContext, caller, oldTarget, input, writer);
   if (existing && oldTarget !== null && input.targetItemId !== null) {
     await loadCreatableRelationEdgeContext(
       client,

@@ -100,7 +100,7 @@ describe("row-level security as the runtime roles", () => {
         ORDER BY relname`,
     );
     tenantTables = tables.map((row) => row.relname);
-    expect(tenantTables).toHaveLength(108);
+    expect(tenantTables).toHaveLength(109);
     expect(tenantTables).toEqual(
       expect.arrayContaining([
         "mail_message_move_sync_state",
@@ -137,6 +137,7 @@ describe("row-level security as the runtime roles", () => {
         "calendar_push_channels",
         "tenant_app_modules",
         "moved_create_keys",
+        "shared_project_places",
         "moved_ids",
         "personal_space_links",
         "project_returned_pages",

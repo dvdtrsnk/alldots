@@ -236,7 +236,7 @@ async function restoreDefinition(
   return swapped;
 }
 
-/** The areas of a project and the events in the trail of a task, which a space is never told. */
+/** The events in the trail of a task, which a space is never told. */
 async function restoreItemValues(client: PoolClient, spaceTenantId: string, unrestored: Unrestored): Promise<void> {
   for (const row of await listParkedRows(client, spaceTenantId, "items")) {
     const { rows } = await client.query<{ properties: Record<string, unknown> }>(
@@ -253,13 +253,6 @@ async function restoreItemValues(client: PoolClient, spaceTenantId: string, unre
       const trail = await trailWithEvents(client, row.properties.sinceTime, item.properties.sinceTime, unrestored);
       if (trail !== null) restored.sinceTime = trail;
     }
-    if ("tags" in row.properties) {
-      const areas = await existingAreas(client, row.id, row.properties.tags);
-      const current = item.properties.tags;
-      if (current === undefined || current === null || (Array.isArray(current) && current.length === 0)) {
-        if (areas.length > 0) restored.tags = areas;
-      } else if (!isDeepStrictEqual(current, areas)) unrestored.add("items");
-    }
     if (Object.keys(restored).length === 0) continue;
     await client.query(
       `UPDATE items SET properties = properties || $2::jsonb, version = version + 1, updated_at = now()
@@ -267,22 +260,6 @@ async function restoreItemValues(client: PoolClient, spaceTenantId: string, unre
       [row.id, JSON.stringify(restored)],
     );
   }
-}
-
-async function existingAreas(client: PoolClient, itemId: string, parked: unknown): Promise<string[]> {
-  const { rows } = await client.query<{ key: string }>(
-    `SELECT option.value ->> 'key' AS key
-       FROM items i
-       JOIN properties p ON p.tenant_id = i.tenant_id AND p.database_id = i.database_id AND p.key = 'tags'
-      CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.config -> 'options', '[]')) option
-      WHERE i.tenant_id = app_tenant_default() AND i.id = $1`,
-    [itemId],
-  );
-  const options = new Set(rows.map((row) => row.key));
-  return z
-    .array(z.string())
-    .parse(parked)
-    .filter((key) => options.has(key));
 }
 
 /**
