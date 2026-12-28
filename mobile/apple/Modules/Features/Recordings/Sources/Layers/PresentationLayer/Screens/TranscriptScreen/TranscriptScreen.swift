@@ -182,7 +182,11 @@ extension TranscriptScreen {
 
     var speakerMenuShown: Binding<Bool> {
         Binding(
-            get: { state.speakerMenu != nil && state.ownCandidates.isEmpty },
+            // In a shared project the choice waits for its candidates: one's own people turn it into the sheet, and a
+            // sheet asked for while the dialog closes is dropped.
+            get: {
+                state.speakerMenu != nil && state.ownCandidates.isEmpty && !(state.inSpace && state.candidatesLoading)
+            },
             set: { if !$0 && state.speakerMenu != nil { viewModel.send(.closeSpeakerMenu) } }
         )
     }

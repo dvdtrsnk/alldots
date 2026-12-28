@@ -56,7 +56,7 @@ struct CollectionScreen: View {
             .onChange(of: viewModel.state.header) { _, header in rememberTitle(header) }
             // Only the table says whose a shared health record is, so the list asks for it.
             .onChange(of: viewModel.state.header?.key, initial: true) { _, key in
-                if key == DatabaseKey.healthRecords { viewModel.send(.table(.show)) }
+                if key == DatabaseKey.healthRecords && viewModel.state.table == nil { viewModel.send(.table(.show)) }
             }
             .onChange(of: selectedQuickFilterLabel) { _, _ in rememberTitle(viewModel.state.header) }
             .accessibilityElement(children: .contain)

@@ -168,7 +168,7 @@ private extension ItemDetailsScreen {
             if !state.hostEvents.isEmpty && controls.offersRecurrence { hostSection }
             if !state.files.isEmpty { filesSection }
             if state.offersShare { shareSection }
-            if controls.canEdit { deleteSection }
+            if controls.canEdit && !isCalendarLocked { deleteSection }
             if !isEvent && !state.history.isEmpty { historySection }
             if controls.showsAttribution, let attribution = state.attribution { attributionSection(attribution) }
         }

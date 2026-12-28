@@ -42,7 +42,11 @@ struct ProjectMailThreadScreen: View {
             )
             .confirmationDialog(
                 Text("projectMail.takeOut", bundle: .module),
-                isPresented: Binding(get: { !viewModel.state.takeOutFrom.isEmpty }, set: { _ in }),
+                // A tap outside the choice dismisses it too; a chosen project has emptied the list before this runs.
+                isPresented: Binding(
+                    get: { !viewModel.state.takeOutFrom.isEmpty },
+                    set: { if !$0 && !viewModel.state.takeOutFrom.isEmpty { viewModel.send(.dismissTakeOut) } }
+                ),
                 titleVisibility: .visible
             ) {
                 projectChoices
@@ -52,6 +56,8 @@ struct ProjectMailThreadScreen: View {
                 set: { if $0 == nil { viewModel.closePreview() } }
             ))
             .onChange(of: viewModel.closeRequests) { dismiss() }
+            // A screen replaced or closed by the app takes its temporary file with it.
+            .onDisappear { viewModel.closePreview() }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MailIdentifiers.projectThreadScreen)
             .task { await viewModel.observe() }
