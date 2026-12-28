@@ -48,7 +48,7 @@ struct CalendarPopovers: View {
                 Group {
                     if item.hasDetails {
                         CalendarEditorHolder(item: item, board: board, calendars: calendars, models: models)
-                            .id(item.key)
+                            .id([item.key, item.spaceId ?? ""])
                     } else {
                         CalendarFactView(item: item)
                     }

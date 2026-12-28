@@ -90,7 +90,11 @@ struct ItemDetailsPage: View {
                 Color.clear.itemMoveQuestion(
                     state.move,
                     isReady: openEditor == nil && !isConfirmingDelete && pendingInvitees == nil,
-                    confirm: { send(.confirmMove) },
+                    confirm: {
+                        // What was typed is written first; the details take no change once the item moves.
+                        ItemDetailsSession.Field.allCases.forEach(session.leave)
+                        send(.confirmMove)
+                    },
                     dismiss: { send(.dismissMove) }
                 )
             }
