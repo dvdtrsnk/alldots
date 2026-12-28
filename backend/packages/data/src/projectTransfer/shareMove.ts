@@ -5,7 +5,7 @@ import { runInTenant } from "@alldots/shared";
 import { enqueueRemindersResync } from "../calendar/remindersResync.js";
 import { lockTrashPurge } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
-import { ConflictError } from "../errors.js";
+import { ConflictError, ValidationError } from "../errors.js";
 import {
   listProposalsNamingItems,
   lockProposalsNamingItems,
@@ -128,7 +128,13 @@ async function moveOnce({ pool, transfer, hold }: TransferRun, target: SystemSch
       for (const insert of inserts) await insert(half, copies);
       await assignMovedTasks(client, itemIds, moving.ownerUserId);
       if (targetId !== null) {
-        await attachToProject(client, targetId, attached);
+        try {
+          await attachToProject(client, targetId, attached);
+        } catch (error) {
+          // The tree guard's refusal stands however often the move is tried.
+          if (!(error instanceof ValidationError)) throw error;
+          throw new TransferFailedError("project_not_shareable", { cause: error });
+        }
       } else {
         await setSpaceProject(client, moving.projectItemId);
         await transitionTenantStatus(client, moving.spaceTenantId, ["provisioning"], "active");

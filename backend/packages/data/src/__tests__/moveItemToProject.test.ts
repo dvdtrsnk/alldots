@@ -14,6 +14,7 @@ import { runAsSystem, runInSpace, runInTenant, runMemberlessContentWork } from "
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { createMailThreadTaskCreateRouteHandler } from "../mail/mailThreadTaskRouteHandlers.js";
+import { ConflictError } from "../errors.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
@@ -421,10 +422,14 @@ describe("what goes with the item that is moved in", () => {
     const { owner, root: project, shared } = await sharedProject();
     const chain = await owner.world.newChain(tree.levels);
 
-    await movedIn(owner, chain[0]!, project).catch((error: unknown) => {
-      if (tree.moved) throw error;
-    });
+    // A tree past the depth fails for good in the request, which answers that the item cannot go there.
+    const outcome = await movedIn(owner, chain[0]!, project).then(
+      () => "moved",
+      (error: unknown) => (error instanceof ConflictError ? error.code : error),
+    );
 
+    expect(outcome).toBe(tree.moved ? "moved" : "item_not_shareable");
+    expect(await transferStates(chain[0]!)).toEqual([tree.moved ? "done" : "failed"]);
     const holder = tree.moved ? shared.spaceId : owner.tenantId;
     for (const id of chain) expect(await tenantsOf(id), id).toEqual([holder]);
   });
