@@ -37,9 +37,10 @@ struct CollectionItemDrag: Codable, Transferable, Sendable {
 extension CollectionItemDrag {
 
     /// What a drop on the section keyed `key` asks for: a move of each item from another section, and of each project
-    /// under another one, which leaves it whichever section it came from.
+    /// under another one, which leaves it whichever section it came from. Leaving writes the section too, so a project
+    /// that takes no new section does not leave by such a drop.
     func moves(toSection key: String) -> [CollectionAction] {
-        items.filter { $0.section == key ? $0.hasParent && $0.takesNewParent : $0.takesNewSection }
+        items.filter { $0.takesNewSection && ($0.section != key || $0.hasParent && $0.takesNewParent) }
             .map { .moveToSection(itemId: $0.id, fromSection: $0.section, toSection: key) }
     }
 

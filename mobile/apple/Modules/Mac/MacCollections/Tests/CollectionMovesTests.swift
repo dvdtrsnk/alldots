@@ -98,6 +98,13 @@ final class CollectionMovesTests: XCTestCase {
             .moveToSection(itemId: "sub", fromSection: "home", toSection: "work")
         ])
         XCTAssertEqual(flat.moves(under: "p"), [])
+        // Under another project, but its section is not the person's to write: its own section takes nothing.
+        let nested = CollectionItemDrag(
+            items: [.init(id: "root", section: "home", hasParent: true, takesNewSection: false, takesNewParent: true)],
+            target: target
+        )
+        XCTAssertEqual(nested.moves(toSection: "home"), [])
+        XCTAssertEqual(nested.movesToTopLevel, [.tree(.clearParent(projectId: "root"))])
     }
 
     // MARK: - Areas
