@@ -230,6 +230,40 @@ export async function lockSpaceRowForAccountDeletion(client: PoolClient, spaceId
   return rowCount !== 0;
 }
 
+/**
+ * Waits for the row of a space that is still `provisioning` and holds it, so no seed of it starts; a space in any other
+ * status is left unlocked.
+ */
+export async function lockProvisioningSpaceRow(client: PoolClient, spaceId: string): Promise<void> {
+  await client.query(
+    "SELECT 1 FROM tenants WHERE id = $1 AND kind = 'space' AND status = 'provisioning' FOR NO KEY UPDATE",
+    [spaceId],
+  );
+}
+
+/** The row of a `provisioning` space was held, as its seed holds it. */
+export class SpaceSeedRunningError extends Error {
+  constructor(readonly spaceId: string) {
+    super("A space is being seeded");
+    this.name = "SpaceSeedRunningError";
+  }
+}
+
+/**
+ * `lockSpaceRowForAccountDeletion` that does not wait for the row of a `provisioning` space: a row that is held is
+ * `SpaceSeedRunningError`. For a caller that holds the user's row, which the seed may need.
+ */
+export async function lockSpaceRowUnlessSeeding(client: PoolClient, spaceId: string): Promise<boolean> {
+  const { rows } = await client.query<{ status: string }>("SELECT status FROM tenants WHERE id = $1", [spaceId]);
+  if (rows[0]?.status !== "provisioning") return lockSpaceRowForAccountDeletion(client, spaceId);
+  const { rowCount } = await client.query(
+    "SELECT 1 FROM tenants WHERE id = $1 AND kind = 'space' AND status <> 'deleting' FOR NO KEY UPDATE SKIP LOCKED",
+    [spaceId],
+  );
+  if (rowCount === 0) throw new SpaceSeedRunningError(spaceId);
+  return true;
+}
+
 async function readSpaceMemberships(
   client: Pool | PoolClient,
   spaceId: string,
@@ -427,61 +461,40 @@ export interface OwnedSpace {
 }
 
 /**
- * The spaces the user is the `active` owner of, by space id, other than the ones being deleted: a space that is still
- * `provisioning` counts. A read that locks nothing.
- */
-export async function listOwnedSpaces(client: Pool | PoolClient, userId: string): Promise<OwnedSpace[]> {
-  const { rows } = await client.query<{ tenant_id: string; has_others: boolean }>(
-    `SELECT m.tenant_id,
-            EXISTS (
-              SELECT 1 FROM tenant_memberships o
-               WHERE o.tenant_id = m.tenant_id AND o.user_id <> m.user_id AND o.state = 'active'
-            ) AS has_others
-       FROM tenant_memberships m
-       JOIN tenants t ON t.id = m.tenant_id
-      WHERE m.user_id = $1 AND m.role = 'owner' AND m.state = 'active' AND t.kind = 'space' AND t.status <> 'deleting'
-      ORDER BY m.tenant_id`,
-    [userId],
-  );
-  return rows.map((row) => ({ spaceId: row.tenant_id, hasOtherActiveMembers: row.has_others }));
-}
-
-/**
- * Ends every `active` membership of the user in a space, `removed`, locking each space row and the user's membership
- * row in the order of the membership changes; a space that is being deleted is left to its own purge. A membership of
- * the `owner` is not ended: the spaces it belongs to, `provisioning` ones included, are returned, and a caller that
- * cannot leave them owned rolls back. `onEnded` runs for each membership that was ended, in the caller's transaction.
+ * Takes the user out of their spaces, for an account that is being deleted, in one pass by space id over every space
+ * that is not being deleted, `provisioning` ones included, and that holds a membership of theirs in any state. Each
+ * space row is locked with `lockSpace` and then, in the order of the membership changes, every membership row of a space
+ * the user owns, else the user's own. An `active` membership of anyone but the owner ends `removed` and `onEnded` runs
+ * for it, in the caller's transaction. The spaces the user owns are returned as they are: a caller that cannot delete
+ * them or leave them owned rolls back.
  */
 export async function removeUserFromSpaces(
   client: PoolClient,
   userId: string,
   onEnded: (spaceId: string) => Promise<void>,
-): Promise<string[]> {
-  const { rows } = await client.query<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_memberships WHERE user_id = $1 AND state = 'active' ORDER BY tenant_id",
-    [userId],
-  );
-  const ownedSpaceIds: string[] = [];
-  for (const { tenant_id: spaceId } of rows) {
-    if (!(await lockSpaceRowForAccountDeletion(client, spaceId))) continue;
-    const membership = (await lockSpaceMemberships(client, spaceId, [userId])).get(userId);
-    if (membership?.state !== "active") continue;
-    if (membership.role === "owner") ownedSpaceIds.push(spaceId);
-    else {
+  lockSpace: (client: PoolClient, spaceId: string) => Promise<boolean> = lockSpaceRowForAccountDeletion,
+): Promise<OwnedSpace[]> {
+  const owned: OwnedSpace[] = [];
+  for (const spaceId of (await listSpacesOfUsers(client, [userId])).keys()) {
+    if (!(await lockSpace(client, spaceId))) continue;
+    // A role or a state changes under the space row, which is held, so this read says which rows to lock.
+    const seen = (await readSpaceMemberships(client, spaceId, [userId], "")).get(userId);
+    const owns = seen?.state === "active" && seen.role === "owner";
+    const memberships = owns
+      ? await lockAllSpaceMemberships(client, spaceId)
+      : await lockSpaceMemberships(client, spaceId, [userId]);
+    if (owns) {
+      const hasOtherActiveMembers = [...memberships].some(([id, m]) => id !== userId && m.state === "active");
+      owned.push({ spaceId, hasOtherActiveMembers });
+    } else if (memberships.get(userId)?.state === "active") {
       await endMembership(client, spaceId, userId, "removed");
       await onEnded(spaceId);
+    } else {
+      // Also where the user is no longer a member: an erased account leaves no row that names a record of theirs.
+      for (const hook of accountErasureHooks) await hook(client, spaceId, userId);
     }
   }
-  // Also where the user is no longer a member: an erased account leaves no row that names a record of theirs.
-  const { rows: former } = await client.query<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_memberships WHERE user_id = $1 AND state <> 'active' ORDER BY tenant_id",
-    [userId],
-  );
-  for (const { tenant_id: spaceId } of former) {
-    if (!(await lockSpaceRowForAccountDeletion(client, spaceId))) continue;
-    for (const hook of accountErasureHooks) await hook(client, spaceId, userId);
-  }
-  return ownedSpaceIds;
+  return owned;
 }
 
 /** Erases the user's membership rows in every tenant; the rows that reference them must be gone. */

@@ -1471,29 +1471,28 @@ decides what is pushed is always their own, read in their personal tenant.
   name (400 `validation_failed`, so an editor is refused before the name is looked at) and calls
   `beginTenantDeletion`.
 - Account deletion (`deleteOwnAccount`, `deleteAccountAsAdmin`; the account route is `crossTenant` and the admin
-  route runs in system scope, since a space is entered from no tenant scope) first runs one transaction in the
-  personal tenant's scope that takes the admin membership lock and the user row `FOR UPDATE`, then refuses in
-  turn the last active admin, a stale password hash or missing re-authentication, and an owner of a
-  space with another `active` member (409 `space_ownership_pending`, `details.spaceIds` listing those spaces).
-  Nothing is begun while any of these refuses.
-  A project space with no other `active` member is deleted with the account, an open invitation included, and the
-  unfinished transfers of the account are cancelled first. The second transaction does not ask for a recent
-  re-authentication again, so a session that lapses in between cannot delete shared projects and leave the account
-  alive; a password changed in between is still refused.
-  - A user who owns spaces alone (no other `active` member; members that left or were removed do not count), a space
-    that is still `provisioning` included, leaves that transaction with the spaces' ids and nothing changed. Each
-    such space then begins its deletion in its own transaction in its scope, one after another: the space row
-    `FOR NO KEY UPDATE`, every membership row `FOR UPDATE`, a re-check that the user is still the owner and still alone
-    (a member who joined meanwhile is 409 `space_ownership_pending`), then `beginTenantDeletion`. A running seed
-    holds the space row `FOR SHARE`, so this transaction, which does not hold the user row, waits for it. A space
-    that is already `deleting` is skipped, so every step may be repeated.
-  - A second transaction in the personal tenant's scope repeats the refusals, sets the user's `active`
-    memberships in the other spaces to `removed` (taking each space row and membership row in the order of
-    the membership changes; a `deleting` space is skipped), queues for each the job that takes the user out of its
-    open tasks (_The end of a membership_) and begins the deletion of the personal tenant. A user who
-    is still an owner of an `active` or `provisioning` space at that point is 409 `space_ownership_pending`, so the
-    personal tenant is never begun while a space would lose its owner. Without spaces owned alone, the first
-    transaction does this itself.
+  route runs in system scope, since a space is entered from no tenant scope) is decided by one transaction in the
+  personal tenant's scope, so a refused deletion changes nothing.
+  - It locks the unfinished transfers of the account, takes the admin membership lock and the user row `FOR UPDATE`,
+    and then, in one pass by space id over the spaces the user holds a membership of that are not being deleted, the
+    space row `FOR NO KEY UPDATE` and, of a space the user owns, every membership row `FOR UPDATE`, else the user's own.
+  - Under these locks it refuses the last active admin, a stale password hash or missing re-authentication, and an
+    owner of a space with another `active` member (409 `space_ownership_pending`, `details.spaceIds` listing those
+    spaces). Members that left or were removed do not count.
+  - Otherwise the user's `active` memberships in the other spaces become `removed`, with the job that takes the user
+    out of the space's open tasks (_The end of a membership_), the unfinished transfers are cancelled, and the spaces
+    the user owns, a project space and a `provisioning` one included, become `deleting` together with the personal
+    tenant.
+  - A request of the user in a space holds their membership row and then asks for the user row through a foreign key,
+    so the two can deadlock; the decision runs in `retryingTransientConflicts`.
+  - A running seed holds its space row `FOR SHARE` and may need the user row, so the pass takes the row of a
+    `provisioning` space without waiting. When the row is held, the decision rolls back and is made again, and that
+    attempt waits for the row right after the transfers, before the user row, and holds it, so no seed of the space
+    starts meanwhile. The transfers come first because the seed of a share takes its transfer before the space row.
+  - After the decision, one transaction per deleted space in that space's scope does what `beginTenantDeletion` does
+    beside the status: the invitations are no longer offered, the key is deleted and the deactivation is published
+    (`completeSpaceDeletion`). A failure there is logged and leaves the deletion of the account standing; the purge of a
+    `deleting` space does the same again.
   - The membership rows stay in state `removed` until the purge, so a reference from the space's content to the
     member stays valid and the content stays in the space.
 - Apple refresh tokens defer the shred. Apple requires an app that offers Sign in with Apple and

@@ -11,6 +11,7 @@ import {
 } from "@alldots/shared";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createSession, markSessionReauthenticated } from "../auth/sessionsStore.js";
+import { getOrCreateTenantDataKey } from "../credentials/tenantKeysStore.js";
 import { updateUserPasswordHash } from "../auth/usersStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
@@ -19,14 +20,23 @@ import { confirmProposalWithClient } from "../inbox/proposalConfirm.js";
 import { upsertMailThreadLink } from "../projectTransfer/personalSpaceLinksStore.js";
 import { deleteOwnAccount } from "../tenancy/deleteAccount.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
+import { insertSpaceOwnerMembership } from "../tenancy/membershipsStore.js";
+import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { acceptSpaceInvitation, inviteToSpace } from "../tenancy/spaceInvitations.js";
-import { changeSpaceMemberRole, removeSpaceMember, transferSpaceOwnership } from "../tenancy/spaceMembers.js";
+import {
+  changeSpaceMemberRole,
+  leaveSpace,
+  removeSpaceMember,
+  transferSpaceOwnership,
+} from "../tenancy/spaceMembers.js";
+import { TENANT_STATUS_CHANNEL } from "../tenancy/tenantStatusSignal.js";
 import {
   beforeStatementsAfter,
   failingStatement,
   losingAnswerOfCommitAfter,
   runningAfterCommit,
+  stoppingAfterCommit,
 } from "../testSupport/lostConnection.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { createFullProject, createTaskCard } from "../testSupport/projectMoveFixtures.js";
@@ -43,14 +53,17 @@ import {
   letLeaseRunOut,
   MOVE_MARK,
   newShareOwner,
+  prepareShare,
   runTransfer,
   runTransferStrictly,
+  startShare,
   tenantStatus,
   transfersOf,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
 import { seedKeptMail } from "../testSupport/keptMailFixture.js";
 import { differenceOf, snapshotTenant } from "../testSupport/tenantSnapshot.js";
+import { createTestTenant, withTenantTransaction } from "../testSupport/tenantFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 let adminPool: Pool;
@@ -93,10 +106,10 @@ async function itemRows(tenantId: string, id: string): Promise<{ trashed: boolea
   return rows;
 }
 
-function invite(email: string): Promise<void> {
+function invite(email: string, spaceId = shared.spaceId): Promise<void> {
   return asSystem(() =>
     inviteToSpace(pool, {
-      spaceId: shared.spaceId,
+      spaceId,
       inviterUserId: owner.userId,
       email,
       role: "editor",
@@ -106,11 +119,11 @@ function invite(email: string): Promise<void> {
   );
 }
 
-async function pendingInvitation(email: string): Promise<string> {
-  await invite(email);
+async function pendingInvitation(email: string, spaceId = shared.spaceId): Promise<string> {
+  await invite(email, spaceId);
   const { rows } = await adminPool.query<{ id: string }>(
     "SELECT id FROM space_invitations WHERE tenant_id = $1 AND email = $2",
-    [shared.spaceId, email],
+    [spaceId, email],
   );
   return rows[0]?.id ?? "";
 }
@@ -564,23 +577,12 @@ describe("the deletion of an account with a shared project", () => {
   it("cancels no transfer of a space it does not delete", async () => {
     await removeEditor();
     const other = await owner.world.newProject({ name: "Shed" });
-    const second = await shareWithEditor(adminPool, pool, owner, other, shared.editor);
-    await asSystem(() =>
-      removeSpaceMember(pool, {
-        spaceId: second.spaceId,
-        actorUserId: owner.userId,
-        memberUserId: shared.editor.userId,
-      }),
-    );
+    await shareWithEditor(adminPool, pool, owner, other, shared.editor);
     await endShare(pool, owner, other);
-    const sessionId = await reauthenticatedSession();
-    const joining = runningAfterCommit(pool, 1, async () => {
-      await runInTenant(second.spaceId, () =>
-        withTransaction(pool, (client) => activateMembership(client, second.spaceId, shared.editor.userId, "editor")),
-      );
-    });
 
-    await expect(deleteAccountWith(joining, sessionId)).rejects.toMatchObject({ code: "space_ownership_pending" });
+    await expect(deleteAccountWith(pool, await reauthenticatedSession())).rejects.toMatchObject({
+      code: "space_ownership_pending",
+    });
 
     expect(await transfersOf(adminPool, other)).toMatchObject([{ state: "done" }, { state: "preparing" }]);
   });
@@ -636,23 +638,6 @@ describe("the deletion of an account with a shared project", () => {
     expect({ outcome, projects: rows.length }).toEqual({ outcome, projects: outcome === "refused" ? 2 : 0 });
   });
 
-  it("refuses a password changed after the first confirmation", async () => {
-    await removeEditor();
-    const password = "correct horse battery staple";
-    await updateUserPasswordHash(adminPool, owner.userId, await hashPassword(password));
-    const changing = runningAfterCommit(pool, 1, async () => {
-      await updateUserPasswordHash(adminPool, owner.userId, await hashPassword("another password entirely"));
-    });
-
-    await expect(
-      asSystem(() =>
-        deleteOwnAccount(changing, { userId: owner.userId, tenantId: owner.tenantId, password, ip: "127.0.0.1" }),
-      ),
-    ).rejects.toMatchObject({ code: "reauthentication_failed" });
-
-    expect(await tenantStatus(adminPool, owner.tenantId)).toBe("active");
-  });
-
   it("is refused while another person is a member", async () => {
     await expect(deleteAccountWith(pool, await reauthenticatedSession())).rejects.toMatchObject({
       code: "space_ownership_pending",
@@ -660,19 +645,329 @@ describe("the deletion of an account with a shared project", () => {
     expect(await tenantStatus(adminPool, shared.spaceId)).toBe("active");
   });
 
-  it("goes through without members, past an open invitation and a confirmation that lapses in between", async () => {
+  it("goes through without members, past an open invitation", async () => {
     await removeEditor();
     await invite("pending@example.test");
     await endShare(pool, owner, projectId);
-    const sessionId = await reauthenticatedSession();
-    const lapsing = runningAfterCommit(pool, 1, async () => {
-      await adminPool.query("UPDATE sessions SET reauthenticated_at = NULL WHERE id = $1", [sessionId]);
-    });
+    await seedKey(shared.spaceId);
 
-    await deleteAccountWith(lapsing, sessionId);
+    await deleteAccountWith(pool, await reauthenticatedSession());
 
     expect(await tenantStatus(adminPool, shared.spaceId)).toBe("deleting");
     expect(await tenantStatus(adminPool, owner.tenantId)).toBe("deleting");
+    expect(await keysOf([shared.spaceId])).toBe(0);
     expect(await transfersOf(adminPool, projectId)).toMatchObject([{ state: "done" }, { state: "cancelled" }]);
+  });
+
+  interface TwoProjects {
+    spaces: [string, string];
+    projects: [string, string];
+  }
+
+  /** Two shared projects, each without another member. */
+  async function twoAloneProjects(): Promise<TwoProjects> {
+    const other = await owner.world.newProject({ name: "Shed" });
+    const second = await shareWithEditor(adminPool, pool, owner, other, shared.editor);
+    const spaces: [string, string] = [shared.spaceId, second.spaceId];
+    for (const spaceId of spaces) {
+      await asSystem(() =>
+        removeSpaceMember(pool, { spaceId, actorUserId: owner.userId, memberUserId: shared.editor.userId }),
+      );
+    }
+    return { spaces, projects: [projectId, other] };
+  }
+
+  /** What is left after the purge has run. */
+  async function afterPurge({ spaces, projects }: TwoProjects): Promise<{ projects: number; tenants: unknown[] }> {
+    await purgeDeletedTenants(pool);
+    const { rows } = await adminPool.query("SELECT id FROM items WHERE id = ANY($1::uuid[])", [projects]);
+    const tenants = [];
+    for (const tenantId of [...spaces, owner.tenantId]) tenants.push(await tenantStatus(adminPool, tenantId));
+    return { projects: rows.length, tenants };
+  }
+
+  const AS_BEFORE = { projects: 2, tenants: ["active", "active", "active"] };
+  const ALL_DELETED = { projects: 0, tenants: [null, null, null] };
+
+  type Moment = "before the decision" | "while the decision holds its locks" | 1 | 2 | 3;
+
+  /**
+   * `pool` on which `work` runs at `moment` of a deletion: before its first statement, at its commit with every lock
+   * held, where `work` must end up waiting for one of them, or right after one of its commits. `done` waits for it.
+   */
+  function at(moment: Moment, work: () => Promise<unknown>): { using: Pool; done: () => Promise<unknown> } {
+    let running: Promise<unknown> | undefined;
+    let ran = false;
+    const start = (): void => {
+      ran = true;
+      running = runDetachedAsSystem("test", work).then(
+        () => "done",
+        (error: unknown) => error,
+      );
+    };
+    let using: Pool;
+    if (typeof moment === "number") {
+      using = runningAfterCommit(pool, moment, async () => {
+        start();
+        await running;
+      });
+    } else if (moment === "before the decision") {
+      using = beforeStatementsAfter(pool, "BEGIN", async () => {
+        if (ran) return;
+        start();
+        await running;
+      });
+    } else {
+      using = beforeStatementsAfter(pool, "UPDATE tenants SET status", async (statement, client) => {
+        if (ran || statement !== "COMMIT") return;
+        start();
+        await waitForBackendBlockedBy(adminPool, await backendPid(client));
+      });
+    }
+    return {
+      using,
+      done: async () => {
+        expect(ran).toBe(true);
+        return running;
+      },
+    };
+  }
+
+  const MOMENTS: Moment[] = ["before the decision", "while the decision holds its locks", 1, 2, 3];
+
+  it.each(MOMENTS.flatMap((moment) => [0, 1].map((space) => ({ moment, space }))))(
+    "has one end for a person who joins space $space $moment",
+    async ({ moment, space }) => {
+      const two = await twoAloneProjects();
+      const joiner = await newShareOwner(adminPool, pool);
+      const invitation = await pendingInvitation(await emailOf(joiner.userId), two.spaces[space]);
+      const join = at(moment, () => acceptSpaceInvitation(pool, invitation, joiner.userId));
+
+      const deletion = deleteAccountWith(join.using, await reauthenticatedSession());
+
+      if (moment === "before the decision") {
+        await expect(deletion).rejects.toMatchObject({ code: "space_ownership_pending" });
+        expect(await join.done()).toBe("done");
+        expect(await afterPurge(two)).toEqual(AS_BEFORE);
+      } else {
+        await deletion;
+        expect(await join.done()).toMatchObject({ name: "NotFoundError" });
+        expect(await afterPurge(two)).toEqual(ALL_DELETED);
+      }
+    },
+  );
+
+  it.each(MOMENTS)("has one end for a password changed %s", async (moment) => {
+    const two = await twoAloneProjects();
+    const password = "correct horse battery staple";
+    await updateUserPasswordHash(adminPool, owner.userId, await hashPassword(password));
+    const changed = await hashPassword("another password entirely");
+    const change = at(moment, () => updateUserPasswordHash(adminPool, owner.userId, changed));
+
+    const deletion = asSystem(() =>
+      deleteOwnAccount(change.using, { userId: owner.userId, tenantId: owner.tenantId, password, ip: "127.0.0.1" }),
+    );
+
+    if (moment === "before the decision") {
+      await expect(deletion).rejects.toMatchObject({ code: "reauthentication_failed" });
+      expect(await change.done()).toBe("done");
+      expect(await afterPurge(two)).toEqual(AS_BEFORE);
+    } else {
+      await deletion;
+      expect(await change.done()).toBe("done");
+      expect(await afterPurge(two)).toEqual(ALL_DELETED);
+    }
+  });
+
+  it("refuses a confirmation that lapsed before the decision, and changes nothing", async () => {
+    const two = await twoAloneProjects();
+    const sessionId = await reauthenticatedSession();
+    const lapse = at("before the decision", () =>
+      adminPool.query("UPDATE sessions SET reauthenticated_at = NULL WHERE id = $1", [sessionId]),
+    );
+
+    await expect(deleteAccountWith(lapse.using, sessionId)).rejects.toMatchObject({
+      code: "reauthentication_required",
+    });
+
+    expect(await afterPurge(two)).toEqual(AS_BEFORE);
+  });
+
+  async function seedKey(spaceId: string): Promise<void> {
+    await runInTenant(spaceId, () =>
+      withTenantTransaction(adminPool, spaceId, (client) => getOrCreateTenantDataKey(client)),
+    );
+  }
+
+  async function keysOf(tenantIds: string[]): Promise<number> {
+    const { rows } = await adminPool.query("SELECT 1 FROM tenant_keys WHERE tenant_id = ANY($1::uuid[])", [tenantIds]);
+    return rows.length;
+  }
+
+  it("leaves the purge to finish a run that died after the decision", async () => {
+    const two = await twoAloneProjects();
+    for (const spaceId of two.spaces) await seedKey(spaceId);
+    const sessionId = await reauthenticatedSession();
+    await expect(deleteAccountWith(stoppingAfterCommit(pool, 1), sessionId)).rejects.toThrow("The connection was lost");
+    expect(await keysOf(two.spaces)).toBe(2);
+    const told: string[] = [];
+    const listener = await adminPool.connect();
+    try {
+      listener.on("notification", (message) => told.push(message.payload ?? ""));
+      await listener.query(`LISTEN ${TENANT_STATUS_CHANNEL}`);
+
+      expect(await afterPurge(two)).toEqual(ALL_DELETED);
+
+      await listener.query("SELECT 1");
+    } finally {
+      listener.release(true);
+    }
+    expect(await keysOf(two.spaces)).toBe(0);
+    for (const spaceId of two.spaces) expect(told.join()).toContain(spaceId);
+  });
+
+  it("is done when the rest of a space's deletion fails, which the purge repeats", async () => {
+    const two = await twoAloneProjects();
+    for (const spaceId of two.spaces) await seedKey(spaceId);
+    const failing = failingStatement(pool, "SELECT email FROM space_invitations WHERE tenant_id", { times: 1 });
+
+    await deleteAccountWith(failing, await reauthenticatedSession());
+
+    // The first space failed as a whole, the second was completed all the same.
+    expect(await keysOf(two.spaces)).toBe(1);
+    expect(await afterPurge(two)).toEqual(ALL_DELETED);
+  });
+
+  it("waits for a running seed without holding the user's row", async () => {
+    const spaceId = await createTestTenant(adminPool, { kind: "space", status: "provisioning" });
+    await runInTenant(spaceId, () =>
+      withTransaction(pool, (client) => insertSpaceOwnerMembership(client, spaceId, owner.userId)),
+    );
+    await removeEditor();
+    const sessionId = await reauthenticatedSession();
+    let deletion: Promise<void> | undefined;
+    let userRowFree = false;
+    const seeding = beforeStatementsAfter(pool, "FOR SHARE", async (_statement, client) => {
+      if (deletion !== undefined) return;
+      deletion = runDetachedAsSystem("test", () => deleteAccountWith(pool, sessionId));
+      await waitForBackendBlockedBy(adminPool, await backendPid(client));
+      // What a seed may ask for, which the waiting deletion must not hold.
+      await client.query("SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE NOWAIT", [owner.userId]);
+      userRowFree = true;
+    });
+
+    // The activation after the seed races the deletion and may be refused.
+    await Promise.allSettled([provisionTenant(seeding, spaceId, { spaceProfile: { name: "Home", locale: "en" } })]);
+    await deletion;
+
+    expect(userRowFree).toBe(true);
+    expect(await tenantStatus(adminPool, spaceId)).toBe("deleting");
+    expect(await tenantStatus(adminPool, owner.tenantId)).toBe("deleting");
+  });
+
+  it("waits for the seed of a share and deletes its space", async () => {
+    await removeEditor();
+    const other = await owner.world.newProject({ name: "Shed" });
+    const share = await startShare(pool, owner, other);
+    const sessionId = await reauthenticatedSession();
+    let deletion: Promise<void> | undefined;
+    const seeding = beforeStatementsAfter(
+      pool,
+      "pg_advisory_xact_lock($1, hashtext($2))",
+      async (statement, client) => {
+        // The first statement after the seed's lock is the one that takes the space's row.
+        if (deletion !== undefined || statement.includes("FOR SHARE")) return;
+        deletion = runDetachedAsSystem("test", () => deleteAccountWith(pool, sessionId));
+        await waitForBackendBlockedBy(adminPool, await backendPid(client));
+      },
+    );
+
+    await runTransfer(seeding, share.id);
+    await deletion;
+
+    expect(deletion).toBeDefined();
+    expect(await tenantStatus(adminPool, share.spaceTenantId)).toBe("deleting");
+    expect(await tenantStatus(adminPool, owner.tenantId)).toBe("deleting");
+  });
+
+  it.each(["share", "return"] as const)("waits for a %s that is moving the project", async (direction) => {
+    await removeEditor();
+    const other = await owner.world.newProject({ name: "Shed" });
+    const transfer =
+      direction === "share"
+        ? await prepareShare(adminPool, pool, owner, other)
+        : await endShare(pool, owner, projectId);
+    const sessionId = await reauthenticatedSession();
+    let deletion: Promise<void> | undefined;
+    const moving = beforeStatementsAfter(pool, MOVE_MARK, async (statement, client) => {
+      if (deletion !== undefined || statement !== "COMMIT") return;
+      deletion = runDetachedAsSystem("test", () => deleteAccountWith(pool, sessionId));
+      await waitForBackendBlockedBy(adminPool, await backendPid(client));
+    });
+
+    await runTransfer(moving, transfer.id);
+    await deletion;
+
+    expect(deletion).toBeDefined();
+    expect(await tenantStatus(adminPool, transfer.spaceTenantId)).toBe("deleting");
+    expect(await tenantStatus(adminPool, owner.tenantId)).toBe("deleting");
+  });
+
+  it("cancels a share that started before the user's row was held", async () => {
+    await removeEditor();
+    const other = await owner.world.newProject({ name: "Shed" });
+    const sessionId = await reauthenticatedSession();
+    let started = false;
+    const starting = beforeStatementsAfter(pool, "FROM project_transfers", async () => {
+      if (started) return;
+      started = true;
+      await runDetachedAsSystem("test", () => startShare(pool, owner, other));
+    });
+
+    await deleteAccountWith(starting, sessionId);
+
+    expect(await transfersOf(adminPool, other)).toMatchObject([{ state: "cancelled", error_code: "space_closed" }]);
+  });
+
+  it("waits for a member who is leaving and then deletes the space", async () => {
+    const sessionId = await reauthenticatedSession();
+    let deletion: Promise<void> | undefined;
+    const leaving = beforeStatementsAfter(pool, "UPDATE tenant_memberships SET state", async (statement, client) => {
+      if (deletion !== undefined || statement !== "COMMIT") return;
+      deletion = runDetachedAsSystem("test", () => deleteAccountWith(pool, sessionId));
+      await waitForBackendBlockedBy(adminPool, await backendPid(client));
+    });
+
+    await asSystem(() => leaveSpace(leaving, shared.spaceId, shared.editor.userId));
+    await deletion;
+
+    expect(deletion).toBeDefined();
+    expect(await tenantStatus(adminPool, shared.spaceId)).toBe("deleting");
+    expect(await tenantStatus(adminPool, owner.tenantId)).toBe("deleting");
+  });
+
+  it("ends beside a write of the user in one of the spaces, after a retry", async () => {
+    await removeEditor();
+    const inSpace = <T>(work: () => Promise<T>) =>
+      runInSpace(shared.spaceId, { userId: owner.userId, role: "owner" }, work);
+    const databases = await inSpace(() => createChokePoint(pool).listDatabases());
+    const tasks = databases.find((database) => database.ownerModuleId === "tasks")?.id ?? "";
+    const sessionId = await reauthenticatedSession();
+    let deletion: Promise<void> | undefined;
+    const writing = beforeStatementsAfter(pool, "FOR SHARE OF m", async (_statement, client) => {
+      if (deletion !== undefined) return;
+      // The write holds its membership row; the deletion holds the user's row and waits for it.
+      deletion = runDetachedAsSystem("test", () => deleteAccountWith(pool, sessionId));
+      await waitForBackendBlockedBy(adminPool, await backendPid(client));
+    });
+
+    await inSpace(() =>
+      createChokePoint(writing).createItem({ databaseId: tasks, properties: { name: "Meanwhile" } }, owner.userId),
+    );
+    await deletion;
+
+    expect(deletion).toBeDefined();
+    expect(await tenantStatus(adminPool, shared.spaceId)).toBe("deleting");
+    expect(await tenantStatus(adminPool, owner.tenantId)).toBe("deleting");
   });
 });

@@ -11,7 +11,7 @@ import { normalizeEmail } from "../auth/emailNormalization.js";
 import { requireAffectedRows, requireSingleRow, withTransaction } from "../db/pool.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { assertAnotherActiveAdminRemains, LastAdminError, lockAdminMembership } from "./accountsAdminStore.js";
-import { beginTenantDeletion, SpaceOwnershipPendingError } from "./deleteAccount.js";
+import { beginTenantDeletion, completeSpaceDeletion, SpaceOwnershipPendingError } from "./deleteAccount.js";
 import { logger } from "./logger.js";
 import {
   countMembershipsBlockingPurge,
@@ -366,6 +366,8 @@ async function finalise(ctx: PurgeContext): Promise<void> {
  */
 async function purgeTenant(ctx: PurgeContext): Promise<void> {
   const { tenantId } = ctx;
+  // An account deletion sets a space to `deleting` first and may stop before it completed the rest.
+  await completeSpaceDeletion(ctx.pool, tenantId);
   const { rows: users } = await ctx.pool.query<{ id: string }>("SELECT id FROM users WHERE tenant_id = $1", [tenantId]);
   await detachUsersFromSpaces(
     ctx.pool,
@@ -531,7 +533,7 @@ async function replayInTransaction(pool: Pool, tenantId: string): Promise<Exclud
       const stillOwned = await removeUserFromSpaces(client, user.id, (spaceId) =>
         enqueueFormerMemberUnassign(client, spaceId, user.id),
       );
-      if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
+      if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned.map((space) => space.spaceId));
     }
     await beginTenantDeletion(client, tenantId);
     return "marked";
