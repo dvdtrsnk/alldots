@@ -143,6 +143,18 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testAMeetingsWriteOnItsWayIsTheOneTheModelSaysRunsNow() {
+        let model = ScriptedMeetingScreenModel(state: MeetingState())
+        let viewModel = MeetingViewModel(model: model, router: RouterSpy(), pageRefused: {})
+
+        XCTAssertFalse(viewModel.isWriting)
+        model.publish(MeetingState(phase: .content, working: true))
+        XCTAssertTrue(viewModel.isWriting)
+        model.publish(MeetingState(phase: .content))
+        XCTAssertFalse(viewModel.isWriting)
+    }
+
+    @MainActor
     func testEveryEffectOfTheMeetingReachesTheRouterOnceInOrder() async throws {
         let router = RouterSpy()
         let model = ScriptedMeetingScreenModel(state: MeetingState())

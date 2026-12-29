@@ -18,6 +18,8 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 private const val LOST_BUFFER = 16
+// Many items of a space may be told gone at once, and each is a name the app has to drop.
+private const val GONE_ITEMS_BUFFER = 1_024
 private const val FORBIDDEN_STATUS = 403
 private const val BINDING_READ_ONLY_CODE = "calendar_binding_read_only"
 private const val EVENT_LOCKED_CODE = "calendar_event_locked"
@@ -54,6 +56,9 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
 
     /** The id of each space of [lost] the person lost, not one whose shared project came back to them. */
     val gone: Flow<String> = mutableGone.asSharedFlow()
+
+    /** Each item of a space that the server says is gone ([AuthenticatedApi.goneItems]). */
+    val goneItems = MutableSharedFlow<SpaceItem>(extraBufferCapacity = GONE_ITEMS_BUFFER)
 
     // Written only under [lock]; read without it.
     private val epochs = AtomicReference<Map<String, Int>>(emptyMap())

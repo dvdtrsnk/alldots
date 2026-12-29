@@ -64,6 +64,9 @@ final class ItemDetailsViewModel: ObservableObject {
         model.send(action)
     }
 
+    /// Whether a write of the sheet is on its way, as the shared state says now.
+    var isWriting: Bool { model.state.saving }
+
     /// The text `field` shows: what the person typed and has not had written yet, else what the shared state holds.
     func text(_ field: Field) -> String {
         drafts[field] ?? state[keyPath: field.value]

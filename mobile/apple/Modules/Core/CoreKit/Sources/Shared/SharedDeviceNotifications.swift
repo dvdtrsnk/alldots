@@ -105,6 +105,10 @@ extension SharedDeviceNotifications: DeviceNotificationService {
         notifications.target(payload: payload).map(Self.target)
     }
 
+    public func belongs(_ payload: [String: String], toSpace spaceId: String) -> Bool {
+        notifications.belongs(payload: payload, spaceId: spaceId)
+    }
+
     public func userInfo(of reminder: DeviceReminder) -> [String: String] {
         notifications.payload(reminder: Self.sharedReminder(reminder))
     }
