@@ -1022,10 +1022,21 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   link of the thread) takes out what the caller added while they are an owner or editor. A viewer is 403
   `space_read_only`; for a space they are no member of any more only the link is deleted and the kept mail stays. An
   owner or editor of the space has `DELETE /api/mail/threads/:threadId/project?projectId=` in the space form. The same
-  transaction that sets `removed_at` erases every message no other member's live source holds, with the last source the
-  whole thread, past the trash: items, metadata, bodies, search rows, edges and unreferenced blobs, whose files the
-  committed `sharedMailBytes` job deletes until they are gone. The change log tells the devices. `sharedMailSettle`
-  then deletes the link in the adder's tenant and the source; a link asked for again after the removal stays.
+  transaction that sets `removed_at` erases every message no member with a live source in the thread holds, with the
+  last source the whole thread, past the trash: items, metadata, bodies, search rows, edges and unreferenced blobs, whose files the
+  committed `sharedMailBytes` job deletes until they are gone. A member holds what they added until their last source
+  in the thread goes, because `shared_mail_messages` names their source message, not their source thread. The change log
+  tells the devices. `sharedMailSettle` then deletes the link in the adder's tenant and the source; a link asked for
+  again after the removal stays.
+- **What one of several threads of a member brought** is erased by `sharedMailSettle`, which reads the message ids of
+  the source thread in the member's tenant. While the source is still that removal and no live source of the member in
+  the kept thread names that thread or one merged with it there, it deletes their rows for those ids and erases, the
+  same way, each of these messages that no row holds any more. While that would leave a thread with a live source and no
+  message, because the other conversation is not copied yet, nothing is written and the job is tried again. A source
+  without a thread in the member's tenant (purged, or made by a move) gives no ids, nor does a message purged there, so
+  these messages stay while the member has another live source. A move between two shared projects that carries the
+  mover's own removed source queues the job in the target. A project move or an end of the sharing that runs before the
+  job takes the messages of any other removal along.
 - A member who leaves or becomes a viewer keeps what they added in the space and adds nothing new. Account erasure takes
   every source of the user out first. A space that ends without returning a project takes all of it.
 - **Sharing a project takes its conversations along.** The set is every live thread with a `Threads.project` edge to a

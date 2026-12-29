@@ -259,6 +259,23 @@ export async function deleteSharedMailContributions(
   return result.rowCount !== 0;
 }
 
+/** Deletes the member's rows that stand for one of `sourceEmailIds`, and answers the kept messages that had one. */
+export async function deleteSharedMailContributionsOfSources(
+  client: PoolClient,
+  userId: string,
+  emailIds: readonly string[],
+  sourceEmailIds: readonly string[],
+): Promise<string[]> {
+  const result = await client.query<{ email_id: string }>(
+    `DELETE FROM shared_mail_messages
+      WHERE tenant_id = app_tenant_default() AND user_id = $1 AND email_id = ANY($2::uuid[])
+        AND source_email_id = ANY($3::uuid[])
+      RETURNING email_id`,
+    [userId, [...emailIds], [...sourceEmailIds]],
+  );
+  return result.rowCount === 0 ? [] : [...new Set(result.rows.map((row) => row.email_id))];
+}
+
 /** What the kept mail of a space was added from, as taken out of it; the rows are JSON text. */
 export interface TakenSharedMail {
   sources: SharedMailSource[];

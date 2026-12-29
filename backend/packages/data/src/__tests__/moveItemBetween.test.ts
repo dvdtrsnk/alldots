@@ -51,6 +51,7 @@ import { getSpaceMailThreadDetail } from "../mail/sharedMail/spaceReads.js";
 import { asSharedMailWriter } from "../mail/sharedMail/sharedMailWriter.js";
 import { lockKeptMail, mergeKeptThreads } from "../mail/sharedMail/spaceThreads.js";
 import { addThreadToSpaceProject, removeKeptThread, removeOwnConversation } from "../mail/sharedMail/threadSharing.js";
+import { handleSharedMailSettleTask } from "../mail/sharedMail/sharedMailJobs.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { createTaskHabitEnableRouteHandler } from "../tasks/taskHabitRoutes.js";
 import { afterEachStatement, beforeStatementsAfter } from "../testSupport/lostConnection.js";
@@ -1410,6 +1411,64 @@ describe("a conversation shown in the first space", () => {
       });
     },
   );
+});
+
+it("finishes in the second space the take-out that the move overtook", async () => {
+  const owner = await newShareOwner(adminPool, pool);
+  const project = await owner.world.newProject({ name: "Garden" });
+  const subproject = await owner.world.newProject({ name: "Orders" });
+  await owner.world.addSubproject(project, subproject);
+  const shared = await shareWithEditor(adminPool, pool, owner, project);
+  const to = await secondShared(owner);
+  const account = await addMailAccount(pool, owner);
+  const answers: string[] = [];
+  let kept: string | undefined;
+  for (const [index, id] of ["quince", "medlar"].entries()) {
+    const { threadId } = await receiveMail(pool, account, { id, day: index + 1 });
+    await runInTenant(
+      owner.tenantId,
+      () =>
+        addThreadToSpaceProject(pool, {
+          userId: owner.userId,
+          requestedThreadId: threadId,
+          spaceId: shared.spaceId,
+          projectId: subproject,
+          ...(kept === undefined ? {} : { intoThreadId: kept }),
+        }),
+      owner.userId,
+    );
+    await copyConversations(adminPool, pool);
+    answers.push(threadId);
+    const { rows } = await adminPool.query<{ id: string }>("SELECT id FROM mail_threads WHERE tenant_id = $1", [
+      shared.spaceId,
+    ]);
+    kept = rows[0]?.id;
+  }
+  await runInTenant(
+    owner.tenantId,
+    () =>
+      removeOwnConversation(pool, {
+        spaceId: shared.spaceId,
+        projectId: subproject,
+        userId: owner.userId,
+        sourceThreadIds: answers.slice(0, 1),
+      }),
+    owner.userId,
+  );
+  const messages = () => count("mail_message_meta WHERE tenant_id = $1", [to.shared.spaceId]);
+
+  await moveOut(owner, subproject, to.project);
+  expect(await messages()).toBe(2);
+  expect(
+    await count(
+      `graphile_worker._private_jobs j JOIN graphile_worker._private_tasks t ON t.id = j.task_id
+        WHERE t.identifier = 'sharedMailSettle' AND j.key = $1`,
+      [`shared-mail-settle:${to.shared.spaceId}`],
+    ),
+  ).toBe(1);
+  await runInTenant(to.shared.spaceId, () => handleSharedMailSettleTask(pool));
+
+  expect(await messages()).toBe(1);
 });
 
 it("joins a conversation that the second space keeps already, and keeps one of it", async () => {

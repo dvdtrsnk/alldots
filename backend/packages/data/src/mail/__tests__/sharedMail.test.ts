@@ -1703,4 +1703,193 @@ describe("the mail of a shared project", () => {
     expect(prompts).toEqual([expect.stringContaining("content of others")]);
     expect(read.result).toContain("content of others");
   });
+
+  describe("two threads of one member in one kept thread", () => {
+    const search = (q: string) =>
+      inSpaceAs(owner, () =>
+        withTransaction(pool, (client) =>
+          mailGlobalSearchGroup.prepare(undefined)(client, {
+            q,
+            limit: 10,
+            humanActor: true,
+            buildQuery: () => ({ sql: "", params: [] }),
+          }),
+        ),
+      );
+
+    const newProject = () =>
+      runInTenant(spaceId, async () => {
+        const database = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "projects"));
+        if (!database) throw new Error("No Projects database");
+        const made = await createChokePoint(pool).createItem({
+          databaseId: database.id,
+          properties: { name: "House" },
+        });
+        return made.id;
+      });
+
+    /** Adds the thread into the kept one, as the sent answer's job does. */
+    const addInto = (member: Member, threadId: string, intoThreadId: string, projectId = project) =>
+      inMember(member, () =>
+        addThreadToSpaceProject(pool, {
+          userId: member.userId,
+          requestedThreadId: threadId,
+          spaceId,
+          projectId,
+          intoThreadId,
+        }),
+      );
+
+    const answer = (word: string, day: number, file = false) =>
+      receive(editor, { id: `<${word}@x.test>`, day, body: `answer ${word}`, file });
+
+    async function keptThreadId(projectId = project): Promise<string> {
+      const { threads } = await inSpaceAs(owner, () =>
+        listSpaceMailThreads(pool, new URL(`http://x/?projectId=${projectId}`)),
+      );
+      const [thread] = threads;
+      if (!thread || threads.length > 1) throw new Error("Not one thread in the project");
+      return thread.threadId;
+    }
+
+    async function bodies(projectId = project): Promise<string[]> {
+      const threadId = await keptThreadId(projectId);
+      const detail = await inSpaceAs(owner, () =>
+        getSpaceMailThreadDetail(pool, { spaceId, userId: owner.userId, role: "owner" }, threadId, false),
+      );
+      return detail.messages.map((message) => message.bodyText.trim()).sort();
+    }
+
+    /** The owner's question, and the editor's two answers to it, each a thread of their mailbox. */
+    async function twoAnswers(secondProject = project) {
+      const question = await receive(owner, { id: "<q@x.test>", day: 1, body: "the question" });
+      for (const projectId of new Set([project, secondProject])) await share(owner, question.threadId, projectId);
+      await runShare(owner, question.threadId);
+      const kept = await keptThreadId();
+      const second = await answer("medlar", 2);
+      const first = await answer("quince", 3, true);
+      await addInto(editor, first.threadId, kept);
+      await runShare(editor, first.threadId);
+      await addInto(editor, second.threadId, kept, secondProject);
+      await runShare(editor, second.threadId);
+      return { first: first.threadId, second: second.threadId };
+    }
+
+    it.each(["their member", "the owner, from the one project of the first"] as const)(
+      "takes out one of them alone when %s does",
+      async (who) => {
+        const byOwner = who !== "their member";
+        const other = byOwner ? await newProject() : project;
+        const { first } = await twoAnswers(other);
+        expect((await search("quince")).items).toHaveLength(1);
+        expect(await filesUnder(filesRoot)).toHaveLength(1);
+
+        if (byOwner) {
+          const threadId = await keptThreadId();
+          await inSpaceAs(owner, () =>
+            createMailThreadProjectRemoveRouteHandler(pool)({
+              params: { threadId },
+              req: { url: `/?projectId=${project}` },
+            }),
+          );
+        } else {
+          await unshare(editor, first);
+        }
+        await runSpaceJobs();
+
+        expect(await bodies(other)).toEqual(["answer medlar", "the question"]);
+        const listed = await inSpaceAs(owner, () =>
+          listSpaceMailThreads(pool, new URL(`http://x/?projectId=${other}`)),
+        );
+        expect(JSON.stringify(listed)).not.toContain("quince");
+        expect((await search("quince")).items).toEqual([]);
+        expect((await search("medlar")).items).toHaveLength(1);
+        expect((await spaceRows()).join("\n")).not.toContain("quince");
+        expect((await spaceRows()).filter((row) => row.startsWith("blobs"))).toEqual([]);
+        expect(await filesUnder(filesRoot)).toEqual([]);
+      },
+    );
+
+    it("keeps a message that the other thread or another member's source holds", async () => {
+      const { first } = await twoAnswers();
+      const spare = await inMember(editor, () =>
+        createMoveFixtureMailbox(pool, { name: "Spare", kind: "gmail", ownAddress: MOVE_FIXTURE_OWN_ADDRESS }),
+      );
+      const forwarded = await receive(editor, { id: "<q@x.test>", day: 1, body: "the question" });
+      const copy = await receive(
+        { ...editor, mailbox: spare },
+        { id: "<spare@x.test>", day: 3, body: "answer quince" },
+      );
+      // Threading puts one Message-ID in one thread, so the second thread comes to hold the message afterwards.
+      await admin.query("UPDATE mail_message_meta SET message_id = '<quince@x.test>' WHERE item_id = $1", [
+        copy.emailId,
+      ]);
+      expect(copy.threadId).not.toBe(first);
+      await runShare(editor, first);
+      for (const threadId of [forwarded.threadId, copy.threadId]) {
+        await addInto(editor, threadId, await keptThreadId());
+        await runShare(editor, threadId);
+      }
+
+      await unshare(editor, first);
+      await unshare(editor, forwarded.threadId);
+      await runSpaceJobs();
+
+      // The question is the owner's too, and the other copy of the first answer is still added.
+      expect(await bodies()).toEqual(["answer medlar", "answer quince", "the question"]);
+    });
+
+    it("waits for the second to be copied before it takes the first out", async () => {
+      const first = await answer("quince", 3);
+      await share(editor, first.threadId);
+      await runShare(editor, first.threadId);
+      const second = await answer("medlar", 4);
+      await addInto(editor, second.threadId, await keptThreadId());
+      await unshare(editor, first.threadId);
+
+      const before = await mailRows();
+      await expect(runSpaceJobs()).rejects.toThrow("not copied yet");
+      expect(await mailRows()).toEqual(before);
+
+      await runShare(editor, second.threadId);
+      await runSpaceJobs();
+      expect(await bodies()).toEqual(["answer medlar"]);
+    });
+
+    it("changes nothing when the job runs again", async () => {
+      const { first } = await twoAnswers();
+      await unshare(editor, first);
+      await runSpaceJobs();
+      const after = await spaceRows();
+
+      await runSpaceJobs();
+      expect(await spaceRows()).toEqual(after);
+    });
+
+    it.each(["is added again", "was merged into the second"] as const)(
+      "keeps the first when its thread %s before the job runs",
+      async (what) => {
+        const { first, second } = await twoAnswers();
+        await unshare(editor, first);
+        if (what === "is added again") {
+          await share(editor, first);
+          await runShare(editor, first);
+        } else {
+          await inMember(editor, () => withTransaction(pool, (client) => reassignThread(client, first, second)));
+        }
+        await runSpaceJobs();
+
+        expect(await bodies()).toEqual(["answer medlar", "answer quince", "the question"]);
+      },
+    );
+
+    it("erases all of one thread in the transaction of the take-out", async () => {
+      const first = await answer("quince", 3);
+      await share(editor, first.threadId);
+      await runShare(editor, first.threadId);
+      await unshare(editor, first.threadId);
+
+      expect((await spaceRows()).filter((row) => row.startsWith("mail_message_meta"))).toEqual([]);
+    });
+  });
 });
