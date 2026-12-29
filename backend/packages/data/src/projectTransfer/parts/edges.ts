@@ -123,8 +123,8 @@ export async function takeEdges(
 }
 
 /**
- * The edges between a copied person or file and a copied company as new ones between the copies. The owner's own person
- * takes none along.
+ * The edges of a copied person or a newly copied file to a copied company as new ones between the copies. The owner's
+ * own person takes none along.
  */
 export async function readEdgesOfCopies(
   client: PoolClient,
@@ -150,7 +150,8 @@ export async function readEdgesOfCopies(
       requireDefinition(set.schema, "people.companies").id,
       set.copyProjectId,
       requireDefinition(set.schema, "files.companies").id,
-      [...set.fileCopyIds, ...set.reusedCopies.keys()],
+      // A copy the space had before stays as it is.
+      set.fileCopyIds,
     ],
   );
   const counterpart = (id: string): string => {
