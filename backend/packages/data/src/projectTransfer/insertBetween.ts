@@ -3,6 +3,10 @@
 import type { PreparedPage } from "./transferPagesStore.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import { MAIL_CONTENT_UNAVAILABLE_REASONS } from "../mail/mailMessageContent.js";
+import { addMovedSharedMailContribution, addMovedSharedMailSource } from "../mail/sharedMail/sharedMailStore.js";
+import { asSharedMailWriter } from "../mail/sharedMail/sharedMailWriter.js";
+import { syncKeptThreadProjects } from "../mail/sharedMail/spaceThreads.js";
 import { enqueueRemindersResync } from "../calendar/remindersResync.js";
 import { ensurePagesDatabase, PAGES_MODULE_ID } from "../docs/pagesDatabase.js";
 import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
@@ -41,8 +45,8 @@ import {
 } from "./parts/pages.js";
 import {
   insertKeptMail,
-  linkKeptThreads,
   type KeptMailPlan,
+  type TakenMail,
   foldedThreadIds,
   planKeptMailInSpace,
   withoutKeptMailEdges,
@@ -205,8 +209,10 @@ export async function insertBetween(
     ...books.copyEdges,
   ];
   await insertEdges(client, edges);
-  // A conversation that also stayed comes as a copy, which has no project of its own yet.
-  await linkKeptThreads(client, content, kept, target, transfer.projectItemId, true);
+  const threadIds = new Map(foldedThreadIds(kept));
+  await asSharedMailWriter(async () => {
+    for (const { id } of content.mail.threads) await syncKeptThreadProjects(client, threadIds.get(id) ?? id);
+  });
   await assignMovedTasks(client, itemIds, ownerUserId);
   // The parts read what was parked for them in the person's tenant, and nothing was for what comes from a space.
   for (const bring of content.partReturns) await bring(half, ids, () => Promise.resolve([]));
@@ -297,7 +303,10 @@ function itemsOfSpace(content: SpaceContent, options: OptionKeys) {
   });
 }
 
-/** The kept mail of the items, with what the person added it from; what other members added does not come. */
+/**
+ * The kept mail of the items, with what the person added it from. What other members added becomes the person's: a
+ * source and message rows that name the kept thread and messages themselves.
+ */
 async function insertMail(
   client: PoolClient,
   content: SpaceContent,
@@ -306,45 +315,96 @@ async function insertMail(
   blobIds: ReadonlyMap<string, string>,
   emailsDatabaseId: string,
 ): Promise<void> {
-  const { mail } = content;
-  await insertKeptMail(client, mail, kept, blobIds, emailsDatabaseId);
+  await insertKeptMail(client, content.mail, kept, blobIds, emailsDatabaseId);
+  await insertSources(client, content, kept, ownerUserId);
+  await insertContributions(client, content.mail, kept, ownerUserId);
+}
+
+async function insertSources(
+  client: PoolClient,
+  content: SpaceContent,
+  kept: KeptMailPlan,
+  ownerUserId: string,
+): Promise<void> {
   const threadIds = new Map(foldedThreadIds(kept));
-  const ofOwner = (rows: readonly string[]) =>
-    rows.flatMap((row) => {
-      const parsed = keptRecordRow.parse(JSON.parse(row));
-      if (parsed.user_id !== ownerUserId) return [];
-      const threadId = parsed.thread_id === undefined ? undefined : threadIds.get(parsed.thread_id);
-      const emailId = parsed.email_id === undefined ? undefined : kept.folded.get(parsed.email_id);
-      return [
-        JSON.stringify({
-          ...parsed,
-          ...(threadId === undefined ? {} : { thread_id: threadId }),
-          ...(emailId === undefined ? {} : { email_id: emailId }),
-        }),
-      ];
-    });
-  await insertRows(client, "shared_mail_sources", ofOwner(mail.sourceRows));
-  // One added from the same source to a message the space has is there already.
-  const contributions = ofOwner(mail.contributionRows);
-  const { rows } = await client.query<{ position: number }>(
-    `SELECT added.position::int AS position
-       FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS added (row, position)
-      WHERE NOT EXISTS (SELECT 1 FROM shared_mail_messages m
-                         WHERE m.tenant_id = app_tenant_default() AND m.email_id = (added.row ->> 'email_id')::uuid
-                           AND m.user_id = (added.row ->> 'user_id')::uuid
-                           AND m.source_email_id = (added.row ->> 'source_email_id')::uuid)`,
-    [`[${contributions.join(",")}]`],
+  const threadOf = (threadId: string): string => threadIds.get(threadId) ?? threadId;
+  const movedItems = new Set(content.items.map((item) => item.id));
+  // By thread and project, those of the person that a thread of their own tenant stands behind.
+  const own = new Set<string>();
+  const addedRows: string[] = [];
+  for (const row of content.mail.sourceRows) {
+    const parsed = sourceRecordRow.parse(JSON.parse(row));
+    if (parsed.user_id !== ownerUserId || parsed.source_thread_id === parsed.thread_id) continue;
+    if (parsed.removed_at === null) own.add(`${parsed.thread_id} ${parsed.project_item_id}`);
+    addedRows.push(JSON.stringify({ ...parsed, thread_id: threadOf(parsed.thread_id) }));
+  }
+  await insertRows(client, "shared_mail_sources", addedRows);
+  for (const source of content.mail.sources) {
+    if (source.removedAt !== null) continue;
+    const madeByMove = source.userId === ownerUserId && source.sourceThreadId === source.threadId;
+    const ofAnother =
+      source.userId !== ownerUserId &&
+      movedItems.has(source.projectId) &&
+      !own.has(`${source.threadId} ${source.projectId}`);
+    if (!madeByMove && !ofAnother) continue;
+    const threadId = threadOf(source.threadId);
+    await addMovedSharedMailSource(client, { threadId, userId: ownerUserId, projectId: source.projectId });
+  }
+}
+
+async function insertContributions(
+  client: PoolClient,
+  mail: TakenMail,
+  kept: KeptMailPlan,
+  ownerUserId: string,
+): Promise<void> {
+  const emailOf = (emailId: string): string => kept.folded.get(emailId) ?? emailId;
+  const rows = mail.contributionRows.map((row) => contributionRecordRow.parse(JSON.parse(row)));
+  const added = rows.flatMap((row) =>
+    row.user_id === ownerUserId && row.source_email_id !== row.email_id
+      ? [JSON.stringify({ ...row, email_id: emailOf(row.email_id) })]
+      : [],
   );
-  const missing = new Set(rows.map((row) => row.position));
+  // One added from the same source to a message the space has is there already.
+  const { rows: missing } = await client.query<{ position: number }>(
+    `SELECT given.position::int AS position
+       FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS given (row, position)
+      WHERE NOT EXISTS (SELECT 1 FROM shared_mail_messages m
+                         WHERE m.tenant_id = app_tenant_default() AND m.email_id = (given.row ->> 'email_id')::uuid
+                           AND m.user_id = (given.row ->> 'user_id')::uuid
+                           AND m.source_email_id = (given.row ->> 'source_email_id')::uuid)`,
+    [`[${added.join(",")}]`],
+  );
+  const positions = new Set(missing.map((row) => row.position));
   await insertRows(
     client,
     "shared_mail_messages",
-    contributions.filter((_, index) => missing.has(index + 1)),
+    added.filter((_, index) => positions.has(index + 1)),
   );
+  for (const { itemId } of mail.messages) {
+    const held = rows.filter((row) => row.email_id === itemId);
+    const fromOwnMailOnly =
+      held.length > 0 && held.every((row) => row.user_id === ownerUserId && row.source_email_id !== row.email_id);
+    if (fromOwnMailOnly) continue;
+    await addMovedSharedMailContribution(client, {
+      emailId: emailOf(itemId),
+      userId: ownerUserId,
+      contentError: held.find((row) => row.content_error !== null)?.content_error ?? null,
+    });
+  }
 }
 
-const keptRecordRow = z.looseObject({
+const sourceRecordRow = z.looseObject({
   user_id: z.uuid(),
-  thread_id: z.uuid().optional(),
-  email_id: z.uuid().optional(),
+  thread_id: z.uuid(),
+  source_thread_id: z.uuid(),
+  project_item_id: z.uuid(),
+  removed_at: z.string().nullable(),
+});
+
+const contributionRecordRow = z.looseObject({
+  user_id: z.uuid(),
+  email_id: z.uuid(),
+  source_email_id: z.uuid(),
+  content_error: z.enum(MAIL_CONTENT_UNAVAILABLE_REASONS).nullable(),
 });
