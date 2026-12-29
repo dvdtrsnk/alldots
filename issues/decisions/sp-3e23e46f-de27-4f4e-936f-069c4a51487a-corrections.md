@@ -46,6 +46,60 @@ server, which names or filters nothing there.
 - Acceptance criteria: `````each of the three cases that step 3 names, with its device, result and evidence.````` became
   `````each of the three cases that step 3 names, with its device, result and evidence, or with the reason why it cannot occur.`````
 
+## Fifteen more limits (2026-12-29, request 182)
+
+**Question.** The check left sixteen small points and one answer of the server that leave a row or a criterion unmet.
+Which are issues, and which are limits?
+
+**Rejected.** A limit for the two that lose what a person made: a recording at a shared project that is lost, and the
+title of a task that the server refuses on the iPhone. They are sp-779840ce-e286-48e1-b7ad-7ac7945132b0. An issue for
+each of the others: none loses data, shows anything to somebody without access or makes a screen unusable.
+
+**Decision.** The controller decided these as limits, each with its reason:
+
+1. An iPhone app that was force-quit, and a person with the Mac app only, get no silent push; a changed reminder is
+   planned when the app is opened next. iOS does not wake such an app. Not tried by hand: the simulator refuses the push.
+2. A conversation that cannot be shared is refused with the general sentence, not one for `mail_thread_not_shareable`.
+   The refusal is told, only its reason is missing.
+3. "Assigned to me" leaves out personal tasks assigned to nobody. It is the same before and after the sharing and fixed
+   by its test; the tasks are in All, Today and Planned.
+4. On the Mac the pinned row of a closed shared project offers a viewer actions that the server refuses. The refusal is
+   told, and the state is rare.
+5. After a blocking event was deleted the sharing sheet closes and "Share" is pressed again; on the Mac the arrow keys
+   work in that list only after the first Tab. It is one more step, and nothing is missing.
+6. The empty page of somebody else's file or record reads "Write anything you want to remember…", and the file list of
+   somebody else's health record shows "Upload a file". These are words only; nothing can be written there.
+7. On the Mac the group of the person's own people is called "Other", and a person brought in as a speaker is not offered
+   in that menu. They can be chosen on the iPhone and brought in at the event.
+8. "Mail" among the related collections of a person opens nothing, and a search hit opens nothing until its project was
+   loaded. Looked at again: the server sends the row of a person's conversations without a filter
+   (`personMailThreadsRelatedRow`) and the app opens no collection without one (`ItemViewModel.openCollection`), so a
+   person outside every shared project behaves the same. The hit opens on the second tap.
+9. The largest text size on the iPhone cuts "Flat renovation > Kitchen" in the picker and the title "Before you share the
+   project". The rest of the row and the sheet tell it.
+10. The filter of a list narrowed by a project may count a value with an empty label, for a link of one's own. It is a
+    count only, and the trial did not show it.
+11. Taking a person out offline counts as two waiting changes. Both arrive.
+12. The event editor in the calendar of the Mac has no picker of people. It is the same for an ordinary project, and the
+    page of the event has it.
+13. `PUT /api/events/:id/people` and the invitation of a person are served and used by no client. Nobody sees it.
+14. A live recording with a real microphone is not walked by hand: neither the Mac mini nor a simulator can. The code
+    behind it is covered by `RecorderViewModelTest`, by `SpaceRecordingsScreensTest` (the recording at an event of a space
+    goes to the page the space names) and by `SpaceRecordingsTest` (it is uploaded in the space).
+15. `POST /api/databases/:id/items` in the personal tenant with a link into a shared project that already has a company
+    answers `409`, but the new company stays without the link, and a retry can make a second one; for an ordinary project
+    nothing is made. No screen sends it in an ordinary flow, it was seen through the API only, and nothing is lost.
+
+There is no further round of limits. Something new goes to the controller only when it loses data, shows something to
+somebody without access or makes a screen unusable; anything else is a line in the handover.
+
+**Exact changes**
+
+- Task, step 5: `````(out of scope of sp-bcb24252-8141-4861-a535-bda99f5fc586).````` became
+  `````(out of scope of sp-bcb24252-8141-4861-a535-bda99f5fc586). It decided fifteen more on 2026-12-29; they stand with their reasons in this issue's corrections file, section *Fifteen more limits*.`````
+- Task, step 5: `````A further decision of this kind is written into this issue's corrections file with its reason before the handover names it; without that the finding is an issue.````` became
+  `````A further finding goes to the controller only when it loses a person's data, shows something to somebody without access or makes a screen unusable; any other is written into the handover as a limit with its reason, also where the first sentence of this step would make it an issue.`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26.
@@ -53,3 +107,5 @@ Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas
 Actor of *The hand trial and what could not be tried*: the same, 2026-12-28.
 
 Actor of *Limits the controller decided, and rows proved by a test*: the same, 2026-12-29.
+
+Actor of *Fifteen more limits*: the same, 2026-12-29.
