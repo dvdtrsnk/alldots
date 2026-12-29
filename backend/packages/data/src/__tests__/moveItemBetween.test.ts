@@ -49,6 +49,7 @@ import { mailGlobalSearchGroup } from "../mail/mailGlobalSearchGroup.js";
 import { getSpaceMailThreadDetail } from "../mail/sharedMail/spaceReads.js";
 import { asSharedMailWriter } from "../mail/sharedMail/sharedMailWriter.js";
 import { lockKeptMail, mergeKeptThreads } from "../mail/sharedMail/spaceThreads.js";
+import { openSharedMailSource } from "../mail/sharedMail/sharedMailStore.js";
 import { addThreadToSpaceProject, removeKeptThread, removeOwnConversation } from "../mail/sharedMail/threadSharing.js";
 import { handleSharedMailSettleTask } from "../mail/sharedMail/sharedMailJobs.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
@@ -1425,6 +1426,21 @@ it("finishes in the second space the take-out that the move overtook", async () 
   let kept: string | undefined;
   for (const [index, id] of ["quince", "medlar"].entries()) {
     const { threadId } = await receiveMail(pool, account, { id, day: index + 1 });
+    // The second answer is added into the kept thread of the first, as a thread whose messages that one holds is.
+    const keptId = kept;
+    if (keptId !== undefined) {
+      await runInTenant(shared.spaceId, () =>
+        asSharedMailWriter(() =>
+          withTransaction(pool, (client) =>
+            openSharedMailSource(
+              client,
+              { threadId: keptId, userId: owner.userId, sourceThreadId: threadId, projectId: subproject },
+              new Date().toISOString(),
+            ),
+          ),
+        ),
+      );
+    }
     await runInTenant(
       owner.tenantId,
       () =>
@@ -1433,7 +1449,6 @@ it("finishes in the second space the take-out that the move overtook", async () 
           requestedThreadId: threadId,
           spaceId: shared.spaceId,
           projectId: subproject,
-          ...(kept === undefined ? {} : { intoThreadId: kept }),
         }),
       owner.userId,
     );

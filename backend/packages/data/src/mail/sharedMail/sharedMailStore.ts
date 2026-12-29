@@ -1,7 +1,7 @@
 // `shared_mail_sources` and `shared_mail_messages` of a space: which member added which conversation to which project,
 // and whose conversations each kept message came from. A source whose `source_thread_id` is its `thread_id`, and a
-// message row whose `source_email_id` is its `email_id`, were made by a move between two spaces: they stand for nothing
-// in the member's own tenant.
+// message row whose `source_email_id` is its `email_id`, were made by a move between two spaces or by a sent answer:
+// they stand for nothing in the member's own tenant.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { MAIL_CONTENT_UNAVAILABLE_REASONS, type MailContentUnavailableReason } from "../mailMessageContent.js";
@@ -114,7 +114,7 @@ export async function addMovedSharedMailSource(
   );
 }
 
-/** A message row made by a move; one that is there already stays. */
+/** A message row that names the kept message itself; one that is there already stays. */
 export async function addMovedSharedMailContribution(
   client: PoolClient,
   contribution: { emailId: string; userId: string; contentError: MailContentUnavailableReason | null },

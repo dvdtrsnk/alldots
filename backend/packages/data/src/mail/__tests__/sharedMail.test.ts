@@ -1,6 +1,6 @@
 import "../../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -10,6 +10,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createUser } from "../../auth/usersStore.js";
 import { setInvalidationHook, type InvalidationEvent } from "../../realtimeHook.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
+import { createItemWithClient } from "../../chokePoint/itemWrites.js";
+import { findOrCreateBlob } from "../../blobs/blobsStore.js";
+import { resolveMailModuleIds } from "../mailModuleIds.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { withTransaction } from "../../db/pool.js";
 import { activateMembership } from "../../tenancy/membershipsStore.js";
@@ -26,6 +29,7 @@ import { LocalFsBlobStorageWriter } from "../blobStorage.js";
 import { MailContentUnavailableError, type MailContentProviders } from "../mailMessageContent.js";
 import { getMailThreadDetail } from "../mailThreadDetail.js";
 import {
+  createMailDraftAttachmentAddRouteHandler,
   createMailDraftCreateRouteHandler,
   createMailDraftReadRouteHandler,
   createMailDraftUpdateRouteHandler,
@@ -34,12 +38,15 @@ import { logger } from "../logger.js";
 import { sendMailDraft } from "../mailDraftSend.js";
 import { createMailThreadGetUserTool } from "../mailAgentTools.js";
 import { queueMailboxThreadSharing } from "../sharedMail/mailThreadSharing.js";
-import { addThreadToSpaceProject, reconcileThreadAdds, removeKeptThread } from "../sharedMail/threadSharing.js";
+import { reconcileThreadAdds, removeKeptThread } from "../sharedMail/threadSharing.js";
+import { openSharedMailSource } from "../sharedMail/sharedMailStore.js";
+import { upsertMailThreadLink } from "../../projectTransfer/personalSpaceLinksStore.js";
+import { asSharedMailWriter } from "../sharedMail/sharedMailWriter.js";
 import { readThreadWithAliases } from "../sharedMail/personalConversation.js";
 import { createMailThreadTaskCreateRouteHandler } from "../mailThreadTaskRouteHandlers.js";
 import { mailGlobalSearchGroup } from "../mailGlobalSearchGroup.js";
 import { reassignThread } from "../mailMessageMetaStore.js";
-import { createMailThreadProjectRemoveRouteHandler } from "../mailThreadRoutes.js";
+import { createMailThreadDetailRouteHandler, createMailThreadProjectRemoveRouteHandler } from "../mailThreadRoutes.js";
 import { saveSpaceMailAttachment } from "../sharedMail/spaceReads.js";
 import { detachUsersFromSpaces } from "../../tenancy/spaceMemberErasure.js";
 import { handleTenantPurgeTask } from "../../tenancy/tenantPurgeJob.js";
@@ -171,6 +178,8 @@ interface Sent {
   date?: Date;
   /** A stored attachment `plan.pdf` of its own. */
   file?: boolean;
+  /** What that attachment holds; `PDF` otherwise. */
+  fileText?: string;
 }
 
 function receive(member: Member, sent: Sent): Promise<{ emailId: string; threadId: string }> {
@@ -196,7 +205,7 @@ function receive(member: Member, sent: Sent): Promise<{ emailId: string; threadI
                     contentType: "application/pdf",
                     contentId: null,
                     disposition: "attachment" as const,
-                    openStream: () => Readable.from([PDF]),
+                    openStream: () => Readable.from([sent.fileText === undefined ? PDF : Buffer.from(sent.fileText)]),
                   },
                 ]
               : [],
@@ -738,7 +747,7 @@ describe("the mail of a shared project", () => {
         WHERE t.identifier = 'shareMailReply'`,
     );
     expect(rows).toHaveLength(1);
-    await inMember(owner, () => handleShareMailReplyTask(pool, rows[0]?.payload.payload));
+    await runAnswer(owner, rows[0]?.payload.payload);
     if (!sent.threadId) throw new Error("The sent message has no thread");
     await runShare(owner, sent.threadId);
 
@@ -749,6 +758,323 @@ describe("the mail of a shared project", () => {
       createMailDraftReadRouteHandler(pool)({ ...replyContext(owner), params: { id: created.body.id }, body: null }),
     );
     expect(read.body.replyTo).toEqual({ ...replyTo, projectIds: [project] });
+  });
+
+  /** Attaches a stored file of the member's own to the draft. */
+  async function attach(member: Member, draftId: string, filename: string): Promise<void> {
+    const storageKey = `${member.tenantId}/${randomUUID()}`;
+    const { byteSize, contentHash } = await new LocalFsBlobStorageWriter(filesRoot).writeStream(
+      storageKey,
+      Readable.from([Buffer.from(`%PDF-1.4 ${filename}`)]),
+    );
+    const file = await inMember(member, () =>
+      withTransaction(pool, async (client) => {
+        const blob = await findOrCreateBlob(client, {
+          mimeType: "application/pdf",
+          byteSize,
+          storageKey,
+          contentHash,
+        });
+        const { filesDatabaseId } = await resolveMailModuleIds(client);
+        return createItemWithClient(client, {
+          databaseId: filesDatabaseId,
+          properties: { name: filename, file: { blobId: blob.id } },
+        });
+      }),
+    );
+    await inMember(member, () =>
+      createMailDraftAttachmentAddRouteHandler(pool, { maxFileSizeBytes: 1_000_000 })({
+        ...replyContext(member),
+        params: { id: draftId },
+        body: { fileItemId: file.id },
+      }),
+    );
+  }
+
+  const runAnswer = (member: Member, payload: unknown) =>
+    inMember(member, () => handleShareMailReplyTask(pool, { providers: providers(member) }, payload));
+
+  /** Sends an answer of the member to the message of the space; its job is queued and not run. */
+  async function sendAnswer(member: Member, emailId: string, body: string, attachment?: string) {
+    const created = await inMember(member, () =>
+      createMailDraftCreateRouteHandler(pool)({
+        ...replyContext(member),
+        body: { mailboxId: member.mailbox.id, mode: "reply", body, replyTo: { spaceId, emailId } },
+      }),
+    );
+    if (attachment !== undefined) await attach(member, created.body.id, attachment);
+    const files = new LocalFsBlobStorageWriter(filesRoot);
+    const sent = await inMember(member, () =>
+      sendMailDraft(pool, created.body.id, {
+        transports: transportFor(recordingTransport()),
+        attachmentStorage: { files, mailAttachments: new LocalFsBlobStorageWriter(mailRoot) },
+      }),
+    );
+    if (!sent.threadId) throw new Error("The sent message has no thread");
+    const payload = { spaceId, emailId, draftItemId: created.body.id };
+    return { threadId: sent.threadId, draftItemId: created.body.id, payload };
+  }
+
+  /** Every job a sent answer and what it queues end in. */
+  async function runAnswerJobs(member: Member, answer: { threadId: string; payload: unknown }): Promise<void> {
+    await runAnswer(member, answer.payload);
+    for (const job of await takeShareJobs()) {
+      await inMember(member, () => handleShareMailThreadTask(pool, { providers: providers(member) }, job));
+    }
+    await runSpaceJobs();
+  }
+
+  const firstKeptMessage = async () => {
+    const [first] = (await threadDetail(owner)).messages;
+    if (!first) throw new Error("No message");
+    return first.emailId;
+  };
+
+  const keptBodies = async (member = editor) =>
+    (await threadDetail(member)).messages.map((message) => message.bodyText.split("\n")[0]);
+
+  const projectsNamed = async (member: Member, threadId: string) => {
+    const read = await inMember(member, () =>
+      createMailThreadDetailRouteHandler(pool)({
+        params: { threadId },
+        req: {},
+      }),
+    );
+    return read.body.spaceProjects;
+  };
+
+  describe("the sent answer of a member who has the conversation too", () => {
+    /** The owner's own mailbox has the first message and one the project has not. */
+    async function ownCopy() {
+      await shared();
+      await receive(owner, { id: "<1@x.test>", day: 1, body: "first about the hedge" });
+      const side = await receive(owner, {
+        id: "<side@x.test>",
+        day: 4,
+        refs: ["<1@x.test>"],
+        body: "private remark about the fence",
+        file: true,
+        fileText: "%PDF-1.4 drawing of the fence",
+      });
+      await admin.query("UPDATE mail_attachments SET filename = 'secret-fence.pdf' WHERE message_item_id = $1", [
+        side.emailId,
+      ]);
+      await admin.query(
+        "UPDATE items SET properties = jsonb_set(properties, '{name}', '\"Fence costs\"') WHERE id = $1",
+        [side.emailId],
+      );
+      return side.threadId;
+    }
+
+    it("brings the answer alone, with its own attachment, and no other message of theirs", async () => {
+      await ownCopy();
+      const answer = await sendAnswer(owner, await firstKeptMessage(), "my answer", "answer.pdf");
+      const before = await keptBodies();
+      const attachmentRows = async () => (await spaceRows()).filter((row) => row.startsWith("mail_attachments"));
+      const attachments = (await attachmentRows()).length;
+
+      await runAnswerJobs(owner, answer);
+
+      expect((await keptBodies()).sort()).toEqual([...before, "my answer"].sort());
+      const rows = (await spaceRows()).join("\n");
+      expect(rows).not.toContain("private remark");
+      expect(rows).not.toContain("Fence costs");
+      expect(rows).not.toContain("secret-fence");
+      for (const name of await readdir(filesRoot, { recursive: true, withFileTypes: true })) {
+        if (name.isFile() && name.parentPath.includes(spaceId)) {
+          expect(await readFile(join(name.parentPath, name.name), "utf8")).not.toContain("drawing of the fence");
+        }
+      }
+      const replied = (await threadDetail(editor)).messages.find((message) => message.bodyText.startsWith("my answer"));
+      expect(replied?.attachments.map((attachment) => attachment.filename)).toEqual(["answer.pdf"]);
+
+      await runAnswer(owner, answer.payload);
+      expect((await keptBodies()).filter((body) => body === "my answer")).toHaveLength(1);
+      expect(await attachmentRows()).toHaveLength(attachments + 1);
+    });
+
+    it("leaves a later message of theirs out and names no project on their thread", async () => {
+      const own = await ownCopy();
+      const answer = await sendAnswer(owner, await firstKeptMessage(), "my answer");
+      await runAnswerJobs(owner, answer);
+
+      await receive(owner, { id: "<later@x.test>", day: 9, refs: ["<1@x.test>"], body: "later remark" });
+      await runShare(owner, own);
+
+      expect(await keptBodies()).not.toContain("later remark");
+      expect((await spaceRows()).join("\n")).not.toContain("later remark");
+      expect(await projectsNamed(owner, own)).toEqual([]);
+      expect(await projectsNamed(owner, answer.threadId)).toEqual([]);
+    });
+
+    const newProject = () =>
+      runInTenant(spaceId, async () => {
+        const database = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "projects"));
+        if (!database) throw new Error("No Projects database");
+        const made = await createChokePoint(pool).createItem({
+          databaseId: database.id,
+          properties: { name: "House" },
+        });
+        return made.id;
+      });
+
+    const bodiesAt = async (projectId: string) => {
+      const { threads } = await inSpaceAs(editor, () =>
+        listSpaceMailThreads(pool, new URL(`http://x/?projectId=${projectId}`)),
+      );
+      const bodies: string[] = [];
+      for (const { threadId } of threads) {
+        const detail = await inSpaceAs(editor, () =>
+          getSpaceMailThreadDetail(pool, { spaceId, userId: editor.userId, role: "editor" }, threadId, false),
+        );
+        bodies.push(...detail.messages.map((message) => message.bodyText.split("\n")[0] ?? ""));
+      }
+      return bodies;
+    };
+
+    const takeOut = async (projectId: string) => {
+      const [thread] = (await listThreads(owner)).threads;
+      if (!thread) throw new Error("No thread in the space");
+      await inSpaceAs(owner, () => removeKeptThread(pool, { threadId: thread.threadId, projectId }));
+    };
+
+    it.each(["has no conversation of theirs", "had added it to the project before"] as const)(
+      "is there once for a sender who %s",
+      async (which) => {
+        await shared();
+        if (which === "had added it to the project before") {
+          const own = await receive(owner, { id: "<1@x.test>", day: 1, body: "first about the hedge" });
+          await share(owner, own.threadId);
+          await runShare(owner, own.threadId);
+        }
+        await takeShareJobs();
+        const answer = await sendAnswer(owner, await firstKeptMessage(), "my answer");
+
+        await runAnswerJobs(owner, answer);
+
+        expect((await keptBodies()).filter((body) => body === "my answer")).toHaveLength(1);
+        expect((await listThreads(editor)).threads).toHaveLength(1);
+      },
+    );
+
+    it("is in both projects of the answered thread, and stays in one when the thread leaves the other", async () => {
+      const threadId = await shared();
+      const house = await newProject();
+      await share(editor, threadId, house);
+      await runShare(editor, threadId);
+      const answer = await sendAnswer(owner, await firstKeptMessage(), "my answer");
+      await runAnswerJobs(owner, answer);
+
+      expect(await bodiesAt(project)).toContain("my answer");
+      expect(await bodiesAt(house)).toContain("my answer");
+      await takeOut(project);
+      await runSpaceJobs();
+
+      expect(await bodiesAt(project)).toEqual([]);
+      expect(await bodiesAt(house)).toContain("my answer");
+    });
+
+    it("keeps the files of the answer when the sender's own thread brings it first", async () => {
+      const threadId = await shared();
+      const house = await newProject();
+      await share(editor, threadId, house);
+      await runShare(editor, threadId);
+      const own = await receive(owner, { id: "<1@x.test>", day: 1, body: "first about the hedge" });
+      await share(owner, own.threadId);
+      await runShare(owner, own.threadId);
+      await takeShareJobs();
+      const answer = await sendAnswer(owner, await firstKeptMessage(), "my answer", "answer.pdf");
+
+      await runShare(owner, answer.threadId);
+      await runAnswerJobs(owner, answer);
+
+      expect(await bodiesAt(house)).toContain("my answer");
+      const replied = (await threadDetail(editor)).messages.filter((message) =>
+        message.bodyText.startsWith("my answer"),
+      );
+      expect(replied.map((message) => message.attachments.map((attachment) => attachment.filename))).toEqual([
+        ["answer.pdf"],
+      ]);
+    });
+
+    it("adds nothing to a thread that was taken out before the job ran", async () => {
+      await shared();
+      const answer = await sendAnswer(owner, await firstKeptMessage(), "my answer", "answer.pdf");
+      await takeOut(project);
+
+      await runAnswerJobs(owner, answer);
+
+      expect(await mailRows()).toEqual([]);
+      expect(await filesUnder(filesRoot)).toHaveLength(1);
+    });
+
+    it("leaves nothing of the answer behind once the thread is taken out", async () => {
+      await shared();
+      const answer = await sendAnswer(owner, await firstKeptMessage(), "my answer", "answer.pdf");
+      await runAnswerJobs(owner, answer);
+
+      await takeOut(project);
+      await runSpaceJobs();
+
+      expect(await mailRows()).toEqual([]);
+      // The member's own attached file alone.
+      expect(await filesUnder(filesRoot)).toHaveLength(1);
+    });
+
+    it("opens the removed source again for a new answer while another member added the conversation again", async () => {
+      const threadId = await shared();
+      const house = await newProject();
+      await share(editor, threadId, house);
+      await runShare(editor, threadId);
+      await runAnswerJobs(owner, await sendAnswer(owner, await firstKeptMessage(), "my answer"));
+      await takeOut(project);
+      await share(editor, threadId);
+      await runShare(editor, threadId);
+
+      const second = await sendAnswer(owner, await firstKeptMessage(), "my second answer");
+      await runAnswerJobs(owner, second);
+      await runSpaceJobs();
+
+      expect(await bodiesAt(project)).toContain("my second answer");
+      const { rows } = await admin.query(
+        `SELECT 1 FROM shared_mail_sources WHERE tenant_id = $1 AND user_id = $2 AND project_item_id = $3
+            AND removed_at IS NULL`,
+        [spaceId, owner.userId, project],
+      );
+      expect(rows).toHaveLength(1);
+    });
+
+    it.each([
+      ["gets nothing", false],
+      ["gets its source after an add the person asked for anew", true],
+    ] as const)("a pending link of an answer's whole thread %s", async (_outcome, askedAnew) => {
+      await shared();
+      const [kept] = (await listThreads(owner)).threads;
+      const own = await receive(owner, { id: "<a@x.test>", day: 9, body: "my own remark" });
+      const link = await inMember(owner, () =>
+        withTransaction(pool, async (client) => {
+          const thread = await readThreadWithAliases(client, own.threadId);
+          if (!thread) throw new Error("No thread");
+          const written = { threadItemId: thread.itemId, spaceId, projectId: project };
+          await upsertMailThreadLink(client, written);
+          return written;
+        }),
+      );
+      await admin.query(
+        `UPDATE personal_space_links SET metadata = metadata || jsonb_build_object('intoThreadId', $2::text)
+          WHERE tenant_id = $1`,
+        [owner.tenantId, kept?.threadId],
+      );
+      if (askedAnew) await inMember(owner, () => withTransaction(pool, (client) => upsertMailThreadLink(client, link)));
+
+      await runShare(owner, own.threadId);
+
+      const { rows: links } = await admin.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [
+        owner.tenantId,
+      ]);
+      expect(links).toHaveLength(askedAnew ? 1 : 0);
+      expect((await spaceRows()).join("\n").includes("my own remark")).toBe(askedAnew);
+    });
   });
 
   it("ends the job of an answer whose project was trashed meanwhile", async () => {
@@ -764,9 +1090,7 @@ describe("the mail of a shared project", () => {
     await inMember(owner, () => sendMailDraft(pool, created.body.id, sendAdapters(transportFor(recordingTransport()))));
     await admin.query("UPDATE items SET deleted_at = now() WHERE id = $1", [project]);
 
-    await inMember(owner, () =>
-      handleShareMailReplyTask(pool, { spaceId, emailId: first.emailId, draftItemId: created.body.id }),
-    );
+    await runAnswer(owner, { spaceId, emailId: first.emailId, draftItemId: created.body.id });
 
     const { rows } = await admin.query("SELECT 1 FROM shared_mail_sources WHERE source_thread_id <> $1", [threadId]);
     expect(rows).toHaveLength(0);
@@ -1037,9 +1361,11 @@ describe("the mail of a shared project", () => {
 
     const answer = await draft(viewer, "reply");
     await send(viewer, answer.body.id);
+    const before = await spaceRows();
     for (const job of await replyJobs()) {
-      await inMember(viewer, () => handleShareMailReplyTask(pool, job.payload.payload));
+      await runAnswer(viewer, job.payload.payload);
     }
+    expect(await spaceRows()).toEqual(before);
     expect(
       (await admin.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [viewer.tenantId])).rows,
     ).toEqual([]);
@@ -1647,28 +1973,6 @@ describe("the mail of a shared project", () => {
     expect((await threadDetail(owner)).messages).toHaveLength(4);
   });
 
-  it("gives an answer nothing when its thread was taken out of the project before the source was opened", async () => {
-    const threadId = await shared();
-    const [thread] = (await listThreads(owner)).threads;
-    const answer = await receive(owner, { id: "<a@x.test>", day: 9, body: "my answer" });
-    await unshare(editor, threadId);
-
-    const added = await inMember(owner, () =>
-      addThreadToSpaceProject(pool, {
-        userId: owner.userId,
-        requestedThreadId: answer.threadId,
-        spaceId,
-        projectId: project,
-        intoThreadId: thread?.threadId ?? "",
-      }),
-    );
-    await runSpaceJobs();
-
-    expect(added).toBeNull();
-    expect(await links(owner)).toEqual([]);
-    expect(await mailRows()).toEqual([]);
-  });
-
   it("marks a mail with an instruction in it when its task is named", async () => {
     const { threadId } = await receive(editor, {
       id: "<i@x.test>",
@@ -1725,17 +2029,21 @@ describe("the mail of a shared project", () => {
         return made.id;
       });
 
-    /** Adds the thread into the kept one, as the sent answer's job does. */
-    const addInto = (member: Member, threadId: string, intoThreadId: string, projectId = project) =>
-      inMember(member, () =>
-        addThreadToSpaceProject(pool, {
-          userId: member.userId,
-          requestedThreadId: threadId,
-          spaceId,
-          projectId,
-          intoThreadId,
-        }),
+    /** Adds the thread into the kept one, as an add of a thread whose messages that one holds does. */
+    async function addInto(member: Member, threadId: string, keptId: string, projectId = project): Promise<void> {
+      await runInTenant(spaceId, () =>
+        asSharedMailWriter(() =>
+          withTransaction(pool, (client) =>
+            openSharedMailSource(
+              client,
+              { threadId: keptId, userId: member.userId, sourceThreadId: threadId, projectId },
+              new Date().toISOString(),
+            ),
+          ),
+        ),
       );
+      await share(member, threadId, projectId);
+    }
 
     const answer = (word: string, day: number, file = false) =>
       receive(editor, { id: `<${word}@x.test>`, day, body: `answer ${word}`, file });

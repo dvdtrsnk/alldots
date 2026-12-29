@@ -988,11 +988,10 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   of their account does not reach it. Such a source has no link in the personal tenant and `mine` leaves it out; taking
   out, another member adding the same conversation, the erasure of the mover's account and the end of the sharing treat
   it as any other. The thread's `Threads.project` edges in the target are those of all its live sources.
-- Apart from the sources a move between two shared projects makes for the mover, a source is made or reopened only by an
-  add: `PUT /api/mail/threads/:threadId/space-project` with
-  `{ spaceId, projectId, dryRun? }` (personal only), the `shareMailReply` job, which adds a sent answer's thread the same
-  way, the settle step `shareProjectMail` of a project share (as its owner), and `shareMailThread` when it finishes such
-  an add. An owner or editor of the space may call it; a viewer is 403
+- Apart from the sources a move between two shared projects makes for the mover and those of a sent answer (described
+  below with `POST /api/mail/drafts`), a source is made or reopened only by an add: `PUT /api/mail/threads/:threadId/space-project` with
+  `{ spaceId, projectId, dryRun? }` (personal only), the settle step `shareProjectMail` of a project share (as its
+  owner), and `shareMailThread` when it finishes such an add. An owner or editor of the space may call it; a viewer is 403
   `space_read_only`, a user who is no member 404, anything but a live project of the space 400 on `projectId`, a thread
   with no message to share 409 `mail_thread_not_shareable`. `dryRun` answers `{ preview: { messages, attachments,
   attachmentBytes, attachmentsKnown } }` and writes nothing. One transaction of the personal tenant writes the link (a
@@ -1001,9 +1000,10 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   It answers `{ threadId, spaceProject, spaceProjects }`, and 409 `mail_thread_link_changed` when a take-out since the
   add was asked for undid it: a removed source is the memory of that until its link is deleted.
 - The job first makes the two sides agree. A pending link gets its source while the user may keep mail there, and is
-  deleted otherwise, or when the thread or the project cannot be shared. A live source whose link is gone is taken out,
-  unless its user is no member of the space any more. A pointer a project move left behind is not pending until an add is asked for it, and a
-  withdrawn add leaves it a plain pointer.
+  deleted otherwise, or when the thread or the project cannot be shared. A stored pending link with
+  `metadata.intoThreadId`, which nothing writes, gets no source: it is withdrawn without one and confirmed with one. A live
+  source whose link is gone is taken out, unless its user is no member of the space any more. A pointer a project move
+  left behind is not pending until an add is asked for it, and a withdrawn add leaves it a plain pointer.
 - The job runs in the adder's personal tenant and writes in the space as that member, the membership and role read `FOR
   SHARE` in each transaction. It copies 50 messages per transaction and copies bytes to a blob of the space, checked against the source's size and hash, flushed and renamed, after a check of the free space. A message
   is the same one as a kept one by Message-ID, sender address and date: it is not copied again, the thread gets a
@@ -1015,7 +1015,7 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   missing. `messageNotFound` and `attachmentTooLarge` are not retried by the job that met them; a message that is
   gone is asked for once more by the job a later sync queues, so one restored from Trash gets its text.
 - A commit that puts a message into a linked thread, or merges threads, queues the job for every linked space. The job
-  makes a source only for a pending link: with the source removed or missing, the user no owner or editor any more, or
+  makes a source only for a pending link without that key: with the source removed or missing, the user no owner or editor any more, or
   the space not active, nothing is added. A message the provider deleted stays. A personal merge moves the links and the sources to the
   surviving thread and folds a source held twice.
 - Taking out: `DELETE /api/mail/threads/:threadId/space-project?spaceId=&projectId=` (personal; without both parameters every
@@ -1035,7 +1035,7 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   same way, each of these messages that no row holds any more. While that would leave a thread with a live source and no
   message, because the other conversation is not copied yet, nothing is written and the job is tried again; while that
   conversation is never copied, these messages stay. A source
-  without a thread in the member's tenant (purged, or made by a move) gives no ids, nor does a message purged there, so
+  without a thread in the member's tenant (purged, or made by a move or a sent answer) gives no ids, nor does a message purged there, so
   these messages stay while the member has another live source. A move between two shared projects that carries the
   mover's own removed source queues the job in the target. A project move or an end of the sharing that runs before the
   job takes the messages of another member's removal along, a move to the mover and a return to the owner.
@@ -1088,8 +1088,15 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   of the message of its `itemId`, `null` for the ingest's `<no-message-id-…>` stand-ins.
 - `POST /api/mail/drafts` (personal) takes `replyTo: { spaceId, emailId }` from a member: a draft of the member's own
   mailbox with subject, quoted text and recipients, and `In-Reply-To` for an answer. Every read of the draft answers
-  `replyTo` with `projectIds` while the member can still read the source. When an answer (not a forward) is sent, its
-  thread is added to the same projects for an owner or editor; a viewer's is not.
+  `replyTo` with `projectIds` while the member can still read the source. When an answer (not a forward) is sent, the
+  `shareMailReply` job copies that message alone, with its text and the files attached to its draft (so does `shareMailThread` when it copies it first), into the answered
+  thread for an owner or editor; a viewer's is not copied. The rest of the sender's own thread stays theirs, also what
+  arrives later. For each live project of the answered thread the job opens, or reopens, a source of the sender whose
+  `source_thread_id` is the kept thread, and it writes a message row with the kept message's own id as
+  `source_email_id`: like those of a move between two shared projects they stand for nothing in the sender's tenant, so
+  no link is written and no later job copies for them. A project where the sender has a live source of the answer's own
+  thread, or of one merged with it, is left to that thread's job. An answered thread that was taken out meanwhile gets
+  nothing.
 - Kept mail is content of other people wherever a model gets it (`mail.thread.get` carries the notice). A new kept
   message starts no agent, and its addresses, subject and body never become notification text of another member.
 - The list, its changes and the detail of a personal thread carry `spaceProjects: { spaceId, projectId }[]` and

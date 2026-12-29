@@ -325,25 +325,23 @@ export interface MailThreadLink {
 /**
  * Writes the link of an add that is asked for now (`metadata.askedAt`), so an older removal leaves it, while its place
  * among the thread's links stays. A row no add had written is the `pointer` a project's move left, and stays marked so.
- * It is `pending` until the space has the source; `intoThreadId` is the kept thread an
- * answer joins. `inserted` is `false` when the link was there already.
+ * It is `pending` until the space has the source. `inserted` is `false` when the link was there already.
  */
 export async function upsertMailThreadLink(
   client: PoolClient,
   link: MailThreadLink,
-  intoThreadId?: string,
 ): Promise<{ inserted: boolean; askedAt: string }> {
   const { rows } = await client.query<{ inserted: boolean; asked_at: string }>(
     `INSERT INTO personal_space_links
        (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
      VALUES ('threads', 'project', app_tenant_default(), $1, $2, $3,
-             jsonb_strip_nulls(jsonb_build_object('askedAt', now(), 'pending', true, 'intoThreadId', $4::uuid)))
+             jsonb_build_object('askedAt', now(), 'pending', true))
      ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO UPDATE
        SET metadata = (personal_space_links.metadata - 'intoThreadId') || EXCLUDED.metadata || CASE
          WHEN personal_space_links.metadata ? 'pointer' OR NOT personal_space_links.metadata ? 'askedAt'
          THEN '{"pointer": true}'::jsonb ELSE '{}'::jsonb END
      RETURNING (xmax = 0) AS inserted, metadata->>'askedAt' AS asked_at`,
-    [link.threadItemId, link.spaceId, link.projectId, intoThreadId ?? null],
+    [link.threadItemId, link.spaceId, link.projectId],
   );
   const [row] = rows;
   if (row === undefined) throw new Error("A mail thread link was not written");
@@ -354,26 +352,23 @@ export async function upsertMailThreadLink(
 export interface PendingMailThreadLink {
   projectId: string;
   askedAt: string;
-  intoThreadId?: string;
+  /** The add of a sent answer's whole thread: its link has `metadata.intoThreadId`. */
+  answer: boolean;
 }
 
 export async function listPendingMailThreadLinks(
   client: PoolClient,
   filter: { threadItemId: string; spaceId: string },
 ): Promise<PendingMailThreadLink[]> {
-  const { rows } = await client.query<{ item_b: string; asked_at: string; into_thread_id: string | null }>(
-    `SELECT item_b, metadata->>'askedAt' AS asked_at, metadata->>'intoThreadId' AS into_thread_id
+  const { rows } = await client.query<{ item_b: string; asked_at: string; answer: boolean }>(
+    `SELECT item_b, metadata->>'askedAt' AS asked_at, metadata ? 'intoThreadId' AS answer
        FROM personal_space_links
       WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
         AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id = $2 AND metadata ? 'pending'
       ORDER BY created_at, id`,
     [filter.threadItemId, filter.spaceId],
   );
-  return rows.map((row) => ({
-    projectId: row.item_b,
-    askedAt: row.asked_at,
-    ...(row.into_thread_id === null ? {} : { intoThreadId: row.into_thread_id }),
-  }));
+  return rows.map((row) => ({ projectId: row.item_b, askedAt: row.asked_at, answer: row.answer }));
 }
 
 /** Ends the pending state of the add `askedAt` names; a later one stays pending. `false` when there is no link. */

@@ -1356,8 +1356,13 @@ const cases: Record<string, TaskCase> = {
         tenant,
         `SELECT count(*)::int AS links FROM personal_space_links WHERE item_b_tenant_id = $1`,
         [str(payload, "spaceId")],
-        [{ links: 1 }],
+        [{ links: 0 }],
       );
+      const { rows } = await adminPool.query(
+        "SELECT count(*)::int AS messages FROM mail_message_meta WHERE tenant_id = $1",
+        [str(payload, "spaceId")],
+      );
+      expect(rows).toEqual([{ messages: 2 }]);
     },
   },
   [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: {
