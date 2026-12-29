@@ -205,6 +205,8 @@ export interface Taken {
   releasedKeys: readonly string[];
   /** The members of the item that go into the target project. */
   attached: ItemSet["members"];
+  /** `ProjectSet.withheldEdgeIds` of what leaves. */
+  withheldEdgeIds: ReadonlySet<string>;
 }
 
 /** Takes what leaves the space of the transfer with the item, in the scope of that space. */
@@ -236,7 +238,7 @@ export async function takeItem(
   const releasedKeys = await releaseBlobs(client, content);
   await publishSyncReset(client);
   await enqueueRemindersResync(client, transfer.spaceTenantId);
-  return { content, relations, health, releasedKeys, attached };
+  return { content, relations, health, releasedKeys, attached, withheldEdgeIds: item.set.withheldEdgeIds };
 }
 
 /** Deletes the space's rows of the files that left and that nothing staying there names, and answers their keys. */

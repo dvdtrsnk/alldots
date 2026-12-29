@@ -37,7 +37,14 @@ const places = z.object({
   ),
 });
 const copies = z.object({
-  copies: z.array(z.object({ kind: z.string(), originalId: z.uuid(), copyId: z.uuid() })),
+  copies: z.array(
+    z.object({
+      kind: z.string(),
+      originalId: z.uuid(),
+      copyId: z.uuid(),
+      projects: z.array(z.object({ id: z.uuid(), name: z.string(), color: z.string().nullable() })),
+    }),
+  ),
 });
 const links = z.object({
   links: z.array(
@@ -68,7 +75,7 @@ describe("a shared project in a person's own list", () => {
   }
 
   /** A project with two areas, a subproject and a parent of the owner's own, shared with an editor. */
-  async function shared() {
+  async function shared(fill?: (owner: Person, projectId: string) => Promise<void>) {
     const [owner, editor] = [await harness.newPerson(), await harness.newPerson()];
     const project = await harness.newProject(owner);
     const areas = [await areaOf(owner, "Home"), await areaOf(owner, "Hobby")];
@@ -83,6 +90,7 @@ describe("a shared project in a person's own list", () => {
         propertiesPatch: { tags: areas },
       }),
     );
+    await fill?.(owner, project.id);
     const share = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, project.id, editor);
     const read = async (who: Person) =>
       places.parse((await harness.call(who, "GET", "/api/shared-projects/places")).body).places;
@@ -723,6 +731,97 @@ describe("a shared project in a person's own list", () => {
     const thread = await make(owner, "threads", {});
     const linked = await harness.call(owner, "PUT", `/api/items/${thread}/relations/project/${project.id}`, {});
     expect(linked).toMatchObject({ status: 409, body: { error: { code: "item_link_elsewhere" } } });
+  });
+
+  it("lists a person once when everybody sees a copy of them where the own link leads", async () => {
+    const { owner, project } = await shared();
+    const carol = await make(owner, "people", { name: "Carol" });
+    const dan = await make(owner, "people", { name: "Dan" });
+    const linkTo = (method: "PUT" | "DELETE", person: string, key: string, target: string) =>
+      harness.call(owner, method, `/api/items/${person}/relations/${key}/${target}`, method === "PUT" ? {} : undefined);
+    const listed = async () => {
+      const answer = await harness.call(owner, "GET", `/api/projects/${project.id}/personal-links`);
+      return links
+        .parse(answer.body)
+        .links.flatMap((group) => (group.databaseKey === "people" ? group.items.map((item) => item.id) : []))
+        .sort();
+    };
+    expect((await linkTo("PUT", carol, "projects", project.id)).status).toBe(200);
+    expect((await linkTo("PUT", dan, "tasks", project.dig)).status).toBe(200);
+    expect(await listed()).toEqual([carol, dan].sort());
+
+    const brought = await harness.call(owner, "POST", `/api/shared-projects/${project.id}/copies`, { itemId: carol });
+    const { copy } = z.object({ copy: z.object({ itemId: z.uuid() }) }).parse(brought.body);
+    expect((await linkTo("PUT", copy.itemId, "projects", project.id)).status).toBe(200);
+    expect(await listed()).toEqual([dan]);
+
+    expect((await linkTo("PUT", carol, "tasks", project.dig)).status).toBe(200);
+    expect(await listed()).toEqual([carol, dan].sort());
+    expect((await linkTo("DELETE", carol, "tasks", project.dig)).status).toBe(200);
+
+    expect((await linkTo("DELETE", copy.itemId, "projects", project.id)).status).toBe(200);
+    expect(await listed()).toEqual([carol, dan].sort());
+    expect((await linkTo("PUT", copy.itemId, "projects", project.id)).status).toBe(200);
+    expect(await listed()).toEqual([dan]);
+
+    const transfer = await endShare(harness.runtimePool, owner, project.id);
+    await runTransferStrictly(harness.runtimePool, transfer.id);
+    const { rows } = await harness.adminPool.query(
+      "SELECT 1 FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+      [owner.tenantId, carol, project.id],
+    );
+    expect(rows).toHaveLength(1);
+    const pointers = await harness.adminPool.query(
+      "SELECT 1 FROM personal_space_links WHERE tenant_id = $1 AND $2 IN (item_a, item_b)",
+      [owner.tenantId, carol],
+    );
+    expect(pointers.rows).toEqual([]);
+  });
+
+  it("names on each copy the projects of the space it is linked to, to the member who brought it", async () => {
+    // A file used outside the project too is copied by the sharing, linked as the original is.
+    let file = "";
+    const { owner, editor, project, child, spaceId } = await shared(async (who, projectId) => {
+      file = await make(who, "files", { name: "Plan" });
+      await who.world.link("files", "projects", file, projectId);
+      await who.world.link("tasks", "files", await make(who, "tasks", { name: "Mine" }), file);
+    });
+    const bring = async (who: Person, database: string, name: string) => {
+      const itemId = await make(who, database, { name });
+      const answer = await harness.call(who, "POST", `/api/shared-projects/${project.id}/copies`, { itemId });
+      expect(answer.status).toBe(200);
+      const { copy } = z.object({ copy: z.object({ itemId: z.uuid() }) }).parse(answer.body);
+      return { original: itemId, copy: copy.itemId };
+    };
+    const space = `/api/spaces/${spaceId}`;
+    const linkInSpace = async (who: Person, itemId: string, key: string, target: string) => {
+      const answer = await harness.call(who, "PUT", `${space}/api/items/${itemId}/relations/${key}/${target}`, {});
+      expect(answer.status).toBe(200);
+    };
+    const person = await bring(owner, "people", "Carol");
+    const company = await bring(owner, "companies", "Nursery");
+    const loose = await bring(owner, "people", "Loose");
+    const record = await bring(owner, "healthRecords", "Checkup");
+    const mine = await bring(editor, "people", "Editor's friend");
+    await linkInSpace(owner, person.copy, "projects", project.id);
+    await linkInSpace(owner, company.copy, "projects", child);
+    await linkInSpace(editor, mine.copy, "projects", project.id);
+
+    const projectsOfCopies = async (who: Person) =>
+      Object.fromEntries(
+        copies
+          .parse((await harness.call(who, "GET", "/api/shared-projects/copies")).body)
+          .copies.map((copy) => [copy.originalId, copy.projects]),
+      );
+    const root = { id: project.id, name: "Garden", color: null };
+    const own = await projectsOfCopies(owner);
+    expect(own[person.original]).toEqual([root]);
+    expect(own[company.original]).toEqual([expect.objectContaining({ id: child, name: "Beds" })]);
+    expect(own[file]).toEqual([root]);
+    expect(own[loose.original]).toEqual([]);
+    expect(own[record.original]).toEqual([root]);
+    expect(Object.keys(own)).not.toContain(mine.original);
+    expect(await projectsOfCopies(editor)).toEqual({ [mine.original]: [root] });
   });
 
   it("leaves a health record that is shown to everybody at the project out of the own links", async () => {

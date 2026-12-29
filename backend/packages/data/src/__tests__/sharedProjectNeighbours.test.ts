@@ -369,6 +369,73 @@ describe("a card for a shared project", () => {
     expect(await liveTasks(spaceId)).toEqual([]);
   });
 
+  it.each([{ includeDone: false }, { includeDone: true }])(
+    "offers the subprojects of an own shared project with its space, with includeDone $includeDone",
+    async ({ includeDone }) => {
+      const root = await mail.project("Garden");
+      const sub = await mail.project("Beds");
+      const deeper = await mail.project("Herbs");
+      const archived = await mail.project("Shed");
+      const trashed = await mail.project("Pond");
+      const done = await mail.project("Fence");
+      for (const [parent, child] of [
+        [root, sub],
+        [sub, deeper],
+        [root, archived],
+        [root, trashed],
+        [root, done],
+      ] as const) {
+        await owner.world.addSubproject(parent, child);
+      }
+      const share = await shareWithEditor(admin, pool, owner, root);
+      const space = await spaceWorld(pool, share);
+      const projects = space.databaseId("projects");
+      await asEditor(share, async () => {
+        await space.cp.updateItem({ databaseId: projects, itemId: archived, propertiesPatch: { status: "archived" } });
+        await space.cp.updateItem({ databaseId: projects, itemId: done, propertiesPatch: { status: "done" } });
+        await space.cp.softDeleteItem(projects, trashed);
+      });
+      // A project somebody else owns, of which the owner is an editor.
+      const other = await newShareOwner(admin, pool);
+      const theirs = await other.world.newProject({ name: "Theirs" });
+      const theirSub = await other.world.newProject({ name: "Theirs below" });
+      await other.world.addSubproject(theirs, theirSub);
+      await shareWithEditor(admin, pool, other, theirs, owner);
+      const staying = await mail.project("Kitchen");
+      const cardId = await taskCard(staying);
+
+      const answer = await asOwner(() =>
+        createProposalOptionsRouteHandler(pool)(
+          context(cardId, `/api/proposals/${cardId}/options?field=project${includeDone ? "&includeDone=true" : ""}`),
+        ),
+      );
+      const option = z.object({ id: z.string().nullable(), label: z.string(), spaceId: z.string().nullish() });
+      const { options } = z.object({ body: z.object({ options: z.array(option) }) }).parse(answer).body;
+
+      expect(
+        options
+          .filter((entry) => entry.spaceId === share.spaceId)
+          .map((entry) => entry.label)
+          .sort(),
+      ).toEqual(["Beds", "Garden", "Herbs", ...(includeDone ? ["Fence"] : [])].sort());
+      expect(options.filter((entry) => [theirs, theirSub, trashed, archived].includes(entry.id ?? ""))).toEqual([]);
+
+      await asOwner(() =>
+        createConfirmProposalRouteHandler(pool)({
+          ...context(cardId),
+          body: { space: { spaceId: share.spaceId, projectId: deeper } },
+        }),
+      );
+      const { rows } = await admin.query<{ name: string }>(
+        `SELECT task.properties ->> 'name' AS name FROM item_relations r
+           JOIN items task ON task.id IN (r.item_a, r.item_b) AND task.id <> $1
+          WHERE $1 IN (r.item_a, r.item_b) AND task.tenant_id = $2 AND task.properties ->> 'name' = 'Order soil'`,
+        [deeper, share.spaceId],
+      );
+      expect(rows).toEqual([{ name: "Order soil" }]);
+    },
+  );
+
   it.each([
     { when: "is not the card's project", current: false, offered: [] },
     { when: "is the card's project", current: true, offered: [{ disabled: true }] },

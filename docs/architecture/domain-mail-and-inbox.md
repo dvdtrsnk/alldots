@@ -1479,7 +1479,8 @@ on-demand content and attachment reads and the provider search.
   shared project the person owns, whatever its status, ignoring case and differences in whitespace, waits for a
   clarification (`duplicateProjectName`).
 - The `project` options of a card that may go into a space (_Confirming a card into a space_) include the own shared
-  projects, with their `spaceId`.
+  projects and, at any depth, their live subprojects, with their `spaceId`; what a card can name without `space`, and
+  what the model is offered, stay the shared projects themselves.
 - Returned ids must be members of the request for the relation's exact target database; others are removed,
   and an update/link to a non-member takes the `needsClarification` path.
 

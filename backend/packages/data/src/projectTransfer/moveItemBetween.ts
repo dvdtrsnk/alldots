@@ -305,7 +305,8 @@ async function keepBooks(
   const moved = new Set(itemIds);
   const source: TransferHalf = { client, transfer: { ...transfer, spaceTenantId: sourceSpaceId } };
   const originals = await readOriginals(source);
-  const copies = await copiesForTarget(half, { content, moved, originals, facts, target });
+  const { withheldEdgeIds } = taken;
+  const copies = await copiesForTarget(half, { content, moved, originals, facts, target, withheldEdgeIds });
 
   // An edge between what moves, or to a copy the space has or gets, crosses; any other is the person's pointer.
   const calendar = content.schema.properties.get("events.calendar")?.definition?.id;
@@ -315,7 +316,7 @@ async function keepBooks(
     if (edge.definitionId === calendar || health.originals.has(edge.itemA) || health.originals.has(edge.itemB)) {
       return false;
     }
-    if (here(edge.itemA) && here(edge.itemB)) return true;
+    if (!withheldEdgeIds.has(edge.id) && here(edge.itemA) && here(edge.itemB)) return true;
     const relation = relations.get(edge.definitionId);
     if (!relation || !(moved.has(edge.itemA) || moved.has(edge.itemB))) return false;
     pointers.push({
@@ -438,6 +439,7 @@ async function copiesForTarget(
     originals: ReadonlyMap<string, string>;
     facts: SpaceFacts;
     target: SystemSchema;
+    withheldEdgeIds: ReadonlySet<string>;
   },
 ): Promise<
   Pick<
@@ -446,10 +448,11 @@ async function copiesForTarget(
   >
 > {
   const { client, transfer } = half;
-  const { content, moved, originals, facts, target } = input;
+  const { content, moved, originals, facts, target, withheldEdgeIds } = input;
   const own = await readSystemSchema(client);
   const linked = new Map<string, string>();
   for (const edge of content.edges) {
+    if (withheldEdgeIds.has(edge.id)) continue;
     for (const [end, other] of [
       [edge.itemA, edge.itemB],
       [edge.itemB, edge.itemA],
@@ -484,6 +487,9 @@ async function copiesForTarget(
 
   const fileIds = [...new Set(ofDatabase(requireDatabaseId(own, FILES_MODULE_ID)))].sort();
 
+  // The copy of a file is linked to a company the space has already, though nothing that moves names it.
+  const ofFiles = new Set(await listLinked(client, fileIds, companiesId, facts.copyProjectId));
+
   const reused = new Map<string, string>();
   for (const kind of ["person", "company", "file"] as const) {
     for (const [original, copy] of await listCopies(client, transfer.spaceTenantId, kind)) {
@@ -491,7 +497,9 @@ async function copiesForTarget(
     }
   }
   const reusedCopies = new Map(
-    [...reused].filter(([original]) => [...personIds, ...companyIds, ...fileIds].includes(original)),
+    [...reused].filter(
+      ([original]) => [...personIds, ...companyIds, ...fileIds].includes(original) || ofFiles.has(original),
+    ),
   );
   const set: ProjectSet = {
     rootItemId: transfer.projectItemId,
@@ -502,6 +510,7 @@ async function copiesForTarget(
     fileCopyIds: fileIds.filter((id) => !reusedCopies.has(id)),
     personIds: personIds.filter((id) => !reusedCopies.has(id)),
     companyIds: companyIds.filter((id) => !reusedCopies.has(id)),
+    withheldEdgeIds: new Set(),
     selfPersonId,
     schema: own,
   };

@@ -75,6 +75,8 @@ import {
   runTransferStrictly,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
+import { bringIntoSharedProject } from "../projectTransfer/syncSharedCopy.js";
+import { companiesLinkedTo, linkCompanyByHand, propagateValueLinks } from "../testSupport/companyLinkFixtures.js";
 import {
   copyIn,
   drainSyncJobs,
@@ -364,6 +366,68 @@ describe("a task and a subproject moved between two shared projects", () => {
     await runTransferStrictly(pool, (await endShare(pool, owner, to.project)).id);
     expect(await tenantsOf(filled.main)).toEqual([owner.tenantId]);
     expect(await count("items WHERE tenant_id = $1 AND properties ->> 'name' = 'Adam'", [owner.tenantId])).toBe(1);
+  });
+});
+
+describe("a file that has its company only from the shared project it leaves", () => {
+  it("moves with its task and keeps its id, and the other space learns nothing of the company", async () => {
+    let company = "";
+    let file = "";
+    const { owner, shared, to, filled } = await twoShared(async (person, project) => {
+      company = await item(person, "companies", { name: "Zzsecretcompany" });
+      await person.world.link("projects", "company", project, company);
+      const moved = await task(person, project, { name: "Sow" });
+      file = await fileWith(person, "plan.txt");
+      await person.world.link("tasks", "files", moved, file);
+      await propagateValueLinks(adminPool, pool);
+      return moved;
+    });
+    const [companyCopy] = await companiesLinkedTo(adminPool, file);
+    expect(companyCopy).toBeDefined();
+
+    await moveOut(owner, filled, to.project);
+
+    expect(await tenantsOf(file)).toEqual([to.shared.spaceId]);
+    expect(await companiesLinkedTo(adminPool, file)).toEqual([]);
+    expect(await findStrings(adminPool, to.shared.spaceId, ["Zzsecretcompany", company, companyCopy!])).toEqual([]);
+    expect(await tenantsOf(companyCopy!)).toEqual([shared.spaceId]);
+  });
+});
+
+describe("a new copy of a file made by a move between two shared projects", () => {
+  it("is linked to the copy of its company that the other space has already", async () => {
+    let company = "";
+    let file = "";
+    const { owner, to, filled } = await twoShared(async (person, project) => {
+      company = await item(person, "companies", { name: "Nursery" });
+      file = await fileWith(person, "plan.txt");
+      await person.world.link("tasks", "files", await item(person, "tasks", { name: "Mine" }), file);
+      await linkCompanyByHand(person.world, file, company);
+      const moved = await task(person, project, { name: "Sow" });
+      await person.world.link("tasks", "files", moved, file);
+      return moved;
+    });
+    const brought = await bringIntoSharedProject(pool, owner.tenantId, {
+      userId: owner.userId,
+      projectId: to.project,
+      itemId: company,
+      dryRun: false,
+    });
+    if (!("copy" in brought)) throw new Error("The company was not brought");
+
+    await moveOut(owner, filled, to.project);
+
+    const { rows } = await adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE space_tenant_id = $1 AND original_id = $2",
+      [to.shared.spaceId, file],
+    );
+    expect(await companiesLinkedTo(adminPool, rows[0]!.copy_id)).toEqual([brought.copy.itemId]);
+    expect(
+      await count("project_transfer_copies WHERE space_tenant_id = $1 AND original_id = $2", [
+        to.shared.spaceId,
+        company,
+      ]),
+    ).toBe(1);
   });
 });
 
