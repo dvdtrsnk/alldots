@@ -228,7 +228,9 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   relation writes follow the rules over edges and pointers together; `Threads.project` refuses a target in a space with
   `409 item_link_elsewhere`. `GET /api/projects/:projectId/personal-links` answers the person's own links to a shared
   project and its content, and `GET /api/shared-projects/copies` their originals that have a copy there, both from
-  their personal tenant. A project of a space the person is no member of answers as one that does not exist.
+  their personal tenant. The first leaves out an original only when the space links its copy to every item that the person's
+  own links to it name, a health record by its own rule; the second names on each copy the live projects of the space it is linked
+  to, read with the person's membership. A project of a space the person is no member of answers as one that does not exist.
 - `project_returned_pages` and `project_returned_values` are tenant tables of a personal tenant that say what returned
   projects left at the owner's people and companies.
 - An operation that writes in two tenants, as the hand-off of a task and the confirmation of an
@@ -367,7 +369,9 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
 
 - **Lease.** A run takes the transfer for 5 minutes and renews the lease in the first statement of every transaction in
   which a step writes. That statement locks the row to the commit, so a run whose lease ended writes nothing more. The
-  system task `projectTransferSweep` queues every minute the unfinished transfers without a live lease.
+  system task `projectTransferSweep` queues every minute the unfinished transfers without a live lease. What a step does
+  through the code of mail or of notifications is written in transactions of that code, without the lease, as their jobs
+  and requests write it; the take-outs of mail a move between two shared projects finishes first are such work.
 - **Steps** (`projectTransfer/transferSteps.ts`). Each direction lists its `prepare` steps and its `move`, run while the
   transfer is `preparing`, and its `settle` steps, run once the move has written `settling`. A step may run again at any
   time. A direction without a `move` ends as `failed` with `move_missing`.
@@ -422,7 +426,11 @@ each page, and the trash of an inline database stays in the source (_Documents a
 [data-model-and-writes.md](data-model-and-writes.md#documents-and-their-items)). A conversation that a staying project shows too
 stays in the source and the target gets a copy, as on the way out. People and companies are copied from the
 person's originals, never from the copies of the source; the copies the target has are read before the transaction and
-checked in it, which rolls back and runs again when they differ.
+checked in it, which rolls back and runs again when they differ. No unfinished take-out of mail crosses
+(_Mail of a shared project_ in [domain-mail-and-inbox.md](domain-mail-and-inbox.md)). The step
+`settleTakeOutsBetween` finishes those of the conversations that leave, of every member, as the mail job does: in the
+member's tenant and then in the source, without the run's lease. The transaction of the move takes the purge lock of the
+source, and when a removed source of these conversations is there it moves nothing and leaves the transfer `preparing`.
 A move without files and pages is done in the request; another one, or one the request could
 not finish, is the transfer's job, and the item stays where it is until the commit. While an item's transfer is
 `preparing`, this route refuses to move that item elsewhere, within their own tenant neither; an ordinary relation write

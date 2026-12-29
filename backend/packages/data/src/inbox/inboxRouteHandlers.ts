@@ -633,7 +633,7 @@ export function createProposalOptionsRouteHandler(pool: Pool) {
       throw new ValidationError(`'includeDone' must be ${INCLUDE_DONE_VALUE} when present`, { field: "includeDone" });
     }
     const locale = ctx.identity?.user.locale ?? "en";
-    const sharedProjects = field === "project" ? await readOwnSharedProjects(pool) : [];
+    const sharedProjects = field === "project" ? await readOwnSharedProjects(pool, { subprojects: true }) : [];
     const options = await withTransaction(pool, async (client) =>
       listProposalOptions(
         client,

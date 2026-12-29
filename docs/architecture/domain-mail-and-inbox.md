@@ -978,8 +978,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   removed. `shared_mail_messages` records which member's source message each kept message stands for, and
   `content_error`. No route shows one member another member's source ids.
 - **A move between two shared projects** (`projectTransfer/insertBetween.ts`) makes a conversation the mover's. For every
-  project that moves at which a live source of another member showed it and the mover has no live source of their own, the
-  target gets a live source of the mover whose `source_thread_id` is the id of the kept thread itself; that equality is
+  project that moves at which a live source of another member showed it, the target gets a live source of the mover, next
+  to one of their own thread when they have one, whose `source_thread_id` is the id of the kept thread itself; that equality is
   what tells it from an added one, and a later move, a copy and a merge rename both. Every arriving message for which
   another member has a row in `shared_mail_messages`, or nobody has one, gets a row of the mover with the id of the
   message itself as `source_email_id` and the `content_error` a row of it had. Where the conversation folds into one
@@ -1030,15 +1030,17 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   log tells the devices. `sharedMailSettle` then deletes the link in the adder's tenant and the source; a link asked for
   again after the removal stays.
 - **What one of several threads of a member brought** is erased by `sharedMailSettle`, which reads the message ids of
-  the source thread in the member's tenant. While the source is still that removal and no live source of the member in
-  the kept thread names that thread or one merged with it there, it deletes their rows for those ids and erases, the
-  same way, each of these messages that no row holds any more. While that would leave a thread with a live source and no
-  message, because the other conversation is not copied yet, nothing is written and the job is tried again; while that
-  conversation is never copied, these messages stay. A source
-  without a thread in the member's tenant (purged, or made by a move or a sent answer) gives no ids, nor does a message purged there, so
-  these messages stay while the member has another live source. A move between two shared projects that carries the
-  mover's own removed source queues the job in the target. A project move or an end of the sharing that runs before the
-  job takes the messages of another member's removal along, a move to the mover and a return to the owner.
+  the source thread in the member's tenant. For a source a move or a sent answer made, which stands for nothing there,
+  it takes the messages of the kept thread for which the member has a row naming the message itself. While the source is
+  still that removal and no live source of the member in the kept thread names that thread or one merged with it there,
+  it deletes their rows for those ids and erases, the same way, each of these messages that no row holds any more. While
+  that would leave a thread with a live source and no message, because the other conversation is not copied yet, nothing
+  is written and the job is tried again; while that conversation is never copied, these messages stay. A thread deleted
+  in the member's own tenant gives no ids, nor does a message deleted there, so these messages stay while the member has
+  another live source, and go along with a later move into another shared project, where people who could not read them
+  before can. A move between two shared projects carries no unfinished take-out: it first finishes those of the
+  conversations it carries, or waits, and fails after its last attempt. An end of the sharing and a move out to the
+  person that run before the job take the messages of another member's removal along, to the owner.
 - A member who leaves or becomes a viewer keeps what they added in the space and adds nothing new. Account erasure takes
   every source of the user out first. A space that ends without returning a project takes all of it.
 - **Sharing a project takes its conversations along.** The set is every live thread with a `Threads.project` edge to a
@@ -1479,7 +1481,8 @@ on-demand content and attachment reads and the provider search.
   shared project the person owns, whatever its status, ignoring case and differences in whitespace, waits for a
   clarification (`duplicateProjectName`).
 - The `project` options of a card that may go into a space (_Confirming a card into a space_) include the own shared
-  projects, with their `spaceId`.
+  projects and, at any depth, their live subprojects, with their `spaceId`; what a card can name without `space`, and
+  what the model is offered, stay the shared projects themselves.
 - Returned ids must be members of the request for the relation's exact target database; others are removed,
   and an update/link to a non-member takes the `needsClarification` path.
 

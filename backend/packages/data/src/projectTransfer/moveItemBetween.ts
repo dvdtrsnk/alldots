@@ -7,7 +7,10 @@ import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
 import { getSelfPersonId } from "../selfPerson.js";
 import { enqueueRemindersResync } from "../calendar/remindersResync.js";
+import { lockTrashPurge } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
+import { finishSharedMailTakeOuts } from "../mail/sharedMail/sharedMailJobs.js";
+import { listSharedMailSources } from "../mail/sharedMail/sharedMailStore.js";
 import { keepMovedIds } from "./movedIdsStore.js";
 import { detachDocs, lockPageDocs, MAX_PAGES_WRITTEN_IN_MOVE, presentState, readPageSources } from "./pageDocs.js";
 import {
@@ -82,6 +85,40 @@ function atSource(step: TransferStep): TransferStep {
     name: step.name,
     run: (run) => step.run({ ...run, transfer: { ...run.transfer, spaceTenantId: spacesOf(run).sourceSpaceId } }),
   };
+}
+
+/** What of the space leaves with the item, the conversations that are copied too; `null` when the item does not leave. */
+async function readCarriedIds(client: PoolClient, itemId: string, spaceId: string): Promise<string[] | null> {
+  const leaving = await readLeavingSet(client, itemId, spaceId, { trashStays: true });
+  return leaving && [...leaving.set.itemIds, ...leaving.set.copiedMailIds];
+}
+
+/**
+ * Finishes the take-outs of the conversations that leave, so no mail a member took out crosses. It writes without
+ * `hold`: this is the work of the `sharedMailSettle` job.
+ */
+export const settleTakeOutsBetween: TransferStep = {
+  name: "settleTakeOutsBetween",
+  async run(run) {
+    const { pool, transfer } = run;
+    const { sourceSpaceId } = spacesOf(run);
+    await runInTenant(sourceSpaceId, async () => {
+      const carried = await withTransaction(pool, (client) =>
+        readCarriedIds(client, transfer.projectItemId, sourceSpaceId),
+      );
+      if (carried) await finishSharedMailTakeOuts(pool, carried);
+    });
+  },
+};
+
+/** Refuses the move while a take-out of what it carries is not finished; in the scope of the space it leaves. */
+async function requireFinishedTakeOuts(client: PoolClient, itemId: string, spaceId: string): Promise<void> {
+  // Every transaction that takes mail out or finishes a take-out holds this lock, so none commits before the take.
+  await lockTrashPurge(client);
+  const carried = await readCarriedIds(client, itemId, spaceId);
+  if (!carried) return;
+  const sources = await listSharedMailSources(client, { threadItemIds: carried, includeRemoved: true });
+  if (sources.some((source) => source.removedAt !== null)) throw new NotPreparedError("a take-out of mail");
 }
 
 export const fetchKeptBodiesBetween = atSource(fetchLeavingKeptBodies);
@@ -227,6 +264,7 @@ async function moveOnce(run: TransferRun, target: SystemSchema, folded: Readonly
   await moveBetweenOwnTenants<Moved, void>(pool, transfer.id, {
     readHalf: async ({ client }) => {
       await hold(client);
+      await requireFinishedTakeOuts(client, transfer.projectItemId, sourceSpaceId);
       const half: TransferHalf = { client, transfer: { ...transfer, spaceTenantId: sourceSpaceId } };
       let events: TakenEventsBetween | undefined;
       let pages: MovedPage[] = [];
@@ -305,7 +343,8 @@ async function keepBooks(
   const moved = new Set(itemIds);
   const source: TransferHalf = { client, transfer: { ...transfer, spaceTenantId: sourceSpaceId } };
   const originals = await readOriginals(source);
-  const copies = await copiesForTarget(half, { content, moved, originals, facts, target });
+  const { withheldEdgeIds } = taken;
+  const copies = await copiesForTarget(half, { content, moved, originals, facts, target, withheldEdgeIds });
 
   // An edge between what moves, or to a copy the space has or gets, crosses; any other is the person's pointer.
   const calendar = content.schema.properties.get("events.calendar")?.definition?.id;
@@ -315,7 +354,7 @@ async function keepBooks(
     if (edge.definitionId === calendar || health.originals.has(edge.itemA) || health.originals.has(edge.itemB)) {
       return false;
     }
-    if (here(edge.itemA) && here(edge.itemB)) return true;
+    if (!withheldEdgeIds.has(edge.id) && here(edge.itemA) && here(edge.itemB)) return true;
     const relation = relations.get(edge.definitionId);
     if (!relation || !(moved.has(edge.itemA) || moved.has(edge.itemB))) return false;
     pointers.push({
@@ -438,6 +477,7 @@ async function copiesForTarget(
     originals: ReadonlyMap<string, string>;
     facts: SpaceFacts;
     target: SystemSchema;
+    withheldEdgeIds: ReadonlySet<string>;
   },
 ): Promise<
   Pick<
@@ -446,10 +486,11 @@ async function copiesForTarget(
   >
 > {
   const { client, transfer } = half;
-  const { content, moved, originals, facts, target } = input;
+  const { content, moved, originals, facts, target, withheldEdgeIds } = input;
   const own = await readSystemSchema(client);
   const linked = new Map<string, string>();
   for (const edge of content.edges) {
+    if (withheldEdgeIds.has(edge.id)) continue;
     for (const [end, other] of [
       [edge.itemA, edge.itemB],
       [edge.itemB, edge.itemA],
@@ -484,6 +525,9 @@ async function copiesForTarget(
 
   const fileIds = [...new Set(ofDatabase(requireDatabaseId(own, FILES_MODULE_ID)))].sort();
 
+  // The copy of a file is linked to a company the space has already, though nothing that moves names it.
+  const ofFiles = new Set(await listLinked(client, fileIds, companiesId, facts.copyProjectId));
+
   const reused = new Map<string, string>();
   for (const kind of ["person", "company", "file"] as const) {
     for (const [original, copy] of await listCopies(client, transfer.spaceTenantId, kind)) {
@@ -491,7 +535,9 @@ async function copiesForTarget(
     }
   }
   const reusedCopies = new Map(
-    [...reused].filter(([original]) => [...personIds, ...companyIds, ...fileIds].includes(original)),
+    [...reused].filter(
+      ([original]) => [...personIds, ...companyIds, ...fileIds].includes(original) || ofFiles.has(original),
+    ),
   );
   const set: ProjectSet = {
     rootItemId: transfer.projectItemId,
@@ -502,6 +548,7 @@ async function copiesForTarget(
     fileCopyIds: fileIds.filter((id) => !reusedCopies.has(id)),
     personIds: personIds.filter((id) => !reusedCopies.has(id)),
     companyIds: companyIds.filter((id) => !reusedCopies.has(id)),
+    withheldEdgeIds: new Set(),
     selfPersonId,
     schema: own,
   };

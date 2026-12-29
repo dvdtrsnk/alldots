@@ -4,7 +4,6 @@ import type { PreparedPage } from "./transferPagesStore.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { MAIL_CONTENT_UNAVAILABLE_REASONS } from "../mail/mailMessageContent.js";
-import { enqueueSharedMailSettle } from "../mail/sharedMail/sharedMailQueue.js";
 import { addMovedSharedMailContribution, addMovedSharedMailSource } from "../mail/sharedMail/sharedMailStore.js";
 import { asSharedMailWriter } from "../mail/sharedMail/sharedMailWriter.js";
 import { syncKeptThreadProjects } from "../mail/sharedMail/spaceThreads.js";
@@ -330,27 +329,16 @@ async function insertSources(
   const threadIds = new Map(foldedThreadIds(kept));
   const threadOf = (threadId: string): string => threadIds.get(threadId) ?? threadId;
   const movedItems = new Set(content.items.map((item) => item.id));
-  // By thread and project, those of the person that a thread of their own tenant stands behind.
-  const own = new Set<string>();
   const addedRows: string[] = [];
-  let unsettled = false;
   for (const row of content.mail.sourceRows) {
     const parsed = sourceRecordRow.parse(JSON.parse(row));
     if (parsed.user_id !== ownerUserId || parsed.source_thread_id === parsed.thread_id) continue;
-    if (parsed.removed_at === null) own.add(`${parsed.thread_id} ${parsed.project_item_id}`);
-    else unsettled = true;
     addedRows.push(JSON.stringify({ ...parsed, thread_id: threadOf(parsed.thread_id) }));
   }
   await insertRows(client, "shared_mail_sources", addedRows);
-  // The job queued where the source was taken out finds nothing there any more.
-  if (unsettled) await enqueueSharedMailSettle(client);
   for (const source of content.mail.sources) {
-    if (source.removedAt !== null) continue;
     const madeByMove = source.userId === ownerUserId && source.sourceThreadId === source.threadId;
-    const ofAnother =
-      source.userId !== ownerUserId &&
-      movedItems.has(source.projectId) &&
-      !own.has(`${source.threadId} ${source.projectId}`);
+    const ofAnother = source.userId !== ownerUserId && movedItems.has(source.projectId);
     if (!madeByMove && !ofAnother) continue;
     const threadId = threadOf(source.threadId);
     await addMovedSharedMailSource(client, { threadId, userId: ownerUserId, projectId: source.projectId });
