@@ -156,7 +156,9 @@ export async function mergeKeptThreads(
     includeRemoved: true,
     lock: true,
   })) {
-    await moveSharedMailSource(client, source, { threadId: winnerThreadId, sourceThreadId: source.sourceThreadId });
+    // A source a move made names its own kept thread, and goes on naming it.
+    const sourceThreadId = source.sourceThreadId === loserThreadId ? winnerThreadId : source.sourceThreadId;
+    await moveSharedMailSource(client, source, { threadId: winnerThreadId, sourceThreadId });
   }
   // A thread nothing was merged into has no alias.
   const aliases = await client.query(

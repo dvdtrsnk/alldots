@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import type { Pool } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { handleShareMailThreadTask } from "../mail/sharedMail/shareMailThreadJob.js";
+import { addThreadToSpaceProject } from "../mail/sharedMail/threadSharing.js";
 import { transferStorages } from "../projectTransfer/transferStorage.js";
 import {
   createMoveFixtureIngest,
@@ -11,7 +12,9 @@ import {
   moveFixtureThreadOf,
   type MoveFixtureMailbox,
 } from "./mailThreadMoveFixtures.js";
-import { queuedJobs, type ShareOwner } from "./projectTransferFixtures.js";
+import { endShare, shareWithEditor } from "./projectReturnFixtures.js";
+import { newShareOwner, queuedJobs, runTransferStrictly, type ShareOwner } from "./projectTransferFixtures.js";
+import { drainSyncJobs } from "./returnedContentFixtures.js";
 
 export interface MailAccount extends ShareOwner {
   mailbox: MoveFixtureMailbox;
@@ -80,4 +83,63 @@ export async function copyConversations(admin: Pool, pool: Pool): Promise<void> 
     if (job.task !== "shareMailThread" || job.tenantId === null) continue;
     await runInTenant(job.tenantId, () => handleShareMailThreadTask(pool, { providers }, job.payload));
   }
+}
+
+/** Adds the member's thread to the project of the space and runs the copy job. */
+export async function addKeptConversation(
+  admin: Pool,
+  pool: Pool,
+  add: { member: ShareOwner; threadId: string; spaceId: string; projectId: string },
+): Promise<void> {
+  const { member, threadId, spaceId, projectId } = add;
+  await runInTenant(
+    member.tenantId,
+    () => addThreadToSpaceProject(pool, { userId: member.userId, requestedThreadId: threadId, spaceId, projectId }),
+    member.userId,
+  );
+  await copyConversations(admin, pool);
+}
+
+/** A shared project with a subproject, and an editor of it with a mail account. */
+export async function sharedProjectWithEditorMail(
+  admin: Pool,
+  pool: Pool,
+  /** Puts more into the project before it is shared. */
+  fill?: (owner: ShareOwner, projects: { project: string; subproject: string }) => Promise<void>,
+) {
+  const owner = await newShareOwner(admin, pool);
+  const editor = await newShareOwner(admin, pool);
+  const project = await owner.world.newProject({ name: "Garden" });
+  const subproject = await owner.world.newProject({ name: "Orders" });
+  await owner.world.addSubproject(project, subproject);
+  await fill?.(owner, { project, subproject });
+  const shared = await shareWithEditor(admin, pool, owner, project, editor);
+  const account = await addMailAccount(pool, editor);
+  const add = (threadId: string, projectId: string) =>
+    addKeptConversation(admin, pool, { member: editor, threadId, spaceId: shared.spaceId, projectId });
+  return { owner, editor, project, subproject, shared, account, add };
+}
+
+/** The conversations of a tenant, each with the names of the projects it is shown at and its number of messages. */
+export async function shownConversations(admin: Pool, tenantId: string) {
+  const { rows } = await admin.query<{ thread: string; projects: string[] | null; messages: number }>(
+    `SELECT t.id AS thread,
+       (SELECT array_agg(p.properties->>'name' ORDER BY p.properties->>'name') FROM item_relations r
+          JOIN items p ON p.tenant_id = r.tenant_id AND p.id IN (r.item_a, r.item_b)
+          JOIN databases d ON d.id = p.database_id AND d.tenant_id = p.tenant_id AND d.owner_module_id = 'projects'
+         WHERE r.tenant_id = t.tenant_id AND t.item_id IN (r.item_a, r.item_b)) AS projects,
+       (SELECT count(*)::int FROM mail_message_meta m WHERE m.tenant_id = t.tenant_id AND m.thread_id = t.id)
+         AS messages
+     FROM mail_threads t WHERE t.tenant_id = $1 ORDER BY t.id`,
+    [tenantId],
+  );
+  return rows;
+}
+
+/** Ends the sharing of the project and runs what that queued. */
+export async function endSharing(admin: Pool, pool: Pool, owner: ShareOwner, projectId: string): Promise<void> {
+  const transfer = await endShare(pool, owner, projectId);
+  await runTransferStrictly(pool, transfer.id);
+  await copyConversations(admin, pool);
+  await drainSyncJobs(admin, pool);
 }

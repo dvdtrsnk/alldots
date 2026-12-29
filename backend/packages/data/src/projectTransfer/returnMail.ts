@@ -7,6 +7,7 @@ import { restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { lockMailThreadMutation } from "../mail/mailThreadMutationGuard.js";
+import { listMailboxlessMessages } from "../mail/mailboxlessThreads.js";
 import { touchMailThreads } from "../mail/mailThreadChanges.js";
 import { listThreadsWithKeptMessages, readThreadWithAliases } from "../mail/sharedMail/personalConversation.js";
 import { getSharedMailRuntime, handleShareMailThreadTask } from "../mail/sharedMail/shareMailThreadJob.js";
@@ -182,7 +183,12 @@ export async function copyKeptMail(
       metadata: edge.metadata,
     })),
     mail: {
-      sources: sources.taken.map((source) => ({ ...source, threadId: renamed(source.threadId) })),
+      sources: sources.taken.map((source) => ({
+        ...source,
+        threadId: renamed(source.threadId),
+        // Of a source a move made, this is the thread as well.
+        sourceThreadId: renamed(source.sourceThreadId),
+      })),
       sourceRows: copy(sources.rows),
       contributionRows: copy(contributions),
       // An alias stays with the conversation it was made for.
@@ -329,6 +335,23 @@ const dateOf = (items: ReadonlyMap<string, ReturnedItem>, itemId: string): strin
   return typeof date === "string" && date !== "" ? date : null;
 };
 
+/** The owner's live threads without a mailbox that hold a message of the space's thread. */
+async function findReturnedThreads(client: PoolClient, content: SpaceContent, threadId: string): Promise<OwnThread[]> {
+  const items = new Map(content.items.map((item) => [item.id, item]));
+  const messages = content.mail.messages.filter((message) => message.threadId === threadId);
+  const keys = new Set(
+    messages.map((message) => messageKey(message.messageId, message.sender, dateOf(items, message.itemId))),
+  );
+  const held = await listMailboxlessMessages(
+    client,
+    messages.map((message) => message.messageId),
+  );
+  const found = held.filter((row) => keys.has(messageKey(row.messageId, normalized(row.sender), row.date)));
+  return [
+    ...new Map(found.map((row) => [row.threadId, { threadId: row.threadId, itemId: row.threadItemId }])).values(),
+  ];
+}
+
 /** Decides, in the owner's tenant, which conversations of the space the owner has already. Writes nothing. */
 export async function planKeptMail(
   client: PoolClient,
@@ -342,6 +365,7 @@ export async function planKeptMail(
       const found = await readLiveOwnThread(client, source.sourceThreadId);
       if (found) own.set(found.threadId, found);
     }
+    if (own.size === 0) return findReturnedThreads(client, content, thread.id);
     return [...own.values()];
   });
   return {
@@ -608,8 +632,6 @@ export async function linkKeptThreads(
   plan: KeptMailPlan,
   target: SystemSchema,
   rootProjectId: string,
-  /** A space keeps its threads as they are; only the person's own tenant takes one out of the trash. */
-  inSpace = false,
 ): Promise<void> {
   const { mail } = content;
   if (mail.threads.length === 0) return;
@@ -620,8 +642,7 @@ export async function linkKeptThreads(
     const [projectId] = await readSourceProjects(client, mail, thread.id, rootProjectId);
     if (projectId === undefined) continue;
     for (const threadItemId of own) {
-      if (!inSpace && plan.into.has(thread.id) && !trashedInSpace.has(thread.itemId))
-        await showOwnThread(client, threadItemId);
+      if (plan.into.has(thread.id) && !trashedInSpace.has(thread.itemId)) await showOwnThread(client, threadItemId);
       if (await hasProject(client, definition.id, threadItemId)) continue;
       const [itemA, itemB] = definition.side === "a" ? [threadItemId, projectId] : [projectId, threadItemId];
       await insertEdgeWithRoom(client, {
