@@ -114,7 +114,7 @@ async function discardPrepared(pool: Pool, transferId: string, storage: () => Tr
   if (transfer.direction === "item") {
     await tellItemMoveFailed(pool, transfer);
     // On the way out what was prepared was appended to the person's own originals, which stay.
-    if (!isWayOut(transfer) && !isBetweenSpaces(transfer)) await discardPreparedPagesOfItem(pool, transfer);
+    if (!isWayOut(transfer)) await discardPreparedPagesOfItem(pool, transfer);
   }
   await discardBlobs(pool, transfer, storage());
   await runInTenant(transfer.personalTenantId, () =>

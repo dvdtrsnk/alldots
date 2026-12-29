@@ -72,7 +72,10 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     stores it again.
   - An item that stays with the owner is updated in place, without a hook too, only where it named what left: the Inbox
     cards of moved items (`settleProposalsOfSharedProject`), the rollups over a moved column, which become empty, and the
-    trashed rows of a moved inline database, which go to its hidden one.
+    trashed rows of a moved inline database, which go to its hidden one. A move between two shared projects takes no
+    trashed row of an inline database: the space it leaves keeps them, in a database of their own that no copy row names,
+    with the plain columns, listed in the overview, and ends their relations over the database's columns and to what
+    moved. A cancelled day of a series goes along as a trashed item.
   - Before a parent row is deleted the move looks for rows that still refer to it, so no `CASCADE` or `SET NULL` takes a
     row it did not move.
 - A request that reaches an item after it moved can ask for an edge between a personal tenant and a space. It is written
@@ -725,13 +728,20 @@ decision and its rejected alternatives are in
 
 - A document belongs to an item (`docs.item_id`) or is detached (`docs.detached_item_id`, the item it was the page of);
   exactly one of the two is set. Only `projectTransfer/` makes and writes a detached document: the original of a page
-  that went into a shared space, which keeps its whole history with the owner, and the pages a transfer prepares. No
-  route, socket, search or history sweep reads it as a page; the owner's export holds it.
+  that went into a shared space, which keeps its whole history with the owner, the document of a page that moved from a
+  shared space into another one, which keeps its history in the space it left and ends with it, and the pages a transfer
+  prepares. No route, socket, search or history sweep reads it as a page; the owner's export holds those of their own
+  tenant. A version made in a space can therefore not be restored elsewhere, and a purge in the other space does not
+  reach the document left behind.
 - A writer of a document checks in its own transaction, after its lock on `doc_snapshots`, that the document still
   belongs to an item, and else answers as for a missing one. A move locks `doc_snapshots` before `docs`, as writers do.
 - What goes into a space is a new document of the present content alone: the state after Yjs garbage collection, which
   keeps the blocks and their ids and drops every deleted text, without `trashedPages`. Its version differs from the
   original's: a write to its `transfer` map, deleted again, advances the state vector. Its history starts at the move.
+  This holds between two shared spaces too. No row of the source's updates or versions is written into the target. A page
+  that has a detached document with a history there already, which `project_transfer_pages` does not name as prepared,
+  gets the prepared state merged into it as one `system` update in the move, keeps its own history and `trashedPages`
+  entries of pages still in the trash, and is its page again.
 - On the way back the original of a page of the project returns to its item. The original of the share that made the
   space, which the owner's `project_transfer_pages` name, gets every update written in the space appended with its time
   and kind of author; what the space's history had already folded into a baseline comes as one `system` update of the

@@ -9,11 +9,16 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
+import * as Y from "yjs";
 import { z } from "zod";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
+import { deleteBlock, listBlocks } from "../docs/blocks.js";
+import { mutateDoc } from "../docs/docPersistence.js";
+import { restorePageVersionWithClient } from "../docs/docPageRestore.js";
+import { getOrCreateDoc } from "../docs/docsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { getOrCreateJournalItem } from "../journal/journalStore.js";
 import { locateMovedDocument } from "../projectTransfer/locateMovedItem.js";
@@ -950,7 +955,7 @@ it("moves an item with a page back to the space it came from, with what was writ
   expect([state.includes("Lines"), state.includes("Meanwhile")]).toEqual([true, true]);
 });
 
-it("moves a subproject with more pages than one transaction writes back to the space it came from", async () => {
+it("moves a subproject with more pages than one transaction writes between two spaces, and back and forth", async () => {
   const { owner, shared, project, to, filled } = await twoShared(async (person, root) => {
     const subproject = await person.world.newProject({ name: "Greenhouse" });
     await person.world.addSubproject(root, subproject);
@@ -966,6 +971,15 @@ it("moves a subproject with more pages than one transaction writes back to the s
 
   expect(await tenantsOf(filled)).toEqual([shared.spaceId]);
   expect(await count("docs WHERE tenant_id = $1 AND detached_item_id IS NOT NULL", [shared.spaceId])).toBe(0);
+
+  // Every one of its pages waits in the second space now, more than the move makes anew.
+  await moveOut(owner, filled, to.project);
+
+  expect(await tenantsOf(filled)).toEqual([to.shared.spaceId]);
+  expect(await count("docs WHERE tenant_id = $1 AND item_id IS NOT NULL", [to.shared.spaceId])).toBe(
+    MAX_PAGES_WRITTEN_IN_MOVE + 1,
+  );
+  expect(await count("docs WHERE tenant_id = $1 AND detached_item_id IS NOT NULL", [to.shared.spaceId])).toBe(0);
 });
 
 it("tells a socket that still opens the old page in the first space where it went, also after that space ended", async () => {
@@ -1652,4 +1666,279 @@ it("takes along what is parked for a moved item, the source it follows from amon
       [owner.tenantId, filled.moving],
     ),
   ).toBe(1);
+});
+
+/** A moment between what was written before and what is written after, apart from both by more than a `Date` rounds. */
+async function now(): Promise<Date> {
+  const { rows } = await adminPool.query<{ now: Date }>("SELECT clock_timestamp() AS now");
+  await adminPool.query("SELECT pg_sleep(0.005)");
+  return rows[0]!.now;
+}
+
+/** Every text any stored update or state of the documents of a tenant holds, deleted or not. */
+async function textsIn(tenantId: string): Promise<string> {
+  const found: unknown[] = [];
+  for (const [table, column] of [
+    ["doc_updates", "update"],
+    ["doc_history_updates", "update"],
+    ["doc_snapshots", "state"],
+    ["doc_snapshot_history", "state"],
+  ] as const) {
+    // The names of this list are what is interpolated.
+    const { rows } = await adminPool.query<{ bytes: Buffer }>(
+      `SELECT ${column} AS bytes FROM ${table} WHERE tenant_id = $1`,
+      [tenantId],
+    );
+    for (const { bytes } of rows) {
+      for (const struct of Y.decodeUpdate(bytes).structs) {
+        if (!(struct instanceof Y.Item)) continue;
+        if (struct.content instanceof Y.ContentString) found.push(struct.content.str);
+        if (struct.content instanceof Y.ContentAny) found.push(...struct.content.arr);
+      }
+    }
+  }
+  return JSON.stringify(found);
+}
+
+/** The blocks of the item's page as its space shows them. */
+async function blocksIn(owner: ShareOwner, spaceId: string, itemId: string) {
+  return asOwner(owner, spaceId, async () => {
+    const doc = await withTransaction(pool, (client) => getOrCreateDoc(client, itemId, "page"));
+    let blocks: ReturnType<typeof listBlocks> = [];
+    await mutateDoc(pool, doc.id, "user", (y) => {
+      blocks = listBlocks(y);
+    });
+    return blocks;
+  });
+}
+
+async function deleteText(owner: ShareOwner, spaceId: string, itemId: string, text: string): Promise<void> {
+  await asOwner(owner, spaceId, async () => {
+    const doc = await withTransaction(pool, (client) => getOrCreateDoc(client, itemId, "page"));
+    await mutateDoc(pool, doc.id, "user", (y) => {
+      for (const block of listBlocks(y))
+        if (JSON.stringify(block).includes(text)) deleteBlock(y, String(block["sys:id"]));
+    });
+  });
+}
+
+const write = (owner: ShareOwner, spaceId: string, itemId: string, text: string) =>
+  asOwner(owner, spaceId, () => writePageTextBlocks(pool, itemId, [text]));
+
+const restoreAt = (owner: ShareOwner, spaceId: string, itemId: string, at: Date) =>
+  asOwner(owner, spaceId, () => withTransaction(pool, (client) => restorePageVersionWithClient(client, itemId, at)));
+
+/** The page of the item as the earliest version of it in the space has it. */
+async function restoredToEarliest(owner: ShareOwner, spaceId: string, itemId: string): Promise<string> {
+  const { rows } = await adminPool.query<{ at: Date }>(
+    `SELECT history_available_from + interval '1 millisecond' AS at FROM docs WHERE tenant_id = $1 AND item_id = $2`,
+    [spaceId, itemId],
+  );
+  await restoreAt(owner, spaceId, itemId, rows[0]!.at);
+  return JSON.stringify(await blocksIn(owner, spaceId, itemId));
+}
+
+/** Every row of the documents a space has of the item, attached or not. */
+async function documentRows(spaceId: string, itemId: string) {
+  const { rows } = await adminPool.query(
+    `SELECT d.id, d.item_id, d.detached_item_id, s.state, h.state AS version, u.update
+       FROM docs d
+       LEFT JOIN doc_snapshots s ON s.tenant_id = d.tenant_id AND s.doc_id = d.id
+       LEFT JOIN doc_snapshot_history h ON h.tenant_id = d.tenant_id AND h.doc_id = d.id
+       LEFT JOIN doc_updates u ON u.tenant_id = d.tenant_id AND u.doc_id = d.id
+      WHERE d.tenant_id = $1 AND coalesce(d.item_id, d.detached_item_id) = $2
+      ORDER BY d.id, h.id, u.id`,
+    [spaceId, itemId],
+  );
+  return rows;
+}
+
+describe("the page of an item moved into a second shared project", () => {
+  const pageOfTask = () =>
+    twoShared(async (person, root) => {
+      const main = await task(person, root, { name: "Dig" });
+      await person.world.run(() => writePageTextBlocks(pool, main, ["kept"]));
+      return main;
+    });
+
+  it("shows nobody of the second shared project a text deleted in the first", async () => {
+    const { owner, shared, to, filled } = await pageOfTask();
+    await write(owner, shared.spaceId, filled, "SECRETOFTHEFIRST");
+    await deleteText(owner, shared.spaceId, filled, "SECRETOFTHEFIRST");
+    const before = await blocksIn(owner, shared.spaceId, filled);
+
+    await moveOut(owner, filled, to.project);
+
+    expect(await textsIn(to.shared.spaceId)).not.toContain("SECRETOFTHEFIRST");
+    expect((await blocksIn(owner, to.shared.spaceId, filled)).map((block) => block["sys:id"])).toEqual(
+      before.map((block) => block["sys:id"]),
+    );
+    const earliest = await restoredToEarliest(owner, to.shared.spaceId, filled);
+    expect(earliest).toContain("kept");
+    expect(earliest).not.toContain("SECRETOFTHEFIRST");
+  });
+
+  it("keeps in each space what was written there, and takes nothing deleted meanwhile, when it goes there again", async () => {
+    const { owner, shared, project, to, filled } = await pageOfTask();
+    const inA = await now();
+    await moveOut(owner, filled, to.project);
+    await write(owner, to.shared.spaceId, filled, "WRITTENINB");
+    const inB = await now();
+    await deleteText(owner, to.shared.spaceId, filled, "WRITTENINB");
+
+    await moveOut(owner, filled, project);
+
+    const back = JSON.stringify(await blocksIn(owner, shared.spaceId, filled));
+    expect(back).toContain("kept");
+    await write(owner, shared.spaceId, filled, "SECRETOFTHEFIRST");
+    await deleteText(owner, shared.spaceId, filled, "SECRETOFTHEFIRST");
+    await write(owner, shared.spaceId, filled, "NEWINA");
+    await restoreAt(owner, shared.spaceId, filled, inA);
+    expect(JSON.stringify(await blocksIn(owner, shared.spaceId, filled))).not.toContain("NEWINA");
+    await restoreAt(owner, shared.spaceId, filled, await now());
+    await write(owner, shared.spaceId, filled, "NEWINA");
+
+    await moveOut(owner, filled, to.project);
+
+    expect(await textsIn(to.shared.spaceId)).not.toContain("SECRETOFTHEFIRST");
+    expect(JSON.stringify(await blocksIn(owner, to.shared.spaceId, filled))).toContain("NEWINA");
+    expect(await count("docs WHERE tenant_id = $1 AND item_id = $2", [to.shared.spaceId, filled])).toBe(1);
+    await restoreAt(owner, to.shared.spaceId, filled, inB);
+    expect(JSON.stringify(await blocksIn(owner, to.shared.spaceId, filled))).toContain("WRITTENINB");
+  });
+
+  it.each(["new to it", "coming back to it"])(
+    "has nothing deleted after the preparation, for a page %s, and the change made meanwhile",
+    async (what) => {
+      const { owner, shared, project, to, filled } = await pageOfTask();
+      if (what === "coming back to it") {
+        await moveOut(owner, filled, to.project);
+        await moveOut(owner, filled, project);
+      }
+      await write(owner, shared.spaceId, filled, "SECRETOFTHEFIRST");
+      const transferId = await accepted(owner, filled, to.project);
+      await runTransfer(pool, transferId, failingMove(new Error("The step failed")));
+      await deleteText(owner, shared.spaceId, filled, "SECRETOFTHEFIRST");
+      await write(owner, shared.spaceId, filled, "LATER");
+
+      await runToEnd(transferId);
+
+      expect(await textsIn(to.shared.spaceId)).not.toContain("SECRETOFTHEFIRST");
+      expect(JSON.stringify(await blocksIn(owner, to.shared.spaceId, filled))).toContain("LATER");
+      expect((await documentRows(to.shared.spaceId, filled)).map((row) => row.item_id)).not.toContain(null);
+    },
+  );
+
+  it("starts a history for a page whose item left the second space for the owner before", async () => {
+    const { owner, project, to, filled } = await pageOfTask();
+    await moveOut(owner, filled, to.project);
+    await moveOut(owner, filled, null);
+    await moveOut(owner, filled, project);
+
+    await moveOut(owner, filled, to.project);
+
+    expect(await restoredToEarliest(owner, to.shared.spaceId, filled)).toContain("kept");
+  });
+
+  it("leaves the waiting page as it was and nothing prepared when the move fails, and the next move brings it once", async () => {
+    const { owner, shared, project, to, filled } = await pageOfTask();
+    await moveOut(owner, filled, to.project);
+    await write(owner, to.shared.spaceId, filled, "WRITTENINB");
+    await moveOut(owner, filled, project);
+    await write(owner, shared.spaceId, filled, "LATER");
+    const waiting = await documentRows(to.shared.spaceId, filled);
+    const transferId = await accepted(owner, filled, to.project);
+
+    await runToEnd(transferId, failingMove(new Error("The step failed")));
+
+    expect(await transferStates(filled)).toContain("failed");
+    expect(await documentRows(to.shared.spaceId, filled)).toEqual(waiting);
+
+    await moveOut(owner, filled, to.project);
+
+    expect(new Set((await documentRows(to.shared.spaceId, filled)).map((row) => row.id)).size).toBe(1);
+    expect(JSON.stringify(await blocksIn(owner, to.shared.spaceId, filled))).toContain("LATER");
+  });
+});
+
+describe("an inline database moved into a second shared project", () => {
+  it.each(["the second ends first", "the first ends first", "moved out of the second", "there and back and again"])(
+    "keeps the trash of each space in it, and gives the owner every row once: %s",
+    async (what) => {
+      const { owner, shared, project, to, filled } = await twoShared(async (person, root) => {
+        const holder = await task(person, root, { name: "Holder" });
+        const made = await person.world.run(async () => {
+          const database = await person.world.cp.createDatabase({ name: "Log", parentItemId: holder });
+          await person.world.cp.createProperty({ databaseId: database.id, key: "name", name: "Name", type: "title" });
+          const about = await person.world.cp.createRelationProperty({
+            sourceDatabaseId: database.id,
+            key: "about",
+            name: "About",
+            targetDatabaseId: person.world.databaseId("tasks"),
+          });
+          const row = async (name: string) =>
+            (await person.world.cp.createItem({ databaseId: database.id, properties: { name } })).id;
+          const rows = { live: await row("Live"), inA: await row("InA"), before: await row("Before") };
+          await person.world.cp.softDeleteItem(database.id, rows.before);
+          return { database: database.id, about: about.property.id, ...rows };
+        });
+        return { holder, ...made };
+      });
+      const { holder, database, live, inA, before } = filled;
+      await asEditor(shared, async () => {
+        const cp = createChokePoint(pool);
+        for (const row of [live, inA]) {
+          await cp.createRelation({ relationPropertyId: filled.about, callerItemId: row, targetItemId: holder });
+        }
+        await writePageTextBlocks(pool, inA, ["SECRETROW"]);
+        await cp.softDeleteItem(database, inA);
+      });
+      const rowsOfTenant = async (tenantId: string) =>
+        (
+          await adminPool.query<{ id: string; database_id: string; overview_hidden: boolean }>(
+            `SELECT i.id, i.database_id, d.overview_hidden FROM items i
+               JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
+              WHERE i.tenant_id = $1 AND i.id = ANY($2::uuid[]) ORDER BY i.id`,
+            [tenantId, [live, inA, before]],
+          )
+        ).rows;
+      const idsIn = async (tenantId: string) => (await rowsOfTenant(tenantId)).map((row) => row.id);
+      const endOf = async (projectId: string) => runTransferStrictly(pool, (await endShare(pool, owner, projectId)).id);
+
+      await moveOut(owner, holder, to.project);
+
+      expect(await idsIn(to.shared.spaceId)).toEqual([live]);
+      expect(await textsIn(to.shared.spaceId)).not.toContain("SECRETROW");
+      const [kept] = await rowsOfTenant(shared.spaceId);
+      expect(kept).toMatchObject({ id: inA, overview_hidden: false });
+      expect(kept?.database_id).not.toBe(database);
+      expect(await count("item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b)", [shared.spaceId, inA])).toBe(
+        0,
+      );
+      expect(
+        await count("personal_space_links WHERE tenant_id = $1 AND $2 IN (item_a, item_b)", [owner.tenantId, inA]),
+      ).toBe(0);
+      await asEditor(shared, () => createChokePoint(pool).restoreItem(kept!.database_id, inA));
+      expect(JSON.stringify(await blocksIn(owner, shared.spaceId, inA))).toContain("SECRETROW");
+
+      if (what === "there and back and again") {
+        await moveOut(owner, holder, project);
+        await moveOut(owner, holder, to.project);
+        expect(await idsIn(to.shared.spaceId)).toEqual([live]);
+      }
+      if (what === "the first ends first") await endOf(project);
+      if (what === "moved out of the second") await moveOut(owner, holder, null);
+      else await endOf(to.project);
+      expect(await idsIn(owner.tenantId)).toEqual(
+        (what === "the first ends first" ? [live, inA, before] : [live, before]).sort(),
+      );
+      if (what !== "the first ends first") await endOf(project);
+
+      const owned = await rowsOfTenant(owner.tenantId);
+      expect(owned.map((row) => row.id)).toEqual([live, inA, before].sort());
+      expect(owned.find((row) => row.id === inA)?.overview_hidden).toBe(false);
+      expect(owned.find((row) => row.id === live)?.database_id).toBe(database);
+      expect(owned.find((row) => row.id === before)?.database_id).toBe(database);
+    },
+  );
 });
