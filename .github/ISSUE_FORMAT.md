@@ -120,8 +120,8 @@ depend on.
 Known hotspots:
 
 - **The baseline schema** (`backend/packages/data/src/db/migrations/0001_baseline.sql`) is
-  the only migration file and every schema change edits it in place; list the tables
-  edited in `## Touches`.
+  frozen, as is what the seed stores. An issue that needs a change of either records the
+  owner's consent.
 - **Module manifests and registries**
   (`backend/packages/module-registry/src/{manifest,registry,catalog}.ts` and each module's
   `*ModuleManifest.ts`). One issue owns one manifest file's edit for a batch.

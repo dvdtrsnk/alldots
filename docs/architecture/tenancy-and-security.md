@@ -1689,22 +1689,29 @@ decides what is pushed is always their own, read in their personal tenant.
 
 ### Backup restore
 
-The restore runbook and the monthly restore test are in `deploy/README.md`. The owners are
-`tenancy/restoreTenantKeys.ts`, `restorePostgresTools.ts`, `validateRestoreLedger.ts` and
-`replayTenantDeletionsCli.ts`.
+Production runs on the Docker host. Its restore runbook is in
+[`deploy/docker/README.md`](../../deploy/docker/README.md#restoring), its tool is
+`deploy/docker/host/alldots-restore-database`, and no restore test is scheduled there. The runbook and
+the monthly restore test in `deploy/README.md` belong to the systemd-era scripts, which no host runs;
+their owners are `tenancy/restoreTenantKeys.ts`, `restorePostgresTools.ts` and
+`validateRestoreLedger.ts`. Both replay the deletions with `replayTenantDeletionsCli.ts`.
 
 - Before `pg_restore`, the target cluster gets `alldots_side`, `alldots_data` and `alldots_router` with
-  their migration attributes. The production restore keeps owners and privileges and passes
-  passwords through `\getenv`, never through argv.
+  their migration attributes. Both restores keep owners and privileges, and no password goes through
+  argv. On the Docker host the restore sets none: `roles.sql` has no passwords, and the deploy's
+  `db-roles` sets them through `\getenv`, as the systemd-era runbook does itself.
 - Services, workers and timers stay offline throughout the restore, key import, ledger validation and
-  deletion replay. A single `set -euo pipefail` block starts the units only after everything has
-  succeeded. Any refusal (`lastAdmin`, `unexpectedStatus`, validator failure) keeps them offline.
+  deletion replay. Any refusal (`lastAdmin`, `unexpectedStatus`, validator failure) keeps them offline.
+  On the Docker host the operator starts them as the runbook's last step, only after every step before
+  it has succeeded; the systemd-era runbook is a single `set -euo pipefail` block.
 - Key import takes only the newest key dump, which the operator selects explicitly. It never searches
   older snapshots, decrypts or rewraps.
-  - Rows are staged into a fresh private database that holds only `tenant_keys`, after a bounded TOC
-    check of the dump.
-  - The staged rows are validated and then inserted through a non-owner, non-`BYPASSRLS` role under
-    `runInTenant`. The insert checks affected rows and never upserts.
+  - On the Docker host the checksums of both artifacts are verified first. The cluster's superuser,
+    which restores the whole dump, stages the rows in a temporary table of the restored database and
+    inserts them in the same transaction; the insert never upserts, and any error rolls it back.
+  - The systemd-era tool stages the rows into a fresh private database that holds only `tenant_keys`,
+    after a bounded TOC check of the dump, and inserts them through a non-owner, non-`BYPASSRLS` role
+    under `runInTenant`, with a check of the affected rows.
   - A key is imported only for a tenant that exists, is not `deleting` and has no tombstone. A key
     missing from the dump means the credential is unavailable.
 - Restore tooling owns every exec and connection it starts and never kills by name or pattern. Its
