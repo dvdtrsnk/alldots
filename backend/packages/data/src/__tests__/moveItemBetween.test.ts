@@ -1468,7 +1468,11 @@ it("finishes in the second space the take-out that the move overtook", async () 
   ).toBe(1);
   await runInTenant(to.shared.spaceId, () => handleSharedMailSettleTask(pool));
 
-  expect(await messages()).toBe(1);
+  const { rows } = await adminPool.query<{ message_id: string }>(
+    "SELECT message_id FROM mail_message_meta WHERE tenant_id = $1",
+    [to.shared.spaceId],
+  );
+  expect(rows).toEqual([{ message_id: expect.stringContaining("medlar") as string }]);
 });
 
 it("joins a conversation that the second space keeps already, and keeps one of it", async () => {

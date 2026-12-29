@@ -1032,7 +1032,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   the source thread in the member's tenant. While the source is still that removal and no live source of the member in
   the kept thread names that thread or one merged with it there, it deletes their rows for those ids and erases, the
   same way, each of these messages that no row holds any more. While that would leave a thread with a live source and no
-  message, because the other conversation is not copied yet, nothing is written and the job is tried again. A source
+  message, because the other conversation is not copied yet, nothing is written and the job is tried again; while that
+  conversation is never copied, these messages stay. A source
   without a thread in the member's tenant (purged, or made by a move) gives no ids, nor does a message purged there, so
   these messages stay while the member has another live source. A move between two shared projects that carries the
   mover's own removed source queues the job in the target. A project move or an end of the sharing that runs before the
