@@ -197,31 +197,32 @@ describe("shared project operations: routes", () => {
 });
 
 describe("shared project operations: entries without a project", () => {
-  it("leaves out an entry of the list whose project is null and one without the field, and keeps the others", async () => {
-    const byHand = { ...SPACE, id: "space-null", project: null };
-    const { project: _project, ...unnamed } = { ...SPACE, id: "space-absent" };
-    const second = { ...SPACE, id: "space-2", role: "owner", project: { id: "project-2", name: "Trip" } };
-    const operations = failingWith(() => jsonResponse({ spaces: [byHand, SPACE, unnamed, second] }));
+  const { project: _listed, ...unnamedSpace } = SPACE;
+  const { project: _invited, ...unnamedInvitation } = INVITATION;
 
-    await expect(operations.listSharedProjects()).resolves.toEqual([
-      { spaceId: "space-1", projectId: "project-1", name: "Cottage repair", role: "editor" },
-      { spaceId: "space-2", projectId: "project-2", name: "Trip", role: "owner" },
-    ]);
-  });
-
-  it("leaves out an invitation whose project is null", async () => {
-    const operations = failingWith(() =>
-      jsonResponse({ invitations: [{ ...INVITATION, id: "inv-null", project: null }, INVITATION] }),
-    );
-
-    await expect(operations.listInvitations()).resolves.toEqual([INVITATION]);
-  });
-
-  it("fails on an invitation without the project field", async () => {
-    const { project: _project, ...incomplete } = INVITATION;
-    const operations = failingWith(() => jsonResponse({ invitations: [incomplete] }));
-
-    await expect(operations.listInvitations()).rejects.toMatchObject({ kind: "retryable" });
+  it.each([
+    [
+      "a list entry without project",
+      { spaces: [unnamedSpace] },
+      (o: SharedProjectOperations) => o.listSharedProjects(),
+    ],
+    [
+      "a list entry whose project is null",
+      { spaces: [{ ...SPACE, project: null }] },
+      (o: SharedProjectOperations) => o.listSharedProjects(),
+    ],
+    [
+      "an invitation without project",
+      { invitations: [unnamedInvitation] },
+      (o: SharedProjectOperations) => o.listInvitations(),
+    ],
+    [
+      "an invitation whose project is null",
+      { invitations: [{ ...INVITATION, project: null }] },
+      (o: SharedProjectOperations) => o.listInvitations(),
+    ],
+  ])("fails on %s", async (_label, answer, call) => {
+    await expect(call(failingWith(() => jsonResponse(answer)))).rejects.toMatchObject({ kind: "retryable" });
   });
 });
 

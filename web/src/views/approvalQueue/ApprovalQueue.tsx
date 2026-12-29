@@ -7,7 +7,6 @@ import { toOperationError } from "../../api/genericOperations.js";
 import { useAsyncResource } from "../mailbox/useAsyncResource.js";
 import type {
   ApprovalDecision,
-  ApprovalQueueEntry,
   ApprovalQueueOperations,
   ApprovalRequestRow,
   DecidedApprovalRequest,
@@ -86,7 +85,11 @@ function PendingRow({
         {row.projectName ??
           (row.projectItemId ? t("approvalQueue.row.project.unknown") : t("approvalQueue.row.project.none"))}
         {" · "}
-        <a href={`?page=agent-run&id=${encodeURIComponent(row.agentRunId)}`}>
+        <a
+          href={`?page=agent-run&id=${encodeURIComponent(row.agentRunId)}${
+            row.spaceId === null ? "" : `&space=${encodeURIComponent(row.spaceId)}`
+          }`}
+        >
           {t("approvalQueue.row.agentRun", { id: row.agentRunId })}
         </a>
       </p>
@@ -109,7 +112,7 @@ function PendingRow({
 
 /**
  * Alldots's single global approval queue (issue #132): every still-pending approval request
- * across every project, in one list, with explicit Approve/Reject actions. A decided row (this
+ * across every project, the owned shared ones too, in one list, with explicit Approve/Reject actions. A decided row (this
  * client's own action, or another actor's — a race on the same request) is rendered with the
  * authoritative decided state (`DecidedBadge`) instead of being silently removed or treated as
  * an error, satisfying the "zero-row transition is not an error" requirement. A row that fails
@@ -130,6 +133,7 @@ export function ApprovalQueue({ operations }: { operations: ApprovalQueueOperati
       try {
         const decided = await operations.decideApprovalRequest({
           approvalRequestId: row.id,
+          spaceId: row.spaceId,
           decision,
         });
         setMutations((prev) => ({ ...prev, [row.id]: { pending: false, error: null } }));
@@ -145,12 +149,17 @@ export function ApprovalQueue({ operations }: { operations: ApprovalQueueOperati
   if (resource.status === "loading") return <LoadingState />;
   if (resource.status === "failed") return <ErrorState error={resource.error} onRetry={reload} />;
 
-  const entries: ApprovalQueueEntry[] = resource.value;
-  if (entries.length === 0) return <EmptyState message={t("approvalQueue.empty")} />;
+  const { entries, failedProjects } = resource.value;
+  if (entries.length === 0 && failedProjects.length === 0) return <EmptyState message={t("approvalQueue.empty")} />;
 
   return (
     <section className="approval-queue">
       <h1>{t("approvalQueue.title")}</h1>
+      {failedProjects.length > 0 ? (
+        <p className="approval-queue__row-error" role="alert">
+          {t("approvalQueue.sharedUnavailable", { projects: failedProjects.join(", ") })}
+        </p>
+      ) : null}
       <ul className="approval-queue__list">
         {entries.map((entry, index) => {
           if (entry.kind === "malformed")

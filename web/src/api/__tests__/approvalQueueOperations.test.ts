@@ -20,22 +20,45 @@ function makeRawRow(overrides: Record<string, unknown> = {}): Record<string, unk
   };
 }
 
+/** Answers the caller's shared projects with none, and every other request with `answer`. */
+function alone(answer: () => Response): typeof fetch {
+  return async (input) => (String(input) === "/api/spaces" ? jsonResponse({ spaces: [] }) : answer());
+}
+
+function sharedProject(id: string, name: string, role: "owner" | "editor" = "owner") {
+  return { id, role, project: { id: `project-${id}`, name } };
+}
+
+/** `answers` by the URL of the request; a request without one fails the test. */
+function byUrl(answers: Record<string, () => Response>): { fetchImpl: typeof fetch; calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    fetchImpl: async (input) => {
+      calls.push(String(input));
+      const answer = answers[String(input)];
+      if (!answer) throw new Error(`Unexpected request ${String(input)}`);
+      return answer();
+    },
+  };
+}
+
 describe("approval queue operations", () => {
   it("lists rows and parses them", async () => {
     const operations = createApprovalQueueOperations({
       baseUrl: "/api",
-      fetchImpl: async () => jsonResponse({ rows: [makeRawRow()] }),
+      fetchImpl: alone(() => jsonResponse({ rows: [makeRawRow()] })),
     });
 
-    const entries = await operations.listApprovalRequests();
+    const { entries } = await operations.listApprovalRequests();
 
-    expect(entries).toEqual([{ kind: "ok", row: makeRawRow() }]);
+    expect(entries).toEqual([{ kind: "ok", row: { ...makeRawRow(), spaceId: null } }]);
   });
 
   it("parses a generic-operation-originated row (issue #220), never as malformed", async () => {
     const operations = createApprovalQueueOperations({
       baseUrl: "/api",
-      fetchImpl: async () =>
+      fetchImpl: alone(() =>
         jsonResponse({
           rows: [
             makeRawRow({
@@ -44,17 +67,21 @@ describe("approval queue operations", () => {
             }),
           ],
         }),
+      ),
     });
 
-    const entries = await operations.listApprovalRequests();
+    const { entries } = await operations.listApprovalRequests();
 
     expect(entries).toEqual([
       {
         kind: "ok",
-        row: makeRawRow({
-          toolName: "item.delete",
-          safeSummary: { kind: "genericOperation", operationName: "item.delete", argKeys: ["itemId"] },
-        }),
+        row: {
+          ...makeRawRow({
+            toolName: "item.delete",
+            safeSummary: { kind: "genericOperation", operationName: "item.delete", argKeys: ["itemId"] },
+          }),
+          spaceId: null,
+        },
       },
     ]);
   });
@@ -62,22 +89,22 @@ describe("approval queue operations", () => {
   it("degrades a single malformed row to a placeholder, keeping the rest of the list", async () => {
     const operations = createApprovalQueueOperations({
       baseUrl: "/api",
-      fetchImpl: async () => jsonResponse({ rows: [{ id: "bad-1", toolName: 42 }, makeRawRow({ id: "req-2" })] }),
+      fetchImpl: alone(() => jsonResponse({ rows: [{ id: "bad-1", toolName: 42 }, makeRawRow({ id: "req-2" })] })),
     });
 
-    const entries = await operations.listApprovalRequests();
+    const { entries } = await operations.listApprovalRequests();
 
-    expect(entries[0]).toEqual({ kind: "malformed", row: { id: "bad-1", raw: { id: "bad-1", toolName: 42 } } });
-    expect(entries[1]).toMatchObject({ kind: "ok", row: { id: "req-2" } });
+    expect(entries[1]).toEqual({ kind: "malformed", row: { id: "bad-1", raw: { id: "bad-1", toolName: 42 } } });
+    expect(entries[0]).toMatchObject({ kind: "ok", row: { id: "req-2" } });
   });
 
   it("extracts a null id when a malformed row's id itself isn't a string", async () => {
     const operations = createApprovalQueueOperations({
       baseUrl: "/api",
-      fetchImpl: async () => jsonResponse({ rows: [{ id: 123 }] }),
+      fetchImpl: alone(() => jsonResponse({ rows: [{ id: 123 }] })),
     });
 
-    const entries = await operations.listApprovalRequests();
+    const { entries } = await operations.listApprovalRequests();
 
     expect(entries).toEqual([{ kind: "malformed", row: { id: null, raw: { id: 123 } } }]);
   });
@@ -85,16 +112,16 @@ describe("approval queue operations", () => {
   it("resolves an empty list when the body has an empty rows array", async () => {
     const operations = createApprovalQueueOperations({
       baseUrl: "/api",
-      fetchImpl: async () => jsonResponse({ rows: [] }),
+      fetchImpl: alone(() => jsonResponse({ rows: [] })),
     });
 
-    await expect(operations.listApprovalRequests()).resolves.toEqual([]);
+    await expect(operations.listApprovalRequests()).resolves.toEqual({ entries: [], failedProjects: [] });
   });
 
   it("rejects with a retryable error, not a TypeError, when the body is null", async () => {
     const operations = createApprovalQueueOperations({
       baseUrl: "/api",
-      fetchImpl: async () => jsonResponse(null),
+      fetchImpl: alone(() => jsonResponse(null)),
     });
 
     const error = await operations.listApprovalRequests().catch((caught: unknown) => caught);
@@ -106,7 +133,7 @@ describe("approval queue operations", () => {
   it("rejects with a retryable error, not a TypeError, when rows is not an array", async () => {
     const operations = createApprovalQueueOperations({
       baseUrl: "/api",
-      fetchImpl: async () => jsonResponse({ rows: "nope" }),
+      fetchImpl: alone(() => jsonResponse({ rows: "nope" })),
     });
 
     const error = await operations.listApprovalRequests().catch((caught: unknown) => caught);
@@ -132,6 +159,7 @@ describe("approval queue operations", () => {
 
     const result = await operations.decideApprovalRequest({
       approvalRequestId: "req-1",
+      spaceId: null,
       decision: "approved",
     });
 
@@ -152,7 +180,7 @@ describe("approval queue operations", () => {
     const withStatus = (status: number) =>
       createApprovalQueueOperations({
         baseUrl: "/api",
-        fetchImpl: async () => jsonResponse({}, status),
+        fetchImpl: alone(() => jsonResponse({}, status)),
       }).listApprovalRequests();
 
     await expect(withStatus(403)).rejects.toMatchObject({ kind: "unavailable" });
@@ -169,5 +197,84 @@ describe("approval queue operations", () => {
 
     await expect(operations.listApprovalRequests()).rejects.toBeInstanceOf(OperationError);
     await expect(operations.listApprovalRequests()).rejects.toMatchObject({ kind: "retryable" });
+  });
+
+  const at = (day: string) => `2026-09-${day}T12:00:00.000Z`;
+  const rows = (...list: Array<[string, string]>) =>
+    jsonResponse({ rows: list.map(([id, day]) => makeRawRow({ id, requestedAt: at(day), projectName: "Stale" })) });
+
+  it("lists the person's and their owned shared projects' requests in one order, each with its space", async () => {
+    const { fetchImpl, calls } = byUrl({
+      "/api/spaces": () =>
+        jsonResponse({
+          spaces: [sharedProject("s1", "Garden"), sharedProject("s2", "Trip"), sharedProject("s3", "Guest", "editor")],
+        }),
+      "/api/approval-requests": () => rows(["mine", "03"]),
+      "/api/spaces/s1/api/approval-requests": () => rows(["garden", "01"], ["garden-late", "05"]),
+      "/api/spaces/s2/api/approval-requests": () => rows(["trip", "02"]),
+    });
+
+    const { entries, failedProjects } = await createApprovalQueueOperations({
+      baseUrl: "/api",
+      fetchImpl,
+    }).listApprovalRequests();
+
+    expect(
+      entries.map((entry) => (entry.kind === "ok" ? [entry.row.id, entry.row.spaceId, entry.row.projectName] : entry)),
+    ).toEqual([
+      ["garden", "s1", "Garden"],
+      ["trip", "s2", "Trip"],
+      ["mine", null, "Stale"],
+      ["garden-late", "s1", "Garden"],
+    ]);
+    expect(failedProjects).toEqual([]);
+    expect(calls).not.toContain("/api/spaces/s3/api/approval-requests");
+  });
+
+  it("names a shared project that fails and lists the others", async () => {
+    const { fetchImpl } = byUrl({
+      "/api/spaces": () => jsonResponse({ spaces: [sharedProject("s1", "Garden"), sharedProject("s2", "Trip")] }),
+      "/api/approval-requests": () => rows(["mine", "03"]),
+      "/api/spaces/s1/api/approval-requests": () => jsonResponse({}, 500),
+      "/api/spaces/s2/api/approval-requests": () => rows(["trip", "02"]),
+    });
+
+    const { entries, failedProjects } = await createApprovalQueueOperations({
+      baseUrl: "/api",
+      fetchImpl,
+    }).listApprovalRequests();
+
+    expect(entries.map((entry) => entry.row.id)).toEqual(["trip", "mine"]);
+    expect(failedProjects).toEqual(["Garden"]);
+  });
+
+  it.each([
+    ["the person's own requests", "/api/approval-requests"],
+    ["their shared projects", "/api/spaces"],
+  ])("fails when %s cannot be read", async (_label, failing) => {
+    const { fetchImpl } = byUrl({
+      "/api/spaces": () => jsonResponse({ spaces: [] }),
+      "/api/approval-requests": () => rows(["mine", "03"]),
+      [failing]: () => jsonResponse({}, 500),
+    });
+
+    await expect(
+      createApprovalQueueOperations({ baseUrl: "/api", fetchImpl }).listApprovalRequests(),
+    ).rejects.toMatchObject({ kind: "retryable" });
+  });
+
+  it("sends the decision of a shared project's request to its space", async () => {
+    const url = "/api/spaces/s1/api/approval-requests/req-1";
+    const { fetchImpl, calls } = byUrl({
+      [url]: () => jsonResponse({ id: "req-1", status: "approved", decidedAt: at("03"), decidedBy: "user-1" }),
+    });
+
+    await createApprovalQueueOperations({ baseUrl: "/api", fetchImpl }).decideApprovalRequest({
+      approvalRequestId: "req-1",
+      spaceId: "s1",
+      decision: "approved",
+    });
+
+    expect(calls).toEqual([url]);
   });
 });

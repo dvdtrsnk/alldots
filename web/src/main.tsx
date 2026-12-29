@@ -25,7 +25,7 @@ import { createDefaultViewRegistry } from "./views/registerViews.js";
  * a project's AGENT page (issue #127), `?page=approvals` routes to the global approval queue
  * (issue #132; a `user` query parameter from older backend-generated links is ignored), and
  * `?page=agent-run&id=<id>` routes to a single agent run's detail (issue #132's source
- * agent-run link) instead of an item/view id — none of these are choke-point views, so they
+ * agent-run link), read in the space of a shared project when `&space=<id>` names one, instead of an item/view id — none of these are choke-point views, so they
  * don't go through `?view=`. The session itself is bootstrapped by `App` from
  * `GET /api/auth/session`, which shows the login page (`?page=login` routes there directly)
  * until the session cookie exists, and drops back to it whenever an adapter's fetch receives
@@ -77,7 +77,7 @@ const agentRun =
   page === "agent-run" && params.get("id")
     ? {
         agentRunId: params.get("id")!,
-        operations: createAgentRunOperations({ baseUrl: apiBaseUrl, fetchImpl }),
+        operations: createAgentRunOperations({ baseUrl: apiBaseUrl, spaceId: params.get("space"), fetchImpl }),
       }
     : undefined;
 const admin = page === "admin" ? { operations: createAdminOperations({ baseUrl: apiBaseUrl, fetchImpl }) } : undefined;

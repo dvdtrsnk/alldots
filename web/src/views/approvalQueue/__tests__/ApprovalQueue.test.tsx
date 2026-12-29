@@ -3,6 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "../../../i18n/index.js";
 import type {
+  ApprovalQueue as Queue,
   ApprovalQueueEntry,
   ApprovalQueueOperations,
   ApprovalRequestRow,
@@ -27,6 +28,7 @@ function makeRow(overrides: Partial<ApprovalRequestRow> = {}): ApprovalRequestRo
     agentRunId: "run-1",
     projectItemId: "project-1",
     projectName: "Acme project",
+    spaceId: null,
     ...overrides,
   };
 }
@@ -35,9 +37,14 @@ function okEntry(overrides: Partial<ApprovalRequestRow> = {}): ApprovalQueueEntr
   return { kind: "ok", row: makeRow(overrides) };
 }
 
+const queue = (entries: ApprovalQueueEntry[], failedProjects: string[] = []): Queue => ({
+  entries,
+  failedProjects,
+});
+
 function stubOperations(overrides: Partial<ApprovalQueueOperations> = {}): ApprovalQueueOperations {
   return {
-    listApprovalRequests: vi.fn(async () => []),
+    listApprovalRequests: vi.fn(async () => queue([])),
     decideApprovalRequest: vi.fn(async (input) => ({
       id: input.approvalRequestId,
       status: input.decision,
@@ -60,20 +67,20 @@ describe("ApprovalQueue (issue #132)", () => {
   afterEach(() => cleanup());
 
   it("shows a loading state before the initial load resolves", async () => {
-    let resolve!: (rows: ApprovalQueueEntry[]) => void;
+    let resolve!: (rows: Queue) => void;
     const operations = stubOperations({
-      listApprovalRequests: vi.fn(() => new Promise<ApprovalQueueEntry[]>((r) => (resolve = r))),
+      listApprovalRequests: vi.fn(() => new Promise<Queue>((r) => (resolve = r))),
     });
 
     renderQueue(operations);
 
     expect(screen.getByRole("status")).toBeInTheDocument();
-    resolve([]);
+    resolve(queue([]));
     await screen.findByText("No pending approval requests");
   });
 
   it("shows an empty state when nothing is pending", async () => {
-    renderQueue(stubOperations({ listApprovalRequests: vi.fn(async () => []) }));
+    renderQueue(stubOperations({ listApprovalRequests: vi.fn(async () => queue([])) }));
 
     expect(await screen.findByText("No pending approval requests")).toBeInTheDocument();
   });
@@ -83,7 +90,7 @@ describe("ApprovalQueue (issue #132)", () => {
     const listApprovalRequests = vi.fn(async () => {
       calls++;
       if (calls === 1) throw new Error("transport down");
-      return [];
+      return queue([]);
     });
 
     renderQueue(stubOperations({ listApprovalRequests }));
@@ -98,7 +105,7 @@ describe("ApprovalQueue (issue #132)", () => {
   it("renders a pending row's tool, risk class, args, project, and agent run", async () => {
     renderQueue(
       stubOperations({
-        listApprovalRequests: vi.fn(async () => [okEntry()]),
+        listApprovalRequests: vi.fn(async () => queue([okEntry()])),
       }),
     );
 
@@ -112,7 +119,7 @@ describe("ApprovalQueue (issue #132)", () => {
 
   it("formats the requested-at timestamp in Czech when the locale is cs", async () => {
     const requestedAt = "2026-09-01T12:00:00.000Z";
-    renderQueue(stubOperations({ listApprovalRequests: vi.fn(async () => [okEntry({ requestedAt })]) }), "cs");
+    renderQueue(stubOperations({ listApprovalRequests: vi.fn(async () => queue([okEntry({ requestedAt })])) }), "cs");
 
     const when = new Intl.DateTimeFormat("cs", { dateStyle: "medium", timeStyle: "short" }).format(
       new Date(requestedAt),
@@ -123,13 +130,15 @@ describe("ApprovalQueue (issue #132)", () => {
   it("renders a generic-operation-originated row (issue #220) the same as an mcp-invoke one", async () => {
     renderQueue(
       stubOperations({
-        listApprovalRequests: vi.fn(async () => [
-          okEntry({
-            toolName: "item.delete",
-            riskClass: "destructive",
-            safeSummary: { kind: "genericOperation", operationName: "item.delete", argKeys: ["itemId"] },
-          }),
-        ]),
+        listApprovalRequests: vi.fn(async () =>
+          queue([
+            okEntry({
+              toolName: "item.delete",
+              riskClass: "destructive",
+              safeSummary: { kind: "genericOperation", operationName: "item.delete", argKeys: ["itemId"] },
+            }),
+          ]),
+        ),
       }),
     );
 
@@ -141,10 +150,12 @@ describe("ApprovalQueue (issue #132)", () => {
   it("requests from different projects appear together", async () => {
     renderQueue(
       stubOperations({
-        listApprovalRequests: vi.fn(async () => [
-          okEntry({ id: "req-1", toolName: "send_email", projectName: "Acme" }),
-          okEntry({ id: "req-2", toolName: "delete_file", projectName: "Other" }),
-        ]),
+        listApprovalRequests: vi.fn(async () =>
+          queue([
+            okEntry({ id: "req-1", toolName: "send_email", projectName: "Acme" }),
+            okEntry({ id: "req-2", toolName: "delete_file", projectName: "Other" }),
+          ]),
+        ),
       }),
     );
 
@@ -161,7 +172,7 @@ describe("ApprovalQueue (issue #132)", () => {
     }));
     renderQueue(
       stubOperations({
-        listApprovalRequests: vi.fn(async () => [okEntry()]),
+        listApprovalRequests: vi.fn(async () => queue([okEntry()])),
         decideApprovalRequest,
       }),
     );
@@ -170,6 +181,7 @@ describe("ApprovalQueue (issue #132)", () => {
 
     expect(decideApprovalRequest).toHaveBeenCalledWith({
       approvalRequestId: "req-1",
+      spaceId: null,
       decision: "approved",
     });
     expect(await screen.findByText("Approved by user-1")).toBeInTheDocument();
@@ -185,7 +197,7 @@ describe("ApprovalQueue (issue #132)", () => {
     }));
     renderQueue(
       stubOperations({
-        listApprovalRequests: vi.fn(async () => [okEntry()]),
+        listApprovalRequests: vi.fn(async () => queue([okEntry()])),
         decideApprovalRequest,
       }),
     );
@@ -204,7 +216,7 @@ describe("ApprovalQueue (issue #132)", () => {
     }));
     renderQueue(
       stubOperations({
-        listApprovalRequests: vi.fn(async () => [okEntry()]),
+        listApprovalRequests: vi.fn(async () => queue([okEntry()])),
         decideApprovalRequest,
       }),
     );
@@ -221,7 +233,7 @@ describe("ApprovalQueue (issue #132)", () => {
     });
     renderQueue(
       stubOperations({
-        listApprovalRequests: vi.fn(async () => [okEntry()]),
+        listApprovalRequests: vi.fn(async () => queue([okEntry()])),
         decideApprovalRequest,
       }),
     );
@@ -235,10 +247,12 @@ describe("ApprovalQueue (issue #132)", () => {
   it("renders a malformed row as a placeholder without affecting the rest of the list", async () => {
     renderQueue(
       stubOperations({
-        listApprovalRequests: vi.fn(async (): Promise<ApprovalQueueEntry[]> => [
-          { kind: "malformed", row: { id: "bad-1", raw: { id: "bad-1", toolName: 42 } } },
-          okEntry({ id: "req-2", toolName: "delete_file" }),
-        ]),
+        listApprovalRequests: vi.fn(async () =>
+          queue([
+            { kind: "malformed", row: { id: "bad-1", raw: { id: "bad-1", toolName: 42 } } },
+            okEntry({ id: "req-2", toolName: "delete_file" }),
+          ]),
+        ),
       }),
     );
 
@@ -251,11 +265,13 @@ describe("ApprovalQueue (issue #132)", () => {
   it("keeps two malformed rows without ids as distinct, stable list items across a re-render", async () => {
     renderQueue(
       stubOperations({
-        listApprovalRequests: vi.fn(async (): Promise<ApprovalQueueEntry[]> => [
-          { kind: "malformed", row: { id: null, raw: { toolName: 1 } } },
-          { kind: "malformed", row: { id: null, raw: { toolName: 2 } } },
-          okEntry({ id: "req-2", toolName: "delete_file" }),
-        ]),
+        listApprovalRequests: vi.fn(async () =>
+          queue([
+            { kind: "malformed", row: { id: null, raw: { toolName: 1 } } },
+            { kind: "malformed", row: { id: null, raw: { toolName: 2 } } },
+            okEntry({ id: "req-2", toolName: "delete_file" }),
+          ]),
+        ),
       }),
     );
 
@@ -274,5 +290,36 @@ describe("ApprovalQueue (issue #132)", () => {
     expect(malformedAfter).toHaveLength(2);
     expect(malformedAfter[0]).toBe(firstElement);
     expect(malformedAfter[1]).toBe(secondElement);
+  });
+
+  it("decides a shared project's request in its space and links its run there", async () => {
+    const operations = stubOperations({
+      listApprovalRequests: vi.fn(async () => queue([okEntry({ spaceId: "space-1", projectName: "Garden" })])),
+    });
+    renderQueue(operations);
+
+    expect(await screen.findByRole("link", { name: "Agent run run-1" })).toHaveAttribute(
+      "href",
+      "?page=agent-run&id=run-1&space=space-1",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+
+    expect(operations.decideApprovalRequest).toHaveBeenCalledWith({
+      approvalRequestId: "req-1",
+      spaceId: "space-1",
+      decision: "approved",
+    });
+  });
+
+  it.each([
+    ["beside the other requests", [okEntry()]],
+    ["with no other request", []],
+  ])("names the shared projects that failed, %s", async (_label, entries) => {
+    renderQueue(stubOperations({ listApprovalRequests: vi.fn(async () => queue(entries, ["Garden", "Trip"])) }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Requests of these shared projects could not be loaded: Garden, Trip",
+    );
+    expect(screen.queryByText("No pending approval requests")).not.toBeInTheDocument();
   });
 });

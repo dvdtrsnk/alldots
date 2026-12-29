@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { OperationError } from "./genericOperations.js";
+import { createSharedProjectOperations, type SharedProject } from "./sharedProjectOperations.js";
 
 /**
  * The client's own binding for the global approval queue (issue #132):
  * `GET /api/approval-requests` (issue #132) and `PATCH /api/approval-requests/:id`
- * (issue #131). Same reasoning as `aiUsageOperations.ts`/`mcpAgentPageOperations.ts`: this
+ * (issue #131), read for the caller's own tenant and, under `/api/spaces/:spaceId`, for every shared project they own,
+ * whose agent's requests are asked there. Same reasoning as `aiUsageOperations.ts`/`mcpAgentPageOperations.ts`: this
  * isn't a database view the choke-point's generic item/view surface covers, it's a bespoke
  * cross-project read plus a narrow decision write. Deliberately not folded into
  * `GenericOperations`.
@@ -41,7 +43,10 @@ const approvalRequestRowSchema = z.object({
   projectName: z.string().nullable(),
 });
 
-export type ApprovalRequestRow = z.infer<typeof approvalRequestRowSchema>;
+export type ApprovalRequestRow = z.infer<typeof approvalRequestRowSchema> & {
+  /** The space of the shared project the request is in; `null` for a personal one. */
+  spaceId: string | null;
+};
 
 /** Whatever shape the id came in as, kept around so a malformed row can still be identified in the UI without re-parsing the rest of it. */
 const rawApprovalRequestRowSchema = z.object({ id: z.unknown() }).passthrough();
@@ -60,9 +65,19 @@ export interface MalformedApprovalRequestRow {
 export type ApprovalQueueEntry =
   { kind: "ok"; row: ApprovalRequestRow } | { kind: "malformed"; row: MalformedApprovalRequestRow };
 
-function parseQueueRow(raw: unknown): ApprovalQueueEntry {
+export interface ApprovalQueue {
+  /** The requests of every tenant that could be read, the oldest first, then the malformed ones. */
+  entries: ApprovalQueueEntry[];
+  /** The names of the owned shared projects whose requests could not be read. */
+  failedProjects: string[];
+}
+
+function parseQueueRow(raw: unknown, project: SharedProject | null): ApprovalQueueEntry {
   const parsed = approvalRequestRowSchema.safeParse(raw);
-  if (parsed.success) return { kind: "ok", row: parsed.data };
+  if (parsed.success) {
+    const row = { ...parsed.data, spaceId: project?.spaceId ?? null };
+    return { kind: "ok", row: project ? { ...row, projectName: project.name } : row };
+  }
 
   const rawRow = rawApprovalRequestRowSchema.safeParse(raw);
   const id = rawRow.success && typeof rawRow.data.id === "string" ? rawRow.data.id : null;
@@ -91,11 +106,14 @@ export interface ApprovalQueueOperationsOptions {
 
 export interface DecideApprovalRequestInput {
   approvalRequestId: string;
+  /** The row's `spaceId`, whose tenant takes the decision. */
+  spaceId: string | null;
   decision: ApprovalDecision;
 }
 
 export interface ApprovalQueueOperations {
-  listApprovalRequests(): Promise<ApprovalQueueEntry[]>;
+  /** Rejects when the caller's own requests or their shared projects cannot be read. */
+  listApprovalRequests(): Promise<ApprovalQueue>;
   decideApprovalRequest(input: DecideApprovalRequestInput): Promise<DecidedApprovalRequest>;
 }
 
@@ -126,14 +144,37 @@ export function createApprovalQueueOperations(options: ApprovalQueueOperationsOp
     }
   }
 
+  const sharedProjects = createSharedProjectOperations({ baseUrl, fetchImpl });
+  const tenantPath = (spaceId: string | null) => (spaceId === null ? "" : `/spaces/${encodeURIComponent(spaceId)}/api`);
+
+  async function listOf(project: SharedProject | null): Promise<ApprovalQueueEntry[]> {
+    const body = await request(`${tenantPath(project?.spaceId ?? null)}/approval-requests`);
+    return approvalQueueResponseSchema.parse(body).rows.map((row) => parseQueueRow(row, project));
+  }
+
+  const requestedAt = (entry: ApprovalQueueEntry): number =>
+    entry.kind === "ok" ? Date.parse(entry.row.requestedAt) : Number.MAX_SAFE_INTEGER;
+
   return {
     async listApprovalRequests() {
-      const body = await request("/approval-requests");
-      return approvalQueueResponseSchema.parse(body).rows.map(parseQueueRow);
+      const shared = sharedProjects.listSharedProjects().then(async (projects) => {
+        const owned = projects.filter((project) => project.role === "owner");
+        const lists = await Promise.allSettled(owned.map(listOf));
+        return {
+          entries: lists.flatMap((list) => (list.status === "fulfilled" ? list.value : [])),
+          failedProjects: owned.filter((_, i) => lists[i]?.status === "rejected").map((project) => project.name),
+        };
+      });
+      const [personal, { entries, failedProjects }] = await Promise.all([listOf(null), shared]);
+      return {
+        entries: [...personal, ...entries].sort((a, b) => requestedAt(a) - requestedAt(b)),
+        failedProjects,
+      };
     },
 
     async decideApprovalRequest(input) {
-      const body = await request(`/approval-requests/${encodeURIComponent(input.approvalRequestId)}`, {
+      const path = `${tenantPath(input.spaceId)}/approval-requests/${encodeURIComponent(input.approvalRequestId)}`;
+      const body = await request(path, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ decision: input.decision }),
