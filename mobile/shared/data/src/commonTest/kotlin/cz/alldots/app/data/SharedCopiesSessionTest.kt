@@ -36,6 +36,6 @@ class SharedCopiesSessionTest {
         storage.save(StoredSession("https://s.example", "second"))
         waiting.complete(Unit)
         assertEquals("b", pending.await()?.of("a")?.get("s1"))
-        assertNull(states.of(Tenant.Personal).copies.load())
+        assertNull(states.of(Tenant.Personal).copies.load().list)
     }
 }

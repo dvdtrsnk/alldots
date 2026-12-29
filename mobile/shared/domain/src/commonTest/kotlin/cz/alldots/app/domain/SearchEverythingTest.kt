@@ -2,6 +2,8 @@ package cz.alldots.app.domain
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SearchGroupType
+import cz.alldots.app.core.SearchSubtitleKind
+import cz.alldots.app.core.SpaceRole
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -75,5 +77,35 @@ class SearchEverythingTest {
         val result = SearchEverything(repository)("a", null)
 
         assertEquals(FailureKind.UNAVAILABLE, assertIs<RepositoryResult.Failure>(result).kind)
+    }
+}
+
+class SearchEverywhereCopiesTest {
+    private val space = Space("s1", SpaceRole.EDITOR, "UTC", SpaceProject("p", "Flat"))
+
+    private fun file(id: String, vararg parts: Pair<SearchSubtitleKind, String>) = SearchResult(
+        id, null, "files", id, parts.map { SearchSubtitlePart(it.first, it.second, null) }, null, null, null,
+    )
+
+    private fun search(results: List<SearchResult>) = SearchEverything(
+        RecordingSearch(RepositoryResult.Content(listOf(SearchGroup(SearchGroupType.FILE, results.size, results)))),
+    )
+
+    @Test fun `an original takes the project of its matched copy unless it has one`() = runTest {
+        val project = SearchSubtitleKind.PROJECT
+        val own = listOf(file("plain"), file("own", project to "Mine"))
+        val theirs = listOf(file("plain-copy", project to "Flat"), file("own-copy", project to "Flat"))
+        val spaces = object : SpaceSearches {
+            override suspend fun active() = listOf(SpaceSearch(space, search(theirs)))
+
+            override suspend fun originals() = mapOf("plain-copy" to "plain", "own-copy" to "own")
+        }
+
+        val answer = SearchEverywhere(search(own), spaces)("x", SearchGroupType.FILE)
+
+        val found = assertIs<RepositoryResult.Content<SearchAnswer>>(answer).value.groups.single().results
+        assertEquals(listOf("plain", "own"), found.map { it.itemId })
+        assertEquals(listOf(listOf("Flat"), listOf("Mine")), found.map { it.subtitle.map { part -> part.value } })
+        assertEquals(listOf(Tenant.Personal, Tenant.Personal), found.map { it.tenant })
     }
 }

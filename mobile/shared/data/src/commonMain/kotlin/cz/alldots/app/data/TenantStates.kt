@@ -6,8 +6,11 @@ import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.spaceId
+import kotlinx.coroutines.sync.Mutex
+import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 
 /**
  * What the device remembers of one tenant, for one signed-in session and one membership of its space. The screens and
@@ -19,7 +22,14 @@ internal class TenantState(api: AuthenticatedApi) {
     val writes: CollectionWrites = HttpCollectionWrites(api, reads)
 
     /** The copies of the person's own items, kept with the personal tenant. */
-    val copies = AtomicReference<CopyList?>(null)
+    val copies = AtomicReference(KeptCopies())
+    private val moments = AtomicInt(0)
+
+    /** Held by the one read of [copies] a list or a page waits for. */
+    val reading = Mutex()
+
+    /** The next moment of this tenant, which orders the reads and the changes of [copies]. */
+    fun moment(): Int = moments.incrementAndFetch()
 
     /** The options of a select property that the space has, by database key and property key. */
     val options = AtomicReference<Map<Pair<String, String>, List<PropertyOption>>>(emptyMap())

@@ -1,6 +1,7 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.SearchGroupType
+import cz.alldots.app.core.SearchSubtitleKind
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -35,7 +36,7 @@ data class SearchAnswer(val groups: List<SearchGroup>, val unavailableSpaces: Li
  * Searches [personal] and each of the [spaces] for the same text and merges what they find. The server orders by a rank
  * it does not answer, so the matches of a kind are interleaved: the first of each tenant, the personal one first, then
  * the second of each, cut to the kind's limit again; its total is the sum. A match found twice counts once, and a copy
- * whose original matched too is left out. A mail of a space is left out when the person's own mail matched the same
+ * whose original matched too is left out, its project going to the original where that names none. A mail of a space is left out when the person's own mail matched the same
  * message or the thread they added it from, and is then not counted; it is found in two spaces as two. A match of a
  * space names its shared project, else the space, and only the match that is the project itself says it is shared. A
  * failed personal search
@@ -86,7 +87,9 @@ class SearchEverywhere(
                     space to listed.map { it.of(space) }
                 }
             }
-            val lists = listOf(ownGroup?.results.orEmpty()) + ofSpaces.map { it.second }
+            val projects = projectsOfCopies(ofSpaces.flatMap { it.second }, originals)
+            val own = ownGroup?.results.orEmpty().map { it.withProjectOf(projects) }
+            val lists = listOf(own) + ofSpaces.map { it.second }
             val results = mutableListOf<SearchResult>()
             val seen = mutableSetOf<String>()
             for (place in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
@@ -102,6 +105,21 @@ class SearchEverywhere(
             SearchGroup(type, total - dropped, results.take(searchLimit(scope)))
         }
         return SearchAnswer(groups.filter { it.results.isNotEmpty() }, unavailable)
+    }
+
+    /** The project each original's matched copy names, by the original's id. */
+    private fun projectsOfCopies(
+        matches: List<SearchResult>,
+        originals: Map<String, String>,
+    ): Map<String, SearchSubtitlePart> = matches.mapNotNull { match ->
+        val original = match.itemId?.let(originals::get) ?: return@mapNotNull null
+        match.subtitle.firstOrNull { it.kind == SearchSubtitleKind.PROJECT }?.let { original to it }
+    }.toMap()
+
+    private fun SearchResult.withProjectOf(copies: Map<String, SearchSubtitlePart>): SearchResult {
+        val project = itemId?.let(copies::get)
+        if (project == null || subtitle.any { it.kind == SearchSubtitleKind.PROJECT }) return this
+        return copy(subtitle = subtitle + project)
     }
 
     private fun SearchResult.of(space: Space): SearchResult = copy(

@@ -68,6 +68,8 @@ class HttpSharedCopiesRepositoryTest {
         assertEquals(ItemAddress("made", Tenant.Space("s1")), made)
         assertEquals(Tenant.Space("s1"), server.shared.tenants.of("made", Tenant.Personal))
         assertEquals(setOf("s1"), server.shared.copies.copies(anew = false).of("bob").keys)
+        val linked = server.shared.copies.copies(anew = false).linkedTo("bob", "root")
+        assertEquals(listOf("made"), linked.map { it.copyId })
     }
 
     @Test fun `the person's own link is written by the inverse relation at their item`() = runTest {
@@ -131,6 +133,26 @@ class HttpSharedCopiesRepositoryTest {
         }
     }
 
+    @Test fun `a take out forgets the project of the copy once the server has removed it`() = runTest {
+        for (fails in listOf(false, true)) {
+            val server = ScriptedTenants().apply {
+                copies = listOf(Triple("s1", "original", "copy"))
+                copyProjects["copy"] = listOf("root")
+                if (fails) failingRequests += "DELETE /api/items/"
+            }
+            val repository = HttpSharedCopiesRepository(
+                api = server::apiOf, reads = { HttpCollectionReads(server.apiOf(it)) },
+                writes = server.shared::writesOf, copies = server.shared.copies, tenants = server.shared.tenants,
+            )
+            server.shared.copies.copies(anew = true)
+
+            repository.takeOut(ItemAddress("original", Tenant.Personal), "s1", "projects", "root", "original")
+
+            val linked = server.shared.copies.copies(anew = false).linkedTo("original", "root").map { it.copyId }
+            assertEquals(if (fails) listOf("copy") else emptyList(), linked, "fails=$fails")
+        }
+    }
+
     @Test fun `a take out that is offline fails without queuing a write`() = runTest {
         server.unreachable = true
         val result = repository.takeOut(ItemAddress("f1", Tenant.Space("s1")), "s1", "projects", "root", "f1")
@@ -140,7 +162,7 @@ class HttpSharedCopiesRepositoryTest {
     @OptIn(ExperimentalAtomicApi::class)
     @Test fun `original record and spaces are read from copies`() = runTest {
         server.shared.states.of(Tenant.Personal).copies.store(
-            CopyList(listOf(CopyDto("s1", "original", "copy", HEALTH_RECORD_KIND))),
+            KeptCopies(CopyList(listOf(CopyDto("s1", "original", "copy", HEALTH_RECORD_KIND))), asked = 1),
         )
         assertEquals("original", repository.originalRecord("copy"))
         assertNull(repository.originalRecord("other"))

@@ -12,6 +12,8 @@ import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SortSpec
 import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -288,5 +290,96 @@ class MergedCollectionWritesTest {
 
         assertEquals(RepositoryResult.Content(ProjectMoveOutcome.Moved), outcome)
         assertTrue(server.requests.last().startsWith("hand "), server.requests.toString())
+    }
+
+    /** The person `boris` of the person's own, whose copy in `s1` is linked to the shared project `root`. */
+    private suspend fun copiedPerson(ownLink: Boolean): World {
+        val world = world()
+        val shared = Ref("root", "projects", space = "s1").takeIf { ownLink }
+        val relations = mapOf("projects" to listOfNotNull(Ref("mine", "projects"), shared))
+        world.server.add(MINE, Scripted("boris", "people", mapOf("name" to "boris"), relations))
+        world.server.copies = listOf(Triple("s1", "boris", "boris-copy"))
+        world.server.copyProjects["boris-copy"] = listOf("root")
+        val people = world.server.database(world.reads, "people")
+        world.reads.query(people, people.openingQuery())
+        world.server.bodies.clear()
+        return world
+    }
+
+    private fun World.removals(): List<String> = sent().map { it.first }.filter { " DELETE " in it }
+
+    @Test fun `removing a shared project on the original removes the copy's link, and an own one with it`() = runTest {
+        val copy = "s1 DELETE /api/items/boris-copy/relations/projects/root"
+        val own = "$MINE DELETE /api/items/boris/relations/projects/root"
+        listOf(false to listOf(copy), true to listOf(copy, own)).forEach { (ownLink, expected) ->
+            val world = copiedPerson(ownLink)
+
+            val removed = world.writes.unlinkEdge("boris", "projects", "root")
+            val read = world.reads.item("boris", listOf("projects"))
+
+            assertIs<RepositoryResult.Content<Unit>>(removed, "$ownLink")
+            assertEquals(expected, world.removals(), "$ownLink")
+            val item = assertIs<RepositoryResult.Content<CollectionItem>>(read).value
+            val targets = assertIs<FieldValue.Targets>(item.values["projects"]).targets.map { it.id }
+            // The fake server keeps the own link it answers, which the real one removes.
+            assertEquals(if (ownLink) listOf("mine", "root") else listOf("mine"), targets, "$ownLink")
+        }
+    }
+
+    @Test fun `a removal the space refuses keeps the own link too`() = runTest {
+        val world = copiedPerson(ownLink = true)
+        world.server.failingRequests += "s1 DELETE"
+
+        val removed = world.writes.unlinkEdge("boris", "projects", "root")
+
+        assertIs<RepositoryResult.Failure>(removed)
+        assertEquals(listOf("s1 DELETE /api/items/boris-copy/relations/projects/root"), world.removals())
+    }
+
+    @Test fun `removing one of the person's own projects goes to the personal tenant`() = runTest {
+        val world = copiedPerson(ownLink = false)
+
+        world.writes.unlinkEdge("boris", "projects", "mine")
+
+        assertEquals(listOf("$MINE DELETE /api/items/boris/relations/projects/mine"), world.removals())
+    }
+
+    @Test fun `the answer of a write on an original keeps the projects of its copies`() = runTest {
+        val world = copiedPerson(ownLink = false)
+        val people = world.server.database(world.reads, "people")
+
+        val written = world.writes.update(people, "boris", "1", mapOf("name" to FieldValue.Text("new")))
+
+        val item = assertIs<RepositoryResult.Content<CollectionItem>>(written).value
+        val targets = assertIs<FieldValue.Targets>(item.values["projects"]).targets
+        val shown = listOf(
+            Triple("mine", Tenant.Personal as Tenant, false),
+            Triple("root", Tenant.Space("s1"), true),
+        )
+        assertEquals(shown, targets.map { Triple(it.id, it.tenant, it.shared) })
+    }
+
+    @Test fun `a read of the copies asked before a removal does not bring the removed link back`() = runTest {
+        val world = copiedPerson(ownLink = false)
+        val people = world.server.database(world.reads, "people")
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        world.server.beforeAnswer = {
+            if (it == "$MINE GET /api/shared-projects/copies") {
+                asked.complete(Unit)
+                answer.await()
+            }
+        }
+        val listed = async { world.reads.query(people, people.openingQuery()) }
+        asked.await()
+
+        world.writes.unlinkEdge("boris", "projects", "root")
+        answer.complete(Unit)
+        listed.await()
+        val read = world.reads.item("boris", listOf("projects"))
+
+        val item = assertIs<RepositoryResult.Content<CollectionItem>>(read).value
+        val targets = assertIs<FieldValue.Targets>(item.values["projects"]).targets
+        assertEquals(listOf("mine"), targets.map { it.id })
     }
 }

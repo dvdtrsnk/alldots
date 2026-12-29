@@ -55,7 +55,7 @@ data class Shared(
 )
 
 private val DATABASES =
-    listOf("projects", "events", "people", "companies", "files", "healthRecords", "tasks", "threads")
+    listOf("projects", "events", "people", "companies", "files", "healthRecords", "tasks", "threads", "transcripts")
 
 /**
  * A server of several tenants: every tenant has its own database ids ([databaseId]), lists its items in the order they
@@ -65,6 +65,9 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     var projects = emptyList<Shared>()
 
     var copies = emptyList<Triple<String, String, String>>()
+
+    /** The projects of a space each copy is linked to, by copy id; a copy without an entry names none. */
+    val copyProjects = mutableMapOf<String, List<String>>()
     val items = mutableMapOf<String, MutableList<Scripted>>()
     val related = mutableMapOf<String, Map<String, Int>>()
 
@@ -185,7 +188,8 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         val written = Regex("^/api/items/([^/]+)(/.*)?$").find(path)
         val answered: JsonElement? = when {
             placed != null -> place(placed.groupValues[1])
-            path.endsWith("/copies") && method == "POST" -> copy(body)
+            path.endsWith("/copies") && method == "POST" -> copy(path, body)
+            method == "DELETE" && "/relations/projects/" in path -> unlink(path)
             method != "GET" && written != null -> items[tenant].orEmpty()
                 .firstOrNull { it.id == written.groupValues[1] }?.let { json(tenant, it) } ?: JsonObject(emptyMap())
             path == "/api/spaces" -> spaces()
@@ -211,10 +215,21 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     }
 
     /** What the copies route answers: the preview of a dry run, else the copy made in `s1`. */
-    private fun copy(body: String): JsonElement = if ("dryRun" in body) {
+    private fun copy(path: String, body: String): JsonElement = if ("dryRun" in body) {
         parsed("""{"preview":{"hasNotes":true,"companies":2,"files":1}}""")
     } else {
+        val original = checkNotNull(parseJsonObject(body)).getValue("itemId").jsonPrimitive.content
+        copies = copies + Triple("s1", original, "made")
+        copyProjects["made"] = listOf(path.removeSuffix("/copies").substringAfterLast('/'))
         parsed("""{"copy":{"spaceId":"s1","itemId":"made"}}""")
+    }
+
+    private fun unlink(path: String): JsonElement {
+        val item = path.removePrefix("/api/items/").substringBefore('/')
+        // A removal at an original is one of its copies too.
+        val named = copies.filter { item == it.second || item == it.third }.map { it.third }
+        named.forEach { copy -> copyProjects[copy]?.let { copyProjects[copy] = it - path.substringAfterLast('/') } }
+        return JsonObject(emptyMap())
     }
 
     private fun place(projectId: String): JsonElement {
@@ -279,6 +294,19 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                         put("spaceId", space)
                         put("originalId", original)
                         put("copyId", copy)
+                        copyProjects[copy]?.let { linked ->
+                            putJsonArray("projects") {
+                                linked.forEach {
+                                    add(
+                                        buildJsonObject {
+                                            put("id", it)
+                                            put("name", it)
+                                            put("color", "#123456")
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 )
             }
@@ -411,11 +439,12 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         val others = listOf(
             database("events", listOf(title, property("date", "date"), relation("project", "projects"))),
             database("people", listOf(title, relation("projects", "projects"))),
-            database("companies", listOf(title)),
+            database("companies", listOf(title, relation("projects", "projects"))),
             database("files", listOf(title, relation("projects", "projects"))),
-            database("healthRecords", listOf(title)),
+            database("healthRecords", listOf(title, relation("projects", "projects"))),
             database("tasks", listOf(title, relation("project", "projects"))),
             database("threads", listOf(title)),
+            database("transcripts", listOf(title, relation("project", "projects"))),
         )
         return parsed(
             """{"tenant":{"today":"2026-12-25"},"databases":[$projects,${others.joinToString(",")}]}""",
