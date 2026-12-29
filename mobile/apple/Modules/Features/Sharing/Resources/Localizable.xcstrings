@@ -2228,13 +2228,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekt ti zmizí ze všech zařízení. Co je v něm od tebe, v něm zůstane."
+            "value" : "Projekt ti zmizí ze všech zařízení. Co je v něm od tebe, v něm zůstane, jen tvoje zdravotní záznamy z něj zmizí."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The project disappears from all your devices. What you added stays in it."
+            "value" : "The project disappears from all your devices. What you added stays in it, except your health records, which are removed from it."
           }
         }
       }
@@ -2568,13 +2568,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekt tomuto člověku zmizí ze všech zařízení. Co do něj přidal, v něm zůstane."
+            "value" : "Projekt tomuto člověku zmizí ze všech zařízení. Co do něj přidal, v něm zůstane, jen jeho zdravotní záznamy z něj zmizí."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The project disappears from all their devices. What they added stays in it."
+            "value" : "The project disappears from all their devices. What they added stays in it, except their health records, which are removed from it."
           }
         }
       }
