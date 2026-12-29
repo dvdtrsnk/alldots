@@ -16,6 +16,7 @@ internal class SyncTenants(
     private val changes: SyncChanges,
     private val offline: OfflineLayer?,
     private val timeoutMillis: Long,
+    private val named: NamedItems,
 ) {
     private val positions = SyncPositions(api, offline, timeoutMillis)
 
@@ -42,6 +43,7 @@ internal class SyncTenants(
         positions.retain(spaces)
         val caught = tenants.associate { it.space to positions.changeOf(it, askedBy) }
         dropMail(caught)
+        named.caughtUp(caught)
         offline?.connected(caught.getValue(null).change, spaces.map { caught.getValue(it).change })
         caught.values.forEach { it.applied() }
         databaseKeys.clear()
@@ -61,6 +63,7 @@ internal class SyncTenants(
         val personal = positions.catchUp(null)
         val shared = spaces.map { positions.catchUp(it) }
         dropMail(spaces.zip(shared).toMap())
+        named.caughtUp(spaces.zip(shared).toMap())
         offline?.connected(personal.change, shared.map { it.change })
         (listOf(personal) + shared).forEach { it.applied() }
         databaseKeys.clear()

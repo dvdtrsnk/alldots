@@ -12,6 +12,8 @@ struct Registration: Equatable {
 @MainActor
 final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmService, AppPreferencesService {
 
+    func belongs(_ payload: [String: String], toSpace spaceId: String) -> Bool { payload["space_id"] == spaceId }
+
     // MARK: - Properties
     var reminders: [DeviceReminder]? = []
     var badge: Int?

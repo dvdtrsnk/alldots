@@ -26,6 +26,20 @@ final class ItemDetailsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testAWriteOnItsWayIsTheOneTheModelSaysRunsNow() {
+        let model = ScriptedItemDetailsScreenModel(state: ItemDetailsState(phase: .content))
+        let viewModel = ItemDetailsViewModel(model: model)
+
+        XCTAssertFalse(viewModel.isWriting)
+        var writing = ItemDetailsState(phase: .content)
+        writing.saving = true
+        model.publish(writing)
+        XCTAssertTrue(viewModel.isWriting)
+        model.publish(ItemDetailsState(phase: .content))
+        XCTAssertFalse(viewModel.isWriting)
+    }
+
+    @MainActor
     func testIntentsAreForwardedToTheModel() {
         let model = ScriptedItemDetailsScreenModel(state: ItemDetailsState(phase: .content))
         let viewModel = ItemDetailsViewModel(model: model)
