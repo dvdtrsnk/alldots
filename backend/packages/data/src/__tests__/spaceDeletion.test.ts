@@ -1653,10 +1653,15 @@ describe("deleting spaces and the accounts of their members", () => {
            $$ BEGIN RAISE EXCEPTION 'refused'; END $$`,
       );
       try {
-        await adminPool.query(
-          `CREATE TRIGGER refuse_notice_delete BEFORE DELETE ON notifications FOR EACH ROW
-             WHEN (OLD.tenant_id = '${z.uuid().parse(failing.tenantId)}') EXECUTE FUNCTION refuse_notice_delete()`,
+        // A trigger's condition takes no parameter, so Postgres quotes the id into the statement.
+        const { rows } = await adminPool.query<{ statement: string }>(
+          `SELECT format(
+             'CREATE TRIGGER refuse_notice_delete BEFORE DELETE ON notifications FOR EACH ROW
+                WHEN (OLD.tenant_id = %L) EXECUTE FUNCTION refuse_notice_delete()',
+             $1::uuid) AS statement`,
+          [failing.tenantId],
         );
+        await adminPool.query(z.string().parse(rows[0]?.statement));
         await expect(purge()).rejects.toThrow("tenantPurge");
         expect(failure).toHaveBeenCalledWith(
           expect.objectContaining({ tenantId: failing.tenantId }),

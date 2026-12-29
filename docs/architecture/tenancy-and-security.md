@@ -1628,7 +1628,8 @@ decides what is pushed is always their own, read in their personal tenant.
     tenant in that tenant's scope, which locks the notifications `FOR UPDATE` before it deletes the deliveries. It
     changes no other row, and the recipient is told nothing. A tenant that fails does not stop the others; the purge
     of the account then fails before finalisation and the next run repeats the step. An abort stops it between two
-    tenants. Known limit: a `space_invitation` without `payload.inviterUserId` stays.
+    tenants. Known limits: a `space_invitation` without `payload.inviterUserId` stays, and so does a notification
+    written into a tenant after the step has passed it.
   - After that the id alone stays in these places of a space:
     - the payload of a decided approval request, which names its actor and records what was decided;
     - items (a changed one with its former values), views and page summaries recorded as the result of a request, of a
