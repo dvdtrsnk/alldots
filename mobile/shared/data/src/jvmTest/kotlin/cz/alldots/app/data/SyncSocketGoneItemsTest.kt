@@ -169,14 +169,16 @@ internal class SyncSocketGoneItemsTest : SyncSocketHarness() {
         readAtLeast(FIRST_ITEM, 1)
         toldNothingMore()
 
-        // A refused read says nothing about the item either.
-        val unanswered = reads(FIRST_ITEM)
-        reconnect {
-            changed = emptyList()
-            server.itemStatuses[FIRST_ITEM] = HttpStatusCode.Forbidden
+        // Nor does a refused or a timed out read say anything about the item.
+        for (status in listOf(HttpStatusCode.Forbidden, HttpStatusCode.RequestTimeout)) {
+            val unanswered = reads(FIRST_ITEM)
+            reconnect {
+                changed = emptyList()
+                server.itemStatuses[FIRST_ITEM] = status
+            }
+            readAtLeast(FIRST_ITEM, unanswered + 1)
+            toldNothingMore()
         }
-        readAtLeast(FIRST_ITEM, unanswered + 1)
-        toldNothingMore()
 
         reconnect {
             changed = emptyList()

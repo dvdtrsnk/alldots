@@ -1,6 +1,6 @@
 package cz.alldots.app.data
 
-import cz.alldots.app.core.FailureKind
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.encodeURLPathPart
 import kotlin.concurrent.Volatile
 
@@ -42,9 +42,9 @@ internal class NamedItems(private val api: AuthenticatedApi, private val timeout
         }
     }
 
+    /** Only these say whether the item is there; any other failure leaves it to be asked about. */
     private fun ApiResponse.isAnswer(): Boolean = when (this) {
         is ApiResponse.Success -> true
-        // A refused session or right does not say whether the item is there.
-        is ApiResponse.Failure -> status != null && kind != FailureKind.UNAVAILABLE && kind != FailureKind.UNAUTHORIZED
+        is ApiResponse.Failure -> status == HttpStatusCode.NotFound.value || status == HttpStatusCode.Gone.value
     }
 }
