@@ -2196,6 +2196,9 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   debounced job per tenant (`reminders-resync:<tenantId>` / `sleep-resync:<tenantId>`, `jobKeyMode: "replace"`, run
   time +30 s) on the write's own client, from hooks registered last (`calendar/remindersResyncHooks.ts`,
   `sleep/sleepWriteHooks.ts`).
+- The end of a membership enqueues `remindersResync` in that person's personal tenant, in the transaction that ends it
+  (a hook of `endMembership`), so their devices plan the reminders again without the space. The worker runs no job of a
+  tenant that is being deleted, so an account deletion sends none.
 - The reminders feed (`GET /api/calendar/reminders`, `calendar/remindersFeedRouteHandler.ts`) lists stored rows and
   the occurrences of raw-rule series; the virtual occurrences of a `recurrence` series are not listed. Its candidate
   read reaches past the requested window by the longest alert plus travel time the Events write rules allow, so an

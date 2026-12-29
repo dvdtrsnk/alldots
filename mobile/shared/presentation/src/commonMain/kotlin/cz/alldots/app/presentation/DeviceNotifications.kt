@@ -178,6 +178,13 @@ class DeviceNotifications internal constructor(
         }
     }
 
+    /**
+     * Whether a notification with [payload] is of the space [spaceId]: its `space_id` is that space, or its link names
+     * it. A notification that names no space, as the notice of being removed from a project, is of none.
+     */
+    fun belongs(payload: Map<String, String>, spaceId: String): Boolean =
+        payload[SPACE_ID] == spaceId || linkParameter(payload[LINK_HREF], SPACE_PARAMETER) == spaceId
+
     /** Where the link [href] of a notification leads by its page; [spaceId] is the space of the task it names. */
     private fun pageTarget(href: String?, spaceId: String?): NotificationTarget? =
         when (linkParameter(href, PAGE)) {
@@ -203,9 +210,6 @@ class DeviceNotifications internal constructor(
         DeviceReminderKind.BEDTIME -> emptyMap()
     }
 
-    private fun spaceOf(reminder: DeviceReminder): Map<String, String> =
-        reminder.spaceId?.let { mapOf(SPACE_ID to it) }.orEmpty()
-
     /** What a silent push with [payload] asks the device to read again, or `null` when it asks for nothing. */
     fun resync(payload: Map<String, String>): DeviceResync? = when (payload[KIND]) {
         REMINDERS_RESYNC -> DeviceResync.REMINDERS
@@ -214,6 +218,9 @@ class DeviceNotifications internal constructor(
     }
 
     private companion object {
+        fun spaceOf(reminder: DeviceReminder): Map<String, String> =
+            reminder.spaceId?.let { mapOf(SPACE_ID to it) }.orEmpty()
+
         const val INVITATION_ID = "invitation_id"
         const val EVENT_ID = "event_id"
         const val TASK_ID = "task_id"

@@ -285,6 +285,22 @@ class ItemViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `typed text is told as being written until it is kept or refused`() = runTest(dispatcher) {
+        arrange()
+        val vm = open()
+        val answers = listOf(RepositoryResult.Content(project), failure(FailureKind.REJECTED))
+        for ((index, answer) in answers.withIndex()) {
+            fake.updateAnswer = { answer }
+
+            vm.onAction(ItemAction.Edit.Rename("Name $index"))
+            assertTrue(vm.state.value.saving)
+            runCurrent()
+
+            assertFalse(vm.state.value.saving)
+        }
+        vm.close()
+    }
+
     @Test fun `a failed write is reported with its kind and the item is read again`() = runTest(dispatcher) {
         arrange()
         val vm = open()

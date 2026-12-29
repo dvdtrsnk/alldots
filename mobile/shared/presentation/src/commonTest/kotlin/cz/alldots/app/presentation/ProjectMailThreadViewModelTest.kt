@@ -69,6 +69,18 @@ class ProjectMailThreadViewModelTest : MainDispatcherTest() {
             assertNull(vm.state.value.question)
         }
 
+    @Test fun `a member without a name is left out of who added the conversation`() = runTest(dispatcher) {
+        val nameless = MailAdder("u1", "")
+        mapOf(
+            listOf(nameless) to emptyList(),
+            listOf(nameless, MailAdder("u2", "Eva")) to listOf("Eva"),
+        ).forEach { (addedBy, expected) ->
+            mail.conversation = RepositoryResult.Content(projectMailThread(addedBy = addedBy))
+
+            assertEquals(expected, opened().state.value.addedBy, "$addedBy")
+        }
+    }
+
     @Test fun `an editor saves an attachment as a file of the project and opens it`() = runTest(dispatcher) {
         mail.conversation = RepositoryResult.Content(projectMailThread(canRemove = false))
         val vm = opened()

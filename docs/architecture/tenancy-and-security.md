@@ -179,9 +179,10 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   `shared_mail_sources` and `shared_mail_messages` are tenant tables of the space: who added which conversation, and whose
   source message each kept message stands for. Their ids of the personal tenant have no key and are shown to no other
   member (see _Mail of a shared project_ in `domain-mail-and-inbox.md`).
-- The job that copies mail into a space (`shareMailThread`) runs in the adder's personal tenant and writes the space as
-  that member, in separate transactions. What crosses is the conversation the member added: the messages with their
-  headers but Bcc, bodies and attachments, as copies with blobs of the space. No Bcc, draft, message only in Junk or
+- Two jobs copy mail into a space: `shareMailThread` copies a conversation a member added, and `shareMailReply` a
+  member's sent answer to the mail of a shared project, that message alone, with the files attached to its draft. Each
+  runs in that member's personal tenant and writes the space as them, in separate transactions. What crosses are these
+  messages with their headers but Bcc, bodies and attachments, as copies with blobs of the space. No Bcc, draft, message only in Junk or
   Trash, flag, folder, label, mailbox, credential, signal, summary or personal link crosses. No other member causes a
   read of the adder's mailbox, with two exceptions, both started by the owner: when the sharing of a project ends
   (`fetchKeptBodies`) and when a project is moved out of a shared project (`fetchLeavingKeptBodies`), each member's

@@ -26,11 +26,11 @@ internal class MergedFacets(private val selections: TenantSelections, private va
         selections.narrowed(database, source)?.let { return it to propertyKeys }
         val lacking = source.query.selections.filter { selection ->
             val alone = source.query.copy(selections = listOf(selection))
-            selections.narrowed(database, Source(source.tenant, source.project, source.databaseId, alone)) == null
+            selections.narrowed(database, source.asking(alone)) == null
         }
         val alone = lacking.singleOrNull()?.takeIf { it.propertyKey in propertyKeys } ?: return null
         val rest = source.query.copy(selections = source.query.selections - alone)
-        val without = selections.narrowed(database, Source(source.tenant, source.project, source.databaseId, rest))
+        val without = selections.narrowed(database, source.asking(rest))
         return without?.let { it to listOf(alone.propertyKey) }
     }
 
@@ -54,7 +54,7 @@ internal class MergedFacets(private val selections: TenantSelections, private va
             val kept = query.selections.filter { it.propertyKey != key }
             val variant = sources.mapNotNull { source ->
                 val query = source.query.copy(selections = kept)
-                selections.narrowed(database, Source(source.tenant, source.project, source.databaseId, query))
+                selections.narrowed(database, source.asking(query))
             }
             // A list of one item's own shows a copy whose original it lacks, so the counts hold it too.
             val judged = !copies.isEmpty && query.scope != CollectionScope.Everything &&
@@ -71,7 +71,7 @@ internal class MergedFacets(private val selections: TenantSelections, private va
             val contexts = database.contextRelations().map { it.key }
             val paged = variant.map {
                 val expand = it.query.expand.filter { key -> key == PROJECT_PARENT_KEY } + contexts
-                Source(it.tenant, it.project, it.databaseId, it.query.copy(cursor = null, expand = expand))
+                it.asking(it.query.copy(cursor = null, expand = expand))
             }
             val read = pages.readAll(paged, database)
             read.failed.forEach { failed += it.tenant }
@@ -114,12 +114,13 @@ internal class MergedFacets(private val selections: TenantSelections, private va
 
     /**
      * The counts of every tenant added, a relation choice by its name and any other by its key; the values keep the
-     * order of the personal answer, and new ones follow by name.
+     * order of the answer of [first], the tenant the list is read in, and new ones follow by name.
      */
     fun added(
         database: CollectionDatabase,
         propertyKeys: List<String>,
         results: Map<Tenant, List<FacetResult>>,
+        first: Tenant,
     ): List<FacetResult> = propertyKeys.map { key ->
         val relation = database.property(key)?.kind == PropertyKind.RELATION
         val merged = LinkedHashMap<String?, FacetValue>()
@@ -128,8 +129,8 @@ internal class MergedFacets(private val selections: TenantSelections, private va
             .flatMap { (tenant, facets) ->
                 facets.firstOrNull { it.propertyKey == key }?.values.orEmpty().map { tenant to it }
             }
-            .partition { it.first == Tenant.Personal }
-        // What only the spaces have follows the personal values, all of it in one order of names.
+            .partition { it.first == first }
+        // What only the other tenants have follows the first one's values, all of it in one order of names.
         val named = spaces.sortedWith { a, b -> compareNames(a.second.label.orEmpty(), b.second.label.orEmpty()) }
         (own + named).forEach { (tenant, value) ->
             val group = if (relation && value.value != null) value.label ?: value.value else value.value

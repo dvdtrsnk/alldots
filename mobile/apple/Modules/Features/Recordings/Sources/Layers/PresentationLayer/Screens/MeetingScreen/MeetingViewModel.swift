@@ -42,6 +42,9 @@ final class MeetingViewModel: ObservableObject {
         model.send(action)
     }
 
+    /// Whether a write of the page is on its way, as the shared state says now.
+    var isWriting: Bool { model.state.working }
+
     /// Reloads in place and returns once the page is no longer refreshing.
     func refresh() async {
         model.send(.refresh)

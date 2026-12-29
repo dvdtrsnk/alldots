@@ -62,6 +62,7 @@ struct MeetingScreen: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.meetingScreen)
             .holdsScreen(recorder.state.phase != .idle || importing || !draft.isEmpty)
+            .tellsScreenWrites { [viewModel] in viewModel.isWriting }
             .task { await viewModel.observe() }
             .task { await recorder.observe { viewModel.send(.refresh) } }
     }

@@ -7,7 +7,7 @@ import XCTest
 /// The screens of the real scene when the items they show move to another tenant.
 final class MovedDestinationTests: XCTestCase {
 
-    @MainActor private lazy var models = SignedInModels()
+    @MainActor fileprivate lazy var models = SignedInModels()
     private let project = AppDestination.collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview)
     private let shared = MovedItem(itemId: "p1", from: nil, to: "s1", everything: true)
 
@@ -180,9 +180,85 @@ final class MovedDestinationTests: XCTestCase {
         window.close()
     }
 
-    // MARK: - Helpers
     @MainActor
-    private func scene() async throws
+    func testAScreenReleasedWithAWriteOnItsWayIsExchangedAfterTheWrite() async throws {
+        let (scene, first, window) = try await scene()
+        let second = try await showHeldProject(in: scene, of: first)
+
+        first.itemModels[0].publish(ItemState(saving: true, inSpace: true))
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(second.items, [], "The write is on its way")
+
+        first.itemModels[0].publish(ItemState(inSpace: true))
+        try await eventually(timeout: .seconds(1)) { second.items == ["p1"] }
+        window.close()
+    }
+
+    @MainActor
+    func testAWriteThatDoesNotEndKeepsAReleasedScreenTwoSecondsAtMost() async throws {
+        let (scene, first, window) = try await scene()
+        let second = try await showHeldProject(in: scene, of: first)
+
+        let released = ContinuousClock.now
+        first.itemModels[0].publish(ItemState(saving: true, inSpace: true))
+        try await eventually(timeout: .seconds(4)) { second.items == ["p1"] }
+
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - released, .seconds(2))
+        window.close()
+    }
+
+    @MainActor
+    func testAPageWhoseTitleIsBeingTypedStaysUntilTheTitleIsSent() async throws {
+        let page = NoteEditorSource.page(itemId: "n1", titleEditable: true)
+        let note = ScriptedNoteEditorScreenModel(
+            state: NoteEditorState(phase: .content, title: "Old", titleEditable: true, maxIndent: 5)
+        )
+        models.scriptedNotes = [page: note]
+        let (scene, space, window) = try await scene()
+        scene.navigation.push(.notes(itemId: "n1", tab: .overview, trail: ["Top"]), in: .overview)
+        try await eventually { window.textField(reading: "Old") != nil }
+        let field = try XCTUnwrap(window.textField(reading: "Old"))
+        XCTAssertTrue(field.becomeFirstResponder())
+        field.insertText(" name")
+        let typed = try XCTUnwrap(field.text)
+        try await Task.sleep(for: .milliseconds(300))
+
+        scene.navigation.moved.record(MovedItem(itemId: "n1", from: nil, to: "s1", everything: true))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(space.notes, [], "A title that is being typed keeps its page")
+
+        field.resignFirstResponder()
+        try await eventually { space.notes == [page] }
+
+        XCTAssertEqual(note.actions.filter { $0 == .setTitle(typed, shown: nil) }.count, 1)
+        window.close()
+    }
+
+    // MARK: - Helpers
+    /// Shows a project's page of the space "s1", held by its picker, and has the project moved to "s2".
+    @MainActor
+    private func showHeldProject(
+        in scene: AppComposition,
+        of first: RecordingSpaceModels
+    ) async throws -> RecordingSpaceModels {
+        let second = RecordingSpaceModels()
+        models.spaceModels["s2"] = second
+        scene.navigation.push(
+            .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: "s1"),
+            in: .overview
+        )
+        try await eventually { first.itemModels.first?.observations == 1 }
+        let picker = PickerView(propertyKey: "areas", name: "Areas", loading: true, failure: nil, candidates: [])
+        first.itemModels[0].publish(ItemState(picker: picker, inSpace: true))
+        try await Task.sleep(for: .milliseconds(300))
+        scene.navigation.moved.record(MovedItem(itemId: "p1", from: "s1", to: "s2", everything: true))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(second.items, [])
+        return second
+    }
+
+    @MainActor
+    fileprivate func scene() async throws
         -> (AppComposition, RecordingSpaceModels, SceneWindow) {
         let space = RecordingSpaceModels()
         models.spaceModels["s1"] = space
@@ -191,5 +267,53 @@ final class MovedDestinationTests: XCTestCase {
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
         return (scene, space, window)
+    }
+}
+
+// MARK: - Writes of sheets
+extension MovedDestinationTests {
+
+    /// The meeting page and Podrobnosti tell of their writes too.
+    @MainActor
+    func testAnEventsSheetWithAWriteOnItsWayIsExchangedAfterTheWrite() async throws {
+        let (scene, first, window) = try await scene()
+        let second = RecordingSpaceModels()
+        models.spaceModels["s2"] = second
+        first.meetingState = MeetingState(phase: .content, title: "Meeting", working: true, inSpace: true)
+        let event = ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, opening: .page, space: "s1")
+        scene.navigation.presentSheet(.details(event), from: .overview)
+        try await eventually { first.meetings == ["e1"] && scene.navigation.layers(of: .overview).count == 2 }
+        try await Task.sleep(for: .milliseconds(300))
+
+        scene.navigation.moved.record(MovedItem(itemId: "e1", from: "s1", to: "s2", everything: false))
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(second.meetings, [], "The write is on its way")
+
+        try await eventually(timeout: .seconds(4)) { second.meetings == ["e1"] }
+        XCTAssertEqual(second.meetings, ["e1"])
+        window.close()
+    }
+
+    @MainActor
+    func testTheDetailsOfATaskWithAWriteOnItsWayAreExchangedAfterTheWrite() async throws {
+        let (scene, first, window) = try await scene()
+        let second = RecordingSpaceModels()
+        models.spaceModels["s2"] = second
+        let task = ItemDetailsTarget(kind: .task, id: "t1", tab: .overview, space: "s1")
+        scene.navigation.presentSheet(.details(task), from: .overview)
+        try await eventually { first.itemDetailsModels.first?.observations == 1 }
+        var writing = ItemDetailsState(phase: .content)
+        writing.saving = true
+        first.itemDetailsModels[0].publish(writing)
+        try await Task.sleep(for: .milliseconds(300))
+
+        scene.navigation.moved.record(MovedItem(itemId: "t1", from: "s1", to: "s2", everything: false))
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(second.itemDetails, [], "The write is on its way")
+
+        first.itemDetailsModels[0].publish(ItemDetailsState(phase: .content))
+        try await eventually { second.itemDetails == ["t1"] }
+        XCTAssertEqual(second.itemDetails, ["t1"])
+        window.close()
     }
 }

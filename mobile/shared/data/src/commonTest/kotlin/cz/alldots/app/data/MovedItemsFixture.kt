@@ -117,6 +117,9 @@ internal class MovedServer {
     /** The next write waits for this before it is answered. */
     var held: CompletableDeferred<Unit>? = null
 
+    /** Runs once, right after the next write is done. */
+    var afterWrite: (() -> Unit)? = null
+
     /** The next read of a page is answered as the server holds it then, and the answer waits for this. */
     var heldRead: CompletableDeferred<Unit>? = null
 
@@ -214,7 +217,8 @@ internal class MovedServer {
     private fun schema(space: String?): String {
         val databases = listOf("tasks", "projects", "pages").joinToString(",") { key ->
             """{"databaseId":"${databaseId(key, space)}","key":"$key","name":"$key",""" +
-                """"properties":[{"id":"p-name-$key","key":"name","type":"text","name":"Name"}]}"""
+                """"properties":[{"id":"p-name-$key","key":"name","type":"text","name":"Name"},""" +
+                """{"id":"p-status-$key","key":"status","type":"text","name":"Status"}]}"""
         }
         return """{"tenant":{"timezone":"UTC","today":"2026-11-23"},"databases":[$databases]}"""
     }
@@ -277,7 +281,10 @@ internal class MovedServer {
             subject != null -> change(method, subject, item.groupValues[2], body, sent, headers, header)
             else -> Answer(200, "{}", header)
         }
-        if (answer.status < 300) applied += "${method.value} $path"
+        if (answer.status < 300) {
+            applied += "${method.value} $path"
+            afterWrite?.also { afterWrite = null }?.invoke()
+        }
         if (key != null && answer.status < 300) keyed[asked to key] = answer
         return answer
     }
@@ -288,6 +295,9 @@ internal class MovedServer {
         val database = checkNotNull(CREATE_PATH.matchEntire(path)) { path }.groupValues[1].split('-')[1]
         val name = sent.getValue("properties").jsonObject.getValue("name").jsonPrimitive.content
         val row = MovedRow(database, name, parent = parent)
+        (sent.getValue("properties").jsonObject - "name").forEach { (key, value) ->
+            row.values[key] = value.jsonPrimitive.content
+        }
         rows[id] = row
         if (parent != null && parent in inProject) inProject += id
         return Answer(201, json(id, row, tenant), header)

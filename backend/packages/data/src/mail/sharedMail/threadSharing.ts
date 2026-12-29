@@ -1,6 +1,5 @@
-// Adding a conversation to a project of a space and taking it out again. An add, asked by the member's request or by
-// the job of their sent answer, writes the personal link first and then the source in the space; the thread's job
-// finishes one that stopped in between. Nothing else makes a source or opens a removed one.
+// Adding a conversation to a project of a space and taking it out again. An add writes the personal link first and then
+// the source in the space; the thread's job finishes one that stopped in between.
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { withTransaction, assertMemberMayWrite, spaceReadOnlyError } from "../../db/pool.js";
@@ -52,8 +51,6 @@ export interface AddedConversation {
   sourceThreadIds: string[];
   sourceThreadId: string;
   messages: readonly SourceMessage[];
-  /** The kept thread an answer joins, whatever its messages are. */
-  intoThreadId?: string;
 }
 
 async function requireSpaceProject(client: PoolClient, projectId: string): Promise<void> {
@@ -81,8 +78,7 @@ async function findKeptThreadOf(client: PoolClient, added: AddedConversation): P
 
 /**
  * Checks the target and, with `askedAt`, opens the source in the space; the messages follow with the job. Without it
- * nothing changes. `false`, with nothing written, answers an add that a take-out since `askedAt` undid, or an
- * `intoThreadId` that is in the project no more.
+ * nothing changes. `false`, with nothing written, answers an add that a take-out since `askedAt` undid.
  */
 export async function openConversationInSpace(
   pool: Pool,
@@ -112,19 +108,7 @@ export async function openConversationInSpace(
         });
         if (takenOut.length > 0) return false;
         await requireSpaceProject(client, added.projectId);
-        let threadId: string;
-        if (added.intoThreadId === undefined) {
-          threadId = (await findKeptThreadOf(client, added)) ?? (await createKeptThread(client, first.subject));
-        } else {
-          // Read under the kept-mail lock, so a take-out that committed meanwhile is seen.
-          const answered = await resolveKeptThreadId(client, added.intoThreadId);
-          const live =
-            answered === null
-              ? []
-              : await listSharedMailSources(client, { threadId: answered, projectId: added.projectId });
-          if (answered === null || live.length === 0) return false;
-          threadId = answered;
-        }
+        const threadId = (await findKeptThreadOf(client, added)) ?? (await createKeptThread(client, first.subject));
         await openSharedMailSource(
           client,
           {
@@ -188,7 +172,6 @@ interface AskedAdd {
   requestedThreadId: string;
   spaceId: string;
   projectId: string;
-  intoThreadId?: string;
   /** Finishes what a link already says: nothing is added once that link is gone. */
   onlyLinked?: boolean;
 }
@@ -208,7 +191,6 @@ function conversationOf(add: AskedAdd, read: Awaited<ReturnType<typeof readAdded
     sourceThreadIds: read.thread.ids,
     sourceThreadId: read.thread.threadId,
     messages: read.messages,
-    ...(add.intoThreadId === undefined ? {} : { intoThreadId: add.intoThreadId }),
   };
 }
 
@@ -241,13 +223,12 @@ async function completeAdd(pool: Pool, add: AskedAdd, askedAt: string): Promise<
 }
 
 /**
- * Adds the thread to the project of the space (`null` when a take-out meanwhile, or an `intoThreadId` that is in the
- * project no more, left nothing to add). One transaction of the
- * personal tenant writes the link and queues the job, then the source is opened in the space. A failure in between
- * leaves a pending link, which the job completes or withdraws.
+ * Adds the thread to the project of the space (`null` when a take-out meanwhile left nothing to add). One transaction
+ * of the personal tenant writes the link and queues the job, then the source is opened in the space. A failure in
+ * between leaves a pending link, which the job completes or withdraws.
  */
 export async function addThreadToSpaceProject(pool: Pool, add: AskedAdd): Promise<string | null> {
-  const { userId, requestedThreadId, spaceId, projectId, intoThreadId } = add;
+  const { userId, requestedThreadId, spaceId, projectId } = add;
   // Refuses what cannot be added before anything is written.
   await openConversationInSpace(pool, conversationOf(add, await readAddedThread(pool, requestedThreadId)), null);
   const askedAt = await withTransaction(pool, async (client) => {
@@ -261,7 +242,7 @@ export async function addThreadToSpaceProject(pool: Pool, add: AskedAdd): Promis
       const filter = { threadItemIds: [current.itemId], spaceId, projectId };
       if ((await listMailThreadLinks(client, filter)).length === 0) return null;
     }
-    const { inserted, askedAt } = await upsertMailThreadLink(client, link, intoThreadId);
+    const { inserted, askedAt } = await upsertMailThreadLink(client, link);
     if (inserted) announceMailThreadChanged(client, current.threadId);
     await enqueueShareMailThread(client, { spaceId, threadId: current.threadId });
     return askedAt;
@@ -293,17 +274,22 @@ async function confirmAsk(pool: Pool, add: AskedAdd, askedAt: string) {
 /**
  * Finishes an add whose request did not. An open source is never withdrawn, only confirmed; without one the source is
  * opened while the member may keep mail there and the thread and project can be shared, and the add is withdrawn
- * otherwise.
+ * otherwise. The add of a sent answer (`answer`) gets no source here: the answer alone joins a project.
  */
 async function finishPendingAdd(
   pool: Pool,
   add: AskedAdd,
-  { askedAt, sourceThreadIds, role }: { askedAt: string; sourceThreadIds: string[]; role: MembershipRole | null },
+  {
+    askedAt,
+    answer,
+    sourceThreadIds,
+    role,
+  }: { askedAt: string; answer: boolean; sourceThreadIds: string[]; role: MembershipRole | null },
 ): Promise<void> {
   const filter = { userId: add.userId, sourceThreadIds, projectId: add.projectId };
   const isOpen = async () =>
     (await asSpaceSystem(pool, add.spaceId, (client) => listSharedMailSources(client, filter))).length > 0;
-  if (!(await isOpen()) && mayKeepMail(role)) {
+  if (!answer && !(await isOpen()) && mayKeepMail(role)) {
     try {
       await completeAdd(pool, add, askedAt);
       return;
@@ -339,15 +325,9 @@ export async function reconcileThreadAdds(
   const pending = await withTransaction(pool, (client) =>
     listPendingMailThreadLinks(client, { threadItemId: thread.itemId, spaceId }),
   );
-  for (const { projectId, askedAt, intoThreadId } of pending) {
-    const add = {
-      userId,
-      spaceId,
-      projectId,
-      requestedThreadId: thread.threadId,
-      ...(intoThreadId === undefined ? {} : { intoThreadId }),
-    };
-    await finishPendingAdd(pool, add, { askedAt, sourceThreadIds: thread.ids, role });
+  for (const { projectId, askedAt, answer } of pending) {
+    const add = { userId, spaceId, projectId, requestedThreadId: thread.threadId };
+    await finishPendingAdd(pool, add, { askedAt, answer, sourceThreadIds: thread.ids, role });
   }
   if (role === null) return;
   // The sources are read before the links, and a link is written before its source.

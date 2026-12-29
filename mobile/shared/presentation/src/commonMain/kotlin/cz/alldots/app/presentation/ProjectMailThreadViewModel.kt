@@ -120,7 +120,7 @@ class ProjectMailThreadViewModel internal constructor(
                 refreshing = false,
                 subject = shown.subject,
                 projects = shown.projects.map { ProjectMailProject(it.id, it.name) },
-                addedBy = shown.addedBy.map { it.displayName },
+                addedBy = shown.addedBy.map { it.displayName }.filter { it.isNotBlank() },
                 messages = shown.messages.map { it.toItem(it.emailId in open, showsHtml, images[it.emailId], saves) },
                 tasks = shown.tasks.map { it.toItem() },
                 canEdit = canEdit,
