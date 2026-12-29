@@ -99,38 +99,15 @@ class MergedCollectionReads(
         val projects = shared.projects()
         val read = listed(database, query, projects)
         // The list read the copies, where it shows the person's own items at all.
-        val shows = own == Tenant.Personal && showsCopyProjects(database, query.expand, projects)
-        val copies = if (read is RepositoryResult.Content && shows) {
-            shared.copies.copies(anew = false)
-        } else {
-            CopyList()
-        }
         // A list asks no title and nothing else for the projects its rows name.
-        return@startingHere read.map { page ->
-            val items = page.items.map { item ->
-                val own = item.tenant == Tenant.Personal
-                (if (own) item.withProjectsOfCopies(copies, projects) else item).withSharedProjects(projects)
+        return@startingHere when (read) {
+            is RepositoryResult.Failure -> read
+            is RepositoryResult.Content -> {
+                val items = if (own != Tenant.Personal) read.value.items
+                else shared.withCopyProjects(database, read.value.items, query.expand, projects)
+                RepositoryResult.Content(read.value.copy(items = items.map { it.withSharedProjects(projects) }))
             }
-            page.copy(items = items)
         }
-    }
-
-    /** Whether a read of [database] with [expand] shows on the person's own items the projects of their copies. */
-    private fun showsCopyProjects(
-        database: CollectionDatabase,
-        expand: List<String>,
-        projects: List<SharedProject>,
-    ): Boolean = projects.isNotEmpty() && database.key in COPIED_DATABASES && ITEM_PROJECTS_KEY in expand
-
-    /** [item] with the projects of its copies, where it is the person's own; the page's related read asks them anew. */
-    private suspend fun withKeptCopyProjects(
-        database: CollectionDatabase,
-        item: CollectionItem,
-        expand: List<String>,
-        projects: List<SharedProject>,
-    ): CollectionItem {
-        if (item.tenant != Tenant.Personal || !showsCopyProjects(database, expand, projects)) return item
-        return item.withProjectsOfCopies(shared.copies.copies(anew = false), projects).withSharedProjects(projects)
     }
 
     @Suppress("ReturnCount") // Each early return is a failure or a case with nothing more to do.
@@ -206,7 +183,7 @@ class MergedCollectionReads(
     ): List<CollectionItem> {
         if (project == null) return items
         val tenant = Tenant.Space(project.space.id)
-        noteOptions(database, items, tenant)
+        shared.noteOptions(database, items, tenant)
         val readOnly = project.space.role == SpaceRole.VIEWER
         if (database.key != PROJECTS_DATABASE_KEY) {
             val records = database.key == HEALTH_RECORDS_KEY
@@ -330,33 +307,6 @@ class MergedCollectionReads(
                 read.value.database(PROJECTS_DATABASE_KEY) ?: return RepositoryResult.Content(emptyList())
         }
         return LoadProjectContext(personal)(database).map { it.items }
-    }
-
-    /** Reads the options of a space for the keys of its items the person's own schema lacks. */
-    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
-    private suspend fun noteOptions(database: CollectionDatabase, items: List<CollectionItem>, tenant: Tenant) {
-        val key = database.key ?: return
-        val kept = shared.states.of(tenant).options
-        val options = kept.load()
-        val unknown = database.properties.filter { property ->
-            (property.kind == PropertyKind.SELECT || property.kind == PropertyKind.MULTI_SELECT) &&
-                property.key != WorkKeys.TAGS &&
-                items.any { item ->
-                    val chosen = (item.values[property.key] as? FieldValue.Choices)?.keys.orEmpty()
-                    chosen.any { choice ->
-                        property.options.none { it.key == choice } &&
-                            options[key to property.key].orEmpty().none { it.key == choice }
-                    }
-                }
-        }
-        if (unknown.isEmpty()) return
-        val theirs = (HttpCollectionReads(shared.api(tenant)).schema() as? RepositoryResult.Content)?.value
-            ?.database(key) ?: return
-        unknown.forEach { property ->
-            val more = theirs.property(property.key)?.options.orEmpty()
-            val entry = key to property.key
-            kept.change { it + (entry to (it[entry].orEmpty() + more).distinctBy { option -> option.key }) }
-        }
     }
 
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
@@ -596,7 +546,7 @@ class MergedCollectionReads(
                 ?: return@then RepositoryResult.Failure(FailureKind.NOT_FOUND)
             answeredBy(database, item.copy(databaseId = database.id), tenant).then {
                 val titled = SharedTargets(shared.reads, schema).of(it, projects)
-                RepositoryResult.Content(withKeptCopyProjects(database, titled, expand, projects))
+                RepositoryResult.Content(shared.withCopyProjects(database, listOf(titled), expand, projects).single())
             }
         }
     }
@@ -616,7 +566,7 @@ class MergedCollectionReads(
         val viewed = if (project != null) seenAlone(database, item, project) else RepositoryResult.Content(item)
         return viewed.then {
             val titled = SharedTargets(shared.reads, schema).of(it, projects)
-            RepositoryResult.Content(withKeptCopyProjects(database, titled, expand, projects))
+            RepositoryResult.Content(shared.withCopyProjects(database, listOf(titled), expand, projects).single())
         }
     }
 
@@ -630,7 +580,8 @@ class MergedCollectionReads(
         val stamped = item.copy(tenant = tenant)
         val known = seen(database, listOf(stamped), project, parentsOf(database, project, listOf(stamped))).single()
         // The answer of a write names the relations of the item, so the projects of its copies stay among them.
-        return withKeptCopyProjects(database, known, listOf(ITEM_PROJECTS_KEY), projects).withSharedProjects(projects)
+        val written = shared.withCopyProjects(database, listOf(known), listOf(ITEM_PROJECTS_KEY), projects).single()
+        return written.withSharedProjects(projects)
     }
 
     /** [item], just read from [tenant], as the person knows it. */
@@ -788,6 +739,38 @@ class MergedCollectionReads(
     override suspend fun page(itemId: String): RepositoryResult<PageContent> = reads.page(itemId)
 
     override suspend fun blob(blobId: String): RepositoryResult<BlobContent> = reads.blob(blobId)
+}
+
+/** Reads the options of a space for the keys of its items the person's own schema lacks. */
+@Suppress("ReturnCount") // Each early return is a case with nothing more to do.
+@OptIn(ExperimentalAtomicApi::class)
+private suspend fun SharedContent.noteOptions(
+    database: CollectionDatabase,
+    items: List<CollectionItem>,
+    tenant: Tenant,
+) {
+    val key = database.key ?: return
+    val kept = states.of(tenant).options
+    val options = kept.load()
+    val unknown = database.properties.filter { property ->
+        (property.kind == PropertyKind.SELECT || property.kind == PropertyKind.MULTI_SELECT) &&
+            property.key != WorkKeys.TAGS &&
+            items.any { item ->
+                val chosen = (item.values[property.key] as? FieldValue.Choices)?.keys.orEmpty()
+                chosen.any { choice ->
+                    property.options.none { it.key == choice } &&
+                        options[key to property.key].orEmpty().none { it.key == choice }
+                }
+            }
+    }
+    if (unknown.isEmpty()) return
+    val theirs = (HttpCollectionReads(api(tenant)).schema() as? RepositoryResult.Content)?.value
+        ?.database(key) ?: return
+    unknown.forEach { property ->
+        val more = theirs.property(property.key)?.options.orEmpty()
+        val entry = key to property.key
+        kept.change { it + (entry to (it[entry].orEmpty() + more).distinctBy { option -> option.key }) }
+    }
 }
 
 private const val THREADS_KEY = "threads"

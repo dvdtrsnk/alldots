@@ -293,9 +293,8 @@ class MergedCollectionWritesTest {
     /** The person `boris` of the person's own, whose copy in `s1` is linked to the shared project `root`. */
     private suspend fun copiedPerson(ownLink: Boolean): Pair<World, List<String>> {
         val world = world()
-        val relations = mapOf(
-            "projects" to listOfNotNull(Ref("mine", "projects"), Ref("root", "projects", space = "s1").takeIf { ownLink }),
-        )
+        val shared = Ref("root", "projects", space = "s1").takeIf { ownLink }
+        val relations = mapOf("projects" to listOfNotNull(Ref("mine", "projects"), shared))
         world.server.add(MINE, Scripted("boris", "people", mapOf("name" to "boris"), relations))
         world.server.copies = listOf(Triple("s1", "boris", "boris-copy"))
         world.server.copyProjects["boris-copy"] = listOf("root")

@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.FieldValue
@@ -90,6 +91,25 @@ internal fun CollectionItem.withProjectsOfCopies(copies: CopyList, projects: Lis
     val own = (values[ITEM_PROJECTS_KEY] as? FieldValue.Targets)?.targets.orEmpty()
     val known = own.mapTo(mutableSetOf()) { it.id }
     return copy(values = values + (ITEM_PROJECTS_KEY to FieldValue.Targets(own + added.filter { it.id !in known })))
+}
+
+/**
+ * [items] of [database] read with [expand], those of the person's own with the projects of their copies, marked. The
+ * copies are those last read, which a list and the related read of a page ask anew.
+ */
+internal suspend fun SharedContent.withCopyProjects(
+    database: CollectionDatabase,
+    items: List<CollectionItem>,
+    expand: List<String>,
+    projects: List<SharedProject>,
+): List<CollectionItem> {
+    val shows = projects.isNotEmpty() && database.key in COPIED_DATABASES && ITEM_PROJECTS_KEY in expand
+    if (!shows || items.none { it.tenant == Tenant.Personal }) return items
+    val copies = copies.copies(anew = false)
+    return items.map {
+        if (it.tenant != Tenant.Personal) it
+        else it.withProjectsOfCopies(copies, projects).withSharedProjects(projects)
+    }
 }
 
 private fun CollectionItem.mapTargets(

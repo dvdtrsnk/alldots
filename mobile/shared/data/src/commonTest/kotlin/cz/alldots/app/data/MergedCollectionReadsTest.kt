@@ -739,6 +739,10 @@ class MergedCollectionReadsTest {
 
         assertEquals(server.databaseId("s1", "tasks"), ItemsApi(space).databaseId("tasks").value())
     }
+}
+
+/** What a list and a page show of the projects an original has through its copies, and of tasks and transcripts. */
+class MergedCopyProjectsReadsTest {
 
     /** `boris` has copies in the shared projects `flat` and `roof`, `alone` one linked to none, per [key]. */
     private fun copiedWorld(key: String, copiesOfAlone: Int = 1) = ScriptedTenants().apply {
@@ -889,7 +893,8 @@ class MergedCollectionReadsTest {
 
             reads.page(server, key)
 
-            assertEquals(listOf("$MINE GET /api/spaces", "$MINE POST /api/databases/$MINE-$key/query"), server.requests, key)
+            val asked = listOf("$MINE GET /api/spaces", "$MINE POST /api/databases/$MINE-$key/query")
+            assertEquals(asked, server.requests, key)
         }
     }
 }

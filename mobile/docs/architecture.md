@@ -1713,7 +1713,7 @@ What a list of the person reads besides their own items, without a shared projec
 | List | Shared tenants asked |
 |---|---|
 | all projects, and a project's subprojects | every shared project |
-| all events, files, people, companies, health records | every shared project |
+| all events, tasks, transcripts, files, people, companies, health records | every shared project |
 | related to a person, company, file or health record that has a copy in a shared project | the projects with a copy, for the copy |
 | related to a project, personal or shared, subprojects included | the shared projects standing below it |
 | everything else | none |
@@ -1740,9 +1740,15 @@ can and answers a failure.
   device. A relation chosen in the filter is one value per name and is sent to each tenant as the ids it has there.
   The counts of projects, and of files, people, companies and health records while copies exist, are counted on the
   device from the items of the shared tenants; the other counts are the sum of each tenant's `facets`.
-- **Copies.** A shared project holds a copy of a person's own person, company, file or health record it uses. In a
-  list of everything, searched or filtered ones included, a copy is always left out; in a list related to an item or
-  selected by a relation's filter, it is left out only when its original is in the list.
+- **Copies.** A shared project holds a copy of a person's own person, company, file or health record it uses. In an
+  unnarrowed list of everything a copy is always left out; in a list that is narrowed (a selection, a quick filter or a
+  text), related to an item or selected by a relation's filter, it is left out only when its original is in the list. A
+  project of a space chosen in a filter stands for itself in that space alone.
+- **The projects of an original.** An item of the person's own that has copies shows their projects among its own, in
+  lists and on its page, from the answer on copies (`GET /api/shared-projects/copies`); a facet of Projects counts
+  them for the copies left out. Removing such a project on the original's page removes the link of the copy in its
+  space and a link of the person's own to the same project. A health record keeps its take-out. A search match of an
+  original takes the project from the match of its copy where it has none.
   A shared project that does not answer adds nothing to the counts of facets, and the list names it in
   `unavailableProjects`; in the related counts of an item it adds nothing and is
   named in `ItemState.unavailableProjects`. The order of a new pin is not made up while a shared project does not answer:
