@@ -1,0 +1,110 @@
+package cz.alldots.app.data
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+private val OWN_READ = Regex("/api/(?:items|events|transcripts)/([^/]+)(?:/.*)?")
+private val LISTS = Regex("/api/databases/[^/]+/query|/api/calendar/(?:timeline|agenda)|/api/transcripts")
+
+/** The answers that stay whatever they name: the lists, and what every list of the tenant is read with. */
+private val STAYS = Regex("/api/schema|/api/databases")
+private const val TRASH_PATHS = "/api/trash/"
+
+private val ENTRY_KINDS = setOf("event", "task")
+
+/** The fields that name an item by their text value. */
+private val ID_FIELDS = listOf("itemId", "seriesId", "taskId", "personId")
+
+/** The fields whose value is an item as an object with its `id`. */
+private val ITEM_FIELDS = listOf("project", "company", "event", "hostEvent", "outcome")
+
+/** The item a request of [path] is about, when the path names one. */
+internal fun itemOfPath(path: String): String? = OWN_READ.matchEntire(path)?.groupValues?.get(1)
+
+/** Whether [path] is a list of items a kept answer is read again as: a query, a calendar window, the recordings. */
+internal fun isItemList(path: String): Boolean = LISTS.matches(path)
+
+/** What becomes of a kept answer once an item is gone. */
+internal sealed interface Left {
+    data object Unchanged : Left
+
+    data object Removed : Left
+
+    class Rewritten(val body: String) : Left
+}
+
+/**
+ * What is left of the answer [body] of a request of [path] without the item [id]. A request about the item itself goes.
+ * Any other answer loses the array elements that are the item and the fields whose value is the item; in a list, also
+ * the elements that name it as a task or a person, which carry its name. An answer in which the id still stands as the
+ * value of a field goes, but for the lists, the schema and the catalog of databases. The trash list is left as it is.
+ */
+internal fun leftWithout(path: String, body: String, id: String): Left {
+    if (itemOfPath(path) == id) return Left.Removed
+    val root = parseJsonObject(body)?.takeIf { !path.startsWith(TRASH_PATHS) && id in body } ?: return Left.Unchanged
+    val list = isItemList(path)
+    val left = root.rewritten(
+        drop = { it.isTheItem(id, list) },
+        change = { node ->
+            val kept = node.filterValues { it !is JsonObject || !it.isTheItem(id, list = false) }
+            if (kept.size == node.size) node else JsonObject(kept)
+        },
+    )
+    return when {
+        !list && !STAYS.matches(path) && left.holdsValue(id) -> Left.Removed
+        left == root -> Left.Unchanged
+        else -> Left.Rewritten(left.toString())
+    }
+}
+
+private fun JsonObject.isTheItem(id: String, list: Boolean): Boolean =
+    text("id") == id || text("itemId") == id || text("seriesId") == id ||
+        (list && (text("taskId") == id || text("personId") == id))
+
+private fun JsonElement.holdsValue(id: String): Boolean = when (this) {
+    is JsonPrimitive -> false
+    is JsonArray -> any { it.holdsValue(id) }
+    is JsonObject -> values.any { (it is JsonPrimitive && it.isString && it.content == id) || it.holdsValue(id) }
+}
+
+/** The rows of the list [body]: the items it shows as rows of its own. */
+internal fun rowsOf(body: String): Set<String> =
+    (parseJsonObject(body)?.get("items") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        .flatMap { row -> listOfNotNull(row.text("id"), row.text("itemId"), row.text("seriesId")) }
+        .filterTo(LinkedHashSet(), ::isServerId)
+
+/** Every item the answer [body] names: its rows, and what they refer to. */
+internal fun itemsNamedIn(body: String): Set<String> {
+    val found = LinkedHashSet<String>(rowsOf(body))
+    fun walk(element: JsonElement) {
+        when (element) {
+            is JsonPrimitive -> Unit
+            is JsonArray -> element.forEach(::walk)
+            is JsonObject -> {
+                found += element.namedItems()
+                element.values.forEach(::walk)
+            }
+        }
+    }
+    parseJsonObject(body)?.let(::walk)
+    return found.filterTo(LinkedHashSet(), ::isServerId)
+}
+
+/** The items [this] object names itself. */
+private fun JsonObject.namedItems(): List<String> {
+    val own = text("id").takeIf {
+        (containsKey("databaseId") && get("properties") is JsonObject) || text("kind") in ENTRY_KINDS
+    }
+    val fields = ITEM_FIELDS.mapNotNull { (get(it) as? JsonObject)?.text("id") }
+    val related = (get("relations") as? JsonObject)?.values.orEmpty()
+        .flatMap { targets -> (targets as? JsonArray).orEmpty().mapNotNull { it.idOf() } }
+    val derived = (((get("derived") as? JsonObject)?.get("company") as? JsonObject)?.get("values") as? JsonArray)
+        .orEmpty().mapNotNull { it.idOf() }
+    return listOfNotNull(own) + ID_FIELDS.mapNotNull(::text) + fields + related + derived
+}
+
+private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
+
+private fun Collection<JsonElement>?.orEmpty(): Collection<JsonElement> = this ?: emptyList()

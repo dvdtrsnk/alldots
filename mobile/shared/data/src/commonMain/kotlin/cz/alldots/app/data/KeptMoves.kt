@@ -41,6 +41,32 @@ internal class KeptMoves {
         return tenant
     }
 
+    private val unsettledItems = AtomicReference<Set<SpaceItem>>(emptySet())
+    private val settlingItems = AtomicReference<Set<SpaceItem>>(emptySet())
+
+    /**
+     * The items that moved out of a space and whose old copies are still kept, as the read where they are now has not
+     * been answered.
+     */
+    val unsettled: Set<SpaceItem> get() = unsettledItems.load()
+
+    /** [item] is back in its space: nothing of it there is an old copy. */
+    fun cameBack(item: SpaceItem) {
+        unsettledItems.update { it - item }
+    }
+
+    /** Marks that [item] is being settled, and answers whether nothing else is doing that. */
+    fun settling(item: SpaceItem): Boolean {
+        unsettledItems.update { it + item }
+        return item !in settlingItems.update { it + item }
+    }
+
+    /** The attempt to settle [item] ended; with [settled] the old copies are gone. */
+    fun settleEnded(item: SpaceItem, settled: Boolean) {
+        if (settled) unsettledItems.update { it - item }
+        settlingItems.update { it - item }
+    }
+
     /** Records that the item [itemId] moved from [from] to [to], and answers whether that is news. */
     fun moved(itemId: String, from: String?, to: String?): Boolean {
         if (from == to) return false
@@ -70,6 +96,8 @@ internal class KeptMoves {
 
     fun clear() {
         moves.store(emptyMap())
+        unsettledItems.store(emptySet())
+        settlingItems.store(emptySet())
     }
 
     /** Applies [change] and answers the moves as they were before it. */
@@ -77,6 +105,14 @@ internal class KeptMoves {
         while (true) {
             val current = moves.load()
             if (moves.compareAndSet(current, change(current))) return current
+        }
+    }
+
+    /** Applies [change] to the set and answers what it was before. */
+    private fun AtomicReference<Set<SpaceItem>>.update(change: (Set<SpaceItem>) -> Set<SpaceItem>): Set<SpaceItem> {
+        while (true) {
+            val current = load()
+            if (compareAndSet(current, change(current))) return current
         }
     }
 

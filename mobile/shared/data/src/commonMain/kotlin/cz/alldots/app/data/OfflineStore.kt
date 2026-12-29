@@ -276,12 +276,38 @@ internal class OfflineStore(
      * took is listed first, unless the person deleted the item here. `null` when the account's session ended.
      */
     suspend fun losePage(account: String, itemId: String, space: String?, at: String): QueueState? =
+        using(account, keeping = true) { losePageNow(account, itemId, space, at) }
+
+    private fun losePageNow(account: String, itemId: String, space: String?, at: String): QueueState {
+        val lost = pages.lostText(account, itemId, space, at).takeUnless { queue.deletes(account, itemId) }
+        val next = lost?.let { queue.record(account, it) }
+        if (lost == null || !queue.unwritten) pages.delete(account, itemId, space)
+        return next ?: queue.stateNow(account)
+    }
+
+    /**
+     * Removes the item [itemId], which is gone from the tenant [space], from everything the device keeps of it, under
+     * one hold of the lock: its page ([losePage]), the acknowledged writes made to it, and what the kept answers hold
+     * of it ([leftWithout]). The writes of it that wait stay. What a request of the space that went out before answers
+     * is not kept ([clearedOf]). Nothing is removed for an id the device made and the server does not have yet. Answers
+     * the queue and whether anything was removed; `null` when nothing was to be done.
+     */
+    suspend fun removeItem(account: String, itemId: String, space: String?, at: String): Pair<QueueState, Boolean>? =
         using(account, keeping = true) {
-            val lost = pages.lostText(account, itemId, space, at).takeUnless { queue.deletes(account, itemId) }
-            val next = lost?.let { queue.record(account, it) }
-            if (lost == null || !queue.unwritten) pages.delete(account, itemId, space)
-            next ?: queue.stateNow(account)
+            if (itemId in queue.unmade(account)) return@using null
+            space?.let { losses[it] = (losses[it] ?: 0) + 1 }
+            val paged = pages.holds(account, itemId, space)
+            losePageNow(account, itemId, space, at)
+            val settled = queue.forgetSettled(account, itemId, space)
+            val answered = answers.takeOut(account, itemId, space)
+            queue.stateNow(account) to (paged || settled || answered)
         }
+
+    /** Whether the device keeps an answer or a page of the tenant [space] that holds the item [itemId]. */
+    suspend fun keeps(account: String, itemId: String, space: String?): Boolean =
+        using(account, keeping = false) {
+            pages.holds(account, itemId, space) || answers.holds(account, itemId, space)
+        } == true
 
     /** An item of a write or a page shown in [space] that the server knows, the oldest write first. */
     suspend fun itemShownIn(account: String, space: String): String? =
@@ -448,6 +474,63 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
         }
     }
 
+    /** Whether a kept answer of the tenant [space] holds the item [itemId]; called with the store's lock held. */
+    fun holds(account: String, itemId: String, space: String?): Boolean = tenantNames(account, space).any { name ->
+        val file = fileOf(account, name)
+        val path = file?.let { requestPathOf(it.key) }
+        path != null && leftWithout(path, file.body, itemId) != Left.Unchanged
+    }
+
+    /**
+     * Takes the item [itemId] out of every answer kept for the tenant [space] ([leftWithout]), in memory and on disk,
+     * and tells whether one held it; an answer that cannot be written again is removed. Called with the store's lock
+     * held.
+     */
+    fun takeOut(account: String, itemId: String, space: String?): Boolean {
+        val removed = mutableSetOf<String>()
+        var rewritten = false
+        tenantNames(account, space).forEach { name ->
+            val file = fileOf(account, name) ?: return@forEach
+            val path = requestPathOf(file.key) ?: return@forEach
+            when (val left = leftWithout(path, file.body, itemId)) {
+                Left.Unchanged -> Unit
+                Left.Removed -> removed += name
+                is Left.Rewritten -> {
+                    val next = file.copy(body = left.body)
+                    val text = store.json.encodeToString(KeptAnswerFile.serializer(), next)
+                    if (writeCacheFile(path(account, name), text)) {
+                        rewritten = true
+                        memory[file.key]?.let { memory[file.key] = it.copy(body = left.body) }
+                    } else {
+                        removed += name
+                    }
+                }
+            }
+        }
+        drop(account, removed)
+        return rewritten || removed.isNotEmpty()
+    }
+
+    /** The request key and body of each answer kept for the tenant [space], the most recently kept first. */
+    fun ofTenantNow(account: String, space: String?): List<Pair<String, String>> =
+        tenantNames(account, space).mapNotNull { keyAndBody(account, it) }
+
+    private fun tenantNames(account: String, space: String?): List<String> {
+        val prefix = spaceFilePrefix(space)
+        return indexOf(account).filter { ofTenant(it, prefix) }
+    }
+
+    private fun fileOf(account: String, name: String): KeptAnswerFile? = readCacheFile(path(account, name))
+        ?.let { text -> decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) } }
+        ?.takeIf { it.account == account && it.version == OFFLINE_FILE_VERSION }
+
+    private fun drop(account: String, removed: Set<String>) {
+        val names = indexOf(account)
+        memory.keys.removeAll { keptAnswerFileName(it) in removed }
+        removed.forEach { deleteCachePath(path(account, it)) }
+        if (names.removeAll(removed)) writeIndex(account, names)
+    }
+
     /** The request key and body of each answer kept for the space [space]; called with the store's lock held. */
     fun ofSpace(account: String, space: String): List<Pair<String, String>> {
         val prefix = spaceFilePrefix(space)
@@ -464,9 +547,7 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
         val removed = names.filter { name ->
             name.startsWith(prefix) && keyAndBody(account, name)?.let { (key, body) -> doomed(key, body) } == true
         }.toSet()
-        memory.keys.removeAll { keptAnswerFileName(it) in removed }
-        removed.forEach { deleteCachePath(path(account, it)) }
-        if (names.removeAll(removed)) writeIndex(account, names)
+        drop(account, removed)
         return removed.isNotEmpty()
     }
 

@@ -104,6 +104,12 @@ internal class KeptPages(private val store: OfflineStore) {
         if (at(account, itemId, space)?.local == null) delete(account, itemId, space)
     }
 
+    /** Whether a page of [itemId] is kept in [space]; called with the store's lock held. */
+    fun holds(account: String, itemId: String, space: String?): Boolean = at(account, itemId, space) != null
+
+    /** The items whose page is kept for [space]; called with the store's lock held. */
+    fun items(account: String, space: String): List<String> = pagesOf(account, space).map { it.itemId }
+
     /** Removes the page of [itemId] in [space]; called with the store's lock held. */
     fun delete(account: String, itemId: String, space: String?) {
         store.delete(store.pageFile(account, keptFileName(space, itemId)))

@@ -264,6 +264,7 @@ internal class FakeSyncServer(val port: Int) {
             val body = """{"error":{"code":"item_moved","details":{"itemId":"$item","spaceId":null}}}"""
             call.respondText(body, ContentType.Application.Json, HttpStatusCode.Gone)
         }
+        get("/api/items/{item}") { call.respondText("{}", ContentType.Application.Json) }
         pageRoute("")
         pageRoute("/api/spaces/{space}")
         get("/api/spaces") {

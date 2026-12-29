@@ -324,6 +324,21 @@ internal class KeptQueue(private val store: OfflineStore) {
         }
     }
 
+    /**
+     * Forgets the acknowledged writes made to the item [itemId] shown in [space], and answers whether there was one:
+     * what they and their answers hold of it must not stay. Called with the store's lock held.
+     */
+    fun forgetSettled(account: String, itemId: String, space: String?): Boolean {
+        val state = load(account)
+        val (gone, kept) = state.settled.partition { settled ->
+            val write = settled.write
+            val subject = pathItemId(write.path) ?: write.newId
+            write.shownIn == space && (state.ids[subject] ?: subject) == itemId
+        }
+        if (gone.isNotEmpty()) edited(account) { it.copy(settled = kept) }
+        return gone.isNotEmpty()
+    }
+
     /** Records [failure]; called with the store's lock held. */
     fun record(account: String, failure: QueuedWriteFailure): QueueState = edited(account) { it.recording(failure) }
 

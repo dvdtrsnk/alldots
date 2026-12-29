@@ -31,6 +31,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -108,6 +109,24 @@ private fun keyElement(key: String, index: Int): String? = try {
     ((ApiJson.parseToJsonElement(key) as? JsonArray)?.getOrNull(index) as? JsonPrimitive)?.contentOrNull
 } catch (_: SerializationException) {
     null
+}
+
+/** The request a key names ([ApiRequest.key]), without the headers it went out with; `null` for one not read. */
+internal fun requestOfKey(key: String): ApiRequest? {
+    val parts = try {
+        ApiJson.parseToJsonElement(key) as? JsonArray
+    } catch (_: SerializationException) {
+        null
+    } ?: return null
+    val method = (parts.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return null
+    val path = requestPathOf(key) ?: return null
+    val query = (parts.getOrNull(2) as? JsonArray).orEmpty().mapNotNull { pair ->
+        val (name, value) = (pair as? JsonArray)?.map { (it as? JsonPrimitive)?.contentOrNull }
+            ?.takeIf { it.size == 2 } ?: return@mapNotNull null
+        if (name == null || value == null) null else name to value
+    }
+    val body = (parts.getOrNull(3) as? JsonPrimitive)?.contentOrNull
+    return ApiRequest(HttpMethod.parse(method), path, query, body, space = requestSpaceOf(key))
 }
 
 /** The space a request key ([ApiRequest.key]) is of, or `null` for a key of the personal tenant. */
@@ -273,6 +292,35 @@ class OfflineLayer internal constructor(
                 }
             }
         }
+
+    /**
+     * The item [itemId] is gone from the tenant [space]: everything the device keeps of it there is removed
+     * ([OfflineStore.removeItem]), a health record with what hangs on it ([purgeRecords]), and the windows are told
+     * once that is done.
+     */
+    internal suspend fun removeItem(account: String, itemId: String, space: String?): Unit =
+        // A caller that goes away meanwhile must not leave a part of the item on the device.
+        withContext(NonCancellable) {
+            val record = space != null && store.purgeRecords(account, space, MailGone.Named(setOf(itemId)))
+            if (writes.removeItem(account, itemId, space) || record) state.tellWindows()
+        }
+
+    /**
+     * Reads [request] from the server with [transmit] whatever is kept of it, and keeps or forgets what it answers as
+     * any read does.
+     */
+    internal suspend fun readKept(
+        session: StoredSession,
+        request: ApiRequest,
+        transmit: suspend (ApiRequest) -> ApiResponse,
+    ): ApiResponse = reads.refresh(accountKey(session), request, transmit)
+
+    /** Where the change signals stand now, to tell what was read since ([readSince]). */
+    internal suspend fun mark(): FreshnessStamp = state.locked { state.freshness.signal }
+
+    /** Whether the answer kept for [key] was asked for after [mark]. */
+    internal suspend fun readSince(account: String, key: String, mark: FreshnessStamp): Boolean =
+        state.locked { state.freshness.sentSince(account, key, mark) }
 
     /**
      * The item [itemId] of [account] is in the tenant [to] now and was in [from]: what waits for the server and the
@@ -531,6 +579,17 @@ private class KeptReads(
     /** The app modules are the personal tenant's: what a space keeps is never held back for them. */
     private suspend fun gateOf(account: String, request: ApiRequest): ClosedDatabases? =
         if (request.space == null) unloaded.gate(account) else null
+
+    /** Sends [request] and settles its answer ([settle]), without answering from what is kept. */
+    suspend fun refresh(
+        account: String,
+        request: ApiRequest,
+        transmit: suspend (ApiRequest) -> ApiResponse,
+    ): ApiResponse {
+        val key = request.key()
+        val sent = sending(account, key)
+        return transmit(request).also { settle(account, key, it, null, sent) }
+    }
 
     /** What is known now, to be stored with the answer of the request of [key] that goes out. */
     private suspend fun sending(account: String, key: String) =
@@ -929,6 +988,10 @@ internal class Freshness(private val timeSource: TimeSource) {
         unkept.add(freshnessKey(account, key))
     }
 
+    /** Whether the answer of [key] this process kept was asked for after the change signals of [mark]. */
+    fun sentSince(account: String, key: String, mark: FreshnessStamp): Boolean =
+        kept[freshnessKey(account, key)]?.sentAt?.let { it.changes >= mark.changes && it.named >= mark.named } == true
+
     fun forgot(account: String, key: String) {
         kept.remove(freshnessKey(account, key))
         staledByName.remove(freshnessKey(account, key))
@@ -998,3 +1061,5 @@ private fun currentInstant(): String = Clock.System.now().toString()
 
 @OptIn(ExperimentalUuidApi::class)
 private fun randomId(): String = Uuid.random().toString()
+
+private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
