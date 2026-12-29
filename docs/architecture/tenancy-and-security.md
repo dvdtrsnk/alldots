@@ -542,6 +542,11 @@ since no later write of the same change exists to deduplicate with.
 member. `space_deleted` has source `tenants` with the space id and the transfer id as its transition, so a repeated run
 of the return's settle step writes nothing more.
 
+Two of them name a person, by their address when they have no display name, in the personal tenant of somebody else.
+`project_invitation_accepted` names who accepted, and its transition is `accepted:<user id>`. The `payload` of a
+`space_invitation` holds the id of who invited as `inviterUserId`. The purge of that person's account finds both by
+these and deletes them (_Account deletion and purge_); until then they stay, also after the sharing has ended.
+
 ### Deploy-time verification
 
 `backend/packages/data/src/db/tenancyInvariants.ts` (`verifyTenancyCli.ts`, run by every deploy)
@@ -1616,6 +1621,16 @@ decides what is pushed is always their own, read in their personal tenant.
     `FOR UPDATE` before their deliveries are deleted, so a push job adds none in between. No realtime message, push
     dismissal or badge refresh is sent, a push job that still waits finds no notification and ends, and the assignment
     stays.
+  - Then, before finalisation deletes the users, the purge of a personal tenant deletes what names them in other
+    people's personal tenants (_Membership notifications_): in every other personal tenant that is not `deleting`, the
+    `project_invitation_accepted` notifications whose transition is `accepted:<user id>` and the `space_invitation`
+    notifications whose `payload.inviterUserId` is the user, read, resolved and open ones, with their push deliveries.
+    The invitations and memberships that led there may be gone, so it goes through all of them: one transaction per
+    tenant in that tenant's scope, which locks the notifications `FOR UPDATE` before it deletes the deliveries. It
+    changes no other row, and the recipient is told nothing. A tenant that fails does not stop the others; the purge
+    of the account then fails before finalisation and the next run repeats the step. An abort stops it between two
+    tenants. Known limits: a `space_invitation` without `payload.inviterUserId` stays, and so does a notification
+    written into a tenant after the step has passed it.
   - After that the id alone stays in these places of a space:
     - the payload of a decided approval request, which names its actor and records what was decided;
     - items (a changed one with its former values), views and page summaries recorded as the result of a request, of a

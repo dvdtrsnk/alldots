@@ -24,6 +24,7 @@ import { getOrCreateDoc } from "../docs/docsStore.js";
 import { agentGuidanceDriftFindingsStore } from "../guidanceDrift/agentGuidanceDriftFindingsStore.js";
 import { runIdempotent } from "../idempotency/idempotentResponsesStore.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
+import { startProjectShare } from "../projectTransfer/startProjectShare.js";
 import { createPendingApprovalRequest, decideApprovalRequest } from "../mcp/approvalRequestsStore.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
@@ -75,6 +76,8 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { projectAgentGuidanceVersionStore } from "../projectAgentGuidanceVersionStore.js";
 import { createSeededSpace, endSpace } from "../testSupport/spaceFixtures.js";
+import { createProjectTreeWorld } from "../testSupport/projectTreeFixtures.js";
+import { runTransferStrictly } from "../testSupport/projectTransferFixtures.js";
 
 const PASSWORD = "s3cret-password";
 const IP = "10.1.2.3";
@@ -747,15 +750,7 @@ describe("deleting spaces and the accounts of their members", () => {
 
       expect(await userExists(member)).toBe(false);
       expect(await tombstoned(member.tenantId)).toBe(true);
-      // The owner's notice of an acceptance keeps the name it was written with, which is the address for an account
-      // without a display name.
-      const holding = await tablesContaining(member.email);
-      expect(holding.filter((table) => table !== "notifications")).toEqual([]);
-      const otherNotifications = await scalar(
-        "SELECT count(*) AS n FROM notifications t WHERE strpos(t::text, $1) > 0 AND kind <> 'project_invitation_accepted'",
-        [member.email],
-      );
-      expect(otherNotifications).toBe(0);
+      expect(await tablesContaining(member.email)).toEqual([]);
       expect(await asSystem(() => listPendingSpaceInvitations(pool, spaceId, owner.userId))).toEqual([]);
     });
 
@@ -1471,6 +1466,222 @@ describe("deleting spaces and the accounts of their members", () => {
       expect(
         await scalar("SELECT count(*) AS n FROM notifications WHERE id = ANY($1::uuid[])", [notificationIds]),
       ).toBe(0);
+    });
+  });
+
+  describe("the notifications that name a purged account", () => {
+    interface Notice {
+      id: string;
+      kind: string;
+      transition_instance: string;
+      payload: unknown;
+    }
+
+    const noticesOf = async (member: Member): Promise<Notice[]> =>
+      (
+        await adminPool.query<Notice>(
+          "SELECT id, kind, transition_instance, payload FROM notifications WHERE user_id = $1 ORDER BY id",
+          [member.userId],
+        )
+      ).rows;
+
+    const invitationNoticeOf = (member: Member, inviter: Member): Promise<Notice[]> =>
+      noticesOf(member).then((notices) =>
+        notices.filter(
+          (notice) => z.object({ inviterUserId: z.literal(inviter.userId) }).safeParse(notice.payload).success,
+        ),
+      );
+
+    /** A notification of the module's sources in the member's personal tenant, as its writer leaves it. */
+    const giveNotice = (
+      member: Member,
+      kind: "agent_run_error" | "space_invitation" | "project_invitation_accepted",
+      transitionInstance: string,
+      payload: Record<string, unknown> = {},
+    ): Promise<string> =>
+      runInTenant(member.tenantId, () =>
+        withTransaction(pool, (client) =>
+          writeNotification(client, {
+            userId: member.userId,
+            kind,
+            linkHref: null,
+            sourceTable: "agent_runs",
+            sourceId: randomUUID(),
+            transitionInstance,
+            payload,
+          }),
+        ),
+      );
+
+    /** A push delivery of the notification to a device of the member. */
+    const deliver = (member: Member, notificationId: string): Promise<void> =>
+      runInTenant(member.tenantId, async () => {
+        const device = await upsertApnsSubscription(pool, {
+          userId: member.userId,
+          sessionId: null,
+          platform: "ios",
+          deviceToken: randomUUID(),
+          apnsEnvironment: "sandbox",
+        });
+        await withTransaction(pool, async (client) => {
+          await claimPushDeliveryTargets(client, notificationId, [device.id]);
+        });
+      });
+
+    const deliveriesOf = (notificationId: string): Promise<number> =>
+      scalar("SELECT count(*) AS n FROM push_deliveries WHERE notification_id = $1", [notificationId]);
+
+    const acceptanceBy = async (owner: Member, member: Member): Promise<Notice> => {
+      const found = (await noticesOf(owner)).find(
+        (notice) =>
+          notice.kind === "project_invitation_accepted" && notice.transition_instance === `accepted:${member.userId}`,
+      );
+      if (!found) throw new Error("the acceptance was not told");
+      return found;
+    };
+
+    it.each([
+      ["with a display name, while the project is shared", "Gita", false],
+      ["without a display name, while the project is shared", undefined, false],
+      ["with a display name, after the sharing ended", "Gita", true],
+      ["without a display name, after the sharing ended", undefined, true],
+    ] as const)("deletes the acceptance of a member %s", async (_label, displayName, ended) => {
+      const owner = await newMember();
+      const member = await newMember("member", displayName);
+      const namesake = await newMember("member", displayName);
+      const spaceId = await newSpace(owner);
+      await accept(await invite(spaceId, owner, member.email), member);
+      await accept(await invite(spaceId, owner, namesake.email), namesake);
+      const named = await acceptanceBy(owner, member);
+      const kept = await acceptanceBy(owner, namesake);
+      // Another kind that carries the same keys.
+      const otherKind = await giveNotice(owner, "agent_run_error", `accepted:${member.userId}`, {
+        inviterUserId: member.userId,
+      });
+      for (const id of [named.id, kept.id, otherKind]) await deliver(owner, id);
+      if (ended) {
+        await endSpace(pool, spaceId);
+        await purge();
+        expect(await statusOf(spaceId)).toBeUndefined();
+      }
+
+      await deleteWithPassword(member);
+      await purge();
+
+      expect(await userExists(member)).toBe(false);
+      const left = (await noticesOf(owner)).map((notice) => notice.id);
+      expect(left).not.toContain(named.id);
+      expect(left).toEqual(expect.arrayContaining([kept.id, otherKind]));
+      expect(await deliveriesOf(named.id)).toBe(0);
+      expect(await deliveriesOf(kept.id)).toBe(1);
+      expect(await deliveriesOf(otherKind)).toBe(1);
+    });
+
+    it("deletes an owner's invitations, open and answered, sent by a share and later, and keeps all others", async () => {
+      const owner = await newMember("member", "Olga");
+      const namesake = await newMember("member", "Olga");
+      const shared = await newMember();
+      const open = await newMember();
+      const declined = await newMember();
+      const left = await newMember();
+
+      const world = await createProjectTreeWorld(pool, owner.tenantId);
+      const root = await world.newProject({ name: "Garden" });
+      const transfer = await asSystem(() =>
+        startProjectShare(pool, {
+          userId: owner.userId,
+          projectId: root,
+          invitations: [{ email: shared.email, role: "editor" }],
+        }),
+      );
+      await runTransferStrictly(pool, transfer.id);
+      const [spaceId] = await ownedSpaceIds(owner);
+      if (spaceId === undefined) throw new Error("the share made no space");
+      await invite(spaceId, owner, open.email);
+      await asSystem(async () =>
+        declineSpaceInvitation(pool, await invite(spaceId, owner, declined.email), declined.userId),
+      );
+      await accept(await invite(spaceId, owner, left.email), left);
+      await asSystem(() => leaveSpace(pool, spaceId, left.userId));
+      await invite(await newSpace(namesake), namesake, open.email);
+
+      const invitees = [shared, open, declined, left];
+      const named: string[] = [];
+      for (const invitee of invitees) {
+        const notices = await invitationNoticeOf(invitee, owner);
+        expect(notices).toHaveLength(1);
+        named.push(...notices.map((notice) => notice.id));
+      }
+      const [fromShare, unanswered] = named;
+      if (fromShare === undefined || unanswered === undefined) throw new Error("notices are missing");
+      await deliver(shared, fromShare);
+      await runInTenant(open.tenantId, () =>
+        withTransaction(pool, (client) => visitNotification(client, open.userId, unanswered)),
+      );
+      const kept = [
+        ...(await invitationNoticeOf(open, namesake)).map((notice) => notice.id),
+        await giveNotice(open, "space_invitation", "without the id"),
+        await giveNotice(open, "agent_run_error", "another kind", { inviterUserId: owner.userId }),
+        await giveNotice(open, "project_invitation_accepted", `accepted:${namesake.userId}`),
+      ];
+      expect(kept).toHaveLength(4);
+
+      await deleteWithPassword(owner);
+      await purge();
+
+      expect(await userExists(owner)).toBe(false);
+      expect(await scalar("SELECT count(*) AS n FROM notifications WHERE id = ANY($1::uuid[])", [named])).toBe(0);
+      expect(await deliveriesOf(fromShare)).toBe(0);
+      const remaining = (await noticesOf(open)).map((notice) => notice.id);
+      expect(remaining.sort()).toEqual([...kept].sort());
+    });
+
+    it("deletes in the other tenants when one fails, keeps the user and finishes on the next run", async () => {
+      const first = await newMember();
+      const second = await newMember();
+      const member = await newMember();
+      // The tenants are visited by id, so the failing one comes before the other.
+      const [failing, working] = [first, second].sort((a, b) => a.tenantId.localeCompare(b.tenantId));
+      if (!failing || !working) throw new Error("two owners were made");
+      for (const owner of [failing, working]) {
+        await accept(await invite(await newSpace(owner), owner, member.email), member);
+      }
+      await deleteWithPassword(member);
+      const failure = vi.spyOn(logger, "error");
+      await adminPool.query(
+        `CREATE FUNCTION refuse_notice_delete() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN RAISE EXCEPTION 'refused'; END $$`,
+      );
+      try {
+        // A trigger's condition takes no parameter, so Postgres quotes the id into the statement.
+        const { rows } = await adminPool.query<{ statement: string }>(
+          `SELECT format(
+             'CREATE TRIGGER refuse_notice_delete BEFORE DELETE ON notifications FOR EACH ROW
+                WHEN (OLD.tenant_id = %L) EXECUTE FUNCTION refuse_notice_delete()',
+             $1::uuid) AS statement`,
+          [failing.tenantId],
+        );
+        await adminPool.query(z.string().parse(rows[0]?.statement));
+        await expect(purge()).rejects.toThrow("tenantPurge");
+        expect(failure).toHaveBeenCalledWith(
+          expect.objectContaining({ tenantId: failing.tenantId }),
+          "Failed to delete notifications that name a purged user",
+        );
+      } finally {
+        failure.mockRestore();
+        await adminPool.query("DROP FUNCTION refuse_notice_delete() CASCADE");
+      }
+
+      await acceptanceBy(failing, member);
+      await expect(acceptanceBy(working, member)).rejects.toThrow("the acceptance was not told");
+      expect(await userExists(member)).toBe(true);
+      expect(await statusOf(member.tenantId)).toBe("deleting");
+
+      await purge();
+
+      await expect(acceptanceBy(failing, member)).rejects.toThrow("the acceptance was not told");
+      expect(await userExists(member)).toBe(false);
+      expect(await tombstoned(member.tenantId)).toBe(true);
     });
   });
 

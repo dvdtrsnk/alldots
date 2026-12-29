@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { runInTenant } from "@alldots/shared";
+import { errorName, runInTenant } from "@alldots/shared";
 import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { eraseUserFromItems } from "../chokePoint/itemsStore.js";
 import { detachUserFromSpaceEventBindings, endMemberSpaceEventBindings } from "../calendar/calendarBindingStore.js";
@@ -49,15 +49,73 @@ async function deleteAssignedNotifications(
     "SELECT id FROM notifications WHERE kind = 'task_assigned' AND payload ->> 'assignerUserId' = $1 ORDER BY id FOR UPDATE",
     [userId],
   );
-  const ids = rows.map((row) => row.id);
+  const { pushDeliveries, notifications } = await deleteWithPushDeliveries(
+    client,
+    rows.map((row) => row.id),
+  );
+  return { assignedPushDeliveries: pushDeliveries, assignedNotifications: notifications };
+}
+
+/** The caller holds the row locks of the notifications. */
+async function deleteWithPushDeliveries(
+  client: PoolClient,
+  ids: readonly string[],
+): Promise<{ pushDeliveries: number; notifications: number }> {
   return {
-    assignedPushDeliveries: await affected(
-      client,
-      "DELETE FROM push_deliveries WHERE notification_id = ANY($1::uuid[])",
-      [ids],
-    ),
-    assignedNotifications: await affected(client, "DELETE FROM notifications WHERE id = ANY($1::uuid[])", [ids]),
+    pushDeliveries: await affected(client, "DELETE FROM push_deliveries WHERE notification_id = ANY($1::uuid[])", [
+      ids,
+    ]),
+    notifications: await affected(client, "DELETE FROM notifications WHERE id = ANY($1::uuid[])", [ids]),
   };
+}
+
+/**
+ * Deletes, in every other personal tenant that is not being deleted, the notifications that name one of the users:
+ * that they accepted an invitation, or that they sent one. No membership or invitation is needed to find them, as both
+ * may be gone, so every such tenant is visited, one transaction each in its own scope. A failing tenant does not stop
+ * the others; the failures are thrown together afterwards. `checkpoint` runs between two tenants and throws to stop.
+ * The caller runs in system scope.
+ */
+export async function deleteNotificationsNamingUsers(
+  pool: Pool,
+  input: { ownTenantId: string; userIds: readonly string[]; checkpoint: () => void },
+): Promise<void> {
+  if (input.userIds.length === 0) return;
+  const { rows: tenants } = await pool.query<{ id: string }>(
+    "SELECT id FROM tenants WHERE kind = 'personal' AND status <> 'deleting' AND id <> $1 ORDER BY id",
+    [input.ownTenantId],
+  );
+  const acceptances = input.userIds.map((userId) => `accepted:${userId}`);
+  const errors: unknown[] = [];
+  for (const { id: tenantId } of tenants) {
+    input.checkpoint();
+    try {
+      const counts = await runInTenant(tenantId, () =>
+        withTransaction(pool, async (client) => {
+          // The lock keeps a push job of the recipient from adding a delivery between the two deletes.
+          const { rows } = await client.query<{ id: string }>(
+            `SELECT id FROM notifications
+              WHERE tenant_id = app_tenant_default()
+                AND ((kind = 'project_invitation_accepted' AND transition_instance = ANY($1::text[]))
+                  OR (kind = 'space_invitation' AND payload ->> 'inviterUserId' = ANY($2::text[])))
+              ORDER BY id FOR UPDATE`,
+            [acceptances, input.userIds],
+          );
+          return deleteWithPushDeliveries(
+            client,
+            rows.map((row) => row.id),
+          );
+        }),
+      );
+      if (counts.notifications > 0) logger.info({ tenantId, step: "namingNotifications", counts }, "tenant_purge_step");
+    } catch (err) {
+      logger.error({ tenantId, errorName: errorName(err) }, "Failed to delete notifications that name a purged user");
+      errors.push(err);
+    }
+  }
+  if (errors.length > 0) {
+    throw new AggregateError(errors, `Notifications that name a purged user stay in ${errors.length} tenants`);
+  }
 }
 
 /**

@@ -19,7 +19,7 @@ import {
   deleteUserMemberships,
   removeUserFromSpaces,
 } from "./membershipsStore.js";
-import { detachUsersFromSpaces } from "./spaceMemberErasure.js";
+import { deleteNotificationsNamingUsers, detachUsersFromSpaces } from "./spaceMemberErasure.js";
 import { deleteSpaceEventBindings } from "../calendar/calendarBindingStore.js";
 import { deleteSpaceCalendarFeeds } from "./spaceCalendarFeedsStore.js";
 import { deleteInvitationsToAddress, deleteSpaceInvitations } from "./spaceInvitations.js";
@@ -371,10 +371,8 @@ async function purgeTenant(ctx: PurgeContext): Promise<void> {
   // An account deletion sets a space to `deleting` first and may stop before it completed the rest.
   await completeSpaceDeletion(ctx.pool, tenantId);
   const { rows: users } = await ctx.pool.query<{ id: string }>("SELECT id FROM users WHERE tenant_id = $1", [tenantId]);
-  await detachUsersFromSpaces(
-    ctx.pool,
-    users.map((user) => user.id),
-  );
+  const userIds = users.map((user) => user.id);
+  await detachUsersFromSpaces(ctx.pool, userIds);
   checkpoint(ctx);
   await runInTenant(tenantId, async () => {
     const appleTokens = await revokeTenantAppleRefreshTokens(ctx.pool, tenantId, ctx.appleTokenRevoker);
@@ -387,8 +385,15 @@ async function purgeTenant(ctx: PurgeContext): Promise<void> {
     logger.info({ tenantId, step: "rows", count: await purgeRows(ctx) }, "tenant_purge_step");
     checkpoint(ctx);
     await removeTenantDirectories(ctx);
-    await finalise(ctx);
   });
+  // Outside the tenant's scope, as it enters others; before `finalise` deletes the users, so that a run that fails here
+  // still knows whom to look for.
+  await deleteNotificationsNamingUsers(ctx.pool, {
+    ownTenantId: tenantId,
+    userIds,
+    checkpoint: () => checkpoint(ctx),
+  });
+  await runInTenant(tenantId, () => finalise(ctx));
   logger.info({ tenantId }, "tenant_purge_completed");
 }
 
