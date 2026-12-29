@@ -1,5 +1,6 @@
 @testable import AlldotsMac
 import CoreKit
+import MacKit
 import XCTest
 
 @MainActor
@@ -54,6 +55,36 @@ final class MacNotificationsTests: XCTestCase {
         notifications.reconcile()
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(service.reads, reads)
+    }
+
+    func testTheAppRemovesTheShownNotificationsOfASpaceThePersonLoses() async throws {
+        let lost = ScriptedLostSpaces()
+        let models = ScriptedScreenModelFactory()
+        models.lostSpaces = { lost }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MacLostSpaceNotificationsTests"))
+        defer { defaults.removePersistentDomain(forName: "MacLostSpaceNotificationsTests") }
+        let service = ServiceDouble()
+        let center = CenterDouble()
+        center.shown = [
+            LocalNotification(
+                identifier: "lost", title: "Plan", body: "", userInfo: ["space_id": "s1"], date: .distantPast
+            ),
+            LocalNotification(identifier: "own", title: "Plan", body: "", userInfo: [:], date: .distantPast)
+        ]
+        let composition = MacAppComposition(
+            models: models,
+            notifications: MacNotifications(
+                service: service, preferences: service, center: center, defaults: defaults
+            ),
+            defaults: defaults,
+            openWork: MacOpenWork()
+        )
+        composition.start()
+
+        lost.send("s1")
+
+        for _ in 0..<500 where center.removed.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(center.removed, ["lost"])
     }
 
     func testALostSpaceRemovesItsShownNotificationsOnly() async {

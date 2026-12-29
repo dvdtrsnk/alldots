@@ -659,7 +659,7 @@ projects the person lost, not one that came back) and `goneItems` (each item of 
 names it as deleted, or a read of the item answers `404`, never `410`). After a connect the items given to
 `keepsNamesOf` are read, those the catch-up named or all of a space whose changes it could not tell, and one whose read
 got no answer is read again at the next connect. `LostSpacesModel` of CoreKit relays them on Apple; the Android app,
-which starts no socket, follows neither.
+which starts no socket, follows none of them.
 Reads made inside `AuthenticatedApi.batched` (the warm-up's task lists, calendar windows and agenda page, and a shared
 project's projects) go out together as `POST /api/batch-read` (`BatchedReads`), which takes a database query or facet
 count, the timeline, agenda, reminders, search, habits, recordings and open approvals: they wait 20 ms or for 60 of them, and each answer comes back to its read, is kept under that read's own key and is handled as the

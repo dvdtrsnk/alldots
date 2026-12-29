@@ -102,6 +102,29 @@ internal class SyncSocketGoneItemsTest : SyncSocketHarness() {
         window.socket.stop()
     }
 
+    @Test fun `an item that moved out of the space is not told as gone`() = runBlocking<Unit> {
+        val window = connected()
+
+        frame("""{"spaceId":"$SPACE_A","type":"doc:moved","docId":"d","itemId":"$FIRST_ITEM","movedTo":null}""")
+        frame(deletedFrame(SPACE_A, FIRST_ITEM))
+        frame(deletedFrame(SPACE_A, SECOND_ITEM))
+
+        assertEquals(SpaceItem(SPACE_A, SECOND_ITEM), told())
+        toldNothingMore()
+        window.socket.stop()
+    }
+
+    @Test fun `a 404 of an item of a space the person lost is not told`() = runBlocking<Unit> {
+        val window = connected()
+        server.spaces = emptyList()
+        server.itemStatuses[FIRST_ITEM] = HttpStatusCode.NotFound
+
+        window.api.inSpace(SPACE_A).send(HttpMethod.Get, "/api/items/$FIRST_ITEM")
+
+        toldNothingMore()
+        window.socket.stop()
+    }
+
     @Test fun `a connect reads the named items it names, or all of a space it cannot tell`() = runBlocking<Unit> {
         val cases = listOf<Pair<String, () -> Unit>>(
             "names both" to { changed = listOf(FIRST_ITEM, SECOND_ITEM) },
@@ -144,6 +167,15 @@ internal class SyncSocketGoneItemsTest : SyncSocketHarness() {
         server.itemStatuses[FIRST_ITEM] = HttpStatusCode.ServiceUnavailable
         reconnect { changed = listOf(FIRST_ITEM) }
         readAtLeast(FIRST_ITEM, 1)
+        toldNothingMore()
+
+        // A refused read says nothing about the item either.
+        val unanswered = reads(FIRST_ITEM)
+        reconnect {
+            changed = emptyList()
+            server.itemStatuses[FIRST_ITEM] = HttpStatusCode.Forbidden
+        }
+        readAtLeast(FIRST_ITEM, unanswered + 1)
         toldNothingMore()
 
         reconnect {

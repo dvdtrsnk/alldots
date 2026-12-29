@@ -12,6 +12,7 @@ final class LostSpacesBridgeTests: XCTestCase {
         // Nothing is lost or moved without a session.
         var idsEnded = false
         var movedEnded = false
+        var goneEnded = false
         let ids = Task { @MainActor in
             var received: [String] = []
             for await id in lost.ids() { received.append(id) }
@@ -24,11 +25,22 @@ final class LostSpacesBridgeTests: XCTestCase {
             movedEnded = true
             return received
         }
+        let gone = Task { @MainActor in
+            var received: [SpaceItem] = []
+            for await item in lost.goneItems() { received.append(item) }
+            goneEnded = true
+            return received
+        }
+        lost.keepsNames(of: [SpaceItem(spaceId: "s1", itemId: "i1")])
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(idsEnded)
         XCTAssertFalse(movedEnded)
+        XCTAssertFalse(goneEnded)
         ids.cancel()
         moved.cancel()
+        gone.cancel()
+        let receivedGone = await gone.value
+        XCTAssertEqual(receivedGone, [])
         let receivedIds = await ids.value
         let receivedMoves = await moved.value
 

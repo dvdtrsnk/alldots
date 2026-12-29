@@ -44,6 +44,7 @@ internal class NamedItems(private val api: AuthenticatedApi, private val timeout
 
     private fun ApiResponse.isAnswer(): Boolean = when (this) {
         is ApiResponse.Success -> true
-        is ApiResponse.Failure -> status != null && kind != FailureKind.UNAVAILABLE
+        // A refused session or right does not say whether the item is there.
+        is ApiResponse.Failure -> status != null && kind != FailureKind.UNAVAILABLE && kind != FailureKind.UNAUTHORIZED
     }
 }

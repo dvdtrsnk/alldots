@@ -209,6 +209,19 @@ final class MacMovesTests: MacFollowTestCase {
         XCTAssertEqual(inFront.current.context.title, "Secret")
     }
 
+    func testAGoneItemWhoseNameIsKeptNowhereIsNoLongerNamed() async throws {
+        let window = makeWindow(.note(itemId: "a", spaceId: "s"))
+        window.current.context.describe(title: "Secret", icon: nil)
+        window.newTab(.inbox)
+        let named = SpaceItem(spaceId: "s", itemId: "a")
+        try await wait { lost.namedItems.contains(named) }
+
+        lost.send(named)
+
+        try await wait { !lost.namedItems.contains(named) }
+        XCTAssertNil(window.tabs[0].pages.current.context.title)
+    }
+
     private func stubbed(_ window: MacWindowModel) -> StubWindow {
         let stub = StubWindow()
         window.nativeWindow = { stub }

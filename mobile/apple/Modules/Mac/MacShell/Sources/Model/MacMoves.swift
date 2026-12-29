@@ -196,6 +196,8 @@ private extension MacMoves {
             // The window is stored with the titles of its pages.
             window.objectWillChange.send()
         }
+        // The titles emptied above are names no longer kept.
+        tellNames()
     }
 }
 

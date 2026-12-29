@@ -589,13 +589,13 @@ class AuthenticatedApi(
     }
 }
 
-/** The session [this], unless a request of [path] of the tenant of [spaceId] is not served there: not sent at all. */
 private val ITEM_ITSELF = Regex("/api/items/([^/]+)")
 
 /** The item [request] reads on its own, or `null` for any other request, a list among them. */
 private fun itemReadBy(request: ApiRequest): String? =
     request.path.takeIf { request.method == HttpMethod.Get }?.let(ITEM_ITSELF::matchEntire)?.groupValues?.get(1)
 
+/** The session [this], unless a request of [path] of the tenant of [spaceId] is not served there: not sent at all. */
 private fun StoredSession?.servedFor(spaceId: String?, method: HttpMethod, path: String): StoredSession? =
     this?.takeIf { spaceId == null || SpaceRoutes.serves(method, path) }
 

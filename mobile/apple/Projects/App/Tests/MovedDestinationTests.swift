@@ -7,7 +7,7 @@ import XCTest
 /// The screens of the real scene when the items they show move to another tenant.
 final class MovedDestinationTests: XCTestCase {
 
-    @MainActor private lazy var models = SignedInModels()
+    @MainActor fileprivate lazy var models = SignedInModels()
     private let project = AppDestination.collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview)
     private let shared = MovedItem(itemId: "p1", from: nil, to: "s1", everything: true)
 
@@ -258,7 +258,7 @@ final class MovedDestinationTests: XCTestCase {
     }
 
     @MainActor
-    private func scene() async throws
+    fileprivate func scene() async throws
         -> (AppComposition, RecordingSpaceModels, SceneWindow) {
         let space = RecordingSpaceModels()
         models.spaceModels["s1"] = space
@@ -267,5 +267,53 @@ final class MovedDestinationTests: XCTestCase {
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
         return (scene, space, window)
+    }
+}
+
+// MARK: - Writes of sheets
+extension MovedDestinationTests {
+
+    /// The meeting page and Podrobnosti tell of their writes too.
+    @MainActor
+    func testAnEventsSheetWithAWriteOnItsWayIsExchangedAfterTheWrite() async throws {
+        let (scene, first, window) = try await scene()
+        let second = RecordingSpaceModels()
+        models.spaceModels["s2"] = second
+        first.meetingState = MeetingState(phase: .content, title: "Meeting", working: true, inSpace: true)
+        let event = ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, opening: .page, space: "s1")
+        scene.navigation.presentSheet(.details(event), from: .overview)
+        try await eventually { first.meetings == ["e1"] && scene.navigation.layers(of: .overview).count == 2 }
+        try await Task.sleep(for: .milliseconds(300))
+
+        scene.navigation.moved.record(MovedItem(itemId: "e1", from: "s1", to: "s2", everything: false))
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(second.meetings, [], "The write is on its way")
+
+        try await eventually(timeout: .seconds(4)) { second.meetings == ["e1"] }
+        XCTAssertEqual(second.meetings, ["e1"])
+        window.close()
+    }
+
+    @MainActor
+    func testTheDetailsOfATaskWithAWriteOnItsWayAreExchangedAfterTheWrite() async throws {
+        let (scene, first, window) = try await scene()
+        let second = RecordingSpaceModels()
+        models.spaceModels["s2"] = second
+        let task = ItemDetailsTarget(kind: .task, id: "t1", tab: .overview, space: "s1")
+        scene.navigation.presentSheet(.details(task), from: .overview)
+        try await eventually { first.itemDetailsModels.first?.observations == 1 }
+        var writing = ItemDetailsState(phase: .content)
+        writing.saving = true
+        first.itemDetailsModels[0].publish(writing)
+        try await Task.sleep(for: .milliseconds(300))
+
+        scene.navigation.moved.record(MovedItem(itemId: "t1", from: "s1", to: "s2", everything: false))
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(second.itemDetails, [], "The write is on its way")
+
+        first.itemDetailsModels[0].publish(ItemDetailsState(phase: .content))
+        try await eventually { second.itemDetails == ["t1"] }
+        XCTAssertEqual(second.itemDetails, ["t1"])
+        window.close()
     }
 }
