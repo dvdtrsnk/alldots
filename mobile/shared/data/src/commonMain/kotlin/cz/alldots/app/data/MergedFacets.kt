@@ -50,15 +50,15 @@ internal class MergedFacets(private val selections: TenantSelections, private va
         val selected = query.selections.map { it.propertyKey }.filter { it in propertyKeys }.toSet()
         // A tenant whose items cannot be read has no count, which is not a count of none.
         val failed = mutableSetOf<Tenant>()
-        suspend fun itemsWithout(key: String?): Map<Tenant, List<CollectionItem>>? {
+        suspend fun itemsWithout(key: String?): Map<Tenant, Counted>? {
             val kept = query.selections.filter { it.propertyKey != key }
             val variant = sources.mapNotNull { source ->
                 val query = source.query.copy(selections = kept)
                 selections.narrowed(database, source.asking(query))
             }
-            // A list of one item's own shows a copy whose original it lacks, so the counts hold it too.
-            val judged = !copies.isEmpty && query.scope != CollectionScope.Everything &&
-                database.key in COPIED_DATABASES
+            // A narrowed list shows a copy whose original it lacks, so the counts hold it too.
+            val judged = !copies.isEmpty && database.key in COPIED_DATABASES &&
+                (query.scope != CollectionScope.Everything || query.copy(selections = kept).narrows())
             val originals = if (judged) {
                 val asked = personal.query.copy(selections = kept, cursor = null)
                 val mine = Source(personal.tenant, null, personal.databaseId, asked)
@@ -76,7 +76,10 @@ internal class MergedFacets(private val selections: TenantSelections, private va
             val read = pages.readAll(paged, database)
             read.failed.forEach { failed += it.tenant }
             return read.items.mapValues { (tenant, items) ->
-                items.filter { shown.holds(it, tenant, emptySet()) }
+                Counted(
+                    items.filter { shown.holds(it, tenant, emptySet()) },
+                    items.filter { shown.leavesOutAsCopy(it, tenant) },
+                )
             }
         }
         // A personal read that fails leaves nothing counted here, so the server's own counts stay.
@@ -86,8 +89,16 @@ internal class MergedFacets(private val selections: TenantSelections, private va
         val counted = full.keys + without.values.flatMap { it.keys } - failed
         return counted.associateWith { tenant ->
             propertyKeys.map { key ->
-                FacetResult(key, countsOf(database, key, (without[key] ?: full)[tenant].orEmpty()))
+                FacetResult(key, countsOf(database, key, (without[key] ?: full)[tenant]?.of(key).orEmpty()))
             }
+        }
+    }
+
+    /** The items of one tenant a facet counts, and the copies the list leaves out. */
+    private class Counted(private val shown: List<CollectionItem>, private val copies: List<CollectionItem>) {
+        /** A copy's projects are shown on its original, which the personal tenant no longer counts them for. */
+        fun of(key: String): List<CollectionItem> = if (key != ITEM_PROJECTS_KEY) shown else shown + copies.filter {
+            (it.values[key] as? FieldValue.Targets)?.targets.orEmpty().isNotEmpty()
         }
     }
 

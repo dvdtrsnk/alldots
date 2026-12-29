@@ -1,5 +1,7 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
+import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import io.ktor.http.HttpMethod
@@ -8,12 +10,25 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 internal const val HEALTH_RECORD_KIND = "healthRecord"
 
+/** The relation to Projects of a person, company, file and health record. */
+internal const val ITEM_PROJECTS_KEY = "projects"
+
 /** `GET /api/shared-projects/copies`: which items of a shared project are copies of the person's own. */
 @Serializable
 private data class CopiesDto(val copies: List<CopyDto>)
 
 @Serializable
-internal data class CopyDto(val spaceId: String, val originalId: String, val copyId: String, val kind: String? = null)
+internal data class CopyDto(
+    val spaceId: String,
+    val originalId: String,
+    val copyId: String,
+    val kind: String? = null,
+    /** The projects of the space the copy is linked to; an answer kept from before names none. */
+    val projects: List<CopyProjectDto> = emptyList(),
+)
+
+@Serializable
+internal data class CopyProjectDto(val id: String, val name: String, val color: String? = null)
 
 /** The copies the person's own people, companies, files and health records have in shared projects. */
 internal class CopyList(val copies: List<CopyDto> = emptyList()) {
@@ -30,6 +45,27 @@ internal class CopyList(val copies: List<CopyDto> = emptyList()) {
     /** The copies of [originalId], by the space each is in. */
     fun of(originalId: String): Map<String, String> =
         copies.filter { it.originalId == originalId }.associate { it.spaceId to it.copyId }
+
+    /** The projects the copies of [originalId] are linked to, each once, as targets of a relation. */
+    fun projectsOf(originalId: String): List<RelationTarget> = copies.filter { it.originalId == originalId }
+        .flatMap { copy ->
+            copy.projects.map {
+                RelationTarget(it.id, PROJECTS_DATABASE_KEY, it.name, it.color, tenant = Tenant.Space(copy.spaceId))
+            }
+        }
+        .distinctBy { it.id }
+
+    /** The copies of [originalId] linked to the project [projectId]. */
+    fun linkedTo(originalId: String, projectId: String): List<CopyDto> =
+        copies.filter { copy -> copy.originalId == originalId && copy.projects.any { it.id == projectId } }
+
+    /** This list with the copy [copyId] no longer linked to the project [projectId]. */
+    fun without(copyId: String, projectId: String): CopyList = CopyList(
+        copies.map { copy ->
+            if (copy.copyId != copyId) copy
+            else copy.copy(projects = copy.projects.filterNot { it.id == projectId })
+        },
+    )
 }
 
 /**
@@ -57,6 +93,12 @@ internal class SharedCopies(private val api: AuthenticatedApi, private val state
         else api.send(HttpMethod.Get, "/api/shared-projects/copies")
         val read = response.decodeEveryField<CopiesDto>()
         return (read as? RepositoryResult.Content)?.let { CopyList(it.value.copies) }
+    }
+
+    /** Takes a link just removed out of the list kept, so that the page read next does not show it. */
+    @OptIn(ExperimentalAtomicApi::class)
+    fun forgetProject(copyId: String, projectId: String) {
+        states.of(Tenant.Personal).copies.change { it?.without(copyId, projectId) }
     }
 
     /** Adds a copy just made to the list kept, so that the next read of it need not ask again. */

@@ -106,7 +106,7 @@ internal class MergedPages(
         val asked = sources.mapNotNull { selections.narrowed(database, it) }
         val positions: Map<String, Position> = query.cursor?.let { ApiJson.decodeFromString(POSITIONS, it) }
             ?: asked.associate { it.tenant.key() to Position() }
-        val originals = if (!copies.isEmpty && query.scope != CollectionScope.Everything &&
+        val originals = if (!copies.isEmpty && (query.scope != CollectionScope.Everything || query.narrows()) &&
             database.key in COPIED_DATABASES
         ) {
             personalIds(database, asked) ?: return RepositoryResult.Failure(FailureKind.UNAVAILABLE)

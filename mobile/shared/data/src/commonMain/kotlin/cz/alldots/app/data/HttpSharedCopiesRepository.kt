@@ -144,7 +144,10 @@ internal class HttpSharedCopiesRepository(
         val edge = "/api/items/${item.itemId.encodeURLPathPart()}/relations/${propertyKey.encodeURLPathPart()}/" +
             targetId.encodeURLPathPart()
         val removed = api(item.tenant).send(HttpMethod.Delete, edge, goesLast = true).ignoreBody()
-        if (removed is RepositoryResult.Content) api(Tenant.Space(spaceId)).forgetRecords(setOfNotNull(copyId))
+        if (removed is RepositoryResult.Content) {
+            api(Tenant.Space(spaceId)).forgetRecords(setOfNotNull(copyId))
+            if (propertyKey == ITEM_PROJECTS_KEY && copyId != null) copies.forgetProject(copyId, targetId)
+        }
         return removed
     }
 }

@@ -10,6 +10,7 @@ import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.spaceId
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.json.JsonElement
@@ -76,6 +77,19 @@ internal fun CollectionItem.withSharedProjects(projects: List<SharedProject>): C
             }
         }
     }
+}
+
+/**
+ * This item of the person's own with the projects its copies are linked to among its projects, after its own and each
+ * once; those of a space that is not among [projects] are left out.
+ */
+internal fun CollectionItem.withProjectsOfCopies(copies: CopyList, projects: List<SharedProject>): CollectionItem {
+    val spaces = projects.mapTo(mutableSetOf()) { it.space.id }
+    val added = copies.projectsOf(id).filter { it.tenant.spaceId in spaces }
+    if (added.isEmpty()) return this
+    val own = (values[ITEM_PROJECTS_KEY] as? FieldValue.Targets)?.targets.orEmpty()
+    val known = own.mapTo(mutableSetOf()) { it.id }
+    return copy(values = values + (ITEM_PROJECTS_KEY to FieldValue.Targets(own + added.filter { it.id !in known })))
 }
 
 private fun CollectionItem.mapTargets(

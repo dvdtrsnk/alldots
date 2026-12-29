@@ -55,7 +55,7 @@ data class Shared(
 )
 
 private val DATABASES =
-    listOf("projects", "events", "people", "companies", "files", "healthRecords", "tasks", "threads")
+    listOf("projects", "events", "people", "companies", "files", "healthRecords", "tasks", "threads", "transcripts")
 
 /**
  * A server of several tenants: every tenant has its own database ids ([databaseId]), lists its items in the order they
@@ -65,6 +65,9 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     var projects = emptyList<Shared>()
 
     var copies = emptyList<Triple<String, String, String>>()
+
+    /** The projects of a space each copy is linked to, by copy id; a copy without an entry names none. */
+    val copyProjects = mutableMapOf<String, List<String>>()
     val items = mutableMapOf<String, MutableList<Scripted>>()
     val related = mutableMapOf<String, Map<String, Int>>()
 
@@ -279,6 +282,19 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                         put("spaceId", space)
                         put("originalId", original)
                         put("copyId", copy)
+                        copyProjects[copy]?.let { linked ->
+                            putJsonArray("projects") {
+                                linked.forEach {
+                                    add(
+                                        buildJsonObject {
+                                            put("id", it)
+                                            put("name", it)
+                                            put("color", "#123456")
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 )
             }
@@ -411,11 +427,12 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         val others = listOf(
             database("events", listOf(title, property("date", "date"), relation("project", "projects"))),
             database("people", listOf(title, relation("projects", "projects"))),
-            database("companies", listOf(title)),
+            database("companies", listOf(title, relation("projects", "projects"))),
             database("files", listOf(title, relation("projects", "projects"))),
-            database("healthRecords", listOf(title)),
+            database("healthRecords", listOf(title, relation("projects", "projects"))),
             database("tasks", listOf(title, relation("project", "projects"))),
             database("threads", listOf(title)),
+            database("transcripts", listOf(title, relation("project", "projects"))),
         )
         return parsed(
             """{"tenant":{"today":"2026-12-25"},"databases":[$projects,${others.joinToString(",")}]}""",

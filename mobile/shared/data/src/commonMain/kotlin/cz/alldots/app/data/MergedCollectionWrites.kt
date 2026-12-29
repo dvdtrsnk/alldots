@@ -257,11 +257,43 @@ class MergedCollectionWrites(
             else writes(Tenant.Personal).link(targetId, inverse.key, itemId)
         }
 
-    override suspend fun unlinkEdge(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> =
-        inverseOf(itemId, propertyKey, targetId).then { inverse ->
+    override suspend fun unlinkEdge(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> {
+        val linked = copiesLinked(itemId, propertyKey, targetId)
+        if (linked.isNotEmpty()) return unlinkCopies(itemId, linked, targetId)
+        return inverseOf(itemId, propertyKey, targetId).then { inverse ->
             if (inverse.key == null) writesOf(itemId).unlinkEdge(itemId, propertyKey, targetId)
             else writes(Tenant.Personal).unlinkEdge(targetId, inverse.key, itemId)
         }
+    }
+
+    /** The copies that give the person's own item [itemId] the project [targetId] it shows. */
+    private suspend fun copiesLinked(itemId: String, propertyKey: String, targetId: String): List<CopyDto> {
+        val own = tenantOf(itemId) == Tenant.Personal && propertyKey == ITEM_PROJECTS_KEY
+        if (!own || shared.projects().isEmpty()) return emptyList()
+        return shared.copies.copies(anew = false).linkedTo(itemId, targetId)
+    }
+
+    /**
+     * Removes the project [projectId] from the page of the original [itemId]: the link of each of its copies in [linked],
+     * in its space, and then a link of the person's own to the same project. The person's own link is read first, so a
+     * read that fails removes nothing, and a space that refuses keeps it too.
+     */
+    @Suppress("ReturnCount") // Each early return is a failure that ends the write.
+    private suspend fun unlinkCopies(itemId: String, linked: List<CopyDto>, projectId: String): RepositoryResult<Unit> {
+        val item = when (val read = readsOf(Tenant.Personal).item(itemId, listOf(ITEM_PROJECTS_KEY))) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
+        linked.forEach { copy ->
+            val space = writes(Tenant.Space(copy.spaceId))
+            val removed = space.unlinkEdge(copy.copyId, ITEM_PROJECTS_KEY, projectId)
+            if (removed is RepositoryResult.Failure) return removed
+            shared.copies.forgetProject(copy.copyId, projectId)
+        }
+        val own = (item.values[ITEM_PROJECTS_KEY] as? FieldValue.Targets)?.targets.orEmpty()
+        if (own.none { it.id == projectId }) return RepositoryResult.Content(Unit)
+        return writes(Tenant.Personal).unlinkEdge(itemId, ITEM_PROJECTS_KEY, projectId)
+    }
 
     /** The relation a link is written by at the personal item, `null` for a link written as it is asked. */
     private class Inverse(val key: String?)

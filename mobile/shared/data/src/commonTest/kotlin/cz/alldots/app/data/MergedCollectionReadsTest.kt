@@ -739,6 +739,159 @@ class MergedCollectionReadsTest {
 
         assertEquals(server.databaseId("s1", "tasks"), ItemsApi(space).databaseId("tasks").value())
     }
+
+    /** `boris` has copies in the shared projects `flat` and `roof`, `alone` one linked to none, per [key]. */
+    private fun copiedWorld(key: String, copiesOfAlone: Int = 1) = ScriptedTenants().apply {
+        projects = listOf(Shared("s1", "flat", name = "Flat"), Shared("s2", "roof", name = "Roof"))
+        val own = mapOf("projects" to listOf(Ref("mine", "projects")))
+        add(MINE, item("alone", key), Scripted("boris", key, mapOf("name" to "boris"), own))
+        fun linked(id: String, name: String, project: String) =
+            Scripted(id, key, mapOf("name" to name), mapOf("projects" to listOf(Ref(project, "projects"))))
+        add("s1", linked("boris-1", "boris", "flat"), linked("zed", "zed", "flat"))
+        add("s2", linked("boris-2", "boris", "roof"))
+        val alone = (1..copiesOfAlone).map { Triple("s1", "alone", "alone-$it") }
+        copies = listOf(Triple("s1", "boris", "boris-1"), Triple("s2", "boris", "boris-2")) + alone
+        copyProjects["boris-1"] = listOf("flat")
+        copyProjects["boris-2"] = listOf("roof")
+    }
+
+    private val copied = listOf("people", "companies", "files", "healthRecords")
+
+    private fun everything(server: CollectionDatabase) = server.openingQuery().copy(sort = BY_NAME)
+
+    @Test fun `an original shows the projects of its copies among its own, marked and of their spaces`() = runTest {
+        copied.forEach { key ->
+            val server = copiedWorld(key)
+            val reads = server.reads()
+            val database = server.database(reads, key)
+
+            val items = reads.query(database, everything(database)).value().items.associateBy { it.id }
+
+            val shown = listOf(
+                Triple("mine", Tenant.Personal as Tenant, false),
+                Triple("flat", Tenant.Space("s1"), true),
+                Triple("roof", Tenant.Space("s2"), true),
+            )
+            assertEquals(shown, items.getValue("boris").marks(), key)
+            assertEquals(emptyList(), items.getValue("alone").marks(), key)
+        }
+    }
+
+    @Test fun `a kept answer on copies without projects names none and fails nothing`() = runTest {
+        val server = copiedWorld("people").apply { copyProjects.clear() }
+        val reads = server.reads()
+        val people = server.database(reads, "people")
+
+        val items = reads.query(people, everything(people)).value().items.associateBy { it.id }
+
+        assertEquals(listOf("mine"), items.getValue("boris").marks().map { it.first })
+    }
+
+    @Test fun `the requests of a list are as many for one copy as for thirty`() = runTest {
+        suspend fun requests(copies: Int): Int {
+            val server = copiedWorld("people", copies)
+            val reads = server.reads()
+            val people = server.database(reads, "people")
+            server.requests.clear()
+            reads.query(people, everything(people)).value()
+            return server.requests.size
+        }
+
+        assertEquals(requests(1), requests(30))
+    }
+
+    @Test fun `narrowed by a shared project the person stands once, and the facet counts one`() = runTest {
+        copied.forEach { key ->
+            val server = copiedWorld(key)
+            val reads = server.reads()
+            val database = server.database(reads, key)
+            val all = everything(database)
+            val facet = reads.facets(database, all, listOf("projects")).value().single()
+            // The original, by its copy, and the member added to the project.
+            assertEquals(2, facet.values.single { it.value == "flat" }.count, key)
+            val chosen = all.copy(selections = listOf(FacetSelection.OneOf("projects", listOf("flat"))))
+            server.bodies.clear()
+            server.items[MINE] = mutableListOf()
+            server.items["s2"] = mutableListOf()
+
+            val listed = reads.query(database, chosen).value()
+            val counted = reads.facets(database, chosen, listOf("projects")).value().single()
+
+            assertEquals(listOf("boris", "zed"), listed.items.map { it.title() }, key)
+            assertEquals(2, counted.values.single { it.value == "flat" }.count, key)
+            assertEquals(emptyList(), server.bodies.filter { it.first.startsWith(MINE) && "flat" in it.second }, key)
+        }
+    }
+
+    @Test fun `narrowed by a personal project the other's items are not there`() = runTest {
+        val server = copiedWorld("people")
+        val reads = server.reads()
+        val people = server.database(reads, "people")
+        server.facets[MINE] =
+            """{"facets":[{"property":"projects","values":[{"value":"mine","label":"Mine","count":1}]}]}"""
+        reads.facets(people, everything(people), listOf("projects")).value()
+        server.items[MINE] = mutableListOf(item("boris", "people"))
+        server.bodies.clear()
+
+        val chosen = everything(people).copy(selections = listOf(FacetSelection.OneOf("projects", listOf("mine"))))
+        val listed = reads.query(people, chosen).value()
+
+        assertEquals(listOf("boris"), listed.items.map { it.title() })
+        assertEquals(emptyList(), server.bodies.filter { it.first.startsWith("s") && it.first.endsWith("/query") })
+    }
+
+    @Test fun `the page of an original names the project of its copy`() = runTest {
+        val server = copiedWorld("people")
+        val reads = server.reads()
+        val people = server.database(reads, "people")
+        reads.query(people, everything(people)).value()
+
+        val read = reads.item("boris", listOf("projects")).value()
+
+        assertEquals(listOf("mine", "flat", "roof"), read.targetIds("projects"))
+    }
+
+    @Test fun `the tasks and transcripts of every shared project stand once with their tenant, page by page`() =
+        runTest {
+            listOf("tasks", "transcripts").forEach { key ->
+                val server = ScriptedTenants().apply {
+                    projects = listOf(Shared("s1", "flat", name = "Flat"), Shared("s2", "roof", name = "Roof"))
+                    add(MINE, item("a", key), item("d", key))
+                    add("s1", item("b", key, "assignees" to listOf("somebody")))
+                    add("s2", item("c", key))
+                    facets[MINE] = """{"facets":[{"property":"name","values":[{"value":"x","count":2}]}]}"""
+                    facets["s1"] = """{"facets":[{"property":"name","values":[{"value":"x","count":1}]}]}"""
+                    facets["s2"] = """{"facets":[{"property":"name","values":[{"value":"x","count":1}]}]}"""
+                }
+                val reads = server.reads()
+                val database = server.database(reads, key)
+
+                val listed = reads.paged(server, key, CollectionScope.Everything)
+                val counted = reads.facets(database, CollectionQuery(), listOf("name")).value().single()
+
+                assertEquals(listOf("a", "b", "c", "d"), listed.map { it.id }, key)
+                val tenants = listOf(Tenant.Personal, Tenant.Space("s1"), Tenant.Space("s2"), Tenant.Personal)
+                assertEquals(tenants, listed.map { it.tenant }, key)
+                assertEquals(4, counted.values.single().count, key)
+                server.failing += "s2"
+                val page = reads.page(server, key)
+                assertEquals(listOf("Roof"), page.unavailableProjects, key)
+                assertEquals(listOf("a", "b", "d"), page.items.map { it.id }, key)
+            }
+        }
+
+    @Test fun `without a shared project tasks and transcripts are read as before`() = runTest {
+        listOf("tasks", "transcripts").forEach { key ->
+            val server = ScriptedTenants().apply { add(MINE, item("a", key)) }
+            val reads = server.reads()
+            server.database(reads, key)
+            server.requests.clear()
+
+            reads.page(server, key)
+
+            assertEquals(listOf("$MINE GET /api/spaces", "$MINE POST /api/databases/$MINE-$key/query"), server.requests, key)
+        }
+    }
 }
 
 class MergedSubprojectPageTest {

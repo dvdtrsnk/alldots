@@ -18,12 +18,27 @@ internal class Shown(
 ) {
     fun holds(item: CollectionItem, tenant: Tenant, sharedIds: Set<String>): Boolean {
         if (tenant == Tenant.Personal) return item.id !in sharedIds
+        return !isCopy(item) && chosen(item)
+    }
+
+    /** Whether [item] of [tenant] is left out as the copy of an original the list shows. */
+    fun leavesOutAsCopy(item: CollectionItem, tenant: Tenant): Boolean =
+        tenant != Tenant.Personal && isCopy(item) && chosen(item)
+
+    private fun isCopy(item: CollectionItem): Boolean {
         val original = copies.originalOf(item.id)
-        val copy = original != null && (originals == null || original in originals)
-        val chosen = (item.values[WorkKeys.TAGS] as? FieldValue.Choices)?.keys.orEmpty()
-        return !copy && (tags == null || chosen.any { it in tags })
+        return original != null && (originals == null || original in originals)
+    }
+
+    private fun chosen(item: CollectionItem): Boolean {
+        val areas = (item.values[WorkKeys.TAGS] as? FieldValue.Choices)?.keys.orEmpty()
+        return tags == null || areas.any { it in tags }
     }
 }
+
+/** Whether a list is narrowed, so that a copy may stand in it without its original. */
+internal fun CollectionQuery.narrows(): Boolean = quickFilter != null || !search.isNullOrBlank() ||
+    selections.any { it !is FacetSelection.OneOf || it.values.isNotEmpty() }
 
 /** What the person narrowed a merged list by, as each tenant is asked it. */
 @OptIn(ExperimentalAtomicApi::class)
