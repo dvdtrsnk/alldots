@@ -436,7 +436,9 @@ the items are linked to their originals, a copied file or page folds into the on
 that stays becomes a pointer of theirs, and a page leaves a detached document and a `document` row of `moved_ids` behind.
 Between two shared projects (`projectTransfer/moveItemBetween.ts`) the source gives the set as on the way out, what the
 person keeps about it is re-keyed to the target in their personal tenant, and the target takes it with the person's own
-values and habits; what other members keep for themselves does not cross. A conversation that a staying project shows too
+values and habits; what other members keep for themselves does not cross. The target gets only the present content of
+each page, and the trash of an inline database stays in the source (_Documents and their items_ in
+[data-model-and-writes.md](data-model-and-writes.md#documents-and-their-items)). A conversation that a staying project shows too
 stays in the source and the target gets a copy, as on the way out. People and companies are copied from the
 person's originals, never from the copies of the source; the copies the target has are read before the transaction and
 checked in it, which rolls back and runs again when they differ.

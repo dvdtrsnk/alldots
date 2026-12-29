@@ -149,6 +149,12 @@ export type TakeOverrides = Partial<
   >
 >;
 
+/** Takes the documents of the items out of the space, before the items go. */
+export type TakeDocuments = (
+  client: PoolClient,
+  itemIds: readonly string[],
+) => Promise<{ pages: readonly SpacePage[]; docs: TakenDocs }>;
+
 /**
  * Takes the space's content, or with `set` the rows of that set alone, whose pages leave a detached document behind.
  * The caller holds the space's tenant row and all its memberships, so nobody writes.
@@ -157,7 +163,7 @@ export async function takeSpaceContent(
   half: TransferHalf,
   waiting: ReadonlyMap<string, WaitingOriginal>,
   set?: LeavingSet,
-  overrides: TakeOverrides = {},
+  { overrides = {}, takeDocuments }: { overrides?: TakeOverrides; takeDocuments?: TakeDocuments } = {},
 ): Promise<SpaceContent> {
   const { client } = half;
   const { ownerUserId } = half.transfer;
@@ -257,8 +263,13 @@ export async function takeSpaceContent(
   );
 
   const copied = new Set(set?.copiedMailIds);
-  const pages = await readSpacePages(client, itemIds, waiting);
-  const docs = await takeDocs(client, pages, { leaveDetached: set !== undefined });
+  const taking: TakeDocuments =
+    takeDocuments ??
+    (async () => {
+      const read = await readSpacePages(client, itemIds, waiting);
+      return { pages: read, docs: await takeDocs(client, read, { leaveDetached: set !== undefined }) };
+    });
+  const { pages, docs } = await taking(client, itemIds);
   const blobReferences = await listBlobReferences(client, itemIds);
   const mailBlobs = await listMailBlobIds(client, [...itemIds, ...(set?.copiedMailIds ?? [])]);
   const blobs = await readSourceBlobs(client, [
