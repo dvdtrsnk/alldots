@@ -258,6 +258,9 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   membership held `FOR SHARE` in the transaction that writes the run. The report goes the other way: its job runs in the
   space, takes the person from `actor_user_id` of the space's run, never from its payload, and reaches their personal
   tenant with `inPersonalTenantOf`.
+- The pairing job of an Event reaches a member's personal tenant through the user of the Event's active `sourceOfTruth`
+  binding, never through an id of its payload. To end a source without a bound state it holds the Event's bindings in
+  the space and reads the member's tenant once, in a transaction of its own that takes no lock.
 - `GET /api/events/:id/bindings`
   is served in the space form only (`read`) and answers a member every binding of a space Event, an empty list for an
   Event without one, 404 for an unknown Event and in the personal form. The sync's pairing of a member's calendar copy
