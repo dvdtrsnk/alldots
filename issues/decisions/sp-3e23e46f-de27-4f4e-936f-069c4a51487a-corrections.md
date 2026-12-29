@@ -25,16 +25,24 @@ would cost every list a further request or a change of the server.
 
 **Decision.** The controller may decide such a finding as a limit, never one that loses a person's data or shows it to
 somebody without access; three are decided and listed. A row that needs what the Mac mini does not have may be proved by
-a named test. The desk that approves records may audit those it did not write.
+a named test. The desk that approves records, the thread to which the controller delegated approvals, may audit those it
+did not write, as an exception to Phase 5 of the skill `define-behavior`: it did not take part in the finding, checks the
+record against the code and answers for it by its approval, which stands in the place of the consensus gate.
+
+The reasons of the three limits: the item that stands twice loses nothing and goes by itself; the color would cost each
+list of events, tasks and transcripts a further request; the search and the narrowed list would need a change of the
+server, which names or filters nothing there.
 
 **Exact changes**
 
 - Task, step 3: `````it is no finding and blocks nothing.````` became
   `````it is no finding and blocks nothing. A cell or a row that needs a model answering as Semp, a Google account, a full storage or a system notification on the Mac may be proved by a named test; the handover names the test and says that the row was not walked by hand. A case that cannot occur is recorded as such with its reason.`````
 - Task, step 5: `````has them audited by two independent agents;````` became
-  `````has them audited by two independent agents, or by the desk that approves records and did not write them;`````
+  `````has them audited by two independent agents, or, as an exception to Phase 5, by the desk that approves records and did not write them: the thread to which the controller delegated approvals. It checks every statement of a record against the code, corrects what is wrong, and answers for the result by approving it, so there is no second auditor and no consensus gate;`````
+- Task, step 5: `````the controller then approves both under the Autonomy section````` became
+  `````the controller, or that desk on its behalf, then approves both under the Autonomy section`````
 - Task, step 5: `````may be written into the handover as a known limit with its reason.````` became
-  `````may be written into the handover as a known limit with its reason, or one that the controller decided as a limit; the handover names it with the reason of the decision. A finding that loses a person's data or shows it to somebody without access is never such a limit. The controller decided these: a person, company, file or health record stands twice, as original and copy, on a second device of the same person for up to about 5 minutes, until the answer on copies is read again; a shared project has no color in a list until an answer on copies was read; a person linked only for oneself is not named with the project in the search and is not in the list narrowed by it (out of scope of sp-bcb24252-8141-4861-a535-bda99f5fc586).`````
+  `````may be written into the handover as a known limit with its reason, or one that the controller decided as a limit, also where the first sentence of this step would make it an issue; the handover names it with the reason of the decision. A finding that loses a person's data or shows it to somebody without access is never such a limit. A further decision of this kind is written into this issue's corrections file with its reason before the handover names it; without that the finding is an issue. The controller decided these: a person, company, file or health record stands twice, as original and copy, on a second device of the same person for up to about 5 minutes, until the answer on copies is read again; a shared project has no color in a list until an answer on copies was read; a person linked only for oneself is not named with the project in the search and is not in the list narrowed by it (out of scope of sp-bcb24252-8141-4861-a535-bda99f5fc586).`````
 - Acceptance criteria: `````each of the three cases that step 3 names, with its device, result and evidence.````` became
   `````each of the three cases that step 3 names, with its device, result and evidence, or with the reason why it cannot occur.`````
 
