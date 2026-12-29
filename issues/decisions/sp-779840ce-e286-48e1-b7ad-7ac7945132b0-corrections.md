@@ -44,6 +44,30 @@ person stops it, and the text, are the desk's. No text for a loss says where a r
 - Out of scope: `````in a project the person still has: it is lost````` became
   `````in a project the person still has and may write in: it is lost`````
 
+## The table when the app died, and bytes without a note (2026-12-30, request 184)
+
+**Question.** The implementer asked for two changes of the criteria. The table crosses a running and a paused take with an
+app that died, which *Out of scope* leaves out. And the criterion on the steps of the hand-over asks for one recording
+also after "bytes written", while the code removed bytes that have no note.
+
+**Rejected.** Bytes left without their note are removed and nothing is sent. In the first version of the code
+(77469c9fb) `KeptRecordingFiles.add` writes the bytes and then the note, and `KeptRecordingFiles.list` deletes bytes
+without a note at the next start. The only other copy is the recorder's temporary file, which no start of the app looks
+for. So the recording of a take that was stopped would be lost, which is what this issue repairs.
+
+**Decision.** The two rows are named as left out. The criterion on the steps keeps its words, and the code changes: the
+note is written with the bytes or before them, so a start that finds the bytes knows everything the note says. How the
+files are laid out is the implementer's. Decided by the controller on the condition that the desk checked in the code.
+
+**Exact changes**
+
+- Task, step 1: `````the device keeps it durably: the bytes, then a note with an id, the space, the event, the file name, the media type and `recordedAt`.````` became
+  `````the device keeps it durably: the bytes and a note with an id, the space, the event, the file name, the media type and `recordedAt`. The bytes never lie there without what the note says: it is written with them or before them, so a start that finds the bytes after any step knows all of it and decides the take as every other one. A note whose bytes were never written is removed and nothing is sent.`````
+- Acceptance criteria: `````x server reachable, not reachable until later. In each case````` became
+  `````x server reachable, not reachable until later; a take that was running or paused when the app died is not a row (Out of scope). In each case`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-29.
+
+Actor of *The table when the app died, and bytes without a note*: the same, 2026-12-30.
