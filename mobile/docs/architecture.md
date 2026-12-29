@@ -1744,16 +1744,16 @@ can and answers a failure.
   unnarrowed list of everything a copy is always left out; in a list that is narrowed (a selection, a quick filter or a
   text), related to an item or selected by a relation's filter, it is left out only when its original is in the list. A
   project of a space chosen in a filter stands for itself in that space alone.
-- **The projects of an original.** An item of the person's own that has copies shows their projects among its own, in
-  lists and on its page, from the answer on copies (`GET /api/shared-projects/copies`); a facet of Projects counts
-  them for the copies left out. Removing such a project on the original's page removes the link of the copy in its
-  space and a link of the person's own to the same project. A health record keeps its take-out. A search match of an
-  original takes the project from the match of its copy where it has none.
   A shared project that does not answer adds nothing to the counts of facets, and the list names it in
   `unavailableProjects`; in the related counts of an item it adds nothing and is
   named in `ItemState.unavailableProjects`. The order of a new pin is not made up while a shared project does not answer:
   the pin is refused. A personal read that the counting on the device needs and that fails leaves the server's counts
   as they are, for every facet of the request.
+- **The projects of an original.** An item of the person's own that has copies shows their projects among its own, in
+  lists and on its page, from the answer on copies (`GET /api/shared-projects/copies`); a facet of Projects counts
+  them for the copies left out. Removing such a project on the original's page removes the link of the copy in its
+  space and a link of the person's own to the same project. A health record keeps its take-out. A search match of an
+  original takes the project from the match of its copy where it has none.
 
 What a write of a screen does where the person shares projects:
 

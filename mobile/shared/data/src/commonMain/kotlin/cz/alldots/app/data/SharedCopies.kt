@@ -71,21 +71,25 @@ internal class CopyList(val copies: List<CopyDto> = emptyList()) {
 /**
  * Reads the copies over the personal [api] when a list asks for them anew, and keeps what was read for the rest of the
  * list's reads. A read that fails answers what an earlier one read, and nothing where there is none: a list rather
- * shows an item twice than misses it.
+ * shows an item twice than misses it. What a read answers is not kept where the list changed while it was asked, so
+ * one asked before a removal does not bring the removed link back.
  */
 internal class SharedCopies(private val api: AuthenticatedApi, private val states: TenantStates) {
     @OptIn(ExperimentalAtomicApi::class)
     suspend fun copies(anew: Boolean): CopyList {
         val state = states.of(Tenant.Personal)
         val kept = state.copies.load()
-        return kept?.takeUnless { anew } ?: read()?.also(state.copies::store) ?: kept ?: CopyList()
+        if (!anew && kept != null) return kept
+        read()?.let { state.copies.compareAndSet(kept, it) }
+        return state.copies.load() ?: CopyList()
     }
 
     /** The copies the server names now; `null` when it cannot be asked. */
     @OptIn(ExperimentalAtomicApi::class)
     suspend fun current(): CopyList? {
         val state = states.of(Tenant.Personal)
-        return read(serverOnly = true)?.also(state.copies::store)
+        val kept = state.copies.load()
+        return read(serverOnly = true)?.also { state.copies.compareAndSet(kept, it) }
     }
 
     private suspend fun read(serverOnly: Boolean = false): CopyList? {
