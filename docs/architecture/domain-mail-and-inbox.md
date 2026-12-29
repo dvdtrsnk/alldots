@@ -600,13 +600,13 @@ byteSize, stored, blobId, fileItemId }` with `blobId`/`fileItemId` `null` until 
     Concurrent saves queue on the guard and the row, so a second save finds what the first wrote; bytes nothing
     references (a duplicate blob, or a save that lost) are deleted after the transaction.
 - `POST /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space` (`mail/mailThreadSpaceCopyRoutes.ts`) with
-  `{ spaceId, projectId }` copies an attachment of a thread linked to that project of a space into it (*Mail of a
-  shared project*) and answers `{ spaceId, fileItemId }`, the Files item of the space. A user action; no agent tool calls it.
+  `{ spaceId, projectId }` copies an attachment of a thread linked to that project of a space into it (_Mail of a
+  shared project_) and answers `{ spaceId, fileItemId }`, the Files item of the space. A user action; no agent tool calls it.
   The attachment, the link, the user's ownership of the space and the project are checked before the bytes are looked
   for. Stored bytes are read from the personal storage. Others are fetched as the save fetches them, with its throttle,
   cap and failures, into the mail attachment storage, copied from there and removed whether the copy succeeds or not, so
   the attachment row and the user's Files stay as they were. The bytes then go through the space's own file ingest (see
-  *Uploads and attach* in `domain-calendar-tasks-and-media.md`).
+  _Uploads and attach_ in `domain-calendar-tasks-and-media.md`).
 - Agent reads never fetch a body (`mail.search` asks the providers to search only): `mail.thread.get` gives a
   `remote` message's preview as `bodyText` with a `contentNote` saying its content is not downloaded, and the
   answer-expected gate shows it as a preview marked so; a `cached` message is read like a stored one.
@@ -618,7 +618,7 @@ byteSize, stored, blobId, fileItemId }` with `blobId`/`fileItemId` `null` until 
   `GET /api/mail/threads?q=` and global search stay local; `GET /api/mail/search` and the `mail.search` tool ask both
   (`mail/mailRemoteSearch.ts`).
 - `GET /api/mail/search?q=&mailboxId=&limit=` answers `{ threads, localCount, remote: { searched, failed: [{ mailboxId,
-  reason }], unindexed } }`. `q` (trimmed, 1–1000 characters, required) and `limit` (1–200, default 50) are read as the
+reason }], unindexed } }`. `q` (trimmed, 1–1000 characters, required) and `limit` (1–200, default 50) are read as the
   thread list reads them, a `before:`/`after:` that is no ISO date is 400. `threads` are thread list rows without
   `spaceProject`: the local matches over every box (a thread with a copy outside Junk and Trash, `box: "all"`) together
   with the threads of the Emails the providers found, which must meet the query's operators too
@@ -692,7 +692,7 @@ internals proven against the real library by its unit test; an upgrade must re-p
   statement leases to the token every folder of the mailbox (live Folder items with a `providerId`) whose backfill is
   index-only and unfinished and that no other token holds unexpired, and renews those the token holds. Answer:
   `{ leaseToken, leaseExpiresAt: string | null, folders: [{ folderId, path, uidvalidity, backfillBelowUid }],
-  pendingFullBackfill: boolean }` (`leaseExpiresAt` `null` when nothing was leased). `pendingFullBackfill` is true
+pendingFullBackfill: boolean }` (`leaseExpiresAt` `null` when nothing was leased). `pendingFullBackfill` is true
   while the mailbox has no folder state yet, or some folder is not established or still in the server's in-window
   backfill (unfinished, not index-only): claiming again later may lease more.
 - `POST /api/mail/mailboxes/:id/history-index/release`, body `{ leaseToken }`: ends the token's leases on the mailbox's
@@ -738,6 +738,7 @@ internals proven against the real library by its unit test; an upgrade must re-p
     removes the edges a UIDVALIDITY change left with only a `staleUid` as the server's backfill does), and the lease is
     renewed. A refusal after a committed batch leaves that prefix written; the claim answers the cursor.
   - Answer: `{ accepted, backfillBelowUid: number | null, leaseExpiresAt }`.
+
 - The client. The mobile apps upload the history of an IMAP account right after the person connected it with a
   password, while that password is in memory; it is never stored on the device. One IMAP connection per accounts
   screen, implicit TLS on 993 with the certificate checked against the host name (a STARTTLS-only server is left to
@@ -977,13 +978,24 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 - `shared_mail_sources` (space tenant) records who added what: kept thread, user, their source thread, project, when
   removed. `shared_mail_messages` records which member's source message each kept message stands for, and
   `content_error`. No route shows one member another member's source ids.
+- **A move between two shared projects** (`projectTransfer/insertBetween.ts`) makes a conversation the mover's. For every
+  project that moves at which a live source of another member showed it and the mover has no live source of their own, the
+  target gets a live source of the mover whose `source_thread_id` is the id of the kept thread itself; that equality is
+  what tells it from an added one, and a later move, a copy and a merge rename both. Every arriving message for which
+  another member has a row in `shared_mail_messages`, or nobody has one, gets a row of the mover with the id of the
+  message itself as `source_email_id` and the `content_error` a row of it had. Where the conversation folds into one
+  the target keeps already, these name that thread and its messages; a row that is there already stays. Nothing of
+  another member is written in the target, so there the member who first added it no longer takes it out and the erasure
+  of their account does not reach it. Such a source has no link in the personal tenant and `mine` leaves it out; taking
+  out, another member adding the same conversation, the erasure of the mover's account and the end of the sharing treat
+  it as any other. The thread's `Threads.project` edges in the target are those of all its live sources.
 - A source is made or reopened only by an add: `PUT /api/mail/threads/:threadId/space-project` with
   `{ spaceId, projectId, dryRun? }` (personal only), the `shareMailReply` job, which adds a sent answer's thread the same
   way, the settle step `shareProjectMail` of a project share (as its owner), and `shareMailThread` when it finishes such
   an add. An owner or editor of the space may call it; a viewer is 403
   `space_read_only`, a user who is no member 404, anything but a live project of the space 400 on `projectId`, a thread
   with no message to share 409 `mail_thread_not_shareable`. `dryRun` answers `{ preview: { messages, attachments,
-  attachmentBytes, attachmentsKnown } }` and writes nothing. One transaction of the personal tenant writes the link (a
+attachmentBytes, attachmentsKnown } }` and writes nothing. One transaction of the personal tenant writes the link (a
   row of `personal_space_links`, database `threads`, relation `project`; a thread may have several), marked pending, and
   queues `shareMailThread`, keyed by space and thread. Then the source is opened in the space and the mark is cleared.
   It answers `{ threadId, spaceProject, spaceProjects }`, and 409 `mail_thread_link_changed` when a take-out since the
@@ -993,7 +1005,7 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   unless its user is no member of the space any more. A pointer a project move left behind is not pending until an add is asked for it, and a
   withdrawn add leaves it a plain pointer.
 - The job runs in the adder's personal tenant and writes in the space as that member, the membership and role read `FOR
-  SHARE` in each transaction. It copies 50 messages per transaction and copies bytes to a blob of the space, checked against the source's size and hash, flushed and renamed, after a check of the free space. A message
+SHARE` in each transaction. It copies 50 messages per transaction and copies bytes to a blob of the space, checked against the source's size and hash, flushed and renamed, after a check of the free space. A message
   is the same one as a kept one by Message-ID, sender address and date: it is not copied again, the thread gets a
   further source, and two kept threads joined by a new message merge; the first copy stands. An `index` message is
   copied with its snippet, then its body and attachments are read from the adder's provider, outside any transaction,
@@ -1031,6 +1043,10 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
     That thread's item, when it is in the trash, is taken out of it, so the project shows the conversation as before;
     a kept thread that was in the space's trash leaves it where it is. No mailbox is written to.
   - The search documents of the messages that cross move with them.
+  - Where no thread of a source of the owner stands for the conversation, it folds in the same way into a live thread
+    without a mailbox of theirs that holds a message of it (the same Message-ID, sender and date), so one an earlier
+    move or return brought comes back once. That thread keeps the project it has; one in the trash stays there, and a
+    thread with a mailbox that the owner never added is not touched.
   - Every other one, also one only other members added, moves to the owner with its ids, text and attachments. What is
     left of the owner's own thread gets no edge to the project.
   - A thread gets one project: the one it has already, else the returned project, else another of the set.
@@ -1050,10 +1066,10 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   project erases it. Sharing it again copies its stored text.
 - Reading in the space form (nothing else of mail answers there): `GET /api/mail/threads?projectId=&cursor=` (project
   and subprojects, newest first), `GET /api/mail/threads/:threadId` (thread id or Threads item id; without account,
-  folders and flags, plus `projects`, `addedBy`, `mine` (the reader's own added thread), `canRemove`, `itemId`,
+  folders and flags, plus `projects`, `addedBy`, `mine` (the reader's own added thread, or `null`), `canRemove`, `itemId`,
   `tasks`), `POST /api/mail/threads/:threadId/tasks` (owner or editor), `GET /api/mail/messages/:emailId/content` (what
   is stored; otherwise `remote` with the reason; no provider is ever asked), and `POST
-  …/attachments/:attachmentId/save`, which makes a Files item of the thread's projects. Bytes are read over
+…/attachments/:attachmentId/save`, which makes a Files item of the thread's projects. Bytes are read over
   `GET /api/blobs/:id`. Global search, related items and relation reads work for kept mail; a mail search result of a
   space carries `mine`. Every mail search result, personal or of a space, carries `messageId`: the stored `Message-ID`
   of the message of its `itemId`, `null` for the ingest's `<no-message-id-…>` stand-ins.
@@ -1069,8 +1085,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   the row stays meanwhile.
 - The owner of a space makes a task and copies of attachments in a linked project from their own thread
   (`mail/mailThreadSpaceCopyRoutes.ts`). `POST /api/mail/threads/:threadId/space-tasks` with `{ spaceId, projectId,
-  name, date? }` answers 201 `{ spaceId, taskId }`; the copy of an attachment is under *On-demand content and
-  attachments*. Both are personal only and name the space and the project the person was shown, because the links may
+name, date? }` answers 201 `{ spaceId, taskId }`; the copy of an attachment is under _On-demand content and
+  attachments_. Both are personal only and name the space and the project the person was shown, because the links may
   have changed on another device or by a merge since. The request goes on only while a stored link names the same two,
   and the space is entered through that link. What is made is written by the owner, names nothing of the mail, and the
   personal tenant keeps no reference to it.
@@ -1128,8 +1144,8 @@ to a shared project.
   Tasks item, `Threads.tasks` edge, link `taskProjectFromThread`, and an `on` link of rule key `mailThreadTaskPeople`
   with the conversation's people (live People linked as sender/recipient, minus the tenant's own addresses).
   A relink of the people link is refused (`value_link_conflict`). A task made in the project of a space the thread is
-  linked to is written by `mail/mailThreadSpaceCopyRoutes.ts` and has neither the edge nor the links (*Mail of a
-  shared project*).
+  linked to is written by `mail/mailThreadSpaceCopyRoutes.ts` and has neither the edge nor the links (_Mail of a
+  shared project_).
 - A nameless task is named by gateway operation `mail_thread_task_name`: snapshot at REPEATABLE READ, model
   call outside, write under the guard with the live messages locked `FOR SHARE`; changed set → 409 `conflict`.
 - `mailSyncThreadTaskPeople` (`mail/threadTaskPeople.ts`) adds people who join later: queued by an edge-created
@@ -1149,7 +1165,7 @@ to a shared project.
 - `project_mail_signals` (one row per project, `mail/projectMailSignalsStore.ts` its only writer; the row goes with
   the project's item) holds a project's own `domains`, `addresses` and `keywords`. The addresses of the project's live
   `people` (from `person_email_index`) count as signals too and are not copied. Routes (session user): `GET`/`PUT
-  /api/mail/projects/:projectId/signals` (replace, last write wins), `POST …/signals/preview` (optional
+/api/mail/projects/:projectId/signals` (replace, last write wins), `POST …/signals/preview` (optional
   `{ draft }` matched instead of the saved set; answers `{ total, alreadyAssigned, threads }`, at most 50 thread list
   rows, newest first; each preview scans the tenant's mail index, so each is counted by the throttle, action
   `mailSignalPreview`, 120 per 15 minutes per user id, refusal 429 `rate_limited` with `Retry-After`) and
@@ -1374,7 +1390,7 @@ on-demand content and attachment reads and the provider search.
 - `alldots.tick` (`inbox/inboxTickAction.ts`) reads at REPEATABLE READ (`withTickTransaction`), calls the model
   outside, and writes at READ COMMITTED (`withTickWriteTransaction`): lock source `FOR UPDATE`, re-read
   properties/type edge/attachment hashes fresh, skip on fingerprint mismatch, hold the source to commit.
-- The read phase reads the switches of the tenant's app modules (data-model-and-writes.md, *App modules*) without a
+- The read phase reads the switches of the tenant's app modules (data-model-and-writes.md, _App modules_) without a
   lock. An item whose type targets a closed database gets no snapshot: no model call, no page request and no new card,
   and the item keeps its type, so the first tick after the app module is switched on computes it. The steps before
   that check still run: the card of a deleted source is invalidated and a `sourceDeleted` card whose source was
@@ -1389,8 +1405,8 @@ on-demand content and attachment reads and the provider search.
   - the linked type row is taken `FOR SHARE NOWAIT`; busy is a skip;
   - a live `confirmed`/`rejected` current card makes type changes and Inbox thread sends refuse with 409
     `proposal_locked` (`inbox/inboxTypeCardReservation.ts`, `semp`/`sempThreads` send guard); the item edit and
-    deletion instead reverse and recompute or discard it, except one confirmed into a space (*Editing and deleting an
-    Inbox item*);
+    deletion instead reverse and recompute or discard it, except one confirmed into a space (_Editing and deleting an
+    Inbox item_);
   - an item-thread agent tool locks its card first, then reads the `sourceInbox` edge `FOR SHARE`, never the
     source, and requires `ifVersion`;
   - file-from-attachment confirm takes the source lock before the blob lock.
@@ -1462,7 +1478,7 @@ on-demand content and attachment reads and the provider search.
   `computeFailed` once it is past `COMPUTING_TIMEOUT_MS`, which the person retries (`recompute`). An item whose long
   recording reached the Inbox while the app module was off has no card until its next tick trigger, an edit of the item
   or another event on it: the work resumes on the next trigger, not on the switch, as a file created while it is off
-  gets no transcription job from the Files trigger (domain-calendar-tasks-and-media.md, *The Transcripts app module*),
+  gets no transcription job from the Files trigger (domain-calendar-tasks-and-media.md, _The Transcripts app module_),
   and nothing is lost, since the item keeps its attachments. The confirm of a recording card moves the attachment into
   Files and calls `recordRecordingIntake` with the card's parameters (`inbox/recordingCardConfirm.ts`);
   `followUp: transcriptionQueued` only when both jobs were read back.
@@ -1472,7 +1488,7 @@ on-demand content and attachment reads and the provider search.
   (≤ 500) and optional `date` only. Confirm locks the Threads item and calls `createThreadTask` as a user write.
 - A card created by any other writer is an ownership violation.
 - `GET /api/inbox/cards` answers for each card whether it may be confirmed into a space: `space` is
-  `{ omitted, created }`, or `null` for a card that may not (*Confirming a card into a space*), an approval request
+  `{ omitted, created }`, or `null` for a card that may not (_Confirming a card into a space_), an approval request
   included. `omitted` are the keys of the values that would stay behind. `created` has one entry `{ databaseKey, primary, values }` for each
   item the confirmation of the stored card would create, the primary one first and then in the order of the steps: the
   values the members of the space would read, planned from the envelope as the confirmation normalizes it
@@ -1501,8 +1517,8 @@ on-demand content and attachment reads and the provider search.
   card, and so do `countOpenInboxCards` and the Overview `inboxPending`. The list and its `total` are built from the
   same set of hidden card ids, so they agree. The reads take no lock, and no envelope is read while no database is
   closed. An approval card is left out by the rule of its approval request, not by the envelope rule (a request that
-  names what a disabled app module hides is closed, agents-approvals-and-ai.md, *Requests that name a disabled app
-  module's data*), and so is counted out of `countOpenInboxCards` and the Overview `inboxPending`. The card is not
+  names what a disabled app module hides is closed, agents-approvals-and-ai.md, _Requests that name a disabled app
+  module's data_), and so is counted out of `countOpenInboxCards` and the Overview `inboxPending`. The card is not
   changed: once the app module is on again it is listed, counted and confirmable.
 - `GET /api/inbox-types` leaves out an active type whose target database is closed (`listClosedInboxTargetKeys`, which
   recognition and the target catalog use as well).
@@ -1527,11 +1543,11 @@ on-demand content and attachment reads and the provider search.
   confirmed card created reach the prompt. Both read the switch rows `FOR SHARE`, and give the card back once the app
   module is on. A Semp message's ref to a closed card, the cards listed as related to an Inbox item a ref names, and the
   change cards of a reply that name a closed card are left out the same way (`listAppModuleHiddenItemIds`,
-  data-model-and-writes.md, *App modules*).
+  data-model-and-writes.md, _App modules_).
 - A Journal day lists the Inbox entries on it with the `proposalSummary` of each proposed card and the `openTarget`
   of each confirmed one. For a closed card both are `null` in what a reader is served and the entry stays,
   and the origin of an item that card created (`GET /api/items/:id/origin`) answers as for a missing item, or leaves the
-  item out of the siblings of one that stays visible (data-model-and-writes.md, *App modules*).
+  item out of the siblings of one that stays visible (data-model-and-writes.md, _App modules_).
 - Rejecting, reopening and editing the values, options or overrides of a closed card are not refused.
 
 ### Proposal steps
@@ -1594,8 +1610,8 @@ on-demand content and attachment reads and the provider search.
   create, such as a subtask or a subpage a member put under it, it is 409 `version_conflict` and nothing changes; an item in the
   trash counts as undone. Like every undo it compares item versions, which a change of the item's page or relations does
   not raise. A created company, one in the trash included, first loses its relation to every project the card did not
-  create, by the same rule as in a personal reopen ([agents-approvals-and-ai.md](agents-approvals-and-ai.md), *Undo,
-  reopen, locked states*). When the user does not own the space any more, the
+  create, by the same rule as in a personal reopen ([agents-approvals-and-ai.md](agents-approvals-and-ai.md), _Undo,
+  reopen, locked states_). When the user does not own the space any more, the
   items stay and `keptItems` names them from the card with the reason `spaceNotOwned`. A new confirmation is a new attempt
   with new items.
 - **Refusals before anything is written**: 404 for a space the user is no active member of, 403 `space_owner_required`

@@ -227,10 +227,10 @@ async function searchMailThreads(
     member === null
       ? null
       : new Map(
-          (await listSharedMailSources(client, { userId: member.userId })).map((source) => [
-            source.threadId,
-            source.sourceThreadId,
-          ]),
+          (await listSharedMailSources(client, { userId: member.userId }))
+            // A source a move made names the kept thread itself, not a thread of the member.
+            .filter((source) => source.sourceThreadId !== source.threadId)
+            .map((source) => [source.threadId, source.sourceThreadId]),
         );
   const items = page.map((row): SearchMailResult => {
     const senderName = row.sender_name === "" ? row.sender_address : row.sender_name;
