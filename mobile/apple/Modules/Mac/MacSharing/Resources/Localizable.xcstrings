@@ -1126,13 +1126,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Celý projekt ti zůstane jako obyčejný, i s tím, co přidali ostatní. Jen se ztratí, kdo co napsal a komu byl úkol přiřazen. Ostatním projekt zmizí.\n\nPokyny a automatizace pro Sempa, které mezitím změnil někdo jiný, začnou platit, až je potvrdíš."
+            "value" : "Celý projekt ti zůstane jako obyčejný, i s tím, co přidali ostatní. Jen se ztratí, kdo co napsal a komu byl úkol přiřazen. Ostatním projekt zmizí a dostanou o tom oznámení.\n\nPokyny a automatizace pro Sempa, které mezitím změnil někdo jiný, začnou platit, až je potvrdíš."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The whole project stays with you as an ordinary one, also what others added. Only who wrote what and who a task was assigned to is lost. The others lose the project.\n\nInstructions and automations for Semp that somebody else changed apply only when you confirm them."
+            "value" : "The whole project stays with you as an ordinary one, also what others added. Only who wrote what and who a task was assigned to is lost. The others lose the project and are told so.\n\nInstructions and automations for Semp that somebody else changed apply only when you confirm them."
           }
         }
       }
@@ -1718,13 +1718,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekt tomuto člověku zmizí ze všech zařízení. Co do něj přidal, zůstane v projektu."
+            "value" : "Projekt tomuto člověku zmizí ze všech zařízení. Co do něj přidal, zůstane v projektu, jen jeho zdravotní záznamy z něj zmizí."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The project disappears from all their devices. What they added stays in it."
+            "value" : "The project disappears from all their devices. What they added stays in it, except their health records, which are removed from it."
           }
         }
       }

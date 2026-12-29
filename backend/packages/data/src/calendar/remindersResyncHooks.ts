@@ -2,6 +2,7 @@
 // leaves no job. Registered after the validating hooks, so a refused write throws before it enqueues.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
+import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import type {
   ItemCreateHook,
   ItemDeleteHook,
@@ -13,6 +14,7 @@ import { requireSingleRow } from "../db/pool.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
+import type { MembershipHook } from "../tenancy/membershipsStore.js";
 import { enqueueRemindersResync } from "./remindersResync.js";
 import {
   EVENT_CANCELLED_PROPERTY_KEY,
@@ -114,4 +116,13 @@ export const remindersResyncDeleteHook: ItemDeleteHook = async ({ client, databa
 
 export const remindersResyncRestoreHook: ItemRestoreHook = async ({ client, database }) => {
   if (isReminderTrashItem(database.ownerModuleId)) await enqueueResyncForWrite(client);
+};
+
+/** The job goes to the person's own tenant, whichever tenant the transaction that ends the membership runs in. */
+export const resyncRemindersOfFormerMember: MembershipHook = async (client, _spaceId, userId) => {
+  const { rows } = await client.query<{ tenant_id: string }>("SELECT tenant_id FROM users WHERE id = $1", [userId]);
+  const { tenant_id: tenantId } = requireSingleRow(rows, "user personal tenant");
+  await runDetachedAsSystem("reminders-resync", () =>
+    runInTenant(tenantId, () => enqueueRemindersResync(client, tenantId)),
+  );
 };
