@@ -10,7 +10,7 @@ async function refuseIfUnfinished(
   returnInPreparationOnly: boolean,
 ): Promise<void> {
   if (await hasUnfinishedTransfer(client, spaceId, { returnInPreparationOnly })) {
-    throw new ConflictError("The project of this space is moving", undefined, "project_transfer_running");
+    throw new ConflictError("The shared project is moving right now", undefined, "project_transfer_running");
   }
 }
 

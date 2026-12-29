@@ -35,7 +35,7 @@ export class CardInSpaceSignal extends Error {
 
 export function inboxCardInSpaceError(): ConflictError {
   return new ConflictError(
-    "The card of this Inbox item is confirmed into a space, so it has to be reopened first",
+    "The card of this Inbox item is confirmed into a shared project, so it has to be reopened first",
     { field: "status" },
     "inbox_card_in_space",
   );
