@@ -192,4 +192,19 @@ internal class SyncSocketGoneItemsTest : SyncSocketHarness() {
         assertEquals(answered, reads(FIRST_ITEM))
         window.socket.stop()
     }
+
+    @Test fun `a named item that answers 410 is settled and not told`() = runBlocking<Unit> {
+        val window = connected()
+        window.socket.keepsNamesOf(setOf(SpaceItem(SPACE_A, FIRST_ITEM)))
+        server.itemStatuses[FIRST_ITEM] = HttpStatusCode.Gone
+        reconnect { changed = listOf(FIRST_ITEM) }
+        readAtLeast(FIRST_ITEM, 1)
+        val answered = reads(FIRST_ITEM)
+
+        reconnect { changed = emptyList() }
+        toldNothingMore()
+
+        assertEquals(answered, reads(FIRST_ITEM))
+        window.socket.stop()
+    }
 }
