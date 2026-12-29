@@ -145,6 +145,9 @@ internal fun keptSpaceOf(key: String): String? =
  * (`GET /api/items/:id`) without one returns the newest copy of the item that another kept answer holds, when one
  * holds it with its `databaseId`.
  *
+ * An item the server says is gone from a space leaves everything kept of that space ([removeItem]); [AuthenticatedApi]
+ * calls it for a frame that deleted the item and for a `404` of its own read.
+ *
  * A request that got no answer makes the process offline until a request gets one, the socket connects or the socket
  * receives a frame. Offline, a read with a kept answer returns it at once, and at most once every
  * [OFFLINE_PROBE_EVERY] one of them goes out in [scope] to check the connection. When an answer or a frame ends the
