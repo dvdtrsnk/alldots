@@ -11,6 +11,9 @@ interface SpaceTakes {
     /** Emits when the person may have stopped being a member of the space; [isLost] says whether they lost it. */
     val lost: Flow<Unit>
 
+    /** Emits when what the device keeps may differ from the server, which includes reaching the server again. */
+    val changed: Flow<Unit>
+
     /** Whether the space was lost since this object was made. One whose shared project came back is not lost. */
     fun isLost(): Boolean
 

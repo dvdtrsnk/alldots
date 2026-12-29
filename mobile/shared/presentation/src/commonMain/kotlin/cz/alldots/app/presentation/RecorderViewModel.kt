@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 
 /** How often the clock and the level of a take are read. */
@@ -32,7 +33,8 @@ internal const val RECORDER_LEVEL_COUNT = 40
  * they can throw it away. With [takes] the device keeps each file before it is uploaded, and the take is handed over
  * to the person's own recordings, once: when the person loses the space, which also ends a running or paused take and
  * is not said here, or when they can only read it at the stop or after an upload that did not succeed, which is said
- * ([RecorderState.ownPlace]). A file the device cannot keep is uploaded and dropped as without [takes].
+ * ([RecorderState.ownPlace]). While a failed file waits, the role is read from the server after the failure and
+ * whenever the server is reached again. A file the device cannot keep is uploaded and dropped as without [takes].
  */
 @Suppress("TooManyFunctions") // The one owner of a take: each way it moves on or leaves the screen is a function.
 class RecorderViewModel internal constructor(
@@ -62,6 +64,9 @@ class RecorderViewModel internal constructor(
         takes?.let { device ->
             viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { device.prepare() }
             viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { device.lost.collect { spaceEnded() } }
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                device.changed.conflate().collect { if (state.value.phase == RecorderPhase.FAILED) readRole() }
+            }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -181,7 +186,10 @@ class RecorderViewModel internal constructor(
                     emit(RecorderEffect.Uploaded)
                 }
                 is Answer.Rejected ->
-                    if (!((lost() || readOnly) && handOverKept())) fail(RecorderProblem.UPLOAD_FAILED, result.kind)
+                    if (!((lost() || readOnly) && handOverKept())) {
+                        fail(RecorderProblem.UPLOAD_FAILED, result.kind)
+                        readRole()
+                    }
             }
         }
     }
@@ -193,6 +201,11 @@ class RecorderViewModel internal constructor(
             is RepositoryResult.Content -> recordings.upload(audio, page.value).also { pageId = page.value }
             is RepositoryResult.Failure -> page
         }
+    }
+
+    /** A file waits here: a member made a viewer meanwhile is learned of, so that leaving does not drop it. */
+    private fun readRole() {
+        if (takes != null && kept != null) viewModelScope.launch { access?.refreshFromServer() }
     }
 
     private fun lost(): Boolean = takes?.isLost() == true

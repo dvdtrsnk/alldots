@@ -72,6 +72,8 @@ class RecordingOutbox internal constructor(
 
         override val lost: Flow<Unit> = api.lostSpaces.filter { it == spaceId }.map { }
 
+        override val changed: Flow<Unit> = offline.keptMayHaveChanged
+
         override fun isLost(): Boolean =
             api.spaceEpoch(spaceId) != epoch && api.moves.tenantOf("", spaceId) == spaceId
 

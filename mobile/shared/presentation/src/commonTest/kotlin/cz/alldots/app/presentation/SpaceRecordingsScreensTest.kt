@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.CapturedAudio
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.ItemChange
@@ -33,6 +34,7 @@ private fun accessOf(role: SpaceRole?) = SpaceAccess { role }
 private class FakeTakes : SpaceTakes {
     val log = mutableListOf<String>()
     override val lost: Flow<Unit> = emptyFlow()
+    override val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     override fun isLost(): Boolean = false
 
@@ -168,6 +170,29 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             assertEquals(RecorderState(), thrown.state.value)
             thrown.close()
             assertEquals(emptyList<String>(), takes.log)
+        }
+
+    @Test fun `a failed take of a member made a viewer is handed over once the server says so`() =
+        runTest(dispatcher) {
+            var role = SpaceRole.EDITOR
+            val takes = FakeTakes()
+            val failing = object : RecordingsRepository by uploads {
+                override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
+                    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            }
+            val vm = factory(SpaceAccess { role }, takes, failing).recorderViewModel(null)
+            runCurrent()
+            vm.onAction(RecorderAction.Start)
+            vm.onAction(RecorderAction.Stop)
+            runCurrent()
+            assertEquals(RecorderPhase.FAILED, vm.state.value.phase)
+
+            role = SpaceRole.VIEWER
+            takes.changed.emit(Unit)
+            runCurrent()
+            assertEquals(RecorderState(ownPlace = true), vm.state.value)
+            vm.close()
+            assertEquals(listOf("keep", "handOver"), takes.log)
         }
 
     @Test fun `a viewer whose role came back before the stop sends the take to the project's event`() =
