@@ -8,12 +8,11 @@ import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
-import { updateSpace } from "../tenancy/updateSpace.js";
 import { boundEventWorlds, exceptionOf, weekly, type Person } from "../testSupport/boundEventWorld.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace, setSeededSpaceProfile } from "../testSupport/spaceFixtures.js";
 
 // The exceptions of a bound series that another remote series replaces in its binding: what their days show in the
 // space when a pass ends between two of its steps, when a push meets the replacement, and when the provider tells less
@@ -270,8 +269,8 @@ describe("a takeover that a pass or a push meets half done", () => {
     const { world, a, eventId, itemOf } = await bind([exc("weekly", LATE_DAY)]);
     const item = await itemOf(LATE_DAY);
     const ownerUserId = world.owner.userId;
-    const space = await createSpace(pool, { ownerUserId, name: "Second" });
-    await updateSpace(pool, { actorUserId: ownerUserId, spaceId: space, update: { timezone: "Europe/Prague" } });
+    const space = await createSeededSpace(pool, { ownerUserId, name: "Second" });
+    await setSeededSpaceProfile(pool, space, { timezone: "Europe/Prague" });
     await runAsSystem("test", () =>
       withTransaction(pool, (client) => activateMembership(client, space, a.userId, "editor")),
     );

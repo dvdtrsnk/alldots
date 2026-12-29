@@ -15,12 +15,12 @@ import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { closeMissedOccurrence } from "../tasks/closeMissedOccurrences.js";
 import { createTaskOccurrenceMaterializeRouteHandler } from "../tasks/taskOccurrenceRoutes.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 
 // The members a repeating task is assigned to, carried from the series' current task to each occurrence the server
 // stores: on completion, at the nightly rollover and through the materialize route.
@@ -78,7 +78,7 @@ async function tasksDatabaseOf(tenantId: string): Promise<string> {
 /** A space of an owner and two editors. */
 async function newSpace(): Promise<Space> {
   const [ownerId, bId, cId] = [(await newUser()).userId, (await newUser()).userId, (await newUser()).userId];
-  const id = await createSpace(pool, { ownerUserId: ownerId, name: "Shared" });
+  const id = await createSeededSpace(pool, { ownerUserId: ownerId, name: "Shared" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, id, bId, "editor");

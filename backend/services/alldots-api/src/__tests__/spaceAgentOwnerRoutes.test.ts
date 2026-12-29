@@ -35,7 +35,6 @@ import {
   createCoreTaskList,
   createHeartbeat,
   createPendingApprovalRequest,
-  createSpace,
   createUser,
   decideAndEnqueueApprovalRequest,
   finishAgentRun,
@@ -60,6 +59,7 @@ import {
 import { createGenericOperationGateway, replayApprovedGenericOperation } from "@alldots/application";
 import { createDispatcher } from "../app.js";
 import { createAgentGuidanceDriftActionForApi } from "../projectAgentGuidanceComposition.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // What the owner and the members of a space see and decide of its agents through the space-scoped paths.
 
@@ -136,7 +136,7 @@ async function newSpace(): Promise<Space> {
   const owner = await newCaller();
   const editor = await newCaller();
   const viewer = await newCaller();
-  const id = await createSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
+  const id = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
   for (const [caller, role] of [
     [editor, "editor"],
     [viewer, "viewer"],

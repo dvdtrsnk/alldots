@@ -15,7 +15,6 @@ import {
   createAgentRun,
   createApiCoreTaskList,
   createCollectionMetadataResolver,
-  createSpace,
   createUser,
   getSystemTimezone,
   hashPassword,
@@ -30,6 +29,7 @@ import {
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
 import { createClientIpThrottle, type ClientIpThrottle } from "../clientIpThrottle.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // Invitations, the answers to them and the owner's changes to membership, through the real dispatcher on a runtime
 // role pool. Every route is mounted outside the caller's tenant scope.
@@ -204,7 +204,7 @@ describe("space membership routes", () => {
   }
 
   async function newSpace(owner: Caller, name = "Shared"): Promise<string> {
-    return createSpace(runtimePool, { ownerUserId: owner.userId, name });
+    return createSeededSpace(runtimePool, { ownerUserId: owner.userId, name });
   }
 
   const roleOf = async (spaceId: string, user: Caller): Promise<{ role: string; state: string } | undefined> =>

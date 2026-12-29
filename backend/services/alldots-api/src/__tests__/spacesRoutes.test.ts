@@ -14,7 +14,6 @@ import {
   resetDatabase,
 } from "@alldots/data/testSupport";
 import {
-  createSpace,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -25,6 +24,7 @@ import {
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
 import { createClientIpThrottle, type ClientIpThrottle } from "../clientIpThrottle.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // `POST /api/spaces` seeds a new tenant and `GET /api/spaces` reads each space in its own scope, both for a caller of
 // a personal tenant that none of the space's rows belong to.
@@ -192,7 +192,7 @@ describe("space routes", () => {
       // The seed visits every tenant, so only those of this test may exist.
       await resetDatabase(adminPool);
       const caller = await newCaller("en");
-      const spaceId = await createSpace(runtimePool, { ownerUserId: caller.userId, name: "Family" });
+      const spaceId = await createSeededSpace(runtimePool, { ownerUserId: caller.userId, name: "Family" });
       const before = [await tenantCount(), await membershipCount()];
 
       for (const response of [await post(caller, { name: "a\u0000b" }), await rename(caller, spaceId, "a\u0000b")]) {
@@ -243,9 +243,9 @@ describe("space routes", () => {
     it("lists the active spaces the caller is an active member of, by name, and no other tenant", async () => {
       const caller = await newCaller("cs");
       const stranger = await newCaller("en");
-      const bravo = await createSpace(runtimePool, { ownerUserId: caller.userId, name: "bravo" });
-      const alpha = await createSpace(runtimePool, { ownerUserId: caller.userId, name: "Alpha" });
-      const strangers = await createSpace(runtimePool, { ownerUserId: stranger.userId, name: "Stranger's" });
+      const bravo = await createSeededSpace(runtimePool, { ownerUserId: caller.userId, name: "bravo" });
+      const alpha = await createSeededSpace(runtimePool, { ownerUserId: caller.userId, name: "Alpha" });
+      const strangers = await createSeededSpace(runtimePool, { ownerUserId: stranger.userId, name: "Stranger's" });
       const shared = await createTestSpace(adminPool, { ownerUserId: stranger.userId, locale: "en" });
       const left = await createTestSpace(adminPool, { ownerUserId: stranger.userId, locale: "en" });
       await adminPool.query(

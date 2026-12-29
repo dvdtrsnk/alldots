@@ -3,7 +3,6 @@ import { z } from "zod";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runInTenant } from "@alldots/shared";
 import type { CalendarSyncAdapterRegistry, RemoteEvent } from "../calendar/sync/adapter.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { handleCalendarBoundEventReplyTask } from "../calendar/sync/boundEventReplyJob.js";
@@ -16,6 +15,7 @@ import { requireAffectedRows, withTransaction } from "../db/pool.js";
 import { ensureMailAccountSyncState } from "../mail/mailAccountSyncStateStore.js";
 import { writeMailboxAddresses } from "../mail/mailboxAddresses.js";
 import { FakeCalendarProvider, remoteFields } from "./fakeCalendarSyncAdapter.js";
+import { bindSyncedEvent } from "./boundEventAttach.js";
 
 export { FakeCalendarProvider, remoteFields };
 
@@ -287,7 +287,7 @@ export async function syncedEventId(adminPool: Pool, tenantId: string, remoteId:
   return z.object({ id: z.uuid() }).parse(rows[0]).id;
 }
 
-/** Attaches the user's synced remote event to the space, as the request does; answers the space Event. */
+/** Binds the user's synced remote event to the space; answers the space Event. */
 export async function attachSyncedEvent(
   adminPool: Pool,
   pool: Pool,
@@ -295,7 +295,7 @@ export async function attachSyncedEvent(
   remoteId: string,
   spaceId: string,
 ): Promise<string> {
-  const attached = await attachEventToSpace(pool, {
+  const attached = await bindSyncedEvent(pool, {
     userId: person.userId,
     eventId: await syncedEventId(adminPool, person.tenantId, remoteId),
     spaceId,

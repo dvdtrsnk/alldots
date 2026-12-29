@@ -6,7 +6,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { listSpaceEventsInEverySpace } from "../calendar/sync/boundEventPairing.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
@@ -14,7 +13,6 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, setCalendarWriteThrough, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
@@ -27,6 +25,8 @@ import {
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 // A member's calendar copy of a space Event, paired by UID at the sync as an observer or attendee binding: the
 // pairing, the recurrence overrides, what each binding applies, and how the bindings end.
@@ -145,7 +145,7 @@ async function newWorld(
   const owner = await newUser();
   const a = await newPerson(options.aEvents ?? [lunch("lunch")]);
   const b = await newPerson([], options.bReadOnly ?? false);
-  const space = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+  const space = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, space, a.userId, "editor");
@@ -173,7 +173,7 @@ async function personalEventId(person: Person, remoteId: string): Promise<string
 
 /** Attaches the remote event of `a` once, as the source of truth, and answers the space Event. */
 async function attach(world: World, remoteId = "lunch", privateDetails = false): Promise<string> {
-  const result = await attachEventToSpace(pool, {
+  const result = await bindSyncedEvent(pool, {
     userId: world.a.userId,
     eventId: await personalEventId(world.a, remoteId),
     spaceId: world.space,
@@ -483,7 +483,7 @@ describe("a member's copy whose UID the Events of two of their spaces have", () 
     const second: World = {
       ...world,
       a: c,
-      space: await createSpace(pool, { ownerUserId: c.userId, name: "Club" }),
+      space: await createSeededSpace(pool, { ownerUserId: c.userId, name: "Club" }),
     };
     await runAsSystem("test", () =>
       withTransaction(pool, (client) => activateMembership(client, second.space, world.b.userId, "editor")),

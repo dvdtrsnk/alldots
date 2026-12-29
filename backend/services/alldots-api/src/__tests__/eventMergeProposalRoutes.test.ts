@@ -15,7 +15,6 @@ import {
   syncAccountCalendars,
 } from "@alldots/data/testSupport/accountCalendarFixture";
 import {
-  createSpace,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -26,6 +25,7 @@ import {
   type SpaceInvitationMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // Listing, accepting and dismissing the proposals to merge a personal Event into a space Event, through the real
 // dispatcher on a runtime role pool.
@@ -94,7 +94,7 @@ describe("event merge proposal routes", () => {
     baseUrl = `http://127.0.0.1:${address.port}`;
 
     [owner, member, outsider] = [await newCaller(), await newCaller(), await newCaller()];
-    spaceId = await createSpace(runtimePool, { ownerUserId: owner.userId, name: "Family" });
+    spaceId = await createSeededSpace(runtimePool, { ownerUserId: owner.userId, name: "Family" });
     expect(
       (await call(owner, "POST", `/api/spaces/${spaceId}/invitations`, { email: member.email, role: "editor" })).status,
     ).toBe(202);

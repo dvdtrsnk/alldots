@@ -34,7 +34,6 @@ import type { PushBadgeSenders, PushDismissSenders, PushSenders } from "../push/
 import { upsertApnsSubscription, upsertWebPushSubscription } from "../push/pushSubscriptionsStore.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import {
   acceptSpaceInvitation,
@@ -45,6 +44,7 @@ import {
 import { leaveSpace, transferSpaceOwnership } from "../tenancy/spaceMembers.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 
 // A notification written in a space belongs to its recipient and lives in the space; the recipient's list, badge and
 // push policy span their personal tenant and their spaces. Everything runs on the runtime role pool.
@@ -109,7 +109,7 @@ async function newSpace(): Promise<Space> {
     await newPerson(),
     await newPerson(),
   ];
-  const id = await createSpace(pool, { ownerUserId: owner.userId, name: SPACE_NAME });
+  const id = await createSeededSpace(pool, { ownerUserId: owner.userId, name: SPACE_NAME });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, id, editor.userId, "editor");
@@ -442,7 +442,7 @@ describe("the push of a notification written in a space", () => {
 describe("the push of a notification that was resolved before the job sends it", () => {
   async function heldInvitation() {
     const [owner, invitee] = [await newPerson(), await newPerson()];
-    const spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: SPACE_NAME });
+    const spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: SPACE_NAME });
     const invite = (role: "editor" | "viewer") =>
       runAsSystem("test", () =>
         inviteToSpace(pool, {

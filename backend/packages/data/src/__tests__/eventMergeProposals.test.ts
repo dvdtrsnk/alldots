@@ -6,7 +6,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { insertActiveSpaceEventBinding } from "../calendar/calendarBindingStore.js";
 import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
 import { acceptMergeProposal } from "../calendar/eventMergeProposalAccept.js";
@@ -27,7 +26,6 @@ import { ConflictError, NotFoundError } from "../errors.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, endMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
@@ -48,6 +46,8 @@ import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { changeSeriesDay, openSeriesDay, SERIES_DAY_STATES } from "../testSupport/seriesDayFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 // Merge proposals: a personal Event that looks like a space Event but has another UID gets an open proposal, which the
 // member accepts (the Event is paired like a UID match) or dismisses. Found by the sync and by the pairing job.
@@ -113,7 +113,7 @@ const meeting = (
 async function newWorld(options: { bMember?: boolean } = {}): Promise<World> {
   const owner = await newPerson();
   const [a, b] = [await newPerson(), await newPerson()];
-  const space = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+  const space = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, space, a.userId, "editor");
@@ -147,7 +147,7 @@ async function count(sql: string, params: unknown[]): Promise<number> {
 const personalEventId = (person: Person, remoteId: string) => syncedEventId(admin, person.tenantId, remoteId);
 
 async function attach(world: World, remoteId = "lunch", privateDetails = false): Promise<string> {
-  const result = await attachEventToSpace(pool, {
+  const result = await bindSyncedEvent(pool, {
     userId: world.a.userId,
     eventId: await personalEventId(world.a, remoteId),
     spaceId: world.space,

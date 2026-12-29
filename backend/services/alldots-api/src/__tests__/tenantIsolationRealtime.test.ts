@@ -11,8 +11,6 @@ import {
   acceptSpaceInvitation,
   changeSpaceMemberRole,
   createAgentRun,
-  createSpace,
-  deleteSpace,
   leaveSpace,
   removeSpaceMember,
   startTenantDeactivationListener,
@@ -102,6 +100,7 @@ import { createDispatcher } from "../app.js";
 import * as itemRoutesModule from "../itemsHandler.js";
 import { SESSION_COOKIE_NAME } from "../authHandler.js";
 import { createSyncUpgradeHandler } from "../syncHandler.js";
+import { createSeededSpace, endSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 /**
  * Two-tenant proof of the realtime surface (`WS /api/sync`) over the composition `serve.ts` builds, on
@@ -1494,7 +1493,7 @@ const outboundCases = {
   "doc:moved": {
     scenarios: {
       "a page that left for a space of A's is named to A only": async () => {
-        const spaceId = await createSpace(pool, { ownerUserId: tenantA.userId, name: "Moved pages" });
+        const spaceId = await createSeededSpace(pool, { ownerUserId: tenantA.userId, name: "Moved pages" });
         const itemId = await runInSpace(spaceId, { userId: tenantA.userId, role: "owner" }, () =>
           createTestProjectItem(pool),
         );
@@ -2216,8 +2215,8 @@ describe("realtime isolation across two tenants", () => {
       // Open before the space exists, so the owner's sockets learn of it from the membership signal alone.
       const [owner, ownerSecond] = await settleAll([memberOf(tenantO), memberOf(tenantO)]);
       if (!owner || !ownerSecond) throw new Error("Missing owner");
-      const spaceId = await createSpace(pool, { ownerUserId: tenantO.userId, name: "Realtime space" });
-      const otherSpaceId = await createSpace(pool, { ownerUserId: tenantE.userId, name: "Another space" });
+      const spaceId = await createSeededSpace(pool, { ownerUserId: tenantO.userId, name: "Realtime space" });
+      const otherSpaceId = await createSeededSpace(pool, { ownerUserId: tenantE.userId, name: "Another space" });
       await join(spaceId, tenantEd, "editor");
       await join(spaceId, tenantV, "viewer");
       // The sockets of the members and strangers open once what their invitations announced is forwarded, so they are
@@ -2632,9 +2631,7 @@ describe("realtime isolation across two tenants", () => {
     it("stops the frames of a space once it is deleted", async () => {
       const world = await newSpaceWorld();
       await openSpaceDoc(world.viewer.socket, world);
-      await runAsSystem("test:delete-space", () =>
-        deleteSpace(pool, { spaceId: world.spaceId, actorUserId: tenantO.userId, confirmName: "Realtime space" }),
-      );
+      await runAsSystem("test:delete-space", () => endSpace(pool, world.spaceId));
       await waitUntil(async () => deactivated.has(world.spaceId), "the sockets have heard the space leave `active`");
       await runInTenant(world.spaceId, () =>
         publishRealtimeMessage(pool, { type: "invalidation", scope: "schema", databaseId: world.databaseId }),

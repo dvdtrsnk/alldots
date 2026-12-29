@@ -33,7 +33,6 @@ import { ConflictError } from "../errors.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { activateMembership, endMembership } from "../tenancy/membershipsStore.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import {
   remoteEvent,
   runQueuedMergeProposalJobs,
@@ -47,6 +46,7 @@ import { recordingTransport, transportFor } from "../testSupport/mailSendFakes.j
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { linkNewItem, openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 
 // A member's personal copy of a space Event while something would be lost with it: what they sent and the provider or the
 // organizer has not got yet, or the guests who hear of its changes by e-mail. It stays personal, whichever way it would
@@ -510,7 +510,7 @@ describe("a copy with a change the provider has not got", () => {
   it("is paired with the event of a second space once it is sent, when the first one's cannot take it", async () => {
     const copy = await copyFor("another member shares the event");
     const { world, b, seriesId } = copy;
-    const club = { ...world, space: await createSpace(pool, { ownerUserId: world.owner.userId, name: "Club" }) };
+    const club = { ...world, space: await createSeededSpace(pool, { ownerUserId: world.owner.userId, name: "Club" }) };
     await runAsSystem("test", () =>
       withTransaction(pool, (client) => activateMembership(client, club.space, b.userId, "editor")),
     );

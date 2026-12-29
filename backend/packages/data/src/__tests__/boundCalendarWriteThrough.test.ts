@@ -8,7 +8,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
 import { splitEventSeries } from "../calendar/eventSeriesFuture.js";
 import { materializeEventOccurrence } from "../calendar/materializeEventOccurrence.js";
@@ -29,11 +28,9 @@ import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, setRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
 import { getSystemSettingsDatabaseId, getSystemSettingsItemId, getSystemTimezone } from "../systemSettings.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, getCalendarWriteThrough, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
-import { updateSpace } from "../tenancy/updateSpace.js";
 import {
   FakeCalendarProvider,
   hiddenEvent,
@@ -62,6 +59,8 @@ import { GoogleSeriesProvider } from "../testSupport/googleSeriesProvider.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace, setSeededSpaceProfile } from "../testSupport/spaceFixtures.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 // A bound space Event's changes written through the member's account calendar: who may change the Event, the member's
 // switch, the push and its conflicts, private details, the deletion of the Event, a push repeated after a failure, what a
@@ -225,7 +224,7 @@ async function personalEventId(remoteId: string): Promise<string> {
 
 /** Binds the remote event to the space as the member's. */
 async function attach(remoteId: string, privateDetails = false): Promise<string> {
-  const result = await attachEventToSpace(pool, {
+  const result = await bindSyncedEvent(pool, {
     userId: world.member.userId,
     eventId: await personalEventId(remoteId),
     spaceId: world.space,
@@ -309,7 +308,7 @@ beforeAll(async () => {
   const owner = await newUser();
   const member = await newUser();
   const other = await newUser();
-  const space = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+  const space = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, space, member.userId, "editor");
@@ -839,7 +838,7 @@ describe.each([
       "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
       [member.tenantId, remoteId],
     );
-    const { eventId } = await attachEventToSpace(pool, {
+    const { eventId } = await bindSyncedEvent(pool, {
       userId: member.userId,
       eventId: idRow.parse(rows[0]).id,
       spaceId: world.space,
@@ -1033,8 +1032,8 @@ describe("the zone of an Event in a space whose zone is not its member's", () =>
     const owner = await newUser();
     const member = await newUser();
     const observer = await newUser();
-    const space = await createSpace(pool, { ownerUserId: owner.userId, name: "Overseas" });
-    await setZone(space, owner, "America/New_York");
+    const space = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Overseas" });
+    await setZone(space, "America/New_York");
     await runAsSystem("test", () =>
       withTransaction(pool, async (client) => {
         await activateMembership(client, space, member.userId, "editor");
@@ -1049,8 +1048,7 @@ describe("the zone of an Event in a space whose zone is not its member's", () =>
   }
   type ZonedWorld = Awaited<ReturnType<typeof newZonedWorld>>;
 
-  const setZone = (space: string, owner: Member, timezone: string) =>
-    updateSpace(pool, { spaceId: space, actorUserId: owner.userId, update: { timezone } });
+  const setZone = (space: string, timezone: string) => setSeededSpaceProfile(pool, space, { timezone });
 
   /** Creates an Event in the member's calendar in the app and sends it to the provider; answers its remote id. */
   async function createAndPush(zoned: ZonedWorld, properties: Record<string, unknown>): Promise<string> {
@@ -1084,7 +1082,7 @@ describe("the zone of an Event in a space whose zone is not its member's", () =>
       "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
       [zoned.member.tenantId, remoteId],
     );
-    const { eventId } = await attachEventToSpace(pool, {
+    const { eventId } = await bindSyncedEvent(pool, {
       userId: zoned.member.userId,
       eventId: idRow.parse(rows[0]).id,
       spaceId: zoned.space,
@@ -1308,7 +1306,7 @@ describe("the zone of an Event in a space whose zone is not its member's", () =>
     await editAndPush(zoned, eventId, { timeFrom: "12:00", timeTo: "13:00" });
     expect(sent()).toMatchObject({ date: DAY, timeFrom: "12:00", timeZone: "America/New_York" });
 
-    await setZone(zoned.space, zoned.owner, "Asia/Tokyo");
+    await setZone(zoned.space, "Asia/Tokyo");
     await editAndPush(zoned, eventId, { timeFrom: "15:00", timeTo: "16:00" });
     expect(sent()).toMatchObject({ date: DAY, timeFrom: "15:00", timeZone: "Asia/Tokyo" });
     await observe();

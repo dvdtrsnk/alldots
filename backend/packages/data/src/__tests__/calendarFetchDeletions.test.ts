@@ -19,7 +19,6 @@ import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPus
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { logger as calendarLogger } from "../calendar/logger.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -27,6 +26,7 @@ import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 // When a sync pass and the push of a change take a stored Event for deleted at the provider, for a personal Event and
 // for a space Event whose source of truth is the member's calendar.
@@ -135,7 +135,7 @@ async function eventOfKind(kind: Kind, remoteId: string): Promise<string> {
   const eventId = await personalEventId(remoteId);
   if (kind === "personal") return eventId;
   const { userId } = member;
-  const attached = await attachEventToSpace(pool, {
+  const attached = await bindSyncedEvent(pool, {
     userId,
     eventId,
     spaceId: world.space,

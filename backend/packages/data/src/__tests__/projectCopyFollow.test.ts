@@ -19,7 +19,6 @@ import {
 } from "../projectTransfer/syncSharedCopy.js";
 import { setSelfPersonId } from "../selfPerson.js";
 import { PAGES_MODULE_ID } from "../seed/pagesModuleKey.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { personalPlace } from "../projectTransfer/locateMovedItem.js";
 import { readRequestTranslation } from "../projectTransfer/translateRequest.js";
 import { createFullProject, PRIVATE_TEXTS, type FullProject } from "../testSupport/projectMoveFixtures.js";
@@ -42,6 +41,7 @@ import {
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { activateMembership, endMembership, setMembershipRole } from "../tenancy/membershipsStore.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 
 let adminPool: Pool;
 let pool: Pool;
@@ -667,7 +667,7 @@ describe("what a copy does not take, and what is not brought", () => {
     bringIntoSharedProject(pool, owner.tenantId, { userId: owner.userId, projectId, itemId, dryRun: false });
 
   it("refuses a project of a space that is no shared project", async () => {
-    const spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Team" });
+    const spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Team" });
     const member = { userId: owner.userId, role: "owner" as const };
     const projectId = await runInSpace(spaceId, member, async () => {
       const databases = await space.cp.listDatabases();

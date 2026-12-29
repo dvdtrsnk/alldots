@@ -28,7 +28,7 @@ import { createPendingApprovalRequest, decideApprovalRequest } from "../mcp/appr
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
 import { PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
+import { UnauthorizedError } from "../errors.js";
 import { handleNotificationFanoutTask } from "../notifications/notificationFanoutJob.js";
 import { NOTIFICATION_KINDS } from "../notifications/notificationKinds.js";
 import { patchNotificationPreferences } from "../notifications/notificationPreferencesStore.js";
@@ -53,8 +53,6 @@ import {
   listActiveSpaceMemberships,
   activateMembership,
 } from "../tenancy/membershipsStore.js";
-import { createSpace } from "../tenancy/createSpace.js";
-import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { replaceMemberCalendarFeed } from "../tenancy/spaceCalendarFeedsStore.js";
 import {
   acceptSpaceInvitation,
@@ -76,6 +74,7 @@ import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { projectAgentGuidanceVersionStore } from "../projectAgentGuidanceVersionStore.js";
+import { createSeededSpace, endSpace } from "../testSupport/spaceFixtures.js";
 
 const PASSWORD = "s3cret-password";
 const IP = "10.1.2.3";
@@ -109,7 +108,7 @@ async function newMember(role: "admin" | "member" = "member", displayName?: stri
 }
 
 const newSpace = (owner: Member, name = "Shared"): Promise<string> =>
-  createSpace(pool, { ownerUserId: owner.userId, name });
+  createSeededSpace(pool, { ownerUserId: owner.userId, name });
 
 function join_(spaceId: string, member: Member, role: "editor" | "viewer" = "editor"): Promise<void> {
   return runAsSystem("test", () =>
@@ -278,13 +277,13 @@ async function whileHolding(
 
 const HOLD_SPACE = "SELECT 1 FROM tenants WHERE id = $1 FOR NO KEY UPDATE";
 
-/** The steps of `createSpace` a test stops it in, by the table whose writes it then waits for. */
+/** The steps of `createSeededSpace` a test stops it in, by the table whose writes it then waits for. */
 const CREATION_STEPS = {
   profile: "LOCK TABLE space_profiles IN EXCLUSIVE MODE",
   seed: "LOCK TABLE databases IN EXCLUSIVE MODE",
 };
 
-/** Runs `createSpace`, stops it in `step` while `during` runs, and returns how the creation ended. */
+/** Runs `createSeededSpace`, stops it in `step` while `during` runs, and returns how the creation ended. */
 async function whileCreating(
   owner: Member,
   step: keyof typeof CREATION_STEPS,
@@ -304,7 +303,7 @@ async function whileCreating(
   return result;
 }
 
-/** A space whose `createSpace` failed in `step`: the statement that waits there is cancelled. */
+/** A space whose `createSeededSpace` failed in `step`: the statement that waits there is cancelled. */
 async function unfinishedSpace(owner: Member, step: keyof typeof CREATION_STEPS): Promise<string> {
   const result = await whileCreating(owner, step, async (creationPid) => {
     await adminPool.query("SELECT pg_cancel_backend($1)", [creationPid]);
@@ -371,48 +370,7 @@ describe("deleting spaces and the accounts of their members", () => {
     dirs = { files: join(root, "files"), mailAttachments: join(root, "mail") };
   });
 
-  describe("deleteSpace", () => {
-    it.each([
-      ["a missing name", undefined],
-      ["a name that is not a string", 7],
-      ["another name", "Other"],
-    ])("refuses %s and deletes nothing", async (_label, confirmName) => {
-      const owner = await newMember();
-      const spaceId = await newSpace(owner, "Family");
-
-      await expect(deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName })).rejects.toBeInstanceOf(
-        ValidationError,
-      );
-
-      expect(await statusOf(spaceId)).toBe("active");
-    });
-
-    it("refuses an editor and a non-member before it looks at the name, and the owner may delete", async () => {
-      const owner = await newMember();
-      const editor = await newMember();
-      const stranger = await newMember();
-      const spaceId = await newSpace(owner, "Family");
-      await join_(spaceId, editor);
-      const confirmName = "Family";
-
-      await expect(deleteSpace(pool, { spaceId, actorUserId: editor.userId, confirmName })).rejects.toMatchObject({
-        status: 403,
-        code: "space_owner_required",
-      });
-      await expect(deleteSpace(pool, { spaceId, actorUserId: editor.userId, confirmName })).rejects.toBeInstanceOf(
-        ForbiddenError,
-      );
-      await expect(deleteSpace(pool, { spaceId, actorUserId: stranger.userId, confirmName })).rejects.toBeInstanceOf(
-        NotFoundError,
-      );
-      expect(await statusOf(spaceId)).toBe("active");
-
-      await deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName: ` ${confirmName} ` });
-
-      expect(await statusOf(spaceId)).toBe("deleting");
-      expect(await scalar("SELECT count(*) AS n FROM tenant_keys WHERE tenant_id = $1", [spaceId])).toBe(0);
-    });
-
+  describe("a space being ended", () => {
     it("hides the space from its members at once and the purge leaves nothing of it", async () => {
       const owner = await newMember();
       const editor = await newMember();
@@ -433,7 +391,7 @@ describe("deleting spaces and the accounts of their members", () => {
       await giveFeedLink(spaceId, editor);
       await giveEventBinding(spaceId, editor);
 
-      await deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName: "Family" });
+      await endSpace(pool, spaceId);
 
       for (const member of [owner, editor]) {
         expect(await asSystem(() => getActiveSpaceMembership(pool, spaceId, member.userId))).toBeNull();
@@ -705,22 +663,6 @@ describe("deleting spaces and the accounts of their members", () => {
       },
     );
 
-    it("refuses a creation that waited for the deletion and writes nothing", async () => {
-      const owner = await newMember();
-      const member = await newMember();
-      const joinedId = await newSpace(owner, "Joined");
-      await join_(joinedId, member);
-      const tenants = await scalar("SELECT count(*) AS n FROM tenants", []);
-
-      const result = await duringDeletion(member, joinedId, () => newSpace(member, "Late"));
-
-      expect(result).toMatchObject({ status: "rejected", reason: { status: 401 } });
-      expect(await scalar("SELECT count(*) AS n FROM tenants", [])).toBe(tenants);
-      expect(await ownedSpaceIds(member)).toEqual([]);
-      await purge();
-      expect(await userExists(member)).toBe(false);
-    });
-
     it("ends the membership of an accept that took its locks first", async () => {
       const owner = await newMember();
       const member = await newMember();
@@ -761,7 +703,7 @@ describe("deleting spaces and the accounts of their members", () => {
       },
     );
 
-    it.each(["suspended", "deleting"])("refuses an accept and a creation of a %s account", async (status) => {
+    it.each(["suspended", "deleting"])("refuses an accept of a %s account", async (status) => {
       const owner = await newMember();
       const member = await newMember();
       const admin = await newMember("admin");
@@ -776,15 +718,11 @@ describe("deleting spaces and the accounts of their members", () => {
         );
       }
       expect(await statusOf(member.tenantId)).toBe(status);
-      const tenants = await scalar("SELECT count(*) AS n FROM tenants", []);
 
       await expect(accept(invitationId, member)).rejects.toBeInstanceOf(UnauthorizedError);
-      await expect(newSpace(member, "Late")).rejects.toBeInstanceOf(UnauthorizedError);
 
       expect(await isAccepted(invitationId)).toBe(false);
       expect(await membershipOf(spaceId, member)).toBeUndefined();
-      expect(await scalar("SELECT count(*) AS n FROM tenants", [])).toBe(tenants);
-      expect(await ownedSpaceIds(member)).toEqual([]);
     });
   });
 
@@ -1257,7 +1195,7 @@ describe("deleting spaces and the accounts of their members", () => {
       const member = await newMember();
       const spaceId = await newSpace(owner, "Family");
       await join_(spaceId, member);
-      await deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName: "Family" });
+      await endSpace(pool, spaceId);
 
       await deleteWithPassword(member);
       expect(await membershipOf(spaceId, member)).toEqual({ role: "editor", state: "active" });

@@ -8,7 +8,6 @@ import { z } from "zod";
 import { runInTenant, type SpaceMemberRole } from "@alldots/shared";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import {
-  createSpace,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -18,6 +17,7 @@ import {
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // A member's own values of a shared item over HTTP: `PUT /api/items/:id/personal`, and what a read of the item, a
 // database query and an item write answer around it.
@@ -109,7 +109,7 @@ describe("personal values over HTTP", () => {
     const editor = await newCaller();
     const otherEditor = await newCaller();
     const viewer = await newCaller();
-    const id = await createSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
+    const id = await createSeededSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
     await addMember(id, editor, "editor");
     await addMember(id, otherEditor, "editor");
     await addMember(id, viewer, "viewer");

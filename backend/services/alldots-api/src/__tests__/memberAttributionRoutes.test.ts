@@ -9,7 +9,6 @@ import { runInTenant, type SpaceMemberRole } from "@alldots/shared";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import {
   createDocStore,
-  createSpace,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -19,6 +18,7 @@ import {
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // What an item route and a page route record about the acting user, and what the `member` property refuses over HTTP.
 
@@ -110,7 +110,7 @@ describe("attribution and assignees over HTTP", () => {
     const owner = await newCaller();
     const editor = await newCaller();
     const otherEditor = await newCaller();
-    const id = await createSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
+    const id = await createSeededSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
     await addMember(id, editor, "editor");
     await addMember(id, otherEditor, "editor");
     const response = await fetch(`${baseUrl}/api/spaces/${id}/api/databases`, { headers: owner.headers });

@@ -22,7 +22,6 @@ import {
   createActionRegistry,
   createCoreTaskList,
   createItemWithClient,
-  createSpace,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -40,6 +39,7 @@ import {
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
 import { createAccountExportDownloadListener } from "../accountHandler.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 const PASSWORD = "s3cret-password";
 const noopMailer: PasswordResetMailer = { async sendPasswordResetEmail() {} };
@@ -385,7 +385,7 @@ describe("account export routes (issue #1043)", () => {
 
     it("gives the owner an archive of the space, listed and named apart from the personal one", async () => {
       const owner = await newCaller();
-      const spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Secret family" });
+      const spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Secret family" });
       const personalId = await readyExport(owner.headers);
 
       const exportId = await readySpaceExport(owner, spaceId);
@@ -432,7 +432,7 @@ describe("account export routes (issue #1043)", () => {
       const owner = await newCaller();
       const viewer = await newCaller();
       const stranger = await newCaller();
-      const spaceId = await createSpace(pool, { ownerUserId: formerOwner.userId, name: "Family" });
+      const spaceId = await createSeededSpace(pool, { ownerUserId: formerOwner.userId, name: "Family" });
       await joinSpace(formerOwner, spaceId, owner, "editor");
       await joinSpace(formerOwner, spaceId, viewer, "viewer");
       const first = await readySpaceExport(formerOwner, spaceId);
@@ -460,7 +460,7 @@ describe("account export routes (issue #1043)", () => {
     it("lets a download that streams while the ownership moves go on to its end, and answers 404 to the next", async () => {
       const owner = await newCaller();
       const editor = await newCaller();
-      const spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+      const spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
       await joinSpace(owner, spaceId, editor, "editor");
       const exportId = await readySpaceExport(owner, spaceId);
       const archive = readFileSync(join(filesDir, `${spaceId}/exports/${exportId}.zip`));

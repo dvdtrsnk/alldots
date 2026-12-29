@@ -13,7 +13,6 @@ import {
   createChokePoint,
   createCoreTaskList,
   createHeartbeat,
-  createSpace,
   createUser,
   decideAndEnqueueApprovalRequest,
   enqueueManualHeartbeatFire,
@@ -34,6 +33,7 @@ import { createRunAgentForHeartbeats } from "../agentRunTasks.js";
 import { createInFlightAgentRuns } from "../inFlightAgentRuns.js";
 import type { GatewayModel } from "../modelComposition.js";
 import { createSempMessageTask } from "../sempMessageTask.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 /**
  * What the members of a space are told of its agent's writes: the agent runs from its queue job on the runtime role
@@ -271,7 +271,7 @@ beforeAll(async () => {
   editor = await newMember("editor");
   viewer = await newMember("viewer");
   const members = [owner, editor, viewer];
-  spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
+  spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
   await join(editor, "editor");
   await join(viewer, "viewer");
   tasksId = await databaseId("tasks");

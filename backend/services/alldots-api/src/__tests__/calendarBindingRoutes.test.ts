@@ -13,7 +13,6 @@ import {
   syncAccountCalendars,
 } from "@alldots/data/testSupport/accountCalendarFixture";
 import {
-  createSpace,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -26,6 +25,7 @@ import {
 import { createDispatcher } from "../app.js";
 import { ROUTE_MATRIX } from "../routeMatrix.js";
 import { EXAMPLE_ID } from "../routeMatrix/exampleId.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // Attaching an Event of an account calendar to a space and reading its binding, through the real dispatcher on a
 // runtime role pool.
@@ -94,7 +94,7 @@ describe("calendar binding routes", () => {
     baseUrl = `http://127.0.0.1:${address.port}`;
 
     [member, viewer, outsider] = [await newCaller(), await newCaller(), await newCaller()];
-    spaceId = await createSpace(runtimePool, { ownerUserId: member.userId, name: "Family" });
+    spaceId = await createSeededSpace(runtimePool, { ownerUserId: member.userId, name: "Family" });
     await joinAsViewer(viewer);
 
     const fake = new FakeCalendarProvider();

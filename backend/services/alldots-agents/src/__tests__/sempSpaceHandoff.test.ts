@@ -9,7 +9,6 @@ import {
   createAgentTaskList,
   createChokePoint,
   createCoreTaskList,
-  createSpace,
   createUser,
   getDatabaseByModuleId,
   loadFullModuleRegistry,
@@ -26,6 +25,7 @@ import { createInFlightAgentRuns } from "../inFlightAgentRuns.js";
 import type { GatewayModel } from "../modelComposition.js";
 import { createSempMessageTask } from "../sempMessageTask.js";
 import { systemPromptOf, toolsOf } from "./transcriptContext.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 /**
  * A Semp chat that hands a task to the agent of a project in a space its person owns, run as `alldots-agents` and
@@ -155,7 +155,7 @@ beforeAll(async () => {
   });
   ownerId = user.id;
   await provisionTenant(pool, ownerTenantId);
-  spaceId = await createSpace(pool, { ownerUserId: ownerId, name: "Household" });
+  spaceId = await createSeededSpace(pool, { ownerUserId: ownerId, name: "Household" });
   const projects = await databaseId(spaceId, "projects");
   projectId = await runInTenant(spaceId, async () => {
     const project = await createChokePoint(pool).createItem({ databaseId: projects, properties: { name: "Garden" } });

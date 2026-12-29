@@ -6,7 +6,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { ensureEventPage } from "../calendar/eventPages.js";
 import { readSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
 import { handleCalendarAccountCleanupTask } from "../calendar/sync/calendarAccountCleanupJob.js";
@@ -20,7 +19,6 @@ import { withTransaction } from "../db/pool.js";
 import { removeMailbox } from "../mail/mailboxRemoval.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
@@ -42,6 +40,8 @@ import {
 } from "../testSupport/calendarHttpProviders.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 // The sync of a member's account calendar applied to the space Events bound to it: a provider's changes, a new
 // exception, a deletion, the account or calendar that goes away, and a binding that ended in the space.
@@ -145,7 +145,7 @@ function provider(): FakeCalendarProvider {
 async function newWorld(events: ReadonlyArray<ReturnType<typeof remoteEvent>>): Promise<World> {
   const owner = await newUser();
   const member = await newUser();
-  const space = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+  const space = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
   await runAsSystem("test", () =>
     withTransaction(pool, (client) => activateMembership(client, space, member.userId, "editor")),
   );
@@ -202,7 +202,7 @@ async function attach(world: World, remoteId: string, privateDetails = false): P
   const key = `${world.space}:${remoteId}`;
   const known = attached.get(key);
   if (known !== undefined) return known;
-  const result = await attachEventToSpace(pool, {
+  const result = await bindSyncedEvent(pool, {
     userId: world.member.userId,
     eventId: await personalEventId(world, remoteId),
     spaceId: world.space,

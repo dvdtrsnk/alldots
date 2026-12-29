@@ -16,7 +16,6 @@ import {
 import {
   agentGuidanceDriftFindingsStore,
   createChokePoint,
-  createSpace,
   createUser,
   getDatabaseByModuleId,
   hashPassword,
@@ -27,6 +26,7 @@ import {
   withTransaction,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // The heartbeats and the instructions of a space project as its members set them up through the space-scoped paths.
 
@@ -149,7 +149,7 @@ beforeAll(async () => {
   owner = await newCaller();
   editor = await newCaller();
   viewer = await newCaller();
-  spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
+  spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
   await addMember(editor, "editor");
   await addMember(viewer, "viewer");
 }, 180_000);

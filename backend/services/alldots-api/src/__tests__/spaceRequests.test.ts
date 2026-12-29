@@ -9,7 +9,6 @@ import { runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import {
   createChokePoint,
-  createSpace,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -24,6 +23,7 @@ import {
 import { createDispatcher } from "../app.js";
 import { EXPECTING_WRITES, versionConflictBody } from "./expectingWrites.js";
 import { describeWritesHeldThroughDemotion, type HeldWriteCase } from "./heldRequest.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // A request in a space reaches the space's rows through a membership read at the edge and again in every
 // transaction; the rows of a user's personal tenant and of other spaces stay out of reach.
@@ -133,7 +133,7 @@ describe("requests in a space", () => {
     const owner = await newCaller();
     const editor = await newCaller();
     const viewer = await newCaller();
-    const id = await createSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
+    const id = await createSeededSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
     await addMember(id, editor, "editor");
     await addMember(id, viewer, "viewer");
     const databases = databaseList.parse(

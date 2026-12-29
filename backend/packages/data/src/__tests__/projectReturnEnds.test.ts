@@ -25,7 +25,6 @@ import {
   registerAccountErasureHook,
 } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
-import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { acceptSpaceInvitation, inviteToSpace } from "../tenancy/spaceInvitations.js";
 import {
   changeSpaceMemberRole,
@@ -173,13 +172,6 @@ describe("the start of a return", () => {
       [invitation],
     );
     expect(rows).toEqual([{ revoked: true }]);
-  });
-
-  it("cannot be replaced by deleting the space", async () => {
-    await expect(
-      asSystem(() => deleteSpace(pool, { spaceId: shared.spaceId, actorUserId: owner.userId, confirmName: "Garden" })),
-    ).rejects.toMatchObject({ code: "project_shared" });
-    expect(await tenantStatus(adminPool, shared.spaceId)).toBe("active");
   });
 });
 
