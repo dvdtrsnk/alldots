@@ -188,7 +188,8 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         val written = Regex("^/api/items/([^/]+)(/.*)?$").find(path)
         val answered: JsonElement? = when {
             placed != null -> place(placed.groupValues[1])
-            path.endsWith("/copies") && method == "POST" -> copy(body)
+            path.endsWith("/copies") && method == "POST" -> copy(path, body)
+            method == "DELETE" && "/relations/projects/" in path -> unlink(path)
             method != "GET" && written != null -> items[tenant].orEmpty()
                 .firstOrNull { it.id == written.groupValues[1] }?.let { json(tenant, it) } ?: JsonObject(emptyMap())
             path == "/api/spaces" -> spaces()
@@ -214,10 +215,21 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     }
 
     /** What the copies route answers: the preview of a dry run, else the copy made in `s1`. */
-    private fun copy(body: String): JsonElement = if ("dryRun" in body) {
+    private fun copy(path: String, body: String): JsonElement = if ("dryRun" in body) {
         parsed("""{"preview":{"hasNotes":true,"companies":2,"files":1}}""")
     } else {
+        val original = checkNotNull(parseJsonObject(body)).getValue("itemId").jsonPrimitive.content
+        copies = copies + Triple("s1", original, "made")
+        copyProjects["made"] = listOf(path.removeSuffix("/copies").substringAfterLast('/'))
         parsed("""{"copy":{"spaceId":"s1","itemId":"made"}}""")
+    }
+
+    private fun unlink(path: String): JsonElement {
+        val item = path.removePrefix("/api/items/").substringBefore('/')
+        // A removal at an original is one of its copies too.
+        val named = copies.filter { item == it.second || item == it.third }.map { it.third }
+        named.forEach { copy -> copyProjects[copy]?.let { copyProjects[copy] = it - path.substringAfterLast('/') } }
+        return JsonObject(emptyMap())
     }
 
     private fun place(projectId: String): JsonElement {

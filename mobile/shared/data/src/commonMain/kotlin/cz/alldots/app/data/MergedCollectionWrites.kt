@@ -288,7 +288,7 @@ class MergedCollectionWrites(
             val space = writes(Tenant.Space(copy.spaceId))
             val removed = space.unlinkEdge(copy.copyId, ITEM_PROJECTS_KEY, projectId)
             if (removed is RepositoryResult.Failure) return removed
-            shared.copies.forgetProject(copy.copyId, projectId)
+            shared.copies.changed()
         }
         val own = (item.values[ITEM_PROJECTS_KEY] as? FieldValue.Targets)?.targets.orEmpty()
         if (own.none { it.id == projectId }) return RepositoryResult.Content(Unit)

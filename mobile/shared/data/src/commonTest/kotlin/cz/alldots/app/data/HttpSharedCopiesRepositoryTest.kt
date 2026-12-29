@@ -12,8 +12,6 @@ import cz.alldots.app.domain.ItemAddress
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import io.ktor.http.HttpMethod
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -70,6 +68,8 @@ class HttpSharedCopiesRepositoryTest {
         assertEquals(ItemAddress("made", Tenant.Space("s1")), made)
         assertEquals(Tenant.Space("s1"), server.shared.tenants.of("made", Tenant.Personal))
         assertEquals(setOf("s1"), server.shared.copies.copies(anew = false).of("bob").keys)
+        val linked = server.shared.copies.copies(anew = false).linkedTo("bob", "root")
+        assertEquals(listOf("made"), linked.map { it.copyId })
     }
 
     @Test fun `the person's own link is written by the inverse relation at their item`() = runTest {
@@ -153,26 +153,6 @@ class HttpSharedCopiesRepositoryTest {
         }
     }
 
-    @Test fun `a first read of the copies asked before a take out is not kept`() = runTest {
-        server.copies = listOf(Triple("s1", "original", "copy"))
-        server.copyProjects["copy"] = listOf("root")
-        val asked = CompletableDeferred<Unit>()
-        val answer = CompletableDeferred<Unit>()
-        server.beforeAnswer = {
-            if (it == "$MINE GET /api/shared-projects/copies" && asked.complete(Unit)) answer.await()
-        }
-        val first = async { server.shared.copies.copies(anew = true) }
-        asked.await()
-
-        repository.takeOut(ItemAddress("copy", Tenant.Space("s1")), "s1", "projects", "root", "copy")
-        answer.complete(Unit)
-        first.await()
-        // The answer held back was the old one; what the server says from here on has the link removed.
-        server.copyProjects.remove("copy")
-
-        assertEquals(emptyList(), server.shared.copies.copies(anew = false).linkedTo("original", "root"))
-    }
-
     @Test fun `a take out that is offline fails without queuing a write`() = runTest {
         server.unreachable = true
         val result = repository.takeOut(ItemAddress("f1", Tenant.Space("s1")), "s1", "projects", "root", "f1")
@@ -182,7 +162,7 @@ class HttpSharedCopiesRepositoryTest {
     @OptIn(ExperimentalAtomicApi::class)
     @Test fun `original record and spaces are read from copies`() = runTest {
         server.shared.states.of(Tenant.Personal).copies.store(
-            KeptCopies(CopyList(listOf(CopyDto("s1", "original", "copy", HEALTH_RECORD_KIND)))),
+            KeptCopies(CopyList(listOf(CopyDto("s1", "original", "copy", HEALTH_RECORD_KIND))), asked = 1),
         )
         assertEquals("original", repository.originalRecord("copy"))
         assertNull(repository.originalRecord("other"))

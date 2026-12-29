@@ -90,14 +90,13 @@ internal class HttpSharedCopiesRepository(
 
     override suspend fun bring(projectId: String, itemId: String): RepositoryResult<ItemAddress> {
         val asked = tenants.asking()
-        val remember = copies.rememberMade()
         val body = buildJsonObject { put("itemId", itemId) }
         return personal.send(HttpMethod.Post, path(projectId), body = body.toString(), goesLast = true)
             .decodeEveryField<CopyEnvelope>()
             .map { answer ->
                 val tenant = Tenant.Space(answer.copy.spaceId)
                 tenants.learn(listOf(answer.copy.itemId), tenant, asked)
-                remember(CopyDto(answer.copy.spaceId, itemId, answer.copy.itemId))
+                copies.changed()
                 ItemAddress(answer.copy.itemId, tenant)
             }
     }
@@ -146,7 +145,7 @@ internal class HttpSharedCopiesRepository(
         val removed = api(item.tenant).send(HttpMethod.Delete, edge, goesLast = true).ignoreBody()
         if (removed is RepositoryResult.Content) {
             api(Tenant.Space(spaceId)).forgetRecords(setOfNotNull(copyId))
-            if (propertyKey == ITEM_PROJECTS_KEY && copyId != null) copies.forgetProject(copyId, targetId)
+            copies.changed()
         }
         return removed
     }

@@ -58,66 +58,48 @@ internal class CopyList(val copies: List<CopyDto> = emptyList()) {
     /** The copies of [originalId] linked to the project [projectId]. */
     fun linkedTo(originalId: String, projectId: String): List<CopyDto> =
         copies.filter { copy -> copy.originalId == originalId && copy.projects.any { it.id == projectId } }
-
-    /** This list with the copy [copyId] no longer linked to the project [projectId]. */
-    fun without(copyId: String, projectId: String): CopyList = CopyList(
-        copies.map { copy ->
-            if (copy.copyId != copyId) copy
-            else copy.copy(projects = copy.projects.filterNot { it.id == projectId })
-        },
-    )
 }
 
 /**
- * The list of copies kept, `null` while none was read. Every change puts another instance, so that a read notices one
- * made while it was asked, even where there is no list yet.
+ * The answer on copies asked at the moment [asked] of its tenant; no [list] while none was read and after a change of
+ * the copies made here at that moment.
  */
-internal class KeptCopies(val list: CopyList?)
+internal class KeptCopies(val list: CopyList? = null, val asked: Int = 0)
 
 /**
  * Reads the copies over the personal [api] when a list asks for them anew, and keeps what was read for the rest of the
- * list's reads. A read that fails answers what an earlier one read, and nothing where there is none: a list rather
- * shows an item twice than misses it. What a read answers is not kept where the list changed while it was asked, so
- * one asked before a removal does not bring the removed link back.
+ * list's reads. An answer is kept only where it was asked after the one kept and after the last change of the copies
+ * made here, which drops the list, so the next read asks the server. A read that fails answers the list kept, and
+ * nothing where there is none: a list rather shows an item twice than misses it.
  */
 internal class SharedCopies(private val api: AuthenticatedApi, private val states: TenantStates) {
     @OptIn(ExperimentalAtomicApi::class)
     suspend fun copies(anew: Boolean): CopyList {
         val state = states.of(Tenant.Personal)
-        val kept = state.copies.load()
-        if (!anew && kept.list != null) return kept.list
-        val read = read()
-        if (read != null) state.copies.compareAndSet(kept, KeptCopies(read))
+        if (!anew) state.copies.load().list?.let { return it }
+        val read = read(state)
         return state.copies.load().list ?: read ?: CopyList()
     }
 
     /** The copies the server names now; `null` when it cannot be asked. */
-    @OptIn(ExperimentalAtomicApi::class)
-    suspend fun current(): CopyList? {
-        val state = states.of(Tenant.Personal)
-        val kept = state.copies.load()
-        return read(serverOnly = true)?.also { state.copies.compareAndSet(kept, KeptCopies(it)) }
-    }
+    suspend fun current(): CopyList? = read(states.of(Tenant.Personal), serverOnly = true)
 
-    private suspend fun read(serverOnly: Boolean = false): CopyList? {
+    @OptIn(ExperimentalAtomicApi::class)
+    private suspend fun read(state: TenantState, serverOnly: Boolean = false): CopyList? {
+        val asked = state.moment()
         val response = if (serverOnly) api.readFromServer("/api/shared-projects/copies")
         else api.send(HttpMethod.Get, "/api/shared-projects/copies")
         val read = response.decodeEveryField<CopiesDto>()
-        return (read as? RepositoryResult.Content)?.let { CopyList(it.value.copies) }
+        val list = (read as? RepositoryResult.Content)?.let { CopyList(it.value.copies) } ?: return null
+        state.copies.change { if (it.asked < asked) KeptCopies(list, asked) else it }
+        return list
     }
 
-    /** Takes a link just removed out of the list kept, so that the page read next does not show it. */
+    /** Drops the list kept: a copy was made or unlinked here, which no answer asked before knows of. */
     @OptIn(ExperimentalAtomicApi::class)
-    fun forgetProject(copyId: String, projectId: String) {
-        states.of(Tenant.Personal).copies.change { KeptCopies(it.list?.without(copyId, projectId)) }
-    }
-
-    /** Adds a copy just made to the list kept, so that the next read of it need not ask again. */
-    @OptIn(ExperimentalAtomicApi::class)
-    fun rememberMade(): (CopyDto) -> Unit {
-        val cache = states.of(Tenant.Personal).copies
-        return { copy ->
-            cache.change { current -> KeptCopies(current.list?.let { CopyList(it.copies + copy) }) }
-        }
+    fun changed() {
+        val state = states.of(Tenant.Personal)
+        val at = state.moment()
+        state.copies.change { KeptCopies(asked = at) }
     }
 }
