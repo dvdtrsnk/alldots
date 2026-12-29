@@ -55,6 +55,8 @@ struct NoteEditorHeader: View {
             title = state.ownTitle
             if focusTitle { isTitleFocused = true }
         }
+        // A title that is being typed is not sent yet: the page is not exchanged under it.
+        .holdsScreen(isTitleFocused)
         .onChange(of: state.ownTitle) { shown, next in
             title = Self.fieldTitle(title, shown: shown, next: next, isTyping: isTitleFocused)
             typing.pageRenamed(to: next, taken: title == next)

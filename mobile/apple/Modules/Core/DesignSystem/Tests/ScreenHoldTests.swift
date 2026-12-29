@@ -60,6 +60,22 @@ final class ScreenHoldTests: XCTestCase {
         withExtendedLifetime(shown) {}
     }
 
+    func testAViewTellsOfTheWriteOfItsScreenAsItIsRead() async throws {
+        let hold = ScreenHold()
+        let typed = Typed()
+        let shown = try show(
+            Text(verbatim: "Plan").tellsScreenWrites { !typed.text.isEmpty }.environment(\.screenHold, hold)
+        )
+
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(hold.isWriting)
+        typed.text = "Plan"
+        XCTAssertTrue(hold.isWriting)
+        typed.text = ""
+        XCTAssertFalse(hold.isWriting)
+        withExtendedLifetime(shown) {}
+    }
+
     // MARK: - Helpers
     #if canImport(UIKit)
     private func show(_ view: some View) throws -> UIWindow {

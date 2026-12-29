@@ -136,7 +136,9 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         assertTrue(fake.updates.isEmpty())
         vm.onAction(ItemDetailsAction.SetTitle(" Nový "))
         assertEquals("Nový", vm.state.value.title)
+        assertTrue(vm.state.value.saving)
         runCurrent()
+        assertFalse(vm.state.value.saving)
 
         assertEquals(ItemChange.Title("Nový"), fake.updates.single().second)
         assertEquals("v1", fake.updates.single().first.version)
@@ -408,7 +410,9 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
 
         vm.onAction(ItemDetailsAction.SetTitle("Jiný"))
         assertEquals("Jiný", vm.state.value.title)
+        assertTrue(vm.state.value.saving)
         runCurrent()
+        assertFalse(vm.state.value.saving)
 
         assertEquals("Odeslat fakturu", vm.state.value.title)
         assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)

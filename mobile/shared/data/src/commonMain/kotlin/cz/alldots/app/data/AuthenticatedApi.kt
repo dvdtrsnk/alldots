@@ -18,6 +18,7 @@ import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -174,6 +175,17 @@ class AuthenticatedApi(
 
     /** The id of each space of [lostSpaces] that the person lost, as opposed to one whose project came back to them. */
     val goneSpaces: Flow<String> get() = spaces.gone
+
+    /**
+     * Each item of a space that the server says is gone: deleted by a frame, or a read of the item answered `404` in a
+     * space the person is still a member of. An item that is known to have moved is not told.
+     */
+    internal val goneItems: Flow<SpaceItem> get() = spaces.goneItems.asSharedFlow()
+
+    /** The server says that the item [itemId] of [space] is gone. */
+    internal fun itemGone(space: String, itemId: String) {
+        if (moves.tenantOf(itemId, space) == space) spaces.goneItems.tryEmit(SpaceItem(space, itemId))
+    }
 
     /** The name of the project of a space of [goneSpaces]; the device has forgotten everything else of it. */
     fun goneProjectName(space: String): String? = spaces.goneProjectName(space)
@@ -440,6 +452,9 @@ class AuthenticatedApi(
         val asked = request.space
         spaces.refused(response, if (answered == null) asked else answered.space, pathItemId(request.path))
         spaces.refreshAfter(response.status, asked)
+        // A space the person lost, or whose project came back, answers `404` too: its items are not told as gone.
+        val missing = itemReadBy(request).takeIf { response.status == NOT_FOUND_STATUS && answered == null }
+        if (missing != null && asked != null && spaces.active?.contains(asked) == true) itemGone(asked, missing)
     }
 
     /** Uploads [body] as the raw body of a `POST`; its media type is the `Content-Type` of the request. */
@@ -573,6 +588,12 @@ class AuthenticatedApi(
         }
     }
 }
+
+private val ITEM_ITSELF = Regex("/api/items/([^/]+)")
+
+/** The item [request] reads on its own, or `null` for any other request, a list among them. */
+private fun itemReadBy(request: ApiRequest): String? =
+    request.path.takeIf { request.method == HttpMethod.Get }?.let(ITEM_ITSELF::matchEntire)?.groupValues?.get(1)
 
 /** The session [this], unless a request of [path] of the tenant of [spaceId] is not served there: not sent at all. */
 private fun StoredSession?.servedFor(spaceId: String?, method: HttpMethod, path: String): StoredSession? =

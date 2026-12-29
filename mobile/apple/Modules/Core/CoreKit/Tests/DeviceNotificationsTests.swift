@@ -27,6 +27,15 @@ final class DeviceNotificationsTests: XCTestCase {
     }
 
     @MainActor
+    func testTheSharedObjectSaysWhichNotificationBelongsToASpace() {
+        let service = SharedDeviceNotifications(sessionStore: .memory)
+
+        XCTAssertTrue(service.belongs(["space_id": "s1"], toSpace: "s1"))
+        XCTAssertTrue(service.belongs(["link_href": "?page=project&id=p1&space=s1"], toSpace: "s1"))
+        XCTAssertFalse(service.belongs(["link_href": "?page=project-invitations"], toSpace: "s1"))
+    }
+
+    @MainActor
     func testEveryTargetMaps() {
         let event = SharedSDK.NotificationTargetEvent(eventId: "e1", spaceId: nil)
         let spaceEvent = SharedSDK.NotificationTargetEvent(eventId: "e2", spaceId: "s1")

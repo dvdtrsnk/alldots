@@ -36,6 +36,21 @@ final class ItemViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testAWriteOfTheItemOrOfItsPageIsOnItsWayAsTheModelSaysNow() {
+        let model = ScriptedItemScreenModel(state: ItemState())
+        let viewModel = ItemViewModel(itemId: "i1", model: model, router: RouterSpy())
+        let page = PageView(status: .saving, markdown: "", failure: nil)
+
+        XCTAssertFalse(viewModel.isWriting)
+        model.publish(ItemState(saving: true))
+        XCTAssertTrue(viewModel.isWriting)
+        model.publish(ItemState(page: page))
+        XCTAssertTrue(viewModel.isWriting)
+        model.publish(ItemState())
+        XCTAssertFalse(viewModel.isWriting)
+    }
+
+    @MainActor
     func testARevealedScreenTakesTheModelsStateWithoutBeingObserved() {
         let model = ScriptedItemScreenModel(state: state(databaseKey: "books"))
         let viewModel = ItemViewModel(itemId: "i1", model: model, router: RouterSpy())

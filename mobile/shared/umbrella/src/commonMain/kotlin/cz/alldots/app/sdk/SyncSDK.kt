@@ -1,5 +1,6 @@
 package cz.alldots.app.sdk
 
+import cz.alldots.app.data.SpaceItem
 import cz.alldots.app.data.SyncSocket
 import cz.alldots.app.domain.MovedItem
 import cz.alldots.app.domain.Tenant
@@ -13,6 +14,9 @@ import kotlinx.coroutines.flow.map
  * whole shared project came back: [itemId] is its root project and everything of [from] is in [to].
  */
 data class MovedItemEvent(val itemId: String, val from: String?, val to: String?, val everything: Boolean)
+
+/** The item [itemId] of the space [spaceId]. */
+data class SpaceItemRef(val spaceId: String, val itemId: String)
 
 /**
  * The sync socket of one window and the status of its changes; [HomeSDK.sync] hands it out. Its owner starts the
@@ -42,6 +46,16 @@ class SyncSDK internal constructor(
 
     /** The name of the project of a space of [goneSpaces], `null` when the device keeps none. */
     fun goneProjectName(spaceId: String): String? = socket.goneProjectName(spaceId)
+
+    /** Each item of a space that the server says is gone: deleted, or no longer found by a read of it. */
+    val goneItems: Flow<SpaceItemRef> get() = socket.goneItems.map { SpaceItemRef(it.space, it.itemId) }
+
+    /**
+     * The app keeps a name of exactly [items]. After a connect, those the server names as changed, or all of a space
+     * whose changes it cannot tell, are read, so that [goneItems] tells the deleted ones.
+     */
+    fun keepsNamesOf(items: List<SpaceItemRef>) =
+        socket.keepsNamesOf(items.mapTo(mutableSetOf()) { SpaceItem(it.spaceId, it.itemId) })
 
     /**
      * Whether the window is offline and how many of its changes wait or were refused; one new ViewModel per call,

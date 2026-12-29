@@ -1,6 +1,7 @@
 @preconcurrency internal import SharedSDK
 
-/// The Kotlin `SyncSDK.goneSpaces` and `SyncSDK.movedItems` flows and `SyncSDK.goneProjectName` as a `LostSpacesModel`.
+/// The Kotlin `SyncSDK.goneSpaces`, `movedItems` and `goneItems` flows, `goneProjectName` and `keepsNamesOf` as a
+/// `LostSpacesModel`.
 @MainActor
 final class SharedLostSpaces: LostSpacesModel {
 
@@ -29,7 +30,20 @@ final class SharedLostSpaces: LostSpacesModel {
         relay(sdk.sync.movedItems, buffering: .unbounded) { Self.value($0) }
     }
 
+    func goneItems() -> AsyncStream<SpaceItem> {
+        // Every gone item matters, since each is a name to drop.
+        relay(sdk.sync.goneItems, buffering: .unbounded) { Self.value($0) }
+    }
+
+    func keepsNames(of items: Set<SpaceItem>) {
+        sdk.sync.keepsNamesOf(items: items.map { SharedSDK.SpaceItemRef(spaceId: $0.spaceId, itemId: $0.itemId) })
+    }
+
     // MARK: - Mapping
+    static func value(_ item: SharedSDK.SpaceItemRef) -> SpaceItem {
+        SpaceItem(spaceId: item.spaceId, itemId: item.itemId)
+    }
+
     static func value(_ event: SharedSDK.MovedItemEvent) -> MovedItem {
         MovedItem(itemId: event.itemId, from: event.from, to: event.to, everything: event.everything)
     }

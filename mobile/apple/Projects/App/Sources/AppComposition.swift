@@ -96,6 +96,7 @@ final class AppComposition: ObservableObject {
         for await id in lost.ids() {
             sempChat.closeSpace(id)
             navigation.closeSpace(id, name: lost.projectName(of: id))
+            await notifications?.removeDelivered(ofSpace: id)
         }
     }
 
