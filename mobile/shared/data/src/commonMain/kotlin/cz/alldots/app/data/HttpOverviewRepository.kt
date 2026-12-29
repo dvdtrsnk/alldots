@@ -49,7 +49,9 @@ class HttpOverviewRepository internal constructor(private val items: ItemsApi) :
 /**
  * The overview of the person with what their shared projects add to it: the pinned projects of each, read with the same
  * query, and the numbers of its habits, so a habit does not leave the overview when its project is shared. A shared
- * project with a read that fails is named, and that read adds nothing.
+ * project with a read that fails is named, and that read adds nothing. A read of habits refused as
+ * `app_module_disabled`, which the server answers while the person has Habits switched off, adds nothing and is no
+ * failure of the project.
  */
 class MergedOverviewRepository(
     private val personal: OverviewRepository,
@@ -95,6 +97,7 @@ class MergedOverviewRepository(
             val mine = answers.filter { it.first.tenant == tenant }
             val query = mine.firstOrNull { it.first.method == HttpMethod.Post }?.second?.decode<ItemPageDto>()
             val habits = mine.firstOrNull { it.first.method == HttpMethod.Get }?.second
+                ?.takeUnless { it is ApiResponse.Failure && it.errorCode() == APP_MODULE_DISABLED }
                 ?.decode<HabitsDto>()?.toHabits()
             val failed = listOf(ids[index], query, habits).any { it is RepositoryResult.Failure }
             if (failed) unavailable += project.name
@@ -117,6 +120,7 @@ class MergedOverviewRepository(
 }
 
 private val PINNED_PROJECTS = ItemQuery(filter = Filter.equals("pinned", true))
+private const val APP_MODULE_DISABLED = "app_module_disabled"
 
 private fun DatabaseDto.toCollection() = OverviewCollection(
     databaseId = id,
