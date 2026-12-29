@@ -51,6 +51,7 @@ public final class ScreenHold: ObservableObject {
 
 /// What one view holds a screen with, or tells its writes with; it lives as long as the view's state.
 final class ScreenHoldToken {
+
     var isWriting: (@MainActor () -> Bool)?
 }
 
