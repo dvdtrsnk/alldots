@@ -8,6 +8,7 @@ import cz.alldots.app.domain.OverviewRepository
 import cz.alldots.app.domain.OverviewSummary
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,6 +17,10 @@ import kotlin.test.assertIs
 private class PersonalOverview(private val answer: RepositoryResult<Overview>) : OverviewRepository {
     override suspend fun load(): RepositoryResult<Overview> = answer
 }
+
+private const val HABITS_OF_ROOF = "s2 GET /api/habits"
+
+private fun refusal(code: String) = """{"error":{"code":"$code","message":"refused"}}"""
 
 class MergedOverviewRepositoryTest {
     private val own = Overview(
@@ -58,6 +63,57 @@ class MergedOverviewRepositoryTest {
         assertEquals(listOf("a", "mine"), loaded.projects.map { it.id })
         assertEquals(listOf("Roof"), loaded.unavailableProjects)
         assertEquals(4, loaded.summary.habitCount)
+    }
+
+    @Test fun `habits switched off add no numbers and leave the project available`() = runTest {
+        val server = server().apply {
+            refusals[HABITS_OF_ROOF] = HttpStatusCode.Forbidden to refusal("app_module_disabled")
+        }
+
+        val loaded = load(server)
+
+        assertEquals(emptyList(), loaded.unavailableProjects)
+        assertEquals(listOf("a", "mine", "b"), loaded.projects.map { it.id })
+        assertEquals(4, loaded.summary.habitCount)
+        assertEquals(4 to 2, loaded.summary.habitsScheduledToday to loaded.summary.habitsDoneToday)
+    }
+
+    @Test fun `the numbers of habits are the own ones when every shared project has them switched off`() = runTest {
+        val server = server().apply {
+            refusals["GET /api/habits"] = HttpStatusCode.Forbidden to refusal("app_module_disabled")
+        }
+
+        val loaded = load(server)
+
+        assertEquals(emptyList(), loaded.unavailableProjects)
+        assertEquals(listOf("a", "mine", "b"), loaded.projects.map { it.id })
+        assertEquals(own.summary, loaded.summary)
+    }
+
+    @Test fun `any other refusal of the habits names the project`() = runTest {
+        listOf(
+            HttpStatusCode.Forbidden to "forbidden",
+            HttpStatusCode.NotFound to "not_found",
+            HttpStatusCode.ServiceUnavailable to "unavailable",
+        ).forEach { (status, code) ->
+            val server = server().apply { refusals[HABITS_OF_ROOF] = status to refusal(code) }
+
+            val loaded = load(server)
+
+            assertEquals(listOf("Roof"), loaded.unavailableProjects, "$status $code")
+        }
+    }
+
+    @Test fun `a failed query of pins names the project whose habits are switched off`() = runTest {
+        val server = server().apply {
+            refusals[HABITS_OF_ROOF] = HttpStatusCode.Forbidden to refusal("app_module_disabled")
+            failingRequests += "s2 POST /api/databases/s2-projects/query"
+        }
+
+        val loaded = load(server)
+
+        assertEquals(listOf("Roof"), loaded.unavailableProjects)
+        assertEquals(listOf("a", "mine"), loaded.projects.map { it.id })
     }
 
     @Test fun `a pin the personal answer still holds after sharing counts once, as shared`() = runTest {
