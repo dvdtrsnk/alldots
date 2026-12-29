@@ -177,6 +177,10 @@ iPhone and iPad app; the Mac app differs in this:
   to another tenant and what was lost in all windows and in the pages visited lately
   (`MacMoves`): a moved page is made anew, in the new tenant, once nothing holds it, and a
   lost one goes at once. A new field that takes text is therefore marked with `holdsScreen`.
+  A page of an item of a shared space that is gone leaves the pages visited lately, and the
+  title kept of it is emptied in every page of a tab, a history or a closed tab that is not
+  in front; the shell tells the shared layer which items it keeps a name of
+  (`LostSpacesModel.keepsNames(of:)`), and the next connect reads those that may be gone.
 - A command of the page in front wins over an item of the menu bar with the same
   keys. The commands of a page go with its view (`MacPageContext.removeCommands`), and they
   rest while a panel of the shell, a sheet or another window is in front; ⌘⌫ and ⌘ with an
@@ -457,8 +461,11 @@ moves that came since it was opened (`AppDestination.moved(by:)`);
 presents, so its `top`, `presented` and `holds(space:)` answer current addresses.
 Every destination is drawn by `MovedDestination`, which shows the current address
 unless a view of the screen holds it (`ScreenHold`, `holdsScreen(_:)`: typed text
-that is not sent, or an open sheet of the screen) and then exchanges it when the
-hold ends; until then the old screen goes on working, its writes follow the item
+that is not sent, the title of a page of notes while it has the keyboard, or an
+open sheet of the screen) or a write of it is on its way (`tellsScreenWrites(_:)`,
+which Podrobnosti, the item page and the meeting page answer from their state). It
+exchanges it one turn after neither holds, and waits for a write two seconds at
+most; until then the old screen goes on working, its writes follow the item
 and its reads answer `UNAVAILABLE` over what it shows. A first read of an old
 address answers `410`, on which the client emits the move again. The pages of a
 project's tasks and of an event's details keep their screen when only the tenant
@@ -544,6 +551,9 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   remembers the last one, and a person who is someone else than it gets the same removal before anything is
   planned, so a missed sign-out cannot leave one person's alarms for the next. A person who signs in asks APNs for
   the device's token again. The alarms of the debug tool are the one thing it keeps, as `PlanSleepAlarms` does.
+- Lost space: the iPhone, iPad and Mac apps remove the delivered notifications of a space the person lost, those whose
+  payload names it in `space_id` or in the `space` of its link (`DeviceNotifications.belongs`); a notice that names no
+  space stays.
 - Debug shortcut triggers: the debug alarm screen posts a local notification at a chosen moment whose body ends with
   a code in parentheses, as the sleep plan's shortcut triggers do, so a shortcut can be tried without moving a night.
   The codes (`D-1` to `D-6`, `DebugTriggerPlan` in CoreKit) and the identifier prefix `debugtrigger.` have a form no
@@ -643,9 +653,12 @@ A `spaces` frame (the list, a role in it or the invitations changed) reads the l
 back or is lost is settled, then makes every kept answer stale, replays the queue, makes the warm-up due and raises every
 topic of the personal tenant and of each listed space; a list that cannot be read is read again with the backoff of a
 reconnect. A `doc:moved` frame records the move (`AuthenticatedApi.moved`), makes the answers of the tenant it left that
-name the item stale, raises the open note and `ITEMS` in both tenants. `SyncSDK` offers two flows: `movedItems` (each
-item learned to be in another tenant, with `everything` for a whole shared project that came back) and `goneSpaces` (the
-projects the person lost, not one that came back). `LostSpacesModel` of CoreKit relays both on Apple; the Android app,
+name the item stale, raises the open note and `ITEMS` in both tenants. `SyncSDK` offers three flows: `movedItems` (each
+item learned to be in another tenant, with `everything` for a whole shared project that came back), `goneSpaces` (the
+projects the person lost, not one that came back) and `goneItems` (each item of a space the server says is gone: a frame
+names it as deleted, or a read of the item answers `404`, never `410`). After a connect the items given to
+`keepsNamesOf` are read, those the catch-up named or all of a space whose changes it could not tell, and one whose read
+got no answer is read again at the next connect. `LostSpacesModel` of CoreKit relays them on Apple; the Android app,
 which starts no socket, follows neither.
 Reads made inside `AuthenticatedApi.batched` (the warm-up's task lists, calendar windows and agenda page, and a shared
 project's projects) go out together as `POST /api/batch-read` (`BatchedReads`), which takes a database query or facet

@@ -85,6 +85,25 @@ class DeviceNotificationsTest {
             zone = { TimeZone.UTC },
         )
 
+    @Test fun `only what names a lost space belongs to it`() {
+        val notifications = notifications()
+        fun reminder(kind: DeviceReminderKind, space: String?) = notifications.payload(
+            DeviceReminder("r", kind, "i1", "Plan", "2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z", space),
+        )
+        val cases = listOf(
+            "event reminder of the space" to reminder(DeviceReminderKind.EVENT, "s1") to true,
+            "task reminder of the space" to reminder(DeviceReminderKind.TASK, "s1") to true,
+            "push whose link names it" to mapOf("link_href" to "/?page=project&id=p1&space=s1") to true,
+            "personal reminder" to reminder(DeviceReminderKind.TASK, null) to false,
+            "reminder of another space" to reminder(DeviceReminderKind.EVENT, "s2") to false,
+            "removed or ended sharing" to mapOf("link_href" to "/?page=projects") to false,
+        )
+
+        for ((named, belongs) in cases) {
+            assertEquals(belongs, notifications.belongs(named.second, "s1"), named.first)
+        }
+    }
+
     @Test fun `a registered token is reported and its subscription kept`() = runTest {
         assertTrue(notifications().register("ab12", ApnsEnvironment.SANDBOX, AppPlatform.IOS))
         assertEquals("sub-1", storage.load())

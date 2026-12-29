@@ -139,6 +139,9 @@ internal class FakeSyncServer(val port: Int) {
     /** The spaces whose shared project came back to the person: a read of an item of one of them answers `410`. */
     val returned = ConcurrentHashMap.newKeySet<String>()
 
+    /** What a read of the item of a space with this id answers, in place of the answers above. */
+    val itemStatuses = ConcurrentHashMap<String, HttpStatusCode>()
+
     /** Answers every write of an item and of a page with a server error. */
     @Volatile var writesDown = false
 
@@ -253,6 +256,9 @@ internal class FakeSyncServer(val port: Int) {
         get("/api/spaces/{space}/api/items/{item}") {
             val space = call.parameters["space"].orEmpty()
             if (itemStallMillis > 0) delay(itemStallMillis)
+            itemStatuses[call.parameters["item"]]?.let { status ->
+                return@get call.respondText("{}", ContentType.Application.Json, status)
+            }
             if (space !in returned) return@get call.respond(HttpStatusCode.NotFound)
             val item = "10000000-0000-4000-8000-000000000001"
             val body = """{"error":{"code":"item_moved","details":{"itemId":"$item","spaceId":null}}}"""

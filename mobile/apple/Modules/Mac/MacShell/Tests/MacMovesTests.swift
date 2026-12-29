@@ -187,6 +187,28 @@ final class MacMovesTests: MacFollowTestCase {
         XCTAssertEqual(back.first?.current.destination, shared)
     }
 
+    func testAGoneItemLeavesThePagesVisitedAndItsNameTheTabsBehind() async throws {
+        let gone = MacDestination.note(itemId: "a", spaceId: "s")
+        let other = MacDestination.note(itemId: "b", spaceId: "s")
+        let window = makeWindow(gone)
+        window.current.context.describe(title: "Secret", icon: nil)
+        window.newTab(other)
+        window.current.context.describe(title: "Kept", icon: nil)
+        let inFront = makeWindow(gone)
+        inFront.current.context.describe(title: "Secret", icon: nil)
+        let named = SpaceItem(spaceId: "s", itemId: "a")
+        try await wait { lost.namedItems.contains(named) }
+
+        lost.send(named)
+        try await wait { window.tabs[0].pages.current.context.title == nil }
+
+        XCTAssertEqual(shell.recents.pages.map(\.destination), [other])
+        XCTAssertEqual(MacRecents(defaults: defaults).pages.map(\.destination), [other])
+        XCTAssertNil(window.snapshot.tabs[0].pages[0].title)
+        XCTAssertEqual(window.snapshot.tabs[1].pages[0].title, "Kept")
+        XCTAssertEqual(inFront.current.context.title, "Secret")
+    }
+
     private func stubbed(_ window: MacWindowModel) -> StubWindow {
         let stub = StubWindow()
         window.nativeWindow = { stub }

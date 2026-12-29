@@ -1,9 +1,10 @@
 import AppKit
+import Combine
 import CoreKit
 import MacKit
 
-/// Keeps every window and the pages visited lately on what moved to another tenant, and takes a lost project out of
-/// them. A moved page is replaced once nobody types in it; a lost one goes at once.
+/// Keeps every window and the pages visited lately on what moved to another tenant, and takes a lost project and the
+/// name of a gone item out of them. A moved page is replaced once nobody types in it; a lost one goes at once.
 @MainActor
 final class MacMoves {
 
@@ -21,6 +22,7 @@ final class MacMoves {
     private var writingSince: [UUID: ContinuousClock.Instant] = [:]
     private var passes: Task<Void, Never>?
     private var observations: [Task<Void, Never>] = []
+    private var visits: AnyCancellable?
 
     // MARK: - Init
     init(lostSpaces: any LostSpacesModel) {
@@ -28,19 +30,32 @@ final class MacMoves {
     }
 
     // MARK: - Methods
-    /// Asks for both streams before it returns, so that nothing that happens from here on is missed.
+    /// Asks for the streams before it returns, so that nothing that happens from here on is missed.
     func follow(_ shell: MacShellModel) {
         self.shell = shell
         let moved = lostSpaces.moved()
         let lost = lostSpaces.ids()
+        let gone = lostSpaces.goneItems()
         observations = [
             Task { [weak self] in
                 for await item in moved { self?.add(item) }
             },
             Task { [weak self] in
                 for await spaceId in lost { self?.lose(spaceId) }
+            },
+            Task { [weak self] in
+                for await item in gone { self?.forget(item) }
             }
         ]
+        visits = shell.recents.$pages.sink { [weak self] pages in
+            MainActor.assumeIsolated { self?.tellNames(recents: pages) }
+        }
+    }
+
+    /// Tells which items of shared spaces a name is kept of, so that the app hears when one of them is gone.
+    func tellNames() {
+        guard let shell else { return }
+        tellNames(recents: shell.recents.pages)
     }
 
     func end() {
@@ -154,5 +169,52 @@ private extension MacMoves {
         for window in showing where !(window.sharing.map { projects.contains($0.id) } ?? false) {
             window.lostNotice = MacLostNotice(names: (window.lostNotice?.names ?? []) + [name])
         }
+    }
+}
+
+// MARK: - Gone
+private extension MacMoves {
+
+    /// `recents` is passed in: the list is published before the property holds it.
+    func tellNames(recents: [MacRecents.Page]) {
+        guard let shell else { return }
+        let titled = shell.openWindows.flatMap(\.allEntries).filter { $0.context.title != nil }
+        let destinations = recents.map(\.destination) + titled.map(\.destination)
+        lostSpaces.keepsNames(of: Set(destinations.flatMap(\.spaceItems)))
+    }
+
+    func forget(_ item: SpaceItem) {
+        guard let shell else { return }
+        shell.recents.change { $0.spaceItems.contains(item) ? .goes : .stays }
+        for window in shell.openWindows {
+            let front = window.frontContexts
+            let behind = window.allEntries.filter { page in
+                page.destination.spaceItems.contains(item) && !front.contains { $0 === page.context }
+            }
+            guard !behind.isEmpty else { continue }
+            behind.forEach { $0.context.forgetTitle() }
+            // The window is stored with the titles of its pages.
+            window.objectWillChange.send()
+        }
+    }
+}
+
+// MARK: - Items of a page
+private extension MacDestination {
+
+    /// The items of a shared space the page is of; none for a page of the person's own.
+    var spaceItems: [SpaceItem] {
+        guard let spaceId else { return [] }
+        let ids: [String?] = switch self {
+        case .item(_, let id, _), .collectionItem(let id, _, _): [id]
+        case .meeting(let eventId, _): [eventId]
+        case .note(let itemId, _, _, _): [itemId]
+        case .transcript(let recordingId, _): [recordingId]
+        case .projectAgent(let projectId, _), .projectMail(let projectId, _, _): [projectId]
+        case .collection(let target, _): [target.ownerItemId, target.filteredItemId]
+        case .start, .inbox, .journal, .calendar, .invitations, .tasks, .mail, .mailThread, .mailCompose,
+             .projectMailSignals, .semp, .habits, .habit, .sleep, .recordings, .trash, .settings, .pending: []
+        }
+        return ids.compactMap { id in id.map { SpaceItem(spaceId: spaceId, itemId: $0) } }
     }
 }

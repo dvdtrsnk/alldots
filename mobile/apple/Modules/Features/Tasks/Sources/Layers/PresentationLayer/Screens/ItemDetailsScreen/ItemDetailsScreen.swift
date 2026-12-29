@@ -101,6 +101,7 @@ struct ItemDetailsScreen<Principal: View>: View {
             dismiss: { viewModel.send(.dismissMove) }
         )
         .holdsScreen(holds)
+        .tellsScreenWrites { [viewModel] in viewModel.isWriting }
         .alert(
             Text("tasks.notice.title", bundle: .module),
             isPresented: noticeShown,

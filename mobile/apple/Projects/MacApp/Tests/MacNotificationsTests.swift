@@ -56,6 +56,18 @@ final class MacNotificationsTests: XCTestCase {
         XCTAssertEqual(service.reads, reads)
     }
 
+    func testALostSpaceRemovesItsShownNotificationsOnly() async {
+        center.shown = [
+            LocalNotification(identifier: "lost", title: "", body: "", userInfo: ["space_id": "s1"], date: .now),
+            LocalNotification(identifier: "other", title: "", body: "", userInfo: ["space_id": "s2"], date: .now),
+            LocalNotification(identifier: "own", title: "", body: "", userInfo: [:], date: .now)
+        ]
+
+        await notifications.removeDelivered(ofSpace: "s1")
+
+        XCTAssertEqual(center.removed, ["lost"])
+    }
+
     func testAnotherPersonGetsTheRemindersOfTheOneBeforeRemoved() async throws {
         defaults.set("https://s.example|old@b.cz", forKey: "cz.alldots.notifications.owner")
         center.held = ["reminder.old": Self.notification("reminder.old")]

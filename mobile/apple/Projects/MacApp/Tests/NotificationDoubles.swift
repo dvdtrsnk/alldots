@@ -33,6 +33,8 @@ final class ServiceDouble: DeviceNotificationService, AppPreferencesService {
 
     func userInfo(of reminder: DeviceReminder) -> [String: String] { ["id": reminder.itemId] }
 
+    func belongs(_ payload: [String: String], toSpace spaceId: String) -> Bool { payload["space_id"] == spaceId }
+
     func resync(of payload: [String: String]) -> DeviceResync? { nil }
 
     // MARK: - AppPreferencesService
@@ -68,11 +70,15 @@ final class CenterDouble: LocalNotificationCenter {
         MainActor.assumeIsolated { identifiers.forEach { held[$0] = nil } }
     }
 
-    func delivered() async -> [LocalNotification] { [] }
+    /// What Notification Center shows, and what was removed from it.
+    var shown: [LocalNotification] = []
+    private(set) var removed: [String] = []
+
+    func delivered() async -> [LocalNotification] { shown }
 
     nonisolated func removeAllDelivered() {}
 
-    nonisolated func removeDelivered(_ identifiers: [String]) {}
+    func removeDelivered(_ identifiers: [String]) { removed += identifiers }
 
     func schedule(_ notification: LocalNotification) async {
         scheduled.append(notification.identifier)

@@ -50,6 +50,13 @@ final class LostSpacesBridgeTests: XCTestCase {
         )
     }
 
+    func testAGoneItemIsMapped() {
+        XCTAssertEqual(
+            SharedLostSpaces.value(SharedSDK.SpaceItemRef(spaceId: "s1", itemId: "i1")),
+            SpaceItem(spaceId: "s1", itemId: "i1")
+        )
+    }
+
     func testTheNameOfALostProjectIsTheOneTheModelKnowsElseNone() throws {
         let shared = try XCTUnwrap(isolatedFactory().makeLostSpaces() as? SharedLostSpaces)
         let scripted = ScriptedLostSpaces()
