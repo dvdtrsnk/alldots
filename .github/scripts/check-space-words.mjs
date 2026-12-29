@@ -53,7 +53,10 @@ export function appleTexts(file, source) {
     throw new CheckError(`${file}: the catalog cannot be read: no sourceLanguage and strings`);
   }
   return Object.entries(catalog.strings).flatMap(([key, entry]) => {
-    const localizations = isRecord(entry?.localizations) ? entry.localizations : {};
+    if (!isRecord(entry) || (entry.localizations !== undefined && !isRecord(entry.localizations))) {
+      throw new CheckError(`${file}: the catalog cannot be read: the entry '${key}' has another shape`);
+    }
+    const localizations = entry.localizations ?? {};
     const texts = Object.entries(localizations).flatMap(([language, localization]) =>
       stringUnits(localization).map((text) => ({ file, key, language, text })),
     );
@@ -67,11 +70,12 @@ export function appleTexts(file, source) {
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
-const decodeEntities = (text) =>
+const decodeEntities = (text, broken) =>
   text.replace(/&(#x[0-9a-fA-F]+|#\d+|\w+);/g, (whole, name) => {
-    if (name.startsWith("#x")) return String.fromCodePoint(parseInt(name.slice(2), 16));
-    if (name.startsWith("#")) return String.fromCodePoint(Number(name.slice(1)));
-    return ENTITIES[name] ?? whole;
+    if (!name.startsWith("#")) return ENTITIES[name] ?? whole;
+    const code = name.startsWith("#x") ? parseInt(name.slice(2), 16) : Number(name.slice(1));
+    if (code > 0x10ffff) throw broken(`an invalid character reference ${whole}`);
+    return String.fromCodePoint(code);
   });
 
 /** The escapes of a string literal; an escaped letter would otherwise join the word that follows it. */
@@ -81,7 +85,8 @@ const unescapeLiteral = (text) =>
     return escape === "n" || escape === "t" || escape === "r" ? " " : escape;
   });
 
-const XML_TOKEN = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([\w:.-]+)((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)|(<)/g;
+const XML_TOKEN =
+  /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([\w:.-]+)((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)|(<)/g;
 
 /** The `string`, `string-array` item and `plurals` item texts of a resource file, without markup. */
 export function androidTexts(file, source, language) {
@@ -92,7 +97,7 @@ export function androidTexts(file, source, language) {
   for (const [, cdata, closing, tag, attributes, selfClosing, chars, stray] of source.matchAll(XML_TOKEN)) {
     if (stray !== undefined) throw broken("a stray '<'");
     if (cdata !== undefined || chars !== undefined) {
-      if (current) current.text += cdata ?? decodeEntities(chars);
+      if (current) current.text += cdata ?? decodeEntities(chars, broken);
       continue;
     }
     if (tag === undefined) continue;
@@ -104,7 +109,8 @@ export function androidTexts(file, source, language) {
       }
       continue;
     }
-    const name = /\bname\s*=\s*"([^"]*)"/.exec(attributes)?.[1];
+    const quoted = /\bname\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes);
+    const name = quoted?.[1] ?? quoted?.[2];
     const parent = open.at(-1);
     const isString = tag === "string" && parent?.tag === "resources";
     const isItem = tag === "item" && (parent?.tag === "string-array" || parent?.tag === "plurals");

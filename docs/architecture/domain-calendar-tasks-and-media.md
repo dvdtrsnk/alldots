@@ -15,7 +15,8 @@ agents, approvals and the AI gateway in [agents-approvals-and-ai.md](agents-appr
 ### Tenancy
 
 - Calendars, Events and invitations are private to their tenant: no query reads or writes two tenants, and no calendar is
-  shared. An Event of a member comes into a space with its project, or through a merge with an Event the space has.
+  shared. An Event of a member comes into a space with its project, by a move of the Event into a shared project
+  (*A single item* in `tenancy-and-security.md`), or through a merge with an Event the space has.
   Sharing a project moves its Events with their ids in one transaction over both tenants (*Events of a shared project*).
   A merge (*Merge proposals*) uses each tenant in transactions of its own, and so does confirming an Inbox card into a
   space (*Confirming a card into a space* in `domain-mail-and-inbox.md`), which creates the card's Events, Tasks, People
@@ -23,8 +24,8 @@ agents, approvals and the AI gateway in [agents-approvals-and-ai.md](agents-appr
 - Meetings arrive by email invitation (iMIP, `calendar/invitationIngestAction.ts`), except for an internet account
   with Calendars on, whose invitations come from its synced calendars (`calendar/sync/syncedInvitations.ts`) and whose
   e-mails the iMIP ingest skips; external calendars arrive by ICS subscription (`calendar/subscribedEventsImport.ts`), read-only, and through internet accounts, synced both ways.
-  Each stays inside one tenant until a member shares its project where *Events of a shared
-  project* lets it move, or it is merged with an Event of a space.
+  Each stays inside one tenant until a member moves it into a shared project, with its project or alone, where
+  *Events of a shared project* lets it move, or it is merged with an Event of a space.
 - An internet account's calendar is a Calendars row of `kind` `account` linked to its Mailboxes item by the
   `Calendars.account` ↔ `Mailboxes.calendars` relation (one-to-many). Its remote identity lives in tenant side tables
   keyed by item: `calendar_remote_state` (per calendar: `remote_id`, `remote_url`, `sync_token`, `ctag`,
@@ -131,7 +132,7 @@ mail names.
 
 - An Event's `date`, `timeFrom`, `endDate` and `timeTo` are wall-clock values in its `timeZone` (an IANA name);
   without one, in the tenant's zone (`getCalendarClock`). All-day days are not zoned. A timed Event that moves
-  with a shared project carries its zone there, because the space's may be another (*Calendar bindings*), and so does one
+  with a shared project carries its zone there, because the space's may be another (*Events of a shared project*), and so does one
   an Inbox card creates in a space whose zone is another. A Task has no zone; a card's timed Task is converted to the
   space's (*Confirming a card into a space* in `domain-mail-and-inbox.md`).
 - `timeZone`, `recurrenceRule`, `exceptionDates` and `recurrenceId` are the provider fields of a synced Event:
@@ -865,6 +866,11 @@ mail names.
     Events; every other write clears it, and no route or export answers it), which then follows the copy, also when the
     value is gone there: the series first, whose value its occurrence items take over (*Event series and occurrences*), then each
     paired exception the value of its own copy, an empty one included. Of two copies, the first with a value counts.
+  - For pairing and merges, a _plain day_ is an occurrence item without a remote state that is in the series' calendar,
+    has no push that is `pending`, `conflict` or `failed`, and holds only what the series gives its `occurrenceDate`
+    (`readSeriesDays`). Its _edge of its own_ is one the series does not have, on any relation and from either side,
+    the edges to its calendar and to an invitation not counted. A guest is _invited by e-mail_ while the `people` edge
+    has an `invitation` that is not `declined`, sent or not.
   - A copy stays a personal Event, with its remote state and no binding, when it cannot pair as a whole: the Event or a
     live occurrence item has a `transcript`, `actionItems`, `hostedTasks`, `completedTasks` or `files` edge or content
     on its page, the Event or an exception a guest invited by e-mail, or a plain day an edge of its own, the Invitations item linked to the Event has

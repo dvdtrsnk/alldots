@@ -49,8 +49,18 @@ function run(files) {
 }
 
 const found = [
-  ["an Apple text, English, at the start", APPLE, apple({ k: { localizations: { en: unit("Space of Ann") } } }), "k (en): Space of Ann"],
-  ["an Apple text, Czech, at the end", APPLE, apple({ k: { localizations: { en: unit("x"), cs: unit("Do prostoru") } } }), "k (cs): Do prostoru"],
+  [
+    "an Apple text, English, at the start",
+    APPLE,
+    apple({ k: { localizations: { en: unit("Space of Ann") } } }),
+    "k (en): Space of Ann",
+  ],
+  [
+    "an Apple text, Czech, at the end",
+    APPLE,
+    apple({ k: { localizations: { en: unit("x"), cs: unit("Do prostoru") } } }),
+    "k (cs): Do prostoru",
+  ],
   [
     "an Apple plural variation",
     APPLE,
@@ -58,10 +68,34 @@ const found = [
     "k (en): %lld spaces",
   ],
   ["an Apple key that is the text", APPLE, apple({ "Open space": {} }), "Open space (en): Open space"],
-  ["an Android string, English", ANDROID_EN, android('<string name="k">Leave the <b>space</b></string>'), "k (en): Leave the space"],
-  ["an Android string after an escaped line break", ANDROID_EN, android('<string name="k">A\\nspace</string>'), "k (en): A space"],
-  ["an Android array item", ANDROID_CS, android('<string-array name="k"><item>Prostory</item></string-array>'), "k (cs): Prostory"],
-  ["an Android plural item", ANDROID_CS, android('<plurals name="k"><item quantity="other">v %d prostorech</item></plurals>'), "k (cs): v %d prostorech"],
+  [
+    "an Android string, English",
+    ANDROID_EN,
+    android('<string name="k">Leave the <b>space</b></string>'),
+    "k (en): Leave the space",
+  ],
+  [
+    "an Android string after an escaped line break",
+    ANDROID_EN,
+    android('<string name="k">A\\nspace</string>'),
+    "k (en): A space",
+  ],
+  [
+    "an Android array item",
+    ANDROID_CS,
+    android('<string-array name="k"><item>Prostory</item></string-array>'),
+    "k (cs): Prostory",
+  ],
+  [
+    "an Android plural item",
+    ANDROID_CS,
+    android('<plurals name="k"><item quantity="other">v %d prostorech</item></plurals>'),
+    "k (cs): v %d prostorech",
+  ],
+  ["a CDATA string", ANDROID_EN, android('<string name="k"><![CDATA[space]]></string>'), "k (en): space"],
+  ["an entity in a string", ANDROID_EN, android('<string name="k">sp&#97;c&#x65;</string>'), "k (en): space"],
+  ["an escaped letter in a string", ANDROID_EN, android('<string name="k">sp\\u0061ce</string>'), "k (en): space"],
+  ["a single-quoted name", ANDROID_EN, android("<string name='k'>space</string>"), "k (en): space"],
   ["a web text, English", WEB, web('  "k":\n    \'"Spaces" of yours\',', '  "k": "x",'), 'k (en): "Spaces" of yours'],
   ["a web text, Czech", WEB, web('  "k": "x",', '  "k": "Nový prostor",'), "k (cs): Nový prostor"],
   ["a server text, English", SERVER_EN, JSON.stringify({ k: "The space" }), "k (en): The space"],
@@ -79,13 +113,18 @@ for (const [name, file, content, finding] of found) {
 }
 
 const passing = [
-  ["workspace and prostředí", { [SERVER_EN]: JSON.stringify({ k: "workspace" }), [SERVER_CS]: JSON.stringify({ k: "prostředí" }) }],
+  [
+    "workspace and prostředí",
+    { [SERVER_EN]: JSON.stringify({ k: "workspace" }), [SERVER_CS]: JSON.stringify({ k: "prostředí" }) },
+  ],
   ["a key with the word", { [SERVER_EN]: JSON.stringify({ "space.title": "Shared project" }) }],
   ["arguments", { [SERVER_EN]: JSON.stringify({ k: "Join {space} of {spaceName} %@" }) }],
   [
     "a comment and a key of messages.ts",
     { [WEB]: web('  // the space\n  /* a space */\n  "space.k": "x",', '  "space.k": "y",', "// space\n") },
   ],
+  ["a server catalog of tests", { "backend/packages/data/src/__tests__/i18n/en.json": JSON.stringify({ k: "space" }) }],
+  ["a self-closing Android string", { [ANDROID_EN]: android('<string name="e" /><string name="k">x</string>') }],
   ["a comment of an Android file", { [ANDROID_EN]: android('<!-- the space --><string name="k">x</string>') }],
   [
     "an allowed text",
@@ -119,7 +158,30 @@ const failing = [
   ["no server catalog", { [SERVER_EN]: null, [SERVER_CS]: null }, /^Server: no catalog is tracked/],
   ["catalogs without a text", { [SERVER_EN]: "{}", [SERVER_CS]: "{}" }, /^Server: the catalogs hold no text/],
   ["a broken Apple catalog", { [APPLE]: "{" }, /xcstrings: the catalog cannot be read/],
-  ["a broken Android file", { [ANDROID_EN]: "<resources><string name='k'>x</resources>" }, /strings\.xml: the catalog cannot be read/],
+  [
+    "a broken Android file",
+    { [ANDROID_EN]: "<resources><string name='k'>x</resources>" },
+    /strings\.xml: the catalog cannot be read/,
+  ],
+  ["an Apple catalog without strings", { [APPLE]: '{"sourceLanguage":"en"}' }, /no sourceLanguage and strings/],
+  [
+    "an Apple entry of another shape",
+    { [APPLE]: apple({ k: { localizations: [] } }) },
+    /the entry 'k' has another shape/,
+  ],
+  ["a stray '<' in an Android file", { [ANDROID_EN]: android("a < b") }, /stray '<'/],
+  ["an Android element left open", { [ANDROID_EN]: "<resources>" }, /<resources> is not closed/],
+  [
+    "a character reference out of range",
+    { [ANDROID_EN]: android('<string name="k">&#xFFFFFFFF;</string>') },
+    /strings\.xml: .*invalid character reference/,
+  ],
+  [
+    "a constant left open",
+    { [WEB]: 'export const en = {\n};\nexport const cs = {\n  "k": "x",\n' },
+    /'cs' is not closed/,
+  ],
+  ["a web entry without a colon", { [WEB]: web('  "k" "x",', '  "k": "x",') }, /an entry of 'en'/],
   ["a broken server catalog", { [SERVER_CS]: "[1]" }, /cs\.json: the catalog cannot be read/],
   ["a missing constant", { [WEB]: "export const en = {\n};\n" }, /another shape.*no 'export const cs/],
   [
