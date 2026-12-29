@@ -16,7 +16,7 @@
   relation writes (`docs/architecture/data-model-and-writes.md`, *One write path*).
  
 - Production holds the owner's real data, so `0001_baseline.sql` (comments included) and
-  what the seed stores are frozen. An edit of either, a second migration file, a backfill,
+  the data the seed and the module manifests store are frozen. A change of either, a second migration file, a backfill,
   a data cutover, a conversion of stored data, a reconcile of already seeded tenants, or a
   compatibility shim or reader branch for data an older version wrote is medium unless the
   issue records the owner's consent to it (`docs/architecture/migrations-and-seeding.md`).

@@ -12,9 +12,9 @@ runtime DDL through security-definer functions are in
 
 Production holds the owner's real data, and that data must survive every later version:
 
-- The schema is one file, `backend/packages/data/src/db/migrations/0001_baseline.sql`. The file and
-  what the seed (`backend/packages/data/src/seed/`) and the module manifests store are frozen: no
-  change edits them, comments included.
+- The schema is one file, `backend/packages/data/src/db/migrations/0001_baseline.sql`. The file
+  (comments included) and the data the seed (`backend/packages/data/src/seed/`) and the module
+  manifests store are frozen: no change alters them. Code of the seed may change when it stores the same.
 - Production records the hash of the baseline its database was created from and refuses a deploy
   with another one ([delivery-and-operations.md](delivery-and-operations.md#deploy)).
   `alldots-deploy prod reset-database` would destroy the data and is never the way.
@@ -139,7 +139,7 @@ existence check:
 - Names come from the Inbox catalog in the tenant user's locale at seeding time; a later locale
   change does not rename a seeded type.
 - A module adds a default by appending a row with a new key to `DEFAULT_INBOX_TYPES`. The next deploy
-  writes it to every existing tenant, so it is a change of stored data and needs the owner's consent
+  writes it to every existing personal tenant, so it is a change of stored data and needs the owner's consent
   ([One baseline, no versions](#one-baseline-no-versions)).
 
 ## Deploy-time tenant work

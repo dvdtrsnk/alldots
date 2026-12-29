@@ -29,7 +29,7 @@ read by the deploy-time tenancy verifier (`src/db/tenancyInvariants.ts`).
 
 ## Changing the schema
 
-`0001_baseline.sql` and what the seed stores are not edited. A change that cannot do without it needs
+`0001_baseline.sql` and the data the seed and the module manifests store do not change. A change that cannot do without it needs
 the owner's consent first and then follows
 [the rules](../architecture/migrations-and-seeding.md#one-baseline-no-versions).
 
