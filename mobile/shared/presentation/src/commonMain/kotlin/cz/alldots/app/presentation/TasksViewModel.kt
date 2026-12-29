@@ -632,11 +632,11 @@ class TasksViewModel internal constructor(
                         undo = itemUndo.delete(created.kind, created.id),
                         redo = itemUndo.restore(created.id),
                     )
-                    if (draft.assignees == null && tenant != Tenant.Personal) defaulted += created.id
+                    if (draft.assignees == null && created.tenant != Tenant.Personal) defaulted += created.id
                     load(Load.QUIET)
                     emit(
                         if (action.openDetails) {
-                            TasksEffect.OpenDetails(created.id, tenant.spaceId)
+                            TasksEffect.OpenDetails(created.id, created.tenant.spaceId)
                         } else {
                             TasksEffect.Added
                         },

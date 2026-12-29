@@ -50,13 +50,20 @@ internal class Parents(
     val failure: RepositoryResult.Failure? = null,
 )
 
-/** One tenant a list reads: the request it asks, in its own database. */
+/**
+ * One tenant a list reads: the request it asks, in its own database. The read of a [required] one fails the list, which
+ * is the one of the tenant the list is read in; its choices go by its own ids.
+ */
 internal class Source(
     val tenant: Tenant,
     val project: SharedProject?,
     val databaseId: String,
     val query: CollectionQuery,
-)
+    val required: Boolean = tenant == Tenant.Personal,
+) {
+    /** This source asked for [query] instead. */
+    fun asking(query: CollectionQuery) = Source(tenant, project, databaseId, query, required)
+}
 
 /** Where a tenant's next items are: the server's [cursor] of the page taken from last, and how many of it are taken. */
 @Serializable
@@ -225,11 +232,11 @@ internal class MergedPages(
         val failed: Set<Source>,
         /** The shared projects that answered their page and not a read for the parents of its items. */
         val unnamed: List<String> = emptyList(),
-        /** Why [readAll] could not read on, where the personal page failed. */
+        /** Why [readAll] could not read on, where a required page failed. */
         val failure: RepositoryResult.Failure? = null,
     )
 
-    /** A page of each of [sources] from its position; a failed personal page fails the whole. */
+    /** A page of each of [sources] from its position; a failed required page fails the whole. */
     private suspend fun readPages(
         database: CollectionDatabase,
         sources: List<Source>,
@@ -251,7 +258,7 @@ internal class MergedPages(
         readable.zip(answers).forEach { (source, answer) ->
             when (val page = answer.decode<CollectionItemPageDto>()) {
                 is RepositoryResult.Failure -> {
-                    if (source.tenant == Tenant.Personal) return page
+                    if (source.required) return page
                     failed += source
                 }
                 is RepositoryResult.Content -> {
@@ -299,7 +306,7 @@ internal class MergedPages(
         while (positions.isNotEmpty()) {
             val active = sources.filter { it.tenant.key() in positions }
             val paged = active.map {
-                Source(it.tenant, it.project, it.databaseId, it.query.copy(limit = QUERY_ALL_PAGE))
+                Source(it.tenant, it.project, it.databaseId, it.query.copy(limit = QUERY_ALL_PAGE), it.required)
             }
             val read = when (val page = readPages(database, paged, positions, asRead)) {
                 is RepositoryResult.Failure -> return Pages(items, emptyMap(), sources.toSet(), failure = page)

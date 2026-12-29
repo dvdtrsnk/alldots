@@ -1164,7 +1164,12 @@ offline state. In a space a queued change of an item, a single relation, a repet
 closes a task in an event keeps the values its person saw (`QueuedWrite.before` and `over`, `SeenValues`) and is written only while the server still holds them
 (`ValueComparison`); otherwise the other member's value stays and the change is listed among the refused ones with both
 values (`docs/adr/2026-12-25-mobile-in-a-space-the-last-writer-does-not-win.md`). The command takes no version
-(`docs/adr/2026-12-25-mobile-a-command-that-closes-a-task-in-an-event-is-compared-without-a-version.md`). A read that asks for an answer while
+(`docs/adr/2026-12-25-mobile-a-command-that-closes-a-task-in-an-event-is-compared-without-a-version.md`). A `PATCH` of an item
+queued in the personal tenant with `ifVersion`, whose item was shared before it went out and which the server refuses as
+stale, is compared too; other writes of the personal tenant go out as they are. It goes out while the item has the
+version the device's last acknowledged write of it left (any the personal tenant answered, otherwise one made on a
+version alone), and else key by key where the server holds nothing, the same value or what an acknowledged write of the
+device stored, a status it only found set not counted (`Acknowledged`). A read that asks for an answer while
 it is being read again behind has the request sent once more when a change overtook it, so the windows learn of the
 change (`ReadingAgain` in `OfflineLayer`)
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
@@ -1241,9 +1246,9 @@ An item can move between the person's tenant and a space while the device holds 
 (`docs/adr/2026-12-26-mobile-a-waiting-change-keeps-its-address-and-its-text-is-listed.md`). A queued write is never
 rewritten for that: it goes out to the address it was made with, and the header `X-Alldots-Space` of the answer tells
 where the item is now. A read of a moved item answers `410 item_moved`: the kept answer is forgotten, the move is told
-on `AuthenticatedApi.movedItems` and the read fails as `UNAVAILABLE`. Three reads go after the item instead: a page's,
-whose kept page moves with it, the queue's read of the item of a stale change, and those of a step of undo or redo
-(`FollowsMovedItems`). `KeptMoves` holds the moves the process learned; what must outlive it is on the queued write
+on `AuthenticatedApi.movedItems` and the read fails as `UNAVAILABLE`. Four reads go after the item instead: a page's,
+whose kept page moves with it, the queue's read of the item of a stale change, those of a step of undo or redo and the
+read of a task just created, which the server may have made in the space of its project (`FollowsMovedItems`). `KeptMoves` holds the moves the process learned; what must outlive it is on the queued write
 (`movedTo`, `shownIn`) and in the tenant of the page file.
 
 A space's recordings, recorder and transcripts are served from the space
@@ -1402,7 +1407,8 @@ The calendar merges the tenants of the person on the device
 `MergedCalendarAgendaRepository` and `MergedCalendarCatalogRepository` (`shared/data`) read the personal tenant and each
 active space through the tenant's own repository, so each answer is kept per tenant, and with an active space the reads
 of all of them, the projects of each among them, go out many in one `POST /api/batch-read` (`batched`). The window and
-the agenda merge the entries by time; the calendars list holds the personal calendars first and then each space's. A
+the agenda merge the entries by time; the calendars list holds the personal calendars first and then each space's. A page of the agenda lists nothing after the last
+entry read of a tenant with a further page and holds it for a later one. A
 failed personal read fails the screen; a space whose read fails is left out and named in `unavailableSpaces`. A space is named by its project in the calendar, the agenda and the calendars list, and an item two tenants
 answer is shown as the space has it; `ItemTenants` learns where each item read is. An entry of a space has the color of the person's area
 of its project, else the one it was answered with, else the project's (the merged project tree), and an event without
@@ -1709,7 +1715,7 @@ What a list of the person reads besides their own items, without a shared projec
 | all projects, and a project's subprojects | every shared project |
 | all events, files, people, companies, health records | every shared project |
 | related to a person, company, file or health record that has a copy in a shared project | the projects with a copy, for the copy |
-| related to a personal project, subprojects included | the shared projects standing below it |
+| related to a project, personal or shared, subprojects included | the shared projects standing below it |
 | everything else | none |
 
 A screen of a shared project merges its list of projects with the personal tenant's and every other shared project's,
