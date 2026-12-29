@@ -27,7 +27,8 @@ internal class SharedTargets(private val shared: SharedContent) {
         items: List<CollectionItem>,
         projects: List<SharedProject>,
     ): List<CollectionItem> {
-        val nameless = items.filter { it.tenant == Tenant.Personal }.flatMap { it.nameless() }.distinctBy { it.target.id }
+        val personal = items.filter { it.tenant == Tenant.Personal }
+        val nameless = personal.flatMap { it.nameless() }.distinctBy { it.target.id }
         if (projects.isEmpty() || nameless.isEmpty()) return items
         // A list of a database that holds no copies asks nothing for them: it takes the answer already read.
         val copies = if (database.key in COPIED_DATABASES) shared.copies.copies(anew = false) else shared.copies.kept()

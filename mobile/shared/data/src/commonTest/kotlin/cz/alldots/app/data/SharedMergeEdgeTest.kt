@@ -137,7 +137,8 @@ class SharedMergeEdgeTest {
 
     @Test fun `a link to a shared root has its title and one to a lost root is left out`() = runTest {
         val server = ScriptedTenants().apply {
-            projects = listOf(Shared("s1", "root", name = "Garden"), Shared("s2", "gone"))
+            // The person has lost the space `s2`, so no shared project names its target.
+            projects = listOf(Shared("s1", "root", name = "Garden"))
             val targets = listOf(Ref("root", "projects", "", "s1"), Ref("gone", "projects", "", "s2"))
             add(MINE, Scripted("t", "tasks", mapOf("name" to "t"), mapOf("project" to targets)))
             add("s1", Scripted("root", "projects", mapOf("name" to "Garden")))
