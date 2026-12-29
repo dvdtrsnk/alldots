@@ -1581,6 +1581,7 @@ const onlyMails = (...words: string[]) => ({
 async function addedRows(spaceId: string): Promise<unknown[]> {
   const rows: unknown[] = [];
   for (const table of ["shared_mail_sources", "shared_mail_messages"]) {
+    // The names of this list are what is interpolated.
     const result = await adminPool.query(`SELECT * FROM ${table} WHERE tenant_id = $1 ORDER BY 2, 3, 4`, [spaceId]);
     rows.push(...result.rows);
   }
