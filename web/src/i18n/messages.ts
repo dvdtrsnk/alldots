@@ -346,14 +346,14 @@ export const en = {
   "sharedProjects.confirm.cancel": "Cancel",
   "sharedProjects.end.button": "End the sharing of {project}",
   "sharedProjects.end.confirm":
-    "End the sharing of {project}? The whole project stays yours as an ordinary one, with everything the others added. Only who wrote what and whom a task was assigned to is lost. The project disappears for the others.",
+    "End the sharing of {project}? The whole project stays yours as an ordinary one, with everything the others added. Only who wrote what and whom a task was assigned to is lost. The project disappears for the others, and they are told so.",
   "sharedProjects.end.confirmAction": "End sharing",
   "sharedProjects.end.running": "The sharing is ending. You can close this page, it finishes on its own.",
   "sharedProjects.end.failed": "The sharing could not be ended. The project is still shared, try it again.",
   "sharedProjects.ended": "The sharing of {project} has ended. The project is only yours now.",
   "sharedProjects.leave.button": "Leave the project {project}",
   "sharedProjects.leave.confirm":
-    "Leave the project {project}? It disappears from all your devices. What you added to it stays in the project.",
+    "Leave the project {project}? It disappears from all your devices. What you added to it stays in the project, except your health records, which are removed from it.",
   "sharedProjects.leave.confirmAction": "Leave",
   "sharedProjects.left": "You left the project {project}.",
   "sharedProjects.gone": "The project {project} is no longer available to you here.",
@@ -738,14 +738,14 @@ export const cs: Messages = {
   "sharedProjects.confirm.cancel": "Zrušit",
   "sharedProjects.end.button": "Ukončit sdílení projektu {project}",
   "sharedProjects.end.confirm":
-    "Ukončit sdílení projektu {project}? Celý projekt vám zůstane jako obyčejný, i s tím, co přidali ostatní. Ztratí se jen, kdo co napsal a komu byl úkol přiřazen. Ostatním projekt zmizí.",
+    "Ukončit sdílení projektu {project}? Celý projekt vám zůstane jako obyčejný, i s tím, co přidali ostatní. Ztratí se jen, kdo co napsal a komu byl úkol přiřazen. Ostatním projekt zmizí a dostanou o tom oznámení.",
   "sharedProjects.end.confirmAction": "Ukončit sdílení",
   "sharedProjects.end.running": "Sdílení se ukončuje. Stránku můžete zavřít, dokončí se samo.",
   "sharedProjects.end.failed": "Sdílení se nepodařilo ukončit. Projekt je dál sdílený, zkuste to znovu.",
   "sharedProjects.ended": "Sdílení projektu {project} skončilo. Projekt je teď jen váš.",
   "sharedProjects.leave.button": "Opustit projekt {project}",
   "sharedProjects.leave.confirm":
-    "Opustit projekt {project}? Zmizí vám ze všech zařízení. Co jste do něj přidali, v projektu zůstane.",
+    "Opustit projekt {project}? Zmizí vám ze všech zařízení. Co jste do něj přidali, v projektu zůstane, jen vaše zdravotní záznamy z něj zmizí.",
   "sharedProjects.leave.confirmAction": "Opustit",
   "sharedProjects.left": "Projekt {project} jste opustili.",
   "sharedProjects.gone": "Projekt {project} už tu nemáte k dispozici.",

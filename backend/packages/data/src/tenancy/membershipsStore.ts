@@ -371,7 +371,7 @@ export async function setMembershipRole(
 
 /**
  * Moves a membership whose row the caller holds locked to `left` or `removed`; the row stays. The member's calendar
- * feed link and their active event bindings in the space end with it.
+ * feed link and their active event bindings in the space end with it, and the registered hooks run.
  */
 export async function endMembership(
   client: PoolClient,
