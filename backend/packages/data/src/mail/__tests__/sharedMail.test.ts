@@ -1096,8 +1096,12 @@ describe("the mail of a shared project", () => {
             "my answer",
             "own thread",
           ]);
-          await expect(bodiesAt(answeredPlace.project, ownReader, answeredPlace.space)).rejects.toThrow();
-          await expect(bodiesAt(ownPlace.project, answeredReader, ownPlace.space)).rejects.toThrow();
+          await expect(bodiesAt(answeredPlace.project, ownReader, answeredPlace.space)).rejects.toMatchObject({
+            code: "not_found",
+          });
+          await expect(bodiesAt(ownPlace.project, answeredReader, ownPlace.space)).rejects.toMatchObject({
+            code: "not_found",
+          });
         },
       );
     });
