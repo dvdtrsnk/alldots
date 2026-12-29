@@ -579,15 +579,85 @@ class MergedCalendarsTest {
         }
 
         val first = assertIs<RepositoryResult.Content<CalendarAgendaPage>>(agenda.page(DAY, null)).value
-        assertEquals(listOf("family-1", "team-1", "own-1"), first.entries.map { it.id })
+        // The team was read as far as 09:00 and has more, so the person's 10:00 waits.
+        assertEquals(listOf("family-1", "team-1"), first.entries.map { it.id })
         assertEquals(listOf(null, null, null), listOf(own, family, team).map { it.agendaReads.single() })
 
         val second = assertIs<RepositoryResult.Content<CalendarAgendaPage>>(agenda.page(DAY, first.nextCursor)).value
-        assertEquals(listOf("team-2", "own-2"), second.entries.map { it.id })
-        assertEquals(listOf("own-next"), own.agendaReads.drop(1))
-        assertEquals(listOf("team-next"), team.agendaReads.drop(1))
+        assertEquals(listOf("own-1"), second.entries.map { it.id })
+
+        val third = assertIs<RepositoryResult.Content<CalendarAgendaPage>>(agenda.page(DAY, second.nextCursor)).value
+        assertEquals(listOf("team-2", "own-2"), third.entries.map { it.id })
+        assertEquals(listOf(null, "own-next"), own.agendaReads.drop(1), "The page with the held entry is read again")
+        assertEquals(listOf("team-next", "team-next"), team.agendaReads.drop(1))
         assertEquals(1, family.agendaReads.size, "A tenant at its end is not asked again")
-        assertEquals(null, second.nextCursor)
+        assertEquals(null, third.nextCursor)
+    }
+
+    /** Every page from [DAY] on, each as the ids it lists. */
+    private suspend fun agendaPages(): List<List<String>> {
+        val pages = mutableListOf<List<String>>()
+        var cursor: String? = null
+        do {
+            val page = assertIs<RepositoryResult.Content<CalendarAgendaPage>>(agenda.page(DAY, cursor)).value
+            pages += page.entries.map { it.id }
+            cursor = page.nextCursor
+        } while (cursor != null)
+        return pages
+    }
+
+    private fun pagesOf(vararg pages: List<CalendarEntry>): (String?) -> RepositoryResult<CalendarAgendaPage> = {
+        val at = it?.toInt() ?: 0
+        val next = (at + 1).toString().takeIf { at < pages.lastIndex }
+        RepositoryResult.Content(CalendarAgendaPage(pages[at], next))
+    }
+
+    private fun day(number: Int) = CalendarDay(2026, 12, 20 + number)
+
+    private fun on(id: String, number: Int) = entry(id, day(number))
+
+    @Test fun `no page lists what comes after the last entry read of a tenant with a further page`() = runTest {
+        data class Case(
+            val name: String,
+            val personal: List<List<CalendarEntry>>,
+            val shared: List<List<CalendarEntry>>,
+            val expected: List<List<String>>,
+        )
+        val cases = listOf(
+            Case(
+                "the personal tenant ends its first page on day 5",
+                listOf(listOf(on("own-1", 1), on("own-5", 5)), listOf(on("own-7", 7))),
+                listOf(listOf(on("team-3", 3), on("team-9", 9))),
+                listOf(listOf("own-1", "team-3", "own-5"), listOf("own-7", "team-9")),
+            ),
+            Case(
+                "a page without an entry is read over",
+                listOf(listOf(on("own-1", 1), on("own-2", 2)), emptyList(), listOf(on("own-4", 4))),
+                listOf(listOf(on("team-3", 3))),
+                listOf(listOf("own-1", "own-2"), listOf("team-3", "own-4")),
+            ),
+            Case(
+                "both tenants have further pages",
+                listOf(listOf(on("own-2", 2), on("own-6", 6)), listOf(on("own-8", 8))),
+                listOf(listOf(on("team-1", 1), on("team-4", 4)), listOf(on("team-7", 7))),
+                listOf(listOf("team-1", "own-2", "team-4"), listOf("own-6"), listOf("team-7", "own-8")),
+            ),
+        )
+        cases.forEach { case ->
+            own.agenda = pagesOf(*case.personal.toTypedArray())
+            family.agenda = pagesOf(emptyList())
+            team.agenda = pagesOf(*case.shared.toTypedArray())
+
+            assertEquals(case.expected, agendaPages(), case.name)
+        }
+    }
+
+    @Test fun `a project that fails holds nothing back`() = runTest {
+        own.agenda = pagesOf(listOf(on("own-9", 9)))
+        family.agenda = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        team.agenda = pagesOf(listOf(on("team-3", 3)))
+
+        assertEquals(listOf(listOf("team-3", "own-9")), agendaPages())
     }
 
     @Test fun `an agenda page of a space that fails is left out and named and a personal failure fails the page`() =

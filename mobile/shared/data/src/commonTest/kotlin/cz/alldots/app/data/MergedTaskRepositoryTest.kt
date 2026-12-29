@@ -9,6 +9,11 @@ import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -62,6 +67,39 @@ class MergedTaskRepositoryTest {
 
     private fun queries() =
         recorder.requests.indices.filter { recorder.requests[it].url.encodedPath.endsWith("/query") }
+
+    @Test fun `a task made in the space of a project the device did not know is returned from there`() = runTest {
+        val task = "50000000-0000-4000-8000-000000000001"
+        lateinit var server: Recorder
+        server = sharedProjectsRecorder({ spaces }) { space, path, request ->
+            val database = "db-${space ?: "own"}"
+            val item = """{"id":"$task","databaseId":"$database","version":"1","properties":{"name":"Paint"}}"""
+            when {
+                path == "/api/databases" -> json("""{"databases":[{"id":"$database","key":"tasks"}]}""")
+                path == "/api/schema" -> json("""{"databases":[{"databaseId":"$database","key":"tasks"}]}""")
+                request.method == HttpMethod.Post -> respond(
+                    item,
+                    HttpStatusCode.Created,
+                    headersOf(
+                        HttpHeaders.ContentType to listOf("application/json"),
+                        MOVED_HEADER to listOf(SPACE_A),
+                    ),
+                )
+                space == SPACE_A -> json(item)
+                else -> json(
+                    """{"error":{"code":"item_moved","details":{"itemId":"$task","spaceId":"$SPACE_A"}}}""",
+                    HttpStatusCode.Gone,
+                )
+            }
+        }
+        val personal = HttpTaskRepository(ItemsApi(server.api), ItemWrites(server.api))
+        val repository = MergedTaskRepository(personal, server.sharedContent()) { error("not used") }
+
+        val created = repository.create(NewTask("Paint", date = null, projectId = "p1", tenant = Tenant.Personal))
+
+        assertEquals(Tenant.Space(SPACE_A), assertIs<RepositoryResult.Content<WorkItem>>(created).value.tenant)
+        assertEquals(1, server.requests.count { it.method == HttpMethod.Post })
+    }
 
     @Test fun `every tenant is asked with the body the warm-up sends`() = runTest {
         list()

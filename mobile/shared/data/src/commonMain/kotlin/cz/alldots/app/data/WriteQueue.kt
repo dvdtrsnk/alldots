@@ -109,9 +109,10 @@ internal data class RefusedText(val base: String?, val order: Long, val recorded
  * A queued write the server acknowledged, as the [seq]-th acknowledged write of the account: the answers kept from
  * requests that went out before it ([KeptAnswer.acknowledged] below [seq]) still show it ([QueuedViews]), so what a
  * screen shows does not step back to before the write until the screen reads the server again. [stored] is what the
- * server stored for it, by property key ([ApiRequest.storedValues]), empty for the personal tenant: what the person saw
- * once it was acknowledged. [against] and [version] are the versions of the item it was written to and left, for a write
- * of a space that names one. What the person saw before it is not kept with it.
+ * server stored for it, by property key ([ApiRequest.storedValues]): what the person saw once it was acknowledged.
+ * [against] and [version] are the versions of the item it was written to and left, for a write of a space that names one.
+ * [left] is the version it left in either tenant, `null` when the item may hold there what someone else wrote
+ * ([ApiRequest.versionLeft]). What the person saw before it is not kept with it.
  */
 @Serializable
 internal data class SettledWrite(
@@ -120,17 +121,19 @@ internal data class SettledWrite(
     val stored: Map<String, JsonElement> = emptyMap(),
     val against: String? = null,
     val version: String? = null,
+    val left: String? = null,
 )
 
 /**
  * What the answer to a write tells of its item, as [SettledWrite] keeps it: the tenant it moved to, and what is stored of
- * it, nothing for the personal tenant.
+ * it.
  */
 internal data class StoredAnswer(
     val values: Map<String, JsonElement> = emptyMap(),
     val against: String? = null,
     val version: String? = null,
     val movedTo: MovedTo? = null,
+    val left: String? = null,
 )
 
 /**
@@ -330,7 +333,7 @@ internal class KeptQueue(private val store: OfflineStore) {
      * as unreadable, and it is not remembered. Nor is a write of a space that is no longer queued: the space was lost
      * while it was sent ([dropSpace]).
      *
-     * [stored] is what the server stored for a write of a space. It takes the place of what the person saw in every
+     * [stored] is what the server stored for the write. It takes the place of what the person saw in every
      * change of the same item that waits, for the keys this one wrote: they made those changes over their own value.
      * The version named by a waiting change of a key they saw no value of moves with it ([seenAfter]). Nothing else
      * moves what a waiting change has, so a value another member writes meanwhile is found. A key of [unseen], which
@@ -349,7 +352,7 @@ internal class KeptQueue(private val store: OfflineStore) {
         val settles = !lost && (made == null || serverId != null)
         val ids = if (made != null && serverId != null) it.ids + (made to serverId) else it.ids
         val answered = write.withoutSeen().copy(movedTo = stored.movedTo)
-        val settled = SettledWrite(answered, seq, stored.values, stored.against, stored.version)
+        val settled = SettledWrite(answered, seq, stored.values, stored.against, stored.version, stored.left)
         // A write that names what this one created is shown where that is.
         val waiting = it.writes.filterNot { queued -> queued.id == write.id }.map { queued -> placed(queued, ids) }
         it.copy(

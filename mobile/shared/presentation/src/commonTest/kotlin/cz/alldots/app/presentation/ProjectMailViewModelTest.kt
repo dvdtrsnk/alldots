@@ -53,6 +53,25 @@ class ProjectMailViewModelTest : MainDispatcherTest() {
             assertEquals(listOf("Garden", null, null), vm.state.value.threads.map { it.subprojectName })
         }
 
+    @Test fun `a member without a name leaves no name and the one with a name is named`() = runTest(dispatcher) {
+        val nameless = MailAdder("u1", "")
+        mail.pages = {
+            RepositoryResult.Content(
+                ProjectMailPage(
+                    listOf(
+                        projectMailRow("nameless", listOf(nameless)),
+                        projectMailRow("one", listOf(nameless, MailAdder("u2", "Eva"))),
+                    ),
+                    null,
+                ),
+            )
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        assertEquals(listOf(null, "Eva"), vm.state.value.threads.map { it.addedByName })
+    }
+
     @Test fun `more pages are appended once each and a failed one keeps the list`() = runTest(dispatcher) {
         mail.pages = { cursor -> if (cursor == null) page("a", next = "n") else page("a", "b", next = "m") }
         val vm = viewModel()

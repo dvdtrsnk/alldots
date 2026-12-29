@@ -69,6 +69,22 @@ internal fun QueuedWrite.seeing(replaced: Map<String, JsonElement>): QueuedWrite
     return naming(null).copy(before = seen + replaced, over = over - replaced.keys)
 }
 
+/** What the acknowledged own writes of one item tell, in whichever tenant they are shown. */
+internal class Acknowledged(private val writes: List<SettledWrite>) {
+    /** The version the last of them left that had no one else's change under it ([SettledWrite.left]). */
+    val version: String? get() = writes.lastOrNull { it.left != null }?.left
+
+    /** What the server stored for each of [keys] at the newest of them that tells. */
+    fun stored(keys: Set<String>): Map<String, JsonElement> = keys.mapNotNull { key ->
+        writes.lastOrNull { it.storedValue(key, relation = false) != null }
+            ?.storedValue(key, relation = false)?.let { key to it }
+    }.toMap()
+}
+
+/** The [Acknowledged] writes of [item]; the keys asked for are its properties. */
+internal fun QueueState.acknowledgedOf(item: String?): Acknowledged =
+    Acknowledged(settled.filter { it.write.itemId(ids) == item })
+
 /** What own changes made of an item one after the other: its [version] after the last and what the server [stored]. */
 internal class Followed(val version: String, val stored: Map<String, JsonElement>)
 

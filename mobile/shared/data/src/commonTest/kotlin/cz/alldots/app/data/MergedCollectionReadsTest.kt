@@ -544,6 +544,91 @@ class MergedCollectionReadsTest {
         assertEquals(listOf("personal-events" to 5), rows.map { it.databaseId to it.count })
     }
 
+    /** A shared project `a` with a subproject `sub` shared on its own, placed under [place]; none for `null`. */
+    private fun sharedWithin(place: String?) = ScriptedTenants().apply {
+        projects = listOfNotNull(Shared("s1", "a"), place?.let { Shared("s2", "sub", name = "Garden", parent = it) })
+        add("s1", project("a"), project("inner", "a"))
+        add("s2", project("sub"))
+        listOf("s1" to "own", "s2" to "below").forEach { (tenant, name) ->
+            add(tenant, item("$name-task", "tasks"), item("$name-event", "events"), item("$name-file", "files"))
+        }
+        related["s1"] = linkedMapOf("tasks" to 1, "events" to 1, "files" to 1, "threads" to 1)
+        related["s2"] = linkedMapOf("tasks" to 2, "events" to 2, "files" to 2, "threads" to 2)
+        facets["s1"] = """{"facets":[{"property":"date","values":[{"value":"day","label":"Day","count":1}]}]}"""
+        facets["s2"] = """{"facets":[{"property":"date","values":[{"value":"day","label":"Day","count":2}]}]}"""
+    }
+
+    private data class Page(
+        val counts: List<Pair<String?, Int>>,
+        val mail: List<ProjectMailRef>,
+        val lists: List<List<String>>,
+        val facets: List<List<Int>>,
+    )
+
+    /** What the page of the project `a`, read in its space, counts and lists. */
+    private suspend fun ScriptedTenants.pageOfA(includeSubprojects: Boolean): Page {
+        val reads = reads(Tenant.Space("s1"))
+        val rows = reads.related("a", includeSubprojects).value()
+        val databases = listOf("tasks" to "project", "events" to "project", "files" to "projects")
+        val scoped = databases.map { (key, relation) ->
+            database(reads, key) to CollectionScope.Related(relation, "a", includeSubprojects)
+        }
+        return Page(
+            rows.map { it.databaseKey to it.count },
+            rows.mapNotNull { it.projectMail },
+            scoped.map { (database, scope) ->
+                reads.query(database, CollectionQuery(scope, sort = BY_NAME)).value().items.map { it.id }.sorted()
+            },
+            scoped.map { (database, scope) ->
+                reads.facets(database, CollectionQuery(scope), listOf("date")).value()
+                    .single().values.map { it.count }
+            },
+        )
+    }
+
+    @Test fun `the page of a shared project holds what a subproject shared on its own has`() = runTest {
+        // Placed right under the project, and under a subproject of it that stayed in its space.
+        listOf("a", "inner").forEach { place ->
+            val page = sharedWithin(place).pageOfA(includeSubprojects = true)
+
+            assertEquals(listOf("tasks" to 3, "events" to 3, "files" to 3, "threads" to 1, "threads" to 2),
+                page.counts, place)
+            assertEquals(listOf(ProjectMailRef("s2", "sub", "Garden")), page.mail, place)
+            assertEquals(
+                listOf("task", "event", "file").map { listOf("below-$it", "own-$it") },
+                page.lists,
+                place,
+            )
+            assertEquals(List(3) { listOf(3) }, page.facets, place)
+        }
+    }
+
+    @Test fun `only this project leaves a subproject shared on its own out`() = runTest {
+        val server = sharedWithin("a")
+
+        val page = server.pageOfA(includeSubprojects = false)
+
+        assertEquals(listOf("tasks" to 1, "events" to 1, "files" to 1, "threads" to 1), page.counts)
+        assertEquals(listOf("task", "event", "file").map { listOf("own-$it") }, page.lists)
+        assertEquals(List(3) { listOf(1) }, page.facets)
+        assertEquals(emptyList(), server.requests.filter { it.startsWith("s2 ") })
+    }
+
+    @Test fun `without a shared project placed under another the page asks its own space alone`() = runTest {
+        // None at all, one with no place, and one the person has no place row of.
+        val alone = sharedWithin(null)
+        val placeless = sharedWithin(null).apply { projects = projects + Shared("s2", "sub") }
+        val unplaced = sharedWithin("a").apply { unplaced += "sub" }
+        listOf(alone, placeless, unplaced).forEach { server ->
+            val page = server.pageOfA(includeSubprojects = true)
+
+            assertEquals(listOf("tasks" to 1, "events" to 1, "files" to 1, "threads" to 1), page.counts)
+            val others = server.requests.filter { it.startsWith("s2 ") || it.startsWith("$MINE POST") }
+            assertEquals(emptyList(), others)
+            assertEquals(0, server.requests.count { it == "s1 POST /api/databases/s1-projects/query" })
+        }
+    }
+
     @Test fun `mail of a shared project below is a row of its own, and a copied item has none`() = runTest {
         fun world(copied: Boolean) = ScriptedTenants().apply {
             projects = listOf(Shared("s1", "child", name = "Garden", parent = "a"))

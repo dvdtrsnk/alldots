@@ -499,6 +499,8 @@ internal class QueueReplayer(
         response: ApiResponse,
         retried: Boolean,
         unseen: Set<String> = emptySet(),
+        /** Whether the write went out on a version of its item that held no one else's change. */
+        alone: Boolean = true,
     ): Boolean {
         state.answered(response)
         val write = replaying.write
@@ -508,7 +510,8 @@ internal class QueueReplayer(
                 val movedTo = outcome.answer.movedTo
                 // What the server stored is read as the tenant that answered has it.
                 val answering = if (movedTo == null) request else request.copy(space = movedTo.space)
-                val stored = answering.stored(outcome.answer).copy(movedTo = movedTo)
+                val left = if (alone) answering.versionLeft(outcome.answer) else null
+                val stored = answering.stored(outcome.answer).copy(movedTo = movedTo, left = left)
                 store.queue.complete(replaying.account, write, serverId, stored, unseen)?.let(publish)
                 waiters.complete(write.id, outcome.answer)
                 state.settledOrChanged(write)
@@ -524,7 +527,8 @@ internal class QueueReplayer(
      * Reads the item of a write refused as stale ([answered]), or of one of a space that names nothing it replaces and
      * was not sent yet, and sends the write against what was read. A change of the personal tenant goes out on the
      * current version whatever the item holds; a compared one only when no other member wrote what it replaces, and is
-     * refused otherwise with the server's values. An item that moved is read where it is now, and the write still goes
+     * refused otherwise with the server's values. A change of the personal tenant whose item is in a space now is
+     * compared with what the own acknowledged writes left of it ([ReadBack]). An item that moved is read where it is now, and the write still goes
      * to its own address.
      */
     private suspend fun readAndSend(replaying: Replaying, request: ApiRequest, answered: Boolean): Boolean {
@@ -534,7 +538,9 @@ internal class QueueReplayer(
         // back and forth would start a replay at once each time the change is answered again.
         if (!answered || outcome != ReplayOutcome.Unanswered) state.answered(current)
         val item = (current as? ApiResponse.Success)?.let { parseJsonObject(it.body) }
-        val back = ReadBack(request, reading, replaying.write, item)
+        val own = store.queue.state(replaying.account)?.acknowledgedOf(replaying.write.itemId(replaying.ids))
+            ?: Acknowledged(emptyList())
+        val back = ReadBack(request, reading, replaying.write, item, own)
         val comparison = item?.takeIf { back.compared }?.let {
             val day = store.spaceDay(replaying.account, reading.space, clock.now())
             ValueComparison(back.comparing, back.write, replaying.ids, it, day)
@@ -554,7 +560,10 @@ internal class QueueReplayer(
             }
             resent != null -> {
                 val found = comparison?.foundSet().orEmpty()
-                settle(replaying, resent, replaying.sender.send(resent), retried = true, found)
+                val held = item?.text("version")
+                // Over another version than the person named or their own last one, the item holds what others wrote.
+                val alone = held != null && (held == own.version || held == request.namedVersion())
+                settle(replaying, resent, replaying.sender.send(resent), retried = true, found, alone)
             }
             back.compared && outcome is ReplayOutcome.Refused -> drop(replaying, outcome.kind, current)
             else -> drop(replaying, FailureKind.REJECTED, null)
@@ -740,22 +749,30 @@ private fun ApiRequest.withIdempotencyKey(route: QueuedRoute, key: String): ApiR
 
 /**
  * How [request], the write [queued], goes out against the [item] that [reading] answered. A change queued in the
- * personal tenant whose item is in a space now is compared there, with nothing known of what the person saw: it goes
- * out where the server holds nothing or the same.
+ * personal tenant whose item is in a space now is compared there. What is known of what the person saw is what the
+ * [own] acknowledged writes of the item stored: it goes out where the server holds that, nothing or the same, and
+ * whenever the item still has the version the last of them left.
  */
 private class ReadBack(
     private val request: ApiRequest,
     private val reading: ApiRequest,
     queued: QueuedWrite,
     private val item: JsonObject?,
+    private val own: Acknowledged,
 ) {
     val joined = request.space == null && reading.space != null
     val comparing = if (joined) request.copy(space = reading.space) else request
-    val write = if (joined && queued.before == null) queued.copy(before = emptyMap()) else queued
+    val write = if (joined && queued.before == null) {
+        queued.copy(before = own.stored(comparing.comparedChange()?.keys.orEmpty()))
+    } else {
+        queued
+    }
     val compared = write.before != null
 
     /** The server's values that [comparison] keeps the write from replacing. */
     fun replaced(comparison: ValueComparison?): Map<String, JsonElement> {
+        val untouched = joined && own.version?.let { it == item?.text("version") } == true
+        if (untouched) return emptyMap()
         val left = request.space != null && reading.space == null
         return comparison?.replaced().orEmpty() - (if (left) SPACE_ONLY_KEYS else emptySet())
     }

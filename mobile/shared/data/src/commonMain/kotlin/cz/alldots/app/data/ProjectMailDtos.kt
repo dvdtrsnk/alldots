@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
 // The wire shapes of the mail of a shared project: those of personal mail without account, folder and flags.
 
 @Serializable
-internal data class MailAdderDto(val userId: String, val displayName: String = "")
+internal data class MailAdderDto(val userId: String, val displayName: String? = null)
 
 @Serializable
 internal data class ProjectMailRowDto(
@@ -71,7 +71,8 @@ internal data class ProjectMailContentDto(
     val attachments: List<MailAttachmentDto> = emptyList(),
 )
 
-internal fun MailAdderDto.toDomain() = MailAdder(userId, displayName)
+/** A member who gave no name has an empty one. */
+internal fun MailAdderDto.toDomain() = MailAdder(userId, displayName.orEmpty())
 
 internal fun ProjectMailRowDto.toDomain() = ProjectMailRow(
     threadId = threadId,

@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.domain.FollowsMovedItems
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskRepository
@@ -8,6 +9,7 @@ import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -45,6 +47,9 @@ internal class HttpTaskRepository(
             }
             writes.create(database, properties, relations)
         }.then { created ->
-            items.get(created.id, WorkKeys.listRelations).map { it.toWorkItem(ItemKind.TASK) }
+            // The server makes a task in the space of its project, which the device may not know of yet: the read
+            // follows it there, so that a task that exists is not reported as failed.
+            withContext(FollowsMovedItems) { items.get(created.id, WorkKeys.listRelations) }
+                .map { it.toWorkItem(ItemKind.TASK).copy(tenant = items.tenantOf(created.id)) }
         }
 }

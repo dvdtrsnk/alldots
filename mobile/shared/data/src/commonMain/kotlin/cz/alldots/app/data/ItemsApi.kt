@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.JsonArray
@@ -19,6 +20,10 @@ import kotlinx.serialization.json.put
  */
 internal class ItemsApi(private val api: AuthenticatedApi) {
     private var databaseIds: Pair<StoredSession, Map<String, String>>? = null
+
+    /** The tenant the item [itemId] of this api's tenant is in by the moves the device was told of. */
+    fun tenantOf(itemId: String): Tenant =
+        api.moves.tenantOf(itemId, api.spaceId)?.let { Tenant.Space(it) } ?: Tenant.Personal
 
     /** Every database of the person, following the pages of `GET /api/databases`. */
     suspend fun databases(): RepositoryResult<List<DatabaseDto>> {

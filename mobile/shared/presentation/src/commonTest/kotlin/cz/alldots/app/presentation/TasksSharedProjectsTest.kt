@@ -296,6 +296,20 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
         assertEquals(listOf<TasksEffect>(TasksEffect.OpenDetails("new", "s1")), effects)
     }
 
+    @Test fun `a task added while its project is not known is added and opens where it was made`() =
+        runTest(dispatcher) {
+            // The repository names the space the server made the task in.
+            fake.onCreate = { RepositoryResult.Content(aTask("new").inSpace()) }
+            val vm = tasks()
+
+            vm.onAction(TasksAction.Add("New", "", WORK_TODAY, null, "unknown", false, false))
+            vm.onAction(TasksAction.Add("New", "", WORK_TODAY, null, "unknown", false, true))
+            runCurrent()
+
+            assertEquals(listOf(Tenant.Personal, Tenant.Personal), fake.created.map { it.tenant })
+            assertEquals(listOf(TasksEffect.Added, TasksEffect.OpenDetails("new", "s1")), effects)
+        }
+
     @Test fun `a task for a project the person can only read is refused`() = runTest(dispatcher) {
         val vm = tasks()
 

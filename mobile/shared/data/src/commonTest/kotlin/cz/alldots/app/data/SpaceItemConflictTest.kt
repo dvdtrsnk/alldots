@@ -276,7 +276,7 @@ class SpaceItemConflictTest : SpaceConflictFixture() {
         assertEquals("Mine" to "p2", server.text("name") to server.project)
         assertTrue(server.bodies.none { "expectedTargetItemId" in it }, "${server.bodies}")
         val settled = device.layer.queued().settled
-        assertTrue(settled.all { it.stored.isEmpty() && it.against == null && it.version == null })
+        assertTrue(settled.all { it.against == null && it.version == null })
         assertTrue(device.refused().isEmpty())
     }
 }

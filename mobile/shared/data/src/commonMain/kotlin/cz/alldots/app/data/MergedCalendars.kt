@@ -35,6 +35,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -322,6 +323,11 @@ class MergedCalendarRepository(
  * and so does a spaces list that cannot be read when the page continues cursors, because the spaces they name cannot
  * be told from the ones that were lost.
  *
+ * A page lists nothing that comes after the last entry read of a tenant that has a further page, so that the pages
+ * follow the order of time. What it holds back comes later: the cursor keeps the page it was read on, which is read
+ * again, and the place up to which it has been listed. Beside another tenant, a page without an entry is read over to
+ * the next one.
+ *
  * The days and times are on the person's clock, by which the pages are merged. An agenda names no zone, so they are
  * converted with those of [zones]; a space whose clock is not known counts as one whose page failed. A space in another
  * zone is asked from the day before on, and what ended before the asked day is left out.
@@ -348,32 +354,61 @@ class MergedCalendarAgendaRepository(
 
     private suspend fun read(
         from: CalendarDay,
-        cursors: Map<String, String>?,
+        cursors: Map<String, AgendaPlace>?,
         listed: RepositoryResult<List<Space>>,
         asking: StoredSession?,
     ): RepositoryResult<CalendarAgendaPage> {
         val active = (listed as? RepositoryResult.Content)?.value.orEmpty()
         val asked = active.filter { cursors == null || it.id in cursors }
         val clocks = zones.clocksOf(asked)
+        val beside = asked.isNotEmpty()
         val (own, reads, tree) = api.together(asked) {
             val personalRead = if (cursors == null || PERSONAL in cursors) {
-                async { personal.page(from, cursors?.get(PERSONAL)) }
+                async { pageAt(cursors?.get(PERSONAL), beside) { personal.page(from, it) } }
             } else {
                 null
             }
             val theirs = asked.map { space ->
-                async { space to clocks.getValue(space.id).then { read(space, it, from, cursors?.get(space.id)) } }
+                async {
+                    space to clocks.getValue(space.id).then { clock ->
+                        pageAt(cursors?.get(space.id), beside) { read(space, clock, from, it) }
+                    }
+                }
             }
             val projectTree = treeFor(asked, projects)
             Triple(personalRead?.await(), theirs.awaitAll(), projectTree.treeOrNull())
         }
-        val theirs = reads.flatMap { (_, read) -> (read as? RepositoryResult.Content)?.value?.entries.orEmpty() }
+        val theirs = reads.flatMap { (_, read) ->
+            (read as? RepositoryResult.Content)?.value?.page?.entries.orEmpty()
+        }
         val copied = copiedAmong(theirs, copies)
         return when (own) {
             is RepositoryResult.Failure -> own
             is RepositoryResult.Content -> RepositoryResult.Content(merged(own.value, reads, tree, asking, copied))
             null -> RepositoryResult.Content(merged(null, reads, tree, asking, copied))
         }
+    }
+
+    /**
+     * The page of one tenant at [place] as [read] answers it. With [beside] other tenants, one without an entry says
+     * nothing of how far the tenant was read, so the pages after it are read until one has an entry.
+     */
+    private suspend fun pageAt(
+        place: AgendaPlace?,
+        beside: Boolean,
+        read: suspend (String?) -> RepositoryResult<CalendarAgendaPage>,
+    ): RepositoryResult<TenantPage> {
+        var at = place?.at
+        var page = read(at)
+        var skipped = 0
+        while (beside && skipped < MAX_EMPTY_PAGES) {
+            val next = (page as? RepositoryResult.Content)?.value?.takeIf { it.entries.isEmpty() }?.nextCursor ?: break
+            at = next
+            page = read(at)
+            skipped += 1
+        }
+        // A place listed up to is one of the page it was read on alone.
+        return page.map { TenantPage(it, at, place?.after?.takeIf { at == place.at }) }
     }
 
     private suspend fun read(
@@ -390,25 +425,42 @@ class MergedCalendarAgendaRepository(
     }
 
     private fun merged(
-        own: CalendarAgendaPage?,
-        reads: List<Pair<Space, RepositoryResult<CalendarAgendaPage>>>,
+        own: TenantPage?,
+        reads: List<Pair<Space, RepositoryResult<TenantPage>>>,
         tree: ProjectTree?,
         asking: StoredSession?,
         copied: Set<String>,
     ): CalendarAgendaPage {
         val pages = reads.mapNotNull { (space, read) -> (read as? RepositoryResult.Content)?.let { space to it.value } }
         val unavailable = reads.filter { it.second is RepositoryResult.Failure }.map { it.first.project.name }
-        tenants.learnOf(own?.entries.orEmpty(), Tenant.Personal, asking)
-        pages.forEach { (space, page) -> tenants.learnOf(page.entries, Tenant.Space(space.id), asking) }
-        val theirs = pages.flatMap { (_, page) -> page.entries }
-            .filterNot { it.birthdayOf in copied }
-            .map { it.coloredBy(tree) }
-        val shared = theirs.sharedIds()
-        val entries = own?.entries.orEmpty().withoutShadowedBy(shared) + theirs
-        val next = buildMap {
-            own?.nextCursor?.let { put(PERSONAL, it) }
-            pages.forEach { (space, page) -> page.nextCursor?.let { put(space.id, it) } }
+        tenants.learnOf(own?.page?.entries.orEmpty(), Tenant.Personal, asking)
+        pages.forEach { (space, read) -> tenants.learnOf(read.page.entries, Tenant.Space(space.id), asking) }
+        val theirs = pages.associate { (space, read) ->
+            space.id to read.page.entries.filterNot { it.birthdayOf in copied }.map { it.coloredBy(tree) }
         }
+        val shared = theirs.values.flatten().sharedIds()
+        val byTenant = buildMap {
+            own?.let { put(PERSONAL, it) }
+            pages.forEach { (space, read) -> put(space.id, read) }
+        }
+        val unlisted = byTenant.mapValues { (tenant, read) ->
+            val entries = theirs[tenant] ?: read.page.entries.withoutShadowedBy(shared)
+            entries.filter { entry -> read.after?.let { entry.mark() > it } ?: true }
+        }
+        // As far as every tenant with a further page has been read; `null` when none has one.
+        val end = byTenant.values.filter { it.page.nextCursor != null }
+            .mapNotNull { read -> read.page.entries.maxOfOrNull { it.mark() } }
+            .minOrNull()
+        val (entries, held) = unlisted.values.flatten().partition { end == null || it.mark() <= end }
+        val heldBack = held.toSet()
+        val next = byTenant.mapNotNull { (tenant, read) ->
+            val place = if (unlisted.getValue(tenant).any { it in heldBack }) {
+                AgendaPlace(read.at, listOfNotNull(read.after, end).maxOrNull())
+            } else {
+                read.page.nextCursor?.let { AgendaPlace(it) }
+            }
+            place?.let { tenant to it }
+        }.toMap()
         val cursor = next.takeIf { it.isNotEmpty() }?.let(::encodeCursors)
         return CalendarAgendaPage(entries.sortedWith(byTime), cursor, unavailable)
     }
@@ -418,17 +470,36 @@ class MergedCalendarAgendaRepository(
     private companion object {
         /** The key of the personal tenant in a cursor; a space is named by its id. */
         const val PERSONAL = ""
-        val cursorSerializer = MapSerializer(String.serializer(), String.serializer())
 
-        fun encodeCursors(cursors: Map<String, String>): String = ApiJson.encodeToString(cursorSerializer, cursors)
+        /** More pages without an entry than a server's agenda of five years has, scanned a year at a time. */
+        const val MAX_EMPTY_PAGES = 6
+        val cursorSerializer = MapSerializer(String.serializer(), AgendaPlace.serializer())
 
-        fun decodeCursors(text: String): Map<String, String>? = try {
+        fun encodeCursors(cursors: Map<String, AgendaPlace>): String =
+            ApiJson.encodeToString(cursorSerializer, cursors)
+
+        fun decodeCursors(text: String): Map<String, AgendaPlace>? = try {
             ApiJson.decodeFromString(cursorSerializer, text)
         } catch (_: SerializationException) {
             null
         }
     }
 }
+
+/** A page of one tenant, the cursor it was read with and the place of it listed before. */
+private class TenantPage(val page: CalendarAgendaPage, val at: String?, val after: AgendaMark?)
+
+/** Where a tenant of the agenda goes on: the page at the cursor [at], past [after] when a part of it was listed. */
+@Serializable
+private data class AgendaPlace(val at: String? = null, val after: AgendaMark? = null)
+
+/** Where an entry stands in the order of time: its day, then without a time before with one ([byTime]). */
+@Serializable
+private data class AgendaMark(val day: Long, val minutes: Int? = null) : Comparable<AgendaMark> {
+    override fun compareTo(other: AgendaMark): Int = compareValuesBy(this, other, { it.day }, { it.minutes ?: -1 })
+}
+
+private fun CalendarEntry.mark() = AgendaMark(date.epochDay, timeFrom?.minutes)
 
 /**
  * The calendars of the personal tenant followed by those of every active space, each of a space marked read-only for a

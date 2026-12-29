@@ -118,7 +118,7 @@ class ProjectMailViewModel internal constructor(
             preview = preview,
             messageCount = messageCount,
             hasAttachment = hasAttachment,
-            addedByName = if (mine) null else addedBy.firstOrNull()?.displayName,
+            addedByName = if (mine) null else addedBy.firstOrNull { it.displayName.isNotBlank() }?.displayName,
             subprojectName = project?.takeIf { it.id != projectId }?.name,
         )
     }

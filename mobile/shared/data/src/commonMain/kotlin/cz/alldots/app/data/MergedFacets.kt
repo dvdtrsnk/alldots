@@ -114,12 +114,13 @@ internal class MergedFacets(private val selections: TenantSelections, private va
 
     /**
      * The counts of every tenant added, a relation choice by its name and any other by its key; the values keep the
-     * order of the personal answer, and new ones follow by name.
+     * order of the answer of [first], the tenant the list is read in, and new ones follow by name.
      */
     fun added(
         database: CollectionDatabase,
         propertyKeys: List<String>,
         results: Map<Tenant, List<FacetResult>>,
+        first: Tenant,
     ): List<FacetResult> = propertyKeys.map { key ->
         val relation = database.property(key)?.kind == PropertyKind.RELATION
         val merged = LinkedHashMap<String?, FacetValue>()
@@ -128,8 +129,8 @@ internal class MergedFacets(private val selections: TenantSelections, private va
             .flatMap { (tenant, facets) ->
                 facets.firstOrNull { it.propertyKey == key }?.values.orEmpty().map { tenant to it }
             }
-            .partition { it.first == Tenant.Personal }
-        // What only the spaces have follows the personal values, all of it in one order of names.
+            .partition { it.first == first }
+        // What only the other tenants have follows the first one's values, all of it in one order of names.
         val named = spaces.sortedWith { a, b -> compareNames(a.second.label.orEmpty(), b.second.label.orEmpty()) }
         (own + named).forEach { (tenant, value) ->
             val group = if (relation && value.value != null) value.label ?: value.value else value.value
