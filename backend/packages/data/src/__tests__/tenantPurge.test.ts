@@ -1044,6 +1044,52 @@ describe("tenant purge (issue #1055)", () => {
     expect(await nonEmptyTables(tenantB)).toEqual([]);
   });
 
+  it("stops between two tenants that name a purged user when aborted, and finishes on the next run", async () => {
+    const tenantB = await provisionedTenant();
+    const b = await seedTenant(tenantB);
+    const recipients = [await provisionedTenant(), await provisionedTenant()];
+    for (const tenantId of recipients) {
+      const userId = await addUser(tenantId);
+      await runInTenant(tenantId, () =>
+        withTransaction(pool, (client) =>
+          writeNotification(client, {
+            userId,
+            kind: "project_invitation_accepted",
+            linkHref: null,
+            sourceTable: "space_invitations",
+            sourceId: randomUUID(),
+            transitionInstance: `accepted:${b.userId}`,
+          }),
+        ),
+      );
+    }
+    const named = async (): Promise<number> =>
+      countSchema.parse(
+        (
+          await adminPool.query("SELECT count(*) AS n FROM notifications WHERE transition_instance = $1", [
+            `accepted:${b.userId}`,
+          ])
+        ).rows[0],
+      ).n;
+    await beginDeletion(tenantB);
+    const controller = new AbortController();
+    const hooked = await poolRunningAfter("payload ->> 'inviterUserId'", 1, async () => controller.abort());
+
+    try {
+      await expect(purge({ abortSignal: controller.signal }, hooked)).resolves.toBeUndefined();
+    } finally {
+      await hooked.end();
+    }
+
+    expect(await named()).toBe(1);
+    expect(await userCount(tenantB)).toBe(1);
+
+    await purge();
+
+    expect(await named()).toBe(0);
+    expect(await tombstones(tenantB)).toHaveLength(1);
+  });
+
   it("erases bytes a running writer stores under the tenant's directories after the bytes step", async () => {
     const tenantB = await provisionedTenant();
     await seedTenant(tenantB);
