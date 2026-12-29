@@ -1,9 +1,7 @@
 # Migrations
 
-Rules: [migrations and seeding](../architecture/migrations-and-seeding.md). The backend assumes it
-is the first version: the schema is one baseline that is edited in place, and every database is
-created from it. Production rules for a database that keeps its data are introduced at the owner's
-first production deployment.
+Rules: [migrations and seeding](../architecture/migrations-and-seeding.md). The schema is one frozen
+baseline, because production holds the owner's real data.
 
 ## What a deploy runs
 
@@ -31,19 +29,17 @@ read by the deploy-time tenancy verifier (`src/db/tenancyInvariants.ts`).
 
 ## Changing the schema
 
-Edit the statement in `0001_baseline.sql` that defines the table, column, index, policy or function,
-and change the seed and module manifests in the same change. Add no second migration file, no
-backfill, no data conversion and no reader branch for an older shape: no database with data from an
-earlier version is carried.
+`0001_baseline.sql` and the data the seed and the module manifests store do not change. A change that cannot do without it needs
+the owner's consent first and then follows
+[the rules](../architecture/migrations-and-seeding.md#one-baseline-no-versions).
 
-A local database is recreated from the baseline after a schema change. A deploy records the
-baseline's hash per environment: when it changes, dev's database and data are recreated from it,
-and a prod deploy is refused until an operator runs `alldots-deploy prod reset-database` on the
-host ([deploy/docker/README.md](../../deploy/docker/README.md#deploying)).
+A deploy records the baseline's hash per environment. When it differs, dev's database and data are
+recreated and a prod deploy is refused. Never answer that with `alldots-deploy prod reset-database`,
+which destroys production's data. Deploy a release with the recorded baseline.
 
 ## Rollback
 
 A rollback deploys the previous release tag again (re-run `deploy-production.yml` on it) without
 touching the database. Nothing keeps the schema compatible with an older release, so a rollback
 is safe only when the two releases have the same baseline; across a baseline change the prod
-deploy refuses it. Otherwise the way forward is a fixed release, deployed onto a reset database.
+deploy refuses it. Otherwise the way forward is a fixed release with the baseline production has.

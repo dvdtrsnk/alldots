@@ -8,7 +8,8 @@
 # /srv/alldots/<env>, every secret group file that does not exist yet (fresh random values, never
 # printed, never overwritten), and the deploy user's authorized_keys from
 # /srv/alldots/<env>/deploy-keys.pub. It installs the deploy helpers, the compose file, the
-# Caddyfile, the sudoers rule, the egress rules and the ufw policy (22/80/443 only).
+# Caddyfile, the sudoers rule, the egress rules, the nightly backup of prod and the ufw policy
+# (22/80/443 only).
 set -euo pipefail
 umask 077
 
@@ -24,11 +25,14 @@ readonly GROUPS_ALL=(postgres migrate data-role side-role master-key gateway-tok
 
 command -v docker >/dev/null || { echo "Docker is not installed" >&2; exit 1; }
 command -v caddy >/dev/null || { echo "Caddy is not installed" >&2; exit 1; }
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq jq ufw sudo curl >/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq jq ufw sudo curl rsync >/dev/null
 
 install -d -m 0755 "$LIB"
 install -m 0755 "$SRC/docker/host/alldots-deploy" /usr/local/sbin/alldots-deploy
 install -m 0755 "$SRC/docker/host/alldots-egress" /usr/local/sbin/alldots-egress
+install -m 0755 "$SRC/docker/host/alldots-backup" /usr/local/sbin/alldots-backup
+install -m 0755 "$SRC/docker/host/alldots-restore-database" /usr/local/sbin/alldots-restore-database
+install -m 0755 "$SRC/docker/host/alldots-backup-expired" "$LIB/alldots-backup-expired"
 install -m 0755 "$SRC/docker/host/alldots-ssh-entry" "$LIB/alldots-ssh-entry"
 install -m 0644 "$SRC/docker/compose.yml" "$LIB/compose.yml"
 
@@ -146,6 +150,10 @@ install -m 0644 "$SRC/docker/host/alldots-egress.service" /etc/systemd/system/al
 systemctl daemon-reload
 systemctl enable alldots-egress.service >/dev/null 2>&1
 systemctl restart alldots-egress.service
+
+install -m 0644 "$SRC/docker/host/alldots-backup.service" "$SRC/docker/host/alldots-backup.timer" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now alldots-backup.timer >/dev/null 2>&1
 
 ufw default deny incoming >/dev/null
 ufw default allow outgoing >/dev/null

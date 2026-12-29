@@ -10,21 +10,19 @@ runtime DDL through security-definer functions are in
 
 ### One baseline, no versions
 
-Alldots has not been released. The backend assumes it is the first version of itself, and every
-database it runs against was created from the current baseline:
+Production holds the owner's real data, and that data must survive every later version:
 
-- The schema is one file, `backend/packages/data/src/db/migrations/0001_baseline.sql`. A schema
-  change edits the statement that defines the table, index, policy or function in place; no second
-  migration file is added and nothing is appended to reshape an earlier definition.
-- The seed (`backend/packages/data/src/seed/`) and the module manifests change in the same change
-  as the baseline, so a freshly migrated and seeded database is in the target shape.
-- There are no schema versions, upgrade paths, backfills, data cutovers, reconciles of already
-  seeded tenants or reader branches for data an older code version wrote. Every database — local,
-  test and the deployed ones — is recreated from the baseline. A deploy whose baseline differs from
-  the one the database was created from recreates dev's database and is refused on prod until an
-  operator resets it ([delivery-and-operations.md](delivery-and-operations.md#deploy)).
-- Production rules (versioned migrations of a database that keeps its data) are introduced at the
-  owner's first production deployment, as a separate change.
+- The schema is one file, `backend/packages/data/src/db/migrations/0001_baseline.sql`. The file
+  (comments included) and the data the seed (`backend/packages/data/src/seed/`) and the module
+  manifests store are frozen: no change alters them. Code of the seed may change when it stores the same.
+- Production records the hash of the baseline its database was created from and refuses a deploy
+  with another one ([delivery-and-operations.md](delivery-and-operations.md#deploy)).
+  `alldots-deploy prod reset-database` would destroy the data and is never the way.
+- When an issue cannot do without a change of the schema or of stored data, the owner is asked
+  first. With the owner's consent, the database and the files are backed up in full, the conversion
+  is tried on a copy, and then the data is converted in place.
+- No mechanism for such a change exists yet; it is decided with the first one.
+- Dev, preview and test databases are made from the baseline.
 
 ## Migration mechanism
 
@@ -140,7 +138,9 @@ existence check:
   skipped without recording, so it is created once that database exists.
 - Names come from the Inbox catalog in the tenant user's locale at seeding time; a later locale
   change does not rename a seeded type.
-- A module adds a default by appending a row with a new key to `DEFAULT_INBOX_TYPES`.
+- A module adds a default by appending a row with a new key to `DEFAULT_INBOX_TYPES`. The next deploy
+  writes it to every existing personal tenant, so it is a change of stored data and needs the owner's consent
+  ([One baseline, no versions](#one-baseline-no-versions)).
 
 ## Deploy-time tenant work
 
