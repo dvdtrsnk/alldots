@@ -988,7 +988,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   of their account does not reach it. Such a source has no link in the personal tenant and `mine` leaves it out; taking
   out, another member adding the same conversation, the erasure of the mover's account and the end of the sharing treat
   it as any other. The thread's `Threads.project` edges in the target are those of all its live sources.
-- A source is made or reopened only by an add: `PUT /api/mail/threads/:threadId/space-project` with
+- Apart from the sources a move between two shared projects makes for the mover, a source is made or reopened only by an
+  add: `PUT /api/mail/threads/:threadId/space-project` with
   `{ spaceId, projectId, dryRun? }` (personal only), the `shareMailReply` job, which adds a sent answer's thread the same
   way, the settle step `shareProjectMail` of a project share (as its owner), and `shareMailThread` when it finishes such
   an add. An owner or editor of the space may call it; a viewer is 403
