@@ -361,7 +361,8 @@ class RecordingSurvivalLiveSDKTest {
         server.listed = listed
         val owner = hex(sha1("${server.url}\nu1"))
         val directory = File(data, "recordings/$owner").apply { mkdirs() }
-        if (bytes) File(directory, "n1.bin").writeText("audio-1")
+        // The bytes carry the note the take was made with, which is one of the space.
+        if (bytes) File(directory, "n1.bin").writeText(note(SPACE) + "\n" + "audio-1")
         note?.let { File(directory, "n1.json").writeText(it) }
         return data
     }
@@ -375,12 +376,19 @@ class RecordingSurvivalLiveSDKTest {
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
     @Test fun `an app that died after a step of the hand-over ends with one recording`() = runBlocking<Unit> {
-        // Bytes without their note say nothing of whose space they were, so they go.
-        val orphanServer = server()
-        val orphan = leftBehind(orphanServer, null)
-        val restarted = app(orphanServer, orphan)
-        until({ "L380" }) { restarted.kept().isEmpty() }
-        assertEquals(emptyList<Post>(), orphanServer.personalPosts.toList())
+        // The bytes written and the note not: they say themselves which space they were made in.
+        val early = server().apply { lose() }
+        val unnoted = leftBehind(early, null)
+        val restarted = app(early, unnoted)
+        until({ "bytes alone ${restarted.kept()}" }) { restarted.kept().isEmpty() }
+        assertEquals(listOf(Post("audio-1", "take-1.m4a", RECORDED_AT, null)), early.personalPosts.toList())
+
+        // The bytes deleted and the note not: the take was sent or thrown away, so nothing goes.
+        val late = server().apply { lose() }
+        val bare = leftBehind(late, note(null), bytes = false)
+        val again = app(late, bare)
+        until({ "note alone ${again.kept()}" }) { again.kept().isEmpty() }
+        assertEquals(emptyList<Post>(), late.personalPosts.toList())
 
         // The note written, then changed: a lost space hands it over, a note with no space is sent.
         for (space in listOf(SPACE, null)) {

@@ -18,8 +18,8 @@ recording of nobody's event, and the same bytes sent twice make one item.
 ## Decision
 
 From the moment the device answers the file of a take or an import made in a space, before its upload starts, the
-device keeps the bytes and then a note (space, event, name, media type, time) in
-`<directory>/recordings/<owner>/`, beside the captures and, like them, outside what a lost project or a sign-out
+device keeps the bytes, with a note (space, event, name, media type, time) in the same
+atomically written file, and then the note alone, which the hand-over rewrites, in `<directory>/recordings/<owner>/`, beside the captures and, like them, outside what a lost project or a sign-out
 removes and per person ([[2026-11-27-inbox-captures-wait-in-a-device-outbox-that-outlives-the-session]],
 `CaptureOutbox`).
 
@@ -33,4 +33,5 @@ removes and per person ([[2026-11-27-inbox-captures-wait-in-a-device-outbox-that
 ## Consequences
 
 A take the app was still writing when it died is not recovered, nor is one whose upload had not ended in a project the
-person still may write in. Bytes without a note are removed, as nothing says whose space they were.
+person still may write in. Deleting removes the bytes before the note, so bytes without a note are a take the app died while keeping, and a
+note without bytes is one already sent or thrown away.
