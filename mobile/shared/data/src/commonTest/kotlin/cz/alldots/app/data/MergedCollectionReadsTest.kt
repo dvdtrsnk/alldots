@@ -1138,6 +1138,25 @@ class MergedOwnLinkReadsTest {
         }
     }
 
+    @Test fun `an item of a database without a key has its subproject named from its space`() = runTest {
+        val server = world("people", ownLink = false, copy = false).apply {
+            items["s1"] = mutableListOf(project("flat"), Scripted("sub", "projects", mapOf("name" to "Sub")))
+            val targets = mapOf("project" to listOf(Ref("sub", "projects", space = "s1")))
+            add(MINE, Scripted("idea", "custom", mapOf("name" to "idea"), targets))
+        }
+        val reads = server.reads()
+        val schema = reads.schema().value()
+        val custom = schema.databases.single { it.key == null }
+
+        val listed = reads.query(custom, CollectionQuery(sort = BY_NAME)).value().items.single()
+        val page = reads.item("idea", listOf("project")).value()
+
+        listOf(listed, page).forEach { item ->
+            val target = assertIs<FieldValue.Targets>(item.values["project"]).targets.single()
+            assertEquals("Sub", target.title)
+        }
+    }
+
     @Test fun `the page of an event takes the color of its shared project from the answer on copies`() = runTest {
         val server = world("people", ownLink = false, copy = true).apply {
             val targets = mapOf("project" to listOf(Ref("flat", "projects", space = "s1")))

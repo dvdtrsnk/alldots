@@ -450,8 +450,11 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
             database("threads", listOf(title)),
             database("transcripts", listOf(title, relation("project", "projects"))),
         )
+        // A database the person made, which has no key.
+        val custom = """{"databaseId":"${databaseId(tenant, "custom")}","name":"custom","quickFilters":[],""" +
+            """"properties":[$title,${relation("project", "projects")}]}"""
         return parsed(
-            """{"tenant":{"today":"2026-12-25"},"databases":[$projects,${others.joinToString(",")}]}""",
+            """{"tenant":{"today":"2026-12-25"},"databases":[$projects,${others.joinToString(",")},$custom]}""",
         )
     }
 

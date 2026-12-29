@@ -60,7 +60,8 @@ internal class SharedTargets(private val shared: SharedContent) {
     private suspend fun readInSpaces(database: CollectionDatabase, asked: List<Nameless>): Map<String, RelationTarget> {
         if (asked.isEmpty()) return emptyMap()
         val schema = (shared.personalReads.schema() as? RepositoryResult.Content)?.value ?: return emptyMap()
-        val own = database.key?.let(schema::database) ?: return emptyMap()
+        // A database the person made has no key, so it is found by its id.
+        val own = database.key?.let(schema::database) ?: schema.databaseById(database.id) ?: return emptyMap()
         val pointed = asked.mapNotNull { (relation, target) ->
             val to = own.property(relation)?.targetDatabaseId?.let(schema::databaseById) ?: return@mapNotNull null
             target to to
