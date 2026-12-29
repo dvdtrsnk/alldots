@@ -159,7 +159,7 @@ const setCalendarAddresses = (world: BoundWorld, person: Person, addresses: stri
 const rowsOfBindings = async (world: BoundWorld, eventId: string) =>
   (
     await admin.query<{ id: string; user_id: string; role: string; writable: boolean; merged: boolean }>(
-      "SELECT id, user_id, role, writable, merged FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2",
+      "SELECT id, user_id, role, writable, merged FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2 ORDER BY id",
       [world.space, eventId],
     )
   ).rows;
