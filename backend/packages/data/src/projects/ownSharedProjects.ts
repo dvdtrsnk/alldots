@@ -9,10 +9,11 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { listProjectDescendantIds } from "./projectTree.js";
 
 export interface OwnSharedProject {
   spaceId: string;
-  /** The space's project: the one that was shared. */
+  /** The space's project, the one that was shared, or one below it where the reader asks for those. */
   projectId: string;
 }
 
@@ -59,10 +60,13 @@ async function readSpaceProject(client: PoolClient, projectId: string) {
 }
 
 /**
- * The live shared projects the user of the personal tenant in scope owns, each read in its space. Called with no
- * transaction open.
+ * The live shared projects the user of the personal tenant in scope owns, each read in its space; with `subprojects`
+ * also every live project below each, in the same visit. Called with no transaction open.
  */
-export async function readOwnSharedProjects(pool: Pool): Promise<OwnSharedProjectEntry[]> {
+export async function readOwnSharedProjects(
+  pool: Pool,
+  { subprojects = false }: { subprojects?: boolean } = {},
+): Promise<OwnSharedProjectEntry[]> {
   const { userId, shared } = await withTransaction(pool, async (client) => ({
     shared: await listOwnSharedProjectIds(client),
     userId: (await getTenantKind(client)) === "personal" ? await getTenantUserId(client) : null,
@@ -70,10 +74,16 @@ export async function readOwnSharedProjects(pool: Pool): Promise<OwnSharedProjec
   if (userId === null) return [];
   const entries: OwnSharedProjectEntry[] = [];
   for (const project of shared) {
-    const read = await inSharedSpace(pool, project.spaceId, userId, (client) =>
-      readSpaceProject(client, project.projectId),
-    );
-    if (read) entries.push({ ...project, ...read });
+    const read = await inSharedSpace(pool, project.spaceId, userId, async (client) => {
+      const below = subprojects ? await listProjectDescendantIds(client, project.projectId) : [];
+      const found: OwnSharedProjectEntry[] = [];
+      for (const projectId of [project.projectId, ...below]) {
+        const entry = await readSpaceProject(client, projectId);
+        if (entry) found.push({ spaceId: project.spaceId, projectId, ...entry });
+      }
+      return found;
+    });
+    entries.push(...(read ?? []));
   }
   return entries;
 }

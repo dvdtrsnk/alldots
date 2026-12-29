@@ -23,6 +23,7 @@ import { moveItemToProject } from "../projectTransfer/moveItemToProject.js";
 import { startProjectShare } from "../projectTransfer/startProjectShare.js";
 import { handleSyncSharedCopyTask } from "../projectTransfer/syncSharedCopy.js";
 import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferSteps.js";
+import { companiesLinkedTo, propagateValueLinks } from "../testSupport/companyLinkFixtures.js";
 import { createInvitationMail, ics } from "../calendar/__tests__/invitationMailFixtures.js";
 import { guestMails, inviteGuestByEmail } from "../testSupport/eventGuestFixture.js";
 import { setupMailAttachmentWorld } from "../testSupport/mailAttachmentFixtures.js";
@@ -109,6 +110,12 @@ async function fileWith(owner: ShareOwner, name: string): Promise<string> {
 
 const move = (person: ShareOwner, itemId: string, projectId: string | null, dryRun = false, on: Pool = pool) =>
   runAsSystem("test", () => moveItemToProject(on, { userId: person.userId, itemId, projectId, dryRun }));
+
+/** Makes the move and runs its job when it was accepted for later. */
+async function moveOut(person: ShareOwner, itemId: string, projectId: string): Promise<void> {
+  const result = await move(person, itemId, projectId);
+  if (result.kind === "transfer") await runTransferStrictly(pool, result.transferId);
+}
 
 /** The transfer of a move that was accepted for later. */
 async function accepted(person: ShareOwner, itemId: string, projectId: string): Promise<string> {
@@ -337,6 +344,28 @@ async function moveToCalendarOf(owner: ShareOwner, eventId: string, synced: stri
     }),
   );
 }
+
+describe("a file that has its company only from the project it leaves", () => {
+  it("moves with its task and keeps its id, and the space learns nothing of the company", async () => {
+    const { owner, root: project, shared } = await sharedProject();
+    const former = await owner.world.newProject({ name: "Former" });
+    const company = await item(owner, "companies", { name: "Zzsecretcompany" });
+    await owner.world.link("projects", "company", former, company);
+    const task = await item(owner, "tasks", { name: "Sow" });
+    await owner.world.link("tasks", "project", task, former);
+    const file = await fileWith(owner, "plan.txt");
+    await owner.world.link("tasks", "files", task, file);
+    await propagateValueLinks(adminPool, pool);
+    expect(await companiesLinkedTo(adminPool, file)).toEqual([company]);
+
+    await moveOut(owner, task, project);
+
+    expect(await tenantsOf(file)).toEqual([shared.spaceId]);
+    expect(await companiesLinkedTo(adminPool, file)).toEqual([]);
+    expect(await tenantsOf(company)).toEqual([owner.tenantId]);
+    expect(await findStrings(adminPool, shared.spaceId, ["Zzsecretcompany", company])).toEqual([]);
+  });
+});
 
 describe("what hangs on a project that is moved in", () => {
   it("counts its health record and shows it whole to every member once the job ran", async () => {

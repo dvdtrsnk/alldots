@@ -80,9 +80,11 @@ export async function takeEdges(
       continue;
     }
     if (!(a && b)) cut.push(edge);
+    // A withheld edge stays the owner's pointer, whatever copy the space has.
+    const reaches = (end: string): boolean => copied.has(end) && !set.withheldEdgeIds.has(edge.id);
     const definitionId = targetDefinition(edge.definitionId);
-    const itemA = a ? edge.itemA : copied.has(edge.itemA) ? ids.get(edge.itemA) : undefined;
-    const itemB = b ? edge.itemB : copied.has(edge.itemB) ? ids.get(edge.itemB) : undefined;
+    const itemA = a ? edge.itemA : reaches(edge.itemA) ? ids.get(edge.itemA) : undefined;
+    const itemB = b ? edge.itemB : reaches(edge.itemB) ? ids.get(edge.itemB) : undefined;
     if (definitionId !== undefined && itemA !== undefined && itemB !== undefined) {
       moved.push({ ...edge, definitionId, itemA, itemB });
       continue;
@@ -121,8 +123,8 @@ export async function takeEdges(
 }
 
 /**
- * The edges between a copied person and a copied company as new ones between the copies. The owner's own person takes
- * none along.
+ * The edges between a copied person or file and a copied company as new ones between the copies. The owner's own person
+ * takes none along.
  */
 export async function readEdgesOfCopies(
   client: PoolClient,
@@ -136,19 +138,24 @@ export async function readEdgesOfCopies(
     metadata: string;
   }>(
     `SELECT relation_definition_id, item_a, item_b, metadata::text AS metadata FROM item_relations edge
-      WHERE tenant_id = app_tenant_default() AND relation_definition_id = $3
-        AND ((item_a = ANY($1::uuid[]) AND item_b = ANY($2::uuid[])) OR (item_a = ANY($2::uuid[]) AND item_b = ANY($1::uuid[])))
+      WHERE tenant_id = app_tenant_default()
+        AND ((relation_definition_id = $3
+              AND ((item_a = ANY($1::uuid[]) AND item_b = ANY($2::uuid[])) OR (item_a = ANY($2::uuid[]) AND item_b = ANY($1::uuid[]))))
+          OR (relation_definition_id = $5
+              AND ((item_a = ANY($6::uuid[]) AND item_b = ANY($2::uuid[])) OR (item_a = ANY($2::uuid[]) AND item_b = ANY($6::uuid[])))))
         AND ${crossingEdgeSql("edge", 4)}`,
     [
       [...set.personIds, ...set.reusedCopies.keys()].filter((id) => id !== set.selfPersonId),
       [...set.companyIds, ...set.reusedCopies.keys()],
       requireDefinition(set.schema, "people.companies").id,
       set.copyProjectId,
+      requireDefinition(set.schema, "files.companies").id,
+      [...set.fileCopyIds, ...set.reusedCopies.keys()],
     ],
   );
   const counterpart = (id: string): string => {
     const found = ids.get(id);
-    if (found === undefined) throw new Error("An edge of a copied person has no counterpart in the space");
+    if (found === undefined) throw new Error("An edge of a copy has no counterpart in the space");
     return found;
   };
   // The space has the edge between two copies it had before.
