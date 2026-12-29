@@ -454,7 +454,7 @@ class MergedCollectionReads(
         projectId: String,
         projects: List<SharedProject>,
     ): RepositoryResult<List<SharedProject>> {
-        if (own != Tenant.Personal) return belowInSpace(projectId, projects)
+        if (own != Tenant.Personal) return belowInSpace(own, reads, projectId, projects, ::readProjects)
         val none = RepositoryResult.Content(emptyList<SharedProject>())
         if (projects.any { it.id == projectId }) return none
         val personal = when (val read = personalProjects()) {
@@ -480,42 +480,6 @@ class MergedCollectionReads(
             }
             RepositoryResult.Content(projects.filter { leadsTo(it, projectId, parentOf, roots, theirs) })
         }
-    }
-
-    /**
-     * As [below] for a project of the space [own]: by the places the person gave the shared projects of other spaces.
-     * Without one that has a place nothing is read.
-     */
-    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
-    private suspend fun belowInSpace(
-        projectId: String,
-        projects: List<SharedProject>,
-    ): RepositoryResult<List<SharedProject>> {
-        val none = RepositoryResult.Content(emptyList<SharedProject>())
-        val placed = projects.filter { Tenant.Space(it.space.id) != own && it.parentId != null && it.id != projectId }
-        if (placed.isEmpty()) return none
-        val database = when (val read = reads.schema()) {
-            is RepositoryResult.Failure -> return read
-            is RepositoryResult.Content -> read.value.database(PROJECTS_DATABASE_KEY) ?: return none
-        }
-        if (database.kindOfParent() == null) return none
-        val roots = projects.associateBy { it.id }
-        val places = projects.mapNotNull { it.parentId }.filter { it != projectId && it !in roots }
-        // A place that is neither the page's project nor a shared one is looked for in the page's space first.
-        val inside = if (places.isEmpty()) {
-            emptyMap()
-        } else {
-            when (val read = LoadProjectContext(reads)(database)) {
-                is RepositoryResult.Failure -> return read
-                is RepositoryResult.Content -> read.value.items.associate { it.id to it.parentId() }
-            }
-        }
-        val elsewhere = places.filterTo(mutableSetOf()) { it !in inside }
-        val theirs = when (val read = readProjects(database, elsewhere)) {
-            is RepositoryResult.Failure -> return read
-            is RepositoryResult.Content -> read.value.first.mapValues { it.value.parentId() }
-        }
-        return RepositoryResult.Content(placed.filter { leadsTo(it, projectId, inside, roots, theirs) })
     }
 
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
@@ -810,6 +774,46 @@ internal fun replacing(node: JsonElement, ids: Map<String, String>): JsonElement
     )
     is JsonArray -> JsonArray(node.map { replacing(it, ids) })
     is JsonPrimitive -> node
+}
+
+/**
+ * The shared projects standing below a project of the space [own], by the places the person gave those of other spaces.
+ * Without one that has a place nothing is read.
+ */
+@Suppress("ReturnCount") // Each early return is a case with nothing more to do.
+private suspend fun belowInSpace(
+    own: Tenant,
+    reads: CollectionReads,
+    projectId: String,
+    projects: List<SharedProject>,
+    readProjects: suspend (CollectionDatabase, Set<String>) ->
+    RepositoryResult<Pair<Map<String, CollectionItem>, List<String>>>,
+): RepositoryResult<List<SharedProject>> {
+    val none = RepositoryResult.Content(emptyList<SharedProject>())
+    val placed = projects.filter { Tenant.Space(it.space.id) != own && it.parentId != null && it.id != projectId }
+    if (placed.isEmpty()) return none
+    val database = when (val read = reads.schema()) {
+        is RepositoryResult.Failure -> return read
+        is RepositoryResult.Content -> read.value.database(PROJECTS_DATABASE_KEY) ?: return none
+    }
+    if (database.kindOfParent() == null) return none
+    val roots = projects.associateBy { it.id }
+    val places = projects.mapNotNull { it.parentId }.filter { it != projectId && it !in roots }
+    // A place that is neither the page's project nor a shared one is looked for in the page's space first.
+    val inside = if (places.isEmpty()) {
+        emptyMap()
+    } else {
+        when (val read = LoadProjectContext(reads)(database)) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value.items.associate { it.id to it.parentId() }
+        }
+    }
+    val elsewhere = places.filterTo(mutableSetOf()) { it !in inside }
+    val theirs = when (val read = readProjects(database, elsewhere)) {
+        is RepositoryResult.Failure -> return read
+        is RepositoryResult.Content -> read.value.first.mapValues { it.value.parentId() }
+    }
+    return RepositoryResult.Content(placed.filter { leadsTo(it, projectId, inside, roots, theirs) })
 }
 
 /** The rows of the shared projects' mail stand right under the person's own mail, by the project's name. */

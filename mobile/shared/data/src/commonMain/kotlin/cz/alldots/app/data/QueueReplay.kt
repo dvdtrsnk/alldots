@@ -538,8 +538,7 @@ internal class QueueReplayer(
         // back and forth would start a replay at once each time the change is answered again.
         if (!answered || outcome != ReplayOutcome.Unanswered) state.answered(current)
         val item = (current as? ApiResponse.Success)?.let { parseJsonObject(it.body) }
-        val own = store.queue.state(replaying.account)?.acknowledgedOf(replaying.write.itemId(replaying.ids))
-            ?: Acknowledged(emptyList())
+        val own = store.queue.state(replaying.account).acknowledgedOf(replaying.write.itemId(replaying.ids))
         val back = ReadBack(request, reading, replaying.write, item, own)
         val comparison = item?.takeIf { back.compared }?.let {
             val day = store.spaceDay(replaying.account, reading.space, clock.now())
@@ -560,10 +559,7 @@ internal class QueueReplayer(
             }
             resent != null -> {
                 val found = comparison?.foundSet().orEmpty()
-                val held = item?.text("version")
-                // Over another version than the person named or their own last one, the item holds what others wrote.
-                val alone = held != null && (held == own.version || held == request.namedVersion())
-                settle(replaying, resent, replaying.sender.send(resent), retried = true, found, alone)
+                settle(replaying, resent, replaying.sender.send(resent), retried = true, found, back.alone())
             }
             back.compared && outcome is ReplayOutcome.Refused -> drop(replaying, outcome.kind, current)
             else -> drop(replaying, FailureKind.REJECTED, null)
@@ -768,6 +764,12 @@ private class ReadBack(
         queued
     }
     val compared = write.before != null
+
+    /** Over another version than the person named or their own last one, the item holds what others wrote. */
+    fun alone(): Boolean {
+        val held = item?.text("version") ?: return false
+        return held == own.version || held == request.namedVersion()
+    }
 
     /** The server's values that [comparison] keeps the write from replacing. */
     fun replaced(comparison: ValueComparison?): Map<String, JsonElement> {

@@ -133,28 +133,6 @@ internal fun ApiRequest.storedValues(answer: ApiResponse.Success): Map<String, J
     }
 }
 
-/**
- * The version [answer] says this write left its item in, for a write made on a version alone: a change that names the one
- * it replaces, and a create nobody changed since. `null` for any other write, whose answer may hold what others wrote.
- */
-internal fun ApiRequest.versionLeft(answer: ApiResponse.Success): String? {
-    val version = parseJsonObject(answer.body)?.text("version")
-    return when (QueuedRoute.of(method, path)) {
-        QueuedRoute.CREATE_ITEM -> version?.takeIf { it == FIRST_VERSION }
-        QueuedRoute.PATCH_ITEM -> version?.takeIf { namedVersion() != null }
-        else -> null
-    }
-}
-
-/** What [answer] of the server tells of this write that later changes of the item need. */
-internal fun ApiRequest.stored(answer: ApiResponse.Success): StoredAnswer {
-    val from = namedVersion()?.takeIf { comparedChange() != null }
-    return StoredAnswer(storedValues(answer), from, from?.let { parseJsonObject(answer.body)?.text("version") })
-}
-
-/** The version of an item nobody changed since it was created. */
-private const val FIRST_VERSION = "1"
-
 /** The first target of each relation this create sets, by key. */
 internal fun ApiRequest.sentRelations(): Map<String, JsonElement> =
     (parseJsonObject(body)?.get("relations") as? JsonArray).orEmpty().mapNotNull { element ->

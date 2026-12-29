@@ -2,8 +2,8 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.StoredSession
-import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement

@@ -69,6 +69,28 @@ internal fun QueuedWrite.seeing(replaced: Map<String, JsonElement>): QueuedWrite
     return naming(null).copy(before = seen + replaced, over = over - replaced.keys)
 }
 
+/**
+ * The version [answer] says this write left its item in, for a write made on a version alone: a change that names the one
+ * it replaces, and a create nobody changed since. `null` for any other write, whose answer may hold what others wrote.
+ */
+internal fun ApiRequest.versionLeft(answer: ApiResponse.Success): String? {
+    val version = parseJsonObject(answer.body)?.text("version")
+    return when (QueuedRoute.of(method, path)) {
+        QueuedRoute.CREATE_ITEM -> version?.takeIf { it == FIRST_VERSION }
+        QueuedRoute.PATCH_ITEM -> version?.takeIf { namedVersion() != null }
+        else -> null
+    }
+}
+
+/** What [answer] of the server tells of this write that later changes of the item need. */
+internal fun ApiRequest.stored(answer: ApiResponse.Success): StoredAnswer {
+    val from = namedVersion()?.takeIf { comparedChange() != null }
+    return StoredAnswer(storedValues(answer), from, from?.let { parseJsonObject(answer.body)?.text("version") })
+}
+
+/** The version of an item nobody changed since it was created. */
+internal const val FIRST_VERSION = "1"
+
 /** What the acknowledged own writes of one item tell, in whichever tenant they are shown. */
 internal class Acknowledged(private val writes: List<SettledWrite>) {
     /** The version the last of them left that had no one else's change under it ([SettledWrite.left]). */
@@ -82,8 +104,8 @@ internal class Acknowledged(private val writes: List<SettledWrite>) {
 }
 
 /** The [Acknowledged] writes of [item]; the keys asked for are its properties. */
-internal fun QueueState.acknowledgedOf(item: String?): Acknowledged =
-    Acknowledged(settled.filter { it.write.itemId(ids) == item })
+internal fun QueueState?.acknowledgedOf(item: String?): Acknowledged =
+    Acknowledged(this?.settled?.filter { it.write.itemId(ids) == item }.orEmpty())
 
 /** What own changes made of an item one after the other: its [version] after the last and what the server [stored]. */
 internal class Followed(val version: String, val stored: Map<String, JsonElement>)
