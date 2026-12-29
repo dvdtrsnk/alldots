@@ -173,9 +173,12 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         bodies += "$tenant $method $path" to body
         val refused = tenant in failing || failingRequests.any { it in "$tenant $method $path" } ||
             failingBody("$tenant $method $path", body)
-        if (refused) return HttpStatusCode.InternalServerError to JsonObject(emptyMap())
-        refusals.entries.firstOrNull { it.key in "$tenant $method $path" }
-            ?.let { (_, refusal) -> return refusal.first to parsed(refusal.second) }
+        val refusal = if (refused) {
+            HttpStatusCode.InternalServerError to "{}"
+        } else {
+            refusals.entries.firstOrNull { it.key in "$tenant $method $path" }?.value
+        }
+        if (refusal != null) return refusal.first to parsed(refusal.second)
         val database = Regex("^/api/databases/$tenant-([^/]+)/(query|facets)$").find(path)
         val item = Regex("^/api/items/([^/]+)$").find(path)
         val placed = Regex("^/api/shared-projects/([^/]+)/place$").find(path)
