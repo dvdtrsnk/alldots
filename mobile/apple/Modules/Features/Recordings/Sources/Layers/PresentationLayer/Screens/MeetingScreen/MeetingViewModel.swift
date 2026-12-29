@@ -42,6 +42,14 @@ final class MeetingViewModel: ObservableObject {
         model.send(action)
     }
 
+    /// Adds a task and waits until that is over, which the time limit of its requests ends. The title when it was
+    /// refused, nil when the task was added.
+    func addTask(_ title: String) async -> String? {
+        model.send(.addTask(title: title))
+        repeat { try? await Task.sleep(for: .milliseconds(50)) } while model.state.working
+        return model.state.refusedTask
+    }
+
     /// Whether a write of the page is on its way, as the shared state says now.
     var isWriting: Bool { model.state.working }
 

@@ -34,6 +34,8 @@ public struct RecorderState: Equatable, Sendable {
     public var busy: Bool
     /// Whether `retry` does something: a file that could not be read is chosen again, not retried.
     public var canRetry: Bool
+    /// The person can only read the space now and the recording goes to their own recordings; the recorder is idle.
+    public var ownPlace: Bool
 
     public init(
         phase: RecorderPhase = .idle,
@@ -42,7 +44,8 @@ public struct RecorderState: Equatable, Sendable {
         problem: RecorderProblem? = nil,
         failure: FailureKind? = nil,
         busy: Bool = false,
-        canRetry: Bool = false
+        canRetry: Bool = false,
+        ownPlace: Bool = false
     ) {
         self.phase = phase
         self.elapsedSeconds = elapsedSeconds
@@ -51,6 +54,7 @@ public struct RecorderState: Equatable, Sendable {
         self.failure = failure
         self.busy = busy
         self.canRetry = canRetry
+        self.ownPlace = ownPlace
     }
 }
 

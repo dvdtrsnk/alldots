@@ -609,6 +609,22 @@
         }
       }
     },
+    "recorder.ownPlace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenhle projekt teď můžeš jen číst. Nahrávka se uloží do tvých Nahrávek."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can only read this project now. Your recording goes to your own Recordings."
+          }
+        }
+      }
+    },
     "recorder.pause" : {
       "localizations" : {
         "cs" : {

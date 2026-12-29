@@ -1,0 +1,36 @@
+---
+status: accepted
+date: 2026-12-29
+area: [mobile]
+supersedes: []
+superseded-by: null
+---
+
+# A recording outlives the loss of its shared project
+
+## Context
+
+A recording made at an event of a shared project is the person's own work and exists once, but it lived only with the
+screen: a lost project closed the screen and the file was deleted with it, and a person made a viewer of the project
+could only throw their take away. `POST /api/recordings` in the person's own tenant without `X-Event-Id` makes a
+recording of nobody's event, and the same bytes sent twice make one item.
+
+## Decision
+
+From the moment the device answers the file of a take or an import made in a space, before its upload starts, the
+device keeps the bytes and then a note (space, event, name, media type, time) in
+`<directory>/recordings/<owner>/`, beside the captures and, like them, outside what a lost project or a sign-out
+removes and per person ([[2026-11-27-inbox-captures-wait-in-a-device-outbox-that-outlives-the-session]],
+`CaptureOutbox`).
+
+- When the person loses the space, or can only read it when the take is stopped or an upload did not succeed, the note
+  loses the space and the event, and the take is sent to their own `POST /api/recordings` in the background until the
+  server takes it. Nothing of the project goes with it. A shared project that came back to the person is not lost.
+- A note of an earlier run is decided only after the server's list of spaces was read: handed over when the space is
+  lost or the person is its viewer, deleted when they may still write there, kept while nobody can say.
+- A file the device cannot keep is uploaded as before.
+
+## Consequences
+
+A take the app was still writing when it died is not recovered, nor is one whose upload had not ended in a project the
+person still may write in. Bytes without a note are removed, as nothing says whose space they were.

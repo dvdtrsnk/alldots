@@ -16,7 +16,7 @@ struct MeetingScreen: View {
     @StateObject var recorder: RecorderViewModel
 
     // MARK: - State
-    @State var draft = ""
+    @State var draft = MeetingTaskDraft()
     @State var importing = false
 
     // MARK: - Init
@@ -59,9 +59,10 @@ struct MeetingScreen: View {
             } message: {
                 Text(FailureKind.message(for: viewModel.state.writeFailure?.kind))
             }
+            .tellsOwnPlace(recorder)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.meetingScreen)
-            .holdsScreen(recorder.state.phase != .idle || importing || !draft.isEmpty)
+            .holdsScreen(recorder.state.phase != .idle || importing || !draft.text.isEmpty)
             .tellsScreenWrites { [viewModel] in viewModel.isWriting }
             .task { await viewModel.observe() }
             .task { await recorder.observe { viewModel.send(.refresh) } }

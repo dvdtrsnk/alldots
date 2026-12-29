@@ -1,0 +1,516 @@
+package cz.alldots.app.sdk
+
+import cz.alldots.app.core.AudioRecorder
+import cz.alldots.app.core.CapturedAudio
+import cz.alldots.app.core.InMemorySessionStorage
+import cz.alldots.app.core.StoredSession
+import cz.alldots.app.presentation.RecorderAction
+import cz.alldots.app.presentation.RecorderPhase
+import cz.alldots.app.presentation.RecorderState
+import cz.alldots.app.presentation.RecorderViewModel
+import cz.alldots.app.presentation.RecordingsViewModel
+import cz.alldots.app.presentation.SessionPhase
+import cz.alldots.app.presentation.SessionViewModel
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.io.File
+import java.net.ServerSocket
+import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+private const val SPACE = "bbbbbbbb-2222-4222-8222-222222222222"
+private const val ROOT = "cccccccc-3333-4333-8333-333333333333"
+private const val PAGE = "dddddddd-4444-4444-8444-444444444444"
+private const val WAIT_MILLIS = 15_000L
+private const val SETTLE_MILLIS = 400L
+private const val RECORDED_AT = "2026-10-16T10:00:00+02:00"
+private const val TOKEN = "tok"
+private const val OTHER_TOKEN = "other"
+
+private data class Post(val bytes: String, val fileName: String?, val recordedAt: String?, val eventId: String?)
+
+/** One space with its role, the routes a lost or returned space answers, and both recording routes. */
+private class SurvivalServer {
+    @Volatile var role: String? = "editor"
+    @Volatile var listed = true
+    @Volatile var spacesStatus = HttpStatusCode.OK
+    @Volatile var itemStatus = HttpStatusCode.NotFound
+    @Volatile var returned = false
+    @Volatile var spaceUpload: suspend () -> Pair<HttpStatusCode, String> = { HttpStatusCode.Created to "{}" }
+    @Volatile var personalStatus = HttpStatusCode.Created
+    val spacePosts = CopyOnWriteArrayList<Post>()
+    val personalPosts = CopyOnWriteArrayList<Post>()
+
+    /** What the personal tenant holds: it takes the same bytes once. */
+    val taken = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    private val port = ServerSocket(0).use { it.localPort }
+    val url = "http://127.0.0.1:$port"
+
+    private suspend fun ApplicationCall.json(status: HttpStatusCode, body: String) =
+        respondText(body, ContentType.Application.Json, status)
+
+    private suspend fun ApplicationCall.post(): Post = Post(
+        receive<ByteArray>().decodeToString(),
+        request.headers["X-Filename"],
+        request.headers["X-Recorded-At"],
+        request.headers["X-Event-Id"],
+    )
+
+    private val server: EmbeddedServer<*, *> = embeddedServer(CIO, port = port, host = "127.0.0.1") {
+        routing {
+            get("/api/auth/session") {
+                val other = call.request.headers["Authorization"]?.endsWith(OTHER_TOKEN) == true
+                val id = if (other) "u2" else "u1"
+                call.json(
+                    HttpStatusCode.OK,
+                    """{"user":{"id":"$id","email":"$id@example.com","locale":"en","role":"member"}}""",
+                )
+            }
+            get("/api/spaces") {
+                val entry = """{"id":"$SPACE","role":"$role","timezone":"UTC","locale":"en",""" +
+                    """"project":{"id":"$ROOT","name":"Root"}}"""
+                call.json(spacesStatus, """{"spaces":[${if (listed) entry else ""}]}""")
+            }
+            get("/api/spaces/{space}/api/items/{id}") {
+                if (returned) {
+                    call.json(
+                        HttpStatusCode.Gone,
+                        """{"error":{"code":"item_moved","details":{"itemId":"$ROOT","spaceId":null}}}""",
+                    )
+                } else {
+                    call.respond(itemStatus)
+                }
+            }
+            get("/api/spaces/{space}/api/transcripts") { call.respond(HttpStatusCode.NotFound) }
+            post("/api/spaces/{space}/api/events/pages/{ref}") {
+                call.json(HttpStatusCode.OK, """{"eventId":"$PAGE"}""")
+            }
+            post("/api/spaces/{space}/api/recordings") {
+                spacePosts += call.post()
+                val (status, body) = spaceUpload()
+                call.json(status, body)
+            }
+            post("/api/recordings") {
+                val received = call.post()
+                personalPosts += received
+                if (personalStatus == HttpStatusCode.Created) {
+                    val fresh = taken.add(received.bytes)
+                    call.json(if (fresh) HttpStatusCode.Created else HttpStatusCode.OK, "{}")
+                } else {
+                    call.respond(personalStatus)
+                }
+            }
+        }
+    }.start(wait = false)
+
+    fun stop() = server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
+
+    fun lose() {
+        listed = false
+    }
+
+    fun makeViewer() {
+        role = "viewer"
+    }
+}
+
+/** A microphone that writes real files into [folder], each with its own bytes. */
+private class FileRecorder(private val folder: File) : AudioRecorder {
+    private var open: File? = null
+    private var takes = 0
+
+    private fun newFile(): File = File(folder, "take-${++takes}.m4a").apply { writeText("audio-$takes") }
+
+    private fun captured(file: File) = CapturedAudio(file.path, file.name, "audio/mp4", RECORDED_AT, 3)
+
+    override fun requestPermission(answer: (Boolean) -> Unit) = answer(true)
+
+    override fun start(): Boolean {
+        open = newFile()
+        return true
+    }
+
+    override fun pause() = Unit
+
+    override fun resume() = Unit
+
+    override fun stop(): CapturedAudio? = open?.let { file ->
+        open = null
+        captured(file)
+    }
+
+    override fun cancel() {
+        open?.delete()
+        open = null
+    }
+
+    override fun delete(audio: CapturedAudio) {
+        File(audio.path).delete()
+    }
+
+    override fun elapsedSeconds(): Double = 3.0
+
+    override fun level(): Float = 0f
+
+    override fun importFile(path: String): CapturedAudio? {
+        val copy = newFile()
+        File(path).copyTo(copy, overwrite = true)
+        return captured(copy)
+    }
+}
+
+/** One run of the app: a window over the data directory [data]. */
+private class App(
+    server: SurvivalServer,
+    val data: File,
+    val takes: File,
+    val storage: InMemorySessionStorage =
+        InMemorySessionStorage().apply { save(StoredSession(server.url, TOKEN)) },
+) {
+    val recorder = FileRecorder(takes)
+    val sdk = HomeSDK(sessionStorage = storage, recorder = recorder, dataDirectory = data.path)
+    lateinit var session: SessionViewModel
+
+    suspend fun signIn(): App {
+        session = onMain { sdk.sessionViewModel() }
+        until({ "L201" }) { session.state.value.phase == SessionPhase.SIGNED_IN }
+        return this
+    }
+
+    suspend fun recorderScreen(eventId: String? = null): RecorderViewModel {
+        val screen = onMain { sdk.space(SPACE).recorderViewModel(eventId) }
+        // The role and the person of the device are read before anything is recorded.
+        delay(SETTLE_MILLIS)
+        return screen
+    }
+
+    /** A list of the space that is answered `404`, after which the spaces are read again. */
+    suspend fun learnsOfTheSpaces(): RecordingsViewModel = onMain { sdk.space(SPACE).recordingsViewModel() }
+
+    fun kept(): List<File> = File(data, "recordings").walkTopDown().filter { it.isFile }.toList()
+}
+
+private suspend fun <T> onMain(block: () -> T): T = withContext(Dispatchers.Main) { block() }
+
+private suspend fun until(what: () -> String = { "" }, condition: () -> Boolean) {
+    val line = Throwable().stackTrace.drop(1).firstOrNull { it.fileName?.startsWith("RecordingSurvival") == true }
+    try {
+        withTimeout(WAIT_MILLIS) { while (!condition()) delay(20) }
+    } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+        throw AssertionError("timed out at ${line?.lineNumber} ${what()}", timeout)
+    }
+}
+
+private enum class Take { RUNNING, PAUSED, UPLOADING, FAILED, IMPORTED }
+
+private enum class Cause { LOST_OPEN, DEAD_THEN_LOST, VIEWER_OPEN, DEAD_THEN_VIEWER }
+
+private enum class Reach { NOW, LATER }
+
+/** What becomes of a recording made in a shared project, over a real [HomeSDK], real files and a loopback server. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class RecordingSurvivalLiveSDKTest {
+    private val servers = mutableListOf<SurvivalServer>()
+
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
+
+    @AfterTest fun tearDown() {
+        Dispatchers.resetMain()
+        servers.forEach { it.stop() }
+    }
+
+    private fun server() = SurvivalServer().also { servers += it }
+
+    private fun folder(name: String): File = Files.createTempDirectory("alldots-$name").toFile()
+
+    private suspend fun app(server: SurvivalServer, data: File = folder("data")) =
+        App(server, data, folder("takes")).signIn()
+
+    /** Brings the recorder of [screen] to the state [take]; an upload hangs or fails as [server] answers. */
+    private suspend fun reach(
+        take: Take,
+        server: SurvivalServer,
+        screen: RecorderViewModel,
+        release: CompletableDeferred<Unit>,
+    ) {
+        server.spaceUpload = {
+            if (take == Take.FAILED) {
+                HttpStatusCode.InternalServerError to "{}"
+            } else {
+                release.await()
+                HttpStatusCode.Forbidden to """{"error":{"code":"space_read_only"}}"""
+            }
+        }
+        if (take == Take.IMPORTED) {
+            val file = File(folder("import"), "memo.m4a").apply { writeText("audio-imported") }
+            onMain { screen.onAction(RecorderAction.Import(file.path)) }
+        } else {
+            onMain { screen.onAction(RecorderAction.Start) }
+        }
+        if (take == Take.PAUSED) onMain { screen.onAction(RecorderAction.Pause) }
+        if (take == Take.UPLOADING || take == Take.FAILED) onMain { screen.onAction(RecorderAction.Stop) }
+        when (take) {
+            Take.RUNNING -> until({ "L278" }) { screen.state.value.phase == RecorderPhase.RECORDING }
+            Take.PAUSED -> until({ "L279" }) { screen.state.value.phase == RecorderPhase.PAUSED }
+            Take.UPLOADING, Take.IMPORTED -> until({ "L280" }) { server.spacePosts.size == 1 }
+            Take.FAILED -> until({ "L281" }) { screen.state.value.phase == RecorderPhase.FAILED }
+        }
+    }
+
+    private suspend fun row(take: Take, cause: Cause, later: Reach) {
+        val server = server()
+        val app = app(server)
+        val screen = app.recorderScreen()
+        val release = CompletableDeferred<Unit>()
+        reach(take, server, screen, release)
+        if (later == Reach.LATER) server.personalStatus = HttpStatusCode.InternalServerError
+        var run = app
+        when (cause) {
+            Cause.LOST_OPEN -> {
+                server.lose()
+                app.learnsOfTheSpaces()
+                until({ "L297" }) { screen.state.value == RecorderState() }
+                onMain { screen.close() }
+            }
+            Cause.VIEWER_OPEN -> {
+                server.makeViewer()
+                // A write of the space is refused, which is how the open screen learns of the role.
+                onMain { app.sdk.space(SPACE).api.spaceAccess(SPACE).writeRefused() }
+                if (take == Take.RUNNING || take == Take.PAUSED) {
+                    delay(SETTLE_MILLIS)
+                    assertTrue(server.personalPosts.isEmpty())
+                    onMain { screen.onAction(RecorderAction.Stop) }
+                }
+                release.complete(Unit)
+                until({ "L310" }) { screen.state.value == RecorderState(ownPlace = true) }
+                onMain { screen.onAction(RecorderAction.Discard) }
+                onMain { screen.close() }
+            }
+            Cause.DEAD_THEN_LOST, Cause.DEAD_THEN_VIEWER -> {
+                if (cause == Cause.DEAD_THEN_LOST) server.lose() else server.makeViewer()
+                val copy = folder("data")
+                app.data.copyRecursively(copy, overwrite = true)
+                run = app(server, copy)
+            }
+        }
+        if (later == Reach.LATER) {
+            until({ "$take $cause: first try" }) { server.personalPosts.isNotEmpty() }
+            delay(SETTLE_MILLIS)
+            assertEquals(1, run.kept().count { it.extension == "json" }, "$take $cause: kept until success")
+            server.personalStatus = HttpStatusCode.Created
+            server.personalPosts.clear()
+            App(server, run.data, run.takes, run.storage)
+        }
+        val label = "$take $cause $later"
+        until({ "$label ${server.personalPosts.size} ${run.kept()}" }) {
+            run.kept().isEmpty() && server.personalPosts.isNotEmpty()
+        }
+        delay(SETTLE_MILLIS)
+        assertEquals(1, server.personalPosts.size, label)
+        val expected = if (take == Take.IMPORTED) "audio-imported" else "audio-1"
+        assertEquals(Post(expected, "take-1.m4a", RECORDED_AT, null), server.personalPosts.single(), label)
+        if (run === app) assertEquals(emptyList<String>(), app.takes.list()?.toList(), "$label: temporary files")
+        release.complete(Unit)
+    }
+
+    @Test fun `a take of a lost or read-only project reaches the person's own recordings exactly once`() =
+        runBlocking<Unit> {
+            for (take in Take.entries) {
+                for (cause in Cause.entries) {
+                    // A take the app was still writing when it died has no complete file.
+                    val dead = cause == Cause.DEAD_THEN_LOST || cause == Cause.DEAD_THEN_VIEWER
+                    if (dead && (take == Take.RUNNING || take == Take.PAUSED)) continue
+                    for (reach in Reach.entries) row(take, cause, reach)
+                }
+            }
+        }
+
+    /** A data directory with the person kept and one take written by hand, as a run that died would leave it. */
+    private suspend fun leftBehind(server: SurvivalServer, note: String?, bytes: Boolean = true): File {
+        val data = folder("data")
+        val listed = server.listed
+        server.listed = true
+        // The device knows the space and its project, as after any run that recorded in it.
+        app(server, data).learnsOfTheSpaces()
+        delay(SETTLE_MILLIS)
+        server.listed = listed
+        val owner = hex(sha1("${server.url}\nu1"))
+        val directory = File(data, "recordings/$owner").apply { mkdirs() }
+        if (bytes) File(directory, "n1.bin").writeText("audio-1")
+        note?.let { File(directory, "n1.json").writeText(it) }
+        return data
+    }
+
+    private fun note(space: String?) = """{"version":1,"id":"n1",""" +
+        (space?.let { """"space":"$it",""" } ?: "") +
+        """"fileName":"take-1.m4a","mimeType":"audio/mp4","recordedAt":"$RECORDED_AT"}"""
+
+    private fun sha1(text: String) = java.security.MessageDigest.getInstance("SHA-1").digest(text.encodeToByteArray())
+
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
+    @Test fun `an app that died after a step of the hand-over ends with one recording`() = runBlocking<Unit> {
+        // Bytes without their note say nothing of whose space they were, so they go.
+        val orphanServer = server()
+        val orphan = leftBehind(orphanServer, null)
+        val restarted = app(orphanServer, orphan)
+        until({ "L380" }) { restarted.kept().isEmpty() }
+        assertEquals(emptyList<Post>(), orphanServer.personalPosts.toList())
+
+        // The note written, then changed: a lost space hands it over, a note with no space is sent.
+        for (space in listOf(SPACE, null)) {
+            val server = server().apply { lose() }
+            val data = leftBehind(server, note(space))
+            val app = app(server, data)
+            until({ "L388" }) { app.kept().isEmpty() }
+            assertEquals(1, server.personalPosts.size, "note with space $space")
+        }
+
+        // The answer arrived and the file stayed: the same bytes are sent again and taken once.
+        val server = server()
+        val data = leftBehind(server, note(null))
+        server.taken += "audio-1"
+        val app = app(server, data)
+        until({ "L397" }) { app.kept().isEmpty() }
+        assertEquals(1, server.personalPosts.size)
+        assertEquals(1, server.taken.size)
+    }
+
+    @Test fun `a note stays while the spaces or this one cannot be told and the answer then decides`() =
+        runBlocking<Unit> {
+            for (unanswered in listOf("list", "space")) {
+                val server = server().apply {
+                    lose()
+                    if (unanswered == "list") spacesStatus = HttpStatusCode.InternalServerError
+                    else itemStatus = HttpStatusCode.InternalServerError
+                }
+                val data = leftBehind(server, note(SPACE))
+                val app = app(server, data)
+                delay(SETTLE_MILLIS * 2)
+                assertEquals(2, app.kept().size, unanswered)
+                assertEquals(emptyList<Post>(), server.personalPosts.toList(), unanswered)
+                server.spacesStatus = HttpStatusCode.OK
+                server.itemStatus = HttpStatusCode.NotFound
+                App(server, app.data, app.takes, app.storage)
+                until({ "L418" }) { server.personalPosts.size == 1 && app.kept().isEmpty() }
+            }
+        }
+
+    @Test fun `a note of a space the person still has goes and one they only read is handed over`() =
+        runBlocking<Unit> {
+            for ((role, sent) in listOf("editor" to 0, "viewer" to 1)) {
+                val server = server().also { it.role = role }
+                val data = leftBehind(server, note(SPACE))
+                val app = app(server, data)
+                until({ "L428" }) { app.kept().isEmpty() }
+                delay(SETTLE_MILLIS)
+                assertEquals(sent, server.personalPosts.size, role)
+            }
+        }
+
+    @Test fun `a second window leaves alone the note of the first one's upload`() = runBlocking<Unit> {
+        val server = server()
+        val app = app(server)
+        val screen = app.recorderScreen()
+        val release = CompletableDeferred<Unit>()
+        reach(Take.UPLOADING, server, screen, release)
+        App(server, app.data, app.takes, app.storage)
+        delay(SETTLE_MILLIS * 2)
+        assertEquals(2, app.kept().size)
+        assertEquals(emptyList<Post>(), server.personalPosts.toList())
+        release.complete(Unit)
+    }
+
+    @Test fun `an upload that succeeded, a take thrown away and a failed one that is left send nothing of their own`() =
+        runBlocking<Unit> {
+            for (end in listOf("success", "discard", "leave")) {
+                val server = server()
+                val app = app(server)
+                val screen = app.recorderScreen()
+                server.spaceUpload = {
+                    if (end == "success") HttpStatusCode.Created to "{}" else HttpStatusCode.InternalServerError to "{}"
+                }
+                onMain { screen.onAction(RecorderAction.Start) }
+                onMain { screen.onAction(RecorderAction.Stop) }
+                val phase = if (end == "success") RecorderPhase.IDLE else RecorderPhase.FAILED
+                until({ "L459" }) { server.spacePosts.size == 1 && screen.state.value.phase == phase }
+                if (end == "discard") onMain { screen.onAction(RecorderAction.Discard) }
+                onMain { screen.close() }
+                delay(SETTLE_MILLIS)
+                assertEquals(emptyList<Post>(), server.personalPosts.toList(), end)
+                assertEquals(emptyList<File>(), app.kept(), end)
+                assertEquals(emptyList<String>(), app.takes.list()?.toList(), end)
+            }
+        }
+
+    @Test fun `a refusal keeps the file for the next time and another person sends nothing of it`() =
+        runBlocking<Unit> {
+            for (status in listOf(HttpStatusCode.InternalServerError, HttpStatusCode.BadRequest)) {
+                val server = server().apply { personalStatus = status }
+                val data = leftBehind(server, note(null))
+                val app = app(server, data)
+                until({ "L475" }) { server.personalPosts.size >= 1 }
+                delay(SETTLE_MILLIS)
+                assertEquals(2, app.kept().size, "$status")
+
+                val other = InMemorySessionStorage().apply { save(StoredSession(server.url, OTHER_TOKEN)) }
+                server.personalPosts.clear()
+                server.personalStatus = HttpStatusCode.Created
+                App(server, app.data, app.takes, other).signIn()
+                delay(SETTLE_MILLIS * 2)
+                assertEquals(emptyList<Post>(), server.personalPosts.toList(), "$status")
+
+                App(server, app.data, app.takes, app.storage).signIn()
+                // A window that starts, now that the device knows the person again.
+                App(server, app.data, app.takes, app.storage)
+                until { app.kept().isEmpty() }
+                assertEquals(1, server.personalPosts.size, "$status")
+            }
+        }
+
+    @Test fun `a shared project that came back gets the recording at its event once`() = runBlocking<Unit> {
+        val server = server()
+        val app = app(server)
+        val screen = app.recorderScreen("event-1")
+        server.spaceUpload = { HttpStatusCode.InternalServerError to "{}" }
+        onMain { screen.onAction(RecorderAction.Start) }
+        onMain { screen.onAction(RecorderAction.Stop) }
+        until({ "L499" }) { screen.state.value.phase == RecorderPhase.FAILED }
+        server.returned = true
+        server.lose()
+        app.learnsOfTheSpaces()
+        delay(SETTLE_MILLIS * 2)
+        assertEquals(RecorderPhase.FAILED, screen.state.value.phase)
+        server.spaceUpload = { HttpStatusCode.Created to "{}" }
+        onMain { screen.onAction(RecorderAction.Retry) }
+        until({ "L507" }) { screen.state.value == RecorderState() }
+        assertEquals(PAGE, server.spacePosts.last().eventId)
+        assertEquals(emptyList<Post>(), server.personalPosts.toList())
+        assertEquals(emptyList<File>(), app.kept())
+    }
+}

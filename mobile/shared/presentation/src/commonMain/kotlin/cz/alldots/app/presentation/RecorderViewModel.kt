@@ -4,9 +4,11 @@ import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.KeptTake
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceTakes
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -24,34 +26,48 @@ internal const val RECORDER_LEVEL_COUNT = 40
  * server, to the page of the calendar event [eventId] when one is named: the event [pageOf] names for it, asked before
  * the first upload, which makes the page when the event had none yet. A file that failed to upload (or whose page
  * could not be had) stays on the device until it is retried or thrown away, or the screen is left. Leaving the screen with the microphone
- * open ends the take and drops it; the screen keeps people from leaving while [RecorderState.busy]. In a space
- * ([access]) a member who can only read starts, imports, sends and retries nothing; they can still throw a take away.
+ * open ends the take and drops it; the screen keeps people from leaving while [RecorderState.busy].
+ *
+ * In a space ([access]) a member who can only read starts, imports and retries nothing; a take they have goes on, and
+ * they can throw it away. With [takes] the device keeps each file before it is uploaded, and the take is handed over
+ * to the person's own recordings, once: when the person loses the space, which also ends a running or paused take and
+ * is not said here, or when they can only read it at the stop or after an upload that did not succeed, which is said
+ * ([RecorderState.ownPlace]). A file the device cannot keep is uploaded and dropped as without [takes].
  */
+@Suppress("TooManyFunctions") // The one owner of a take: each way it moves on or leaves the screen is a function.
 class RecorderViewModel internal constructor(
     private val eventId: String?,
     private val recorder: AudioRecorder,
     private val recordings: RecordingsRepository,
     private val pageOf: suspend (eventId: String) -> RepositoryResult<String>,
-    access: SpaceAccess? = null,
+    private val access: SpaceAccess? = null,
+    private val takes: SpaceTakes? = null,
 ) : ScreenViewModel<RecorderState, RecorderAction, RecorderEffect>(RecorderState()) {
-    private var readOnly = access?.readOnly?.value == true
-    private val take = RecorderTake(recorder, viewModelScope, { isClosed }) { seconds, level ->
+    private val readOnly: Boolean get() = access?.readOnly?.value == true
+    private val take = RecorderTake(recorder, viewModelScope, { isClosed }, ::abandoned) { seconds, level ->
         update { it.copy(elapsedSeconds = seconds, levels = (it.levels + level).takeLast(RECORDER_LEVEL_COUNT)) }
     }
     private var uploadJob: Job? = null
     private var kept: CapturedAudio? = null
+
+    /** The copy the device keeps of [kept], `null` when there is none. */
+    private var held: KeptTake? = null
 
     /** The question for the microphone that waits for its answer. */
     private var question: Any? = null
     private var pageId: String? = null
 
     init {
-        followReadOnly(access) { only -> readOnly = only }
+        followReadOnly(access) { only -> if (only && state.value.phase == RecorderPhase.FAILED) handOverKept() }
+        takes?.let { device ->
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { device.prepare() }
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { device.lost.collect { spaceEnded() } }
+        }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
-                kept?.let(recorder::delete)
+                leave()
             }
         }
     }
@@ -110,10 +126,10 @@ class RecorderViewModel internal constructor(
     private fun discard() {
         when (state.value.phase) {
             RecorderPhase.RECORDING, RecorderPhase.PAUSED -> take.drop()
-            RecorderPhase.FAILED -> kept?.let(recorder::delete)
+            RecorderPhase.FAILED -> throwAway()
             RecorderPhase.UPLOADING -> {
                 uploadJob?.cancel()
-                kept?.let(recorder::delete)
+                throwAway()
             }
             RecorderPhase.IDLE -> Unit
             RecorderPhase.SAVING -> return
@@ -121,6 +137,12 @@ class RecorderViewModel internal constructor(
         question = null
         kept = null
         update { RecorderState() }
+    }
+
+    private fun throwAway() {
+        kept?.let(recorder::delete)
+        held?.drop()
+        held = null
     }
 
     private fun retry() {
@@ -139,19 +161,27 @@ class RecorderViewModel internal constructor(
 
     private fun upload(audio: CapturedAudio) {
         kept = audio
+        keep(audio)
+        if ((lost() || readOnly) && handOverKept()) return
         update { RecorderState(RecorderPhase.UPLOADING, audio.durationSeconds) }
         uploadJob?.cancel()
         uploadJob = viewModelScope.launch {
             val result = answer { send(audio) }
+            // Before the check for cancellation: a file the space has must not be sent to the person's own place too.
+            if (result is Answer.Done) {
+                recorder.delete(audio)
+                held?.drop()
+                held = null
+                kept = null
+            }
             ensureActive()
             when (result) {
                 is Answer.Done -> {
-                    recorder.delete(audio)
-                    kept = null
                     update { RecorderState() }
                     emit(RecorderEffect.Uploaded)
                 }
-                is Answer.Rejected -> fail(RecorderProblem.UPLOAD_FAILED, result.kind)
+                is Answer.Rejected ->
+                    if (!((lost() || readOnly) && handOverKept())) fail(RecorderProblem.UPLOAD_FAILED, result.kind)
             }
         }
     }
@@ -165,6 +195,66 @@ class RecorderViewModel internal constructor(
         }
     }
 
+    private fun lost(): Boolean = takes?.isLost() == true
+
+    private fun keep(audio: CapturedAudio) {
+        if (held == null) held = takes?.keep(audio, eventId)
+    }
+
+    /**
+     * Makes the file in hand the person's own recording and leaves the recorder idle; `false` when the device could
+     * not keep it, so that it stays with the screen.
+     */
+    private fun handOverKept(): Boolean {
+        val audio = kept
+        audio?.let(::keep)
+        val mine = held
+        if (audio == null || mine == null) return false
+        val told = !lost()
+        uploadJob?.cancel()
+        mine.handOver()
+        recorder.delete(audio)
+        held = null
+        kept = null
+        question = null
+        update { RecorderState(ownPlace = told) }
+        return true
+    }
+
+    /** The server's list may no longer name the space: a lost one ends the take and hands over what there is. */
+    private fun spaceEnded() {
+        if (!lost()) return
+        question = null
+        when (state.value.phase) {
+            RecorderPhase.RECORDING, RecorderPhase.PAUSED -> stop()
+            else -> handOverKept()
+        }
+    }
+
+    /** The screen is gone with the microphone open: the take is dropped, unless the space takes it no more. */
+    private fun abandoned() {
+        if (!lost() && !readOnly) {
+            recorder.cancel()
+            return
+        }
+        val audio = recorder.stop() ?: return
+        takes?.keep(audio, eventId)?.handOver()
+        recorder.delete(audio)
+    }
+
+    /** The screen is gone with a file that did not reach the server. */
+    private fun leave() {
+        val audio = kept ?: return
+        if (lost() || readOnly) {
+            keep(audio)
+            held?.handOver()
+        } else {
+            held?.leave()
+        }
+        held = null
+        recorder.delete(audio)
+    }
+
     private fun fail(problem: RecorderProblem, failure: FailureKind? = null) {
         update { RecorderState(RecorderPhase.FAILED, it.elapsedSeconds, emptyList(), problem, failure) }
     }
@@ -175,6 +265,6 @@ private fun RecorderAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly:
     screen.isClosed || (readOnly && writes())
 
 private fun RecorderAction.writes(): Boolean = when (this) {
-    RecorderAction.Start, RecorderAction.Stop, RecorderAction.Retry, is RecorderAction.Import -> true
-    RecorderAction.Pause, RecorderAction.Resume, RecorderAction.Discard -> false
+    RecorderAction.Start, RecorderAction.Retry, is RecorderAction.Import -> true
+    RecorderAction.Pause, RecorderAction.Resume, RecorderAction.Stop, RecorderAction.Discard -> false
 }

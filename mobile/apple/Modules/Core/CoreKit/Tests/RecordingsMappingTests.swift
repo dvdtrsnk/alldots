@@ -113,7 +113,8 @@ final class RecordingsMappingTests: XCTestCase {
                 elapsedSeconds: 42,
                 levels: [KotlinFloat(float: 0.25), KotlinFloat(float: 1)],
                 problem: .uploadFailed,
-                failure: .unavailable
+                failure: .unavailable,
+                ownPlace: false
             )
         )
         XCTAssertEqual(state.elapsedSeconds, 42)
@@ -123,11 +124,18 @@ final class RecordingsMappingTests: XCTestCase {
         XCTAssertFalse(state.busy)
         XCTAssertTrue(state.canRetry)
         let recording = SharedRecorderScreenModel.state(
-            SharedSDK.RecorderState(phase: .recording, elapsedSeconds: 1, levels: [], problem: nil, failure: nil)
+            SharedSDK.RecorderState(
+                phase: .recording, elapsedSeconds: 1, levels: [], problem: nil, failure: nil, ownPlace: false
+            )
         )
         XCTAssertTrue(recording.busy)
         XCTAssertNil(recording.problem)
         XCTAssertFalse(recording.canRetry)
+        XCTAssertFalse(recording.ownPlace)
+        let handedOver = SharedSDK.RecorderState(
+            phase: .idle, elapsedSeconds: 0, levels: [], problem: nil, failure: nil, ownPlace: true
+        )
+        XCTAssertTrue(SharedRecorderScreenModel.state(handedOver).ownPlace)
     }
 
     @MainActor
