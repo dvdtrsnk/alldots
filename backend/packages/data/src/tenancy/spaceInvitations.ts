@@ -144,6 +144,7 @@ export async function inviteToSpace(pool: Pool, input: InviteToSpaceInput): Prom
             invitationId,
             spaceId: input.spaceId,
             inviteeUserId: invitee.id,
+            inviterUserId: input.inviterUserId,
             inviterName,
             role,
             transitionInstance: term,
@@ -397,6 +398,7 @@ export interface HeldInvitation {
   /** `created_at` as text, the term of the invitation's notification. */
   term: string;
   invitee: { userId: string; locale: string } | null;
+  inviterUserId: string;
   inviterName: string;
 }
 
@@ -425,10 +427,11 @@ export async function releaseHeldInvitations(
     term: string;
     invitee_id: string | null;
     locale: string | null;
+    inviter_user_id: string;
     inviter_name: string;
   }>(
     `SELECT i.id, i.email, i.role, i.created_at::text AS term, invitee.id AS invitee_id, invitee.locale,
-            coalesce(inviter.display_name, inviter.email) AS inviter_name
+            i.invited_by AS inviter_user_id, coalesce(inviter.display_name, inviter.email) AS inviter_name
        FROM space_invitations i
        JOIN users inviter ON inviter.id = i.invited_by
        LEFT JOIN users invitee ON invitee.email = i.email
@@ -443,6 +446,7 @@ export async function releaseHeldInvitations(
     role: assertKnownValue(GRANTABLE_SPACE_ROLES, row.role, "space_invitations.role"),
     term: row.term,
     invitee: row.invitee_id && row.locale ? { userId: row.invitee_id, locale: row.locale } : null,
+    inviterUserId: row.inviter_user_id,
     inviterName: row.inviter_name,
   }));
   return { opened: rowCount ?? 0, held };

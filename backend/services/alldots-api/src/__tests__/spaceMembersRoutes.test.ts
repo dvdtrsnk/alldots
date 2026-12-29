@@ -968,6 +968,9 @@ describe("space membership routes", () => {
         tenant_id: invitee.tenantId,
         resolved_at: null,
       });
+      expect(
+        (await adminPool.query("SELECT payload FROM notifications WHERE user_id = $1", [invitee.userId])).rows,
+      ).toEqual([{ payload: { inviterUserId: owner.userId } }]);
       await settleMails(owner, spaceId);
       expect(
         (await adminPool.query("SELECT 1 FROM notifications WHERE source_id = $1", [await pendingId(spaceId, nobody)]))

@@ -639,6 +639,14 @@ describe("project sharing routes", () => {
     expect(leaseSeconds).toHaveLength(3);
     for (const seconds of leaseSeconds) expect(seconds).toBeGreaterThan(200);
     for (const caller of [guest, other]) expect(await titlesOf(caller, "space_invitation")).toHaveLength(1);
+    const { rows: payloads } = await adminPool.query<{ payload: unknown }>(
+      "SELECT payload FROM notifications WHERE user_id = ANY($1::uuid[]) AND kind = 'space_invitation'",
+      [[guest.userId, other.userId]],
+    );
+    expect(payloads).toEqual([
+      { payload: { inviterUserId: owner.userId } },
+      { payload: { inviterUserId: owner.userId } },
+    ]);
   });
 
   it("leaves an invitation unsent when neither a notification nor a mail went out", async () => {
