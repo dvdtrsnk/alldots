@@ -15,10 +15,11 @@
   of anybody. A member's link of a copy to a task, and the removal of its link to a task or a project, are ordinary
   relation writes (`docs/architecture/data-model-and-writes.md`, *One write path*).
  
-- The backend assumes the first version: the schema is `0001_baseline.sql`, edited in
-  place with the seed alongside. A second migration file, a backfill, a data cutover, a
-  reconcile of already seeded tenants, or a compatibility shim or reader branch for data
-  an older version wrote is medium (`docs/architecture/migrations-and-seeding.md`).
+- Production holds the owner's real data, so `0001_baseline.sql` (comments included) and
+  the data the seed and the module manifests store are frozen. A change of either, a second migration file, a backfill,
+  a data cutover, a conversion of stored data, a reconcile of already seeded tenants, or a
+  compatibility shim or reader branch for data an older version wrote is medium unless the
+  issue records the owner's consent to it (`docs/architecture/migrations-and-seeding.md`).
  
 - No new abstraction, helper, or config flag beyond what the current issue's Task
   section asks for — speculative generality is a smell, not a virtue.

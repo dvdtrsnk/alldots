@@ -1,0 +1,23 @@
+#!/bin/sh
+# alldots-backup-expired <directory> <daily> <weekly>
+#
+# Prints the names in <directory> that its retention no longer keeps. A name is a UTC stamp
+# (YYYYMMDDTHHMMSSZ); any other name is ignored. Kept are the newest backup of each of the last
+# <daily> days and of each of the last <weekly> weeks (Monday to Sunday) that have one. Days
+# without a backup are not counted, so a backup that stopped running never expires the last copies.
+# Used on the Linux host and on macOS, hence no `date` arithmetic.
+set -eu
+[ $# -eq 3 ] || { echo "usage: alldots-backup-expired <directory> <daily> <weekly>" >&2; exit 64; }
+names="$(ls -1 "$1")"
+printf '%s\n' "$names" | LC_ALL=C sort -r | awk -v daily="$2" -v weekly="$3" '
+  length($0) == 16 && /^[0-9]+T[0-9]+Z$/ {
+    y = substr($0, 1, 4) + 0; m = substr($0, 5, 2) + 0; d = substr($0, 7, 2) + 0
+    # Julian day number; day 0 was a Monday.
+    a = int((14 - m) / 12); y2 = y + 4800 - a; m2 = m + 12 * a - 3
+    day = d + int((153 * m2 + 2) / 5) + 365 * y2 + int(y2 / 4) - int(y2 / 100) + int(y2 / 400) - 32045
+    week = int(day / 7)
+    keep = 0
+    if (!(day in days)) { days[day]; if (++dayCount <= daily) keep = 1 }
+    if (!(week in weeks)) { weeks[week]; if (++weekCount <= weekly) keep = 1 }
+    if (!keep) print
+  }'

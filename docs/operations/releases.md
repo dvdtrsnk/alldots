@@ -6,6 +6,8 @@ version of its own; every `package.json` keeps the `0.0.0` placeholder.
 
 ## Tagging a release
 
+Production is released only on the owner's explicit instruction; trials belong on dev or a preview.
+
 From a checkout whose `origin` is the GitHub repository, with `gh` authenticated and allowed to
 push tags:
 

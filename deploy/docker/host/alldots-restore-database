@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Restores the database of one backup into a Postgres container, replacing its `alldots` database.
+# Nothing else may be connected; run as root (deploy/docker/README.md, "Restoring").
+#
+#   alldots-restore-database <container> <snapshot directory> <keys directory>
+#
+# The container runs the environment's Postgres image (the dump needs its dictionary files) and was
+# initialised with the same POSTGRES_USER. <keys directory> is the newest one, whatever the age of
+# the snapshot: a key is imported only for a tenant the snapshot has and that is not deleted.
+set -euo pipefail
+
+[[ $# -eq 3 ]] || {
+  echo "usage: alldots-restore-database <container> <snapshot directory> <keys directory>" >&2
+  exit 64
+}
+readonly CONTAINER="$1" SNAPSHOT="$2" KEYS="$3"
+
+in_postgres() {
+  docker exec -i "$CONTAINER" sh -c 'export PGUSER="$POSTGRES_USER"; exec "$@"' sh "$@"
+}
+
+for directory in "$SNAPSHOT" "$KEYS"; do
+  (cd "$directory" && sha256sum --quiet --check SHA256SUMS)
+done
+
+# A role that exists already is not created again; its attributes are set either way.
+sed -E 's/^CREATE ROLE ([a-z_]+);$/DO $do$ BEGIN CREATE ROLE \1; EXCEPTION WHEN duplicate_object THEN NULL; END $do$;/' \
+  "$SNAPSHOT/roles.sql" | in_postgres psql --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --dbname=postgres >/dev/null
+in_postgres pg_restore --exit-on-error --create --clean --if-exists --dbname=postgres <"$SNAPSHOT/database.dump"
+
+# The key rows go through a temporary table, because the newest keys can name tenants an older
+# snapshot does not have.
+{
+  echo 'BEGIN;'
+  echo 'CREATE TEMP TABLE restored_keys (LIKE public.tenant_keys);'
+  in_postgres pg_restore --data-only --file=- <"$KEYS/tenant-keys.dump" |
+    sed 's/^COPY public\.tenant_keys /COPY pg_temp.restored_keys /'
+  cat <<'SQL'
+INSERT INTO public.tenant_keys
+SELECT k.* FROM pg_temp.restored_keys k JOIN public.tenants t ON t.id = k.tenant_id
+WHERE t.status <> 'deleting'
+  AND NOT EXISTS (SELECT FROM public.tenant_deletions d WHERE d.tenant_id = k.tenant_id);
+COMMIT;
+SQL
+} | in_postgres psql --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --dbname=alldots >/dev/null
+echo "restored $(jq -r '.stamp + " (" + .version + ")"' "$SNAPSHOT/manifest.json") into $CONTAINER"
