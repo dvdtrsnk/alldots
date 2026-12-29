@@ -13,8 +13,43 @@ Exact changes:
 - ````` then the page is left and no alert is shown. ````` became ````` then the page is left and no alert is shown.⏎   Take over in the same way every row that the trial tables of sp-390f5223-6fda-4579-8d45-54a7fdacbdbe, sp-01b69e94-1796-4eed-8b73-12f6a153c2ce and sp-84bd84f8-1812-40cb-a373-a219e9327689 mark NOT TRIED, on the Mac or in the simulator as the row asks. The tables are in the bodies of their pull requests and in the files `trials/<issue>/table.md` on the Mac mini, whose folders the pull requests name. A row that needs a second person or a real server goes to sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, by name in the handover. A row that can be tried neither here nor there, such as a recording by the microphone of the owner's Mac, is a known limit in the handover, with its reason and the test that covers the code behind it; it is no finding and blocks nothing. `````
 - ````` with its device, result and evidence. ````` became ````` with its device, result and evidence. It does the same for every row marked NOT TRIED in the trial tables of sp-390f5223-6fda-4579-8d45-54a7fdacbdbe, sp-01b69e94-1796-4eed-8b73-12f6a153c2ce and sp-84bd84f8-1812-40cb-a373-a219e9327689, or names it as passed on to sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d or as a known limit with its reason. `````
 
+## Limits the controller decided, and rows proved by a test (2026-12-29, request 180)
+
+**Question.** The check found small differences that leave a point unmet for a short time or in one place, and rows that
+cannot be walked by hand on the Mac mini. As written, step 5 makes each of the first an issue, and step 3 leaves the
+second without a result. Step 5 also asks for two auditing agents, while the records of 12/28 to 12/35 were audited by
+the desk that approves them.
+
+**Rejected.** An issue for each difference: they lose nothing and show nothing to anybody without access, and two of them
+would cost every list a further request or a change of the server.
+
+**Decision.** The controller may decide such a finding as a limit, never one that loses a person's data or shows it to
+somebody without access; three are decided and listed. A row that needs what the Mac mini does not have may be proved by
+a named test. The desk that approves records, the thread to which the controller delegated approvals, may audit those it
+did not write, as an exception to Phase 5 of the skill `define-behavior`: it did not take part in the finding, checks the
+record against the code and answers for it by its approval, which stands in the place of the consensus gate.
+
+The reasons of the three limits: the item that stands twice loses nothing and goes by itself; the color would cost each
+list of events, tasks and transcripts a further request; the search and the narrowed list would need a change of the
+server, which names or filters nothing there.
+
+**Exact changes**
+
+- Task, step 3: `````it is no finding and blocks nothing.````` became
+  `````it is no finding and blocks nothing. A cell or a row that needs a model answering as Semp, a Google account, a full storage or a system notification on the Mac may be proved by a named test; the handover names the test and says that the row was not walked by hand. A case that cannot occur is recorded as such with its reason.`````
+- Task, step 5: `````has them audited by two independent agents;````` became
+  `````has them audited by two independent agents, or, as an exception to Phase 5, by the desk that approves records and did not write them: the thread to which the controller delegated approvals. It checks every statement of a record against the code, corrects what is wrong, and answers for the result by approving it, so there is no second auditor and no consensus gate;`````
+- Task, step 5: `````the controller then approves both under the Autonomy section````` became
+  `````the controller, or that desk on its behalf, then approves both under the Autonomy section`````
+- Task, step 5: `````may be written into the handover as a known limit with its reason.````` became
+  `````may be written into the handover as a known limit with its reason, or one that the controller decided as a limit, also where the first sentence of this step would make it an issue; the handover names it with the reason of the decision. A finding that loses a person's data or shows it to somebody without access is never such a limit. A further decision of this kind is written into this issue's corrections file with its reason before the handover names it; without that the finding is an issue. The controller decided these: a person, company, file or health record stands twice, as original and copy, on a second device of the same person for up to about 5 minutes, until the answer on copies is read again; a shared project has no color in a list until an answer on copies was read; a person linked only for oneself is not named with the project in the search and is not in the list narrowed by it (out of scope of sp-bcb24252-8141-4861-a535-bda99f5fc586).`````
+- Acceptance criteria: `````each of the three cases that step 3 names, with its device, result and evidence.````` became
+  `````each of the three cases that step 3 names, with its device, result and evidence, or with the reason why it cannot occur.`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26.
 
 Actor of *The hand trial and what could not be tried*: the same, 2026-12-28.
+
+Actor of *Limits the controller decided, and rows proved by a test*: the same, 2026-12-29.
