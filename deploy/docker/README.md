@@ -165,7 +165,8 @@ to `/var/backups/alldots/prod` (`root:root 0700`):
   `CREDENTIALS_MASTER_KEY`, `compose.env`, `manifest.json` (deployed version, baseline hash) and
   `SHA256SUMS`. The newest of each of the last 14 days and 8 weeks that have one are kept;
   unchanged files are hard links between snapshots.
-- `keys/<UTC stamp>/` — `tenant-keys.dump` and `tenant-deletions.ledger`, 7 days. They are apart
+- `keys/<UTC stamp>/` — `tenant-keys.dump` and `tenant-deletions.ledger`; the newest of each
+  of the last 7 days that have one are kept. They are apart
   because deleting a tenant's key is what makes its secrets unreadable
   ([tenancy-and-security.md](../../docs/architecture/tenancy-and-security.md#third-party-secrets)).
 - `last-success` — stamp and version of the newest complete run.
