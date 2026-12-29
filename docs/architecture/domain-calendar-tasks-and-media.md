@@ -574,9 +574,9 @@ mail names.
     `attendee` binding is a copy of an event someone else organizes (the account is an attendee). Every pairing makes its
     binding with `private_details` true, whatever the source's is, and so does the sync when it binds a copy it meets. The
     move of a shared project gives the binding it writes `false`, or keeps the value of the one the Event already had. A
-    binding that takes the source over takes the value of the source before it, and has `true` when it is `merged`; so
-    the description and link of a merged copy stay out of the space, and so do those of a paired copy while it is not the
-    source.
+    successor of the source takes that source's `private_details` when it is the same member's and not `merged`; a
+    `merged` one and another member's have `true`. So the description and link of another member's copy and of a merged
+    one stay out of the space.
   - **A successor of a locked Event** is, in order: a `writable` `observer` that may change it, as `sourceOfTruth`; any
     other `observer`; an `attendee`, the last two as `mirror`. So an invitation never becomes a
     `sourceOfTruth`, nor does an imported file outside the organizer's calendar under `organizedByOthers` or
@@ -838,8 +838,8 @@ mail names.
   `...:user:<id>`). `{ eventId }` pairs the Event, which must be live, not cancelled, a series master or single Event
   and have or have had a source binding, for every `active` member, a viewer included, but the one whose
   binding is the active source; when the source ended with none taking its place, the former source member is paired as
-  well. Before that `{ eventId }` ends a source binding whose member has no bound state of the Event left, which a restore
-  that meets the deletion at the provider leaves, and hands the Event over. `{ userId }` pairs for that member every such Event of the space whose active source binding is another
+  well. Before that `{ eventId }` ends a `sourceOfTruth` binding whose member has no bound state of the Event left,
+  which a restore that meets the deletion at the provider leaves, and hands the Event over. `{ userId }` pairs for that member every such Event of the space whose active source binding is another
   member's, and every one whose source binding ended with none taking its place. 
   - Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing; the
     space, entered as the member, records the invitation's answer and the copy's alert and travel time; the personal
