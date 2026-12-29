@@ -1,5 +1,6 @@
 // The two jobs a space runs for its kept mail: `sharedMailSettle` deletes the link each removed source left in its
-// member's personal tenant and then the source, and `sharedMailBytes` deletes files no blob names.
+// member's personal tenant, takes out what only that source brought, and deletes the source; `sharedMailBytes` deletes
+// files no blob names.
 import type { Pool } from "pg";
 import { z } from "zod";
 import { currentTenantScope, runDetachedAsSystem, runInTenant, TenantScopeMissingError } from "@alldots/shared";
@@ -12,9 +13,9 @@ import { logger } from "../logger.js";
 import { announceMailThreadChanged } from "../mailThreadActions.js";
 import { trashUnplacedAtBodyEnd } from "../mailboxlessThreads.js";
 import { lockMailThreadMutation } from "../mailThreadMutationGuard.js";
-import { readThreadWithAliases } from "./personalConversation.js";
-import { deleteRemovedSharedMailSource, listSharedMailSources, type SharedMailSource } from "./sharedMailStore.js";
-import { lockKeptMail } from "./spaceThreads.js";
+import { settleRemovedSharedMailSource, type SettledSource } from "./eraseSharedMail.js";
+import { listThreadEmailIds, readThreadWithAliases } from "./personalConversation.js";
+import { listSharedMailSources, type SharedMailSource } from "./sharedMailStore.js";
 
 export async function handleSharedMailSettleTask(pool: Pool): Promise<void> {
   const scope = currentTenantScope();
@@ -23,7 +24,7 @@ export async function handleSharedMailSettleTask(pool: Pool): Promise<void> {
   const removed = (
     await withTransaction(pool, (client) => listSharedMailSources(client, { includeRemoved: true }))
   ).filter((source) => source.removedAt !== null);
-  // A link that cannot be deleted keeps its source for the retry and holds back no other member's.
+  // A source that cannot be settled stays for the retry and holds back no other.
   const failures: unknown[] = [];
   for (const source of removed) {
     try {
@@ -41,6 +42,7 @@ async function settleSource(pool: Pool, spaceId: string, source: SharedMailSourc
   const removedAt = source.removedAt;
   if (removedAt === null) return;
   const binding = await getUserTenantBinding(pool, source.userId);
+  let settled: SettledSource = { source, sourceThreadIds: [], sourceEmailIds: [] };
   // The tenant of a deleted account goes with its links.
   if (binding !== null && binding.status !== "deleting") {
     await runDetachedAsSystem("shared-project-mail", () =>
@@ -49,6 +51,8 @@ async function settleSource(pool: Pool, spaceId: string, source: SharedMailSourc
           await lockMailThreadMutation(client);
           const thread = await readThreadWithAliases(client, source.sourceThreadId);
           if (thread === null) return;
+          const sourceEmailIds = await listThreadEmailIds(client, thread.threadId);
+          settled = { source, sourceThreadIds: thread.ids, sourceEmailIds };
           const deleted = await deleteMailThreadLinks(client, {
             threadItemId: thread.itemId,
             spaceId,
@@ -62,10 +66,7 @@ async function settleSource(pool: Pool, spaceId: string, source: SharedMailSourc
       ),
     );
   }
-  await withTransaction(pool, async (client) => {
-    await lockKeptMail(client);
-    await deleteRemovedSharedMailSource(client, source);
-  });
+  await withTransaction(pool, (client) => settleRemovedSharedMailSource(client, settled));
 }
 
 const bytesPayloadSchema = z.object({ storageKeys: z.array(z.string().min(1).max(1024)) });
