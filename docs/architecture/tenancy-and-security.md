@@ -424,7 +424,11 @@ each page, and the trash of an inline database stays in the source (_Documents a
 [data-model-and-writes.md](data-model-and-writes.md#documents-and-their-items)). A conversation that a staying project shows too
 stays in the source and the target gets a copy, as on the way out. People and companies are copied from the
 person's originals, never from the copies of the source; the copies the target has are read before the transaction and
-checked in it, which rolls back and runs again when they differ.
+checked in it, which rolls back and runs again when they differ. No unfinished take-out of mail crosses
+(_Mail of a shared project_ in [domain-mail-and-inbox.md](domain-mail-and-inbox.md)). The step
+`settleTakeOutsBetween` finishes those of the conversations that leave, of every member, as the mail job does: in the
+member's tenant and then in the source, without the run's lease. The transaction of the move takes the purge lock of the
+source, and when a removed source of these conversations is there it moves nothing and leaves the transfer `preparing`.
 A move without files and pages is done in the request; another one, or one the request could
 not finish, is the transfer's job, and the item stays where it is until the commit. While an item's transfer is
 `preparing`, this route refuses to move that item elsewhere, within their own tenant neither; an ordinary relation write

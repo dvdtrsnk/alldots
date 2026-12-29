@@ -7,7 +7,10 @@ import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
 import { getSelfPersonId } from "../selfPerson.js";
 import { enqueueRemindersResync } from "../calendar/remindersResync.js";
+import { lockTrashPurge } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
+import { finishSharedMailTakeOuts } from "../mail/sharedMail/sharedMailJobs.js";
+import { listSharedMailSources } from "../mail/sharedMail/sharedMailStore.js";
 import { keepMovedIds } from "./movedIdsStore.js";
 import { detachDocs, lockPageDocs, MAX_PAGES_WRITTEN_IN_MOVE, presentState, readPageSources } from "./pageDocs.js";
 import {
@@ -82,6 +85,40 @@ function atSource(step: TransferStep): TransferStep {
     name: step.name,
     run: (run) => step.run({ ...run, transfer: { ...run.transfer, spaceTenantId: spacesOf(run).sourceSpaceId } }),
   };
+}
+
+/** What of the space leaves with the item, the conversations that are copied too; `null` when the item does not leave. */
+async function readCarriedIds(client: PoolClient, itemId: string, spaceId: string): Promise<string[] | null> {
+  const leaving = await readLeavingSet(client, itemId, spaceId, { trashStays: true });
+  return leaving && [...leaving.set.itemIds, ...leaving.set.copiedMailIds];
+}
+
+/**
+ * Finishes the take-outs of the conversations that leave, so no mail a member took out crosses. It writes without
+ * `hold`: this is the work of the `sharedMailSettle` job.
+ */
+export const settleTakeOutsBetween: TransferStep = {
+  name: "settleTakeOutsBetween",
+  async run(run) {
+    const { pool, transfer } = run;
+    const { sourceSpaceId } = spacesOf(run);
+    await runInTenant(sourceSpaceId, async () => {
+      const carried = await withTransaction(pool, (client) =>
+        readCarriedIds(client, transfer.projectItemId, sourceSpaceId),
+      );
+      if (carried) await finishSharedMailTakeOuts(pool, carried);
+    });
+  },
+};
+
+/** Refuses the move while a take-out of what it carries is not finished; in the scope of the space it leaves. */
+async function requireFinishedTakeOuts(client: PoolClient, itemId: string, spaceId: string): Promise<void> {
+  // Every transaction that takes mail out or finishes a take-out holds this lock, so none commits before the take.
+  await lockTrashPurge(client);
+  const carried = await readCarriedIds(client, itemId, spaceId);
+  if (!carried) return;
+  const sources = await listSharedMailSources(client, { threadItemIds: carried, includeRemoved: true });
+  if (sources.some((source) => source.removedAt !== null)) throw new NotPreparedError("a take-out of mail");
 }
 
 export const fetchKeptBodiesBetween = atSource(fetchLeavingKeptBodies);
@@ -227,6 +264,7 @@ async function moveOnce(run: TransferRun, target: SystemSchema, folded: Readonly
   await moveBetweenOwnTenants<Moved, void>(pool, transfer.id, {
     readHalf: async ({ client }) => {
       await hold(client);
+      await requireFinishedTakeOuts(client, transfer.projectItemId, sourceSpaceId);
       const half: TransferHalf = { client, transfer: { ...transfer, spaceTenantId: sourceSpaceId } };
       let events: TakenEventsBetween | undefined;
       let pages: MovedPage[] = [];

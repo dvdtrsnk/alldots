@@ -44,6 +44,7 @@ import {
   receiveMail,
   sharedProjectWithEditorMail,
   shownConversations,
+  type MailAccount,
 } from "../testSupport/projectMailFixtures.js";
 import { mailGlobalSearchGroup } from "../mail/mailGlobalSearchGroup.js";
 import { getSpaceMailThreadDetail } from "../mail/sharedMail/spaceReads.js";
@@ -1478,80 +1479,317 @@ describe("a conversation shown in the first space", () => {
   );
 });
 
-it("finishes in the second space the take-out that the move overtook", async () => {
-  const owner = await newShareOwner(adminPool, pool);
-  const project = await owner.world.newProject({ name: "Garden" });
-  const subproject = await owner.world.newProject({ name: "Orders" });
-  await owner.world.addSubproject(project, subproject);
-  const shared = await shareWithEditor(adminPool, pool, owner, project);
-  const to = await secondShared(owner);
-  const account = await addMailAccount(pool, owner);
-  const answers: string[] = [];
+/** Threads of the member that are one conversation in the space, each added to the projects named for it. */
+async function threadsKeptAsOne(
+  member: ShareOwner,
+  account: MailAccount,
+  spaceId: string,
+  threads: { id: string; projects: string[] }[],
+): Promise<string[]> {
+  const sourceThreadIds: string[] = [];
   let kept: string | undefined;
-  for (const [index, id] of ["quince", "medlar"].entries()) {
-    const { threadId } = await receiveMail(pool, account, { id, day: index + 1 });
-    // The second answer is added into the kept thread of the first, as a thread whose messages that one holds is.
+  for (const [index, { id, projects }] of threads.entries()) {
+    const { threadId } = await receiveMail(pool, account, { id, day: index + 1, file: true });
+    const [first] = projects;
+    // A later thread is added into the kept thread of the first, as a thread whose messages that one holds is.
     const keptId = kept;
-    if (keptId !== undefined) {
-      await runInTenant(shared.spaceId, () =>
+    if (keptId !== undefined && first !== undefined) {
+      await runInTenant(spaceId, () =>
         asSharedMailWriter(() =>
           withTransaction(pool, (client) =>
             openSharedMailSource(
               client,
-              { threadId: keptId, userId: owner.userId, sourceThreadId: threadId, projectId: subproject },
+              { threadId: keptId, userId: member.userId, sourceThreadId: threadId, projectId: first },
               new Date().toISOString(),
             ),
           ),
         ),
       );
     }
-    await runInTenant(
-      owner.tenantId,
-      () =>
-        addThreadToSpaceProject(pool, {
-          userId: owner.userId,
-          requestedThreadId: threadId,
-          spaceId: shared.spaceId,
-          projectId: subproject,
-        }),
-      owner.userId,
+    for (const projectId of projects) {
+      await addKeptConversation(adminPool, pool, { member, threadId, spaceId, projectId });
+    }
+    sourceThreadIds.push(threadId);
+    const { rows } = await adminPool.query<{ thread_id: string }>(
+      "SELECT thread_id FROM mail_message_meta WHERE tenant_id = $1 AND message_id LIKE $2",
+      [spaceId, `%${id}%`],
     );
-    await copyConversations(adminPool, pool);
-    answers.push(threadId);
-    const { rows } = await adminPool.query<{ id: string }>("SELECT id FROM mail_threads WHERE tenant_id = $1", [
-      shared.spaceId,
-    ]);
-    kept = rows[0]?.id;
+    kept ??= rows[0]?.thread_id;
   }
-  await runInTenant(
-    owner.tenantId,
-    () =>
-      removeOwnConversation(pool, {
-        spaceId: shared.spaceId,
-        projectId: subproject,
-        userId: owner.userId,
-        sourceThreadIds: answers.slice(0, 1),
-      }),
-    owner.userId,
-  );
-  const messages = () => count("mail_message_meta WHERE tenant_id = $1", [to.shared.spaceId]);
+  return sourceThreadIds;
+}
 
-  await moveOut(owner, subproject, to.project);
-  expect(await messages()).toBe(2);
-  expect(
-    await count(
-      `graphile_worker._private_jobs j JOIN graphile_worker._private_tasks t ON t.id = j.task_id
-        WHERE t.identifier = 'sharedMailSettle' AND j.key = $1`,
-      [`shared-mail-settle:${to.shared.spaceId}`],
-    ),
-  ).toBe(1);
-  await runInTenant(to.shared.spaceId, () => handleSharedMailSettleTask(pool));
-
-  const { rows } = await adminPool.query<{ message_id: string }>(
-    "SELECT message_id FROM mail_message_meta WHERE tenant_id = $1",
-    [to.shared.spaceId],
+const takeOutOwn = (member: ShareOwner, spaceId: string, projectId: string, sourceThreadIds: string[]) =>
+  runInTenant(
+    member.tenantId,
+    () => removeOwnConversation(pool, { spaceId, projectId, userId: member.userId, sourceThreadIds }),
+    member.userId,
   );
-  expect(rows).toEqual([{ message_id: expect.stringContaining("medlar") as string }]);
+
+/**
+ * A shared project whose editor has two threads in one conversation of the subproject, and a second shared project.
+ * `quinceAt` and `medlarAt` name where each was added.
+ */
+async function editorsTwoThreads(
+  medlarAt: (projects: { project: string; subproject: string }) => string[] = ({ subproject }) => [subproject],
+) {
+  const world = await sharedProjectWithEditorMail(adminPool, pool);
+  const to = await secondShared(world.owner);
+  const [quince, medlar] = await threadsKeptAsOne(world.editor, world.account, world.shared.spaceId, [
+    { id: "quince", projects: [world.subproject] },
+    { id: "medlar", projects: medlarAt(world) },
+  ]);
+  return { ...world, to, quince: quince!, medlar: medlar! };
+}
+
+const takeOutQuince = (world: Awaited<ReturnType<typeof editorsTwoThreads>>) =>
+  takeOutOwn(world.editor, world.shared.spaceId, world.subproject, [world.quince]);
+
+/** What a tenant holds of kept mail, the messages by the word each was received with. */
+async function mailOf(tenantId: string) {
+  const { rows } = await adminPool.query<{ message: string; attachments: number }>(
+    `SELECT substring(m.message_id from 'quince|medlar|plum|cherry') AS message,
+       (SELECT count(*)::int FROM mail_attachments a
+         WHERE a.tenant_id = m.tenant_id AND a.message_item_id = m.item_id AND a.blob_id IS NOT NULL) AS attachments
+     FROM mail_message_meta m WHERE m.tenant_id = $1 ORDER BY message`,
+    [tenantId],
+  );
+  const emails = "database_id IN (SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = 'emails')";
+  return {
+    messages: rows,
+    items: await count(`items WHERE tenant_id = $1 AND ${emails}`, [tenantId]),
+    // One entry for each search document that holds the word of a message.
+    documents: (
+      await adminPool.query<{ word: string }>(
+        `SELECT word FROM item_search_index s, unnest(ARRAY['quince','medlar','plum','cherry']) AS word
+          WHERE s.tenant_id = $1 AND s.search_vector @@ plainto_tsquery('simple', word) ORDER BY word`,
+        [tenantId],
+      )
+    ).rows.map((row) => row.word),
+    blobs: await count("blobs WHERE tenant_id = $1", [tenantId]),
+  };
+}
+
+const onlyMails = (...words: string[]) => ({
+  messages: words.map((message) => ({ message, attachments: 1 })),
+  items: words.length,
+  documents: words,
+  blobs: words.length,
+});
+
+/** Every row that says who added what to a space. */
+async function addedRows(spaceId: string): Promise<unknown[]> {
+  const rows: unknown[] = [];
+  for (const table of ["shared_mail_sources", "shared_mail_messages"]) {
+    const result = await adminPool.query(`SELECT * FROM ${table} WHERE tenant_id = $1 ORDER BY 2, 3, 4`, [spaceId]);
+    rows.push(...result.rows);
+  }
+  return rows;
+}
+
+describe("a take-out that a move between two shared projects would overtake", () => {
+  it("is finished first: the other space has and shows only the other thread, and the first keeps no row", async () => {
+    const world = await editorsTwoThreads();
+    // Another tenant's world of the same messages, and a take-out of a conversation that stays.
+    const twin = await editorsTwoThreads();
+    const [plum] = await threadsKeptAsOne(world.editor, world.account, world.shared.spaceId, [
+      { id: "plum", projects: [world.project] },
+      { id: "cherry", projects: [world.project] },
+    ]);
+    await takeOutQuince(world);
+    await takeOutQuince(twin);
+    await takeOutOwn(world.editor, world.shared.spaceId, world.project, [plum!]);
+    const twinBefore = [await addedRows(twin.shared.spaceId), await mailOf(twin.shared.spaceId)];
+
+    await moveOut(world.owner, world.subproject, world.to.project);
+
+    expect(await mailOf(world.to.shared.spaceId)).toEqual(onlyMails("medlar"));
+    expect(await mailOf(world.shared.spaceId)).toEqual(onlyMails("cherry", "plum"));
+    expect(
+      await count("shared_mail_sources WHERE tenant_id = $1 AND project_item_id = $2", [
+        world.shared.spaceId,
+        world.subproject,
+      ]),
+    ).toBe(0);
+    expect(
+      await count("shared_mail_sources WHERE tenant_id = $1 AND removed_at IS NOT NULL", [world.shared.spaceId]),
+    ).toBe(1);
+    expect([await addedRows(twin.shared.spaceId), await mailOf(twin.shared.spaceId)]).toEqual(twinBefore);
+    const [there] = await shownConversations(adminPool, world.to.shared.spaceId);
+    const member = { userId: world.to.shared.editor.userId, role: "editor" as const };
+    const detail = await runInSpace(world.to.shared.spaceId, member, () =>
+      getSpaceMailThreadDetail(pool, { spaceId: world.to.shared.spaceId, ...member }, there!.thread, false),
+    );
+    expect(detail.messages).toHaveLength(1);
+    expect(JSON.stringify(detail.messages)).toContain("medlar");
+    expect(JSON.stringify(detail.messages)).not.toContain("quince");
+  });
+
+  it("is finished in a conversation a staying project shows too, and in the copy of it", async () => {
+    const world = await editorsTwoThreads(({ project, subproject }) => [subproject, project]);
+    await takeOutQuince(world);
+
+    await moveOut(world.owner, world.subproject, world.to.project);
+
+    expect(await mailOf(world.to.shared.spaceId)).toEqual(onlyMails("medlar"));
+    expect(await mailOf(world.shared.spaceId)).toEqual(onlyMails("medlar"));
+  });
+
+  it("is the owner's own too: the other space has the other message at once, with no job queued there", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const project = await owner.world.newProject({ name: "Garden" });
+    const subproject = await owner.world.newProject({ name: "Orders" });
+    await owner.world.addSubproject(project, subproject);
+    const shared = await shareWithEditor(adminPool, pool, owner, project);
+    const to = await secondShared(owner);
+    const [quince] = await threadsKeptAsOne(owner, await addMailAccount(pool, owner), shared.spaceId, [
+      { id: "quince", projects: [subproject] },
+      { id: "medlar", projects: [subproject] },
+    ]);
+    await takeOutOwn(owner, shared.spaceId, subproject, [quince!]);
+
+    await moveOut(owner, subproject, to.project);
+
+    expect(await mailOf(to.shared.spaceId)).toEqual(onlyMails("medlar"));
+    expect(
+      await count(
+        `graphile_worker._private_jobs j JOIN graphile_worker._private_tasks t ON t.id = j.task_id
+          WHERE t.identifier = 'sharedMailSettle' AND j.key = $1`,
+        [`shared-mail-settle:${to.shared.spaceId}`],
+      ),
+    ).toBe(0);
+  });
+
+  it("that commits between the preparation and the move holds the move until the next run", async () => {
+    const world = await editorsTwoThreads();
+    const transferId = await accepted(world.owner, world.subproject, world.to.project);
+
+    await runTransfer(pool, transferId, {
+      ...TRANSFER_STEPS,
+      itemBetween: {
+        ...TRANSFER_STEPS.itemBetween,
+        prepare: [
+          ...TRANSFER_STEPS.itemBetween.prepare,
+          { name: "takingOut", run: () => takeOutQuince(world).then(() => undefined) },
+        ],
+      },
+    });
+
+    expect(await transferStates(world.subproject)).toEqual(["preparing"]);
+    expect(await tenantsOf(world.subproject)).toEqual([world.shared.spaceId]);
+    expect(await mailOf(world.to.shared.spaceId)).toEqual(onlyMails());
+
+    await adminPool.query("UPDATE project_transfers SET lease_until = NULL WHERE id = $1", [transferId]);
+    await runTransferStrictly(pool, transferId);
+
+    expect(await tenantsOf(world.subproject)).toEqual([world.to.shared.spaceId]);
+    expect(await mailOf(world.to.shared.spaceId)).toEqual(onlyMails("medlar"));
+  });
+
+  it("stays finished when the move dies after it, and the next run moves all the rest once", async () => {
+    const world = await editorsTwoThreads();
+    const transferId = await accepted(world.owner, world.subproject, world.to.project);
+    await takeOutQuince(world);
+    const [settling, ...later] = TRANSFER_STEPS.itemBetween.prepare;
+
+    await runTransfer(pool, transferId, {
+      ...TRANSFER_STEPS,
+      itemBetween: {
+        ...TRANSFER_STEPS.itemBetween,
+        prepare: [
+          {
+            name: settling!.name,
+            run: async (run) => {
+              await settling!.run(run);
+              throw new Error("The process stopped");
+            },
+          },
+          ...later,
+        ],
+      },
+    });
+
+    expect(await mailOf(world.shared.spaceId)).toEqual(onlyMails("medlar"));
+    expect(await tenantsOf(world.subproject)).toEqual([world.shared.spaceId]);
+
+    await adminPool.query("UPDATE project_transfers SET lease_until = NULL WHERE id = $1", [transferId]);
+    await runTransferStrictly(pool, transferId);
+
+    expect(await transferStates(world.subproject)).toEqual(["done"]);
+    expect(await mailOf(world.to.shared.spaceId)).toEqual(onlyMails("medlar"));
+  });
+
+  it("leaves of a conversation an earlier move brought only what the owner's own thread holds", async () => {
+    const world = await sharedProjectWithEditorMail(adminPool, pool);
+    const to = await secondShared(world.owner);
+    const seeds = await receiveMail(pool, world.account, { id: "seeds", day: 1 });
+    await receiveMail(pool, world.account, { id: "reply", day: 2, refs: ["seeds"] });
+    await world.add(seeds.threadId, world.subproject);
+    await moveOut(world.owner, world.subproject, to.project);
+    const own = await receiveMail(pool, await addMailAccount(pool, world.owner), { id: "seeds", day: 1 });
+    await addKeptConversation(adminPool, pool, {
+      member: world.owner,
+      threadId: own.threadId,
+      spaceId: to.shared.spaceId,
+      projectId: to.project,
+    });
+    const [there] = await shownConversations(adminPool, to.shared.spaceId);
+    expect(there).toMatchObject({ projects: ["Orchard", "Orders"], messages: 2 });
+
+    await runInSpace(to.shared.spaceId, { userId: world.owner.userId, role: "owner" }, () =>
+      removeKeptThread(pool, { threadId: there!.thread, projectId: world.subproject }),
+    );
+    await runInTenant(to.shared.spaceId, () => handleSharedMailSettleTask(pool));
+
+    expect(await shownConversations(adminPool, to.shared.spaceId)).toMatchObject([
+      { projects: ["Orchard"], messages: 1 },
+    ]);
+  });
+
+  it("that cannot be finished holds the move until the conversation is taken out of the project", async () => {
+    const world = await sharedProjectWithEditorMail(adminPool, pool);
+    const to = await secondShared(world.owner);
+    const quince = await receiveMail(pool, world.account, { id: "quince", day: 1, file: true });
+    const medlar = await receiveMail(pool, world.account, { id: "medlar", day: 2, file: true });
+    await world.add(quince.threadId, world.subproject);
+    const [kept] = await shownConversations(adminPool, world.shared.spaceId);
+    // The second thread has its source, and none of its messages is copied yet.
+    await runInTenant(world.shared.spaceId, () =>
+      asSharedMailWriter(() =>
+        withTransaction(pool, (client) =>
+          openSharedMailSource(
+            client,
+            {
+              threadId: kept!.thread,
+              userId: world.editor.userId,
+              sourceThreadId: medlar.threadId,
+              projectId: world.subproject,
+            },
+            new Date().toISOString(),
+          ),
+        ),
+      ),
+    );
+    await takeOutOwn(world.editor, world.shared.spaceId, world.subproject, [quince.threadId]);
+    const transferId = await accepted(world.owner, world.subproject, to.project);
+
+    await runToEnd(transferId);
+
+    expect(await transferStates(world.subproject)).toEqual(["failed"]);
+    expect(await tenantsOf(world.subproject)).toEqual([world.shared.spaceId]);
+    expect(await mailOf(to.shared.spaceId)).toEqual(onlyMails());
+    expect((await notices(world.owner.tenantId)).map((notice) => notice.body)).toEqual([
+      '"Orders" stayed where it was. You can try to move it again.',
+    ]);
+
+    await runInSpace(world.shared.spaceId, { userId: world.owner.userId, role: "owner" }, () =>
+      removeKeptThread(pool, { threadId: kept!.thread, projectId: world.subproject }),
+    );
+    await moveOut(world.owner, world.subproject, to.project);
+
+    expect(await tenantsOf(world.subproject)).toEqual([to.shared.spaceId]);
+    expect(await mailOf(to.shared.spaceId)).toEqual(onlyMails());
+  });
 });
 
 it("joins a conversation that the second space keeps already, and keeps one of it", async () => {
