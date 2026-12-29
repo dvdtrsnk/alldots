@@ -104,8 +104,8 @@ key; dev accepts a full commit SHA or a release tag.
 1. unpacks the archive (at most 256 MB) as the environment's user and builds
    `alldots-<env>/backend:<label>` and `alldots-<env>/postgres:<label>` on the host;
 2. compares the SHA-256 of the baseline migrations with the one the database was created from.
-   On a change, dev drops its database and data and starts from an empty one; prod refuses until
-   an operator runs `alldots-deploy prod reset-database`
+   On a change, dev drops its database and data and starts from an empty one; prod refuses
+   the deploy; never answer that with `reset-database`, which destroys the owner's data
    ([migrations-and-seeding.md](../../docs/architecture/migrations-and-seeding.md));
 3. starts Postgres, runs `migrate` (migrations, queue schema, seed, tenancy verification as the
    owner role) and `db-roles` (the runtime roles' passwords);
@@ -142,7 +142,7 @@ only when both labels have the same baseline.
   `/var/lib/alldots-<env>/.ssh/authorized_keys` as
   `restrict,command="/usr/local/lib/alldots/alldots-ssh-entry <env>" <key>`.
 - `alldots-deploy <env> status`, `alldots-deploy <env> reset-database` (drops the environment's
-  database and data; root only).
+  database and data; root only; never on prod, which holds the owner's data).
 - An operator running `alldots-deploy prod deploy <full-sha>` as root may deploy a commit to prod,
   for bringing up a host before a release can run on it.
 - Logs: `journalctl -t alldots-<env>-api-1` (likewise `-agents-1`, `-transcribe-1`,
