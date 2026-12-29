@@ -977,7 +977,19 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 - `shared_mail_sources` (space tenant) records who added what: kept thread, user, their source thread, project, when
   removed. `shared_mail_messages` records which member's source message each kept message stands for, and
   `content_error`. No route shows one member another member's source ids.
-- A source is made or reopened only by an add: `PUT /api/mail/threads/:threadId/space-project` with
+- **A move between two shared projects** (`projectTransfer/insertBetween.ts`) makes a conversation the mover's. For every
+  project that moves at which a live source of another member showed it and the mover has no live source of their own, the
+  target gets a live source of the mover whose `source_thread_id` is the id of the kept thread itself; that equality is
+  what tells it from an added one, and a later move, a copy and a merge rename both. Every arriving message for which
+  another member has a row in `shared_mail_messages`, or nobody has one, gets a row of the mover with the id of the
+  message itself as `source_email_id` and the `content_error` a row of it had. Where the conversation folds into one
+  the target keeps already, these name that thread and its messages; a row that is there already stays. Nothing of
+  another member is written in the target, so there the member who first added it no longer takes it out and the erasure
+  of their account does not reach it. Such a source has no link in the personal tenant and `mine` leaves it out; taking
+  out, another member adding the same conversation, the erasure of the mover's account and the end of the sharing treat
+  it as any other. The thread's `Threads.project` edges in the target are those of all its live sources.
+- Apart from the sources a move between two shared projects makes for the mover, a source is made or reopened only by an
+  add: `PUT /api/mail/threads/:threadId/space-project` with
   `{ spaceId, projectId, dryRun? }` (personal only), the `shareMailReply` job, which adds a sent answer's thread the same
   way, the settle step `shareProjectMail` of a project share (as its owner), and `shareMailThread` when it finishes such
   an add. An owner or editor of the space may call it; a viewer is 403
@@ -1031,6 +1043,10 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
     That thread's item, when it is in the trash, is taken out of it, so the project shows the conversation as before;
     a kept thread that was in the space's trash leaves it where it is. No mailbox is written to.
   - The search documents of the messages that cross move with them.
+  - Where no thread of a source of the owner stands for the conversation, it folds in the same way into a live thread
+    without a mailbox of theirs that holds a message of it (the same Message-ID, sender and date), so one an earlier
+    move or return brought comes back once. That thread keeps the project it has; one in the trash stays there, and a
+    thread with a mailbox that the owner never added is not touched.
   - Every other one, also one only other members added, moves to the owner with its ids, text and attachments. What is
     left of the owner's own thread gets no edge to the project.
   - A thread gets one project: the one it has already, else the returned project, else another of the set.
@@ -1050,7 +1066,7 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   project erases it. Sharing it again copies its stored text.
 - Reading in the space form (nothing else of mail answers there): `GET /api/mail/threads?projectId=&cursor=` (project
   and subprojects, newest first), `GET /api/mail/threads/:threadId` (thread id or Threads item id; without account,
-  folders and flags, plus `projects`, `addedBy`, `mine` (the reader's own added thread), `canRemove`, `itemId`,
+  folders and flags, plus `projects`, `addedBy`, `mine` (the reader's own added thread, or `null`), `canRemove`, `itemId`,
   `tasks`), `POST /api/mail/threads/:threadId/tasks` (owner or editor), `GET /api/mail/messages/:emailId/content` (what
   is stored; otherwise `remote` with the reason; no provider is ever asked), and `POST
   …/attachments/:attachmentId/save`, which makes a Files item of the thread's projects. Bytes are read over

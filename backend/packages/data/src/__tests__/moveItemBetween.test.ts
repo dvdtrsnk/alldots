@@ -36,8 +36,20 @@ import {
 } from "../testSupport/accountCalendarFixture.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { addAgentSetup } from "../testSupport/projectMoveAgentFixtures.js";
-import { addMailAccount, copyConversations, receiveMail } from "../testSupport/projectMailFixtures.js";
-import { addThreadToSpaceProject } from "../mail/sharedMail/threadSharing.js";
+import {
+  addKeptConversation,
+  addMailAccount,
+  copyConversations,
+  endSharing,
+  receiveMail,
+  sharedProjectWithEditorMail,
+  shownConversations,
+} from "../testSupport/projectMailFixtures.js";
+import { mailGlobalSearchGroup } from "../mail/mailGlobalSearchGroup.js";
+import { getSpaceMailThreadDetail } from "../mail/sharedMail/spaceReads.js";
+import { asSharedMailWriter } from "../mail/sharedMail/sharedMailWriter.js";
+import { lockKeptMail, mergeKeptThreads } from "../mail/sharedMail/spaceThreads.js";
+import { addThreadToSpaceProject, removeKeptThread, removeOwnConversation } from "../mail/sharedMail/threadSharing.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { createTaskHabitEnableRouteHandler } from "../tasks/taskHabitRoutes.js";
 import { afterEachStatement, beforeStatementsAfter } from "../testSupport/lostConnection.js";
@@ -63,6 +75,7 @@ import {
 } from "../testSupport/projectTransferFixtures.js";
 import {
   copyIn,
+  drainSyncJobs,
   findStrings,
   memberWorksInA,
   OWNED,
@@ -1941,4 +1954,280 @@ describe("an inline database moved into a second shared project", () => {
       expect(owned.find((row) => row.id === before)?.database_id).toBe(database);
     },
   );
+});
+
+describe("a conversation only another member added, moved with its project", () => {
+  /** A shared project whose editor added one conversation to the subproject, and a second shared project. */
+  async function editorsConversation() {
+    const world = await sharedProjectWithEditorMail(adminPool, pool);
+    const to = await secondShared(world.owner);
+    const mail = await receiveMail(pool, world.account, { id: "seeds", day: 1, file: true });
+    await world.add(mail.threadId, world.subproject);
+    return { ...world, to, mail };
+  }
+
+  const roles = (to: Awaited<ReturnType<typeof secondShared>>, owner: ShareOwner) =>
+    ({
+      owner: { userId: owner.userId, role: "owner" as const },
+      editor: { userId: to.shared.editor.userId, role: "editor" as const },
+    }) as const;
+
+  const takeOut = (
+    spaceId: string,
+    member: { userId: string; role: "owner" | "editor" },
+    threadId: string,
+    projectId: string,
+  ) => runInSpace(spaceId, member, () => removeKeptThread(pool, { threadId, projectId }));
+
+  const settle = async () => {
+    await copyConversations(adminPool, pool);
+    await drainSyncJobs(adminPool, pool);
+  };
+
+  const keptRows = async (spaceId: string) => ({
+    threads: await count("mail_threads WHERE tenant_id = $1", [spaceId]),
+    messages: await count("mail_message_meta WHERE tenant_id = $1", [spaceId]),
+    attachments: await count("mail_attachments WHERE tenant_id = $1", [spaceId]),
+    documents: await count(
+      "item_search_index WHERE tenant_id = $1 AND database_id IN (SELECT id FROM databases WHERE owner_module_id = 'emails')",
+      [spaceId],
+    ),
+  });
+
+  /** No row of the space names the member of the first one, or a thread or message of their own tenant. */
+  async function namesNobodyElse(spaceId: string, editor: ShareOwner) {
+    expect(await count("shared_mail_sources WHERE tenant_id = $1 AND user_id = $2", [spaceId, editor.userId])).toBe(0);
+    expect(await count("shared_mail_messages WHERE tenant_id = $1 AND user_id = $2", [spaceId, editor.userId])).toBe(0);
+    const theirs = `SELECT id FROM mail_threads WHERE tenant_id = $2 UNION SELECT item_id FROM mail_message_meta WHERE tenant_id = $2`;
+    expect(
+      await count(`shared_mail_sources WHERE tenant_id = $1 AND source_thread_id IN (${theirs})`, [
+        spaceId,
+        editor.tenantId,
+      ]),
+    ).toBe(0);
+    expect(
+      await count(`shared_mail_messages WHERE tenant_id = $1 AND source_email_id IN (${theirs})`, [
+        spaceId,
+        editor.tenantId,
+      ]),
+    ).toBe(0);
+  }
+
+  async function mineIn(spaceId: string, member: { userId: string; role: "owner" | "editor" }, threadId: string) {
+    return runInSpace(spaceId, member, async () => {
+      const detail = await getSpaceMailThreadDetail(pool, { spaceId, ...member }, threadId, false);
+      const found = await withTransaction(pool, (client) =>
+        mailGlobalSearchGroup.prepare(undefined)(client, {
+          q: "garden",
+          limit: 10,
+          humanActor: true,
+          buildQuery: () => ({ sql: "", params: [] }),
+        }),
+      );
+      return { detail: detail.mine, search: found.items.map((item) => ("mine" in item ? item.mine : undefined)) };
+    });
+  }
+
+  it.each(["owner", "editor"] as const)("can be taken out there by the %s, whole", async (who) => {
+    const world = await editorsConversation();
+    await adminPool.query(
+      "UPDATE shared_mail_messages SET content_error = 'providerUnreachable' WHERE tenant_id = $1",
+      [world.shared.spaceId],
+    );
+
+    await moveOut(world.owner, world.subproject, world.to.project);
+
+    const there = await shownConversations(adminPool, world.to.shared.spaceId);
+    expect(there).toMatchObject([{ projects: ["Orders"], messages: 1 }]);
+    expect(
+      await count("shared_mail_messages WHERE tenant_id = $1 AND content_error = 'providerUnreachable'", [
+        world.to.shared.spaceId,
+      ]),
+    ).toBe(1);
+    await namesNobodyElse(world.to.shared.spaceId, world.editor);
+    expect(await mineIn(world.to.shared.spaceId, roles(world.to, world.owner).owner, there[0]!.thread)).toEqual({
+      detail: null,
+      search: [null],
+    });
+
+    await takeOut(world.to.shared.spaceId, roles(world.to, world.owner)[who], there[0]!.thread, world.subproject);
+    await settle();
+
+    expect(await keptRows(world.to.shared.spaceId)).toEqual({ threads: 0, messages: 0, attachments: 0, documents: 0 });
+  });
+
+  it("comes back to the owner once, at the subproject, when the second sharing ends", async () => {
+    const world = await editorsConversation();
+    await moveOut(world.owner, world.subproject, world.to.project);
+
+    await endSharing(adminPool, pool, world.owner, world.to.project);
+
+    expect(await shownConversations(adminPool, world.owner.tenantId)).toMatchObject([
+      { projects: ["Orders"], messages: 1 },
+    ]);
+  });
+
+  it("stays at the project of one addition when the other is taken out, with all its messages", async () => {
+    const inner: string[] = [];
+    const world = await sharedProjectWithEditorMail(adminPool, pool, async (person, { subproject }) => {
+      for (const name of ["Seeds", "Tools"]) {
+        const project = await person.world.newProject({ name });
+        await person.world.addSubproject(subproject, project);
+        inner.push(project);
+      }
+    });
+    const [seeds, tools] = inner as [string, string];
+    const to = await secondShared(world.owner);
+    const message = { id: "seeds", day: 1 };
+    const own = await receiveMail(pool, await addMailAccount(pool, world.owner), message);
+    const theirs = await receiveMail(pool, world.account, message);
+    await receiveMail(pool, world.account, { id: "reply", day: 2, refs: ["seeds"] });
+    await addKeptConversation(adminPool, pool, {
+      member: world.owner,
+      threadId: own.threadId,
+      spaceId: world.shared.spaceId,
+      projectId: seeds,
+    });
+    await world.add(theirs.threadId, tools);
+
+    await moveOut(world.owner, world.subproject, to.project);
+
+    const there = await shownConversations(adminPool, to.shared.spaceId);
+    expect(there).toMatchObject([{ projects: ["Seeds", "Tools"], messages: 2 }]);
+    await takeOut(to.shared.spaceId, roles(to, world.owner).owner, there[0]!.thread, seeds);
+    await settle();
+    expect(await shownConversations(adminPool, to.shared.spaceId)).toMatchObject([
+      { projects: ["Tools"], messages: 2 },
+    ]);
+  });
+
+  it("is usable again, once, after it went on to a third shared project and back", async () => {
+    const world = await editorsConversation();
+    const third = await secondShared(world.owner);
+    await moveOut(world.owner, world.subproject, world.to.project);
+    await moveOut(world.owner, world.subproject, third.project);
+    await moveOut(world.owner, world.subproject, world.to.project);
+
+    const there = await shownConversations(adminPool, world.to.shared.spaceId);
+    expect(there).toMatchObject([{ projects: ["Orders"], messages: 1 }]);
+    await namesNobodyElse(world.to.shared.spaceId, world.editor);
+    await takeOut(world.to.shared.spaceId, roles(world.to, world.owner).owner, there[0]!.thread, world.subproject);
+    await settle();
+    expect(await keptRows(world.to.shared.spaceId)).toEqual({ threads: 0, messages: 0, attachments: 0, documents: 0 });
+  });
+
+  it.each(["owner", "editor"] as const)(
+    "folds into one the second project keeps already, where the %s takes theirs out",
+    async (first) => {
+      const world = await sharedProjectWithEditorMail(adminPool, pool);
+      const to = await secondShared(world.owner);
+      const seeds = { id: "seeds", day: 1 };
+      const other = await addMailAccount(pool, to.shared.editor);
+      const theirs = await receiveMail(pool, other, seeds);
+      const extra = { id: "reply", day: 2, refs: ["seeds"] };
+      // Only one of the two holds the reply: whoever takes theirs out takes it with them.
+      const holder = first === "owner" ? world.account : other;
+      const mine = await receiveMail(pool, world.account, seeds);
+      await receiveMail(pool, holder, extra);
+      await addKeptConversation(adminPool, pool, {
+        member: to.shared.editor,
+        threadId: theirs.threadId,
+        spaceId: to.shared.spaceId,
+        projectId: to.project,
+      });
+      await world.add(mine.threadId, world.subproject);
+
+      await moveOut(world.owner, world.subproject, to.project);
+
+      const there = await shownConversations(adminPool, to.shared.spaceId);
+      expect(there).toMatchObject([{ projects: ["Orchard", "Orders"], messages: 2 }]);
+      await namesNobodyElse(to.shared.spaceId, world.editor);
+      const thread = there[0]!.thread;
+      expect(await mineIn(to.shared.spaceId, roles(to, world.owner).owner, thread)).toEqual({
+        detail: null,
+        search: [null],
+      });
+      expect((await mineIn(to.shared.spaceId, roles(to, world.owner).editor, thread)).detail).toBe(theirs.threadId);
+
+      if (first === "owner") {
+        await takeOut(to.shared.spaceId, roles(to, world.owner).owner, thread, world.subproject);
+      } else {
+        await runInTenant(
+          to.shared.editor.tenantId,
+          () =>
+            removeOwnConversation(pool, {
+              spaceId: to.shared.spaceId,
+              projectId: to.project,
+              userId: to.shared.editor.userId,
+              sourceThreadIds: [theirs.threadId],
+            }),
+          to.shared.editor.userId,
+        );
+      }
+      await settle();
+
+      expect(await shownConversations(adminPool, to.shared.spaceId)).toMatchObject([
+        { projects: [first === "owner" ? "Orchard" : "Orders"], messages: 1 },
+      ]);
+    },
+  );
+
+  it("is kept once when a second subproject that showed it follows in a move of its own", async () => {
+    let second = "";
+    const world = await sharedProjectWithEditorMail(adminPool, pool, async (person, { project }) => {
+      second = await person.world.newProject({ name: "Tools" });
+      await person.world.addSubproject(project, second);
+    });
+    const to = await secondShared(world.owner);
+    const mail = await receiveMail(pool, world.account, { id: "seeds", day: 1, file: true });
+    await world.add(mail.threadId, world.subproject);
+    await world.add(mail.threadId, second);
+
+    await moveOut(world.owner, world.subproject, to.project);
+    await moveOut(world.owner, second, to.project);
+
+    const there = await shownConversations(adminPool, to.shared.spaceId);
+    expect(there).toMatchObject([{ projects: ["Orders", "Tools"], messages: 1 }]);
+    await namesNobodyElse(to.shared.spaceId, world.editor);
+    const owner = roles(to, world.owner).owner;
+    await takeOut(to.shared.spaceId, owner, there[0]!.thread, world.subproject);
+    await takeOut(to.shared.spaceId, owner, there[0]!.thread, second);
+    await settle();
+    expect(await keptRows(to.shared.spaceId)).toEqual({ threads: 0, messages: 0, attachments: 0, documents: 0 });
+  });
+
+  it("names no added thread of the owner after two kept threads merge", async () => {
+    const world = await editorsConversation();
+    await moveOut(world.owner, world.subproject, world.to.project);
+    const added = await receiveMail(pool, await addMailAccount(pool, world.owner), { id: "soil", day: 3 });
+    await addKeptConversation(adminPool, pool, {
+      member: world.owner,
+      threadId: added.threadId,
+      spaceId: world.to.shared.spaceId,
+      projectId: world.to.project,
+    });
+    const owner = roles(world.to, world.owner).owner;
+    const spaceId = world.to.shared.spaceId;
+    const threads = await shownConversations(adminPool, spaceId);
+    const movedThread = threads.find((row) => row.projects?.includes("Orders"))!.thread;
+    const addedThread = threads.find((row) => row.thread !== movedThread)!.thread;
+
+    await runInSpace(spaceId, owner, () =>
+      withTransaction(pool, (client) =>
+        asSharedMailWriter(async () => {
+          await lockKeptMail(client);
+          await mergeKeptThreads(client, movedThread, addedThread);
+        }),
+      ),
+    );
+
+    expect((await mineIn(spaceId, owner, addedThread)).detail).toBe(added.threadId);
+    expect(
+      await count("shared_mail_sources WHERE tenant_id = $1 AND source_thread_id = $2", [spaceId, movedThread]),
+    ).toBe(0);
+    await takeOut(spaceId, owner, addedThread, world.subproject);
+    await takeOut(spaceId, owner, addedThread, world.to.project);
+    await settle();
+    expect(await keptRows(spaceId)).toEqual({ threads: 0, messages: 0, attachments: 0, documents: 0 });
+  });
 });
