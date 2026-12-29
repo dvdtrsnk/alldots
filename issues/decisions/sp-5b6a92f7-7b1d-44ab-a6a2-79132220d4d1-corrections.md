@@ -21,6 +21,34 @@
 - ````` - backend/packages/data/src/db/migrations/0001_baseline.sql (`space_profiles`), backend/services/ ````` became ````` - backend/services/ `````
 - ````` the baseline and the seed run on an empty database; `space_profiles` has no `color` and no `icon`. ````` became ````` the baseline and the seed run on an empty database; `0001_baseline.sql` is unchanged, and no code reads or writes the columns `color` and `icon` of `space_profiles`, which `docs/architecture/tenancy-and-security.md` names as unused leftovers. `````
 
+## What the removal leaves, and what the fixtures change
+
+**Question.** Three points of the record do not fit the code. The first step of the pairing job, which the record removes, also ends a source binding without a bound state. The suites cannot keep every assertion once a fixture's space names a project. Four files the Task reaches are not in Touches. What holds?
+
+**Options.**
+
+1. Remove the first step of the pairing job without a replacement. Rejected: a restore that meets the deletion at the provider leaves an active source binding whose member has no bound state, and the Event would never get another source.
+2. Keep every assertion, with fixtures whose space names no project. Rejected: the tests of offers and notifications would then prove a state that an active space cannot have.
+3. Remove the address of a purged account from the owner's notice of the acceptance here. Rejected: it is existing behavior and no part of this issue.
+4. Keep the ending of such a binding in the pairing job, except the named assertions only, and add the files. Chosen.
+
+**Decision and reason.** Nothing is left of the attach, but the job still ends a source without a bound state and hands the Event on. The exceptions are the three effects of a space that names a project, and one known limit of the purge; every other changed assertion still means that the fixture is wrong.
+
+**Exact changes.**
+
+- ````` so there is no half-finished attach. Its comments follow. ````` became ````` so there is no half-finished attach. Before it pairs, `{ eventId }` still ends a source binding whose member has no bound state of the Event left, and hands the Event on: a restore that meets the deletion at the provider leaves one. A function of its own in this file does it in the place of the call; it finishes and undoes no attach. Its comments follow. `````
+- ````` passes over `bindSyncedEvent` with its assertions unchanged. **Trap:** an assertion that has to be changed says ````` became ````` passes over `bindSyncedEvent` with its assertions unchanged but for what the acceptance criteria except. **Trap:** any other assertion that has to be changed says `````
+- ````` the blocks `DELETE` and `PATCH /api/spaces/:spaceId` in `spaceMembersRoutes.test.ts`. ````` became ````` the blocks `DELETE` and `PATCH /api/spaces/:spaceId` in `spaceMembersRoutes.test.ts`, the case of `projectSharingRoutes.test.ts` that renames the space by `PATCH`. `````
+- ````` pass over the fixtures with their assertions unchanged but for the tests steps 3 and 4 name; the pull request lists every deleted test with the step that names it. ````` became ````` pass over the fixtures with their assertions unchanged but for the tests steps 3 and 4 name and for what follows from a fixture's space that now names a project: the body of a notification of an assignment gains " in the project Shared", an offer has a project, and a member who is not the owner gets another member's address only when that active member has no name. The purge test of `spaceDeletion.test.ts` excepts only the owner's notice of the acceptance, which keeps the address of a purged account without a display name (existing behavior, a known limit). The pull request lists every deleted test with the step that names it. `````
+- ````` `spaceSettingsGuard.ts`, `deleteAccount.ts`, the file of the sharing ````` became ````` `spaceSettingsGuard.ts`, `spaceNotifications.ts`, `deleteAccount.ts`, the file of the sharing `````
+- ````` - backend/services/alldots-api/src/accountHandler.ts (the file name of an export) ````` became ````` - backend/services/alldots-api/src/accountHandler.ts (the file name of an export)
+- backend/services/alldots-api/src/adapter/movedItems.ts (the route of the attach leaves its list) `````
+- ````` backend/packages/realtime/src/__tests__/docSync.test.ts
+- web/ ````` became ````` backend/packages/realtime/src/__tests__/docSync.test.ts; backend/services/alldots-api/src/__tests__/projectSharingRoutes.test.ts (the case that renames by `PATCH`)
+- web/ `````
+- ````` to "Who finishes or undoes an attach", with their sub-points, go. ````` became ````` to "Who finishes or undoes an attach", with their sub-points, go. What the pairing job still does with a source binding without a bound state (step 4), and why, stands in *Pairing a copy that existed before*. `````
+- ````` - docs/architecture/ (the files of step 7), issues/ ````` became ````` - docs/architecture/ (the files of step 7, and transactions-and-side-effects.md, whose table of locks names the attach), issues/ `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28; the second correction: 2026-12-29.
