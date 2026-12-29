@@ -21,7 +21,7 @@ import { createRelationWithClient, deleteRelationWithClient } from "../chokePoin
 import { withTransaction } from "../db/pool.js";
 import { moveItemToProject } from "../projectTransfer/moveItemToProject.js";
 import { startProjectShare } from "../projectTransfer/startProjectShare.js";
-import { handleSyncSharedCopyTask } from "../projectTransfer/syncSharedCopy.js";
+import { bringIntoSharedProject, handleSyncSharedCopyTask } from "../projectTransfer/syncSharedCopy.js";
 import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferSteps.js";
 import { companiesLinkedTo, propagateValueLinks } from "../testSupport/companyLinkFixtures.js";
 import { createInvitationMail, ics } from "../calendar/__tests__/invitationMailFixtures.js";
@@ -364,6 +364,36 @@ describe("a file that has its company only from the project it leaves", () => {
     expect(await companiesLinkedTo(adminPool, file)).toEqual([]);
     expect(await tenantsOf(company)).toEqual([owner.tenantId]);
     expect(await findStrings(adminPool, shared.spaceId, ["Zzsecretcompany", company])).toEqual([]);
+  });
+
+  it("is not linked to the copy of that company the space has already", async () => {
+    const { owner, root: project, shared } = await sharedProject();
+    const former = await owner.world.newProject({ name: "Former" });
+    const company = await item(owner, "companies", { name: "Nursery" });
+    await owner.world.link("projects", "company", former, company);
+    const brought = await bringIntoSharedProject(pool, owner.tenantId, {
+      userId: owner.userId,
+      projectId: project,
+      itemId: company,
+      dryRun: false,
+    });
+    if (!("copy" in brought)) throw new Error("The company was not brought");
+    const task = await item(owner, "tasks", { name: "Sow" });
+    await owner.world.link("tasks", "project", task, former);
+    const file = await fileWith(owner, "plan.txt");
+    await owner.world.link("tasks", "files", task, file);
+    await propagateValueLinks(adminPool, pool);
+    expect(await companiesLinkedTo(adminPool, file)).toEqual([company]);
+
+    await moveOut(owner, task, project);
+
+    expect(await tenantsOf(file)).toEqual([shared.spaceId]);
+    expect(await companiesLinkedTo(adminPool, file)).toEqual([]);
+    const { rows } = await adminPool.query(
+      "SELECT 1 FROM personal_space_links WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+      [owner.tenantId, file, company],
+    );
+    expect(rows).toHaveLength(1);
   });
 });
 
