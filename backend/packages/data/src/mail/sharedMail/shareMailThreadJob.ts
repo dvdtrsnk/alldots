@@ -75,11 +75,24 @@ const MESSAGES_PER_TRANSACTION = 50;
 /** Per account, since the lane runs one job of the tenant at a time. */
 const PROVIDER_READS_AT_ONCE = 3;
 
-interface Run {
+export interface CopyRun {
   pool: Pool;
   providers: MailContentProviders;
   /** Runs the work in the space as the member; everything else runs in the job's personal tenant. */
   space<T>(work: () => Promise<T>): Promise<T>;
+}
+
+/** Where copied messages go and what the space records of each. */
+export interface CopyTarget {
+  /**
+   * Runs `work` in one transaction of the space that holds the kept-mail locks, on the thread the messages join.
+   * `null`, with `work` not run, when nothing may be written.
+   */
+  write<T>(work: (client: PoolClient, keptThreadId: string) => Promise<T>): Promise<T | null>;
+  record(client: PoolClient, emailId: string, sourceEmailId: string): Promise<void>;
+}
+
+interface Run extends CopyRun {
   userId: string;
   threadId: string;
   /** The thread's id and every id merged into it. */
@@ -128,7 +141,7 @@ function rootsOf(providers: MailContentProviders) {
 
 /** Copies the stored bytes of the attachments into the space, keyed by the source attachment's id. */
 async function copyStoredAttachments(
-  run: Run,
+  run: CopyRun,
   attachments: readonly SourceAttachment[],
   copies: Map<string, KeptBytes>,
 ): Promise<void> {
@@ -144,7 +157,7 @@ async function copyStoredAttachments(
 }
 
 /** Removes the copies no row came to name. */
-async function discardUnused(run: Run, copies: Iterable<KeptBytes>, used: ReadonlySet<string>): Promise<void> {
+async function discardUnused(run: CopyRun, copies: Iterable<KeptBytes>, used: ReadonlySet<string>): Promise<void> {
   const storage = requireMailContentStorage(run.providers, "filesStorage");
   await discardKeptBytes(
     storage,
@@ -152,8 +165,8 @@ async function discardUnused(run: Run, copies: Iterable<KeptBytes>, used: Readon
   );
 }
 
-/** Adds the messages the kept thread lacks; `false` when the conversation is not kept any more. */
-async function copyBatch(run: Run, batch: readonly SourceMessage[]): Promise<boolean> {
+/** Adds the messages the kept thread lacks; `false` when `target` let nothing be written. */
+export async function copyBatch(run: CopyRun, target: CopyTarget, batch: readonly SourceMessage[]): Promise<boolean> {
   const missing = await run.space(() =>
     withTransaction(run.pool, async (client) => {
       const absent: SourceMessage[] = [];
@@ -167,7 +180,7 @@ async function copyBatch(run: Run, batch: readonly SourceMessage[]): Promise<boo
   const used = new Set<string>();
   try {
     for (const message of missing) await copyStoredAttachments(run, message.attachments, copies);
-    const written = await writeKept(run, async (client, keptThreadId) => {
+    const written = await target.write(async (client, keptThreadId) => {
       for (const message of batch) {
         const existing = await findKeptMessage(client, identityOf(message));
         let emailId: string;
@@ -187,7 +200,7 @@ async function copyBatch(run: Run, batch: readonly SourceMessage[]): Promise<boo
           for (const key of inserted.used) used.add(key);
           emailId = inserted.emailId;
         }
-        await addSharedMailContribution(client, { emailId, userId: run.userId, sourceEmailId: message.emailId });
+        await target.record(client, emailId, message.emailId);
       }
       await syncKeptThreadProjects(client, keptThreadId);
       return true;
@@ -422,8 +435,12 @@ export async function handleShareMailThreadTask(
     );
     if (sources.length === 0) return;
     const messages = await withTransaction(pool, (client) => listKeptSourceMessages(client, thread.threadId));
+    const target: CopyTarget = {
+      write: (work) => writeKept(run, work),
+      record: (client, emailId, sourceEmailId) => addSharedMailContribution(client, { emailId, userId, sourceEmailId }),
+    };
     for (let i = 0; i < messages.length; i += MESSAGES_PER_TRANSACTION) {
-      if (!(await copyBatch(run, messages.slice(i, i + MESSAGES_PER_TRANSACTION)))) return;
+      if (!(await copyBatch(run, target, messages.slice(i, i + MESSAGES_PER_TRANSACTION)))) return;
     }
     const threadEmailIds = await withTransaction(pool, (client) => listThreadEmailIds(client, thread.threadId));
     complete = await fillMissing(run, messages, threadEmailIds);
