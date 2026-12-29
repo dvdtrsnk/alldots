@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemReportingReplay } from "../chokePoint/itemWrites.js";
-import { getItemById, lockItemForShare } from "../chokePoint/itemsStore.js";
+import { lockItemById, lockItemForShare } from "../chokePoint/itemsStore.js";
 import { lockTrashPurge } from "../chokePoint/itemTrash.js";
 import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
@@ -203,7 +203,8 @@ function spaceMasterContent(plan: Plan, privateDetails: boolean): SpaceEventCont
 async function readPlan(client: PoolClient, masterId: string): Promise<Plan> {
   const ids = await resolveCalendarSyncIds(client);
   if (ids === null) throw new Error("The member has no calendars");
-  const item = await getItemById(client, ids.eventsDatabaseId, masterId);
+  // A change of the series that is open now, such as the cancellation of a day, is waited for and read.
+  const item = await lockItemById(client, ids.eventsDatabaseId, masterId);
   const remote = item === null ? null : await getEventRemoteState(client, item.id);
   if (item === null || remote === null) throw new Error("The Event is not a synced one");
   const tenantZone = await getSystemTimezone(client);
