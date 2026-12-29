@@ -34,8 +34,8 @@ the owner's consent first and then follows
 [the rules](../architecture/migrations-and-seeding.md#one-baseline-no-versions).
 
 A deploy records the baseline's hash per environment. When it differs, dev's database and data are
-recreated and a prod deploy is refused. Its message names `alldots-deploy prod reset-database`; do not
-run it, it destroys production's data. Deploy a release with the recorded baseline.
+recreated and a prod deploy is refused. Never answer that with `alldots-deploy prod reset-database`,
+which destroys production's data. Deploy a release with the recorded baseline.
 
 ## Rollback
 

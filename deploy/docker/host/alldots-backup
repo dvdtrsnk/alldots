@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Writes one backup of the production environment to /var/backups/alldots/prod (root only). Run as
+# root by alldots-backup.timer, or by hand; restoring is described in deploy/docker/README.md.
+#
+#   snapshots/<stamp>/  database.dump (custom format, without the rows of tenant_keys), roles.sql,
+#                       files/, mail-attachments/, env/ (with the master key), compose.env,
+#                       manifest.json, SHA256SUMS; 14 daily and 8 weekly are kept
+#   keys/<stamp>/       tenant-keys.dump, tenant-deletions.ledger, SHA256SUMS; 7 daily are kept
+#   last-success        stamp and version of the newest complete run
+#
+# The wrapped tenant keys have their own short retention because deleting a key is what makes a
+# deleted account's secrets unreadable. Any failure exits non-zero, leaves last-success as it was
+# and removes nothing that is complete.
+set -euo pipefail
+umask 077
+
+readonly ROOT=/srv/alldots/prod
+readonly CONTAINER=alldots-prod-postgres-1
+readonly TARGET=/var/backups/alldots/prod
+readonly LOCK_WAIT_SECONDS=1800
+
+[[ $EUID -eq 0 ]] || {
+  echo "alldots-backup must run as root" >&2
+  exit 1
+}
+
+in_postgres() {
+  # The command runs in the container as its superuser over the local socket, so no password is
+  # needed. $PGUSER and $PGDATABASE are set from the container's own environment.
+  docker exec -i "$CONTAINER" sh -c \
+    'export PGUSER="$POSTGRES_USER" PGDATABASE="$POSTGRES_DB"; exec "$@"' sh "$@"
+}
+
+copy_blobs() {
+  # copy_blobs <directory name>: unchanged files are hard links into the previous snapshot. A file
+  # that disappears while rsync reads (exit 24) was deleted by the application.
+  local name="$1" rc=0
+  rsync -a ${previous:+--link-dest="$previous/$name/"} "$ROOT/data/$name/" "$partial/snapshot/$name/" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 24 ]]
+}
+
+write_checksums() {
+  # Written outside the directory first, so the list does not contain itself.
+  (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum) >"$partial/sums"
+  mv "$partial/sums" "$1/SHA256SUMS"
+}
+
+prune() {
+  # prune <directory> <daily> <weekly>
+  local expired
+  expired="$(/usr/local/lib/alldots/alldots-backup-expired "$1" "$2" "$3")"
+  for name in $expired; do
+    rm -rf -- "${1:?}/$name"
+  done
+}
+
+install -d -m 0700 -o root -g root /var/backups/alldots "$TARGET" "$TARGET/snapshots" "$TARGET/keys"
+
+# The deploy lock: a backup never runs next to a deploy or a database reset.
+exec 9>>"$ROOT/.deploy.lock"
+flock -w "$LOCK_WAIT_SECONDS" 9 || {
+  echo "alldots-backup: the deploy lock was not free within $LOCK_WAIT_SECONDS s" >&2
+  exit 1
+}
+
+# Only an interrupted run leaves one behind, and the lock proves none is running.
+rm -rf -- "$TARGET"/partial.*
+partial="$(mktemp -d "$TARGET/partial.XXXXXX")"
+trap 'rm -rf -- "$partial"' EXIT
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+previous="$(find "$TARGET/snapshots" -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
+mkdir "$partial/snapshot" "$partial/keys"
+
+# The files are copied before and after the dump, without deleting in between, so every row of the
+# dump has its bytes even when a file is added or deleted meanwhile.
+copy_blobs files
+copy_blobs mail-attachments
+in_postgres pg_dump --format=custom --exclude-table-data=public.tenant_keys >"$partial/snapshot/database.dump"
+in_postgres pg_dumpall --roles-only --no-role-passwords >"$partial/snapshot/roles.sql"
+# After the main dump: keys are only created or deleted, so every credential in it has its key here.
+in_postgres pg_dump --format=custom --data-only --table=public.tenant_keys >"$partial/keys/tenant-keys.dump"
+in_postgres psql --no-psqlrc --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+  --command='SELECT tenant_id FROM public.tenant_deletions ORDER BY completed_at, tenant_id' \
+  </dev/null >"$partial/keys/tenant-deletions.ledger"
+copy_blobs files
+copy_blobs mail-attachments
+
+cp -a "$ROOT/env" "$partial/snapshot/env"
+cp -a "$ROOT/compose.env" "$partial/snapshot/compose.env"
+version="$(sed -n 's/^APP_VERSION=//p' "$ROOT/compose.env")"
+baseline="$(cat "$ROOT/state/baseline.sha256")"
+postgres="$(in_postgres postgres --version </dev/null)"
+jq -n --arg stamp "$stamp" --arg version "$version" --arg baseline "$baseline" --arg postgres "$postgres" \
+  '{stamp: $stamp, version: $version, baselineSha256: $baseline, postgres: $postgres}' \
+  >"$partial/snapshot/manifest.json"
+flock -u 9
+
+# An unreadable archive fails here instead of on the day it is needed.
+in_postgres pg_restore --list <"$partial/snapshot/database.dump" >/dev/null
+in_postgres pg_restore --list <"$partial/keys/tenant-keys.dump" >/dev/null
+write_checksums "$partial/snapshot"
+write_checksums "$partial/keys"
+
+# The keys first: a snapshot that is visible always has its keys.
+mv "$partial/keys" "$TARGET/keys/$stamp"
+mv "$partial/snapshot" "$TARGET/snapshots/$stamp"
+printf '%s %s\n' "$stamp" "$version" >"$partial/last-success"
+mv "$partial/last-success" "$TARGET/last-success"
+
+prune "$TARGET/snapshots" 14 8
+prune "$TARGET/keys" 7 0
+echo "backed up $version as $stamp ($(du -sh "$TARGET" | cut -f1) in total)"

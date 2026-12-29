@@ -174,8 +174,26 @@ A host script that must record an outcome in Postgres runs a small Node entrypoi
 `backend/packages/data/src/observability/restoreTestResultCli.ts` for the restore test). The
 script passes only non-secret, validated arguments within a closed contract; it never writes SQL
 itself and no HTTP endpoint is added for it. The entrypoint connects as the role its tables need
-(`alldots_side` for side tables) and is the single writer of its rows. Backups, the restore test
-and the dead-man ping do not run on the Docker host.
+(`alldots_side` for side tables) and is the single writer of its rows. The restore test and the
+dead-man ping do not run on the Docker host.
+
+### Backups
+
+- A systemd timer on the host backs up prod nightly: the database, both blob directories, the
+  secret files with the master key, and the deployed version with its baseline hash. The wrapped
+  tenant keys are a separate artifact that keeps only the newest seven days that have a backup, so a
+  deleted tenant's secrets become unreadable once newer backups have replaced its key; while backups
+  or pulls fail, no key expires ([tenancy-and-security.md](tenancy-and-security.md#third-party-secrets)).
+- The second copy is pulled from the host by the owner's Mac mini. The host holds no credential
+  for the Mini and cannot delete the copy directly. The Mini's retention trusts the stamps the host
+  supplies, so a compromised host that publishes false newer backups can displace the real ones.
+- The host writes checksums and checks that both dumps are readable; the Mini verifies every pulled
+  copy against the checksums. A failed run exits non-zero and leaves `last-success` unchanged, and the
+  pull also fails when the host's newest backup is older than 30 hours. Nothing sends an alert:
+  `systemctl --failed`, the journal and the Mini's `pull.log` have to be read.
+
+Procedure and restore: [`deploy/docker/README.md`](../../deploy/docker/README.md#backups); the rules of
+a restore: [tenancy-and-security.md](tenancy-and-security.md#backup-restore).
 
 ## Issues
 

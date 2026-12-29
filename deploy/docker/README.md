@@ -31,6 +31,9 @@ client is not served from this host.
 - `host/alldots-deploy` — the root deploy helper (`/usr/local/sbin/alldots-deploy`).
 - `host/alldots-ssh-entry` — the forced command of every deploy key.
 - `host/alldots-egress`, `host/alldots-egress.service` — container egress rules.
+- `host/alldots-backup`, `.service`, `.timer` — the nightly backup of prod; `host/alldots-backup-expired`
+  is its retention rule and `host/alldots-restore-database` restores one (below).
+- `mini/` — the nightly pull of the backups to the Mac mini.
 
 ## Separation
 
@@ -148,6 +151,90 @@ only when both labels have the same baseline.
 - Logs: `journalctl -t alldots-<env>-api-1` (likewise `-agents-1`, `-transcribe-1`,
   `-ai-gateway-1`, `-postgres-1`), Caddy in `journalctl -u caddy`.
 
-Not part of this deployment: backups, the restore test, the dead-man ping and the stdio MCP
+Not part of this deployment: a scheduled restore test, the dead-man ping and the stdio MCP
 sandbox. Their systemd-era scripts are described in [`deploy/README.md`](../README.md) and do not
 run on the Docker host.
+
+## Backups
+
+Only prod is backed up. `alldots-backup.timer` runs `alldots-backup` at 02:30 host time and writes
+to `/var/backups/alldots/prod` (`root:root 0700`):
+
+- `snapshots/<UTC stamp>/` — `database.dump` (custom format, without the rows of `tenant_keys`),
+  `roles.sql` (roles without passwords), `files/`, `mail-attachments/`, `env/` with
+  `CREDENTIALS_MASTER_KEY`, `compose.env`, `manifest.json` (deployed version, baseline hash) and
+  `SHA256SUMS`. The newest of each of the last 14 days and 8 weeks that have one are kept;
+  unchanged files are hard links between snapshots.
+- `keys/<UTC stamp>/` — `tenant-keys.dump` and `tenant-deletions.ledger`; the newest of each
+  of the last 7 days that have one are kept. They are apart
+  because deleting a tenant's key is what makes its secrets unreadable
+  ([tenancy-and-security.md](../../docs/architecture/tenancy-and-security.md#third-party-secrets)).
+- `last-success` — stamp and version of the newest complete run.
+
+A backup holds the deploy lock while it dumps and copies, so a deploy or `status` started in that
+minute is refused and can be repeated. A failed run exits non-zero, shows in
+`systemctl --failed` and `journalctl -u alldots-backup`, and leaves `last-success` unchanged. A
+backup by hand is `systemctl start alldots-backup.service`.
+
+The second copy is on the Mac mini, which pulls it; the host has no access to the Mini.
+`mini/install.sh`, run there from a checkout, installs `alldots-backup-pull` into
+`~/Developer/Services/alldots-backup/` (`0700`) and the launchd agent `cz.alldots.backup-pull`
+(04:30, over ssh with the operator's root key). It verifies each `SHA256SUMS` and keeps 30 daily and
+12 weekly snapshots and 7 daily keys. `pull.log` ends with `FAILED` after a failure, which includes
+a host whose newest backup is older than 30 hours; `last-success` there is the newest stamp it holds.
+
+Both copies contain every secret of prod in clear text: whoever can read them can read everything.
+
+## Restoring
+
+Run as root on the host, in one shell. The snapshot can be of any age; the keys
+directory is always the newest one. Nothing here touches dev.
+
+```sh
+B=/var/backups/alldots/prod
+SNAPSHOT="$B/snapshots/<stamp>"
+KEYS="$(ls -d "$B"/keys/* | tail -n 1)"
+prod() { docker compose -f /usr/local/lib/alldots/compose.yml -p alldots-prod --env-file /srv/alldots/prod/compose.env --profile ai "$@"; }
+```
+
+1. On a new host, or when the copy on the host is lost, copy the backup from the Mini to
+   `/var/backups/alldots/prod` first (`rsync -a snapshots keys`, `chown -R root:root`). On a new host
+   run `provision.sh`, then replace the generated secrets **before the first deploy**:
+   `cp "$SNAPSHOT"/env/*.env /srv/alldots/prod/env/ && chmod 0600 /srv/alldots/prod/env/*.env`.
+2. If `alldots-deploy prod status` does not report the `version` of `$SNAPSHOT/manifest.json`, deploy that
+   label. When its baseline differs from the running one, the deploy is refused: stop and
+   ask the owner, because going on means deleting the current database and files.
+3. Stop the nightly backup and the services, restore the database and the files. A backup taken before
+   step 4 would lack the later deletions and become the newest keys directory:
+
+   ```sh
+   systemctl stop alldots-backup.timer alldots-backup.service
+   prod stop api agents transcribe ai-gateway
+   alldots-restore-database alldots-prod-postgres-1 "$SNAPSHOT" "$KEYS"
+   for d in files mail-attachments; do
+     rsync -a --delete --chown=alldots-prod:alldots-prod "$SNAPSHOT/$d/" "/srv/alldots/prod/data/$d/"
+   done
+   ```
+
+4. Repeat the account deletions completed after the snapshot. A refused tenant stops here
+   ([deploy/README.md](../README.md#re-applying-account-deletions-after-a-restore-issue-1078)):
+
+   ```sh
+   install -m 0644 "$KEYS/tenant-deletions.ledger" /tmp/alldots-deletions.ledger
+   prod run --rm --no-deps -v /tmp/alldots-deletions.ledger:/ledger:ro api \
+     sh -c 'DATABASE_URL="$ALLDOTS_API_DATABASE_URL" node packages/data/dist/tenancy/replayTenantDeletionsCli.js /ledger'
+   ```
+
+5. `prod up -d --wait` and `systemctl start alldots-backup.timer`, then `alldots-deploy prod status` and
+   a sign-in.
+
+To prove a backup without touching prod, start a container of the same Postgres image without a
+network or a published port, restore into it, compare, and remove it with its volume:
+
+```sh
+docker run -d --name alldots-restore-check --network none -e POSTGRES_USER=alldots_owner \
+  -e POSTGRES_DB=alldots -e POSTGRES_HOST_AUTH_METHOD=trust \
+  "$(docker inspect -f '{{.Config.Image}}' alldots-prod-postgres-1)" postgres -c max_locks_per_transaction=2048
+alldots-restore-database alldots-restore-check "$SNAPSHOT" "$KEYS"
+docker rm -f -v alldots-restore-check
+```
