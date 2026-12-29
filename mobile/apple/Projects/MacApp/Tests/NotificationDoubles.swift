@@ -78,7 +78,9 @@ final class CenterDouble: LocalNotificationCenter {
 
     nonisolated func removeAllDelivered() {}
 
-    func removeDelivered(_ identifiers: [String]) { removed += identifiers }
+    nonisolated func removeDelivered(_ identifiers: [String]) {
+        MainActor.assumeIsolated { removed += identifiers }
+    }
 
     func schedule(_ notification: LocalNotification) async {
         scheduled.append(notification.identifier)
