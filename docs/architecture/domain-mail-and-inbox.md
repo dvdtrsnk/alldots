@@ -1024,9 +1024,10 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   owner or editor of the space has `DELETE /api/mail/threads/:threadId/project?projectId=` in the space form. The same
   transaction that sets `removed_at` erases every message no member with a live source in the thread holds, with the
   last source the whole thread, past the trash: items, metadata, bodies, search rows, edges and unreferenced blobs, whose files the
-  committed `sharedMailBytes` job deletes until they are gone. A member holds what they added until their last source
-  in the thread goes, because `shared_mail_messages` names their source message, not their source thread. The change log
-  tells the devices. `sharedMailSettle` then deletes the link in the adder's tenant and the source; a link asked for
+  committed `sharedMailBytes` job deletes until they are gone. In that transaction a member keeps all
+  their message rows while they have another live source in the thread, because `shared_mail_messages` names their source
+  message, not their source thread; what the removed source alone brought is erased by the job (next bullet). The change
+  log tells the devices. `sharedMailSettle` then deletes the link in the adder's tenant and the source; a link asked for
   again after the removal stays.
 - **What one of several threads of a member brought** is erased by `sharedMailSettle`, which reads the message ids of
   the source thread in the member's tenant. While the source is still that removal and no live source of the member in
