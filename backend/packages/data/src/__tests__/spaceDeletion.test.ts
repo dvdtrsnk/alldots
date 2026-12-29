@@ -747,10 +747,15 @@ describe("deleting spaces and the accounts of their members", () => {
 
       expect(await userExists(member)).toBe(false);
       expect(await tombstoned(member.tenantId)).toBe(true);
-      // The owner's notification of an acceptance keeps the name it was written with, which is the address for an
-      // account without a display name.
+      // The owner's notice of an acceptance keeps the name it was written with, which is the address for an account
+      // without a display name.
       const holding = await tablesContaining(member.email);
       expect(holding.filter((table) => table !== "notifications")).toEqual([]);
+      const otherNotifications = await scalar(
+        "SELECT count(*) AS n FROM notifications t WHERE strpos(t::text, $1) > 0 AND kind <> 'project_invitation_accepted'",
+        [member.email],
+      );
+      expect(otherNotifications).toBe(0);
       expect(await asSystem(() => listPendingSpaceInvitations(pool, spaceId, owner.userId))).toEqual([]);
     });
 
