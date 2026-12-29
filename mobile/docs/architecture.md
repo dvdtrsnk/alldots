@@ -1751,7 +1751,8 @@ can and answers a failure.
   as they are, for every facet of the request.
 - **The projects of an original.** An item of the person's own that has copies shows their projects among its own, in
   lists and on its page, from the answer on copies (`GET /api/shared-projects/copies`); a facet of Projects counts
-  them for the copies left out. Removing such a project on the original's page removes the link of the copy in its
+  them for the copies left out. The server's facet counts `item_relations` alone, so the person's own facet never
+  names a project of a space that an item of theirs is linked to by a pointer. Removing such a project on the original's page removes the link of the copy in its
   space and a link of the person's own to the same project. A health record keeps its take-out. A search match of an
   original takes the project from the match of its copy where it has none.
 

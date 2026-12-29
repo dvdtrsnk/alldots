@@ -19,7 +19,7 @@ internal class TenantState(api: AuthenticatedApi) {
     val writes: CollectionWrites = HttpCollectionWrites(api, reads)
 
     /** The copies of the person's own items, kept with the personal tenant. */
-    val copies = AtomicReference<CopyList?>(null)
+    val copies = AtomicReference(KeptCopies(null))
 
     /** The options of a select property that the space has, by database key and property key. */
     val options = AtomicReference<Map<Pair<String, String>, List<PropertyOption>>>(emptyMap())

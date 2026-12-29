@@ -69,6 +69,12 @@ internal class CopyList(val copies: List<CopyDto> = emptyList()) {
 }
 
 /**
+ * The list of copies kept, `null` while none was read. Every change puts another instance, so that a read notices one
+ * made while it was asked, even where there is no list yet.
+ */
+internal class KeptCopies(val list: CopyList?)
+
+/**
  * Reads the copies over the personal [api] when a list asks for them anew, and keeps what was read for the rest of the
  * list's reads. A read that fails answers what an earlier one read, and nothing where there is none: a list rather
  * shows an item twice than misses it. What a read answers is not kept where the list changed while it was asked, so
@@ -79,9 +85,10 @@ internal class SharedCopies(private val api: AuthenticatedApi, private val state
     suspend fun copies(anew: Boolean): CopyList {
         val state = states.of(Tenant.Personal)
         val kept = state.copies.load()
-        if (!anew && kept != null) return kept
-        read()?.let { state.copies.compareAndSet(kept, it) }
-        return state.copies.load() ?: CopyList()
+        if (!anew && kept.list != null) return kept.list
+        val read = read()
+        if (read != null) state.copies.compareAndSet(kept, KeptCopies(read))
+        return state.copies.load().list ?: read ?: CopyList()
     }
 
     /** The copies the server names now; `null` when it cannot be asked. */
@@ -89,7 +96,7 @@ internal class SharedCopies(private val api: AuthenticatedApi, private val state
     suspend fun current(): CopyList? {
         val state = states.of(Tenant.Personal)
         val kept = state.copies.load()
-        return read(serverOnly = true)?.also { state.copies.compareAndSet(kept, it) }
+        return read(serverOnly = true)?.also { state.copies.compareAndSet(kept, KeptCopies(it)) }
     }
 
     private suspend fun read(serverOnly: Boolean = false): CopyList? {
@@ -102,7 +109,7 @@ internal class SharedCopies(private val api: AuthenticatedApi, private val state
     /** Takes a link just removed out of the list kept, so that the page read next does not show it. */
     @OptIn(ExperimentalAtomicApi::class)
     fun forgetProject(copyId: String, projectId: String) {
-        states.of(Tenant.Personal).copies.change { it?.without(copyId, projectId) }
+        states.of(Tenant.Personal).copies.change { KeptCopies(it.list?.without(copyId, projectId)) }
     }
 
     /** Adds a copy just made to the list kept, so that the next read of it need not ask again. */
@@ -110,7 +117,7 @@ internal class SharedCopies(private val api: AuthenticatedApi, private val state
     fun rememberMade(): (CopyDto) -> Unit {
         val cache = states.of(Tenant.Personal).copies
         return { copy ->
-            cache.change { current -> current?.let { CopyList(it.copies + copy) } }
+            cache.change { current -> KeptCopies(current.list?.let { CopyList(it.copies + copy) }) }
         }
     }
 }
