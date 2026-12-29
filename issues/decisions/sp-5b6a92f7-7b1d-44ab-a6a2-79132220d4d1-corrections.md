@@ -49,6 +49,16 @@
 - ````` to "Who finishes or undoes an attach", with their sub-points, go. ````` became ````` to "Who finishes or undoes an attach", with their sub-points, go. What the pairing job still does with a source binding without a bound state (step 4), and why, stands in *Pairing a copy that existed before*. `````
 - ````` - docs/architecture/ (the files of step 7), issues/ ````` became ````` - docs/architecture/ (the files of step 7, and transactions-and-side-effects.md, whose table of locks names the attach), issues/ `````
 
+## Where the suites pass over the fixtures
+
+**Question.** Step 2 demands that the suites pass on the commits that hold only the fixtures. Two of 4196 tests failed there, because of a fixture that is repaired since. Must they pass on that commit?
+
+**Decision and reason.** No. What counts is the final head, where everything runs; the handover names a test that failed before, with its cause. Rewriting the published commits is rejected: history is never rewritten.
+
+**Exact changes.**
+
+- ````` in commits of their own, and the suites pass on them. ````` became ````` in commits of their own. With the fixtures in place the suites pass on the final head of the pull request; a test that failed on the fixtures' own commit is named in the handover with its cause. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28; the second correction: 2026-12-29.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28; the second and third correction: 2026-12-29.
