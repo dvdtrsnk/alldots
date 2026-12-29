@@ -344,19 +344,22 @@ class MergedCollectionWritesTest {
         assertEquals(listOf("$MINE DELETE /api/items/boris/relations/projects/mine"), world.removals())
     }
 
-    @Test fun `the answer of a write on an original keeps the projects of its copies`() = runTest {
-        val world = copiedPerson(ownLink = false)
-        val people = world.server.database(world.reads, "people")
+    @Test fun `the answer of a write on an original names the projects of its copies, each once`() = runTest {
+        listOf(false, true).forEach { ownLink ->
+            val world = copiedPerson(ownLink)
+            val people = world.server.database(world.reads, "people")
 
-        val written = world.writes.update(people, "boris", "1", mapOf("name" to FieldValue.Text("new")))
+            val written = world.writes.update(people, "boris", "1", mapOf("name" to FieldValue.Text("new")))
 
-        val item = assertIs<RepositoryResult.Content<CollectionItem>>(written).value
-        val targets = assertIs<FieldValue.Targets>(item.values["projects"]).targets
-        val shown = listOf(
-            Triple("mine", Tenant.Personal as Tenant, false),
-            Triple("root", Tenant.Space("s1"), true),
-        )
-        assertEquals(shown, targets.map { Triple(it.id, it.tenant, it.shared) })
+            val item = assertIs<RepositoryResult.Content<CollectionItem>>(written).value
+            val targets = assertIs<FieldValue.Targets>(item.values["projects"]).targets
+            val shown = listOf(
+                Triple("mine", Tenant.Personal as Tenant, false),
+                Triple("root", Tenant.Space("s1"), true),
+            )
+            assertEquals(shown, targets.map { Triple(it.id, it.tenant, it.shared) }, "$ownLink")
+            assertEquals("root", targets.last().title, "$ownLink")
+        }
     }
 
     @Test fun `a read of the copies asked before a removal does not bring the removed link back`() = runTest {

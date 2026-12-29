@@ -352,7 +352,7 @@ class MergedCollectionReadsTest {
         val server = ScriptedTenants().apply {
             projects = List(50) { Shared("s$it", "p$it") }
             projects.forEach { add(it.space, project(it.id), related("e${it.id}", "events", Ref(it.id, "projects"))) }
-            add(MINE, related("mine", "events", Ref("p1", "projects", title = "", space = "s1")))
+            add(MINE, related("mine", "events", Ref("p1", "projects", space = "s1")))
         }
         val reads = server.reads()
         val projects = server.database(reads, "projects")
@@ -384,7 +384,7 @@ class MergedCollectionReadsTest {
         add(
             MINE,
             related("own", key, Ref("mine", "projects")),
-            related("linked", key, Ref("root", "projects", title = "", space = "s1")),
+            related("linked", key, Ref("root", "projects", space = "s1")),
         )
     }
 
@@ -409,7 +409,7 @@ class MergedCollectionReadsTest {
                 assertEquals(expected, listed.associate { it.id to it.marks() }, "$key of $own")
                 assertEquals(expected, paged.associate { it.id to it.marks() }, "$key of $own, paged")
                 val linked = listed.firstOrNull { it.id == "linked" }
-                if (linked != null) assertEquals("", linked.targets().single().title, key)
+                if (linked != null) assertEquals("root", linked.targets().single().title, key)
                 assertEquals(emptyList(), server.requests.filter { "/api/items/" in it }, "$key of $own")
             }
         }
@@ -617,15 +617,15 @@ class MergedCollectionReadsTest {
                     "diary",
                     "tasks",
                     mapOf("name" to "diary"),
-                    mapOf("project" to listOf(Ref("their-task", "tasks", title = "", space = "s1"))),
+                    mapOf("blockedBy" to listOf(Ref("their-task", "tasks", space = "s1"))),
                 ),
             )
             add("s1", item("their-task", "tasks"))
         }
 
-        val read = server.reads().item("diary", listOf("project")).value()
+        val read = server.reads().item("diary", listOf("blockedBy")).value()
 
-        val target = assertIs<FieldValue.Targets>(read.values["project"]).targets.single()
+        val target = assertIs<FieldValue.Targets>(read.values["blockedBy"]).targets.single()
         assertEquals("their-task" to Tenant.Space("s1"), target.title to target.tenant)
     }
 
@@ -1040,5 +1040,165 @@ class MergedSubprojectPageTest {
         val counted = reads.facets(events, CollectionQuery(scope, selections = chosen), listOf("project"))
 
         assertIs<RepositoryResult.Failure>(counted)
+    }
+}
+
+/** How a list and a page name the shared projects an item of the person's own is linked to by a link of its own. */
+class MergedOwnLinkReadsTest {
+    private val space = Tenant.Space("s1") as Tenant
+    private val kinds = listOf("people", "companies", "files", "healthRecords")
+
+    private fun CollectionItem.projects(): List<RelationTarget> =
+        (values["projects"] as? FieldValue.Targets)?.targets.orEmpty()
+
+    private fun CollectionItem.shownProjects(): List<Pair<String, Pair<Tenant, Boolean>>> =
+        projects().map { it.title to (it.tenant to it.shared) }
+
+    private fun linked(id: String, kind: String, vararg targets: String) = Scripted(
+        id,
+        kind,
+        mapOf("name" to id),
+        mapOf("projects" to targets.map { Ref(it, "projects", space = "s1") }),
+    )
+
+    /** `boris` of the person's own, with a link of its own to `flat`, a copy in it, both or neither. */
+    private fun world(kind: String, ownLink: Boolean, copy: Boolean) = ScriptedTenants().apply {
+        projects = listOf(Shared("s1", "flat"))
+        add(MINE, linked("boris", kind, *listOfNotNull("flat".takeIf { ownLink }).toTypedArray()))
+        add("s1", project("flat"), project("sub", "flat"))
+        if (copy) {
+            add("s1", Scripted("boris-copy", kind, mapOf("name" to "boris")))
+            copies = listOf(Triple("s1", "boris", "boris-copy"))
+            copyProjects["boris-copy"] = listOf("flat")
+        }
+    }
+
+    private suspend fun ScriptedTenants.listed(
+        kind: String,
+        scope: CollectionScope = CollectionScope.Everything,
+        selections: List<FacetSelection> = emptyList(),
+    ): List<CollectionItem> {
+        val reads = reads()
+        val database = database(reads, kind)
+        val query = database.openingQuery().copy(scope = scope, sort = BY_NAME, selections = selections)
+        return reads.query(database, query).value().items
+    }
+
+    @Test fun `the list and the page name the shared project of an original once, however it is linked`() = runTest {
+        data class Case(val kind: String, val ownLink: Boolean, val copy: Boolean)
+        val cases = kinds.flatMap { kind ->
+            listOf(true, false).flatMap { link -> listOf(true, false).map { Case(kind, link, it) } }
+        }
+        val failed = cases.flatMap { case ->
+            val expected = if (case.ownLink || case.copy) listOf("flat" to (space to true)) else emptyList()
+            val server = world(case.kind, case.ownLink, case.copy)
+            val list = server.listed(case.kind).single { it.id == "boris" }.shownProjects()
+            val page = world(case.kind, case.ownLink, case.copy).reads().item("boris", listOf("projects")).value()
+            listOf("list" to list, "page" to page.shownProjects())
+                .filter { it.second != expected }
+                .map { "$case ${it.first}: ${it.second}" }
+        }
+
+        assertEquals(emptyList(), failed)
+    }
+
+    @Test fun `narrowed and related lists name the project of an original linked both ways once`() = runTest {
+        val expected = listOf("flat" to (space to true))
+        kinds.forEach { kind ->
+            val narrowed = world(kind, ownLink = true, copy = true)
+                .listed(kind, selections = listOf(FacetSelection.OneOf("projects", listOf("flat"))))
+            val related = world(kind, ownLink = true, copy = true)
+                .listed(kind, CollectionScope.Related("files", "mine", includeSubprojects = false))
+
+            listOf(narrowed, related).forEach { items ->
+                assertEquals(listOf(expected), items.map { it.shownProjects() }, "$kind $items")
+            }
+        }
+    }
+
+    @Test fun `a subproject is named by the answer on copies, else by its space, once for all items`() = runTest {
+        listOf(true, false).forEach { copied ->
+            val server = world("people", ownLink = false, copy = false).apply {
+                items[MINE] = (1..10).map { linked("p$it", "people", "sub") }.toMutableList()
+                items["s1"] = mutableListOf(project("flat"), Scripted("sub", "projects", mapOf("name" to "Sub")))
+                if (copied) {
+                    copies = listOf(Triple("s1", "other", "other-copy"))
+                    copyProjects["other-copy"] = listOf("sub")
+                }
+            }
+
+            val listed = server.listed("people").filter { it.tenant == Tenant.Personal }
+
+            val name = if (copied) "sub" else "Sub"
+            assertEquals(List(10) { listOf(name to (space to false)) }, listed.map { it.shownProjects() }, "$copied")
+            val color = if (copied) "#123456" else null
+            assertEquals(setOf(color), listed.flatMap { it.projects() }.map { it.color }.toSet())
+            val reads = server.requests.count { it == "s1 GET /api/items/sub" }
+            assertEquals(if (copied) 0 else 1, reads)
+        }
+    }
+
+    @Test fun `an item of a database without a key has its subproject named from its space`() = runTest {
+        val server = world("people", ownLink = false, copy = false).apply {
+            items["s1"] = mutableListOf(project("flat"), Scripted("sub", "projects", mapOf("name" to "Sub")))
+            val targets = mapOf("project" to listOf(Ref("sub", "projects", space = "s1")))
+            add(MINE, Scripted("idea", "custom", mapOf("name" to "idea"), targets))
+        }
+        val reads = server.reads()
+        val schema = reads.schema().value()
+        val custom = schema.databases.single { it.key == null }
+
+        val listed = reads.query(custom, CollectionQuery(sort = BY_NAME)).value().items.single()
+        val page = reads.item("idea", listOf("project")).value()
+
+        listOf(listed, page).forEach { item ->
+            val target = assertIs<FieldValue.Targets>(item.values["project"]).targets.single()
+            assertEquals("Sub", target.title)
+        }
+    }
+
+    @Test fun `the page of an event takes the color of its shared project from the answer on copies`() = runTest {
+        val server = world("people", ownLink = false, copy = true).apply {
+            val targets = mapOf("project" to listOf(Ref("flat", "projects", space = "s1")))
+            add(MINE, Scripted("party", "events", mapOf("name" to "party"), targets))
+        }
+
+        val page = server.reads().item("party", listOf("project")).value()
+
+        val target = assertIs<FieldValue.Targets>(page.values["project"]).targets.single()
+        assertEquals("flat" to "#123456", target.title to target.color)
+    }
+
+    @Test fun `a list with links to shared roots sends as many requests as one without them`() = runTest {
+        (kinds + "events").forEach { kind ->
+            val key = if (kind == "events") "project" else "projects"
+            suspend fun requests(targets: List<Ref>): List<String> {
+                val server = world("people", ownLink = false, copy = false)
+                server.items[MINE] = mutableListOf(Scripted("a", kind, mapOf("name" to "a"), mapOf(key to targets)))
+                val reads = server.reads()
+                val database = server.database(reads, kind)
+                server.requests.clear()
+                val query = database.openingQuery().copy(sort = BY_NAME)
+                reads.query(database, query).value()
+                return server.requests.sorted()
+            }
+
+            assertEquals(requests(emptyList()), requests(listOf(Ref("flat", "projects", space = "s1"))), kind)
+        }
+    }
+
+    @Test fun `a target the space has no more or does not answer for is left out, the item stays`() = runTest {
+        val server = world("people", ownLink = false, copy = false).apply {
+            items[MINE] = mutableListOf(linked("boris", "people", "gone", "broken", "flat"))
+            add("s1", project("broken"))
+            failingRequests += "s1 GET /api/items/broken"
+        }
+
+        val listed = server.listed("people").single()
+        val page = server.reads().item("boris", listOf("projects")).value()
+
+        assertEquals("boris", listed.title())
+        assertEquals(listOf("flat"), listed.projects().map { it.id })
+        assertEquals(listOf("flat"), page.projects().map { it.id })
     }
 }

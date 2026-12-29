@@ -85,6 +85,10 @@ internal class SharedCopies(private val api: AuthenticatedApi, private val state
         }
     }
 
+    /** The copies last read, without asking for them. */
+    @OptIn(ExperimentalAtomicApi::class)
+    fun kept(): CopyList = states.of(Tenant.Personal).copies.load().list ?: CopyList()
+
     /** The copies the server names now; `null` when it cannot be asked. */
     suspend fun current(): CopyList? = read(states.of(Tenant.Personal), serverOnly = true)
 

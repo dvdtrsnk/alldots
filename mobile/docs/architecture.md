@@ -1705,8 +1705,8 @@ Every project the collection reads read from the space of a shared project, in a
   (`MergedCollectionReads`, `MergedCollectionWrites`,
   `docs/adr/2026-12-26-mobile-shared-projects-are-merged-behind-the-collection-ports.md`), so a screen reads and
   writes a shared project as any other. Without a shared project everything is read and written as the personal tenant alone.
-  A project a relation names has its mark and its tenant in a list as on the page of an item, and a list asks nothing
-  more for it.
+  A project a relation names has its mark and its tenant in a list as on the page of an item; how a list and a page
+  name a target the personal tenant answers by its space alone is under _The projects of an original_.
 
 What a list of the person reads besides their own items, without a shared project nothing:
 
@@ -1755,6 +1755,16 @@ can and answers a failure.
   names a project of a space that an item of theirs is linked to by a pointer. Removing such a project on the original's page removes the link of the copy in its
   space and a link of the person's own to the same project. A health record keeps its take-out. A search match of an
   original takes the project from the match of its copy where it has none.
+  An item of the person's own can also hold a link of its own into a shared project, as can any item with a relation
+  into a space. The personal tenant answers such a target by its space alone, and `SharedTargets` names it in every
+  list, page and write answer: its database is the one the relation points to, and its name that of the shared project
+  with that id, else of the project the answer on copies names, else the title read in its space. A project has the
+  color the answer on copies gives it and none where that does not name it, and the root of a shared project its mark.
+  A target left without a name, one the space no longer has or one whose title cannot be read, is left out. The targets
+  are named before the projects of the copies are added, so a project linked both ways stands once. A list reads the
+  titles still missing side by side, each target once. A page and a write answer ask for the answer on copies. A list
+  takes the one already read, and a list of people, companies, files or health records asks for it only where a target
+  is no shared root, so links to shared roots cost a list no request.
 
 What a write of a screen does where the person shares projects:
 

@@ -373,9 +373,13 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                             targets.map { ref ->
                                 buildJsonObject {
                                     put("id", ref.id)
-                                    put("databaseKey", ref.database)
-                                    put("title", ref.title)
-                                    put("spaceId", ref.space)
+                                    // A target of a space is named by it alone, as the server answers it.
+                                    if (ref.space != null) {
+                                        put("spaceId", ref.space)
+                                    } else {
+                                        put("databaseKey", ref.database)
+                                        put("title", ref.title)
+                                    }
                                 }
                             },
                         ),
@@ -442,12 +446,15 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
             database("companies", listOf(title, relation("projects", "projects"))),
             database("files", listOf(title, relation("projects", "projects"))),
             database("healthRecords", listOf(title, relation("projects", "projects"))),
-            database("tasks", listOf(title, relation("project", "projects"))),
+            database("tasks", listOf(title, relation("project", "projects"), relation("blockedBy", "tasks"))),
             database("threads", listOf(title)),
             database("transcripts", listOf(title, relation("project", "projects"))),
         )
+        // A database the person made, which has no key.
+        val custom = """{"databaseId":"${databaseId(tenant, "custom")}","name":"custom","quickFilters":[],""" +
+            """"properties":[$title,${relation("project", "projects")}]}"""
         return parsed(
-            """{"tenant":{"today":"2026-12-25"},"databases":[$projects,${others.joinToString(",")}]}""",
+            """{"tenant":{"today":"2026-12-25"},"databases":[$projects,${others.joinToString(",")},$custom]}""",
         )
     }
 
