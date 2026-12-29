@@ -16,7 +16,9 @@ agents, approvals and the AI gateway in [agents-approvals-and-ai.md](agents-appr
 
 - Calendars, Events and invitations are private to their tenant: no query reads or writes two tenants, and no calendar is
   shared. An Event of a member comes into a space with its project, by a move of the Event into a shared project
-  (*A single item* in `tenancy-and-security.md`), or through a merge with an Event the space has.
+  (*A single item* in `tenancy-and-security.md`), or through a merge with an Event the space has. A member's own copy of
+  a space Event's provider event is also paired with it, which removes the personal Event (*Pairing a copy that existed
+  before*, *Pairing at the sync*).
   Sharing a project moves its Events with their ids in one transaction over both tenants (*Events of a shared project*).
   A merge (*Merge proposals*) uses each tenant in transactions of its own, and so does confirming an Inbox card into a
   space (*Confirming a card into a space* in `domain-mail-and-inbox.md`), which creates the card's Events, Tasks, People
@@ -25,7 +27,8 @@ agents, approvals and the AI gateway in [agents-approvals-and-ai.md](agents-appr
   with Calendars on, whose invitations come from its synced calendars (`calendar/sync/syncedInvitations.ts`) and whose
   e-mails the iMIP ingest skips; external calendars arrive by ICS subscription (`calendar/subscribedEventsImport.ts`), read-only, and through internet accounts, synced both ways.
   Each stays inside one tenant until a member moves it into a shared project, with its project or alone, where
-  *Events of a shared project* lets it move, or it is merged with an Event of a space.
+  *Events of a shared project* lets it move, or it is merged with an Event of a space. A member's own copy of a space
+  Event's provider event is also paired with it (*Pairing a copy that existed before*, *Pairing at the sync*).
 - An internet account's calendar is a Calendars row of `kind` `account` linked to its Mailboxes item by the
   `Calendars.account` ↔ `Mailboxes.calendars` relation (one-to-many). Its remote identity lives in tenant side tables
   keyed by item: `calendar_remote_state` (per calendar: `remote_id`, `remote_url`, `sync_token`, `ctag`,

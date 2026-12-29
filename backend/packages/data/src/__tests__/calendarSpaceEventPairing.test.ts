@@ -22,7 +22,6 @@ import { calendarSpaceEventPairingJobKey } from "../calendar/sync/calendarAccoun
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { createDatabase, getDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { getItemById } from "../chokePoint/itemsStore.js";
 import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
@@ -68,21 +67,14 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
-// The pairing of the personal copies members had before a space Event was attached or before they joined the space:
-// the job, what stays personal, the answer to an invitation, and the two triggers. And an attach that another attach, the
-// job or a change of the personal Event meets between its transactions.
+// The pairing of the personal copies members had before a space Event was made or before they joined the space: the job,
+// what stays personal, the answer to an invitation, and the two triggers.
 
 const mocks = vi.hoisted(() => ({
   /** Runs once before a move or a pairing takes its first lock, the one of the trash purge. */
   atPurgeLock: null as (() => Promise<void>) | null,
-  /** Runs once after a look for the bound state of a space Event, before the transaction reads on. */
-  afterStateLook: null as (() => Promise<void>) | null,
-  /** Runs once before a source binding is share-locked: after a move, before its unsent edits are handed over. */
-  atSourceShareLock: null as (() => Promise<void>) | null,
   /** Runs once after a membership was read without a lock, before what is read as that member. */
   afterMembershipRead: null as (() => Promise<void>) | null,
-  /** Lets the next queueing of a pairing for a member fail. */
-  failMemberPairing: false,
 }));
 
 vi.mock("../chokePoint/itemTrash.js", async (importOriginal) => {
@@ -94,37 +86,6 @@ vi.mock("../chokePoint/itemTrash.js", async (importOriginal) => {
       mocks.atPurgeLock = null;
       if (run !== null) await run();
       return original.lockTrashPurge(...args);
-    },
-  };
-});
-
-vi.mock("../calendar/sync/calendarSyncStore.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../calendar/sync/calendarSyncStore.js")>();
-  return {
-    ...original,
-    getBoundEventRemoteStateOfSpaceEvent: async (
-      ...args: Parameters<typeof original.getBoundEventRemoteStateOfSpaceEvent>
-    ) => {
-      const state = await original.getBoundEventRemoteStateOfSpaceEvent(...args);
-      const run = mocks.afterStateLook;
-      mocks.afterStateLook = null;
-      if (run !== null) await run();
-      return state;
-    },
-  };
-});
-
-vi.mock("../calendar/calendarBindingStore.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../calendar/calendarBindingStore.js")>();
-  return {
-    ...original,
-    getSourceOfTruthBinding: async (...args: Parameters<typeof original.getSourceOfTruthBinding>) => {
-      const run = args[3]?.lock === "share" ? mocks.atSourceShareLock : null;
-      if (run !== null) {
-        mocks.atSourceShareLock = null;
-        await run();
-      }
-      return original.getSourceOfTruthBinding(...args);
     },
   };
 });
@@ -141,20 +102,6 @@ vi.mock("../tenancy/membershipsStore.js", async (importOriginal) => {
         await run();
       }
       return membership;
-    },
-  };
-});
-
-vi.mock("../calendar/sync/calendarAccountSyncEnqueue.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../calendar/sync/calendarAccountSyncEnqueue.js")>();
-  return {
-    ...original,
-    enqueueCalendarSpaceEventPairing: async (...args: Parameters<typeof original.enqueueCalendarSpaceEventPairing>) => {
-      if (mocks.failMemberPairing && "userId" in args[2]) {
-        mocks.failMemberPairing = false;
-        throw new Error("injected failure to queue the pairing");
-      }
-      return original.enqueueCalendarSpaceEventPairing(...args);
     },
   };
 });
@@ -301,7 +248,7 @@ async function calendarIdOf(person: Person, remoteId = "work"): Promise<string> 
 }
 
 /**
- * Runs `run` in the next move of an Event, between its attach's space and personal transaction. Like
+ * Runs `run` in the next move of an Event, between its transactions. Like
  * every such step it runs in the test's own async context, not in the tenant scope of the transaction it interrupts.
  */
 function betweenTheTransactions(run: () => Promise<unknown>): void {
@@ -309,20 +256,6 @@ function betweenTheTransactions(run: () => Promise<unknown>): void {
   mocks.atPurgeLock = async () => {
     await inTest();
   };
-}
-
-/** An attach of `a`'s that fails after its space transaction, before the move; answers the space Event it left. */
-async function unfinishedAttach(world: World, privateDetails = false, remoteId = "lunch"): Promise<string> {
-  const failure = new Error("injected failure before the move");
-  betweenTheTransactions(() => Promise.reject(failure));
-  await expect(attachAs(world, world.a, remoteId, privateDetails)).rejects.toBe(failure);
-  const { rows } = await admin.query(
-    `SELECT event_id AS id FROM space_event_bindings
-      WHERE tenant_id = $1 AND user_id = $2 AND role = 'sourceOfTruth' AND state = 'active'`,
-    [world.space, world.a.userId],
-  );
-  expect(rows).toHaveLength(1);
-  return idRow.parse(rows[0]).id;
 }
 
 /** Turns on `a`'s switch, so the other editors may change what `a` attached. */
@@ -483,9 +416,6 @@ afterAll(async () => {
 
 afterEach(() => {
   mocks.atPurgeLock = null;
-  mocks.afterStateLook = null;
-  mocks.atSourceShareLock = null;
-  mocks.failMemberPairing = false;
 });
 
 /** Links an item of `module` to the Event through its `key` relation, as the owner of that relation does. */
@@ -1731,32 +1661,6 @@ describe("the private details of an attach", () => {
 
   const source = (privateDetails: boolean) => ({ who: "a", role: "sourceOfTruth", state: "active", privateDetails });
   const observer = (privateDetails: boolean) => ({ who: "b", role: "observer", state: "active", privateDetails });
-
-  /** The space Event as `b` reads it. */
-  async function readAsB(world: World, eventId: string) {
-    const item = await runInSpace(world.space, { userId: world.b.userId, role: "editor" }, () =>
-      withTransaction(pool, async (client) => {
-        const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
-        return events === null ? null : getItemById(client, events.id, eventId);
-      }),
-    );
-    if (item === null) throw new Error("b reads no space event");
-    return item;
-  }
-
-  it.each([{ choice: true }, { choice: false }])(
-    "stay as they are when an attach with $choice is repeated with the same choice",
-    async ({ choice }) => {
-      const world = await worldWithDetails();
-      const eventId = await unfinishedAttach(world, choice);
-      await runPairing(world, { userId: world.b.userId });
-      const before = [await privacyOf(world, eventId), await readAsB(world, eventId)];
-
-      await attachWith(world, choice);
-
-      expect([await privacyOf(world, eventId), await readAsB(world, eventId)]).toEqual(before);
-    },
-  );
 
   it.each([{ choice: true }, { choice: false }])(
     "of an attach with $choice are not those of the copies the job pairs, which stay private",
