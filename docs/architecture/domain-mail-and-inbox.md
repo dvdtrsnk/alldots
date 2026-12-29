@@ -988,8 +988,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   of their account does not reach it. Such a source has no link in the personal tenant and `mine` leaves it out; taking
   out, another member adding the same conversation, the erasure of the mover's account and the end of the sharing treat
   it as any other. The thread's `Threads.project` edges in the target are those of all its live sources.
-- Apart from the sources a move between two shared projects makes for the mover and those of a sent answer (*Answering*,
-  below), a source is made or reopened only by an add: `PUT /api/mail/threads/:threadId/space-project` with
+- Apart from the sources a move between two shared projects makes for the mover and those of a sent answer (described
+  below with `POST /api/mail/drafts`), a source is made or reopened only by an add: `PUT /api/mail/threads/:threadId/space-project` with
   `{ spaceId, projectId, dryRun? }` (personal only), the settle step `shareProjectMail` of a project share (as its
   owner), and `shareMailThread` when it finishes such an add. An owner or editor of the space may call it; a viewer is 403
   `space_read_only`, a user who is no member 404, anything but a live project of the space 400 on `projectId`, a thread
@@ -1000,8 +1000,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   It answers `{ threadId, spaceProject, spaceProjects }`, and 409 `mail_thread_link_changed` when a take-out since the
   add was asked for undid it: a removed source is the memory of that until its link is deleted.
 - The job first makes the two sides agree. A pending link gets its source while the user may keep mail there, and is
-  deleted otherwise, or when the thread or the project cannot be shared. A pending link with `metadata.intoThreadId`,
-  the add of a sent answer's whole thread, gets no source: it is withdrawn without one and confirmed with one. A live
+  deleted otherwise, or when the thread or the project cannot be shared. A stored pending link with
+  `metadata.intoThreadId`, which nothing writes, gets no source: it is withdrawn without one and confirmed with one. A live
   source whose link is gone is taken out, unless its user is no member of the space any more. A pointer a project move
   left behind is not pending until an add is asked for it, and a withdrawn add leaves it a plain pointer.
 - The job runs in the adder's personal tenant and writes in the space as that member, the membership and role read `FOR
@@ -1089,7 +1089,7 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 - `POST /api/mail/drafts` (personal) takes `replyTo: { spaceId, emailId }` from a member: a draft of the member's own
   mailbox with subject, quoted text and recipients, and `In-Reply-To` for an answer. Every read of the draft answers
   `replyTo` with `projectIds` while the member can still read the source. When an answer (not a forward) is sent, the
-  `shareMailReply` job copies that message alone, with its text and the files attached to its draft, into the answered
+  `shareMailReply` job copies that message alone, with its text and the files attached to its draft (so does `shareMailThread` when it copies it first), into the answered
   thread for an owner or editor; a viewer's is not copied. The rest of the sender's own thread stays theirs, also what
   arrives later. For each live project of the answered thread the job opens, or reopens, a source of the sender whose
   `source_thread_id` is the kept thread, and it writes a message row with the kept message's own id as

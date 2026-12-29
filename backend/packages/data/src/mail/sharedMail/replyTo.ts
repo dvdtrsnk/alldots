@@ -3,21 +3,13 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { getTenantUserId } from "../../auth/usersStore.js";
-import { getBlob } from "../../blobs/blobsStore.js";
 import { assertMemberMayWrite, withTransaction } from "../../db/pool.js";
 import { NotFoundError } from "../../errors.js";
 import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
 import { logger } from "../logger.js";
-import { listDraftAttachments } from "../mailDraftAttachmentFiles.js";
 import { getMailDraft, type MailDraftReplyTo } from "../mailDraftsStore.js";
 import { getMailMessageMetaByItemId, type MailEnvelopeAddress } from "../mailMessageMetaStore.js";
-import { resolveMailModuleIds } from "../mailModuleIds.js";
-import {
-  listKeptSourceMessages,
-  readThreadWithAliases,
-  type SourceAttachment,
-  type SourceMessage,
-} from "./personalConversation.js";
+import { listKeptSourceMessages, readThreadWithAliases, type SourceMessage } from "./personalConversation.js";
 import { copyBatch, type CopyRun, type CopyTarget, type SharedMailRuntime } from "./shareMailThreadJob.js";
 import { inKeptSpace, mayKeepMail, readKeeperRole } from "./sharedMailSpace.js";
 import { addMovedSharedMailContribution, listSharedMailSources, openSharedMailSource } from "./sharedMailStore.js";
@@ -123,10 +115,7 @@ export const shareMailReplyPayloadSchema = z.object({
   draftItemId: z.uuid(),
 });
 
-/**
- * The sent message as it may be copied, with every id of its thread; `null` when it may not be. The files attached to
- * its draft are its attachments, also while the provider's copy of it has not brought any.
- */
+/** The sent message as it may be copied, with every id of its thread; `null` when it may not be. */
 async function readSentAnswer(
   client: PoolClient,
   draftItemId: string,
@@ -136,28 +125,7 @@ async function readSentAnswer(
   if (thread === null) return null;
   const messages = await listKeptSourceMessages(client, thread.threadId);
   const message = messages.find((candidate) => candidate.emailId === draftItemId);
-  if (message === undefined) return null;
-  const attached: SourceAttachment[] = [];
-  for (const file of await listDraftAttachments(client, await resolveMailModuleIds(client), draftItemId)) {
-    const blob = await getBlob(client, file.blobId);
-    if (blob === null) throw new Error("An attached file of a sent answer has no blob");
-    attached.push({
-      attachmentId: file.fileItemId,
-      filename: file.filename,
-      contentType: blob.mimeType,
-      contentId: null,
-      disposition: "attachment",
-      byteSize: file.byteSize,
-      blobId: blob.id,
-      storageKey: blob.storageKey,
-      contentHash: blob.contentHash,
-      providerPart: null,
-    });
-  }
-  return {
-    message: attached.length === 0 ? message : { ...message, attachments: attached },
-    sourceThreadIds: thread.ids,
-  };
+  return message === undefined ? null : { message, sourceThreadIds: thread.ids };
 }
 
 /**

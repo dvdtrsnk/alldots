@@ -5,6 +5,7 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { getTenantUserId } from "../../auth/usersStore.js";
+import { getBlob } from "../../blobs/blobsStore.js";
 import { isCommitOutcomeUnknown, withTransaction } from "../../db/pool.js";
 import {
   deleteStoredBytes,
@@ -22,6 +23,9 @@ import {
   type MailContentProviders,
   type MailContentUnavailableReason,
 } from "../mailMessageContent.js";
+import { listDraftAttachments } from "../mailDraftAttachmentFiles.js";
+import { getMailDraft } from "../mailDraftsStore.js";
+import { resolveMailModuleIds } from "../mailModuleIds.js";
 import { storableMailText } from "../storableMailText.js";
 import { copyStoredBytes, discardKeptBytes, reserveKeptKey, type KeptBytes } from "./keptBytes.js";
 import { fillKeptMessage, insertKeptMessage, keptAttachment, type KeptAttachment } from "./keptMessages.js";
@@ -165,21 +169,53 @@ async function discardUnused(run: CopyRun, copies: Iterable<KeptBytes>, used: Re
   );
 }
 
+/**
+ * A sent answer with the files attached to its draft, which are its attachments also while the provider's copy of it
+ * has not brought any; every other message as it is.
+ */
+async function withDraftFiles(client: PoolClient, message: SourceMessage): Promise<SourceMessage> {
+  const draft = await getMailDraft(client, message.emailId);
+  if (!draft?.replyTo || draft.mode === "forward") return message;
+  const attached: SourceAttachment[] = [];
+  for (const file of await listDraftAttachments(client, await resolveMailModuleIds(client), message.emailId)) {
+    const blob = await getBlob(client, file.blobId);
+    if (blob === null) throw new Error("An attached file of a sent answer has no blob");
+    attached.push({
+      attachmentId: file.fileItemId,
+      filename: file.filename,
+      contentType: blob.mimeType,
+      contentId: null,
+      disposition: "attachment",
+      byteSize: file.byteSize,
+      blobId: blob.id,
+      storageKey: blob.storageKey,
+      contentHash: blob.contentHash,
+      providerPart: null,
+    });
+  }
+  return attached.length === 0 ? message : { ...message, attachments: attached };
+}
+
 /** Adds the messages the kept thread lacks; `false` when `target` let nothing be written. */
 export async function copyBatch(run: CopyRun, target: CopyTarget, batch: readonly SourceMessage[]): Promise<boolean> {
-  const missing = await run.space(() =>
+  const absent = await run.space(() =>
     withTransaction(run.pool, async (client) => {
-      const absent: SourceMessage[] = [];
+      const lacking: SourceMessage[] = [];
       for (const message of batch) {
-        if ((await findKeptMessage(client, identityOf(message))) === null) absent.push(message);
+        if ((await findKeptMessage(client, identityOf(message))) === null) lacking.push(message);
       }
-      return absent;
+      return lacking;
     }),
   );
+  const missing = await withTransaction(run.pool, async (client) => {
+    const complete = new Map<string, SourceMessage>();
+    for (const message of absent) complete.set(message.emailId, await withDraftFiles(client, message));
+    return complete;
+  });
   const copies = new Map<string, KeptBytes>();
   const used = new Set<string>();
   try {
-    for (const message of missing) await copyStoredAttachments(run, message.attachments, copies);
+    for (const message of missing.values()) await copyStoredAttachments(run, message.attachments, copies);
     const written = await target.write(async (client, keptThreadId) => {
       for (const message of batch) {
         const existing = await findKeptMessage(client, identityOf(message));
@@ -189,13 +225,14 @@ export async function copyBatch(run: CopyRun, target: CopyTarget, batch: readonl
           emailId = existing.emailId;
         } else {
           // Erased since the copies were made: the next run of the job copies its bytes.
-          if (message.attachments.some((a) => a.storageKey !== null && !copies.has(a.attachmentId))) {
+          const source = missing.get(message.emailId);
+          if (!source || source.attachments.some((a) => a.storageKey !== null && !copies.has(a.attachmentId))) {
             throw new Error("A kept message was erased while its conversation was copied");
           }
           const inserted = await insertKeptMessage(client, {
             threadId: keptThreadId,
-            message,
-            attachments: message.attachments.map((a) => keptAttachment(a, copies.get(a.attachmentId) ?? null)),
+            message: source,
+            attachments: source.attachments.map((a) => keptAttachment(a, copies.get(a.attachmentId) ?? null)),
           });
           for (const key of inserted.used) used.add(key);
           emailId = inserted.emailId;

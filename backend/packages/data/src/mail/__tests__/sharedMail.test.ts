@@ -974,6 +974,29 @@ describe("the mail of a shared project", () => {
       expect(await bodiesAt(house)).toContain("my answer");
     });
 
+    it("keeps the files of the answer when the sender's own thread brings it first", async () => {
+      const threadId = await shared();
+      const house = await newProject();
+      await share(editor, threadId, house);
+      await runShare(editor, threadId);
+      const own = await receive(owner, { id: "<1@x.test>", day: 1, body: "first about the hedge" });
+      await share(owner, own.threadId);
+      await runShare(owner, own.threadId);
+      await takeShareJobs();
+      const answer = await sendAnswer(owner, await firstKeptMessage(), "my answer", "answer.pdf");
+
+      await runShare(owner, answer.threadId);
+      await runAnswerJobs(owner, answer);
+
+      expect(await bodiesAt(house)).toContain("my answer");
+      const replied = (await threadDetail(editor)).messages.filter((message) =>
+        message.bodyText.startsWith("my answer"),
+      );
+      expect(replied.map((message) => message.attachments.map((attachment) => attachment.filename))).toEqual([
+        ["answer.pdf"],
+      ]);
+    });
+
     it("adds nothing to a thread that was taken out before the job ran", async () => {
       await shared();
       const answer = await sendAnswer(owner, await firstKeptMessage(), "my answer", "answer.pdf");
