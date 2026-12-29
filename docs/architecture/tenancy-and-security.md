@@ -91,10 +91,11 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 - `space_profiles` is a tenant table keyed by `tenant_id` that holds a space's name, locale and project. Its columns
   `color` and `icon` are unused leftovers that no code reads or writes. A trigger refuses a row whose tenant is not of
   kind `space`. `project_item_id` names the project the space is of, with a composite key to `items` that is checked at
-  the commit and deletes nothing; it is null only until the project has moved in. An `active` space without it cannot
-  happen: reading its summary fails, so the list of spaces logs it by id and leaves it out, and `project` is never
-  `null` in the answers of `GET /api/spaces`, of the offers of invitations and of an acceptance. The locale and the time
-  zone of a space are its owner's at the moment of the sharing, and nothing changes them later.
+  the commit and deletes nothing; it is null until the project has moved in, and again once a return has moved it back
+  and the space is `deleting`. An `active` space without it cannot happen: reading its summary fails, so the list of
+  spaces logs it by id and leaves it out, and `project` is never `null` in the answers of `GET /api/spaces`, of the
+  offers of invitations and of an acceptance. The locale and the time zone of a space are its owner's at the moment of
+  the sharing, and nothing changes them later.
 - `project_transfers` is a global table (`id`, `owner_user_id`, `personal_tenant_id`, `space_tenant_id`,
   `project_item_id`, `direction`, `trash_after`, `state`, `lease_id`, `lease_until`, `attempts`, `progress_at`,
   `error_code`, `bytes_total`, `bytes_done`, `calendar_write_through`, `removed_member_ids`, `unrestored_counts`, `created_at`,
@@ -258,9 +259,10 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   membership held `FOR SHARE` in the transaction that writes the run. The report goes the other way: its job runs in the
   space, takes the person from `actor_user_id` of the space's run, never from its payload, and reaches their personal
   tenant with `inPersonalTenantOf`.
-- The pairing job of an Event reaches a member's personal tenant through the user of the Event's active `sourceOfTruth`
-  binding, never through an id of its payload. To end a source without a bound state it holds the Event's bindings in
-  the space and reads the member's tenant once, in a transaction of its own that takes no lock.
+- The pairing job of a space enters a member's personal tenant to pair only for an active member of the space: the one
+  its payload names, or each one it lists for an Event. To end a source without a bound state it takes the user from the
+  Event's active `sourceOfTruth` binding, holds the Event's bindings in the space and reads that tenant once, in a
+  transaction of its own that takes no lock.
 - `GET /api/events/:id/bindings`
   is served in the space form only (`read`) and answers a member every binding of a space Event, an empty list for an
   Event without one, 404 for an unknown Event and in the personal form. The sync's pairing of a member's calendar copy
