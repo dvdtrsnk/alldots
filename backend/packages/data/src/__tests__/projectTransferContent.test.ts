@@ -505,8 +505,7 @@ describe("the company a file takes over from its project", () => {
   let shared: SharedProject;
   let person: ShareOwner;
 
-  const newFile = (name: string): Promise<string> =>
-    person.world.newLinkedItem("files", "projects", root, { name });
+  const newFile = (name: string): Promise<string> => person.world.newLinkedItem("files", "projects", root, { name });
   const newCompany = (name: string): Promise<string> =>
     person.world.run(async () => {
       const databaseId = person.world.databaseId("companies");

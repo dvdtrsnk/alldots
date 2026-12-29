@@ -60,7 +60,10 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     parent into the owner's row. A read of places answers the pointer, else the column. The return reads the column
     only for an owner who did not share the project and has no pointer or edge above it.
   - The Files items linked to a moved item move with their ids when every use of them is in the set, and are copied when
-    something outside uses them too. The pages of the moved items and of their subpages at any depth go along, and so do
+    something outside uses them too. A company a file takes over from its projects alone (its `companies` value link is
+    on and every source moves, or is a project the items are taken from) is no use of its own: the file's link leads to
+    the copy of the company, and a company only such a former project gives gets neither a link nor a copy. The copy of a
+    file that stays is linked to the copies of those of its companies that the space gets or has anyway. The pages of the moved items and of their subpages at any depth go along, and so do
     those of the copied people and companies (_Pages and blocks_). A trashed subpage stays in the owner's trash, where it
     is neither restored nor purged until its parent is back (`ConflictError` `project_shared`).
   - What the space keeps per member (pins, order, reminders) becomes the owner's own value there. What it has no place

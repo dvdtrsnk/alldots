@@ -228,7 +228,9 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   relation writes follow the rules over edges and pointers together; `Threads.project` refuses a target in a space with
   `409 item_link_elsewhere`. `GET /api/projects/:projectId/personal-links` answers the person's own links to a shared
   project and its content, and `GET /api/shared-projects/copies` their originals that have a copy there, both from
-  their personal tenant. A project of a space the person is no member of answers as one that does not exist.
+  their personal tenant. The first leaves out an original whose copy the space links to the same item as the person's
+  own link, a health record by its own rule; the second names on each copy the live projects of the space it is linked
+  to, read with the person's membership. A project of a space the person is no member of answers as one that does not exist.
 - `project_returned_pages` and `project_returned_values` are tenant tables of a personal tenant that say what returned
   projects left at the owner's people and companies.
 - An operation that writes in two tenants, as the hand-off of a task and the confirmation of an
