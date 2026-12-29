@@ -90,15 +90,22 @@ each of the others: none loses data, shows anything to somebody without access o
     answers `409`, but the new company stays without the link, and a retry can make a second one; for an ordinary project
     nothing is made. No screen sends it in an ordinary flow, it was seen through the API only, and nothing is lost.
 
-There is no further round of limits. Something new goes to the controller only when it loses data, shows something to
-somebody without access or makes a screen unusable; anything else is a line in the handover.
+There is no further round of limits. Something new that loses data, shows something to somebody without access or makes a
+screen unusable is told to the controller and becomes an issue. For anything else the controller delegated the decision to
+the thread of this issue: it is a line in the handover with its reason.
 
 **Exact changes**
 
 - Task, step 5: `````(out of scope of sp-bcb24252-8141-4861-a535-bda99f5fc586).````` became
   `````(out of scope of sp-bcb24252-8141-4861-a535-bda99f5fc586). It decided fifteen more on 2026-12-29; they stand with their reasons in this issue's corrections file, section *Fifteen more limits*.`````
-- Task, step 5: `````A further decision of this kind is written into this issue's corrections file with its reason before the handover names it; without that the finding is an issue.````` became
-  `````A further finding goes to the controller only when it loses a person's data, shows something to somebody without access or makes a screen unusable; any other is written into the handover as a limit with its reason, also where the first sentence of this step would make it an issue.`````
+- Task, step 1: `````A point that is not met becomes an issue as step 5 says, whatever its kind.````` became
+  `````A point that is not met is a finding for step 5, whatever its kind.`````
+- Task, step 5: `````A loss, a doubling, content that stays, a missing or wrong place, a word a person can read, and every point that is not met, becomes an issue of this epic:````` became
+  `````A loss, a doubling, content that stays, a missing or wrong place, a word a person can read, and every point that is not met, is a finding. One that loses a person's data, shows something to somebody without access or makes a screen unusable is told to the controller and becomes an issue of this epic:`````
+- Task, step 5: `````Only a finding that leaves every point met may be written into the handover as a known limit with its reason, or one that the controller decided as a limit, also where the first sentence of this step would make it an issue; the handover names it with the reason of the decision. A finding that loses a person's data or shows it to somebody without access is never such a limit. A further decision of this kind is written into this issue's corrections file with its reason before the handover names it; without that the finding is an issue.````` became
+  `````Every other finding, also a point that is not met, is written into the handover as a known limit with its reason; the controller delegated that to this thread on 2026-12-29 and asks for no further round of decisions.`````
+- Task, step 5: `````The controller decided these: a person,````` became
+  `````The controller decided these limits itself: a person,`````
 
 ## Actor and model
 
