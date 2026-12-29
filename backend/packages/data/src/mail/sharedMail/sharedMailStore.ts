@@ -41,6 +41,8 @@ export interface SharedMailSourceFilter {
   threadId?: string;
   userId?: string;
   sourceThreadIds?: readonly string[];
+  /** Only the sources of the kept threads among these items. */
+  threadItemIds?: readonly string[];
   projectId?: string;
   /** Removed sources are left out without it. */
   includeRemoved?: boolean;
@@ -60,6 +62,8 @@ export async function listSharedMailSources(
         AND ($1::uuid IS NULL OR thread_id = $1) AND ($2::uuid IS NULL OR user_id = $2)
         AND ($3::uuid[] IS NULL OR source_thread_id = ANY($3)) AND ($4::uuid IS NULL OR project_item_id = $4)
         AND ($5 OR removed_at IS NULL) AND ($6::timestamptz IS NULL OR removed_at >= $6)
+        AND ($7::uuid[] IS NULL OR thread_id IN (
+              SELECT id FROM mail_threads WHERE tenant_id = app_tenant_default() AND item_id = ANY($7)))
       ORDER BY thread_id, user_id, source_thread_id, project_item_id
       ${filter.lock === true ? "FOR UPDATE" : ""}`,
     [
@@ -69,6 +73,7 @@ export async function listSharedMailSources(
       filter.projectId ?? null,
       filter.includeRemoved === true,
       filter.removedSince ?? null,
+      filter.threadItemIds === undefined ? null : [...filter.threadItemIds],
     ],
   );
   return rows.map(toSource);
