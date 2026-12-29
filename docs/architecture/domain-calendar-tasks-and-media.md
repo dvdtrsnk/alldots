@@ -834,7 +834,8 @@ mail names.
   `...:user:<id>`). `{ eventId }` pairs the Event, which must be live, not cancelled, a series master or single Event
   and have or have had a source binding, for every `active` member, a viewer included, but the one whose
   binding is the active source; when the source ended with none taking its place, the former source member is paired as
-  well. `{ userId }` pairs for that member every such Event of the space whose active source binding is another
+  well. Before that `{ eventId }` ends a source binding whose member has no bound state of the Event left, which a restore
+  that meets the deletion at the provider leaves, and hands the Event over. `{ userId }` pairs for that member every such Event of the space whose active source binding is another
   member's, and every one whose source binding ended with none taking its place. 
   - Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing; the
     space, entered as the member, records the invitation's answer and the copy's alert and travel time; the personal

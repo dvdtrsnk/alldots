@@ -6,14 +6,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { createGenericOperationGateway } from "@alldots/application";
-import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
-import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
 import { CAPABILITY_IDS, runInTenant } from "@alldots/shared";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import {
-  createActionRegistry,
   createAgentRun,
-  createApiCoreTaskList,
   createCollectionMetadataResolver,
   createUser,
   getSystemTimezone,
@@ -45,8 +41,6 @@ const spaceSummary = z.object({
   name: z.string(),
   role: z.string(),
   locale: z.string(),
-  color: z.string().nullable(),
-  icon: z.string().nullable(),
   timezone: z.string(),
 });
 const spaceList = z.object({ spaces: z.array(spaceSummary) });
@@ -314,7 +308,11 @@ describe("space membership routes", () => {
       expect(await invitationRows(spaceId, invitee.email)).toHaveLength(1);
       expect(await invitationRows(spaceId, nobody)).toHaveLength(1);
       expect(await offersOf(invitee)).toEqual([
-        expect.objectContaining({ project: null, inviterName: "Olga", role: "editor" }),
+        expect.objectContaining({
+          project: expect.objectContaining({ name: "Family" }),
+          inviterName: "Olga",
+          role: "editor",
+        }),
       ]);
     });
 
@@ -710,7 +708,13 @@ describe("space membership routes", () => {
         { userId: viewer.userId, displayName: null, email: viewer.email, role: "viewer", state: "active" },
         { userId: removed.userId, displayName: null, email: removed.email, role: "editor", state: "removed" },
       ];
-      for (const caller of [owner, editor, viewer]) expect(await membersOf(caller, spaceId)).toEqual(expected);
+      // In a shared project only its owner reads every address; others get that of an active member without a name.
+      const toOthers = expected.map((member) => ({
+        ...member,
+        email: member.userId === viewer.userId ? member.email : null,
+      }));
+      expect(await membersOf(owner, spaceId)).toEqual(expected);
+      for (const caller of [editor, viewer]) expect(await membersOf(caller, spaceId)).toEqual(toOthers);
       expect(await outcome(await call(stranger, "GET", `/api/spaces/${spaceId}/members`))).toEqual([404, "not_found"]);
       expect(await outcome(await call(removed, "GET", `/api/spaces/${spaceId}/members`))).toEqual([404, "not_found"]);
     });
@@ -1408,59 +1412,6 @@ describe("space membership routes", () => {
       expect((await call(person, "DELETE", itemPath)).status).toBe(200);
       expect((await call(person, "POST", `${itemPath}/restore`)).status).toBe(200);
       expect((await call(person, "GET", itemPath)).status).toBe(200);
-    });
-  });
-
-  describe("the search documents of a space", () => {
-    const REBUILD = CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL;
-
-    const rebuildsOf = async (tenantId: string): Promise<unknown[]> =>
-      (await readJobPayloadsByIdentifier(adminPool, REBUILD)).filter(
-        (payload) => z.looseObject({ tenantId: z.string() }).parse(payload).tenantId === tenantId,
-      );
-
-    async function runRebuilds(): Promise<void> {
-      const task = createApiCoreTaskList(runtimePool, createActionRegistry())[REBUILD];
-      if (!task) throw new Error(`No task ${REBUILD}`);
-      await runOnce({ pgPool: adminPool }, { [REBUILD]: task });
-    }
-
-    async function isFound(caller: Caller, prefix: string, term: string, itemId: string): Promise<boolean> {
-      const response = await call(caller, "GET", `${prefix}/search?scope=task&q=${encodeURIComponent(term)}`);
-      expect(response.status).toBe(200);
-      const { groups } = z
-        .object({ groups: z.array(z.object({ items: z.array(z.object({ itemId: z.string() })) })) })
-        .parse(await response.json());
-      return groups.some((group) => group.items.some((item) => item.itemId === itemId));
-    }
-
-    it("are rebuilt in the new language after the owner changes it, and by no other change", async () => {
-      const owner = await newCaller({ locale: "cs" });
-      const spaceId = await newSpace(owner, "Domov");
-      const prefix = spacePrefix(spaceId);
-      const taskId = await newTask(owner, prefix, { name: "Zavolat", status: "done" });
-      const foundBy = async (): Promise<Record<string, boolean>> => ({
-        Splněno: await isFound(owner, prefix, "Splněno", taskId),
-        Done: await isFound(owner, prefix, "Done", taskId),
-      });
-      await runRebuilds();
-      expect(await foundBy()).toEqual({ Splněno: true, Done: false });
-
-      for (const update of [
-        { locale: "cs" },
-        { name: "Doma" },
-        { name: "Dům", locale: "cs", timezone: "Asia/Tokyo" },
-      ]) {
-        expect((await call(owner, "PATCH", `/api/spaces/${spaceId}`, update)).status).toBe(200);
-      }
-      expect(await rebuildsOf(spaceId)).toEqual([]);
-
-      expect((await call(owner, "PATCH", `/api/spaces/${spaceId}`, { locale: "en" })).status).toBe(200);
-      expect(await rebuildsOf(spaceId)).toHaveLength(1);
-      expect(await rebuildsOf(owner.tenantId)).toEqual([]);
-      await runRebuilds();
-
-      expect(await foundBy()).toEqual({ Splněno: false, Done: true });
     });
   });
 });

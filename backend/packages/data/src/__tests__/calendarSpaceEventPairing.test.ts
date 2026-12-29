@@ -254,7 +254,11 @@ async function newWorld(
   const owner = await newUser();
   const a = await newPerson(options.aEvents ?? [lunch("lunch")]);
   const b = await newPerson();
-  const space = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+  const { spaceId: space } = await createSeededSpace(pool, {
+    ownerUserId: owner.userId,
+    name: "Family",
+    project: true,
+  });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, space, a.userId, "editor");
@@ -2155,6 +2159,21 @@ describe("the UID of an event that is attached before a sync read it back", () =
 });
 
 describe("attaching a meeting the account only attends", () => {
+  const selfByAddress = { email: "me@example.test", name: null, role: null, status: "ACCEPTED" };
+
+  it.each([
+    { what: "the account organizes", event: { organizer: selfByAddress, attendees: [selfByAddress, ORGANIZER] } },
+    { what: "has no organizer", event: {} },
+    { what: "someone else organizes and the account does not attend", event: { organizer: ORGANIZER, attendees: [] } },
+  ])("does not keep out an event that $what", async ({ event }) => {
+    const world = await newWorld({ aEvents: [lunch("lunch", event)] });
+
+    const eventId = await attach(world);
+
+    expect(await activeBindingsOf(world, eventId)).toEqual([{ who: "a", role: "sourceOfTruth" }]);
+    expect(await boundRows(world.a)).toEqual([{ remote_id: "lunch", space_event_id: eventId }]);
+  });
+
   it("leaves the attendee's copy to pair as an attendee when the organizer attaches it", async () => {
     const world = await newWorld();
     world.b.fake.putEvent(

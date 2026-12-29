@@ -648,6 +648,44 @@ describe("an event that becomes bound while a pass runs", () => {
     expect(await personalNames(a)).toEqual([]);
   });
 
+  describe.each(["pass", "push"] as const)("when the member's %s meets the provider's change first", (first) => {
+    it.each([
+      {
+        what: "keeps the provider's name with one notification when both changed it",
+        local: { name: "Ours" },
+        provider: { name: "Theirs" },
+        both: { name: "Theirs", ...NOON },
+        notices: 1,
+      },
+      {
+        what: "keeps both changes when they are of different fields",
+        local: TWO,
+        provider: { name: "Theirs" },
+        both: { name: "Theirs", ...TWO },
+        notices: 0,
+      },
+    ])("$what", async ({ local, provider, both, notices }) => {
+      const world = await worlds.newWorld();
+      const { a } = world;
+      const eventId = await worlds.attachRemote(world, a, timed("lunch", "Lunch"));
+      await worlds.edit(world, a, eventId, local);
+      a.fake.putEvent("work", timed("lunch", "Lunch", provider));
+
+      if (first === "pass") {
+        await dropQueuedPush(eventId);
+        await worlds.pass(a);
+        expect(await propertiesOf(eventId)).toMatchObject(local);
+      }
+      expect(await runQueuedPush(world, a, eventId)).toMatchObject({ kind: "merged" });
+      await worlds.pass(a);
+
+      expect(await propertiesOf(eventId)).toMatchObject(both);
+      expect(a.fake.event("work", "lunch").fields).toMatchObject(both);
+      expect(await overwrittenNotices(eventId)).toBe(notices);
+      expect(await queuedPushes(world)).toEqual([]);
+    });
+  });
+
   it.each([
     {
       what: "change",

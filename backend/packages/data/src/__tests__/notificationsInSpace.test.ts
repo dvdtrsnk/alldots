@@ -109,7 +109,7 @@ async function newSpace(): Promise<Space> {
     await newPerson(),
     await newPerson(),
   ];
-  const id = await createSeededSpace(pool, { ownerUserId: owner.userId, name: SPACE_NAME });
+  const { spaceId: id } = await createSeededSpace(pool, { ownerUserId: owner.userId, name: SPACE_NAME, project: true });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, id, editor.userId, "editor");
@@ -442,7 +442,7 @@ describe("the push of a notification written in a space", () => {
 describe("the push of a notification that was resolved before the job sends it", () => {
   async function heldInvitation() {
     const [owner, invitee] = [await newPerson(), await newPerson()];
-    const spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: SPACE_NAME });
+    const { spaceId } = await createSeededSpace(pool, { ownerUserId: owner.userId, name: SPACE_NAME, project: true });
     const invite = (role: "editor" | "viewer") =>
       runAsSystem("test", () =>
         inviteToSpace(pool, {
@@ -737,7 +737,11 @@ describe("the assignment of a task", () => {
 
     expect(await assignedTo(space.owner.userId, task.id)).toEqual([]);
     expect(await assignedTo(space.editor.userId, task.id)).toEqual([
-      { title: `${space.owner.email} assigned you a task`, body: '"Plan"', link: `?page=task&id=${task.id}` },
+      {
+        title: `${space.owner.email} assigned you a task`,
+        body: '"Plan" in the project Shared',
+        link: `?page=task&id=${task.id}`,
+      },
     ]);
   });
 
@@ -804,7 +808,7 @@ describe("the assignment of a task", () => {
       chokePoint.createItem({ databaseId: tasksDatabaseId, properties: { assignees: [space.editor.userId] } }),
     );
 
-    expect(await assignedTo(space.editor.userId, task.id)).toMatchObject([{ body: '"unnamed"' }]);
+    expect(await assignedTo(space.editor.userId, task.id)).toMatchObject([{ body: '"unnamed" in the project Shared' }]);
   });
 
   describe("whose name is longer than a push can carry", () => {
@@ -853,7 +857,7 @@ describe("the assignment of a task", () => {
       expect(await assignedTo(space.editor.userId, task.id)).toEqual([
         {
           title: `${longNamed.email.slice(0, 120)} assigned you a task`,
-          body: `"${"🎃".repeat(120)}"`,
+          body: `"${"🎃".repeat(120)}" in the project Shared`,
           link: `?page=task&id=${task.id}`,
         },
       ]);

@@ -107,8 +107,8 @@ async function newMember(role: "admin" | "member" = "member", displayName?: stri
   return { userId: user.id, tenantId, email };
 }
 
-const newSpace = (owner: Member, name = "Shared"): Promise<string> =>
-  createSeededSpace(pool, { ownerUserId: owner.userId, name });
+const newSpace = async (owner: Member, name = "Shared"): Promise<string> =>
+  (await createSeededSpace(pool, { ownerUserId: owner.userId, name, project: true })).spaceId;
 
 function join_(spaceId: string, member: Member, role: "editor" | "viewer" = "editor"): Promise<void> {
   return runAsSystem("test", () =>
@@ -747,7 +747,10 @@ describe("deleting spaces and the accounts of their members", () => {
 
       expect(await userExists(member)).toBe(false);
       expect(await tombstoned(member.tenantId)).toBe(true);
-      expect(await tablesContaining(member.email)).toEqual([]);
+      // The owner's notification of an acceptance keeps the name it was written with, which is the address for an
+      // account without a display name.
+      const holding = await tablesContaining(member.email);
+      expect(holding.filter((table) => table !== "notifications")).toEqual([]);
       expect(await asSystem(() => listPendingSpaceInvitations(pool, spaceId, owner.userId))).toEqual([]);
     });
 

@@ -423,7 +423,11 @@ describe("account export routes (issue #1043)", () => {
       const owner = await newCaller();
       const viewer = await newCaller();
       const stranger = await newCaller();
-      const spaceId = await createSeededSpace(pool, { ownerUserId: formerOwner.userId, name: "Family" });
+      const { spaceId } = await createSeededSpace(pool, {
+        ownerUserId: formerOwner.userId,
+        name: "Family",
+        project: true,
+      });
       await joinSpace(formerOwner, spaceId, owner, "editor");
       await joinSpace(formerOwner, spaceId, viewer, "viewer");
       const first = await readySpaceExport(formerOwner, spaceId);
@@ -451,7 +455,7 @@ describe("account export routes (issue #1043)", () => {
     it("lets a download that streams while the ownership moves go on to its end, and answers 404 to the next", async () => {
       const owner = await newCaller();
       const editor = await newCaller();
-      const spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+      const { spaceId } = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family", project: true });
       await joinSpace(owner, spaceId, editor, "editor");
       const exportId = await readySpaceExport(owner, spaceId);
       const archive = readFileSync(join(filesDir, `${spaceId}/exports/${exportId}.zip`));

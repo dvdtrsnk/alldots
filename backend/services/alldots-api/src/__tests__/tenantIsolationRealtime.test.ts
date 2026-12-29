@@ -100,7 +100,7 @@ import { createDispatcher } from "../app.js";
 import * as itemRoutesModule from "../itemsHandler.js";
 import { SESSION_COOKIE_NAME } from "../authHandler.js";
 import { createSyncUpgradeHandler } from "../syncHandler.js";
-import { createSeededSpace, endSpace } from "@alldots/data/testSupport/spaceFixtures";
+import { createSeededSpace, endSpace, setSeededSpaceProfile } from "@alldots/data/testSupport/spaceFixtures";
 
 /**
  * Two-tenant proof of the realtime surface (`WS /api/sync`) over the composition `serve.ts` builds, on
@@ -2215,8 +2215,16 @@ describe("realtime isolation across two tenants", () => {
       // Open before the space exists, so the owner's sockets learn of it from the membership signal alone.
       const [owner, ownerSecond] = await settleAll([memberOf(tenantO), memberOf(tenantO)]);
       if (!owner || !ownerSecond) throw new Error("Missing owner");
-      const spaceId = await createSeededSpace(pool, { ownerUserId: tenantO.userId, name: "Realtime space" });
-      const otherSpaceId = await createSeededSpace(pool, { ownerUserId: tenantE.userId, name: "Another space" });
+      const { spaceId } = await createSeededSpace(pool, {
+        ownerUserId: tenantO.userId,
+        name: "Realtime space",
+        project: true,
+      });
+      const { spaceId: otherSpaceId } = await createSeededSpace(pool, {
+        ownerUserId: tenantE.userId,
+        name: "Another space",
+        project: true,
+      });
       await join(spaceId, tenantEd, "editor");
       await join(spaceId, tenantV, "viewer");
       // The sockets of the members and strangers open once what their invitations announced is forwarded, so they are
@@ -2791,7 +2799,7 @@ describe("realtime isolation across two tenants", () => {
         }
       });
 
-      it("tells every member of the owner's change of the space's time zone, on their socket and on a catch-up", async () => {
+      it("tells every member of a change of the space's time zone, on their socket and on a catch-up", async () => {
         const world = await newSpaceWorld();
         const since = await cursorAfterFixtures(world);
         const { rows } = await adminPool.query<{ id: string }>(
@@ -2802,10 +2810,7 @@ describe("realtime isolation across two tenants", () => {
         const settings = rows[0];
         if (!settings) throw new Error("expected the space's settings item");
 
-        const changed = await rest("PATCH", world.owner.cookie, `/api/spaces/${world.spaceId}`, {
-          timezone: "America/New_York",
-        });
-        expect(changed.status).toBe(200);
+        await setSeededSpaceProfile(pool, world.spaceId, { timezone: "America/New_York" });
 
         for (const member of [world.owner, world.ownerSecond, world.editor, world.viewer]) {
           expect(await member.socket.nextMatching(isItemFrame(world.spaceId, settings.id))).toMatchObject({

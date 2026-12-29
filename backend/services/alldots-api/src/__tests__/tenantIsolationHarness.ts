@@ -782,7 +782,11 @@ let spaceOfAFixture: SpaceOfA | undefined;
 /** A's space with its owner membership and one pending invitation of an address nobody in this test holds. */
 async function spaceOwnedByA(): Promise<SpaceOfA> {
   if (spaceOfAFixture) return spaceOfAFixture;
-  const id = await createSeededSpace(pool, { ownerUserId: a.member.userId, name: "A's members space" });
+  const { spaceId: id } = await createSeededSpace(pool, {
+    ownerUserId: a.member.userId,
+    name: "A's members space",
+    project: true,
+  });
   await sendOk(
     a.member,
     POST(`/api/spaces/${id}/invitations`, { email: `${randomUUID()}@example.test`, role: "viewer" }),

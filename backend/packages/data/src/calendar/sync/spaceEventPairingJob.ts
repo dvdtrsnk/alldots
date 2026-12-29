@@ -6,9 +6,10 @@
 // without a source of truth gets the successor that qualifies, and one that ended meanwhile loses the bindings made
 // for it (`calendarSourceTakeover.ts`).
 //
-// Before it pairs anyone, `{ eventId }` hands over a source that ended: the ending only queues this job, for its
-// transaction may run outside the space. So does the end of a membership with `{ userId }`, which deletes the addresses
-// of the former member's calendars.
+// Before it pairs anyone, `{ eventId }` ends a source whose member has no bound state of the Event left, which a
+// restore that meets the deletion at the provider leaves, and hands over a source that ended: the ending only queues
+// this job, for its transaction may run outside the space. So does the end of a membership with `{ userId }`, which
+// deletes the addresses of the former member's calendars.
 //
 // Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing, the space
 // takes the member's answer to an invitation as their `response` on the Event and the alert and travel time of the copies
@@ -63,6 +64,9 @@ import {
   isSourceRole,
   listEventBindings,
   listEventIdsToPairFor,
+  endSpaceEventBindingsById,
+  getSourceOfTruthBinding,
+  lockActiveEventBindings,
   type BindingRole,
 } from "../calendarBindingStore.js";
 import { removePersonalItems } from "../calendarBinding.js";
@@ -89,6 +93,7 @@ import { seriesRemoteIdOf } from "./boundEventSync.js";
 import { enqueueCalendarCopyLookup } from "./calendarAccountSyncEnqueue.js";
 import {
   bindEventRemoteStates,
+  getBoundEventRemoteStateOfSpaceEvent,
   getEventAccountCalendar,
   listBoundEventRemoteStates,
   listEventRemoteStatesByIcalUid,
@@ -606,6 +611,19 @@ export async function pairMember(
   );
 }
 
+/** Under the Event's binding locks; the look into the member's tenant takes none. */
+async function endSourceWithoutBoundState(pool: Pool, spaceId: string, eventId: string): Promise<void> {
+  await withTransaction(pool, async (client) => {
+    await lockActiveEventBindings(client, spaceId, eventId);
+    const source = await getSourceOfTruthBinding(client, spaceId, eventId);
+    if (source?.userId == null) return;
+    const state = await inPersonalTenantOf(pool, source.userId, (personal) =>
+      getBoundEventRemoteStateOfSpaceEvent(personal, spaceId, eventId, source.calendarItemId),
+    );
+    if (state === null) await endSpaceEventBindingsById(client, spaceId, [source.id]);
+  });
+}
+
 async function readSpaceName(pool: Pool): Promise<string> {
   const profile = await withTransaction(pool, (client) => getSpaceProfile(client));
   if (profile === null) throw new Error("A space has no profile");
@@ -624,6 +642,7 @@ export async function handleCalendarSpaceEventPairingTask(pool: Pool, payload: u
   if (scope?.kind !== "tenant") throw new Error("The space event pairing runs in the scope of a space");
   const spaceId = scope.tenantId;
   if ("eventId" in input) {
+    await endSourceWithoutBoundState(pool, spaceId, input.eventId);
     // Also with nobody to pair, or an Event in the trash: an ending of the source leaves its successor to this job.
     await takeOverSpaceEventSource(pool, spaceId, input.eventId);
   }

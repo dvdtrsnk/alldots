@@ -103,7 +103,11 @@ describe("a space calendar feed over HTTP", () => {
   /** A space with an editor and a viewer next to its owner. */
   async function newSpace(): Promise<{ id: string; owner: Caller; editor: Caller; viewer: Caller }> {
     const [owner, editor, viewer] = [await newCaller(), await newCaller(), await newCaller()];
-    const id = await createSeededSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
+    const { spaceId: id } = await createSeededSpace(runtimePool, {
+      ownerUserId: owner.userId,
+      name: "Shared",
+      project: true,
+    });
     for (const [member, role] of [
       [editor, "editor"],
       [viewer, "viewer"],

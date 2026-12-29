@@ -271,7 +271,7 @@ beforeAll(async () => {
   editor = await newMember("editor");
   viewer = await newMember("viewer");
   const members = [owner, editor, viewer];
-  spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
+  ({ spaceId } = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Shared", project: true }));
   await join(editor, "editor");
   await join(viewer, "viewer");
   tasksId = await databaseId("tasks");

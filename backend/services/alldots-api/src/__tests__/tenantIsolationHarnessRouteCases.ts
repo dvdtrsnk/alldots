@@ -225,14 +225,8 @@ const isolatedThreadOf = (tenant: TenantFixture): Promise<string> =>
   seedMailThread(tenant, `<${randomUUID()}@example.test>`, `link-${randomUUID()}`, `thread-${randomUUID()}`);
 
 /** A space of the member with one live project. */
-async function spaceWithProject(member: Member): Promise<{ spaceId: string; projectId: string }> {
-  const spaceId = await createSeededSpace(pool, { ownerUserId: member.userId, name: "Link probe" });
-  const projectId = await runInTenant(spaceId, async () => {
-    const databaseId = await databaseIdFor(spaceId, "projects");
-    return (await createChokePoint(pool).createItem({ databaseId, properties: { name: "Link probe" } })).id;
-  });
-  return { spaceId, projectId };
-}
+const spaceWithProject = (member: Member): Promise<{ spaceId: string; projectId: string }> =>
+  createSeededSpace(pool, { ownerUserId: member.userId, name: "Link probe", project: true });
 
 /** A project of a third person's, shared with A's member as an editor. */
 async function projectSharedWithA(): Promise<{ spaceId: string; projectId: string }> {
