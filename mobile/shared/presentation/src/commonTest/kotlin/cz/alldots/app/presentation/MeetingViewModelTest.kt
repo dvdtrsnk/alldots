@@ -457,6 +457,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
         assertEquals("Book room", s.vm.state.value.refusedTask)
         answer = RepositoryResult.Content(Unit)
         s.vm.onAction(MeetingAction.AddTask("Book room"))
+        assertNull(s.vm.state.value.refusedTask)
         runCurrent()
         assertFalse(s.vm.state.value.working)
         assertNull(s.vm.state.value.refusedTask)
@@ -464,8 +465,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
     }
 
     @Test fun `a write whose reread fails keeps the page and reports the failure`() = runTest(dispatcher) {
-        val s =
-            setup(events = listOf({ RepositoryResult.Content(EVENT) }, { RepositoryResult.Failure(UNREADABLE) }))
+        val s = setup(events = listOf({ RepositoryResult.Content(EVENT) }, { RepositoryResult.Failure(UNREADABLE) }))
         runCurrent()
         s.vm.onAction(MeetingAction.AddTask("x"))
         runCurrent()
