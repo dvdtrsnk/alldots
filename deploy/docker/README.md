@@ -204,9 +204,11 @@ prod() { docker compose -f /usr/local/lib/alldots/compose.yml -p alldots-prod --
 2. If `alldots-deploy prod status` does not report the `version` of `$SNAPSHOT/manifest.json`, deploy that
    label. When its baseline differs from the running one, the deploy is refused: stop and
    ask the owner, because going on means deleting the current database and files.
-3. Stop the services, restore the database and the files:
+3. Stop the nightly backup and the services, restore the database and the files. A backup taken before
+   step 4 would lack the later deletions and become the newest keys directory:
 
    ```sh
+   systemctl stop alldots-backup.timer alldots-backup.service
    prod stop api agents transcribe ai-gateway
    alldots-restore-database alldots-prod-postgres-1 "$SNAPSHOT" "$KEYS"
    for d in files mail-attachments; do
@@ -223,7 +225,8 @@ prod() { docker compose -f /usr/local/lib/alldots/compose.yml -p alldots-prod --
      sh -c 'DATABASE_URL="$ALLDOTS_API_DATABASE_URL" node packages/data/dist/tenancy/replayTenantDeletionsCli.js /ledger'
    ```
 
-5. `prod up -d --wait`, then `alldots-deploy prod status` and a sign-in.
+5. `prod up -d --wait` and `systemctl start alldots-backup.timer`, then `alldots-deploy prod status` and
+   a sign-in.
 
 To prove a backup without touching prod, start a container of the same Postgres image without a
 network or a published port, restore into it, compare, and remove it with its volume:

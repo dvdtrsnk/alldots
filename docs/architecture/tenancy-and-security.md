@@ -1695,8 +1695,9 @@ their owners are `tenancy/restoreTenantKeys.ts`, `restorePostgresTools.ts` and
 `validateRestoreLedger.ts`. Both replay the deletions with `replayTenantDeletionsCli.ts`.
 
 - Before `pg_restore`, the target cluster gets `alldots_side`, `alldots_data` and `alldots_router` with
-  their migration attributes. The production restore keeps owners and privileges and passes
-  passwords through `\getenv`, never through argv.
+  their migration attributes. Both restores keep owners and privileges, and no password goes through
+  argv. On the Docker host the restore sets none: `roles.sql` has no passwords, and the deploy's
+  `db-roles` sets them through `\getenv`, as the systemd-era runbook does itself.
 - Services, workers and timers stay offline throughout the restore, key import, ledger validation and
   deletion replay. Any refusal (`lastAdmin`, `unexpectedStatus`, validator failure) keeps them offline.
   On the Docker host the operator starts them as the runbook's last step, only after every step before
