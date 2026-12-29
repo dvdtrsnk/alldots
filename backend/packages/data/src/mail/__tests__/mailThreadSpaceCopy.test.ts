@@ -17,10 +17,8 @@ import { itemDeleteWithClient } from "../../chokePoint/itemTrash.js";
 import { withTransaction } from "../../db/pool.js";
 import { readPageMarkdown } from "../../docs/pageMarkdown.js";
 import { createActionQueueAffinity } from "../../scheduler/actions.js";
-import { createSpace } from "../../tenancy/createSpace.js";
 import { activateMembership, setMembershipRole } from "../../tenancy/membershipsStore.js";
 import { provisionTenant } from "../../tenancy/provisionTenant.js";
-import { deleteSpace } from "../../tenancy/spaceDeletion.js";
 import { changeSpaceMemberRole, leaveSpace, transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
 import { holdTransaction, outcomeOf } from "../../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
@@ -48,6 +46,7 @@ import {
   createMailThreadSpaceProjectSetRouteHandler,
 } from "../mailThreadSpaceProjectRoutes.js";
 import { AttachmentCapExceededError, MAX_ATTACHMENT_BYTES } from "../providerTypes.js";
+import { createSeededSpace, endSpace } from "../../testSupport/spaceFixtures.js";
 
 const SPACE_NAME = "Shared";
 const SUBJECT = "Confidential offer from the client";
@@ -96,7 +95,7 @@ async function newMember(): Promise<Member> {
 }
 
 const newSpace = (member: Member): Promise<string> =>
-  createSpace(pool, { ownerUserId: member.userId, name: SPACE_NAME });
+  createSeededSpace(pool, { ownerUserId: member.userId, name: SPACE_NAME });
 
 async function newSpaceMember(role: "editor" | "viewer"): Promise<Member> {
   const member = await newMember();
@@ -1004,8 +1003,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       },
       {
         name: "a deleted space",
-        arrange: () =>
-          runAsSystem("test", () => deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName: SPACE_NAME })),
+        arrange: () => runAsSystem("test", () => endSpace(pool, spaceId)),
         refusal: notFound,
       },
       {

@@ -4,12 +4,12 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { runAsSystem, runDetachedAsSystem } from "@alldots/shared";
 import { createSession, markSessionReauthenticated } from "../../auth/sessionsStore.js";
 import { withTransaction } from "../../db/pool.js";
-import { createSpace } from "../../tenancy/createSpace.js";
 import { deleteOwnAccount } from "../../tenancy/deleteAccount.js";
 import { backendPid, waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
 import { beforeStatementsAfter } from "../../testSupport/lostConnection.js";
 import { newShareOwner, tenantStatus } from "../../testSupport/projectTransferFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import { createSeededSpace } from "../../testSupport/spaceFixtures.js";
 
 let adminPool: Pool;
 let pool: Pool;
@@ -48,7 +48,7 @@ it("fails the creation of a space whose seed the deletion of the account waited 
     if (statement.startsWith("SELECT status FROM tenants")) await deletion;
   });
 
-  await expect(createSpace(creating, { ownerUserId: userId, name: "Home" })).rejects.toThrow(
+  await expect(createSeededSpace(creating, { ownerUserId: userId, name: "Home" })).rejects.toThrow(
     /^provisionTenant: .* is deleting$/,
   );
   await deletion;

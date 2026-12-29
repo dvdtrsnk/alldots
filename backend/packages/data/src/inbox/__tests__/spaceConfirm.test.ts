@@ -19,11 +19,9 @@ import {
   INBOX_MODULE_ID,
   PROCESSING_PROPOSALS_MODULE_ID,
 } from "../../seed/inboxPipelineKeys.js";
-import { createSpace } from "../../tenancy/createSpace.js";
 import { activateMembership } from "../../tenancy/membershipsStore.js";
 import { provisionTenant } from "../../tenancy/provisionTenant.js";
 import { leaveSpace, transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
-import { updateSpace } from "../../tenancy/updateSpace.js";
 import { allAppModules, setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
 import { holdTransaction } from "../../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
@@ -48,6 +46,7 @@ import { readConfirmationResults } from "../proposalActions.js";
 import { handleInboxSpaceConfirmSettleTask } from "../spaceConfirmSettleJob.js";
 import { readSpaceConfirmMark } from "../spaceConfirmMark.js";
 import { loadInboxCardThreadContext, renderInboxCardThreadContext } from "../threadCardContext.js";
+import { createSeededSpace, setSeededSpaceProfile } from "../../testSupport/spaceFixtures.js";
 
 const CAPTURED = "Captured words nobody else may read";
 /** The transactions of a confirmation without a key: judge, check the space, mark, write the space, store the results. */
@@ -395,7 +394,7 @@ describe("confirming an Inbox card into a space", () => {
   beforeEach(async () => {
     await resetDatabase(admin);
     owner = await newMember();
-    spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
+    spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
     garden = await newItem(spaceId, "projects", "Garden");
     kitchen = await newItem(spaceId, "projects", "Kitchen");
   });
@@ -550,7 +549,7 @@ describe("confirming an Inbox card into a space", () => {
         ["an event", PRAGUE, { timeFrom: "10:00", timeTo: "11:00" }, ["10:00", "11:00", null]],
         ["an instant", PRAGUE, { date: `${DAY}T10:00:00Z` }, ["11:00", "12:00", null]],
       ])("keeps %s in a space of %s: %j", async (_name, timezone, times, [timeFrom, timeTo, timeZone]) => {
-        await updateSpace(pool, { spaceId, actorUserId: owner.userId, update: { timezone } });
+        await setSeededSpaceProfile(pool, spaceId, { timezone });
         const { cardId } = await newCard("events", { properties: { name: "Planting", date: DAY, ...times } });
 
         await confirm(cardId);
@@ -575,7 +574,7 @@ describe("confirming an Inbox card into a space", () => {
         [NEW_YORK, [], [DAY, null, null]],
         [PRAGUE, ["10:00", "11:00"], [DAY, "10:00", "11:00"]],
       ])("moves a task to the same moments in %s: %j", async (timezone, [timeFrom, timeTo], stored) => {
-        await updateSpace(pool, { spaceId, actorUserId: owner.userId, update: { timezone } });
+        await setSeededSpaceProfile(pool, spaceId, { timezone });
         const { cardId } = await newCard("tasks", {
           properties: {
             name: "Order soil",
@@ -593,7 +592,7 @@ describe("confirming an Inbox card into a space", () => {
       });
 
       it("refuses a task that ends before it starts, as a personal confirmation does", async () => {
-        await updateSpace(pool, { spaceId, actorUserId: owner.userId, update: { timezone: NEW_YORK } });
+        await setSeededSpaceProfile(pool, spaceId, { timezone: NEW_YORK });
         const cardId = await storedCard({
           proposal: {
             entityKind: "database",
@@ -752,7 +751,7 @@ describe("confirming an Inbox card into a space", () => {
     });
 
     it("lists the time in an event's date in the person's zone, whatever the zone of the space", async () => {
-      await updateSpace(pool, { spaceId, actorUserId: owner.userId, update: { timezone: "America/New_York" } });
+      await setSeededSpaceProfile(pool, spaceId, { timezone: "America/New_York" });
       const { cardId } = await newCard("events", { properties: { name: "Visit", date: "2030-01-15T10:00:00Z" } });
 
       expect(await createdOf(cardId)).toEqual([
@@ -1643,5 +1642,5 @@ describe("confirming an Inbox card into a space", () => {
 /** A space of another user. */
 async function foreignSpace(): Promise<string> {
   const stranger = await newMember();
-  return createSpace(pool, { ownerUserId: stranger.userId, name: "Theirs" });
+  return createSeededSpace(pool, { ownerUserId: stranger.userId, name: "Theirs" });
 }

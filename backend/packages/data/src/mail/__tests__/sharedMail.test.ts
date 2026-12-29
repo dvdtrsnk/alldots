@@ -12,7 +12,6 @@ import { setInvalidationHook, type InvalidationEvent } from "../../realtimeHook.
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { withTransaction } from "../../db/pool.js";
-import { createSpace } from "../../tenancy/createSpace.js";
 import { activateMembership } from "../../tenancy/membershipsStore.js";
 import { provisionTenant } from "../../tenancy/provisionTenant.js";
 import {
@@ -42,7 +41,6 @@ import { mailGlobalSearchGroup } from "../mailGlobalSearchGroup.js";
 import { reassignThread } from "../mailMessageMetaStore.js";
 import { createMailThreadProjectRemoveRouteHandler } from "../mailThreadRoutes.js";
 import { saveSpaceMailAttachment } from "../sharedMail/spaceReads.js";
-import { deleteSpace } from "../../tenancy/spaceDeletion.js";
 import { detachUsersFromSpaces } from "../../tenancy/spaceMemberErasure.js";
 import { handleTenantPurgeTask } from "../../tenancy/tenantPurgeJob.js";
 import { leaveSpace } from "../../tenancy/spaceMembers.js";
@@ -58,6 +56,7 @@ import { handleSharedMailBytesTask, handleSharedMailSettleTask } from "../shared
 import { getSpaceMailThreadDetail, listSpaceMailThreads, readSpaceMailContent } from "../sharedMail/spaceReads.js";
 import { toGraphMessageEnvelope } from "../graphRestClient.js";
 import { AttachmentCapExceededError } from "../providerTypes.js";
+import { createSeededSpace, endSpace } from "../../testSupport/spaceFixtures.js";
 
 const PDF = Buffer.from(`%PDF-1.4 ${"report ".repeat(200)}`);
 const BCC = "planted-bcc@example.test";
@@ -312,7 +311,7 @@ describe("the mail of a shared project", () => {
     providerAttachment = () => Readable.from([PDF]);
     ingest = createMoveFixtureIngest(pool, new LocalFsBlobStorageWriter(mailRoot));
     owner = await newAccount("owner");
-    spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
+    spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
     editor = await joinSpace("editor");
     project = await runInTenant(spaceId, async () => {
       const database = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "projects"));
@@ -688,7 +687,7 @@ describe("the mail of a shared project", () => {
     const replyTo = {
       spaceId:
         kind === "foreignSpace"
-          ? await createSpace(pool, { ownerUserId: (await newAccount("owner")).userId, name: "Other" })
+          ? await createSeededSpace(pool, { ownerUserId: (await newAccount("owner")).userId, name: "Other" })
           : spaceId,
       emailId: kind === "foreignEmail" ? (rows[0]?.item_id ?? "") : first.emailId,
     };
@@ -956,9 +955,7 @@ describe("the mail of a shared project", () => {
     [
       "the space ends",
       async () => {
-        await runAsSystem("test", () =>
-          deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName: "Shared" }),
-        );
+        await runAsSystem("test", () => endSpace(pool, spaceId));
         await handleTenantPurgeTask(pool, { files: filesRoot, mailAttachments: mailRoot });
       },
     ],
