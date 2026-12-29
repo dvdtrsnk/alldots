@@ -204,8 +204,9 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             runCurrent()
             vm.onAction(RecorderAction.Start)
             access.writeRefused()
-            role = SpaceRole.EDITOR
-            access.refresh()
+            runCurrent()
+            // The server is reached again and names them an editor.
+            takes.changed.emit(Unit)
             runCurrent()
             vm.onAction(RecorderAction.Stop)
             runCurrent()
