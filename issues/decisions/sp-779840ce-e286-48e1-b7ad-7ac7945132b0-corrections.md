@@ -55,12 +55,14 @@ also after "bytes written", while the code removed bytes that have no note.
 without a note at the next start. The only other copy is the recorder's temporary file, which no start of the app looks
 for. So the recording of a take that was stopped would be lost, which is what this issue repairs.
 
-**Decision.** The two rows are named as left out. The criterion on the steps keeps its words, and the code changes: a
-start that finds the bytes must be able to tell whose they are. Decided by the controller on the condition that the desk
-checked in the code.
+**Decision.** The two rows are named as left out. The criterion on the steps keeps its words, and the code changes: the
+note is written with the bytes or before them, so a start that finds the bytes knows everything the note says. How the
+files are laid out is the implementer's. Decided by the controller on the condition that the desk checked in the code.
 
 **Exact changes**
 
+- Task, step 1: `````the device keeps it durably: the bytes, then a note with an id, the space, the event, the file name, the media type and `recordedAt`.````` became
+  `````the device keeps it durably: the bytes and a note with an id, the space, the event, the file name, the media type and `recordedAt`. The bytes never lie there without what the note says: it is written with them or before them, so a start that finds the bytes after any step knows all of it and decides the take as every other one. A note whose bytes were never written is removed and nothing is sent.`````
 - Acceptance criteria: `````x server reachable, not reachable until later. In each case````` became
   `````x server reachable, not reachable until later; a take that was running or paused when the app died is not a row (Out of scope). In each case`````
 
