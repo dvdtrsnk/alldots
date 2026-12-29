@@ -57,10 +57,8 @@ class MergedTaskRepository(
         val repository = task.tenant.spaceId?.let(ofSpace) ?: personal
         val asked = shared.tenants.asking()
         return repository.create(task).map { created ->
-            // The repository of a space does not name it, and one made in a space the person did not choose does.
-            val tenant = created.tenant.takeIf { it != Tenant.Personal } ?: task.tenant
-            shared.tenants.learn(listOf(created.id), tenant, asked)
-            created.copy(tenant = tenant)
+            shared.tenants.learn(listOf(created.id), created.tenant, asked)
+            created
         }
     }
 

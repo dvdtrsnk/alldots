@@ -32,7 +32,8 @@ private class CreatingTasks(private val created: String) : TaskRepository {
 
     override suspend fun create(task: NewTask): RepositoryResult<WorkItem> {
         titles += task.title
-        return RepositoryResult.Content(WorkItem(ItemKind.TASK, created, "1", task.title, Schedule(null, null, null)))
+        val item = WorkItem(ItemKind.TASK, created, "1", task.title, Schedule(null, null, null), tenant = task.tenant)
+        return RepositoryResult.Content(item)
     }
 }
 

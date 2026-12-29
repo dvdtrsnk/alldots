@@ -838,4 +838,49 @@ class MergedSubprojectPageTest {
         assertEquals(listOf("tasks" to 1, "events" to 1, "files" to 1, "threads" to 1), page.counts)
         assertEquals(emptyList(), server.requests.filter { it.startsWith("s2 ") || it.startsWith("$MINE POST") })
     }
+
+    @Test fun `a failed read of the page's own space fails the list and the facets`() = runTest {
+        val server = sharedWithin("a")
+        val reads = server.reads(Tenant.Space("s1"))
+        val tasks = server.database(reads, "tasks")
+        val query = CollectionQuery(CollectionScope.Related("project", "a", true), sort = BY_NAME)
+        server.failingRequests += "s1 POST /api/databases/s1-tasks/"
+
+        assertIs<RepositoryResult.Failure>(reads.query(tasks, query))
+        assertIs<RepositoryResult.Failure>(reads.facets(tasks, query, listOf("date")))
+    }
+
+    @Test fun `a failed subproject shared on its own is left out and named`() = runTest {
+        val server = sharedWithin("a")
+        val reads = server.reads(Tenant.Space("s1"))
+        val tasks = server.database(reads, "tasks")
+        val query = CollectionQuery(CollectionScope.Related("project", "a", true), sort = BY_NAME)
+        server.failingRequests += "s2 POST /api/databases/s2-tasks/"
+
+        val page = reads.query(tasks, query).value()
+        val facets = reads.facets(tasks, query, listOf("date")).value()
+
+        assertEquals(listOf("own-task"), page.items.map { it.id })
+        assertEquals(listOf("Garden"), page.unavailableProjects)
+        assertEquals(listOf(1), facets.single().values.map { it.count })
+    }
+
+    @Test fun `the own space's counts are still required where a choice is only a subproject's`() = runTest {
+        fun values(id: String) =
+            """{"facets":[{"property":"project","values":[{"value":"$id","label":"$id","count":1}]}]}"""
+        val server = sharedWithin("a").apply {
+            facets["s1"] = values("theirs")
+            facets["s2"] = values("only")
+        }
+        val reads = server.reads(Tenant.Space("s1"))
+        val events = server.database(reads, "events")
+        val scope = CollectionScope.Related("project", "a", true)
+        reads.facets(events, CollectionQuery(scope), listOf("project")).value()
+        server.failingRequests += "s1 POST /api/databases/s1-events/facets"
+
+        val chosen = listOf(FacetSelection.OneOf("project", listOf("only")))
+        val counted = reads.facets(events, CollectionQuery(scope, selections = chosen), listOf("project"))
+
+        assertIs<RepositoryResult.Failure>(counted)
+    }
 }

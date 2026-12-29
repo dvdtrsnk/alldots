@@ -48,7 +48,7 @@ internal class HttpTaskRepository(
             writes.create(database, properties, relations)
         }.then { created ->
             // The server makes a task in the space of its project, which the device may not know of yet: the read
-            // follows it there, so that a task that exists is not reported as failed.
+            // follows it there, since the move is no failure of the create.
             withContext(FollowsMovedItems) { items.get(created.id, WorkKeys.listRelations) }
                 .map { it.toWorkItem(ItemKind.TASK).copy(tenant = items.tenantOf(created.id)) }
         }

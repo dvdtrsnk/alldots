@@ -60,7 +60,10 @@ internal class Source(
     val databaseId: String,
     val query: CollectionQuery,
     val required: Boolean = tenant == Tenant.Personal,
-)
+) {
+    /** This source asked for [query] instead. */
+    fun asking(query: CollectionQuery) = Source(tenant, project, databaseId, query, required)
+}
 
 /** Where a tenant's next items are: the server's [cursor] of the page taken from last, and how many of it are taken. */
 @Serializable

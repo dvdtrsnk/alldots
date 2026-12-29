@@ -1151,10 +1151,12 @@ offline state. In a space a queued change of an item, a single relation, a repet
 closes a task in an event keeps the values its person saw (`QueuedWrite.before` and `over`, `SeenValues`) and is written only while the server still holds them
 (`ValueComparison`); otherwise the other member's value stays and the change is listed among the refused ones with both
 values (`docs/adr/2026-12-25-mobile-in-a-space-the-last-writer-does-not-win.md`). The command takes no version
-(`docs/adr/2026-12-25-mobile-a-command-that-closes-a-task-in-an-event-is-compared-without-a-version.md`). A change
-queued in the personal tenant whose item was shared before it went out is compared too: it goes out while the item has
-the version the device's last acknowledged write of it left on no one else's change, and otherwise key by key where the
-server holds nothing, the same value or what an acknowledged write of the device stored (`Acknowledged`). A read that asks for an answer while
+(`docs/adr/2026-12-25-mobile-a-command-that-closes-a-task-in-an-event-is-compared-without-a-version.md`). A `PATCH` of an item
+queued in the personal tenant with `ifVersion`, whose item was shared before it went out and which the server refuses as
+stale, is compared too; other writes of the personal tenant go out as they are. It goes out while the item has the
+version the device's last acknowledged write of it left (any the personal tenant answered, otherwise one made on a
+version alone), and else key by key where the server holds nothing, the same value or what an acknowledged write of the
+device stored, a status it only found set not counted (`Acknowledged`). A read that asks for an answer while
 it is being read again behind has the request sent once more when a change overtook it, so the windows learn of the
 change (`ReadingAgain` in `OfflineLayer`)
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,

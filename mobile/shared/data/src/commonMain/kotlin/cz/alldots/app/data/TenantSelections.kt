@@ -62,7 +62,7 @@ internal class TenantSelections(private val states: TenantStates) {
         }
         if (nothing) return null
         val query = source.query.copy(selections = selections)
-        return Source(tenant, source.project, source.databaseId, query, source.required)
+        return source.asking(query)
     }
 
     /** What [source] is asked for [selection], nothing where the device judges it; `null` when it has none of it. */
