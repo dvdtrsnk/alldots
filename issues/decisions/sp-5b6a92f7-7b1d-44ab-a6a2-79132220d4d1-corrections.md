@@ -36,7 +36,7 @@
 
 **Exact changes.**
 
-- ````` so there is no half-finished attach. Its comments follow. ````` became ````` so there is no half-finished attach. Before it pairs, `{ eventId }` still ends a source binding whose member has no bound state of the Event left, and hands the Event on: a restore that meets the deletion at the provider leaves one. Its comments follow. `````
+- ````` so there is no half-finished attach. Its comments follow. ````` became ````` so there is no half-finished attach. Before it pairs, `{ eventId }` still ends a source binding whose member has no bound state of the Event left, and hands the Event on: a restore that meets the deletion at the provider leaves one. A function of its own in this file does it in the place of the call; it finishes and undoes no attach. Its comments follow. `````
 - ````` passes over `bindSyncedEvent` with its assertions unchanged. **Trap:** an assertion that has to be changed says ````` became ````` passes over `bindSyncedEvent` with its assertions unchanged but for what the acceptance criteria except. **Trap:** any other assertion that has to be changed says `````
 - ````` the blocks `DELETE` and `PATCH /api/spaces/:spaceId` in `spaceMembersRoutes.test.ts`. ````` became ````` the blocks `DELETE` and `PATCH /api/spaces/:spaceId` in `spaceMembersRoutes.test.ts`, the case of `projectSharingRoutes.test.ts` that renames the space by `PATCH`. `````
 - ````` pass over the fixtures with their assertions unchanged but for the tests steps 3 and 4 name; the pull request lists every deleted test with the step that names it. ````` became ````` pass over the fixtures with their assertions unchanged but for the tests steps 3 and 4 name and for what follows from a fixture's space that now names a project: the body of a notification of an assignment gains " in the project Shared", an offer has a project, and a member who is not the owner gets another member's address only when that active member has no name. The purge test of `spaceDeletion.test.ts` excepts only the owner's notice of the acceptance, which keeps the address of a purged account without a display name (existing behavior, a known limit). The pull request lists every deleted test with the step that names it. `````
@@ -46,6 +46,7 @@
 - ````` backend/packages/realtime/src/__tests__/docSync.test.ts
 - web/ ````` became ````` backend/packages/realtime/src/__tests__/docSync.test.ts; backend/services/alldots-api/src/__tests__/projectSharingRoutes.test.ts (the case that renames by `PATCH`)
 - web/ `````
+- ````` to "Who finishes or undoes an attach", with their sub-points, go. ````` became ````` to "Who finishes or undoes an attach", with their sub-points, go. What the pairing job still does with a source binding without a bound state (step 4), and why, stands in *Pairing a copy that existed before*. `````
 - ````` - docs/architecture/ (the files of step 7), issues/ ````` became ````` - docs/architecture/ (the files of step 7, and transactions-and-side-effects.md, whose table of locks names the attach), issues/ `````
 
 ## Actor and model
