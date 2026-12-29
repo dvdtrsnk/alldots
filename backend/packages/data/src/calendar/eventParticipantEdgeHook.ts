@@ -175,7 +175,7 @@ async function assertParticipantEdgeWritable(client: PoolClient, write: Particip
   }
 
   if (invitation !== undefined && (await getTenantKind(client)) === "space") {
-    throw new ValidationError("A participant of a space carries no invitation", {
+    throw new ValidationError("A participant of a shared project carries no invitation", {
       field: "metadata",
       reason: "invitationReadOnly",
     });

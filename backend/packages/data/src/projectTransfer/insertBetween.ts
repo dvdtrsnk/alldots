@@ -32,7 +32,13 @@ import {
   type UsedOption,
 } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
-import { insertCopiedPages, type CopiedPages } from "./parts/pages.js";
+import {
+  deleteUnattachedPreparedDocs,
+  insertCopiedPages,
+  requeuePage,
+  writePage,
+  type CopiedPages,
+} from "./parts/pages.js";
 import {
   insertKeptMail,
   linkKeptThreads,
@@ -49,12 +55,14 @@ import {
   tasksOfHostEdges,
   withBlobs,
 } from "./returnMove.js";
-import { bringPages } from "./returnPages.js";
+import { appendToOriginal, listDetachedDocs, readWholeState, reattach } from "./returnPages.js";
 import { addReturnedOptions, insertReturnedSchema, type OptionKeys } from "./returnSchema.js";
 import type { ReturnedEdge, SpaceContent } from "./returnTake.js";
 import { requireCopies, requireTargetProject } from "./shareMove.js";
 import { mapSystemIds, readSystemSchema, requireDatabaseId } from "./systemSchema.js";
 import type { PreparedBlob } from "./transferBlobsStore.js";
+import type { EncodedState, PageSource } from "./pageDocs.js";
+import { NotPreparedError } from "./transferStorage.js";
 
 /** What a task or project of a space has and the one it becomes in another space does not take over. */
 const ASSIGNEES_KEY = "assignees";
@@ -65,6 +73,13 @@ export class FoldedPointerError extends Error {
     super("A pointer names an item that folds into one the space keeps");
     this.name = "FoldedPointerError";
   }
+}
+
+/** A page of what moves. */
+export interface MovedPage {
+  source: PageSource;
+  /** Its present state, read in the move when it changed since it was prepared. */
+  changed: EncodedState | undefined;
 }
 
 /** What the person's own tenant prepared for the space the item comes to. */
@@ -92,6 +107,8 @@ export interface Books {
   /** By the copy of a file, the preparation of its original. */
   copyPreparations: ReadonlyMap<string, string>;
   preparedBlobs: ReadonlyMap<string, PreparedBlob>;
+  /** The documents that are detached because they were prepared, not because a page left one behind. */
+  preparedDocIds: ReadonlySet<string>;
   events: BookedEvents;
 }
 
@@ -102,6 +119,7 @@ export async function insertBetween(
   taken: {
     events: TakenEventsBetween;
     attached: ItemSet["members"];
+    pages: readonly MovedPage[];
     preparedPages: ReadonlyMap<string, PreparedPage>;
   },
 ): Promise<void> {
@@ -170,18 +188,10 @@ export async function insertBetween(
     blobIds,
   );
   await insertMail(client, content, kept, ownerUserId, blobIds, requireDatabaseId(target, EMAILS_MODULE_ID));
-  await bringPages(client, {
-    pages: content.pages,
-    taken: content.docs,
-    folded: new Map(),
-    returnedPages: new Map(),
-    leftBehind: new Set(),
-    originalsOfPages: new Map(),
-    arrivingIds: itemIds,
+  await bringMovedPages(client, taken.pages, {
     prepared: taken.preparedPages,
+    preparedDocIds: books.preparedDocIds,
     ownerUserId,
-    spaceTenantId: half.transfer.spaceTenantId,
-    renameDocs: true,
   });
 
   await attachToProject(client, targetProjectId, taken.attached);
@@ -217,6 +227,52 @@ export async function insertBetween(
   await settleFollowers(client, [...shortened]);
   await publishSyncReset(client);
   await enqueueRemindersResync(client, spaceId);
+}
+
+/**
+ * Gives every moved item its page. A document a page left here gets the prepared state merged into it, keeps what it held
+ * and is its document again; a page without one gets the prepared document, whose history starts with this move.
+ */
+async function bringMovedPages(
+  client: PoolClient,
+  pages: readonly MovedPage[],
+  books: {
+    prepared: ReadonlyMap<string, PreparedPage>;
+    preparedDocIds: ReadonlySet<string>;
+    ownerUserId: string;
+  },
+): Promise<void> {
+  const { prepared, ownerUserId } = books;
+  const waiting = await listDetachedDocs(
+    client,
+    pages.map((page) => page.source.itemId),
+    { except: books.preparedDocIds, withHistory: true },
+  );
+  for (const { source, changed } of pages) {
+    const { itemId } = source;
+    const made = prepared.get(itemId);
+    const original = waiting.get(itemId);
+    if (original === undefined) {
+      await writePage(client, source, { itemId, prepared: made, changed, ownerUserId, repointed: new Map() });
+      continue;
+    }
+    const state = changed?.state ?? (await readPreparedState(client, made));
+    await appendToOriginal(
+      client,
+      original,
+      { updates: [], wholeState: null },
+      { since: "0", wholeState: state, originalsOfCopies: new Map(), keepVersion: false },
+    );
+    await reattach(client, original, itemId);
+    await requeuePage(client, source, itemId);
+  }
+  // Those merged into a waiting document, and those of pages that left the set since.
+  await deleteUnattachedPreparedDocs(client, prepared);
+}
+
+async function readPreparedState(client: PoolClient, made: PreparedPage | undefined): Promise<Buffer> {
+  if (made === undefined) throw new NotPreparedError("a page");
+  return readWholeState(client, made.preparedDocId);
 }
 
 /** The items as the space gets them: without whom they were assigned to, and with options under their keys there. */

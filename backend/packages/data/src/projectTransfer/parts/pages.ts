@@ -13,6 +13,7 @@ import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import {
   attachPreparedDoc,
   deleteDoc,
+  detachDocs,
   encodeDoc,
   insertDoc,
   listSubpageIds,
@@ -138,11 +139,7 @@ async function takePages(half: TransferHalf, set: ProjectSet, target: SystemSche
     subpages.map((page) => ({ id: page.originalId, base: null })),
   );
   // Before the items go, whose key would delete the documents with them.
-  await client.query(
-    `UPDATE docs SET detached_item_id = item_id, item_id = NULL
-      WHERE tenant_id = app_tenant_default() AND item_id = ANY($1::uuid[])`,
-    [set.itemIds],
-  );
+  await detachDocs(client, set.itemIds);
 
   return async ({ client: into, transfer: moving }, copies) => {
     await insertSubpageCopies(into, subpages, copies, target, moving.ownerUserId);
@@ -159,11 +156,20 @@ async function takePages(half: TransferHalf, set: ProjectSet, target: SystemSche
       });
     }
     // What was prepared of a page that is gone since. A document a page left behind here says where it went, and stays.
-    await into.query(
-      "DELETE FROM docs WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND item_id IS NULL",
-      [[...prepared.values()].map((page) => page.preparedDocId)],
-    );
+    await deleteUnattachedPreparedDocs(into, prepared);
   };
+}
+
+/** Deletes the prepared documents that no item got, which may be none, and returns how many. */
+export async function deleteUnattachedPreparedDocs(
+  client: PoolClient,
+  prepared: ReadonlyMap<string, PreparedPage>,
+): Promise<number> {
+  const { rowCount } = await client.query(
+    "DELETE FROM docs WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND item_id IS NULL",
+    [[...prepared.values()].map((page) => page.preparedDocId)],
+  );
+  return rowCount ?? 0;
 }
 
 async function insertSubpageCopies(
@@ -190,7 +196,10 @@ async function insertSubpageCopies(
   }
 }
 
-async function writePage(
+/**
+ * Gives `itemId` the page of `source`: the prepared document, or with `changed` a new one of that state in its place.
+ */
+export async function writePage(
   client: PoolClient,
   source: PageSource,
   page: {
@@ -218,18 +227,19 @@ async function writePage(
     });
   }
   if (page.repointed.size > 0) await repointPreparedDoc(client, docId, page.repointed);
-  if (source.kind === "page") {
-    enqueuePageText(client, page.itemId);
-    await enqueueJob(
-      client,
-      CORE_TASK_NAMES.PAGE_TITLE_MIRROR,
-      { itemId: page.itemId },
-      {
-        jobKey: `page-title-mirror:${page.itemId}`,
-        jobKeyMode: "preserve_run_at",
-      },
-    );
-  }
+  await requeuePage(client, source, page.itemId);
+}
+
+/** Queues what a write to the document of a page leaves behind, which a transfer does not run. */
+export async function requeuePage(client: PoolClient, { kind }: PageSource, itemId: string): Promise<void> {
+  if (kind !== "page") return;
+  enqueuePageText(client, itemId);
+  await enqueueJob(
+    client,
+    CORE_TASK_NAMES.PAGE_TITLE_MIRROR,
+    { itemId },
+    { jobKey: `page-title-mirror:${itemId}`, jobKeyMode: "preserve_run_at" },
+  );
 }
 
 /** Changes the state the document starts with, so the change is no part of its history. */

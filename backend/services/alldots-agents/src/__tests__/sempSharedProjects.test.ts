@@ -210,6 +210,7 @@ describe("a chat on a project, personal and shared", () => {
 
     expect(viewing.results[0]).toContain("Cellar");
     expect(viewing.results[1]).toContain("space_read_only");
+    expect(viewing.results[1]!.split("space_read_only")[1]).not.toMatch(/\bspace\b/i);
     const { rows } = await admin.query(
       "SELECT 1 FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Refused'",
       [spaceId],

@@ -128,7 +128,7 @@ function resolveItemCountGrouping(
   const property = properties.find((candidate) => candidate.key === groupBy);
   if (!property) throw new ValidationError("'groupBy' names no property of the database", { field: "groupBy" });
   if (filterProperties.get(groupBy)?.personalSource !== undefined) {
-    throw new ValidationError("A personal property of a space cannot group a count", { field: "groupBy" });
+    throw new ValidationError("A personal property of a shared project cannot group a count", { field: "groupBy" });
   }
   const optionKeys = selectOptionKeys(property);
   if (optionKeys) return { kind: "select", propertyKey: property.key, optionKeys };

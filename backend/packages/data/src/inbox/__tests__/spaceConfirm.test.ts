@@ -1570,7 +1570,8 @@ describe("confirming an Inbox card into a space", () => {
       expect(context).toMatchObject({ card: "confirmed", createdItems: [], inSpace: true });
       const prompt = renderInboxCardThreadContext(context!);
       expect(prompt).not.toContain(result!.itemId);
-      expect(prompt).toContain("shared space");
+      expect(prompt).toContain("shared project");
+      expect(prompt).not.toMatch(/\bspace\b/i);
       expect(prompt).not.toContain("ordinary items");
     });
   });

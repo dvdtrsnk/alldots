@@ -33,6 +33,16 @@ export async function readPreparedPages(client: PoolClient, transferId: string):
   );
 }
 
+/**
+ * The documents any transfer of the tenant in scope names as prepared. One of them that is detached waits for no page.
+ */
+export async function listPreparedDocIds(client: PoolClient): Promise<Set<string>> {
+  const { rows } = await client.query<{ prepared_doc_id: string }>(
+    "SELECT prepared_doc_id FROM project_transfer_pages WHERE tenant_id = app_tenant_default()",
+  );
+  return new Set(rows.map((row) => row.prepared_doc_id));
+}
+
 export async function savePreparedPage(
   client: PoolClient,
   page: PreparedPage & { transferId: string; itemId: string },
