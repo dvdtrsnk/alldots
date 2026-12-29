@@ -177,7 +177,7 @@ deploy() {
     # The backend carries no migrations: a changed baseline needs a fresh database
     # (docs/architecture/migrations-and-seeding.md).
     if [[ "$ENV_NAME" != dev ]]; then
-      die "the baseline schema changed; an operator must run 'alldots-deploy $ENV_NAME reset-database' first"
+      die "the baseline schema differs from the one the $ENV_NAME database was created from, and that database holds real data: do not reset it; the change needs the owner, see docs/architecture/migrations-and-seeding.md"
     fi
     echo "baseline schema changed: recreating the dev database and its data"
     reset_database

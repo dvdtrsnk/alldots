@@ -1,0 +1,11 @@
+[Unit]
+Description=Alldots production backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/alldots-backup
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3h

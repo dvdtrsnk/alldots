@@ -1,0 +1,70 @@
+#!/bin/bash
+# Pulls the production backups of the Docker host to this Mac, the second copy off the server. Run
+# nightly by the launchd agent cz.alldots.backup-pull, installed by install.sh next to this file.
+#
+# Every snapshot and keys directory the host has and this Mac does not is copied to a partial
+# directory, checked against its SHA256SUMS and only then moved to its name. Retention is this
+# Mac's own: 30 daily and 12 weekly snapshots, 7 daily keys. It never deletes because the host did.
+# A failure is logged to pull.log and exits non-zero; so does a host whose newest backup is older
+# than 30 hours.
+set -euo pipefail
+umask 077
+
+readonly HOST=root@159.195.254.7
+readonly REMOTE=/var/backups/alldots/prod
+readonly MAX_AGE_SECONDS=$((30 * 3600))
+readonly HERE="$(cd "$(dirname "$0")" && pwd)"
+readonly SSH_OPTIONS="-i $HOME/.ssh/dvdtrsnk.mini -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=30"
+
+exec >>"$HERE/pull.log" 2>&1
+log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+trap 'rc=$?; [[ $rc -eq 0 ]] || log "FAILED (exit $rc)"' EXIT
+
+remote() {
+  # shellcheck disable=SC2086
+  ssh $SSH_OPTIONS "$HOST" "$@"
+}
+
+pull() {
+  # pull <snapshots|keys> <daily> <weekly>
+  local kind="$1" names name previous expired partial="$HERE/partial"
+  mkdir -p "$HERE/$kind"
+  names="$(remote "ls -1 $REMOTE/$kind")"
+  for name in $names; do
+    [[ "$name" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || continue
+    [[ -d "$HERE/$kind/$name" ]] && continue
+    previous="$(ls -1 "$HERE/$kind" | tail -n 1)"
+    rm -rf "$partial"
+    mkdir "$partial"
+    # Unchanged files become hard links into the newest local copy.
+    rsync -rlt -e "ssh $SSH_OPTIONS" ${previous:+--link-dest="$HERE/$kind/$previous/"} \
+      "$HOST:$REMOTE/$kind/$name/" "$partial/"
+    (cd "$partial" && shasum -a 256 --status -c SHA256SUMS) || {
+      log "checksum mismatch in $kind/$name"
+      return 1
+    }
+    mv "$partial" "$HERE/$kind/$name"
+    log "pulled $kind/$name"
+  done
+  expired="$("$HERE/alldots-backup-expired" "$HERE/$kind" "$2" "$3")"
+  for name in $expired; do
+    rm -rf "${HERE:?}/$kind/$name"
+  done
+}
+
+# Read before the listings, so a backup that finishes meanwhile is not expected here yet.
+newest="$(remote "cat $REMOTE/last-success" | cut -d' ' -f1)"
+pull keys 7 0
+pull snapshots 30 12
+
+age=$(($(date -u +%s) - $(date -j -u -f %Y%m%dT%H%M%SZ "$newest" +%s)))
+[[ -d "$HERE/snapshots/$newest" && -d "$HERE/keys/$newest" ]] || {
+  log "the newest backup $newest is not here"
+  exit 1
+}
+[[ $age -le $MAX_AGE_SECONDS ]] || {
+  log "the newest backup on the host is $((age / 3600)) hours old"
+  exit 1
+}
+echo "$newest" >"$HERE/last-success"
+log "up to date with $newest"
