@@ -65,6 +65,8 @@ class MergedCollectionReads(
 ) : CollectionReads {
     private val selections = TenantSelections(shared.states)
 
+    private val targets = SharedTargets(shared)
+
     private val pages = MergedPages(shared, selections, ::parentsAround) { database, items, project, parents ->
         seen(database, items, project, parents)
     }
@@ -99,12 +101,12 @@ class MergedCollectionReads(
         val projects = shared.projects()
         val read = listed(database, query, projects)
         // The list read the copies, where it shows the person's own items at all.
-        // A list asks no title and nothing else for the projects its rows name.
         return@startingHere when (read) {
             is RepositoryResult.Failure -> read
             is RepositoryResult.Content -> {
-                val items = if (own != Tenant.Personal) read.value.items
-                else shared.withCopyProjects(database, read.value.items, query.expand, projects)
+                val named = targets.named(database, read.value.items, projects)
+                val items = if (own != Tenant.Personal) named
+                else shared.withCopyProjects(database, named, query.expand, projects)
                 RepositoryResult.Content(read.value.copy(items = items.map { it.withSharedProjects(projects) }))
             }
         }
@@ -545,10 +547,20 @@ class MergedCollectionReads(
             val database = theirs.databaseById(item.databaseId)?.key?.let(schema::database)
                 ?: return@then RepositoryResult.Failure(FailureKind.NOT_FOUND)
             answeredBy(database, item.copy(databaseId = database.id), tenant).then {
-                val titled = SharedTargets(shared.reads, schema).of(it, projects)
-                RepositoryResult.Content(shared.withCopyProjects(database, listOf(titled), expand, projects).single())
+                RepositoryResult.Content(withTargets(database, it, expand, projects))
             }
         }
+    }
+
+    /** [item] of [database] as a page shows it: its targets named and marked, then the projects of its copies. */
+    private suspend fun withTargets(
+        database: CollectionDatabase,
+        item: CollectionItem,
+        expand: List<String>,
+        projects: List<SharedProject>,
+    ): CollectionItem {
+        val named = targets.named(database, listOf(item), projects).map { it.withSharedProjects(projects) }
+        return shared.withCopyProjects(database, named, expand, projects).single()
     }
 
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
@@ -565,8 +577,7 @@ class MergedCollectionReads(
         val project = projects.firstOrNull { Tenant.Space(it.space.id) == own }
         val viewed = if (project != null) seenAlone(database, item, project) else RepositoryResult.Content(item)
         return viewed.then {
-            val titled = SharedTargets(shared.reads, schema).of(it, projects)
-            RepositoryResult.Content(shared.withCopyProjects(database, listOf(titled), expand, projects).single())
+            RepositoryResult.Content(withTargets(database, it, expand, projects))
         }
     }
 
@@ -579,8 +590,9 @@ class MergedCollectionReads(
         val project = projects.firstOrNull { Tenant.Space(it.space.id) == tenant }
         val stamped = item.copy(tenant = tenant)
         val known = seen(database, listOf(stamped), project, parentsOf(database, project, listOf(stamped))).single()
+        val named = targets.named(database, listOf(known), projects)
         // The answer of a write names the relations of the item, so the projects of its copies stay among them.
-        val written = shared.withCopyProjects(database, listOf(known), listOf(ITEM_PROJECTS_KEY), projects).single()
+        val written = shared.withCopyProjects(database, named, listOf(ITEM_PROJECTS_KEY), projects).single()
         return written.withSharedProjects(projects)
     }
 

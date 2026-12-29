@@ -2,7 +2,6 @@ package cz.alldots.app.data
 
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
-import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.PROJECT_PARENT_KEY
@@ -17,46 +16,70 @@ import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.json.JsonElement
 
 /**
- * What the targets of an item's relations say of other tenants: a shared project says so, and a target the server
- * names by its space alone gets the title that space has for it; one the space no longer has is left out. [database]
- * gives the schema a tenant's title is read by.
+ * Names the targets the personal tenant answers by their space alone, on the person's own items: each gets the database
+ * its relation points to and a name, from the shared project of that id, else from a project the answer on copies names,
+ * else from its title in its own space. One without a name is left out. Nothing is done without a shared project.
  */
-internal class SharedTargets(private val reads: TenantReads, private val schema: CollectionSchema) {
-    suspend fun of(item: CollectionItem, projects: List<SharedProject>): CollectionItem {
-        val titles = titlesOf(item.targets().filter { it.tenant != Tenant.Personal })
-        return item
-            .mapTargets { _, targets -> targets.mapNotNull { titled(it, titles) } }
-            .withSharedProjects(projects)
-    }
-
-    private fun titled(target: RelationTarget, titles: Map<String, String?>): RelationTarget? =
-        if (target.id in titles) titles[target.id]?.let { target.copy(title = it) } else target
-
-    /** The title of each of [targets] in its own tenant; `null` for one the tenant has no more. */
-    private suspend fun titlesOf(targets: List<RelationTarget>): Map<String, String?> {
-        val asked = targets.distinctBy { it.id }
-        val answers = reads.send(
-            asked.map { TenantRequest(it.tenant, HttpMethod.Get, "/api/items/${it.id.encodeURLPathPart()}") },
-        )
-        return buildMap {
-            asked.zip(answers).forEach { (target, answer) ->
-                val failure = answer as? ApiResponse.Failure
-                if (failure?.status == AuthenticatedApi.NOT_FOUND_STATUS) {
-                    put(target.id, null)
-                } else {
-                    val dto = (answer.decode<CollectionItemDto>() as? RepositoryResult.Content)?.value
-                    val title = dto?.let { item ->
-                        val database = schema.database(target.databaseKey.orEmpty())
-                        database?.title?.let { item.properties[it.key] }?.let(::textOf)
-                    }
-                    if (title != null) put(target.id, title)
+internal class SharedTargets(private val shared: SharedContent) {
+    /** [items] of [database] with their targets named; titles are read side by side, each target once. */
+    suspend fun named(
+        database: CollectionDatabase,
+        items: List<CollectionItem>,
+        projects: List<SharedProject>,
+    ): List<CollectionItem> {
+        val nameless = items.filter { it.tenant == Tenant.Personal }.flatMap { it.nameless() }.distinctBy { it.target.id }
+        if (projects.isEmpty() || nameless.isEmpty()) return items
+        // A list of a database that holds no copies asks nothing for them: it takes the answer already read.
+        val copies = if (database.key in COPIED_DATABASES) shared.copies.copies(anew = false) else shared.copies.kept()
+        val copied = copies.copies.flatMap { it.projects }.associateBy { it.id }
+        val roots = projects.associateBy { it.id }
+        val known = nameless.mapNotNull { (_, target) ->
+            val name = roots[target.id]?.name ?: copied[target.id]?.name ?: return@mapNotNull null
+            val color = copied[target.id]?.color
+            target.id to target.copy(databaseKey = PROJECTS_DATABASE_KEY, title = name, color = color)
+        }.toMap()
+        val names = known + readInSpaces(database, nameless.filter { it.target.id !in known })
+        return items.map { item ->
+            if (item.tenant != Tenant.Personal) return@map item
+            item.mapTargets { _, targets ->
+                targets.mapNotNull { target ->
+                    if (target.isNameless()) names[target.id]?.takeIf { it.title.isNotBlank() } else target
                 }
             }
         }
     }
 
-    private fun CollectionItem.targets(): List<RelationTarget> =
-        values.values.filterIsInstance<FieldValue.Targets>().flatMap { it.targets }
+    /** The targets of [asked] whose titles their spaces answer, by id. */
+    @Suppress("ReturnCount") // Each early return is a case with nothing to read.
+    private suspend fun readInSpaces(database: CollectionDatabase, asked: List<Nameless>): Map<String, RelationTarget> {
+        if (asked.isEmpty()) return emptyMap()
+        val schema = (shared.personalReads.schema() as? RepositoryResult.Content)?.value ?: return emptyMap()
+        val own = database.key?.let(schema::database) ?: return emptyMap()
+        val pointed = asked.mapNotNull { (relation, target) ->
+            val to = own.property(relation)?.targetDatabaseId?.let(schema::databaseById) ?: return@mapNotNull null
+            target to to
+        }
+        val answers = shared.reads.send(
+            pointed.map { (target, _) ->
+                TenantRequest(target.tenant, HttpMethod.Get, "/api/items/${target.id.encodeURLPathPart()}")
+            },
+        )
+        return pointed.zip(answers).mapNotNull { (pair, answer) ->
+            val (target, to) = pair
+            val item = (answer.decode<CollectionItemDto>() as? RepositoryResult.Content)?.value
+            val title = to.title?.let { item?.properties?.get(it.key) }?.let(::textOf) ?: return@mapNotNull null
+            target.id to target.copy(databaseKey = to.key, title = title)
+        }.toMap()
+    }
+
+    /** A target of the relation [relation] that names no database, so it is known by its space alone. */
+    private data class Nameless(val relation: String, val target: RelationTarget)
+
+    private fun RelationTarget.isNameless(): Boolean = tenant != Tenant.Personal && databaseKey == null
+
+    private fun CollectionItem.nameless(): List<Nameless> = values.flatMap { (relation, value) ->
+        (value as? FieldValue.Targets)?.targets.orEmpty().filter { it.isNameless() }.map { Nameless(relation, it) }
+    }
 }
 
 /**
