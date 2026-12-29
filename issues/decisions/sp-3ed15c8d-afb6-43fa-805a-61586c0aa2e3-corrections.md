@@ -29,6 +29,8 @@ final pull request, names it as open, so that the owner sees it before the merge
 
 **Exact changes**
 
+- Task, step 1: `````every exit criterion of epics 11 to 13 has its evidence in a handover.````` became
+  `````every exit criterion of epics 11 to 13 has its evidence in a handover. sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a, which exit criterion 2 of epic 13 excepts, does not stop this issue.`````
 - Task, step 3: `````A finding the rule makes an issue is written,````` became
   `````What sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a describes is recorded already and is open; it is no new finding and does not stop this issue. A finding the rule makes an issue is written,`````
 - Task, step 4: `````defects of `develop` that were found and not changed;````` became

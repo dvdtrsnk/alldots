@@ -77,6 +77,12 @@ alone: it accepts nothing, and it is no consent of the owner.
 - Acceptance criteria: `````or a limit with its reason in the handover.````` became
   `````or a limit with its reason in the handover, or sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a, which step 5 names.`````
 
+The exit criterion of the epic sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b asks that every leak is repaired. The controller
+excepts this one finding from it, for the same reason and with the same limit: no consent of the owner.
+
+- Epic 13, exit criterion 2: `````found no leak, loss or broken role that a person can reach, or each is repaired.````` became
+  `````found no leak, loss or broken role that a person can reach, or each is repaired. The controller excepts one finding from this criterion: sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a, outside this epic. It is open, not accepted: it waits for a decision of the owner of the product, who has been asked and has not decided. It does not stop sp-3ed15c8d-afb6-43fa-805a-61586c0aa2e3, and the final pull request names it.`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-29.
