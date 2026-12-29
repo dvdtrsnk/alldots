@@ -572,11 +572,11 @@ mail names.
     is `merged`, is another event: its changes write nothing to the space, until a handover makes its binding the
     `sourceOfTruth`, whose changes apply whatever the UID, but for the description and the link, which stay private. An
     `attendee` binding is a copy of an event someone else organizes (the account is an attendee). Every pairing makes its
-    binding with `private_details` true, whatever the source's is: only the member who shared the project was asked, and
-    only about their own events. So only a binding that
-    was made a source (`sourceOfTruth` or `mirror`) and is not `merged`, of that member or of the owner whose shared
-    project brought the Event, has `false`, and keeps it when another takes the source; so the description and link of another member's
-    copy and of a merged one stay out of the space.
+    binding with `private_details` true, whatever the source's is, and so does the sync when it binds a copy it meets. The
+    move of a shared project gives the binding it writes `false`, or keeps the value of the one the Event already had. A
+    binding that takes the source over takes the value of the source before it, and has `true` when it is `merged`; so
+    the description and link of a merged copy stay out of the space, and so do those of a paired copy while it is not the
+    source.
   - **A successor of a locked Event** is, in order: a `writable` `observer` that may change it, as `sourceOfTruth`; any
     other `observer`; an `attendee`, the last two as `mirror`. So an invitation never becomes a
     `sourceOfTruth`, nor does an imported file outside the organizer's calendar under `organizedByOthers` or
