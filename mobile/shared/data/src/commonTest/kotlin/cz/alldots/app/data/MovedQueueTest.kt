@@ -253,6 +253,25 @@ class MovedQueueTest : MovedItemsFixture() {
         assertEquals("done", server.row(MOVED_TASK).values["status"])
     }
 
+    @Test fun `a status held already when a personal change was sent again is not stored by it`() = runTest {
+        val device = MovedDevice(this)
+        server.row(MOVED_TASK).values["status"] = "notDone"
+        device.schema(FIRST_SPACE)
+        device.disconnect()
+        device.layer.observed(UNANSWERED)
+        val version = device.change(TICKED, "1")
+        device.change(TICKED.replace("done", "notDone"), version)
+        server.editByAnother(status = "done")
+        server.afterWrite = {
+            server.share()
+            server.editByAnother(description = "Theirs")
+        }
+        device.reconnect()
+
+        val refused = device.status().refused.single()
+        assertEquals(listOf("notDone" to "done"), refused.values.map { it.mine to it.theirs })
+    }
+
     private suspend fun TestScope.staleRename(theirs: String): MovedDevice {
         val device = MovedDevice(this)
         device.schema(FIRST_SPACE)

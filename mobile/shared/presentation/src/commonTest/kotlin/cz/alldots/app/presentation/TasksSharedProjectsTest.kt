@@ -300,6 +300,7 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
         runTest(dispatcher) {
             // The repository names the space the server made the task in.
             fake.onCreate = { RepositoryResult.Content(aTask("new").inSpace()) }
+            shared.tasks = listOf(aTask("new").inSpace())
             val vm = tasks()
 
             vm.onAction(TasksAction.Add("New", "", WORK_TODAY, null, "unknown", false, false))
@@ -308,6 +309,8 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
 
             assertEquals(listOf(Tenant.Personal, Tenant.Personal), fake.created.map { it.tenant })
             assertEquals(listOf(TasksEffect.Added, TasksEffect.OpenDetails("new", "s1")), effects)
+            // A task made in a space without a choice of assignees is the person's until a read names others.
+            assertEquals(listOf("u1"), vm.rows().single { it.id == "new" }.assignees.map { it.userId })
         }
 
     @Test fun `a task for a project the person can only read is refused`() = runTest(dispatcher) {

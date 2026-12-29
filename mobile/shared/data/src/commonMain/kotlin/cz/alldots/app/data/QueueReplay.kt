@@ -559,7 +559,7 @@ internal class QueueReplayer(
                 }
             }
             resent != null -> {
-                val found = comparison?.foundSet().orEmpty()
+                val found = back.found(comparison)
                 settle(replaying, resent, replaying.sender.send(resent), retried = true, found, back.alone())
             }
             back.compared && outcome is ReplayOutcome.Refused -> drop(replaying, outcome.kind, current)
@@ -771,6 +771,17 @@ private class ReadBack(
         val held = item?.text("version") ?: return false
         return held == own.version || held == request.namedVersion()
     }
+
+    /**
+     * The status key when the server held it already as the write sets it, so that the write did not store it. A change
+     * that is not compared has no [comparison] to tell, and holds it whenever the item does.
+     */
+    fun found(comparison: ValueComparison?): Set<String> = comparison?.foundSet() ?: setOfNotNull(
+        WorkKeys.STATUS.takeIf { key ->
+            val sent = parseJsonObject(request.body)?.objectAt("properties")?.get(key)
+            sent != null && item?.objectAt("properties")?.get(key)?.sameAs(sent) == true
+        },
+    )
 
     /** The server's values that [comparison] keeps the write from replacing. */
     fun replaced(comparison: ValueComparison?): Map<String, JsonElement> {

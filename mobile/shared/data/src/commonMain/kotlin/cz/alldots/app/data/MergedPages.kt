@@ -232,7 +232,7 @@ internal class MergedPages(
         val failed: Set<Source>,
         /** The shared projects that answered their page and not a read for the parents of its items. */
         val unnamed: List<String> = emptyList(),
-        /** Why [readAll] could not read on, where the personal page failed. */
+        /** Why [readAll] could not read on, where a required page failed. */
         val failure: RepositoryResult.Failure? = null,
     )
 
