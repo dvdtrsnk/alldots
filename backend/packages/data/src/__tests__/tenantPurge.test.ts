@@ -1073,17 +1073,17 @@ describe("tenant purge (issue #1055)", () => {
       ).n;
     await beginDeletion(tenantB);
     const controller = new AbortController();
-    const hooked = await poolRunningAfter("payload ->> 'inviterUserId'", 1, async () => controller.abort());
+    // The step reports each tenant it deleted in, so the first report is between two tenants.
+    vi.spyOn(logger, "info").mockImplementation((context: unknown) => {
+      if (z.object({ step: z.literal("namingNotifications") }).safeParse(context).success) controller.abort();
+    });
 
-    try {
-      await expect(purge({ abortSignal: controller.signal }, hooked)).resolves.toBeUndefined();
-    } finally {
-      await hooked.end();
-    }
+    await expect(purge({ abortSignal: controller.signal })).resolves.toBeUndefined();
 
     expect(await named()).toBe(1);
     expect(await userCount(tenantB)).toBe(1);
 
+    vi.restoreAllMocks();
     await purge();
 
     expect(await named()).toBe(0);
