@@ -109,7 +109,9 @@ internal data class RefusedText(val base: String?, val order: Long, val recorded
  * A queued write the server acknowledged, as the [seq]-th acknowledged write of the account: the answers kept from
  * requests that went out before it ([KeptAnswer.acknowledged] below [seq]) still show it ([QueuedViews]), so what a
  * screen shows does not step back to before the write until the screen reads the server again. [stored] is what the
- * server stored for it, by property key ([ApiRequest.storedValues]): what the person saw once it was acknowledged.
+ * server stored for it, by property key ([ApiRequest.storedValues]): what the person saw once it was acknowledged, empty
+ * for a write the personal tenant answered. What that tenant stored is [personal], which only the comparison of a change
+ * whose item was shared reads ([Acknowledged]).
  * [against] and [version] are the versions of the item it was written to and left, for a write of a space that names one.
  * [left] is the version it left in either tenant, `null` when the item may hold there what someone else wrote
  * ([ApiRequest.versionLeft]). What the person saw before it is not kept with it.
@@ -122,6 +124,7 @@ internal data class SettledWrite(
     val against: String? = null,
     val version: String? = null,
     val left: String? = null,
+    val personal: Map<String, JsonElement> = emptyMap(),
 )
 
 /**
@@ -134,6 +137,7 @@ internal data class StoredAnswer(
     val version: String? = null,
     val movedTo: MovedTo? = null,
     val left: String? = null,
+    val personal: Map<String, JsonElement> = emptyMap(),
 )
 
 /**
@@ -352,7 +356,8 @@ internal class KeptQueue(private val store: OfflineStore) {
         val settles = !lost && (made == null || serverId != null)
         val ids = if (made != null && serverId != null) it.ids + (made to serverId) else it.ids
         val answered = write.withoutSeen().copy(movedTo = stored.movedTo)
-        val settled = SettledWrite(answered, seq, stored.values, stored.against, stored.version, stored.left)
+        val settled =
+            SettledWrite(answered, seq, stored.values, stored.against, stored.version, stored.left, stored.personal)
         // A write that names what this one created is shown where that is.
         val waiting = it.writes.filterNot { queued -> queued.id == write.id }.map { queued -> placed(queued, ids) }
         it.copy(

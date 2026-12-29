@@ -85,7 +85,13 @@ internal fun ApiRequest.versionLeft(answer: ApiResponse.Success): String? {
 /** What [answer] of the server tells of this write that later changes of the item need. */
 internal fun ApiRequest.stored(answer: ApiResponse.Success): StoredAnswer {
     val from = namedVersion()?.takeIf { comparedChange() != null }
-    return StoredAnswer(storedValues(answer), from, from?.let { parseJsonObject(answer.body)?.text("version") })
+    val values = storedValues(answer)
+    return StoredAnswer(
+        values = if (space == null) emptyMap() else values,
+        against = from,
+        version = from?.let { parseJsonObject(answer.body)?.text("version") },
+        personal = if (space == null) values else emptyMap(),
+    )
 }
 
 /** The version of an item nobody changed since it was created. */
@@ -98,8 +104,8 @@ internal class Acknowledged(private val writes: List<SettledWrite>) {
 
     /** What the server stored for each of [keys] at the newest of them that tells. */
     fun stored(keys: Set<String>): Map<String, JsonElement> = keys.mapNotNull { key ->
-        writes.lastOrNull { it.storedValue(key, relation = false) != null }
-            ?.storedValue(key, relation = false)?.let { key to it }
+        writes.asReversed().firstNotNullOfOrNull { it.storedValue(key, relation = false) ?: it.personal[key] }
+            ?.let { key to it }
     }.toMap()
 }
 

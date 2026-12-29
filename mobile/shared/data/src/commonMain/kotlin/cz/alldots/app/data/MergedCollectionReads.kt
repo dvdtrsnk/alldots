@@ -454,7 +454,12 @@ class MergedCollectionReads(
         projectId: String,
         projects: List<SharedProject>,
     ): RepositoryResult<List<SharedProject>> {
-        if (own != Tenant.Personal) return belowInSpace(own, reads, projectId, projects, ::readProjects)
+        if (own != Tenant.Personal) {
+            return belowInSpace(own, reads, projectId, projects) { database, places ->
+                // A personal project stands below no project of a space, so no place is looked for among them.
+                readProjects(database, places.filterTo(mutableSetOf()) { shared.tenants.of(it) != Tenant.Personal })
+            }
+        }
         val none = RepositoryResult.Content(emptyList<SharedProject>())
         if (projects.any { it.id == projectId }) return none
         val personal = when (val read = personalProjects()) {

@@ -829,4 +829,13 @@ class MergedSubprojectPageTest {
             assertEquals(0, server.requests.count { it == "s1 POST /api/databases/s1-projects/query" })
         }
     }
+
+    @Test fun `a shared project placed under a personal project reads nothing of the personal tenant`() = runTest {
+        val server = sharedWithin("elsewhere")
+
+        val page = server.pageOfA(includeSubprojects = true)
+
+        assertEquals(listOf("tasks" to 1, "events" to 1, "files" to 1, "threads" to 1), page.counts)
+        assertEquals(emptyList(), server.requests.filter { it.startsWith("s2 ") || it.startsWith("$MINE POST") })
+    }
 }
