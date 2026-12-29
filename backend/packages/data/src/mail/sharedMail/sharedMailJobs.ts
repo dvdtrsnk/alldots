@@ -1,6 +1,6 @@
 // The two jobs a space runs for its kept mail: `sharedMailSettle` deletes the link each removed source left in its
 // member's personal tenant, takes out what only that source brought, and deletes the source; `sharedMailBytes` deletes
-// files no blob names. A move between two shared projects does the first of these itself for what it carries.
+// files no blob names. A move between two shared projects does what the first of these does, for the conversations it carries, before it moves.
 import type { Pool } from "pg";
 import { z } from "zod";
 import { currentTenantScope, runDetachedAsSystem, runInTenant, TenantScopeMissingError } from "@alldots/shared";

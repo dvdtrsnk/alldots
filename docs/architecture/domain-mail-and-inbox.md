@@ -978,8 +978,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   removed. `shared_mail_messages` records which member's source message each kept message stands for, and
   `content_error`. No route shows one member another member's source ids.
 - **A move between two shared projects** (`projectTransfer/insertBetween.ts`) makes a conversation the mover's. For every
-  project that moves at which a live source of another member showed it and the mover has no live source of their own, the
-  target gets a live source of the mover whose `source_thread_id` is the id of the kept thread itself; that equality is
+  project that moves at which a live source of another member showed it, the target gets a live source of the mover, next
+  to one of their own thread when they have one, whose `source_thread_id` is the id of the kept thread itself; that equality is
   what tells it from an added one, and a later move, a copy and a merge rename both. Every arriving message for which
   another member has a row in `shared_mail_messages`, or nobody has one, gets a row of the mover with the id of the
   message itself as `source_email_id` and the `content_error` a row of it had. Where the conversation folds into one

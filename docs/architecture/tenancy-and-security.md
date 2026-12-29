@@ -369,7 +369,9 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
 
 - **Lease.** A run takes the transfer for 5 minutes and renews the lease in the first statement of every transaction in
   which a step writes. That statement locks the row to the commit, so a run whose lease ended writes nothing more. The
-  system task `projectTransferSweep` queues every minute the unfinished transfers without a live lease.
+  system task `projectTransferSweep` queues every minute the unfinished transfers without a live lease. What a step does
+  through the code of mail or of notifications is written in transactions of that code, without the lease, as their jobs
+  and requests write it; the take-outs of mail a move between two shared projects finishes first are such work.
 - **Steps** (`projectTransfer/transferSteps.ts`). Each direction lists its `prepare` steps and its `move`, run while the
   transfer is `preparing`, and its `settle` steps, run once the move has written `settling`. A step may run again at any
   time. A direction without a `move` ends as `failed` with `move_missing`.

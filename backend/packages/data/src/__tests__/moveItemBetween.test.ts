@@ -1746,6 +1746,43 @@ describe("a take-out that a move between two shared projects would overtake", ()
     ]);
   });
 
+  it("of another project the move brought leaves the messages where the conversation is still shown", async () => {
+    const inner: string[] = [];
+    const world = await sharedProjectWithEditorMail(adminPool, pool, async (person, { subproject }) => {
+      for (const name of ["Seeds", "Tools"]) {
+        const project = await person.world.newProject({ name });
+        await person.world.addSubproject(subproject, project);
+        inner.push(project);
+      }
+    });
+    const [seeds, tools] = inner as [string, string];
+    const to = await secondShared(world.owner);
+    const theirs = await receiveMail(pool, world.account, { id: "seeds", day: 1 });
+    await receiveMail(pool, world.account, { id: "reply", day: 2, refs: ["seeds"] });
+    await world.add(theirs.threadId, seeds);
+    await world.add(theirs.threadId, tools);
+    // The owner's own thread of it holds the first message only.
+    const own = await receiveMail(pool, await addMailAccount(pool, world.owner), { id: "seeds", day: 1 });
+    await addKeptConversation(adminPool, pool, {
+      member: world.owner,
+      threadId: own.threadId,
+      spaceId: world.shared.spaceId,
+      projectId: seeds,
+    });
+    await moveOut(world.owner, world.subproject, to.project);
+    const [there] = await shownConversations(adminPool, to.shared.spaceId);
+    const takeOut = async (projectId: string) => {
+      await runInSpace(to.shared.spaceId, { userId: world.owner.userId, role: "owner" }, () =>
+        removeKeptThread(pool, { threadId: there!.thread, projectId }),
+      );
+      await runInTenant(to.shared.spaceId, () => handleSharedMailSettleTask(pool));
+      return shownConversations(adminPool, to.shared.spaceId);
+    };
+
+    expect(await takeOut(tools)).toMatchObject([{ projects: ["Seeds"], messages: 2 }]);
+    expect(await takeOut(seeds)).toEqual([]);
+  });
+
   it("that cannot be finished holds the move until the conversation is taken out of the project", async () => {
     const world = await sharedProjectWithEditorMail(adminPool, pool);
     const to = await secondShared(world.owner);
