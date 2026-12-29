@@ -510,7 +510,8 @@ internal class QueueReplayer(
                 val movedTo = outcome.answer.movedTo
                 // What the server stored is read as the tenant that answered has it.
                 val answering = if (movedTo == null) request else request.copy(space = movedTo.space)
-                val left = if (alone) answering.versionLeft(outcome.answer) else null
+                val personal = request.space == null && answering.space == null
+                val left = answering.versionLeft(outcome.answer, personal, alone)
                 val stored = answering.stored(outcome.answer).copy(movedTo = movedTo, left = left)
                 store.queue.complete(replaying.account, write, serverId, stored, unseen)?.let(publish)
                 waiters.complete(write.id, outcome.answer)

@@ -110,10 +110,11 @@ class MovedQueueTest : MovedItemsFixture() {
         return checkNotNull(parseJsonObject(answer.body)?.text("version")) { answer.body }
     }
 
-    private fun MovedServer.editByAnother(name: String? = null, description: String? = null) {
+    private fun MovedServer.editByAnother(name: String? = null, description: String? = null, status: String? = null) {
         val row = row(MOVED_TASK)
         name?.let { row.name = it }
         description?.let { row.values["description"] = it }
+        status?.let { row.values["status"] = it }
         row.version += 1
     }
 
@@ -127,6 +128,8 @@ class MovedQueueTest : MovedItemsFixture() {
         val second: String,
         val between: MovedServer.() -> Unit = {},
         val sharedBefore: Boolean = true,
+        /** What happens on the server while the two wait. */
+        val meanwhile: MovedServer.() -> Unit = {},
         val expectedName: String,
         val expectedStatus: String = "notDone",
     )
@@ -142,6 +145,16 @@ class MovedQueueTest : MovedItemsFixture() {
                 between = { share() },
                 sharedBefore = false,
                 expectedName = "Second",
+            ),
+            Two(
+                "the first one sent again over a change of the person's other device",
+                RENAMED,
+                TICKED,
+                between = { share() },
+                sharedBefore = false,
+                meanwhile = { editByAnother(description = "Mine elsewhere") },
+                expectedName = "First",
+                expectedStatus = "done",
             ),
             Two(
                 "another member changed another property between",
@@ -161,6 +174,7 @@ class MovedQueueTest : MovedItemsFixture() {
                 val version = device.change(case.first, "1")
                 device.change(case.second, version)
                 if (case.sharedBefore) server.share()
+                case.meanwhile(server)
                 server.afterWrite = { case.between(server) }
                 device.reconnect()
 
@@ -220,6 +234,23 @@ class MovedQueueTest : MovedItemsFixture() {
                 assertEquals(case.expectedName, server.row(MOVED_TASK).name, case.name)
             }
         }
+    }
+
+    @Test fun `a status another member set first is not the person's own`() = runTest {
+        val device = MovedDevice(this)
+        server.row(MOVED_TASK).values["status"] = "notDone"
+        device.schema(FIRST_SPACE)
+        device.disconnect()
+        device.layer.observed(UNANSWERED)
+        val version = device.change(TICKED, "1")
+        device.change(TICKED.replace("done", "notDone"), version)
+        server.share()
+        server.editByAnother(status = "done")
+        device.reconnect()
+
+        val refused = device.status().refused.single()
+        assertEquals(listOf("notDone" to "done"), refused.values.map { it.mine to it.theirs })
+        assertEquals("done", server.row(MOVED_TASK).values["status"])
     }
 
     private suspend fun TestScope.staleRename(theirs: String): MovedDevice {

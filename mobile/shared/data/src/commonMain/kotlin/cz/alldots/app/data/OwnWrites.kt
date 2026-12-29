@@ -70,14 +70,16 @@ internal fun QueuedWrite.seeing(replaced: Map<String, JsonElement>): QueuedWrite
 }
 
 /**
- * The version [answer] says this write left its item in, for a write made on a version alone: a change that names the one
- * it replaces, and a create nobody changed since. `null` for any other write, whose answer may hold what others wrote.
+ * The version [answer] says this write left its item in, when a later change may replace whatever the item holds there:
+ * a create or a change the [personal] tenant answered, and in a space one made on a version alone, which is a create
+ * nobody changed since or a change that names the version it replaces and went out [alone] on it. `null` for any other
+ * write, whose answer may hold what other members wrote.
  */
-internal fun ApiRequest.versionLeft(answer: ApiResponse.Success): String? {
+internal fun ApiRequest.versionLeft(answer: ApiResponse.Success, personal: Boolean, alone: Boolean): String? {
     val version = parseJsonObject(answer.body)?.text("version")
     return when (QueuedRoute.of(method, path)) {
-        QueuedRoute.CREATE_ITEM -> version?.takeIf { it == FIRST_VERSION }
-        QueuedRoute.PATCH_ITEM -> version?.takeIf { namedVersion() != null }
+        QueuedRoute.CREATE_ITEM -> version?.takeIf { personal || it == FIRST_VERSION }
+        QueuedRoute.PATCH_ITEM -> version?.takeIf { personal || (alone && namedVersion() != null) }
         else -> null
     }
 }
@@ -99,12 +101,13 @@ internal const val FIRST_VERSION = "1"
 
 /** What the acknowledged own writes of one item tell, in whichever tenant they are shown. */
 internal class Acknowledged(private val writes: List<SettledWrite>) {
-    /** The version the last of them left that had no one else's change under it ([SettledWrite.left]). */
+    /** The version the last of them that tells left ([SettledWrite.left]). */
     val version: String? get() = writes.lastOrNull { it.left != null }?.left
 
-    /** What the server stored for each of [keys] at the newest of them that tells. */
+    /** What the server stored for each of [keys] at the newest of them that tells, none for a key it only found set. */
     fun stored(keys: Set<String>): Map<String, JsonElement> = keys.mapNotNull { key ->
-        writes.asReversed().firstNotNullOfOrNull { it.storedValue(key, relation = false) ?: it.personal[key] }
+        writes.asReversed().filterNot { key in it.found }
+            .firstNotNullOfOrNull { it.storedValue(key, relation = false) ?: it.personal[key] }
             ?.let { key to it }
     }.toMap()
 }

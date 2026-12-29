@@ -217,7 +217,8 @@ internal class MovedServer {
     private fun schema(space: String?): String {
         val databases = listOf("tasks", "projects", "pages").joinToString(",") { key ->
             """{"databaseId":"${databaseId(key, space)}","key":"$key","name":"$key",""" +
-                """"properties":[{"id":"p-name-$key","key":"name","type":"text","name":"Name"}]}"""
+                """"properties":[{"id":"p-name-$key","key":"name","type":"text","name":"Name"},""" +
+                """{"id":"p-status-$key","key":"status","type":"text","name":"Status"}]}"""
         }
         return """{"tenant":{"timezone":"UTC","today":"2026-11-23"},"databases":[$databases]}"""
     }
