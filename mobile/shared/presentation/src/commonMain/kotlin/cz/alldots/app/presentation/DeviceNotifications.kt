@@ -70,9 +70,6 @@ sealed interface NotificationTarget {
     /** The approval request [approvalId] of the person's own tenant; with a [spaceId] one of that space. */
     data class Approval(val approvalId: String, val spaceId: String? = null) : NotificationTarget
 
-    /** The spaces the person belongs to and the invitations to them. */
-    data object Spaces : NotificationTarget
-
     /** The invitations to projects that wait for an answer. */
     data object ProjectInvitations : NotificationTarget
 
@@ -162,10 +159,9 @@ class DeviceNotifications internal constructor(
      * the invitations, a change of an event or an event's reminder opens the event, a task's reminder the task,
      * a notification whose link (`link_href`) names an approval request opens that request, one whose link is the
      * page of the project invitations, of a project (with its `id` and `space`) or of the projects opens those, one
-     * whose link is the page of the space invitations or of the spaces opens the spaces, and one whose link is the
-     * page of a task opens that task, and one whose link is the page of an item (with its `id`, `database` and, in a
-     * shared project, `space`) opens that item. An event, a task and a request are the ones of the space `space_id` names when
-     * it names one.
+     * whose link is the page of a task opens that task, and one whose link is the page of an item (with its `id`,
+     * `database` and, in a shared project, `space`) opens that item. An event, a task and a request are the ones of
+     * the space `space_id` names when it names one.
      * `null` for a notification that leads nowhere in particular.
      */
     fun target(payload: Map<String, String>): NotificationTarget? {
@@ -184,13 +180,13 @@ class DeviceNotifications internal constructor(
 
     /** Where the link [href] of a notification leads by its page; [spaceId] is the space of the task it names. */
     private fun pageTarget(href: String?, spaceId: String?): NotificationTarget? =
-        when (val page = linkParameter(href, PAGE)) {
+        when (linkParameter(href, PAGE)) {
             PROJECT_INVITATIONS_PAGE -> NotificationTarget.ProjectInvitations
             PROJECT_PAGE -> projectTarget(href)
             PROJECTS_PAGE -> NotificationTarget.Projects
             ITEM_PAGE -> itemTarget(href)
             TASK_PAGE -> linkParameter(href, ID)?.let { NotificationTarget.Task(it, spaceId) }
-            else -> NotificationTarget.Spaces.takeIf { page in SPACES_PAGES }
+            else -> null
         }
 
     /** A link to a project names both the project and its space. */
@@ -243,9 +239,6 @@ class DeviceNotifications internal constructor(
             val space = linkParameter(href, SPACE_PARAMETER)?.takeIf { it.isNotBlank() }
             return if (item == null || database == null) null else NotificationTarget.Item(item, database, space)
         }
-
-        /** The `page` of the links of the notifications about membership of a space. */
-        val SPACES_PAGES = setOf("space-invitations", "spaces")
     }
 }
 

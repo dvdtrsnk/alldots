@@ -16,7 +16,6 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
-import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.TaskLists
 import cz.alldots.app.domain.TaskRepository
@@ -51,6 +50,7 @@ data class TasksStart(
 )
 
 /** What the Tasks screen is made of: the task repository, its writes and the catalog of projects. */
+@Suppress("LongParameterList") // What the screen reads, writes and follows.
 internal class TasksDependencies(
     val tasks: TaskRepository,
     val items: ItemRepository,
@@ -59,17 +59,13 @@ internal class TasksDependencies(
     val habits: HabitsRepository,
     val undo: UndoCenter,
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
-    val access: SpaceAccess? = null,
-    val directory: SpaceDirectory? = null,
-    /**
-     * The tasks of the person's own tenant and of every shared project as one list; `null` for the list of one space.
-     */
-    val lists: TaskLists? = null,
+    /** The tasks of the person's own tenant and of every shared project as one list. */
+    val lists: TaskLists,
     /** The id of each space the person lost, once. */
     val lostSpaces: Flow<String> = emptyFlow(),
-    /** The server's changes to the items of the spaces, which every tab of the personal screen follows. */
+    /** The server's changes to the items of the spaces, which every tab follows. */
     val spaceChanges: Flow<Unit> = emptyFlow(),
-    /** Moves a task between tenants; `null` where there is one tenant only. */
+    /** Moves a task between tenants; `null` where the screen moves none. */
     val moves: ItemMoveRepository? = null,
     val tenants: ItemTenants = ItemTenants(),
     /** The signed-in person. */
@@ -83,8 +79,7 @@ internal class TasksDependencies(
  * the search and the hidden done tasks only change what is shown of it. Switching the tab keeps the list on screen
  * until the tasks of the new tab arrive. A task closed while done tasks are hidden stays a moment before it leaves. A
  * write shows at once and is undone with a notice when it fails; a newer load supersedes an older one, and so does
- * closing the screen. The personal screen lists the tasks of the person's own tenant and of every shared project as one
- * list; each task changes in the tenant that holds it, a viewer's takes nothing but a new place in the order, and a
+ * closing the screen. It lists the tasks of the person's own tenant and of every shared project as one list; each task changes in the tenant that holds it, a viewer's takes nothing but a new place in the order, and a
  * shared project that does not answer is named in the state while the others show. Choosing a project of another tenant
  * moves the task through [ItemMoveFlow], one task after another.
  */
@@ -95,16 +90,13 @@ class TasksViewModel internal constructor(
     start: TasksStart,
 ) : ScreenViewModel<TasksState, TasksAction, TasksEffect>(
     TasksState(
-        tab = start.tab.availableTo(dependencies),
+        tab = start.tab,
         hideDone = start.hideDone,
         projectId = start.projectId,
         includeSubprojects = start.includeSubprojects,
-        newTaskDate = start.tab.availableTo(dependencies).newTaskDate(today()),
-        inSpace = dependencies.access != null,
+        newTaskDate = start.tab.newTaskDate(today()),
     ),
 ) {
-    private var readOnly = dependencies.access?.readOnly?.value == true
-
     private var loaded: List<WorkItem> = emptyList()
     private var catalog = TasksCatalog()
 
@@ -159,10 +151,6 @@ class TasksViewModel internal constructor(
     }
 
     init {
-        followReadOnly(dependencies.access) { only ->
-            readOnly = only
-            update { it }
-        }
         load(Load.SCREEN)
         followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
             update { shaped(it.copy(habitsEnabled = enabled)) }
@@ -197,11 +185,11 @@ class TasksViewModel internal constructor(
 
     override val lifelong: (TasksState) -> TasksState
         get() = { state ->
-            state.copy(inSpace = dependencies.access != null, readOnly = readOnly, me = dependencies.me())
+            state.copy(me = dependencies.me())
         }
 
     override fun onAction(action: TasksAction) {
-        if (isClosed || drops(action)) return
+        if (isClosed) return
         when (action) {
             is TasksAction.SelectTab -> selectTab(action.tab)
             TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
@@ -234,9 +222,6 @@ class TasksViewModel internal constructor(
         }
     }
 
-    /** Whether the person can only read and [action] writes. */
-    private fun drops(action: TasksAction): Boolean = readOnly && action.writes()
-
     private fun confirmMove() {
         moveFlow?.confirm()
     }
@@ -246,49 +231,10 @@ class TasksViewModel internal constructor(
         moveFlow?.dismiss()
     }
 
-    /** Shows [tab]; the list of the tasks assigned to the person belongs to a space only. */
     private fun selectTab(tab: TasksTab) {
-        val current = state.value
-        if (tab == current.tab || tab.availableTo(dependencies) != tab) return
+        if (tab == state.value.tab) return
         update { it.copy(tab = tab, newTaskDate = tab.newTaskDate(today())) }
         load(Load.TAB)
-    }
-
-    /** Whether [this] creates, edits, deletes or moves a task: a member who can only read has none of them. */
-    private fun TasksAction.writes(): Boolean = when (this) {
-        is TasksAction.SelectTab,
-        TasksAction.ToggleHideDone,
-        is TasksAction.SetProject,
-        is TasksAction.SetFlaggedOnly,
-        is TasksAction.SetHabitsOnly,
-        is TasksAction.SetIncludeSubprojects,
-        TasksAction.ClearFilters,
-        TasksAction.Retry,
-        TasksAction.Refresh,
-        is TasksAction.Search,
-        is TasksAction.OpenDetails,
-        TasksAction.DismissNotice,
-        is TasksAction.SetAssignedToMeOnly,
-        TasksAction.DismissMove,
-        -> false
-        is TasksAction.SetAssignees,
-        TasksAction.ConfirmMove,
-        is TasksAction.ToggleDone,
-        is TasksAction.SkipTask,
-        is TasksAction.Rename,
-        is TasksAction.SetNotes,
-        is TasksAction.FlagTask,
-        is TasksAction.DeleteTask,
-        is TasksAction.DeleteTasks,
-        is TasksAction.Batch,
-        is TasksAction.IndentTask,
-        is TasksAction.OutdentTask,
-        is TasksAction.Reschedule,
-        is TasksAction.MoveToProject,
-        is TasksAction.MoveTask,
-        is TasksAction.MoveTasks,
-        is TasksAction.Add,
-        -> true
     }
 
     /** While Habits is off no row is marked and the habit filter is off with it, whatever it was set to. */
@@ -533,7 +479,7 @@ class TasksViewModel internal constructor(
     private fun keep(current: WorkItem, edit: TaskWrite, stored: WorkItem) {
         answered.record(current.id, edit.change, stored)
         // A target set in a space leaves the version as it is, also when the space refuses it later.
-        val inSpace = dependencies.access != null || current.tenant != Tenant.Personal
+        val inSpace = current.tenant != Tenant.Personal
         val unversioned = edit.change is ItemChange.OneTarget && inSpace
         written.record(current.id, current.version.takeUnless { unversioned }, stored)
         val latest = loaded.named(current.id)?.takeIf { pendingWrites > 0 }
@@ -768,22 +714,9 @@ private suspend fun TasksDependencies.fetch(
     }
     return prepared.then { ready ->
         val habitSeries = if (habitsEnabled) habits.runningSeries() else emptySet()
-        val assignee = if (tab == TasksTab.ASSIGNED_TO_ME) {
-            directory?.me ?: return@then RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
-        } else {
-            null
-        }
-        if (lists != null && assignee == null) {
-            lists.list(tab.scope()).map { Fetched(ready, it.tasks, habitSeries, it.unavailableProjects) }
-        } else {
-            tasks.tasks(tab.scope(), assignee).map { Fetched(ready, it, habitSeries) }
-        }
+        lists.list(tab.scope()).map { Fetched(ready, it.tasks, habitSeries, it.unavailableProjects) }
     }
 }
-
-/** [this], or the list of everything when it is the tasks assigned to the person and there is no space directory. */
-private fun TasksTab.availableTo(dependencies: TasksDependencies): TasksTab =
-    if (this == TasksTab.ASSIGNED_TO_ME && dependencies.directory == null) TasksTab.ALL else this
 
 private const val LINGER_MILLIS = 1_500L
 
@@ -793,7 +726,7 @@ private const val UNDO_MILLIS = 5_000L
 private fun TasksTab.scope(): TaskScope = when (this) {
     TasksTab.TODAY -> TaskScope.TODAY
     TasksTab.PLANNED -> TaskScope.PLANNED
-    TasksTab.ALL, TasksTab.ASSIGNED_TO_ME -> TaskScope.ALL
+    TasksTab.ALL -> TaskScope.ALL
 }
 
 /**

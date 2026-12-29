@@ -105,8 +105,7 @@ private extension CalendarNewItemView {
 
     var calendarMenu: some View {
         Menu {
-            // A calendar of a shared project is chosen with its project.
-            ForEach(Array(store.state.groups.filter { $0.space == nil }.enumerated()), id: \.offset) { _, group in
+            ForEach(Array(store.state.groups.enumerated()), id: \.offset) { _, group in
                 Section(title(of: group)) {
                     ForEach(group.calendars) { calendar in
                         Button { form.calendarId = calendar.id } label: {

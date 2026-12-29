@@ -119,7 +119,7 @@ test("only the Apple UI tests command runs against a test server", () => {
 
 describe("a command that needs the test server", () => {
   const command = { name: UI_TESTS, cwd: "/apple", argv: ["xcodebuild", "test"], device: "ios", uiServer: true, env: { KEPT: "yes" } };
-  const values = { serverUrl: "http://127.0.0.1:4100", email: "e@x.test", password: "p", spaceName: "UI test space" };
+  const values = { serverUrl: "http://127.0.0.1:4100", email: "e@x.test", password: "p", sharedProjectName: "UI test shared project" };
   const scratch = () => join(mkdtempSync(join(tmpdir(), "check-changed-test-")), "log");
 
   test("runs after the server started, with its values in TEST_RUNNER_ variables, and stops it after a pass", async () => {
@@ -136,7 +136,7 @@ describe("a command that needs the test server", () => {
           TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL: values.serverUrl,
           TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL: values.email,
           TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD: values.password,
-          TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME: values.spaceName,
+          TEST_RUNNER_ALLDOTS_UI_TEST_SHARED_PROJECT_NAME: values.sharedProjectName,
         });
         return { passed: true, reason: "" };
       },

@@ -13,7 +13,6 @@ import cz.alldots.app.domain.SpaceInvitationOffer
 import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceMemberState
 import cz.alldots.app.domain.SpaceOutcome
-import cz.alldots.app.domain.SpaceProfileChange
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
@@ -33,24 +32,6 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
 
     override suspend fun spaces(): RepositoryResult<List<Space>> =
         api.send(HttpMethod.Get, "/api/spaces").decode<SpacesDto>().then { dto -> dto.spaces.mapAll { it.toSpace() } }
-
-    override suspend fun create(name: String): RepositoryResult<SpaceOutcome<Space>> =
-        api.send(HttpMethod.Post, "/api/spaces", body = buildJsonObject { put("name", name) }.toString())
-            .spaceOutcome { decode<SpaceAnswerDto>().then { it.space.readSpace() } }
-
-    override suspend fun update(spaceId: String, change: SpaceProfileChange): RepositoryResult<SpaceOutcome<Space>> {
-        val body = buildJsonObject {
-            change.name?.let { put("name", it) }
-            change.timezone?.let { put("timezone", it) }
-            change.locale?.let { put("locale", it) }
-        }
-        return api.send(HttpMethod.Patch, "/api/spaces/$spaceId", body = body.toString())
-            .spaceOutcome { decode<SpaceAnswerDto>().then { it.space.readSpace() } }
-    }
-
-    override suspend fun delete(spaceId: String, name: String): RepositoryResult<SpaceOutcome<Unit>> =
-        api.send(HttpMethod.Delete, "/api/spaces/$spaceId", body = buildJsonObject { put("name", name) }.toString())
-            .spaceOutcome { ignoreBody() }
 
     override suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
         membersIn(api.send(HttpMethod.Get, membersPath(spaceId)))
@@ -146,13 +127,11 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
         api.send(HttpMethod.Get, "/api/space-invitations").decode<SpaceInvitationOffersDto>()
             .then { dto -> dto.invitations.mapAll { it.toOffer() } }
 
-    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation?>> {
-        val accepted = api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/accept")
-            // The server accepted whatever its body says, so one the app cannot read only names no project.
-            .spaceOutcome {
-                ignoreBody().map { (decode<SpaceAcceptanceDto>() as? RepositoryResult.Content)?.value?.toAccepted() }
-            }
-        if (accepted.isDone()) api.spaces.refresh()
+    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation>> {
+        val answer = api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/accept")
+        val accepted = answer.spaceOutcome { decode<SpaceAcceptanceDto>().map { it.toAccepted() } }
+        // The server accepted whatever its body says, so one the app cannot read still changes the list.
+        if (answer is ApiResponse.Success) api.spaces.refresh()
         forgetIfRefused(accepted)
         return accepted
     }
@@ -184,9 +163,6 @@ internal fun <T, R : Any> List<T>.mapAll(transform: (T) -> R?): RepositoryResult
 private fun RepositoryResult<SpaceOutcome<*>>.isDone(): Boolean =
     this is RepositoryResult.Content && value is SpaceOutcome.Done
 
-private fun SpaceDto.readSpace(): RepositoryResult<Space> =
-    toSpace()?.let { RepositoryResult.Content(it) } ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
-
 internal fun SpaceRole.wireName(): String = when (this) {
     SpaceRole.OWNER -> "owner"
     SpaceRole.EDITOR -> "editor"
@@ -208,7 +184,7 @@ private fun String.toMemberState(): SpaceMemberState? = when (this) {
 }
 
 private fun SpaceDto.toSpace(): Space? =
-    role.toRole()?.let { Space(id, it, timezone, name, locale, project?.toProject()) }
+    role.toRole()?.let { Space(id, it, timezone, project.toProject()) }
 
 private fun SpaceMemberDto.toMember(): SpaceMember? {
     val memberRole = role.toRole()

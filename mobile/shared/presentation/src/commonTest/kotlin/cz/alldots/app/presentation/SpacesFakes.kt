@@ -14,19 +14,17 @@ import cz.alldots.app.domain.SpaceInvitationOffer
 import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceMemberState
 import cz.alldots.app.domain.SpaceOutcome
-import cz.alldots.app.domain.SpaceProfileChange
 import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.SpacesRepository
-import kotlinx.coroutines.CancellationException
 
-val FAMILY = Space("s1", SpaceRole.OWNER, "Europe/Prague", "Rodina", "cs")
-val TEAM = Space("s2", SpaceRole.VIEWER, "UTC", "Tým", "en")
+val FAMILY = Space("s1", SpaceRole.OWNER, "Europe/Prague", SpaceProject("p-s1", "Rodina"))
+val TEAM = Space("s2", SpaceRole.VIEWER, "UTC", SpaceProject("p-s2", "Tým"))
 
 fun member(id: String, name: String, role: SpaceRole, state: SpaceMemberState = SpaceMemberState.ACTIVE) =
     SpaceMember(id, name, "$id@example.com", role, state)
 
-fun offer(id: String, space: String = "Klub", project: SpaceProject? = null) =
-    SpaceInvitationOffer(id, space, "Jana", SpaceRole.EDITOR, "c", "e", project)
+fun offer(id: String, project: SpaceProject = SpaceProject("p-$id", "Klub")) =
+    SpaceInvitationOffer(id, "Jana", SpaceRole.EDITOR, "c", "e", project)
 
 /**
  * A server that keeps the spaces in memory and does what the real one does with each write. [refusal] and [failure]
@@ -46,7 +44,6 @@ class FakeSpaces(
         listOf(SpaceInvitation("i1", "a@example.com", SpaceRole.EDITOR, "c", "e")),
 ) : SpacesRepository {
     var feedLink = SpaceFeedLink(active = false, createdAt = null)
-    var feedLinkRead: RepositoryResult<SpaceOutcome<SpaceFeedLink>>? = null
     var writeThrough = false
     var connectedEvents = 0
     var offersFailure: FailureKind? = null
@@ -60,8 +57,6 @@ class FakeSpaces(
     var spacesStep: (suspend () -> RepositoryResult<List<Space>>)? = null
     val writes = mutableListOf<String>()
     private var feedLinkMade = 0
-    var spaceReadCancellations = 0
-        private set
 
     private fun <T> write(call: String, apply: () -> T): RepositoryResult<SpaceOutcome<T>> {
         writes += call
@@ -75,33 +70,8 @@ class FakeSpaces(
     }
 
     override suspend fun spaces(): RepositoryResult<List<Space>> {
-        val step = spacesStep ?: return RepositoryResult.Content(spaces.sortedBy { it.name })
-        return try {
-            step()
-        } catch (cancelled: CancellationException) {
-            spaceReadCancellations += 1
-            throw cancelled
-        }
-    }
-
-    override suspend fun create(name: String) = write("create $name") {
-        Space("new-${spaces.size}", SpaceRole.OWNER, "UTC", name, "en").also { spaces = spaces + it }
-    }
-
-    override suspend fun update(spaceId: String, change: SpaceProfileChange) = write("update $spaceId $change") {
-        val changed = spaces.first { it.id == spaceId }.let {
-            it.copy(
-                name = change.name ?: it.name,
-                timezone = change.timezone ?: it.timezone,
-                locale = change.locale ?: it.locale,
-            )
-        }
-        spaces = spaces.map { if (it.id == spaceId) changed else it }
-        changed
-    }
-
-    override suspend fun delete(spaceId: String, name: String) = write("delete $spaceId $name") {
-        spaces = spaces.filterNot { it.id == spaceId }
+        val step = spacesStep ?: return RepositoryResult.Content(spaces.sortedBy { it.project.name })
+        return step()
     }
 
     override suspend fun members(spaceId: String): RepositoryResult<SpaceOutcome<List<SpaceMember>>> =
@@ -147,7 +117,7 @@ class FakeSpaces(
     }
 
     override suspend fun feedLink(spaceId: String): RepositoryResult<SpaceOutcome<SpaceFeedLink>> =
-        feedLinkRead ?: RepositoryResult.Content(SpaceOutcome.Done(feedLink))
+        RepositoryResult.Content(SpaceOutcome.Done(feedLink))
 
     override suspend fun replaceFeedLink(spaceId: String) = write("feedLink $spaceId") {
         feedLinkMade += 1
@@ -177,11 +147,11 @@ class FakeSpaces(
         return offersFailure?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(offers)
     }
 
-    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation?>> {
+    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation>> {
         acceptGate?.invoke()
         return answer("accept $invitationId", invitationId) { found ->
-            spaces = spaces + Space("from-$invitationId", found.role, "UTC", found.spaceName, "cs", found.project)
-            found.project?.let { AcceptedInvitation("from-$invitationId", it) }
+            spaces = spaces + Space("from-$invitationId", found.role, "UTC", found.project)
+            AcceptedInvitation("from-$invitationId", found.project)
         }
     }
 

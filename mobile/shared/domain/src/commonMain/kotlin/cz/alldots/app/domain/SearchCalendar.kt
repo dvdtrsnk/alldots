@@ -28,7 +28,7 @@ class SearchCalendar(private val search: SearchEverywhere, private val zones: Sp
             when (val found = search(text, scope)) {
                 is RepositoryResult.Failure -> return found
                 is RepositoryResult.Content -> {
-                    found.value.unavailableSpaces.associateTo(unavailable) { it.id to it.shownName }
+                    found.value.unavailableSpaces.associateTo(unavailable) { it.id to it.project.name }
                     matches += found.value.groups.filter { it.type == scope }.flatMap { it.results }
                         .mapNotNull { result -> result.calendarEntry(kind)?.let { result to it } }
                 }

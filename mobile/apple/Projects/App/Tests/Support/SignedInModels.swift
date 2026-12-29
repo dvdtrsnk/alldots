@@ -193,12 +193,6 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeInternetAccounts() -> any InternetAccountsScreenModel { real.makeInternetAccounts() }
 
-    func makeSpaces() -> any SpacesScreenModel { real.makeSpaces() }
-
-    func makeSpaceSettings(spaceId: String) -> any SpaceSettingsScreenModel {
-        real.makeSpaceSettings(spaceId: spaceId)
-    }
-
     func makeProjectSharing(projectId: String) -> any ProjectSharingScreenModel {
         scriptedProjectSharing ?? real.makeProjectSharing(projectId: projectId)
     }

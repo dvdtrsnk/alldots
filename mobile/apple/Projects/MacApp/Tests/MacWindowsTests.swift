@@ -119,8 +119,6 @@ final class MacWindowsTests: XCTestCase {
         }
         notifications.openTarget(.approval(id: "a", spaceId: "s1"))
         XCTAssertEqual(model.current.destination, .semp(.approvals))
-        notifications.openTarget(.spaces)
-        XCTAssertEqual(model.current.destination, .semp(.approvals))
         window.close()
     }
 

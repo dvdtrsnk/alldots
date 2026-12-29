@@ -106,7 +106,8 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
                         (read as? RepositoryResult.Content)?.let { put(space.id, it.value) }
                     }
                 }
-                val unavailable = spaces.filter { it.second is RepositoryResult.Failure }.map { it.first.named() }
+                val unavailable = spaces.filter { it.second is RepositoryResult.Failure }
+                    .map { SempApprovalSpace(it.first.id, it.first.project.name) }
                 val spacesRead = if (listed is RepositoryResult.Content) rests.keys.filterNotNull().toSet() else null
                 merged(rests).copy(unavailableSpaces = unavailable, readSpaces = spacesRead)
             }
@@ -165,9 +166,7 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
 val SempApproval.listedAt: String get() = decidedAt ?: requestedAt
 
 private fun SempApproval.of(space: Space?): SempApproval =
-    if (space == null) this else copy(space = space.named())
-
-private fun Space.named() = SempApprovalSpace(id, project?.name ?: name)
+    if (space == null) this else copy(space = SempApprovalSpace(space.id, space.project.name))
 
 /**
  * How many requests of all the [tenants] wait for the person's decision. A space whose count cannot be read adds

@@ -15,6 +15,7 @@ import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.SharedProjectPlace
 import cz.alldots.app.domain.SharedProjectsRepository
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.Tenant
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
@@ -51,7 +52,7 @@ private fun shared(
     role: SpaceRole = SpaceRole.EDITOR,
     places: Map<String, List<String>> = emptyMap(),
 ): SharedProject = SharedProject(
-    Space(spaceId, role, "UTC", id, "en"),
+    Space(spaceId, role, "UTC", SpaceProject("p-$spaceId", id)),
     id,
     id,
     places.mapValues { SharedProjectPlace(it.key, spaceId, it.value, null) } +
@@ -80,7 +81,8 @@ class MergedCatalogRepositoryTest {
         when {
             path == "/api/spaces" -> json(
                 """{"spaces":[${listed.joinToString(",") {
-                    """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en"}"""
+                    """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en",""" +
+                        """"project":{"id":"p-$it","name":"S"}}"""
                 }}]}""",
             )
             space in failing || (space == null && "personal" in failing) ->

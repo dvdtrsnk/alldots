@@ -37,7 +37,6 @@ final class DeviceNotificationsTests: XCTestCase {
         XCTAssertEqual(SharedDeviceNotifications.target(task), .task(id: "t1"))
         XCTAssertEqual(SharedDeviceNotifications.target(spaceTask), .task(id: "t2", spaceId: "s1"))
         XCTAssertEqual(SharedDeviceNotifications.target(SharedSDK.NotificationTargetInvitations.shared), .invitations)
-        XCTAssertEqual(SharedDeviceNotifications.target(SharedSDK.NotificationTargetSpaces.shared), .spaces)
         XCTAssertEqual(
             SharedDeviceNotifications.target(SharedSDK.NotificationTargetProjectInvitations.shared),
             .projectInvitations
@@ -181,8 +180,8 @@ final class DeviceNotificationsTests: XCTestCase {
             .event(id: "e2", spaceId: "s1")
         )
         XCTAssertEqual(notifications.target(of: ["invitation_id": "i1"]), .invitations)
-        XCTAssertEqual(notifications.target(of: ["link_href": "/?page=spaces"]), .spaces)
-        XCTAssertEqual(notifications.target(of: ["link_href": "?page=space-invitations"]), .spaces)
+        XCTAssertNil(notifications.target(of: ["link_href": "/?page=spaces"]))
+        XCTAssertNil(notifications.target(of: ["link_href": "?page=space-invitations"]))
         XCTAssertEqual(notifications.target(of: ["link_href": "?page=project-invitations"]), .projectInvitations)
         XCTAssertEqual(
             notifications.target(of: ["link_href": "?page=project&id=p1&space=s1"]),

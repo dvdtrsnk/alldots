@@ -32,8 +32,7 @@ public final class SharedDeviceNotifications {
                 sleepAlarmLedger: DefaultsSleepAlarmLedger(),
                 wakeStorage: DefaultsWakeStorage(),
                 appPreferencesStorage: DefaultsAppPreferencesStorage(),
-                dataDirectory: OfflineDirectory.path(),
-                offersSpaces: true
+                dataDirectory: OfflineDirectory.path()
             )
         case .memory:
             SharedDeviceNotifications.memorySDK(wakeStorage: SharedSDK.InMemoryWakeStorage())
@@ -66,8 +65,7 @@ public final class SharedDeviceNotifications {
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
             wakeStorage: wakeStorage,
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
-            dataDirectory: nil,
-            offersSpaces: true
+            dataDirectory: nil
         )
     }
 }
@@ -205,7 +203,6 @@ extension SharedDeviceNotifications {
         case .event(let event): .event(id: event.eventId, spaceId: event.spaceId)
         case .task(let task): .task(id: task.taskId, spaceId: task.spaceId)
         case .invitations: .invitations
-        case .spaces: .spaces
         case .projectInvitations: .projectInvitations
         case .project(let project): .project(id: project.projectId, spaceId: project.spaceId)
         case .projects: .projects

@@ -109,8 +109,6 @@ extension AppScene {
         switch destination {
         case .pending, .profile, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .projectSharing:
             ShellDestination(destination: destination, composition: composition)
-        case .space(let spaceId, let name, let tab):
-            SpaceDestination(spaceId: spaceId, name: name, tab: tab, composition: composition)
         case .tasks(let start, let tab, let space):
             TasksDestination(start: start, tab: tab, space: space, composition: composition)
         case .details(let target): Self.detailsView(target, composition: composition)
@@ -172,7 +170,7 @@ extension AppScene {
                 makeModel: { composition.models.makeCalendarAgenda(from: $0) },
                 router: composition.calendarRouter
             )
-        case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
+        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
              .sleepNight, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMail,
              .projectMailThread, .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus,
              .appBlockingSettings, .recordings, .transcript, .habits,
@@ -233,7 +231,7 @@ extension AppScene {
             AnyView(
                 MailScreenFactory.projectSignals { composition.models.makeProjectMailSignals(projectId: projectId) }
             )
-        case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
+        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
              .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempSpaceRun,
              .sempStatus, .appBlockingSettings, .recordings, .transcript, .calendarAgenda, .habits, .projectSharing:
             AnyView(EmptyView())

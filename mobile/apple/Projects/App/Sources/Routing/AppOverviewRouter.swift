@@ -3,22 +3,18 @@ import Foundation
 import OverviewFeature
 
 /// Routes of the Overview feature, on the stack of `tab`. Screens that later waves build open as a notice that names
-/// what was asked for, so that no row is a dead end; the profile opens as a sheet. The router of a shared space's
-/// overview opens the tasks, the recordings, the projects and the collections of that space, and nothing else: a space
-/// has no Inbox, mail, habits, finance, search or profile, so those routes do nothing there.
+/// what was asked for, so that no row is a dead end; the profile opens as a sheet.
 @MainActor
 final class AppOverviewRouter {
 
     // MARK: - Dependencies
     private let context: NavigationContext
     private let tab: AppTab
-    private let space: String?
 
     // MARK: - Init
-    init(context: NavigationContext, tab: AppTab = .overview, space: String? = nil) {
+    init(context: NavigationContext, tab: AppTab = .overview) {
         self.context = context
         self.tab = tab
-        self.space = space
     }
 }
 
@@ -26,10 +22,6 @@ final class AppOverviewRouter {
 extension AppOverviewRouter: OverviewRouting {
 
     func show(_ target: OverviewTarget) {
-        if space != nil {
-            showInSpace(target)
-            return
-        }
         switch target {
         case .profile: context.presentSheet(.profile(), from: tab)
         case .inbox: context.showInbox(in: tab)
@@ -39,7 +31,6 @@ extension AppOverviewRouter: OverviewRouting {
         case .habits: context.push(.habits(tab: tab), in: tab)
         case .tasks: context.showTasks(TasksStart(), in: tab)
         case .finance: pending(String(localized: "pending.finance"))
-        case .space: break
         case .allProjects:
             context.push(.collection(.whole(databaseKey: "projects", databaseId: nil), tab: tab), in: tab)
         case .project(let id, let spaceId):
@@ -53,7 +44,6 @@ extension AppOverviewRouter: OverviewRouting {
     }
 
     func showSearchResult(_ link: SearchResultLink) {
-        guard space == nil else { return }
         let owner = link.spaceId
         switch (link.type, link.itemId) {
         case (.task, let id?): context.showDetails(kind: .task, id: id, from: tab, space: owner)
@@ -85,30 +75,5 @@ private extension AppOverviewRouter {
 
     func pending(_ title: String) {
         context.push(.pending(title: title), in: tab)
-    }
-
-    /// The rows of a space's overview: what a space offers opens in that space.
-    func showInSpace(_ target: OverviewTarget) {
-        switch target {
-        case .tasks: context.showTasks(TasksStart(), in: tab, space: space)
-        case .allProjects:
-            context.push(
-                .collection(.whole(databaseKey: "projects", databaseId: nil), tab: tab, space: space),
-                in: tab
-            )
-        case .project(let id, _):
-            context.push(.collectionItem(itemId: id, databaseKey: "projects", tab: tab, space: space), in: tab)
-        case .collection(let ownerModuleId, let databaseId):
-            context.push(
-                .collection(
-                    .whole(databaseKey: nil, databaseId: databaseId, ownerModuleId: ownerModuleId),
-                    tab: tab,
-                    space: space
-                ),
-                in: tab
-            )
-        case .recordings: context.push(.recordings(tab: tab, space: space), in: tab)
-        case .inbox, .mail, .habits, .finance, .appBlocking, .profile, .space: break
-        }
     }
 }

@@ -76,7 +76,6 @@ extension SharedNewItemScreenModel {
                 repeat: draft.repeatRule.shared,
                 flagged: draft.flagged,
                 repeatEnd: draft.repeatEnd,
-                spaceId: draft.spaceId,
                 projectId: draft.projectId,
                 assignees: draft.assignees
             )

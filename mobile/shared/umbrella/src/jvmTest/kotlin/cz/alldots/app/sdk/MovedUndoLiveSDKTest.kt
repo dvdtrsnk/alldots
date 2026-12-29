@@ -31,7 +31,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -212,7 +211,7 @@ class MovedUndoLiveSDKTest {
     private val closers = mutableListOf<() -> Unit>()
     private var server: MovingServer? = null
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
         closers.forEach { it() }
@@ -246,12 +245,13 @@ class MovedUndoLiveSDKTest {
         )
         val status = sdk.sync.statusViewModel().also { closers += { it.closeAndJoin() } }
         val content = from?.let(sdk::space)
-        val shown = content?.tasksViewModel({ "2026-12-10" }, TasksStart())
-        val list = shown ?: sdk.tasksViewModel({ "2026-12-10" }, TasksStart())
+        val list = sdk.tasksViewModel({ "2026-12-10" }, TasksStart())
         closers += { list.closeAndJoin() }
         val editor = (content?.noteEditor ?: sdk.noteEditor)
             .noteEditorViewModel(NoteEditorSource.Page(PAGE, false)).also { closers += { it.closeAndJoin() } }
-        withTimeout(WAIT_MILLIS) { list.state.first { it.phase == TasksPhase.CONTENT } }
+        until({
+            "list ${list.state.value.phase} ${list.state.value.failure} ${server.unknown}"
+        }) { list.state.value.phase == TasksPhase.CONTENT }
         until({ "editor ${server.unknown}" }) { editor.state.value.phase == NoteEditorPhase.CONTENT }
         val stored = CopyOnWriteArrayList<Any>()
         val failed = CopyOnWriteArrayList<FailureKind>()

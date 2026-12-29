@@ -96,7 +96,7 @@ class SempViewModelFactory(
             approvalFlow(),
             now,
         )
-        return SempThreadViewModel(origin, session, services, lostSpaces, tenants)
+        return SempThreadViewModel(origin, session, services, lostSpaces)
     }
 
     fun chatsViewModel(): SempChatsViewModel = SempChatsViewModel(

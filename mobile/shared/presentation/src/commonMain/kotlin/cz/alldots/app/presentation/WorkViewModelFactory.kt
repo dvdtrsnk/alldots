@@ -6,7 +6,6 @@ import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.EventBindingRepository
 import cz.alldots.app.domain.EventMergeRepository
-import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
@@ -15,9 +14,11 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.TaskList
 import cz.alldots.app.domain.TaskLists
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.map
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.merge
@@ -59,13 +60,12 @@ class WorkViewModelFactory(
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     access: SpaceAccess? = null,
     private val directory: SpaceDirectory? = null,
-    lists: TaskLists? = null,
+    lists: TaskLists = TaskLists { scope -> tasks.tasks(scope).map { TaskList(it) } },
     tenants: ItemTenants = ItemTenants(),
     me: () -> String? = { null },
     directoryOf: (String) -> SpaceDirectory? = { null },
     lostSpaces: Flow<String> = emptyFlow(),
     spaceChanges: Flow<Unit> = emptyFlow(),
-    sharing: EventSharing? = null,
     bindings: EventBindingRepository? = null,
     merges: EventMergeRepository? = null,
     foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
@@ -80,13 +80,10 @@ class WorkViewModelFactory(
         details.habits,
         undo,
         enabledAppModules,
-        access,
-        directory,
         lists,
         lostSpaces,
         spaceChanges,
-        // The list of one space moves nothing to another tenant.
-        lists?.let { choices?.moves },
+        choices?.moves,
         tenants,
         me,
         directoryOf,
@@ -101,7 +98,6 @@ class WorkViewModelFactory(
             enabledAppModules,
             access,
             directory,
-            sharing,
             bindings,
             merges,
             foreignZone,

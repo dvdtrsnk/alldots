@@ -57,17 +57,10 @@ final class MemberFormattingTests: XCTestCase {
     }
 
     // MARK: - Tabs
-    func testAssignedToMeIsOfferedOnlyInASpace() {
-        XCTAssertEqual(TasksTab.offered(inSpace: false), [.today, .planned, .all])
-        XCTAssertEqual(TasksTab.offered(inSpace: true), [.today, .planned, .all, .assignedToMe])
-    }
-
     func testEveryTabHasATitleAndAnIdentifier() {
         for tab in TasksTab.allCases {
             XCTAssertFalse(tab.title.isEmpty)
             XCTAssertFalse(tab.identifier.isEmpty)
         }
-        XCTAssertEqual(TasksTab.assignedToMe.title, "Assigned to me")
-        XCTAssertEqual(TasksTab.assignedToMe.identifier, "assignedToMe")
     }
 }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -207,6 +208,7 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
         val vm = tasks()
         val row = vm.rows().first { it.id == "v" }
         assertTrue(row.readOnly)
+        assertFalse(vm.rows().first { it.id == "own" }.readOnly)
         assertEquals(false, row.canDelete)
 
         vm.onAction(TasksAction.ToggleDone("v"))

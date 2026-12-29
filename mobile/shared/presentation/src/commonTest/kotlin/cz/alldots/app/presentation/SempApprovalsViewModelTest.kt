@@ -456,7 +456,7 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
         personal.decideAnswer = RepositoryResult.Content(sempApproval(status = SempApprovalStatus.REJECTED))
         val vm = sempFactory(approvals = personal, spaces = spaces).approvalsViewModel(null, null)
         runCurrent()
-        assertEquals(listOf(OWNED_TEAM.name), vm.state.value.unavailableSpaces)
+        assertEquals(listOf(OWNED_TEAM.project.name), vm.state.value.unavailableSpaces)
         vm.onAction(SempApprovalsAction.Decide("ap1", approve = false))
         runCurrent()
         val lists = personal.listCalls.size

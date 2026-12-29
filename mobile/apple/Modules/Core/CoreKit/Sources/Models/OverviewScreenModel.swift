@@ -53,24 +53,10 @@ public struct OverviewCollection: Equatable, Sendable, Identifiable {
     }
 }
 
-/// A shared space of the person, listed below the rows of the personal overview.
-public struct OverviewSpace: Equatable, Sendable, Identifiable {
-
-    public let id: String
-    public let name: String
-
-    public init(id: String, name: String) {
-        self.id = id
-        self.name = name
-    }
-}
-
 /// What the overview shows once it is loaded. `refreshing` is true while a pull to refresh reloads it.
 /// `transcriptsEnabled` is whether the Transcripts app module is switched on, which the Recordings row depends on.
 /// `financeEnabled` is whether the Finance app module is switched on, which the Finance row depends on.
 /// `habitsEnabled` and `appBlockingEnabled` are the same for the Habits and App blocking app modules and their rows.
-/// `spaces` are the shared spaces below the rows of the personal overview; `inSpace` is whether this overview is the
-/// one of a space, which has no Inbox, mail, search, habits, recordings or profile.
 public struct OverviewContent: Equatable, Sendable {
 
     public var refreshing: Bool
@@ -90,8 +76,6 @@ public struct OverviewContent: Equatable, Sendable {
     public var financeEnabled: Bool
     public var habitsEnabled: Bool
     public var appBlockingEnabled: Bool
-    public var spaces: [OverviewSpace]
-    public var inSpace: Bool
     /// The names of the shared projects that could not be read.
     public var unavailableProjects: [String]
 
@@ -111,8 +95,6 @@ public struct OverviewContent: Equatable, Sendable {
         financeEnabled: Bool = false,
         habitsEnabled: Bool = false,
         appBlockingEnabled: Bool = false,
-        spaces: [OverviewSpace] = [],
-        inSpace: Bool = false,
         unavailableProjects: [String] = []
     ) {
         self.refreshing = refreshing
@@ -130,8 +112,6 @@ public struct OverviewContent: Equatable, Sendable {
         self.financeEnabled = financeEnabled
         self.habitsEnabled = habitsEnabled
         self.appBlockingEnabled = appBlockingEnabled
-        self.spaces = spaces
-        self.inSpace = inSpace
         self.unavailableProjects = unavailableProjects
     }
 }
@@ -158,8 +138,6 @@ public enum OverviewTarget: Equatable, Sendable {
     case allProjects
     case project(id: String, spaceId: String? = nil)
     case collection(ownerModuleId: String, databaseId: String)
-    /// The overview of the shared space `id`.
-    case space(id: String)
 }
 
 public enum OverviewAction: Equatable, Sendable {

@@ -22,16 +22,17 @@ import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.SharedProjectPlace
 import cz.alldots.app.domain.SharedProjectsRepository
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.Tenant
 
 /** A second space the person owns, next to [FAMILY]. */
-internal val CLUB = Space("s3", SpaceRole.OWNER, "UTC", "Klub", "cs")
+internal val CLUB = Space("s3", SpaceRole.OWNER, "UTC", SpaceProject("p-s3", "Klub"))
 
 /** A subproject of the shared project of [FAMILY], as the choice shows it. */
 internal val GARDEN = ProjectRef("p1", "Zahrada", parentId = "p0", ancestors = listOf("Dům"), spaceId = "s1")
 
 /** The shared project that [space] holds, whose root project is [id]. */
-internal fun sharedProject(space: Space, id: String, name: String = space.name) =
+internal fun sharedProject(space: Space, id: String, name: String = space.project.name) =
     SharedProject(space, id, name, emptyMap())
 
 /** The shared projects of the person: [listed], or what [step] answers in its place. */

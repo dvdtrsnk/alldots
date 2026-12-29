@@ -73,7 +73,6 @@ enum CalendarSheetIdentifiers {
     static let newItemNotes = "newItem.notes"
     static let newItemUrl = "newItem.url"
     static let newItemFlag = "newItem.flag"
-    static let newItemSpace = "newItem.space"
     static let newItemProject = "newItem.project"
     static let newItemProjectNone = "newItem.project.none"
     /// Followed by the project's id.

@@ -13,7 +13,6 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 private fun taskJson(id: String, name: String) =
     """{"id":"$id","databaseId":"d","version":"1","properties":{"name":"$name"}}"""
@@ -24,7 +23,7 @@ private fun taskPage(vararg items: String, next: String? = null) =
 private class CreatingTasks(private val created: String) : TaskRepository {
     val titles = mutableListOf<String>()
 
-    override suspend fun tasks(scope: TaskScope, assignee: String?) = error("not used")
+    override suspend fun tasks(scope: TaskScope) = error("not used")
 
     override suspend fun create(task: NewTask): RepositoryResult<WorkItem> {
         titles += task.title
@@ -33,7 +32,7 @@ private class CreatingTasks(private val created: String) : TaskRepository {
 }
 
 class MergedTaskRepositoryTest {
-    private var spaces = listOf(spaceJson(SPACE_A, "Alfa"), spaceJson(SPACE_B, "Beta"), spaceJson(MANUAL, null))
+    private var spaces = listOf(spaceJson(SPACE_A, "Alfa"), spaceJson(SPACE_B, "Beta"))
     private var failing = setOf<String?>()
     private val pages = mutableMapOf<String?, List<String>>()
 
@@ -73,7 +72,6 @@ class MergedTaskRepositoryTest {
 
         assertEquals(3, merged.size)
         assertEquals(List(3) { recorder.bodyJson(queries()[before]) }, merged)
-        assertTrue(recorder.requests.none { MANUAL in it.url.encodedPath })
     }
 
     @Test fun `the pages of every tenant are followed and each task has its tenant`() = runTest {
@@ -134,18 +132,6 @@ class MergedTaskRepositoryTest {
         assertIs<RepositoryResult.Failure>(repository().list(TaskScope.ALL))
     }
 
-    @Test fun `without a shared project no request goes to a space`() = runTest {
-        spaces = listOf(spaceJson(MANUAL, null))
-        val offering = recorder.sharedContent()
-        val refusing = recorder.sharedContent(offersSpaces = false)
-
-        list(offering)
-        list(refusing)
-
-        assertTrue(recorder.requests.none { it.url.encodedPath.startsWith("/api/spaces/") })
-        assertEquals(1, recorder.requests.count { it.url.encodedPath == "/api/spaces" })
-    }
-
     @Test fun `a task is created in the tenant it names`() = runTest {
         val repository = repository()
         val cases = listOf(
@@ -163,10 +149,6 @@ class MergedTaskRepositoryTest {
         }
         assertEquals(listOf("new-own"), own.titles)
         assertEquals(listOf("new-$SPACE_A"), theirs.getValue(SPACE_A).titles)
-    }
-
-    private companion object {
-        const val MANUAL = "cccccccc-3333-4333-8333-cccccccccccc"
     }
 
     @Test fun `an unread list of shared projects fails the answer`() = runTest {

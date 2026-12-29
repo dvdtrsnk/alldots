@@ -126,7 +126,7 @@ internal class FakeSyncServer(val port: Int) {
     @Volatile var connectStallMillis = 0L
     val connectsAsked = Channel<String>(Channel.UNLIMITED)
 
-    /** The root project of each space that names one, and the member's role in it, `editor` without one. */
+    /** The root project of each space a test names one for, and the member's role in it, `editor` without one. */
     val spaceProjects = ConcurrentHashMap<String, String>()
     val spaceRoles = ConcurrentHashMap<String, String>()
 
@@ -243,9 +243,10 @@ internal class FakeSyncServer(val port: Int) {
 
     /** The space as the list and the connect answer of it name it. */
     fun spaceJson(id: String): String {
-        val project = spaceProjects[id]?.let { ""","project":{"id":"$it","name":"S"}""" }.orEmpty()
+        val project = spaceProjects[id] ?: "project-$id"
         val role = spaceRoles[id] ?: "editor"
-        return """{"id":"$id","role":"$role","timezone":"UTC","name":"S","locale":"en"$project}"""
+        return """{"id":"$id","role":"$role","timezone":"UTC","name":"S","locale":"en",""" +
+            """"project":{"id":"$project","name":"S"}}"""
     }
 
     private fun Routing.spaceRoutes() {

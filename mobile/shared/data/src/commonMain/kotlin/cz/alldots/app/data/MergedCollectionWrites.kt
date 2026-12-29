@@ -81,7 +81,7 @@ class MergedCollectionWrites(
      * what is the person's own there is not known; a personal one goes on.
      */
     private suspend fun projectsFor(tenant: Tenant): RepositoryResult<List<SharedProject>> =
-        when (val read = shared.listed(tenant)) {
+        when (val read = shared.listed()) {
             is RepositoryResult.Content -> read
             is RepositoryResult.Failure ->
                 if (tenant == Tenant.Personal) RepositoryResult.Content(emptyList()) else read
@@ -120,7 +120,7 @@ class MergedCollectionWrites(
         val tenant = tenantOf(itemId)
         // A pin needs the order of the shared pins too, so it fails with a list of them that cannot be read.
         val ordered = database.key == PROJECTS_DATABASE_KEY && pins(changes)
-        val projects = when (val read = if (ordered) shared.listed(tenant) else projectsFor(tenant)) {
+        val projects = when (val read = if (ordered) shared.listed() else projectsFor(tenant)) {
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
@@ -221,7 +221,7 @@ class MergedCollectionWrites(
     ): RepositoryResult<ProjectMoveOutcome> {
         val from = tenantOf(projectId)
         val to = parentId?.let(::tenantOf) ?: Tenant.Personal
-        val projects = when (val read = shared.listed(from)) {
+        val projects = when (val read = shared.listed()) {
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
@@ -312,7 +312,7 @@ class MergedCollectionWrites(
         writesOf(itemId).relinkValue(itemId, propertyKey)
 
     override suspend fun delete(itemId: String): RepositoryResult<Unit> =
-        shared.listed(tenantOf(itemId)).then { projects ->
+        shared.listed().then { projects ->
             // A shared project ends in its sharing, not by a deletion of the root.
             if (projects.any { it.id == itemId }) RepositoryResult.Failure(FailureKind.REJECTED)
             else writesOf(itemId).delete(itemId)
@@ -334,15 +334,8 @@ class MergedCollectionWrites(
         optionWrites(property).then { it.removeOption(property, key) }
 
     /** An area of a project is the person's own, on whichever screen its choices are edited. */
-    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     private suspend fun optionWrites(property: CollectionProperty): RepositoryResult<CollectionWrites> {
         if (own == Tenant.Personal || property.key != WorkKeys.TAGS) return RepositoryResult.Content(writes(own))
-        val projects = when (val read = projectsFor(own)) {
-            is RepositoryResult.Failure -> return read
-            is RepositoryResult.Content -> read.value
-        }
-        // The areas of a space made by hand are its own.
-        if (projects.none { Tenant.Space(it.space.id) == own }) return RepositoryResult.Content(writes(own))
         return schemaOf(Tenant.Personal).then { personal ->
             val areas = personal.database(PROJECTS_DATABASE_KEY)?.property(WorkKeys.TAGS)?.id
             RepositoryResult.Content(writes(if (property.id == areas) Tenant.Personal else own))

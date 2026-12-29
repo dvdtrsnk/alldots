@@ -5,10 +5,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
-/** What the person knows a space by: the name of the project it shares, else its own. */
-val Space.shownName: String
-    get() = project?.name ?: name
-
 /** The search of one shared space the person is an active member of. */
 class SpaceSearch(val space: Space, val search: SearchEverything)
 
@@ -110,7 +106,7 @@ class SearchEverywhere(
 
     private fun SearchResult.of(space: Space): SearchResult = copy(
         tenant = Tenant.Space(space.id),
-        spaceName = space.shownName,
-        shared = space.project != null && itemId == space.project.id,
+        spaceName = space.project.name,
+        shared = itemId == space.project.id,
     )
 }

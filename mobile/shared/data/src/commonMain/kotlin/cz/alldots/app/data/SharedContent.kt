@@ -5,7 +5,6 @@ import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
-import cz.alldots.app.domain.NoSharedProjects
 import cz.alldots.app.domain.PersonalLinksRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ReturnedPagesRepository
@@ -23,14 +22,12 @@ import cz.alldots.app.domain.spaceId
  */
 class SharedContent(
     internal val personal: AuthenticatedApi,
-    private val spaces: SpacesRepository,
-    offersSpaces: Boolean,
+    spaces: SpacesRepository,
     inSpace: (String) -> AuthenticatedApi,
 ) {
     internal val api: (Tenant) -> AuthenticatedApi = { tenant -> tenant.spaceId?.let(inSpace) ?: personal }
 
-    val sharedProjects: SharedProjectsRepository =
-        if (offersSpaces) HttpSharedProjectsRepository(personal, spaces) else NoSharedProjects
+    val sharedProjects: SharedProjectsRepository = HttpSharedProjectsRepository(personal, spaces)
 
     val tenants: ItemTenants = ItemTenants(personal::session)
 
@@ -50,23 +47,15 @@ class SharedContent(
     fun writesOf(tenant: Tenant): CollectionWrites = states.of(tenant).writes
 
     /**
-     * The shared projects of the person as a screen of [screen] needs them, none when they cannot be listed. Where the
-     * last list of the spaces read holds none, or says that [screen] is a space made by hand, nothing is asked.
+     * The shared projects of the person, none when they cannot be listed. Where the last list of the spaces read holds
+     * none, nothing is asked.
      */
-    internal suspend fun projects(screen: Tenant = Tenant.Personal): List<SharedProject> =
-        (listed(screen) as? RepositoryResult.Content)?.value.orEmpty()
-
-    /** Whether there is surely no shared project to show: none is held, or [screen] is a space known to hold none. */
-    private fun holdsNoProject(screen: String?): Boolean {
-        val spaces = personal.spaces.sharedProjectSpaces ?: return false
-        val byHand = screen != null && personal.spaces.active?.contains(screen) == true && screen !in spaces
-        return spaces.isEmpty() || byHand
-    }
+    internal suspend fun projects(): List<SharedProject> =
+        (listed() as? RepositoryResult.Content)?.value.orEmpty()
 
     /** [projects] as a write needs them: a list that fails is not one without shared projects. */
-    internal suspend fun listed(screen: Tenant = Tenant.Personal): RepositoryResult<List<SharedProject>> {
-        val none = personal.spaces.active?.isEmpty() == true || holdsNoProject(screen.spaceId)
-        if (none) return RepositoryResult.Content(emptyList())
+    internal suspend fun listed(): RepositoryResult<List<SharedProject>> {
+        if (personal.spaces.active?.isEmpty() == true) return RepositoryResult.Content(emptyList())
         return sharedProjects.sharedProjects()
     }
 

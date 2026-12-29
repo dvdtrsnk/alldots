@@ -38,8 +38,6 @@ internal object WorkKeys {
     const val HOST_EVENTS = "hostEvents"
     const val COMPANY = "company"
     const val CALENDAR = "calendar"
-    const val KIND = "kind"
-    const val READ_ONLY = "readOnly"
     const val ASSIGNEES = "assignees"
     const val ALERT_MINUTES = "alertMinutes"
     const val TRAVEL_MINUTES = "travelMinutes"
@@ -62,7 +60,7 @@ internal object WorkKeys {
             PEOPLE to emptyList(),
             FILES to emptyList(),
             COMPANY to emptyList(),
-            CALENDAR to listOf(KIND, READ_ONLY),
+            CALENDAR to emptyList(),
         )
     }
 }

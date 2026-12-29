@@ -213,7 +213,8 @@ internal class SpaceItemServer {
     /** What is read of the space itself, whatever became of the item. */
     private fun ofSpace(path: String): Pair<HttpStatusCode, String>? = when (path) {
         "/api/spaces" ->
-            """{"spaces":[{"id":"$SPACE_A","role":"$role","timezone":"UTC","name":"S","locale":"en"}]}"""
+            """{"spaces":[{"id":"$SPACE_A","role":"$role","timezone":"UTC","name":"S","locale":"en",""" +
+                """"project":{"id":"p-$SPACE_A","name":"S"}}]}"""
         "/api/schema" -> CONFLICT_SCHEMA
         "/api/items/p4" ->
             """{"id":"p4","databaseId":"db-project","version":"1","properties":{"name":"Kept project"},"links":{}}"""

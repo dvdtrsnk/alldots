@@ -449,20 +449,14 @@ class MergedCollectionReadsTest {
         assertEquals(mapOf("garden" to marked, "mine" to marked), page.items.associate { it.id to it.marks() })
     }
 
-    @Test fun `without a shared project and in a space made by hand the cells are what they were`() = runTest {
-        val hand = Tenant.Space("hand")
-        listOf(Tenant.Personal to MINE, hand to "hand").forEach { (own, tenant) ->
-            val server = ScriptedTenants().apply {
-                if (own == hand) projects = listOf(Shared("s1", "root"))
-                byHand = listOf("hand")
-                add(tenant, related("event", "events", Ref("project", "projects")))
-            }
-
-            val listed = server.reads(own).page(server, "events").items
-
-            val unmarked = listOf(listOf(Triple("project", Tenant.Personal as Tenant, false)))
-            assertEquals(unmarked, listed.map { it.marks() }, "$own")
+    @Test fun `without a shared project the cells are what they were`() = runTest {
+        val server = ScriptedTenants().apply {
+            add(MINE, related("event", "events", Ref("project", "projects")))
         }
+
+        val listed = server.reads().page(server, "events").items
+
+        assertEquals(listOf(listOf(Triple("project", Tenant.Personal as Tenant, false))), listed.map { it.marks() })
     }
 
     @Test fun `the parents of fifty shared projects are read from the page or in one batch`() = runTest {
@@ -633,21 +627,6 @@ class MergedCollectionReadsTest {
 
         val target = assertIs<FieldValue.Targets>(read.values["project"]).targets.single()
         assertEquals("their-task" to Tenant.Space("s1"), target.title to target.tenant)
-    }
-
-    @Test fun `a space made by hand lists and reads only what is in it`() = runTest {
-        val server = ScriptedTenants().apply {
-            projects = listOf(Shared("s1", "root"))
-            add(MINE, project("mine"))
-            add("s1", project("root"))
-            add("hand", project("handmade"))
-        }
-        val reads = server.reads(Tenant.Space("hand"))
-
-        val listed = reads.page(server, "projects")
-
-        assertEquals(listOf("handmade"), listed.items.map { it.title() })
-        assertTrue(server.requests.none { it.startsWith("s1 ") || it.startsWith("$MINE POST") })
     }
 
     @Test fun `an item of a list of several tenants is read in its own, as undo reads it`() = runTest {

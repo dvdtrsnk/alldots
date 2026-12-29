@@ -109,7 +109,7 @@ final class OverviewMappingTests: XCTestCase {
         let targets: [CoreKit.OverviewTarget] = [
             .inbox, .mail, .recordings, .tasks, .finance, .appBlocking, .profile, .allProjects,
             .project(id: "p"), .project(id: "q",
-                spaceId: "s1"), .collection(ownerModuleId: "events", databaseId: "d"), .space(id: "s1")
+                spaceId: "s1"), .collection(ownerModuleId: "events", databaseId: "d")
         ]
         for target in targets {
             let shared = SharedOverviewScreenModel.sharedTarget(target)
@@ -130,10 +130,6 @@ final class OverviewMappingTests: XCTestCase {
                 SharedSDK.OverviewTargetCollection(ownerModuleId: "people", databaseId: "d2")
             ),
             .collection(ownerModuleId: "people", databaseId: "d2")
-        )
-        XCTAssertEqual(
-            SharedOverviewScreenModel.target(SharedSDK.OverviewTargetSpace(spaceId: "s2")),
-            .space(id: "s2")
         )
     }
 

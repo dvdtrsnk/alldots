@@ -47,36 +47,6 @@ class HttpOverviewRepository internal constructor(private val items: ItemsApi) :
 }
 
 /**
- * The overview of a shared space: its databases and the pinned projects of the member, read through the space's
- * [api]. The space has no `GET /api/overview`, so the summary counts are zero and every database that is not archived
- * is a collection, which the use case orders and filters as it does the personal ones.
- */
-class HttpSpaceOverviewRepository internal constructor(private val items: ItemsApi) : OverviewRepository {
-    constructor(api: AuthenticatedApi) : this(ItemsApi(api))
-
-    override suspend fun load(): RepositoryResult<Overview> = coroutineScope {
-        val databases = async { items.databases() }
-        val projects = async { items.databaseId(PROJECTS_KEY).then { items.queryAll(it, pinnedProjects) } }
-        databases.await().then { known ->
-            projects.await().then { projectItems ->
-                RepositoryResult.Content(
-                    Overview(
-                        summary = OverviewSummary(inboxPending = 0, mailUnread = 0, problemCount = 0),
-                        projects = projectItems.map { it.toProject() },
-                        collections = known.filter { it.archivedAt == null }.map { it.toCollection() },
-                    ),
-                )
-            }
-        }
-    }
-
-    private companion object {
-        const val PROJECTS_KEY = "projects"
-        val pinnedProjects = ItemQuery(filter = Filter.equals("pinned", true))
-    }
-}
-
-/**
  * The overview of the person with what their shared projects add to it: the pinned projects of each, read with the same
  * query, and the numbers of its habits, so a habit does not leave the overview when its project is shared. A shared
  * project with a read that fails is named, and that read adds nothing.

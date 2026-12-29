@@ -68,9 +68,6 @@ private val CalendarEntry.lastDay: CalendarDay get() = endDate ?: date
 private val RepositoryResult<SpaceClock>?.differs: Boolean
     get() = (this as? RepositoryResult.Content)?.value?.differs == true
 
-/** A space is shown by the name of its project, one made by hand by its own. */
-private val Space.shownName: String get() = project?.name ?: name
-
 /**
  * [this] in the colour it has in the person's own projects: that of the person's area, which the space does not know,
  * before the one the entry was answered with, before the project's in [tree].
@@ -88,12 +85,12 @@ private fun ItemTenants.learnOf(entries: List<CalendarEntry>, tenant: Tenant, as
 private suspend fun <T> AuthenticatedApi.together(spaces: List<Space>, reads: suspend CoroutineScope.() -> T): T =
     if (spaces.isEmpty()) coroutineScope(reads) else batched(reads)
 
-/** The project tree, read beside the calendars of [spaces] only when one of them holds a shared project. */
+/** The project tree, read beside the calendars of [spaces] only when there is one. */
 private fun CoroutineScope.treeFor(
     spaces: List<Space>,
     projects: suspend () -> RepositoryResult<ProjectTree>,
 ): Deferred<RepositoryResult<ProjectTree>>? =
-    if (spaces.any { it.project != null }) async { projects() } else null
+    if (spaces.isNotEmpty()) async { projects() } else null
 
 private suspend fun Deferred<RepositoryResult<ProjectTree>>?.treeOrNull(): ProjectTree? =
     (this?.await() as? RepositoryResult.Content)?.value
@@ -194,10 +191,10 @@ class MergedCalendarRepository(
                 shared += theirs.map { it.id }
                 entries += theirs.filter { inRange(space, clock.value, it) }.map { it.coloredBy(tree) }
                 calendars += read.value.calendars.map {
-                    it.copy(tenant = Tenant.Space(space.id), spaceName = space.shownName)
+                    it.copy(tenant = Tenant.Space(space.id), spaceName = space.project.name)
                 }
             } else {
-                unavailable += space.shownName
+                unavailable += space.project.name
             }
         }
         clocks.value = named
@@ -400,7 +397,7 @@ class MergedCalendarAgendaRepository(
         copied: Set<String>,
     ): CalendarAgendaPage {
         val pages = reads.mapNotNull { (space, read) -> (read as? RepositoryResult.Content)?.let { space to it.value } }
-        val unavailable = reads.filter { it.second is RepositoryResult.Failure }.map { it.first.shownName }
+        val unavailable = reads.filter { it.second is RepositoryResult.Failure }.map { it.first.project.name }
         tenants.learnOf(own?.entries.orEmpty(), Tenant.Personal, asking)
         pages.forEach { (space, page) -> tenants.learnOf(page.entries, Tenant.Space(space.id), asking) }
         val theirs = pages.flatMap { (_, page) -> page.entries }
@@ -468,15 +465,12 @@ class MergedCalendarCatalogRepository(
     private fun CalendarInfo.of(space: Space, tree: ProjectTree?): CalendarInfo {
         val theirs = copy(
             tenant = Tenant.Space(space.id),
-            spaceName = space.shownName,
+            spaceName = space.project.name,
             memberReadOnly = space.role == SpaceRole.VIEWER,
         )
-        val projectId = space.project?.id ?: return theirs
+        val projectId = space.project.id
         val project = tree?.node(projectId)
-        return theirs.copy(
-            color = project?.eventColor ?: SHARED_EVENT_COLOR,
-            sharedProjectId = projectId,
-        )
+        return theirs.copy(color = project?.eventColor ?: SHARED_EVENT_COLOR)
     }
 
     override suspend fun edit(calendar: CalendarInfo, change: CalendarEdit): RepositoryResult<Unit> =

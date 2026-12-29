@@ -182,7 +182,10 @@ class HttpItemMoveRepositoryTest {
     @Test fun `a read-only refusal of a move reads the role of the source space again`() = runTest {
         val recorder = Recorder { request ->
             if (request.url.encodedPath == "/api/spaces") {
-                json("""{"spaces":[{"id":"$SPACE_A","role":"editor","timezone":"UTC","name":"S","locale":"en"}]}""")
+                json(
+                    """{"spaces":[{"id":"$SPACE_A","role":"editor","timezone":"UTC","name":"S","locale":"en",""" +
+                        """"project":{"id":"p-$SPACE_A","name":"S"}}]}"""
+                )
             } else {
                 json("""{"error":{"code":"space_read_only"}}""", HttpStatusCode.Forbidden)
             }

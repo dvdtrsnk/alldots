@@ -103,7 +103,8 @@ private class OneTaskServer {
     private suspend fun ApplicationCall.answer() {
         when (val path = request.path().removePrefix("/api/spaces/$SHARED_SPACE")) {
             "/api/spaces" -> json(
-                """{"spaces":[{"id":"$SHARED_SPACE","role":"editor","timezone":"UTC","name":"S","locale":"en"}]}""",
+                """{"spaces":[{"id":"$SHARED_SPACE","role":"editor","timezone":"UTC","name":"S","locale":"en",""" +
+                    """"project":{"id":"root","name":"Root"}}]}""",
             )
             "/api/schema" -> json(SHARED_SCHEMA)
             "/api/items/$SHARED_TASK" -> if (request.httpMethod == HttpMethod.Get) read() else write(path)

@@ -130,7 +130,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
     /** The member's role in each active space by the list read last. */
     private var roles: Map<String, SpaceRole> = emptyMap()
 
-    private class Listing(val session: StoredSession, val active: Set<String>, val projects: Set<String>)
+    private class Listing(val session: StoredSession, val active: Set<String>)
 
     private var listing: Listing? = null
 
@@ -138,9 +138,6 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
 
     /** The ids of the active spaces by the list read last in this session, or `null` where none was read in it. */
     val active: Set<String>? get() = current?.active
-
-    /** The spaces of a shared project by the same list. */
-    val sharedProjectSpaces: Set<String>? get() = current?.projects
 
     /**
      * Reads the list and ends each space it no longer names, by what became of it: lost, returned, or left for the next
@@ -192,7 +189,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
                 // A space nothing was decided of is asked about again.
                 known = listed + fates.filter { it.second == Fate.Undecided }.map { it.first }
                 knownOf = account
-                listing = Listing(session, listed, named.ids.keys.toSet())
+                listing = Listing(session, listed)
                 roles = spaces.mapNotNull { space -> space.role.toRole()?.let { space.id to it } }.toMap()
                 fates.forEach { (space, fate) -> end(account, space, fate) }
             }
@@ -264,7 +261,7 @@ private sealed interface Fate {
     data class Returned(val to: String?, val itemId: String) : Fate
 }
 
-/** The root project of each space of a list of spaces that names one, by the id of the space: its id and its name. */
+/** The root project of each space of a list of spaces, by the id of the space: its id and its name. */
 private class ListedProjects(val ids: Map<String, String>, val names: Map<String, String>)
 
 private fun projectsOf(body: String): ListedProjects {

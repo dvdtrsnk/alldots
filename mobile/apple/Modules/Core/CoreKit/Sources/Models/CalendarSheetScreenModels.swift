@@ -153,27 +153,13 @@ public enum NewItemKind: Equatable, Sendable {
 
 /// What a calendar's name is shown with when another calendar offered has the same name: nothing (`unqualified`),
 /// the own calendars' title (`own`), its account's name (`accountName`) or, when that name is missing or another
-/// account has it too, its account's address (`accountAddress`). The calendar of a space is always shown with the
-/// space's name (`space`).
+/// account has it too, its account's address (`accountAddress`).
 public enum NewItemCalendarQualifier: Equatable, Sendable {
 
     case unqualified
     case own
     case accountName
     case accountAddress
-    case space
-}
-
-/// A shared space the member may add to: a new item put in it is the space's.
-public struct NewItemSpace: Equatable, Sendable {
-
-    public let id: String
-    public let name: String
-
-    public init(id: String, name: String) {
-        self.id = id
-        self.name = name
-    }
 }
 
 /// The internet account calendars are synced from, with its name and primary address when the server gave them. The
@@ -191,8 +177,7 @@ public struct NewItemAccount: Equatable, Sendable {
     }
 }
 
-/// A calendar a new event can be put on; `account` is `nil` for an own calendar, and `space` is the space a calendar
-/// of a space belongs to, `nil` for one of the person's own tenant.
+/// A calendar a new event can be put on; `account` is `nil` for an own calendar.
 public struct NewItemCalendar: Equatable, Sendable, Identifiable {
 
     public let id: String
@@ -201,7 +186,6 @@ public struct NewItemCalendar: Equatable, Sendable, Identifiable {
     public let isDefault: Bool
     public let account: NewItemAccount?
     public let qualifier: NewItemCalendarQualifier
-    public let space: NewItemSpace?
 
     public init(
         id: String,
@@ -209,8 +193,7 @@ public struct NewItemCalendar: Equatable, Sendable, Identifiable {
         color: String,
         isDefault: Bool = false,
         account: NewItemAccount? = nil,
-        qualifier: NewItemCalendarQualifier = .unqualified,
-        space: NewItemSpace? = nil
+        qualifier: NewItemCalendarQualifier = .unqualified
     ) {
         self.id = id
         self.name = name
@@ -218,20 +201,14 @@ public struct NewItemCalendar: Equatable, Sendable, Identifiable {
         self.isDefault = isDefault
         self.account = account
         self.qualifier = qualifier
-        self.space = space
     }
 }
 
-/// The calendars of one source: the own ones when `account` and `space` are both `nil`, else those of one internet
-/// account or those of one space.
+/// The calendars of one source: the own ones when `account` is `nil`, else those of one internet account.
 public struct NewItemCalendarGroup: Equatable, Sendable {
 
     public let account: NewItemAccount?
     public let calendars: [NewItemCalendar]
-
-    public var space: NewItemSpace? {
-        calendars.first?.space
-    }
 
     public init(account: NewItemAccount? = nil, calendars: [NewItemCalendar]) {
         self.account = account
@@ -239,10 +216,9 @@ public struct NewItemCalendarGroup: Equatable, Sendable {
     }
 }
 
-/// The new item sheet. `groups` are the calendars a new event can be put on, by where they come from: the own ones
-/// first, then those of each internet account, then the calendar of each space without a shared project the member may
-/// add to; no group is empty. `calendars` are the same calendars in one list, `spaces` the spaces a new task can be put
-/// in, and `projects` those a new item can be put in, shared ones too, but none the member only reads.
+/// The new item sheet. `groups` are the person's own calendars a new event can be put on, by where they come from: the
+/// own ones first, then those of each internet account; no group is empty. `calendars` are the same calendars in one
+/// list, and `projects` those a new item can be put in, shared ones too, but none the member only reads.
 public struct NewItemState: Equatable, Sendable {
 
     public var phase: NewItemPhase
@@ -254,10 +230,6 @@ public struct NewItemState: Equatable, Sendable {
 
     public var calendars: [NewItemCalendar] {
         groups.flatMap(\.calendars)
-    }
-
-    public var spaces: [NewItemSpace] {
-        groups.compactMap(\.space)
     }
 
     public init(
@@ -279,8 +251,7 @@ public struct NewItemState: Equatable, Sendable {
 /// when `hasEnd`); an empty `calendarId` is the default calendar and an empty `endDay` an event that ends on `day`.
 /// `url`, `alertMinutes` (before the start) and `travelMinutes` belong to an event, `flagged` to a task; `nil` is no
 /// alert or no travel time. `projectId` is the project of the new item and decides its tenant: with one of a shared
-/// tenant `calendarId` and `spaceId` are not read. Without a project an event is created in the tenant of its calendar,
-/// and a task in the space `spaceId`, or in the person's own tasks when it is empty.
+/// tenant `calendarId` is not read. Without a project the item is created in the person's own tenant.
 public struct NewItemDraft: Equatable, Sendable {
 
     public let kind: NewItemKind
@@ -301,7 +272,6 @@ public struct NewItemDraft: Equatable, Sendable {
     public let flagged: Bool
     /// The last day a repeating event occurs on, `YYYY-MM-DD`; empty for a series without an end.
     public let repeatEnd: String
-    public let spaceId: String
     public let projectId: String
     /// Whom a new task of a shared project is for, by user id; `nil` leaves the choice to the server, and an event or
     /// a personal task never reads it.
@@ -325,7 +295,6 @@ public struct NewItemDraft: Equatable, Sendable {
         repeatRule: NewItemRepeat = .never,
         flagged: Bool = false,
         repeatEnd: String = "",
-        spaceId: String = "",
         projectId: String = "",
         assignees: [String]? = nil
     ) {
@@ -346,7 +315,6 @@ public struct NewItemDraft: Equatable, Sendable {
         self.repeatRule = repeatRule
         self.flagged = flagged
         self.repeatEnd = repeatEnd
-        self.spaceId = spaceId
         self.projectId = projectId
         self.assignees = assignees
     }

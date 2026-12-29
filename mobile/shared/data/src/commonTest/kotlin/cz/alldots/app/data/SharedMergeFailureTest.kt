@@ -76,7 +76,6 @@ class SharedMergeFailureTest {
 
     @Test fun `the next account is asked for its spaces and keeps nothing of the one before`() = runTest {
         val server = ScriptedTenants().apply {
-            byHand = listOf("hand")
             add(MINE, row("a"))
         }
         val reads = server.reads()
@@ -91,12 +90,10 @@ class SharedMergeFailureTest {
         assertFalse("$MINE GET /api/spaces" in server.requests)
 
         server.signIn("other")
-        server.byHand = emptyList()
         server.projects = listOf(Shared("s1", "root", name = "Garden"))
         server.add("s1", row("root"))
 
         assertNull(server.api.spaces.active)
-        assertNull(server.api.spaces.sharedProjectSpaces)
         assertEquals(Tenant.Personal, server.shared.tenants.of("first"))
         assertNotSame(access, server.api.spaces.accessOf("hand"))
 

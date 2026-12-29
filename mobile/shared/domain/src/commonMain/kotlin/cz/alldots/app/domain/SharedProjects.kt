@@ -1,7 +1,5 @@
 package cz.alldots.app.domain
 
-import cz.alldots.app.core.FailureKind
-
 /**
  * The person's own place of the project [projectId] of the shared space [spaceId]: the areas it is filed under, which
  * are option keys of their own projects' `tags`, and the project of theirs it stands below. [areas] `null` says
@@ -52,13 +50,4 @@ interface SharedProjectsRepository {
     suspend fun sharedProjects(): RepositoryResult<List<SharedProject>>
 
     suspend fun setPlace(projectId: String, change: PlaceChange): RepositoryResult<SharedProjectPlace>
-}
-
-/** For an app that offers no spaces: there is no shared project, and no place to set. */
-object NoSharedProjects : SharedProjectsRepository {
-    override suspend fun sharedProjects(): RepositoryResult<List<SharedProject>> =
-        RepositoryResult.Content(emptyList())
-
-    override suspend fun setPlace(projectId: String, change: PlaceChange): RepositoryResult<SharedProjectPlace> =
-        RepositoryResult.Failure(FailureKind.REJECTED)
 }
