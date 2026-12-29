@@ -9,12 +9,15 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** Which answer on copies is kept, for reads and changes made while other reads are asked. */
 @OptIn(ExperimentalAtomicApi::class)
@@ -34,7 +37,7 @@ class SharedCopiesOrderTest {
         ),
         Case(
             "a read asked after a change",
-            listOf(Step.ASK_ANEW, Step.CHANGE, Step.ASK_ANEW, Step.ANSWER_SECOND, Step.ANSWER_FIRST),
+            listOf(Step.ASK_ANEW, Step.CHANGE, Step.ASK_SERVER, Step.ANSWER_SECOND, Step.ANSWER_FIRST),
             2,
         ),
         Case(
@@ -51,20 +54,9 @@ class SharedCopiesOrderTest {
 
     @Test fun `only an answer asked after the kept one and after the last change is kept`() = runTest {
         for (case in cases) {
-            val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "token")) }
             val arrived = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
-            var requests = 0
-            val engine = MockEngine {
-                val number = ++requests
-                CompletableDeferred<Unit>().also { arrived.send(it) }.await()
-                respond(
-                    """{"copies":[{"spaceId":"s1","originalId":"a","copyId":"$number"}]}""",
-                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
-                )
-            }
-            val api = AuthenticatedApi(ApiClient(engine), storage) {}
-            val states = TenantStates { api }
-            val copies = SharedCopies(api, states)
+            val states = states(arrived)
+            val copies = SharedCopies(states.api, states.tenants)
             val reads = mutableListOf<Job>()
             val answers = mutableListOf<CompletableDeferred<Unit>>()
 
@@ -92,8 +84,44 @@ class SharedCopiesOrderTest {
             }
             reads.forEach { it.join() }
 
-            val kept = states.of(Tenant.Personal).copies.load().list?.of("a")?.get("s1")
+            val kept = states.tenants.of(Tenant.Personal).copies.load().list?.of("a")?.get("s1")
             assertEquals(case.kept?.toString(), kept, case.name)
         }
+    }
+
+    @Test fun `reads made while one is asked share its request where nothing is kept`() = runTest {
+        for (anew in listOf(true to false, false to true, false to false)) {
+            val arrived = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
+            val states = states(arrived)
+            val copies = SharedCopies(states.api, states.tenants)
+            val first = async { copies.copies(anew.first).of("a") }
+            val answer = arrived.receive()
+            val second = async { copies.copies(anew.second).of("a") }
+            runCurrent()
+
+            answer.complete(Unit)
+
+            assertEquals(mapOf("s1" to "1"), first.await(), "$anew")
+            assertEquals(mapOf("s1" to "1"), second.await(), "$anew")
+            assertTrue(arrived.tryReceive().isFailure, "$anew")
+        }
+    }
+
+    private class Server(val api: AuthenticatedApi, val tenants: TenantStates)
+
+    /** A server whose answers wait to be completed, each naming the number of its request as the copy. */
+    private fun states(arrived: Channel<CompletableDeferred<Unit>>): Server {
+        val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "token")) }
+        var requests = 0
+        val engine = MockEngine {
+            val number = ++requests
+            CompletableDeferred<Unit>().also { arrived.send(it) }.await()
+            respond(
+                """{"copies":[{"spaceId":"s1","originalId":"a","copyId":"$number"}]}""",
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val api = AuthenticatedApi(ApiClient(engine), storage) {}
+        return Server(api, TenantStates { api })
     }
 }

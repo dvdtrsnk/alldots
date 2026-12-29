@@ -5,6 +5,7 @@ import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -76,9 +77,12 @@ internal class SharedCopies(private val api: AuthenticatedApi, private val state
     @OptIn(ExperimentalAtomicApi::class)
     suspend fun copies(anew: Boolean): CopyList {
         val state = states.of(Tenant.Personal)
-        if (!anew) state.copies.load().list?.let { return it }
-        val read = read(state)
-        return state.copies.load().list ?: read ?: CopyList()
+        val seen = state.copies.load()
+        return seen.list?.takeIf { !anew } ?: state.reading.withLock {
+            // A list kept while this waited answers it, so the reads of one page share a request.
+            val kept = state.copies.load()
+            kept.list?.takeIf { kept !== seen } ?: read(state).let { state.copies.load().list ?: it ?: CopyList() }
+        }
     }
 
     /** The copies the server names now; `null` when it cannot be asked. */

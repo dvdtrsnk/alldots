@@ -6,6 +6,7 @@ import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.spaceId
+import kotlinx.coroutines.sync.Mutex
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -23,6 +24,9 @@ internal class TenantState(api: AuthenticatedApi) {
     /** The copies of the person's own items, kept with the personal tenant. */
     val copies = AtomicReference(KeptCopies())
     private val moments = AtomicInt(0)
+
+    /** Held by the one read of [copies] a list or a page waits for. */
+    val reading = Mutex()
 
     /** The next moment of this tenant, which orders the reads and the changes of [copies]. */
     fun moment(): Int = moments.incrementAndFetch()
