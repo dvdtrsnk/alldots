@@ -509,7 +509,7 @@ written by `tenancy/spaceNotifications.ts` through `writeNotification`:
 | `space_invitation`            | the invitee                 | an invitation of an address that has an account is recorded or renewed | yes  |
 | `space_member_removed`        | the removed member          | the owner removes them                                                 | yes  |
 | `space_role_changed`          | the member                  | the owner changes their role, or a transfer makes them the owner       | no   |
-| `space_deleted`               | every other `active` member | the owner deletes the space, or ends the sharing of the project        | yes  |
+| `space_deleted`               | every other `active` member | the owner ends the sharing of the project                              | yes  |
 | `project_invitation_accepted` | the owner                   | an invitation of a project space is accepted                           | yes  |
 
 Every one is written in the personal tenant of its recipient, never in a space, because the recipient may not be (yet,
@@ -518,9 +518,8 @@ transaction of its own, in the recipient's scope, in sequence after the space's 
 request makes run after its commit: a failure is logged with the invitation id, or with the space and user ids, and
 never changes the answer of the change. Those that a transfer's job writes, the invitations of a share and the
 `space_deleted` of an ended sharing, are awaited in the job's step: a failure is logged or thrown and the step runs
-again, for an invitation up to five attempts. A space is named by the name it has in its own scope when the notification is written, and for a deleted space
-by the name it had when the owner confirmed. A member who leaves, and the owner acting on themselves, are told
-nothing.
+again, for an invitation up to five attempts. A space is named by the name it has in its own scope when the
+notification is written. A member who leaves, and the owner acting on themselves, are told nothing.
 
 The invitation notification is source `space_invitations` with the invitation id, one transition per term: a renewal
 resolves the invitee's earlier notification of that invitation and writes a new one, and accepting, declining or
@@ -529,11 +528,11 @@ term is no longer the pending one, so an answer or a renewal that commits first 
 that comes later waits for the write. For an invitation made through the routes, writing and resolving it are not awaited, like the invitation mail, so the inviting and revoking
 answers keep the status, body and timing class they have for an address without an account.
 
-`space_member_removed`, `space_role_changed` and the `space_deleted` of a deleted space have source `tenants` with the
-space id and a fresh transition each, since no later write of the same change exists to deduplicate with.
+`space_member_removed` and `space_role_changed` have source `tenants` with the space id and a fresh transition each,
+since no later write of the same change exists to deduplicate with.
 `project_invitation_accepted` has source `space_invitations` with the invitation id and one transition per accepting
-member. The `space_deleted` of an ended sharing has the transfer id as its transition, so a repeated run of the return's
-settle step writes nothing more.
+member. `space_deleted` has source `tenants` with the space id and the transfer id as its transition, so a repeated run
+of the return's settle step writes nothing more.
 
 ### Deploy-time verification
 
