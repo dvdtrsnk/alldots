@@ -85,8 +85,7 @@ async function endBindingOfOwnEvent(
 
 /**
  * Stores, on a restored exception that came as the provider's own and so has no `occurrenceDate`, the day whose regular
- * occurrence it stands for: what an attach of the series takes off its list by. The start it names tells that only until
- * the series gets another start time.
+ * occurrence it stands for. The start it names tells that only until the series gets another start time.
  */
 export async function keepRestoredDay(
   client: PoolClient,

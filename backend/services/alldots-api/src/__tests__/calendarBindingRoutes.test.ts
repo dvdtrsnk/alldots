@@ -25,10 +25,11 @@ import {
 import { createDispatcher } from "../app.js";
 import { ROUTE_MATRIX } from "../routeMatrix.js";
 import { EXAMPLE_ID } from "../routeMatrix/exampleId.js";
+import { bindSyncedEvent } from "@alldots/data/testSupport/boundEventAttach";
 import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
-// Attaching an Event of an account calendar to a space and reading its binding, through the real dispatcher on a
-// runtime role pool.
+// Reading the bindings of a bound space Event and the switch that writes members' changes through, over the real
+// dispatcher on a runtime role pool.
 
 const PASSWORD = "s3cret-password";
 const noopMailer: PasswordResetMailer = { async sendPasswordResetEmail() {} };
@@ -38,7 +39,6 @@ const moduleRegistry = await loadFullModuleRegistry();
 const errorBody = z.object({
   error: z.object({ code: z.string(), details: z.record(z.string(), z.unknown()).nullish() }),
 });
-const attached = z.object({ spaceId: z.string(), eventId: z.string() });
 const binding = z.object({
   bindings: z.array(z.object({ id: z.string(), role: z.string(), state: z.string(), userId: z.string().nullable() })),
   privateDetails: z.boolean(),
@@ -46,12 +46,8 @@ const binding = z.object({
 });
 const writeThrough = z.object({ writeThrough: z.boolean() });
 const idList = z.object({ id: z.string() });
-const openedDay = z.object({ id: z.string(), version: z.string() });
 const offers = z.object({ invitations: z.array(z.object({ id: z.string(), role: z.string() })) });
 const databases = z.object({ databases: z.array(z.object({ id: z.string(), key: z.string().nullable() })) });
-const itemList = z.object({
-  items: z.array(z.object({ id: z.string(), properties: z.record(z.string(), z.unknown()) })),
-});
 
 interface Caller {
   userId: string;
@@ -69,9 +65,7 @@ describe("calendar binding routes", () => {
   let baseUrl: string;
   let member: Caller;
   let viewer: Caller;
-  let outsider: Caller;
   let spaceId: string;
-  let projectId: string;
   const events = new Map<string, string>();
 
   beforeAll(async () => {
@@ -93,71 +87,37 @@ describe("calendar binding routes", () => {
     if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
     baseUrl = `http://127.0.0.1:${address.port}`;
 
-    [member, viewer, outsider] = [await newCaller(), await newCaller(), await newCaller()];
-    spaceId = await createSeededSpace(runtimePool, { ownerUserId: member.userId, name: "Family" });
+    [member, viewer] = [await newCaller(), await newCaller()];
+    ({ spaceId } = await createSeededSpace(runtimePool, { ownerUserId: member.userId, name: "Family", project: true }));
     await joinAsViewer(viewer);
 
     const fake = new FakeCalendarProvider();
     fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
-    fake.addCalendar({ remoteId: "holidays", url: null, name: "Holidays", color: null, readOnly: true, ctag: null });
-    for (const remoteId of ["lunch", "private", "refused", "hosted", "listed", "locked"]) {
+    for (const remoteId of ["lunch", "listed", "locked"]) {
       fake.putEvent(
         "work",
-        remoteEvent(remoteId, {
-          name: remoteId,
-          date: "2026-11-26",
-          timeFrom: "12:00",
-          timeTo: "13:00",
-          description: "Bring the slides",
-          url: "https://example.test/lunch",
-          alertMinutes: 15,
-        }),
+        remoteEvent(remoteId, { name: remoteId, date: "2026-11-26", timeFrom: "12:00", timeTo: "13:00" }),
       );
     }
-    for (const remoteId of ["weekly", "opened"]) {
-      fake.putEvent(
-        "work",
-        remoteEvent(remoteId, {
-          name: "Weekly",
-          date: "2026-12-02",
-          timeFrom: "09:00",
-          timeTo: "09:30",
-          timeZone: "Europe/Prague",
-          recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
-        }),
-      );
-    }
-    fake.putEvent("holidays", remoteEvent("new-year", { name: "New Year", date: "2027-01-01" }));
+    fake.putEvent(
+      "work",
+      remoteEvent("weekly", {
+        name: "Weekly",
+        date: "2026-12-02",
+        timeFrom: "09:00",
+        timeTo: "09:30",
+        timeZone: "Europe/Prague",
+        recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+      }),
+    );
     await syncAccountCalendars(runtimePool, member.tenantId, member.userId, fake);
-    for (const remoteId of [
-      "lunch",
-      "private",
-      "refused",
-      "hosted",
-      "listed",
-      "locked",
-      "weekly",
-      "opened",
-      "new-year",
-    ]) {
+    for (const remoteId of ["lunch", "listed", "locked", "weekly"]) {
       const { rows } = await adminPool.query<{ id: string }>(
         "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
         [member.tenantId, remoteId],
       );
       events.set(remoteId, idList.parse(rows[0]).id);
     }
-    projectId = idList.parse(
-      await (
-        await call(
-          member,
-          "POST",
-          `/api/spaces/${spaceId}/api/databases/${await databaseOf(member, spaceId, "projects")}/items`,
-          {
-            properties: { name: "Plan" },
-          },
-        )
-      ).json(),
-    ).id;
   }, 180_000);
 
   afterAll(async () => {
@@ -211,42 +171,27 @@ describe("calendar binding routes", () => {
     return found.id;
   }
 
-  const attach = (caller: Caller, eventId: string, body: Record<string, unknown> = {}) =>
-    call(caller, "POST", `/api/events/${eventId}/attach-to-space`, {
+  /** Binds the member's synced Event to the space; answers the space Event's id. */
+  async function bind(name: string, privateDetails = false): Promise<{ eventId: string }> {
+    return bindSyncedEvent(runtimePool, {
+      userId: member.userId,
+      eventId: events.get(name)!,
       spaceId,
       projectId: null,
-      privateDetails: false,
-      ...body,
+      privateDetails,
     });
+  }
 
   async function refusal(response: Response): Promise<[number, string, unknown]> {
     const { error } = errorBody.parse(await response.json());
     return [response.status, error.code, error.details?.reason];
   }
 
-  const footprint = async (): Promise<unknown[]> => [
-    (
-      await adminPool.query("SELECT count(*)::int AS n FROM items WHERE tenant_id = ANY($1)", [
-        [member.tenantId, spaceId],
-      ])
-    ).rows[0],
-    (await adminPool.query("SELECT count(*)::int AS n FROM space_event_bindings WHERE tenant_id = $1", [spaceId]))
-      .rows[0],
-    (
-      await adminPool.query("SELECT count(*)::int AS n FROM bound_event_remote_state WHERE tenant_id = $1", [
-        member.tenantId,
-      ])
-    ).rows[0],
-  ];
-
-  it("attaches an Event with a project and answers its binding to every member", async () => {
-    const response = await attach(member, events.get("lunch")!, { projectId });
-    const result = attached.parse(await response.json());
-    expect(response.status).toBe(200);
-    expect(result.spaceId).toBe(spaceId);
+  it("answers the binding of a bound Event to every member", async () => {
+    const { eventId } = await bind("lunch");
 
     for (const reader of [member, viewer]) {
-      const read = await call(reader, "GET", `/api/spaces/${spaceId}/api/events/${result.eventId}/bindings`);
+      const read = await call(reader, "GET", `/api/spaces/${spaceId}/api/events/${eventId}/bindings`);
       expect(read.status).toBe(200);
       expect(binding.parse(await read.json())).toEqual({
         bindings: [{ id: expect.any(String), role: "sourceOfTruth", state: "active", userId: member.userId }],
@@ -254,49 +199,10 @@ describe("calendar binding routes", () => {
         writeThrough: false,
       });
     }
-    const space = itemList.parse(
-      await (
-        await call(
-          member,
-          "POST",
-          `/api/spaces/${spaceId}/api/databases/${await databaseOf(member, spaceId, "events")}/query`,
-          {},
-        )
-      ).json(),
-    );
-    expect(space.items.find((item) => item.id === result.eventId)?.properties).toMatchObject({
-      name: "lunch",
-      description: "Bring the slides",
-      icalUid: "lunch@provider.example",
-    });
-    const personal = await call(member, "GET", `/api/items/${events.get("lunch")}`);
-    expect(personal.status).toBe(404);
-  });
-
-  it("keeps the description and link private with privateDetails", async () => {
-    const result = attached.parse(
-      await (await attach(member, events.get("private")!, { privateDetails: true })).json(),
-    );
-
-    const space = itemList.parse(
-      await (
-        await call(
-          member,
-          "POST",
-          `/api/spaces/${spaceId}/api/databases/${await databaseOf(member, spaceId, "events")}/query`,
-          {},
-        )
-      ).json(),
-    );
-    const event = space.items.find((item) => item.id === result.eventId);
-    expect(event?.properties.description ?? null).toBeNull();
-    expect(event?.properties.url ?? null).toBeNull();
-    const read = await call(member, "GET", `/api/spaces/${spaceId}/api/events/${result.eventId}/bindings`);
-    expect(binding.parse(await read.json()).privateDetails).toBe(true);
   });
 
   it("answers the reader's calendarLock beside an Event on every read of it", async () => {
-    const { eventId } = attached.parse(await (await attach(member, events.get("locked")!)).json());
+    const { eventId } = await bind("locked");
     await adminPool.query(
       "INSERT INTO event_calendar_facts (tenant_id, event_id, lock) VALUES ($1, $2, 'guestsInvited')",
       [spaceId, eventId],
@@ -423,7 +329,7 @@ describe("calendar binding routes", () => {
   });
 
   it("lists every binding of the Event and answers the source of truth's details and switch", async () => {
-    const result = attached.parse(await (await attach(member, events.get("listed")!, { privateDetails: true })).json());
+    const result = await bind("listed", true);
     // The observer a member's sync pairs is made by the sync, which this suite does not run for a second member.
     await adminPool.query(
       `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, merged, state)
@@ -467,40 +373,13 @@ describe("calendar binding routes", () => {
   });
 
   it("answers the bindings of a series for its occurrence", async () => {
-    const result = attached.parse(await (await attach(member, events.get("weekly")!, {})).json());
+    const result = await bind("weekly");
 
     for (const id of [`${result.eventId}@2026-12-09`, result.eventId]) {
       const read = await call(member, "GET", `/api/spaces/${spaceId}/api/events/${id}/bindings`);
       expect(read.status).toBe(200);
       expect(binding.parse(await read.json()).bindings).toMatchObject([{ role: "sourceOfTruth", state: "active" }]);
     }
-  });
-
-  it("attaches a series one of whose days was opened, and refuses it while that day has a travel time of its own", async () => {
-    const seriesId = events.get("opened")!;
-    const opened = await call(member, "POST", `/api/events/series/${seriesId}/occurrences/2026-12-16`);
-    expect(opened.status).toBe(201);
-    let day = openedDay.parse(await opened.json());
-    const dayId = day.id;
-    const setTravel = async (travelMinutes: number | null) => {
-      const patched = await call(member, "PATCH", `/api/items/${dayId}`, {
-        properties: { travelMinutes },
-        ifVersion: day.version,
-      });
-      expect(patched.status).toBe(200);
-      day = openedDay.parse(await patched.json());
-    };
-
-    await setTravel(20);
-    const before = await footprint();
-    expect(await refusal(await attach(member, seriesId))).toEqual([409, "event_not_attachable", "notAccountCalendar"]);
-    expect(await footprint()).toEqual(before);
-
-    await setTravel(null);
-    const response = await attach(member, dayId);
-    expect(response.status).toBe(200);
-    expect(attached.parse(await response.json()).spaceId).toBe(spaceId);
-    for (const id of [seriesId, dayId]) expect((await call(member, "GET", `/api/items/${id}`)).status).toBe(404);
   });
 
   describe("the switch that writes members' changes to the member's calendar", () => {
@@ -569,73 +448,6 @@ describe("calendar binding routes", () => {
       const response = await call(member, method, switchPath(null), body);
 
       expect(response.status).toBe(404);
-    });
-  });
-
-  describe("refusals change nothing", () => {
-    it.each([
-      ["a viewer", () => viewer, () => ({}), 403, "space_read_only"],
-      ["a user who is no member", () => outsider, () => ({}), 404, "not_found"],
-      ["an unknown space", () => member, () => ({ spaceId: randomUUID() }), 404, "not_found"],
-      ["a project of no space", () => member, () => ({ projectId: randomUUID() }), 400, "validation_failed"],
-    ])("%s", async (_name, who, body, status, code) => {
-      const before = await footprint();
-
-      const response = await attach(who(), events.get("refused")!, body());
-
-      expect(response.status).toBe(status);
-      expect(errorBody.parse(await response.json()).error.code).toBe(code);
-      expect(await footprint()).toEqual(before);
-    });
-
-    it("an Event of a read-only account calendar", async () => {
-      const before = await footprint();
-
-      expect(await refusal(await attach(member, events.get("new-year")!))).toEqual([
-        409,
-        "event_not_attachable",
-        "readOnlyCalendar",
-      ]);
-      expect(await footprint()).toEqual(before);
-    });
-
-    it("an Event that is not of an account calendar", async () => {
-      const eventsDatabase = await databaseOf(member, null, "events");
-      const local = idList.parse(
-        await (
-          await call(member, "POST", `/api/databases/${eventsDatabase}/items`, {
-            properties: { name: "Local", date: "2026-12-01" },
-          })
-        ).json(),
-      );
-      const before = await footprint();
-
-      expect(await refusal(await attach(member, local.id))).toEqual([
-        409,
-        "event_not_attachable",
-        "notAccountCalendar",
-      ]);
-      expect(await footprint()).toEqual(before);
-    });
-
-    it("an Event that hosts a task", async () => {
-      const tasks = await databaseOf(member, null, "tasks");
-      const task = idList.parse(
-        await (
-          await call(member, "POST", `/api/databases/${tasks}/items`, {
-            properties: { name: "Prepare", date: "2026-11-26" },
-          })
-        ).json(),
-      );
-      expect((await call(member, "PUT", `/api/tasks/${task.id}/host-events/${events.get("hosted")}`)).status).toBe(200);
-      const before = await footprint();
-
-      expect(await refusal(await attach(member, events.get("hosted")!))).toEqual([
-        409,
-        "event_not_attachable",
-        "linkedContent",
-      ]);
-      expect(await footprint()).toEqual(before);
     });
   });
 });

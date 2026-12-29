@@ -25,6 +25,7 @@ import {
   type SpaceInvitationMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { bindSyncedEvent } from "@alldots/data/testSupport/boundEventAttach";
 import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // Listing, accepting and dismissing the proposals to merge a personal Event into a space Event, through the real
@@ -94,7 +95,7 @@ describe("event merge proposal routes", () => {
     baseUrl = `http://127.0.0.1:${address.port}`;
 
     [owner, member, outsider] = [await newCaller(), await newCaller(), await newCaller()];
-    spaceId = await createSeededSpace(runtimePool, { ownerUserId: owner.userId, name: "Family" });
+    ({ spaceId } = await createSeededSpace(runtimePool, { ownerUserId: owner.userId, name: "Family", project: true }));
     expect(
       (await call(owner, "POST", `/api/spaces/${spaceId}/invitations`, { email: member.email, role: "editor" })).status,
     ).toBe(202);
@@ -123,15 +124,13 @@ describe("event merge proposal routes", () => {
         "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
         [owner.tenantId, name],
       );
-      const result = attached.parse(
-        await (
-          await call(owner, "POST", `/api/events/${idRow.parse(rows[0]).id}/attach-to-space`, {
-            spaceId,
-            projectId: null,
-            privateDetails: false,
-          })
-        ).json(),
-      );
+      const result = await bindSyncedEvent(runtimePool, {
+        userId: owner.userId,
+        eventId: idRow.parse(rows[0]).id,
+        spaceId,
+        projectId: null,
+        privateDetails: false,
+      });
       spaceEvents.set(name, result.eventId);
     }
 

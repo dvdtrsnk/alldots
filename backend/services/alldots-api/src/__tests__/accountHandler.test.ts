@@ -385,7 +385,11 @@ describe("account export routes (issue #1043)", () => {
 
     it("gives the owner an archive of the space, listed and named apart from the personal one", async () => {
       const owner = await newCaller();
-      const spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Secret family" });
+      const { spaceId } = await createSeededSpace(pool, {
+        ownerUserId: owner.userId,
+        name: "Secret family",
+        project: true,
+      });
       const personalId = await readyExport(owner.headers);
 
       const exportId = await readySpaceExport(owner, spaceId);
@@ -399,26 +403,13 @@ describe("account export routes (issue #1043)", () => {
       const res = await fetch(`${baseUrl}${exportsPath(spaceId)}/${exportId}/download`, { headers: owner.headers });
       expect(res.status).toBe(200);
       expect(res.headers.get("content-disposition")).toMatch(
-        /^attachment; filename="alldots-space-export-\d{4}-\d\d-\d\d\.zip"$/,
+        /^attachment; filename="alldots-project-export-\d{4}-\d\d-\d\d\.zip"$/,
       );
       const archive = Buffer.from(await res.arrayBuffer());
       expect(archive.equals(readFileSync(join(filesDir, `${spaceId}/exports/${exportId}.zip`)))).toBe(true);
       // The names of a zip's entries are not compressed.
-      expect(archive.includes("space.json")).toBe(true);
+      expect(archive.includes("project.json")).toBe(true);
       expect(archive.includes("account.json")).toBe(false);
-
-      // The space of a shared project: its download says project.
-      await adminPool.query(
-        "UPDATE space_profiles SET project_item_id = (SELECT id FROM items WHERE tenant_id = $1 LIMIT 1) WHERE tenant_id = $1",
-        [spaceId],
-      );
-      const ofProject = await fetch(`${baseUrl}${exportsPath(spaceId)}/${exportId}/download`, {
-        headers: owner.headers,
-      });
-      expect(ofProject.headers.get("content-disposition")).toMatch(
-        /^attachment; filename="alldots-project-export-\d{4}-\d\d-\d\d\.zip"$/,
-      );
-      await ofProject.arrayBuffer();
 
       const crossed = [
         await fetch(`${baseUrl}${exportsPath(spaceId)}/${personalId}/download`, { headers: owner.headers }),

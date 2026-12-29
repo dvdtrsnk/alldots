@@ -77,6 +77,7 @@ import {
   type PasswordResetMailer,
   createExternalIdentityProviderRegistry,
 } from "@alldots/data";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 import { startTestOidcProvider, type TestOidcProvider } from "@alldots/data/testSupport/testOidcProvider";
 import { CORE_TASK_NAMES, runOnce, type TaskList } from "@alldots/queue";
 import { isBatchedRead } from "../batchReadHandler.js";
@@ -781,7 +782,7 @@ let spaceOfAFixture: SpaceOfA | undefined;
 /** A's space with its owner membership and one pending invitation of an address nobody in this test holds. */
 async function spaceOwnedByA(): Promise<SpaceOfA> {
   if (spaceOfAFixture) return spaceOfAFixture;
-  const id = readString(await sendOk(a.member, POST("/api/spaces", { name: "A's members space" })), "space", "id");
+  const id = await createSeededSpace(pool, { ownerUserId: a.member.userId, name: "A's members space" });
   await sendOk(
     a.member,
     POST(`/api/spaces/${id}/invitations`, { email: `${randomUUID()}@example.test`, role: "viewer" }),

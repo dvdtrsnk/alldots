@@ -9,11 +9,9 @@ import { listActiveSpaceMemberships, type MembershipRole } from "./membershipsSt
 export interface SpaceProfile {
   name: string;
   locale: SupportedLocale;
-  color: string | null;
-  icon: string | null;
 }
 
-export const SPACE_NAME_MAX_LENGTH = 120;
+const SPACE_NAME_MAX_LENGTH = 120;
 
 /** The name the space of a shared project takes from its project; the empty string for a project without one. */
 export function spaceNameOfProject(projectName: unknown): string {
@@ -26,24 +24,22 @@ export interface SpaceSummary extends SpaceProfile {
   id: string;
   role: MembershipRole;
   timezone: string;
-  project: SpaceProject | null;
+  project: SpaceProject;
 }
 
 interface SpaceProfileDbRow {
   name: string;
   locale: unknown;
-  color: string | null;
-  icon: string | null;
 }
 
 function toProfile(row: SpaceProfileDbRow): SpaceProfile {
   if (!isSupportedLocale(row.locale)) throw new Error("Unknown value in column space_profiles.locale");
-  return { name: row.name, locale: row.locale, color: row.color, icon: row.icon };
+  return { name: row.name, locale: row.locale };
 }
 
 /** The profile of the space in scope; `null` while none was written. */
 export async function getSpaceProfile(client: Pool | PoolClient): Promise<SpaceProfile | null> {
-  const { rows } = await client.query<SpaceProfileDbRow>("SELECT name, locale, color, icon FROM space_profiles");
+  const { rows } = await client.query<SpaceProfileDbRow>("SELECT name, locale FROM space_profiles");
   const row = rows[0];
   return row ? toProfile(row) : null;
 }
@@ -56,7 +52,7 @@ export async function getSpaceProjectItemId(client: Pool | PoolClient): Promise<
   return rows[0]?.project_item_id ?? null;
 }
 
-/** The project of a space as its members are told of it; `null` for a space made by hand. */
+/** The project of a space as its members are told of it. */
 export interface SpaceProject {
   id: string;
   name: string;
@@ -72,7 +68,7 @@ export async function getSpaceProject(client: Pool | PoolClient): Promise<SpaceP
 }
 
 /**
- * Keeps the copy of the project's name in step with it; a space made by hand or of another project is left alone.
+ * Keeps the copy of the project's name in step with it; a space of another project is left alone.
  * Returns whether the space was renamed.
  */
 export async function renameSpaceOfProject(client: PoolClient, projectItemId: string, name: string): Promise<boolean> {
@@ -84,15 +80,7 @@ export async function renameSpaceOfProject(client: PoolClient, projectItemId: st
   return rowCount === 1;
 }
 
-/** Writes the profile of the space in scope; a space has exactly one. */
-export async function insertSpaceProfile(
-  client: PoolClient,
-  profile: { name: string; locale: SupportedLocale },
-): Promise<void> {
-  await client.query("INSERT INTO space_profiles (name, locale) VALUES ($1, $2)", [profile.name, profile.locale]);
-}
-
-/** `insertSpaceProfile` that leaves a profile that is already there as it is. */
+/** Writes the profile of the space in scope, which has exactly one; a profile that is already there stays as it is. */
 export async function insertSpaceProfileIfAbsent(
   client: PoolClient,
   profile: { name: string; locale: SupportedLocale },
@@ -121,52 +109,23 @@ export async function setSpaceProject(client: PoolClient, projectItemId: string)
 }
 
 /**
- * Rewrites the profile of the space in scope with the fields of `update` that are present. Reports whether the stored
- * locale changed, judged under the row's lock.
- */
-export async function updateSpaceProfile(
-  client: PoolClient,
-  update: { name?: string; locale?: SupportedLocale; color?: string | null; icon?: string | null },
-): Promise<{ localeChanged: boolean }> {
-  const { rows } = await client.query<SpaceProfileDbRow>(
-    "SELECT name, locale, color, icon FROM space_profiles FOR UPDATE",
-  );
-  const current = toProfile(requireSingleRow(rows, "space_profiles row"));
-  const next = {
-    name: update.name ?? current.name,
-    locale: update.locale ?? current.locale,
-    color: update.color === undefined ? current.color : update.color,
-    icon: update.icon === undefined ? current.icon : update.icon,
-  };
-  requireAffectedRows(
-    await client.query("UPDATE space_profiles SET name = $1, locale = $2, color = $3, icon = $4, updated_at = now()", [
-      next.name,
-      next.locale,
-      next.color,
-      next.icon,
-    ]),
-    "space profile update",
-  );
-  return { localeChanged: next.locale !== current.locale };
-}
-
-/**
  * Reads the space in its own scope with two statements; the caller may be in a system scope, none, or the space's own,
- * whose member the transaction then re-reads.
+ * whose member the transaction then re-reads. A space without a profile or a project is an error.
  */
 export async function readSpaceSummary(pool: Pool, spaceId: string, role: MembershipRole): Promise<SpaceSummary> {
   return runInTenant(spaceId, () =>
     withTransaction(pool, async (client) => {
       const { rows } = await client.query<SpaceProfileDbRow & { project_item_id: string | null }>(
-        "SELECT name, locale, color, icon, project_item_id FROM space_profiles",
+        "SELECT name, locale, project_item_id FROM space_profiles",
       );
       const row = requireSingleRow(rows, "space_profiles row");
       const profile = toProfile(row);
+      if (row.project_item_id === null) throw new Error("An active space names no project");
       return {
         id: spaceId,
         role,
         timezone: await getSystemTimezone(client),
-        project: row.project_item_id ? { id: row.project_item_id, name: profile.name } : null,
+        project: { id: row.project_item_id, name: profile.name },
         ...profile,
       };
     }),

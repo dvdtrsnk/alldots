@@ -12,8 +12,7 @@ and no client says the word.
 ## 1. The sharing of a project
 
 Server: sp-5ba81059-535d-4c56-b30e-f5b11f5880d3. The path takes the id of any project the person can read, in the personal tenant or in a
-space, at `/api/projects/...` without a space in the path. A project that a space made by hand holds has no sharing: every route here
-answers `404 not_found`, also to a person who can read it.
+space, at `/api/projects/...` without a space in the path.
 
 ### The state
 
@@ -112,7 +111,7 @@ Server: the routes exist; sp-5ba81059-535d-4c56-b30e-f5b11f5880d3 adds what is m
 
 | Request | Answer |
 |---|---|
-| `GET /api/spaces` | `{ "spaces": [{ "id", "role", "timezone", "name", "locale", "color", "icon", "project"*: { "id", "name" } }] }`; `project` is `null` only for a space made by hand, which exist until the last implementation issue of epic 12; the same holds for the `project` of an invitation and of an acceptance |
+| `GET /api/spaces` | `{ "spaces": [{ "id", "role", "timezone", "name", "locale", "project"*: { "id", "name" } }] }`; `project` is never `null`, and neither is the `project` of an invitation and of an acceptance |
 | `GET /api/spaces/:id/members` | `{ "members": [{ "userId", "displayName": string or null, "email"*: string or null, "role", "state": "active | left | removed" }] }`; a member who is not the owner gets an address only of an active member without a name |
 | `PATCH /api/spaces/:id/members/:userId` `{ "role" }`, `POST .../members/:userId/remove`, `POST /api/spaces/:id/ownership` `{ "userId" }`, `POST /api/spaces/:id/leave` | `{ "ok": true }` |
 | `GET /api/spaces/:id/invitations` | `{ "invitations": [{ "id", "email", "role", "createdAt", "expiresAt" }] }`, the owner only |
@@ -260,7 +259,7 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
 
 Tests use a fake server that answers as above. Until the server's issue has landed on `feature/shared-spaces`, a new screen shows its ordinary failure
 there, and nothing of the present app may break: a client reads a field marked with * as absent without failing the whole answer only
-where its issue says so, and that tolerance goes with the last implementation issue of epic 12.
+where its issue says so. That tolerance has ended: a client requires every field.
 
 ## 10. Where every member sees what
 

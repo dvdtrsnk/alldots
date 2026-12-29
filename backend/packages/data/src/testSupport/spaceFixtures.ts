@@ -12,7 +12,7 @@ import { getSystemSettingsDatabaseId, getSystemSettingsItemId, getSystemTimezone
 import { beginTenantDeletion } from "../tenancy/deleteAccount.js";
 import { insertSpaceOwnerMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
-import { insertSpaceProfile, setSpaceProject } from "../tenancy/spaceProfilesStore.js";
+import { insertSpaceProfileIfAbsent, setSpaceProject } from "../tenancy/spaceProfilesStore.js";
 import { SPACE_SETTINGS_OWNER_PROCESS } from "../tenancy/spaceSettingsGuard.js";
 import { createTenant, getUserTenantBinding, lockUserTenantBinding } from "../tenancy/tenantsStore.js";
 
@@ -73,7 +73,7 @@ async function createNamedSpace(pool: Pool, ownerUserId: string, name: string): 
   });
 
   await runInTenant(spaceId, async () => {
-    await withTransaction(pool, (client) => insertSpaceProfile(client, { name, locale: owner.locale }));
+    await withTransaction(pool, (client) => insertSpaceProfileIfAbsent(client, { name, locale: owner.locale }));
     await provisionTenant(pool, spaceId, { spaceTimezone: owner.timezone });
   });
   return spaceId;

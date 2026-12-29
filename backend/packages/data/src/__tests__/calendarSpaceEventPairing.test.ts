@@ -9,14 +9,8 @@ import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
-import {
-  getSourceOfTruthBinding,
-  insertActiveSpaceEventBinding,
-  lockActiveEventBindings,
-  setBindingPrivateDetails,
-} from "../calendar/calendarBindingStore.js";
+import { insertActiveSpaceEventBinding } from "../calendar/calendarBindingStore.js";
 import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
-import { takeOverSpaceEventSource } from "../calendar/calendarSourceTakeover.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
 import {
   createChangeEventInviteesRouteHandler,
@@ -57,7 +51,7 @@ import {
   syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
-import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
+import { waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { appendPageText, writeFirstPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {
   changeSeriesDay,
@@ -1693,7 +1687,6 @@ describe("the page of a personal copy", () => {
 describe("the private details of an attach", () => {
   const details = { description: "Agenda", url: "https://example.test/call" };
   const secret = { description: "Access code 4711", url: "https://example.test/new-call" };
-  const hidden = { description: null, url: null };
 
   /** `a`'s `lunch` has a description and a link; so has the copy `lunch-b` of `b`. */
   async function worldWithDetails(): Promise<World> {
@@ -1747,11 +1740,6 @@ describe("the private details of an attach", () => {
     return item;
   }
 
-  async function detailsAsB(world: World, eventId: string) {
-    const { properties } = await readAsB(world, eventId);
-    return { description: properties.description ?? null, url: properties.url ?? null };
-  }
-
   it.each([{ choice: true }, { choice: false }])(
     "stay as they are when an attach with $choice is repeated with the same choice",
     async ({ choice }) => {
@@ -1777,33 +1765,6 @@ describe("the private details of an attach", () => {
       expect(await privacyOf(world, eventId)).toEqual([source(choice), observer(true)]);
     },
   );
-
-  it("let a takeover wait for a change of them that then writes the event", async () => {
-    const world = await worldWithDetails();
-    const eventId = await attachWith(world, false);
-    let takeover: Promise<unknown> | undefined;
-
-    // What a private repeat does: the bindings first, then the item, with the takeover started in between.
-    await runInSpace(world.space, { userId: world.a.userId, role: "editor" }, () =>
-      withTransaction(pool, async (client) => {
-        await lockActiveEventBindings(client, world.space, eventId);
-        const held = await getSourceOfTruthBinding(client, world.space, eventId);
-        await setBindingPrivateDetails(client, world.space, held?.id ?? "", true);
-        takeover = outcomeOf(takeOverSpaceEventSource(pool, world.space, eventId));
-        await waitForBackendBlockedBy(admin, await backendPid(client));
-        const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
-        await updateItemWithClient(
-          client,
-          { databaseId: events?.id ?? "", itemId: eventId, propertiesPatch: hidden },
-          { writer: CALENDAR_BINDING_WRITER, actingUserId: world.a.userId },
-        );
-      }),
-    );
-
-    expect(await takeover).toBe("committed");
-    expect(await privacyOf(world, eventId)).toEqual([source(true)]);
-    expect(await detailsAsB(world, eventId)).toEqual(hidden);
-  });
 
   it.each([
     {

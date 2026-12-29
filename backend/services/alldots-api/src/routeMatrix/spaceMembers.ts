@@ -3,14 +3,6 @@ import { EXAMPLE_ID } from "./exampleId.js";
 
 export const SPACE_MEMBERS_ROUTES: RouteMatrixEntry[] = [
   {
-    name: "update space",
-    method: "PATCH",
-    path: `/api/spaces/${EXAMPLE_ID}`,
-    surface: "api",
-    public: false,
-    tenancy: "account",
-  },
-  {
     name: "invite to space",
     method: "POST",
     path: `/api/spaces/${EXAMPLE_ID}/invitations`,

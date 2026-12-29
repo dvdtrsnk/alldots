@@ -5,7 +5,7 @@ import { isIPv4, isIPv6 } from "node:net";
  * attachment fetched from the mail provider on demand), `mailRemoteSearch` (a mail search that asks the providers),
  * `mailHistoryUpload` (a native client's claim or upload of IMAP history), `mailSignalPreview` (a project's mail
  * signals matched against the whole mail index), `emailChangeRequest` (a request to change the account's email, which
- * mails a link), `spaceCreate` (a new space, which seeds a tenant), `spaceInvite` (a space invitation, which may mail
+ * mails a link), `spaceInvite` (a space invitation, which may mail
  * an address), `projectShare` (a share of a project that is started) and `projectShareInvite` (an invitation written
  * with such a share) are counted per user; the others are public
  * actions reachable without a session, counted per client address. `mailOauthCallback` is the provider's OAuth
@@ -31,7 +31,6 @@ export type ThrottledAction =
   | "mailRemoteSearch"
   | "mailHistoryUpload"
   | "mailSignalPreview"
-  | "spaceCreate"
   | "spaceInvite"
   | "projectShare"
   | "projectShareInvite"
@@ -63,8 +62,6 @@ export const CLIENT_IP_THROTTLE_LIMITS: Record<ThrottledAction, ClientIpThrottle
   mailHistoryUpload: { maxEvents: 600, windowSeconds: 15 * 60 },
   // A setup screen previews as the user edits the signals; each preview scans the tenant's mail index.
   mailSignalPreview: { maxEvents: 120, windowSeconds: 15 * 60 },
-  // Each space is a seeded tenant, so a day's budget is small.
-  spaceCreate: { maxEvents: 20, windowSeconds: 24 * 60 * 60 },
   spaceInvite: { maxEvents: 50, windowSeconds: 24 * 60 * 60 },
   projectShare: { maxEvents: 100, windowSeconds: 24 * 60 * 60 },
   projectShareInvite: { maxEvents: 200, windowSeconds: 24 * 60 * 60 },
@@ -141,7 +138,6 @@ const PER_USER_ACTIONS: ReadonlySet<ThrottledAction> = new Set([
   "mailRemoteSearch",
   "mailHistoryUpload",
   "mailSignalPreview",
-  "spaceCreate",
   "spaceInvite",
   "projectShare",
   "projectShareInvite",

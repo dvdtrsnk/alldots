@@ -140,7 +140,6 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "PATCH /api/app-preferences",
   "PATCH /api/app-modules",
   "PUT /api/journal/periods/:type/:period/doc",
-  "POST /api/events/:id/attach-to-space",
   "POST /api/calendar/merge-proposals/:id/accept",
   "POST /api/calendar/merge-proposals/:id/dismiss",
   "POST /api/events/pages/:ref",

@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { beforeAll, describe, expect, it } from "vitest";
 import { composeProjectAgentGuidanceMarkdown, fingerprintGuidanceDriftSubject, runInTenant } from "@alldots/shared";
 import { createTestTenant } from "@alldots/data/testSupport";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 import { seedKeptMail, type KeptMailFixture } from "@alldots/data/testSupport/keptMail";
 import {
   agentGuidanceDriftFindingsStore,
@@ -47,7 +48,6 @@ import {
   newSpaceMember,
   pngBytesOf,
   pool,
-  readString,
   send,
   sendOk,
   tenantRowsFootprint,
@@ -1280,8 +1280,16 @@ async function seedSpaceWorld(): Promise<SpaceWorld> {
   const viewer = await newSpaceMember();
   const onlyB = await newSpaceMember();
   const nobody = await newSpaceMember();
-  const spaceAId = readString(await sendOk(owner, POST("/api/spaces", { name: "Space A" })), "space", "id");
-  const spaceBId = readString(await sendOk(onlyB, POST("/api/spaces", { name: "Space B" })), "space", "id");
+  const { spaceId: spaceAId } = await createSeededSpace(pool, {
+    ownerUserId: owner.userId,
+    name: "Space A",
+    project: true,
+  });
+  const { spaceId: spaceBId } = await createSeededSpace(pool, {
+    ownerUserId: onlyB.userId,
+    name: "Space B",
+    project: true,
+  });
   await joinSpaceAs(owner, spaceAId, editor, "editor");
   await joinSpaceAs(owner, spaceAId, viewer, "viewer");
   return { spaceAId, spaceBId, owner, editor, viewer, onlyB, nobody, ownerTenantId };

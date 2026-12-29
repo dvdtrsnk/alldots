@@ -1,13 +1,10 @@
-// What the live occurrence items of a series in an account calendar are when the series is shared (the attach, the
-// pairing, an accepted merge): exceptions the provider holds, or days that hold nothing of their own, as one that was
+// What the live occurrence items of a series in an account calendar are when the series is shared (the pairing, an
+// accepted merge): exceptions the provider holds, or days that hold nothing of their own, as one that was
 // only opened or that the provider set back to its series, which go with the series; and what is tied to them.
 import type { PoolClient } from "pg";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { getItemById, getItemsByIds } from "../chokePoint/itemsStore.js";
-import { updateItemWithClient } from "../chokePoint/itemWrites.js";
-import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
+import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
-import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItems } from "../chokePoint/relationsStore.js";
 import { hasPageContent } from "../docs/pageContent.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
@@ -15,7 +12,7 @@ import type { ItemRow } from "../types.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_PEOPLE_PROPERTY_KEY, readEventParticipantMetadata } from "./eventParticipantEdgeHook.js";
 import { isCalendarDate } from "./eventValidationHook.js";
-import { RESET_SYSTEM_KEYS, resetPatch } from "./occurrenceReset.js";
+import { resetPatch } from "./occurrenceReset.js";
 import { getEventAccountCalendar, getEventRemoteState, type CalendarSyncIds } from "./sync/calendarSyncStore.js";
 import { getEventPushState } from "./sync/eventPushStore.js";
 import { EVENT_RECURRENCE_ID_PROPERTY_KEY } from "./syncedEventFields.js";
@@ -114,7 +111,7 @@ async function relationDefinitionIdOf(client: PoolClient, databaseId: string, pr
 }
 
 /** Whether any Event of `eventIds` has an edge on the relation `propertyKey` of `databaseId`, from either side. */
-export async function hasEdges(
+async function hasEdges(
   client: PoolClient,
   databaseId: string,
   propertyKey: string,
@@ -168,7 +165,7 @@ export async function hasLinkedContent(
  * a database of the member's own point at the day from theirs. The same item with other metadata counts; a participant
  * without a role is an attendee, and an `invitation` the series sent them is no difference, because an opened day does not
  * take it over. Two edges are left out: `readSeriesDays` judges the one to the calendar, and one to an Invitations item is
- * a reason of its own to refuse the attach and none for the pairing.
+ * not counted.
  */
 async function hasOwnEdges(
   client: PoolClient,
@@ -195,44 +192,4 @@ async function hasOwnEdges(
     [masterId, dayIds, judgedElsewhere, JSON.stringify({ role: "attendee" })],
   );
   return rows.length > 0;
-}
-
-/**
- * Gives the space item an earlier attempt of an attach made of an exception, which is the plain day `day` by now, what the
- * space series has that day, with the member's `personalValues` of the series and none of the exception's: in the trash it
- * would cancel the day. The caller holds the space series and its item.
- */
-export async function resetSpaceDay(
-  client: PoolClient,
-  input: {
-    eventsDatabaseId: string;
-    userId: string;
-    spaceSeriesId: string;
-    /** Whether the attach keeps `description` and `url` as the member's private note. */
-    privateDetails: boolean;
-    spaceEventId: string;
-    day: ItemRow;
-    personalValues: Record<string, unknown>;
-  },
-): Promise<void> {
-  const { eventsDatabaseId, userId, spaceEventId, day, personalValues } = input;
-  const options = { writer: CALENDAR_BINDING_WRITER, actingUserId: userId };
-  const occurrence = await getItemById(client, eventsDatabaseId, spaceEventId);
-  const spaceSeries = await getItemById(client, eventsDatabaseId, input.spaceSeriesId);
-  const date = day.properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
-  if (occurrence === null || spaceSeries === null || !isCalendarDate(date))
-    throw new Error("The stored day has no series");
-  await updateItemWithClient(
-    client,
-    {
-      databaseId: eventsDatabaseId,
-      itemId: spaceEventId,
-      propertiesPatch: resetPatch(occurrence.properties, spaceSeries.properties, date),
-    },
-    { ...options, allowedSystemKeys: RESET_SYSTEM_KEYS },
-  );
-  const values: Record<string, unknown> = input.privateDetails ? { privateNote: null } : {};
-  for (const key of REMINDER_KEYS) values[key] = null;
-  Object.assign(values, personalValues);
-  await setPersonalValuesWithClient(client, { itemId: spaceEventId, values }, options);
 }
