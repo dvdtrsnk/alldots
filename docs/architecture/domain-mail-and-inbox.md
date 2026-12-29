@@ -1037,7 +1037,7 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   without a thread in the member's tenant (purged, or made by a move) gives no ids, nor does a message purged there, so
   these messages stay while the member has another live source. A move between two shared projects that carries the
   mover's own removed source queues the job in the target. A project move or an end of the sharing that runs before the
-  job takes the messages of any other removal along.
+  job takes the messages of another member's removal along, a move to the mover and a return to the owner.
 - A member who leaves or becomes a viewer keeps what they added in the space and adds nothing new. Account erasure takes
   every source of the user out first. A space that ends without returning a project takes all of it.
 - **Sharing a project takes its conversations along.** The set is every live thread with a `Threads.project` edge to a
