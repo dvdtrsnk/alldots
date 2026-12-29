@@ -125,7 +125,8 @@ private class LeavingServer(val kind: LeavingKind) {
                 """"relations":{"parent":[$target]},"links":{}}],"nextCursor":null}"""
         }
         "/api/calendar/timeline" -> {
-            val entries = rows(space) { id, name -> """{"kind":"${kind.name.lowercase()}","id":"$id","title":"$name"}""" }
+            val entries =
+                rows(space) { id, name -> """{"kind":"${kind.name.lowercase()}","id":"$id","title":"$name"}""" }
             """{"timezone":"UTC","items":[$entries]}"""
         }
         "/api/transcripts" -> {
@@ -135,6 +136,7 @@ private class LeavingServer(val kind: LeavingKind) {
         else -> "{}"
     }
 
+    @Suppress("CyclomaticComplexMethod", "ReturnCount") // A fake server's routes.
     private fun answer(method: HttpMethod, path: String, space: String): Triple<HttpStatusCode, String, String?> {
         val segments = path.split('/')
         val id = segments.getOrNull(3).orEmpty()
@@ -165,11 +167,13 @@ private class LeavingServer(val kind: LeavingKind) {
     }
 
     private fun space(id: String) =
-        """{"id":"$id","role":"editor","timezone":"UTC","name":"S","locale":"en","project":{"id":"p-$id","name":"S"}}"""
+        """{"id":"$id","role":"editor","timezone":"UTC","name":"S","locale":"en",""" +
+            """"project":{"id":"p-$id","name":"S"}}"""
 
     private fun tenant(id: String): String {
         val first = id == SPACE_A
-        val changes = if (first && named) """{"scope":"item","databaseId":"db-${kind.database}","itemId":"$ITEM"}""" else ""
+        val change = """{"scope":"item","databaseId":"db-${kind.database}","itemId":"$ITEM"}"""
+        val changes = if (first && named) change else ""
         val listed = if (id == "personal") "null" else space(id)
         return """{"tenant":"$id","space":$listed,"cursor":"5","reset":${first && reset},"changes":[$changes],""" +
             """"schema":{"version":"v1","databases":[]},"error":null}"""
@@ -259,7 +263,7 @@ internal class ItemLeftSpaceTest {
                     } catch (error: AssertionError) {
                         failed += "$row: ${error.message}"
                     } catch (error: TimeoutCancellationException) {
-                        failed += "$row: ${error.message}"
+                        failed += "$row: ${error.stackTraceToString().take(3000)} ${server.requests.takeLast(30)}"
                     }
                 }
             }
@@ -300,6 +304,7 @@ internal class ItemLeftSpaceTest {
         server.down = false
         server.reset = false
         server.named = false
+        server.requests.clear()
         var device = LeavingDevice(newTestDirectory(), server.port)
         try {
             device.socket.start()
@@ -312,7 +317,8 @@ internal class ItemLeftSpaceTest {
             if (unsent) {
                 server.writesDown = true
                 val document = (page as RepositoryResult.Content).value
-                device.layer.pages.write(ITEM, document.markdown + "$UNSENT\n", document.etag, document.markdown, SPACE_A)
+                val typed = document.markdown + "$UNSENT\n"
+                device.layer.pages.write(ITEM, typed, document.etag, document.markdown, SPACE_A)
             }
             when (delivery) {
                 LeavingDelivery.LIVE_FRAME -> {
@@ -357,7 +363,9 @@ internal class ItemLeftSpaceTest {
         return device to session
     }
 
-    private suspend fun LeavingServer.reconnect(session: DefaultWebSocketServerSession): DefaultWebSocketServerSession {
+    private suspend fun LeavingServer.reconnect(
+        session: DefaultWebSocketServerSession,
+    ): DefaultWebSocketServerSession {
         requests.clear()
         session.close()
         return connected().also { settled() }

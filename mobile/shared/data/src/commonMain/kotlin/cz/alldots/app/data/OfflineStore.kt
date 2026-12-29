@@ -495,20 +495,20 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
             when (val left = leftWithout(path, file.body, itemId)) {
                 Left.Unchanged -> Unit
                 Left.Removed -> removed += name
-                is Left.Rewritten -> {
-                    val next = file.copy(body = left.body)
-                    val text = store.json.encodeToString(KeptAnswerFile.serializer(), next)
-                    if (writeCacheFile(path(account, name), text)) {
-                        rewritten = true
-                        memory[file.key]?.let { memory[file.key] = it.copy(body = left.body) }
-                    } else {
-                        removed += name
-                    }
-                }
+                is Left.Rewritten ->
+                    if (rewrite(account, name, file.copy(body = left.body))) rewritten = true else removed += name
             }
         }
         drop(account, removed)
         return rewritten || removed.isNotEmpty()
+    }
+
+    /** Writes [file] again under [name], also over the answer held in memory; `false` when it cannot be written. */
+    private fun rewrite(account: String, name: String, file: KeptAnswerFile): Boolean {
+        val text = store.json.encodeToString(KeptAnswerFile.serializer(), file)
+        val written = writeCacheFile(path(account, name), text)
+        if (written) memory[file.key]?.let { memory[file.key] = it.copy(body = file.body) }
+        return written
     }
 
     /** The request key and body of each answer kept for the tenant [space], the most recently kept first. */

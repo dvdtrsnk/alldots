@@ -43,7 +43,11 @@ internal sealed interface Left {
  */
 internal fun leftWithout(path: String, body: String, id: String): Left {
     if (itemOfPath(path) == id) return Left.Removed
-    val root = parseJsonObject(body)?.takeIf { !path.startsWith(TRASH_PATHS) && id in body } ?: return Left.Unchanged
+    val root = parseJsonObject(body)?.takeIf { !path.startsWith(TRASH_PATHS) && id in body }
+    return if (root == null) Left.Unchanged else rootWithout(path, root, id)
+}
+
+private fun rootWithout(path: String, root: JsonObject, id: String): Left {
     val list = isItemList(path)
     val left = root.rewritten(
         drop = { it.isTheItem(id, list) },
@@ -104,7 +108,3 @@ private fun JsonObject.namedItems(): List<String> {
         .orEmpty().mapNotNull { it.idOf() }
     return listOfNotNull(own) + ID_FIELDS.mapNotNull(::text) + fields + related + derived
 }
-
-private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
-
-private fun Collection<JsonElement>?.orEmpty(): Collection<JsonElement> = this ?: emptyList()

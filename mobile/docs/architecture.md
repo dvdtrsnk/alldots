@@ -657,9 +657,26 @@ name the item stale, raises the open note and `ITEMS` in both tenants. `SyncSDK`
 item learned to be in another tenant, with `everything` for a whole shared project that came back), `goneSpaces` (the
 projects the person lost, not one that came back) and `goneItems` (each item of a space the server says is gone: a frame
 names it as deleted, or a read of the item answers `404`, never `410`). After a connect the items given to
-`keepsNamesOf` are read, those the catch-up named or all of a space whose changes it could not tell, and one whose read
-got no answer is read again at the next connect. `LostSpacesModel` of CoreKit relays them on Apple; the Android app,
-which starts no socket, follows none of them.
+`keepsNamesOf` are read with the items the device keeps (`ItemSweep`, below). `LostSpacesModel` of CoreKit relays them
+on Apple; the Android app, which starts no socket, follows none of them.
+An item the server says is gone from a space leaves everything the device keeps of that space
+(`OfflineStore.removeItem`, under one hold of the store's lock), on a frame with `deleted: true` and on a `404` of
+`GET /api/items/:id` of a listed space, whoever sent it. The kept answers to requests about the item go; every other
+kept answer of the space is corrected in place (`leftWithout`): the array elements that are the item and the fields
+whose value is the item are taken out, in a list also the elements naming it as a task or a person, and an answer that
+still holds its id as a value is removed, but for the lists, the schema and the catalog; the trash list is not touched.
+The page goes by `losePage`, so a text the server never took is listed among the refused changes, the writes of the
+item that wait stay queued and are refused by the replay, an answer of the space on its way is not kept, and the windows
+and `keptMayHaveChanged` are told. An id the device made and the server does not have yet loses nothing. An item that
+moved where the person can read it (`410 item_moved`, `doc:moved`, an answer naming another tenant) takes its page and
+waiting writes along; it is then read once where it is, and only after that answer removed from the space it left, from
+both tenants when the read is `404`. Without an answer the old copies stay and it is asked about again. What nobody
+named is asked about after each connect and after a `spaces` frame, behind the screens (`ItemSweep`): the items the
+catch-up names, or all the device keeps of a space whose changes it could not tell. The stale kept lists that show one
+of them are read again together, the one kept last first, and each item no answer read since shows is then read once by
+`GET /api/items/:id`; a read without a connection, a `5xx` or a `429` decides nothing and the item is asked about at the
+next connect. Items of a lost project and mail are not asked about; health records, mail and a lost or returned project
+are removed or moved by their own paths.
 Reads made inside `AuthenticatedApi.batched` (the warm-up's task lists, calendar windows and agenda page, and a shared
 project's projects) go out together as `POST /api/batch-read` (`BatchedReads`), which takes a database query or facet
 count, the timeline, agenda, reminders, search, habits, recordings and open approvals: they wait 20 ms or for 60 of them, and each answer comes back to its read, is kept under that read's own key and is handled as the

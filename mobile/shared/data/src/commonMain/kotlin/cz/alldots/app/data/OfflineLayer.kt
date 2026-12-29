@@ -105,29 +105,14 @@ private const val SPACE_KEY_ELEMENT = 4
 /** The personal reads about one space, such as its members, by the space they are about. */
 private val ABOUT_ONE_SPACE = Regex("$SPACES_PATH/([^/]+)/.+")
 
-private fun keyElement(key: String, index: Int): String? = try {
-    ((ApiJson.parseToJsonElement(key) as? JsonArray)?.getOrNull(index) as? JsonPrimitive)?.contentOrNull
+internal fun keyParts(key: String): List<JsonElement> = try {
+    (ApiJson.parseToJsonElement(key) as? JsonArray).orEmpty()
 } catch (_: SerializationException) {
-    null
+    emptyList()
 }
 
-/** The request a key names ([ApiRequest.key]), without the headers it went out with; `null` for one not read. */
-internal fun requestOfKey(key: String): ApiRequest? {
-    val parts = try {
-        ApiJson.parseToJsonElement(key) as? JsonArray
-    } catch (_: SerializationException) {
-        null
-    } ?: return null
-    val method = (parts.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return null
-    val path = requestPathOf(key) ?: return null
-    val query = (parts.getOrNull(2) as? JsonArray).orEmpty().mapNotNull { pair ->
-        val (name, value) = (pair as? JsonArray)?.map { (it as? JsonPrimitive)?.contentOrNull }
-            ?.takeIf { it.size == 2 } ?: return@mapNotNull null
-        if (name == null || value == null) null else name to value
-    }
-    val body = (parts.getOrNull(3) as? JsonPrimitive)?.contentOrNull
-    return ApiRequest(HttpMethod.parse(method), path, query, body, space = requestSpaceOf(key))
-}
+internal fun keyElement(key: String, index: Int): String? =
+    (keyParts(key).getOrNull(index) as? JsonPrimitive)?.contentOrNull
 
 /** The space a request key ([ApiRequest.key]) is of, or `null` for a key of the personal tenant. */
 internal fun requestSpaceOf(key: String): String? = keyElement(key, SPACE_KEY_ELEMENT)
@@ -937,6 +922,7 @@ private class KeptAt(val account: String, val key: String, val sentAt: Freshness
  * server ([wrote]), which is a change too. A change on the server that names what it changed makes stale only the
  * answers it affects ([namedChange], [staled]).
  */
+@Suppress("TooManyFunctions") // The one record of what is fresh: each signal and each question about it is one.
 internal class Freshness(private val timeSource: TimeSource) {
     var signal = FreshnessStamp(changes = 0, writes = 0)
         private set
@@ -1061,5 +1047,3 @@ private fun currentInstant(): String = Clock.System.now().toString()
 
 @OptIn(ExperimentalUuidApi::class)
 private fun randomId(): String = Uuid.random().toString()
-
-private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()

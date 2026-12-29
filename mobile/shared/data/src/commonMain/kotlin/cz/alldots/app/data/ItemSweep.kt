@@ -8,7 +8,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlin.concurrent.Volatile
+
+private const val METHOD_KEY_ELEMENT = 0
+private const val BODY_KEY_ELEMENT = 3
 
 /** The item [itemId] of the space [space]. */
 data class SpaceItem(val space: String, val itemId: String)
@@ -89,17 +95,24 @@ internal class ItemSweep(
         val (kept, since) = withContext(NonCancellable) { takePending(account) }
         for ((space, of) in kept) readLists(account, space, of.lists, since)
         for (item in due.toList()) {
-            val path = "/api/items/${item.itemId.encodeURLPathPart()}"
-            val tenant = api.inSpace(item.space)
-            val key = ApiRequest(HttpMethod.Get, path, space = item.space).key()
-            if (since != null && offline?.readSince(account, key, since) == true) {
-                due -= item
-                continue
-            }
-            val response = tenant.readKept(path, requestTimeoutMillis = timeoutMillis)
-            if (response.isAnswer()) due -= item
-            if (response is ApiResponse.Failure && response.status == null) break
+            if (!ask(account, item, since)) break
         }
+    }
+
+    /**
+     * Reads [item] on its own unless an answer read since [since] shows it already; what answers takes it off [due].
+     * `false` when the server cannot be reached.
+     */
+    private suspend fun ask(account: String, item: SpaceItem, since: FreshnessStamp?): Boolean {
+        val path = "/api/items/${item.itemId.encodeURLPathPart()}"
+        val key = ApiRequest(HttpMethod.Get, path, space = item.space).key()
+        if (since != null && offline?.readSince(account, key, since) == true) {
+            due -= item
+            return true
+        }
+        val response = api.inSpace(item.space).readKept(path, requestTimeoutMillis = timeoutMillis)
+        if (response.isAnswer()) due -= item
+        return response !is ApiResponse.Failure || response.status != null
     }
 
     /**
@@ -165,14 +178,14 @@ internal class ItemSweep(
         return store.using(account, keeping = false) {
             val items = LinkedHashSet<String>()
             val lists = mutableListOf<KeptList>()
-            for ((key, body) in store.answers.ofTenantNow(account, space)) {
-                val request = requestOfKey(key) ?: continue
-                val path = request.path
-                if (path.startsWith(TRASH) || path.startsWith(MAIL) || mail.any(path::startsWith)) continue
-                itemOfPath(path)?.takeIf(::isServerId)?.let(items::add)
-                items += itemsNamedIn(body)
-                if (isItemList(path)) lists += KeptList(request, rowsOf(body))
-            }
+            store.answers.ofTenantNow(account, space)
+                .mapNotNull { (key, body) -> requestOfKey(key)?.let { it to body } }
+                .filterNot { (request, _) -> (listOf(TRASH, MAIL) + mail).any(request.path::startsWith) }
+                .forEach { (request, body) ->
+                    itemOfPath(request.path)?.takeIf(::isServerId)?.let(items::add)
+                    items += itemsNamedIn(body)
+                    if (isItemList(request.path)) lists += KeptList(request, rowsOf(body))
+                }
             items += store.pages.items(account, space).filter(::isServerId)
             items.removeAll(store.queue.unmade(account))
             KeptOfSpace(items, lists)
@@ -193,4 +206,17 @@ internal class ItemSweep(
         const val TRASH = "/api/trash/"
         const val MAIL = "/api/mail/"
     }
+}
+
+/** The request a key names ([ApiRequest.key]), without the headers it went out with; `null` for one not read. */
+private fun requestOfKey(key: String): ApiRequest? {
+    val method = keyElement(key, METHOD_KEY_ELEMENT)
+    val path = requestPathOf(key)
+    if (method == null || path == null) return null
+    val query = keyParts(key).filterIsInstance<JsonArray>().firstOrNull().orEmpty().mapNotNull { pair ->
+        val named = (pair as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        if (named.size == 2) named[0] to named[1] else null
+    }
+    val body = keyElement(key, BODY_KEY_ELEMENT)
+    return ApiRequest(HttpMethod.parse(method), path, query, body, space = requestSpaceOf(key))
 }

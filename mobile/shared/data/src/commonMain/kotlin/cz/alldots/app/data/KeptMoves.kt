@@ -108,13 +108,14 @@ internal class KeptMoves {
         }
     }
 
-    /** Applies [change] to the set and answers what it was before. */
-    private fun AtomicReference<Set<SpaceItem>>.update(change: (Set<SpaceItem>) -> Set<SpaceItem>): Set<SpaceItem> {
-        while (true) {
-            val current = load()
-            if (compareAndSet(current, change(current))) return current
-        }
-    }
-
     private fun tenant(space: String?): Tenant = space?.let { Tenant.Space(it) } ?: Tenant.Personal
+}
+
+/** Applies [change] to the set and answers what it was before. */
+@OptIn(ExperimentalAtomicApi::class)
+private fun AtomicReference<Set<SpaceItem>>.update(change: (Set<SpaceItem>) -> Set<SpaceItem>): Set<SpaceItem> {
+    while (true) {
+        val current = load()
+        if (compareAndSet(current, change(current))) return current
+    }
 }
