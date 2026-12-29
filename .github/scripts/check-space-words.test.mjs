@@ -152,6 +152,17 @@ const failing = [
     { [ALLOWED]: JSON.stringify([{ file: SERVER_EN, key: "title", language: "en" }]) },
     /every entry is \{ file, key, language, reason \}/,
   ],
+  ["an allow list that is not an array", { [ALLOWED]: "{}" }, /every entry is \{ file, key, language, reason \}/],
+  [
+    "an entry with an extra field",
+    { [ALLOWED]: JSON.stringify([{ file: SERVER_EN, key: "title", language: "en", reason: "r", note: "n" }]) },
+    /every entry is \{ file, key, language, reason \}/,
+  ],
+  [
+    "an entry with a blank reason",
+    { [ALLOWED]: JSON.stringify([{ file: SERVER_EN, key: "title", language: "en", reason: " " }]) },
+    /every entry is \{ file, key, language, reason \}/,
+  ],
   ["no Apple catalog", { [APPLE]: null }, /^Apple: no catalog is tracked/],
   ["no Android resources", { [ANDROID_EN]: null, [ANDROID_CS]: null }, /^Android: no catalog is tracked/],
   ["no web catalog", { [WEB]: null }, /^Web: no catalog is tracked/],
@@ -182,6 +193,7 @@ const failing = [
     /'cs' is not closed/,
   ],
   ["a web entry without a colon", { [WEB]: web('  "k" "x",', '  "k": "x",') }, /an entry of 'en'/],
+  ["web entries without a comma", { [WEB]: web('  "k": "x"\n  "l": "y",', '  "k": "x",') }, /an entry of 'en'/],
   ["a broken server catalog", { [SERVER_CS]: "[1]" }, /cs\.json: the catalog cannot be read/],
   ["a missing constant", { [WEB]: "export const en = {\n};\n" }, /another shape.*no 'export const cs/],
   [
@@ -190,6 +202,17 @@ const failing = [
     /another shape than the two constants/,
   ],
 ];
+
+test("an allowed entry covers its file and language only", () => {
+  const catalog = apple({ k: { localizations: { en: unit("space"), cs: unit("prostor") } } });
+  const { code, lines } = run({
+    [APPLE]: catalog,
+    [SERVER_EN]: JSON.stringify({ k: "space" }),
+    [ALLOWED]: JSON.stringify([{ file: APPLE, key: "k", language: "en", reason: "another meaning" }]),
+  });
+  assert.equal(code, 1);
+  assert.deepEqual(lines.slice(0, -1), [`${APPLE}: k (cs): prostor`, `${SERVER_EN}: k (en): space`]);
+});
 
 for (const [name, files, message] of failing) {
   test(`fails on ${name}`, () => {
