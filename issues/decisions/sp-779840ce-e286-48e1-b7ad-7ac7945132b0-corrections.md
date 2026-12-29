@@ -44,6 +44,28 @@ person stops it, and the text, are the desk's. No text for a loss says where a r
 - Out of scope: `````in a project the person still has: it is lost````` became
   `````in a project the person still has and may write in: it is lost`````
 
+## The table when the app died, and bytes without a note (2026-12-30, request 184)
+
+**Question.** The implementer asked for two changes of the criteria. The table crosses a running and a paused take with an
+app that died, which *Out of scope* leaves out. And the criterion on the steps of the hand-over asks for one recording
+also after "bytes written", while the code removed bytes that have no note.
+
+**Rejected.** Bytes left without their note are removed and nothing is sent. In the first version of the code
+(77469c9fb) `KeptRecordingFiles.add` writes the bytes and then the note, and `KeptRecordingFiles.list` deletes bytes
+without a note at the next start. The only other copy is the recorder's temporary file, which no start of the app looks
+for. So the recording of a take that was stopped would be lost, which is what this issue repairs.
+
+**Decision.** The two rows are named as left out. The criterion on the steps keeps its words, and the code changes: a
+start that finds the bytes must be able to tell whose they are. Decided by the controller on the condition that the desk
+checked in the code.
+
+**Exact changes**
+
+- Acceptance criteria: `````x server reachable, not reachable until later. In each case````` became
+  `````x server reachable, not reachable until later; a take that was running or paused when the app died is not a row (Out of scope). In each case`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-29.
+
+Actor of *The table when the app died, and bytes without a note*: the same, 2026-12-30.
