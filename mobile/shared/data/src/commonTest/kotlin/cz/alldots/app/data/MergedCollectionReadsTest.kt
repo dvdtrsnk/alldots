@@ -1138,6 +1138,18 @@ class MergedOwnLinkReadsTest {
         }
     }
 
+    @Test fun `the page of an event takes the color of its shared project from the answer on copies`() = runTest {
+        val server = world("people", ownLink = false, copy = true).apply {
+            val targets = mapOf("project" to listOf(Ref("flat", "projects", space = "s1")))
+            add(MINE, Scripted("party", "events", mapOf("name" to "party"), targets))
+        }
+
+        val page = server.reads().item("party", listOf("project")).value()
+
+        val target = assertIs<FieldValue.Targets>(page.values["project"]).targets.single()
+        assertEquals("flat" to "#123456", target.title to target.color)
+    }
+
     @Test fun `a list with links to shared roots sends as many requests as one without them`() = runTest {
         (kinds + "events").forEach { kind ->
             val key = if (kind == "events") "project" else "projects"

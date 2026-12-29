@@ -1762,8 +1762,9 @@ can and answers a failure.
   color the answer on copies gives it and none where that does not name it, and the root of a shared project its mark.
   A target left without a name, one the space no longer has or one whose title cannot be read, is left out. The targets
   are named before the projects of the copies are added, so a project linked both ways stands once. A list reads the
-  titles still missing side by side, each target once, and a list whose targets are all named without a read sends no
-  request more for them; a list of a database that holds no copies takes the answer on copies already read.
+  titles still missing side by side, each target once. A page and a write answer ask for the answer on copies. A list
+  takes the one already read, and a list of people, companies, files or health records asks for it only where a target
+  is no shared root, so links to shared roots cost a list no request.
 
 What a write of a screen does where the person shares projects:
 

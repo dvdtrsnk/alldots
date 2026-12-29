@@ -21,19 +21,24 @@ import kotlinx.serialization.json.JsonElement
  * else from its title in its own space. One without a name is left out. Nothing is done without a shared project.
  */
 internal class SharedTargets(private val shared: SharedContent) {
-    /** [items] of [database] with their targets named; titles are read side by side, each target once. */
+    /**
+     * [items] of [database] with their targets named; titles are read side by side, each target once. The answer on
+     * copies is asked for where [askCopies], or where a database that holds copies has a target that is no shared root;
+     * else the one already read is taken.
+     */
     suspend fun named(
         database: CollectionDatabase,
         items: List<CollectionItem>,
         projects: List<SharedProject>,
+        askCopies: Boolean = false,
     ): List<CollectionItem> {
         val personal = items.filter { it.tenant == Tenant.Personal }
         val nameless = personal.flatMap { it.nameless() }.distinctBy { it.target.id }
         if (projects.isEmpty() || nameless.isEmpty()) return items
-        // A list of a database that holds no copies asks nothing for them: it takes the answer already read.
-        val copies = if (database.key in COPIED_DATABASES) shared.copies.copies(anew = false) else shared.copies.kept()
-        val copied = copies.copies.flatMap { it.projects }.associateBy { it.id }
         val roots = projects.associateBy { it.id }
+        val ask = askCopies || database.key in COPIED_DATABASES && nameless.any { it.target.id !in roots }
+        val copies = if (ask) shared.copies.copies(anew = false) else shared.copies.kept()
+        val copied = copies.copies.flatMap { it.projects }.associateBy { it.id }
         val known = nameless.mapNotNull { (_, target) ->
             val name = roots[target.id]?.name ?: copied[target.id]?.name ?: return@mapNotNull null
             val color = copied[target.id]?.color

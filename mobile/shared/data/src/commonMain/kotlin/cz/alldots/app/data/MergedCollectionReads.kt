@@ -559,7 +559,8 @@ class MergedCollectionReads(
         expand: List<String>,
         projects: List<SharedProject>,
     ): CollectionItem {
-        val named = targets.named(database, listOf(item), projects).map { it.withSharedProjects(projects) }
+        val named = targets.named(database, listOf(item), projects, askCopies = true)
+            .map { it.withSharedProjects(projects) }
         return shared.withCopyProjects(database, named, expand, projects).single()
     }
 
@@ -590,7 +591,7 @@ class MergedCollectionReads(
         val project = projects.firstOrNull { Tenant.Space(it.space.id) == tenant }
         val stamped = item.copy(tenant = tenant)
         val known = seen(database, listOf(stamped), project, parentsOf(database, project, listOf(stamped))).single()
-        val named = targets.named(database, listOf(known), projects)
+        val named = targets.named(database, listOf(known), projects, askCopies = true)
         // The answer of a write names the relations of the item, so the projects of its copies stay among them.
         val written = shared.withCopyProjects(database, named, listOf(ITEM_PROJECTS_KEY), projects).single()
         return written.withSharedProjects(projects)
