@@ -49,6 +49,8 @@ export interface SpaceInvitationNotice {
   invitationId: string;
   spaceId: string;
   inviteeUserId: string;
+  /** The user `inviterName` names; kept in the payload, so that the purge of their account finds the notification. */
+  inviterUserId: string;
   inviterName: string;
   role: Exclude<MembershipRole, "owner">;
   /** Distinct for every term of the invitation and the same for every attempt to write one. */
@@ -94,6 +96,7 @@ export async function writeSpaceInvitationNotification(
         sourceTable: INVITATION_SOURCE_TABLE,
         sourceId: notice.invitationId,
         transitionInstance: notice.transitionInstance,
+        payload: { inviterUserId: notice.inviterUserId },
       });
     }),
   );
