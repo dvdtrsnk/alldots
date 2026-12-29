@@ -111,7 +111,7 @@
   tenant, after that user's active membership with the role the operation requires (`owner`
   for the copy of an MCP server, what is made in the space from a linked mail thread and the
   confirmation of an Inbox card into a space with its settle job and undo, `owner` or `editor` for
-  the attach of an Event and for adding a mail thread or taking it out, any member for a `replyTo`
+  adding a mail thread or taking it out, any member for a `replyTo`
   draft), read again in the space's
   transaction
   (`docs/architecture/tenancy-and-security.md`, *Trusted tenant sources*).

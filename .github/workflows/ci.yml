@@ -166,6 +166,9 @@ jobs:
       - name: Required checks — generated files are current
         run: node .github/scripts/required-checks.mjs
 
+      - name: Texts — no word for a space
+        run: node .github/scripts/check-space-words.mjs
+
       - name: Repository issues and ADR catalog — validate
         run: |
           node .github/scripts/issues.mjs validate

@@ -6,16 +6,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { createGenericOperationGateway } from "@alldots/application";
-import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
-import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
 import { CAPABILITY_IDS, runInTenant } from "@alldots/shared";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import {
-  createActionRegistry,
   createAgentRun,
-  createApiCoreTaskList,
   createCollectionMetadataResolver,
-  createSpace,
   createUser,
   getSystemTimezone,
   hashPassword,
@@ -30,6 +25,7 @@ import {
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
 import { createClientIpThrottle, type ClientIpThrottle } from "../clientIpThrottle.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // Invitations, the answers to them and the owner's changes to membership, through the real dispatcher on a runtime
 // role pool. Every route is mounted outside the caller's tenant scope.
@@ -45,11 +41,8 @@ const spaceSummary = z.object({
   name: z.string(),
   role: z.string(),
   locale: z.string(),
-  color: z.string().nullable(),
-  icon: z.string().nullable(),
   timezone: z.string(),
 });
-const oneSpace = z.object({ space: spaceSummary });
 const spaceList = z.object({ spaces: z.array(spaceSummary) });
 const pendingList = z.object({
   invitations: z.array(
@@ -204,7 +197,15 @@ describe("space membership routes", () => {
   }
 
   async function newSpace(owner: Caller, name = "Shared"): Promise<string> {
-    return createSpace(runtimePool, { ownerUserId: owner.userId, name });
+    return (await createSeededSpace(runtimePool, { ownerUserId: owner.userId, name, project: true })).spaceId;
+  }
+
+  async function pageOfProject(spaceId: string): Promise<string> {
+    const { rows } = await adminPool.query<{ id: string }>(
+      "SELECT project_item_id AS id FROM space_profiles WHERE tenant_id = $1",
+      [spaceId],
+    );
+    return `?page=project&id=${rows[0]?.id}&space=${spaceId}`;
   }
 
   const roleOf = async (spaceId: string, user: Caller): Promise<{ role: string; state: string } | undefined> =>
@@ -307,7 +308,11 @@ describe("space membership routes", () => {
       expect(await invitationRows(spaceId, invitee.email)).toHaveLength(1);
       expect(await invitationRows(spaceId, nobody)).toHaveLength(1);
       expect(await offersOf(invitee)).toEqual([
-        expect.objectContaining({ project: null, inviterName: "Olga", role: "editor" }),
+        expect.objectContaining({
+          project: expect.objectContaining({ name: "Family" }),
+          inviterName: "Olga",
+          role: "editor",
+        }),
       ]);
     });
 
@@ -608,7 +613,6 @@ describe("space membership routes", () => {
 
   describe("owner routes", () => {
     const ownerRoutes: [string, Method, (spaceId: string, member: Caller) => string, unknown][] = [
-      ["update the space", "PATCH", (spaceId) => `/api/spaces/${spaceId}`, { name: "Renamed" }],
       [
         "invite",
         "POST",
@@ -704,7 +708,13 @@ describe("space membership routes", () => {
         { userId: viewer.userId, displayName: null, email: viewer.email, role: "viewer", state: "active" },
         { userId: removed.userId, displayName: null, email: removed.email, role: "editor", state: "removed" },
       ];
-      for (const caller of [owner, editor, viewer]) expect(await membersOf(caller, spaceId)).toEqual(expected);
+      // In a shared project only its owner reads every address; others get that of an active member without a name.
+      const toOthers = expected.map((member) => ({
+        ...member,
+        email: member.userId === viewer.userId ? member.email : null,
+      }));
+      expect(await membersOf(owner, spaceId)).toEqual(expected);
+      for (const caller of [editor, viewer]) expect(await membersOf(caller, spaceId)).toEqual(toOthers);
       expect(await outcome(await call(stranger, "GET", `/api/spaces/${spaceId}/members`))).toEqual([404, "not_found"]);
       expect(await outcome(await call(removed, "GET", `/api/spaces/${spaceId}/members`))).toEqual([404, "not_found"]);
     });
@@ -823,11 +833,8 @@ describe("space membership routes", () => {
           )
         ).rowCount,
       ).toBe(1);
-      expect(await outcome(await call(successor, "PATCH", `/api/spaces/${spaceId}`, { name: "Mine now" }))).toEqual([
-        200,
-        null,
-      ]);
-      expect(await outcome(await call(owner, "PATCH", `/api/spaces/${spaceId}`, { name: "Not mine" }))).toEqual([
+      expect(await outcome(await call(successor, "GET", `/api/spaces/${spaceId}/invitations`))).toEqual([200, null]);
+      expect(await outcome(await call(owner, "GET", `/api/spaces/${spaceId}/invitations`))).toEqual([
         403,
         "space_owner_required",
       ]);
@@ -936,73 +943,6 @@ describe("space membership routes", () => {
         404,
         "not_found",
       ]);
-    });
-  });
-
-  describe("DELETE /api/spaces/:spaceId", () => {
-    const listed = async (caller: Caller): Promise<string[]> =>
-      spaceList.parse(await (await call(caller, "GET", "/api/spaces")).json()).spaces.map((space) => space.id);
-
-    it("lets the owner delete the space with its name, and every member then gets 404 and no listing", async () => {
-      const owner = await newCaller();
-      const editor = await newCaller();
-      const spaceId = await newSpace(owner, "Family");
-      await joinSpace(owner, spaceId, editor, "editor");
-      expect(await listed(editor)).toEqual([spaceId]);
-
-      expect(await outcome(await call(owner, "DELETE", `/api/spaces/${spaceId}`, { name: "Family" }))).toEqual([
-        200,
-        null,
-      ]);
-
-      for (const caller of [owner, editor]) {
-        expect(await outcome(await call(caller, "GET", `/api/spaces/${spaceId}/api/databases`))).toEqual([
-          404,
-          "not_found",
-        ]);
-        expect(await outcome(await call(caller, "GET", `/api/spaces/${spaceId}/members`))).toEqual([404, "not_found"]);
-        expect(await listed(caller)).toEqual([]);
-      }
-      expect(
-        (await adminPool.query<{ status: string }>("SELECT status FROM tenants WHERE id = $1", [spaceId])).rows,
-      ).toEqual([{ status: "deleting" }]);
-    });
-
-    it.each([
-      ["a wrong name", { name: "Other" }],
-      ["no name", {}],
-      ["a name that is no string", { name: 7 }],
-    ])("answers 400 for %s and deletes nothing", async (_label, body) => {
-      const owner = await newCaller();
-      const spaceId = await newSpace(owner, "Family");
-
-      expect(await outcome(await call(owner, "DELETE", `/api/spaces/${spaceId}`, body))).toEqual([
-        400,
-        "validation_failed",
-      ]);
-      expect(await outcome(await call(owner, "DELETE", `/api/spaces/${spaceId}`))).toEqual([400, "validation_failed"]);
-
-      expect(await listed(owner)).toEqual([spaceId]);
-      expect((await call(owner, "GET", `/api/spaces/${spaceId}/api/databases`)).status).toBe(200);
-    });
-
-    it("answers 403 to an editor and 404 to a non-member, and deletes nothing", async () => {
-      const owner = await newCaller();
-      const editor = await newCaller();
-      const stranger = await newCaller();
-      const spaceId = await newSpace(owner, "Family");
-      await joinSpace(owner, spaceId, editor, "editor");
-
-      for (const [caller, expected] of [
-        [editor, [403, "space_owner_required"]],
-        [stranger, [404, "not_found"]],
-      ] as const) {
-        for (const name of ["Family", "Other"]) {
-          expect(await outcome(await call(caller, "DELETE", `/api/spaces/${spaceId}`, { name }))).toEqual(expected);
-        }
-      }
-
-      expect(await listed(owner)).toEqual([spaceId]);
     });
   });
 
@@ -1197,7 +1137,7 @@ describe("space membership routes", () => {
           kind: "space_role_changed",
           title: 'Your role in the project "Family" changed',
           body: 'Your role in "Family" is now viewer.',
-          link_href: "?page=projects",
+          link_href: await pageOfProject(spaceId),
           tenant_id: demoted.tenantId,
         }),
       ]);
@@ -1223,55 +1163,6 @@ describe("space membership routes", () => {
 
       expect(await membershipNoticesOf(member)).toEqual([]);
       expect(await membershipNoticesOf(owner)).toEqual([]);
-    });
-
-    it("tells every other active member that the space was deleted, by the name it had, and nobody else", async () => {
-      const owner = await newCaller();
-      const editor = await newCaller({ locale: "cs" });
-      const viewer = await newCaller();
-      const left = await newCaller();
-      const removed = await newCaller();
-      const invited = await newCaller();
-      const spaceId = await newSpace(owner, "Family");
-      for (const [member, role] of [
-        [editor, "editor"],
-        [viewer, "viewer"],
-        [left, "editor"],
-        [removed, "editor"],
-      ] as const) {
-        await joinSpace(owner, spaceId, member, role);
-      }
-      await call(left, "POST", `/api/spaces/${spaceId}/leave`);
-      await call(owner, "POST", `/api/spaces/${spaceId}/members/${removed.userId}/remove`);
-      await invite(owner, spaceId, invited.email, "viewer");
-      await waitForNotices(invited, 1);
-      const removedBefore = await membershipNoticesOf(removed);
-
-      expect(await outcome(await call(owner, "DELETE", `/api/spaces/${spaceId}`, { name: "Family" }))).toEqual([
-        200,
-        null,
-      ]);
-
-      expect(await membershipNoticesOf(editor)).toEqual([
-        expect.objectContaining({
-          kind: "space_deleted",
-          title: "Projekt „Family“ už s vámi není sdílený",
-          link_href: "?page=projects",
-          tenant_id: editor.tenantId,
-        }),
-      ]);
-      expect(await membershipNoticesOf(viewer)).toEqual([
-        expect.objectContaining({
-          kind: "space_deleted",
-          title: 'The project "Family" is no longer shared with you',
-          tenant_id: viewer.tenantId,
-        }),
-      ]);
-      expect(await membershipNoticesOf(owner)).toEqual([]);
-      expect(await membershipNoticesOf(left)).toEqual([]);
-      expect(await membershipNoticesOf(removed)).toEqual(removedBefore);
-      expect((await noticesOf(invited)).map((notice) => notice.kind)).toEqual(["space_invitation"]);
-      expect(await noticesInSpaces()).toBe(0);
     });
   });
 
@@ -1340,78 +1231,6 @@ describe("space membership routes", () => {
     });
   });
 
-  describe("PATCH /api/spaces/:spaceId", () => {
-    it("changes the name listed by GET /api/spaces and the time zone the space reads", async () => {
-      const owner = await newCaller();
-      const spaceId = await newSpace(owner, "Before");
-
-      const response = await call(owner, "PATCH", `/api/spaces/${spaceId}`, {
-        name: "  After  ",
-        locale: "cs",
-        color: "#A1B2C3",
-        icon: "home",
-        timezone: "Asia/Tokyo",
-      });
-
-      expect(response.status).toBe(200);
-      const expected = {
-        id: spaceId,
-        name: "After",
-        role: "owner",
-        locale: "cs",
-        color: "#A1B2C3",
-        icon: "home",
-        timezone: "Asia/Tokyo",
-      };
-      expect(oneSpace.parse(await response.json()).space).toEqual(expected);
-      const listed = await call(owner, "GET", "/api/spaces");
-      expect(spaceList.parse(await listed.json()).spaces).toEqual([expected]);
-      expect(
-        await runInTenant(spaceId, () => withTransaction(runtimePool, (client) => getSystemTimezone(client))),
-      ).toBe("Asia/Tokyo");
-      expect(
-        await runInTenant(owner.tenantId, () => withTransaction(runtimePool, (client) => getSystemTimezone(client))),
-      ).toBe("Europe/Prague");
-    });
-
-    it("keeps the fields of the request that are absent and clears a color or icon given as null", async () => {
-      const owner = await newCaller();
-      const spaceId = await newSpace(owner, "Keep");
-      await call(owner, "PATCH", `/api/spaces/${spaceId}`, { color: "#000000", icon: "star" });
-
-      const response = await call(owner, "PATCH", `/api/spaces/${spaceId}`, { color: null });
-
-      expect(oneSpace.parse(await response.json()).space).toMatchObject({
-        name: "Keep",
-        color: null,
-        icon: "star",
-      });
-    });
-
-    it.each([
-      ["an empty update", {}],
-      ["an unknown field", { role: "owner" }],
-      ["a blank name", { name: " " }],
-      ["a name with a NUL character", { name: "a\u0000b" }],
-      ["an unknown locale", { locale: "de" }],
-      ["a color that is no hex color", { color: "red" }],
-      ["an icon that is no icon key", { icon: "Not An Icon" }],
-      ["a time zone that is an offset", { timezone: "+02:00" }],
-      ["a time zone that is unknown", { timezone: "Mars/Olympus" }],
-    ])("answers 400 for %s and changes nothing", async (_label, body) => {
-      const owner = await newCaller();
-      const spaceId = await newSpace(owner, "Same");
-
-      expect(await outcome(await call(owner, "PATCH", `/api/spaces/${spaceId}`, body))).toEqual([
-        400,
-        "validation_failed",
-      ]);
-
-      const summary = await call(owner, "GET", "/api/spaces");
-      expect(spaceList.parse(await summary.json()).spaces).toMatchObject([{ name: "Same", timezone: "Europe/Prague" }]);
-    });
-  });
-
   const inTenant = <T>(tenantId: string, read: (client: PoolClient) => Promise<T>): Promise<T> =>
     runInTenant(tenantId, () => withTransaction(runtimePool, read));
 
@@ -1476,58 +1295,39 @@ describe("space membership routes", () => {
       }));
     }
 
-    it.each(["editor", "owner"] as const)(
-      "refuses every write of it to the %s of a space, and the owner's route then still changes the zone",
-      async (role) => {
-        const owner = await newCaller();
-        const editor = await newCaller();
-        const spaceId = await newSpace(owner);
-        await joinSpace(owner, spaceId, editor, "editor");
-        const caller = role === "owner" ? owner : editor;
-        const prefix = spacePrefix(spaceId);
-        const { databaseId, itemId } = await settingsItem(caller, prefix);
-        const itemPath = `${prefix}/items/${itemId}`;
-        const createPath = `${prefix}/databases/${databaseId}/items`;
-        const ifVersion = await versionOf(caller, itemPath);
-        const before = await settingsState(owner, spaceId, databaseId);
-        expect(before).toMatchObject({ zone: "Europe/Prague", items: [{ id: itemId, trashed: false }] });
-        expect(before.fires).not.toEqual([]);
+    it.each(["editor", "owner"] as const)("refuses every write of it to the %s of a space", async (role) => {
+      const owner = await newCaller();
+      const editor = await newCaller();
+      const spaceId = await newSpace(owner);
+      await joinSpace(owner, spaceId, editor, "editor");
+      const caller = role === "owner" ? owner : editor;
+      const prefix = spacePrefix(spaceId);
+      const { databaseId, itemId } = await settingsItem(caller, prefix);
+      const itemPath = `${prefix}/items/${itemId}`;
+      const createPath = `${prefix}/databases/${databaseId}/items`;
+      const ifVersion = await versionOf(caller, itemPath);
+      const before = await settingsState(owner, spaceId, databaseId);
+      expect(before).toMatchObject({ zone: "Europe/Prague", items: [{ id: itemId, trashed: false }] });
+      expect(before.fires).not.toEqual([]);
 
-        const writes: [Method, string, unknown?][] = [
-          ["PATCH", itemPath, { properties: { timezone: "Asia/Tokyo" }, ifVersion }],
-          ["PATCH", itemPath, { properties: { name: "Renamed" }, ifVersion }],
-          ["PATCH", itemPath, { properties: {}, ifVersion }],
-          ["POST", createPath, { properties: { name: "Second", timezone: "Asia/Tokyo" } }],
-          ["POST", createPath, { properties: {} }],
-          ["DELETE", itemPath],
-          ["POST", `${itemPath}/restore`],
-          ["POST", `${prefix}/trash/restore`, { itemIds: [itemId] }],
-        ];
-        for (const [method, path, body] of writes) {
-          expect(await outcome(await call(caller, method, path, body)), `${method} ${path}`).toEqual([
-            403,
-            "owner_violation",
-          ]);
-        }
-        expect(await settingsState(owner, spaceId, databaseId)).toEqual(before);
-
-        const change = { timezone: "Asia/Tokyo" };
-        expect(await outcome(await call(editor, "PATCH", `/api/spaces/${spaceId}`, change))).toEqual([
+      const writes: [Method, string, unknown?][] = [
+        ["PATCH", itemPath, { properties: { timezone: "Asia/Tokyo" }, ifVersion }],
+        ["PATCH", itemPath, { properties: { name: "Renamed" }, ifVersion }],
+        ["PATCH", itemPath, { properties: {}, ifVersion }],
+        ["POST", createPath, { properties: { name: "Second", timezone: "Asia/Tokyo" } }],
+        ["POST", createPath, { properties: {} }],
+        ["DELETE", itemPath],
+        ["POST", `${itemPath}/restore`],
+        ["POST", `${prefix}/trash/restore`, { itemIds: [itemId] }],
+      ];
+      for (const [method, path, body] of writes) {
+        expect(await outcome(await call(caller, method, path, body)), `${method} ${path}`).toEqual([
           403,
-          "space_owner_required",
+          "owner_violation",
         ]);
-        expect(await settingsState(owner, spaceId, databaseId)).toEqual(before);
-        expect((await call(owner, "PATCH", `/api/spaces/${spaceId}`, change)).status).toBe(200);
-        const after = await settingsState(owner, spaceId, databaseId);
-        expect(after).toMatchObject({
-          zone: "Asia/Tokyo",
-          items: [{ id: itemId, properties: { timezone: "Asia/Tokyo" }, trashed: false }],
-        });
-        expect(after.items).toHaveLength(1);
-        expect(after.fires).toHaveLength(before.fires.length);
-        for (const [index, fire] of after.fires.entries()) expect(fire).not.toBe(before.fires[index]);
-      },
-    );
+      }
+      expect(await settingsState(owner, spaceId, databaseId)).toEqual(before);
+    });
 
     it("refuses an agent run of the space the same writes and queues no approval request", async () => {
       const owner = await newCaller();
@@ -1612,59 +1412,6 @@ describe("space membership routes", () => {
       expect((await call(person, "DELETE", itemPath)).status).toBe(200);
       expect((await call(person, "POST", `${itemPath}/restore`)).status).toBe(200);
       expect((await call(person, "GET", itemPath)).status).toBe(200);
-    });
-  });
-
-  describe("the search documents of a space", () => {
-    const REBUILD = CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL;
-
-    const rebuildsOf = async (tenantId: string): Promise<unknown[]> =>
-      (await readJobPayloadsByIdentifier(adminPool, REBUILD)).filter(
-        (payload) => z.looseObject({ tenantId: z.string() }).parse(payload).tenantId === tenantId,
-      );
-
-    async function runRebuilds(): Promise<void> {
-      const task = createApiCoreTaskList(runtimePool, createActionRegistry())[REBUILD];
-      if (!task) throw new Error(`No task ${REBUILD}`);
-      await runOnce({ pgPool: adminPool }, { [REBUILD]: task });
-    }
-
-    async function isFound(caller: Caller, prefix: string, term: string, itemId: string): Promise<boolean> {
-      const response = await call(caller, "GET", `${prefix}/search?scope=task&q=${encodeURIComponent(term)}`);
-      expect(response.status).toBe(200);
-      const { groups } = z
-        .object({ groups: z.array(z.object({ items: z.array(z.object({ itemId: z.string() })) })) })
-        .parse(await response.json());
-      return groups.some((group) => group.items.some((item) => item.itemId === itemId));
-    }
-
-    it("are rebuilt in the new language after the owner changes it, and by no other change", async () => {
-      const owner = await newCaller({ locale: "cs" });
-      const spaceId = await newSpace(owner, "Domov");
-      const prefix = spacePrefix(spaceId);
-      const taskId = await newTask(owner, prefix, { name: "Zavolat", status: "done" });
-      const foundBy = async (): Promise<Record<string, boolean>> => ({
-        Splněno: await isFound(owner, prefix, "Splněno", taskId),
-        Done: await isFound(owner, prefix, "Done", taskId),
-      });
-      await runRebuilds();
-      expect(await foundBy()).toEqual({ Splněno: true, Done: false });
-
-      for (const update of [
-        { locale: "cs" },
-        { name: "Doma" },
-        { name: "Dům", locale: "cs", timezone: "Asia/Tokyo" },
-      ]) {
-        expect((await call(owner, "PATCH", `/api/spaces/${spaceId}`, update)).status).toBe(200);
-      }
-      expect(await rebuildsOf(spaceId)).toEqual([]);
-
-      expect((await call(owner, "PATCH", `/api/spaces/${spaceId}`, { locale: "en" })).status).toBe(200);
-      expect(await rebuildsOf(spaceId)).toHaveLength(1);
-      expect(await rebuildsOf(owner.tenantId)).toEqual([]);
-      await runRebuilds();
-
-      expect(await foundBy()).toEqual({ Splněno: false, Done: true });
     });
   });
 });

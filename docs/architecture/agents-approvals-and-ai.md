@@ -666,7 +666,6 @@ A chat of a person reaches their shared projects like their own. **One tool call
 or a search, in one after the other; no query reads two. Agents of projects, heartbeats, `/mcp` clients and the agent of
 an Inbox card stay in their tenant: only a run on a `chat` thread of a personal tenant is routed
 (`findSpaceHandoffCaller`).
-A space made by hand is no shared project: the chat neither lists nor reads what it holds.
 
 - **Where a call runs** (`agent-runtime/src/tools/generic/chatOperations.ts`, `data/src/semp/chatReach.ts`). The ids a
   call names decide, the person's own tenant asked first; a shared project is entered with `runInSpace` as the member

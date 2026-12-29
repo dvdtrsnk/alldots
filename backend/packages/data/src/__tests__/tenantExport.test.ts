@@ -37,11 +37,9 @@ import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { raiseProblem } from "../semp/sempProblemsStore.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { logger } from "../tenancy/logger.js";
 import { activateMembership, lockSpaceMemberships, setMembershipRole } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
-import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { SPACE_EXPORT_TABLES } from "../tenancy/spaceExportTables.js";
 import { leaveSpace, transferSpaceOwnership } from "../tenancy/spaceMembers.js";
 import {
@@ -68,6 +66,7 @@ import {
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
+import { createSeededSpace, endSpace } from "../testSupport/spaceFixtures.js";
 
 let adminPool: Pool;
 let pool: Pool;
@@ -1035,7 +1034,7 @@ describe("tenant data export (issue #1043)", () => {
     async function newSpace(): Promise<Space> {
       const owner = await newPerson();
       const editor = await newPerson();
-      const id = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+      const id = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
       await joinSpace(id, editor, "editor");
       return { id, owner, editor };
     }
@@ -1570,7 +1569,7 @@ describe("tenant data export (issue #1043)", () => {
       const exportId = await requestAs(space, space.owner);
       await runExport(space.id, exportId);
 
-      await deleteSpace(pool, { spaceId: space.id, actorUserId: space.owner.userId, confirmName: "Family" });
+      await endSpace(pool, space.id);
       await handleTenantPurgeTask(pool, { files: filesDir, mailAttachments: mailDir });
 
       expect(await exportRow(exportId)).toBeUndefined();

@@ -24,7 +24,6 @@ import { getOrCreateJournalItem } from "../journal/journalStore.js";
 import { locateMovedDocument } from "../projectTransfer/locateMovedItem.js";
 import { moveItemToProject } from "../projectTransfer/moveItemToProject.js";
 import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferSteps.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { keepBoundDay } from "../calendar/sync/boundEventKeptDayStore.js";
 import { createChangeEventInviteesRouteHandler } from "../calendar/eventAttendanceRouteHandlers.js";
 import { handleCalendarBoundAttendeesChangeTask } from "../calendar/sync/boundAttendeesChangeJob.js";
@@ -88,6 +87,7 @@ import {
 import { TRANSFER_TABLES } from "../projectTransfer/transferTables.js";
 import { createFullProject } from "../testSupport/projectMoveFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 let adminPool: Pool;
 let pool: Pool;
@@ -1030,7 +1030,7 @@ it.each([
   await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
   const synced = await syncedEventId(adminPool, owner.tenantId, "standup");
   const { eventId } = await runAsSystem("test", () =>
-    attachEventToSpace(pool, {
+    bindSyncedEvent(pool, {
       userId: owner.userId,
       eventId: synced,
       spaceId: shared.spaceId,
@@ -1269,7 +1269,7 @@ async function attachedSeries(privateDetails: boolean) {
   await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
   const synced = await syncedEventId(adminPool, owner.tenantId, "sync");
   const { eventId } = await runAsSystem("test", () =>
-    attachEventToSpace(pool, {
+    bindSyncedEvent(pool, {
       userId: owner.userId,
       eventId: synced,
       spaceId: shared.spaceId,
@@ -1669,7 +1669,7 @@ it("waits for a change of guests that is still on its way to the calendar", asyn
   await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
   const synced = await syncedEventId(adminPool, owner.tenantId, "guests");
   const { eventId } = await runAsSystem("test", () =>
-    attachEventToSpace(pool, {
+    bindSyncedEvent(pool, {
       userId: owner.userId,
       eventId: synced,
       spaceId: shared.spaceId,

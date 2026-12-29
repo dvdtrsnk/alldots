@@ -823,7 +823,6 @@ export * from "./projectTransfer/exports.js";
 export { acceptInvitation } from "./tenancy/acceptInvitation.js";
 export { getUserTenantBinding } from "./tenancy/tenantsStore.js";
 export { getActiveMembership, lockActiveMembership, listActiveSpaceMemberships } from "./tenancy/membershipsStore.js";
-export { getSpaceProject } from "./tenancy/spaceProfilesStore.js";
 export * from "./tenancy/accountsAdminStore.js";
 export * from "./tenancy/deleteAccount.js";
 export * from "./tenancy/profileAccountSummary.js";

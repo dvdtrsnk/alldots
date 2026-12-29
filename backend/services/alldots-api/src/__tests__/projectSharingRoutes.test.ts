@@ -567,15 +567,6 @@ describe("project sharing routes", () => {
     });
   });
 
-  it("refuses to rename the hidden space, which the project names", async () => {
-    const { owner, spaceId } = await sharedProject();
-
-    expect(await answer(owner, "PATCH", `/api/spaces/${spaceId}`, { name: "Orchard" })).toMatchObject([
-      409,
-      { error: { code: "project_shared" } },
-    ]);
-  });
-
   it("names the project when a task in it is assigned", async () => {
     const { owner, editor, root, spaceId } = await sharedProject("Cottage");
     const [, spaces] = await answer(editor, "GET", `/api/spaces/${spaceId}/api/databases`);

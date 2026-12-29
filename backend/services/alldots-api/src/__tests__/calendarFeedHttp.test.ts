@@ -8,7 +8,6 @@ import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import {
-  createSpace,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -19,6 +18,7 @@ import {
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
 import { logger } from "../logger.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // A member's calendar feed link of a space, through the real dispatcher on a runtime role pool: making it, reading the
 // feed by its token with no session, and that every ended link answers like an unknown one.
@@ -103,7 +103,11 @@ describe("a space calendar feed over HTTP", () => {
   /** A space with an editor and a viewer next to its owner. */
   async function newSpace(): Promise<{ id: string; owner: Caller; editor: Caller; viewer: Caller }> {
     const [owner, editor, viewer] = [await newCaller(), await newCaller(), await newCaller()];
-    const id = await createSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
+    const { spaceId: id } = await createSeededSpace(runtimePool, {
+      ownerUserId: owner.userId,
+      name: "Shared",
+      project: true,
+    });
     for (const [member, role] of [
       [editor, "editor"],
       [viewer, "viewer"],

@@ -6,7 +6,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { takeOverEndedSource } from "../calendar/calendarBindingStore.js";
 import {
   CalendarSyncEventConflictError,
@@ -25,7 +24,6 @@ import { removeMailbox } from "../mail/mailboxRemoval.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import {
   activateMembership,
   endMembership,
@@ -54,6 +52,8 @@ import {
 import { holdTransaction } from "../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 // A space Event whose source-of-truth binding ends without a cancellation goes to another member's binding when one
 // qualifies, then or later: every way the binding ends, who qualifies, the order of the candidates, what makes a binding
@@ -137,7 +137,7 @@ async function newWorld(roles: { b?: Exclude<MembershipRole, "owner">; c?: Exclu
   const a = await newPerson([lunch("lunch")]);
   const b = await newPerson();
   const c = await newPerson();
-  const space = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+  const space = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, space, a.userId, "editor");
@@ -164,7 +164,7 @@ async function attachedLunch(
     "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = 'lunch'",
     [world.a.tenantId],
   );
-  const attached = await attachEventToSpace(pool, {
+  const attached = await bindSyncedEvent(pool, {
     userId: world.a.userId,
     eventId: idRow.parse(rows[0]).id,
     spaceId: world.space,
@@ -1271,7 +1271,7 @@ describe("trashing a bound series", () => {
       "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = 'weekly'",
       [world.a.tenantId],
     );
-    const { eventId } = await attachEventToSpace(pool, {
+    const { eventId } = await bindSyncedEvent(pool, {
       userId: world.a.userId,
       eventId: idRow.parse(rows[0]).id,
       spaceId: world.space,

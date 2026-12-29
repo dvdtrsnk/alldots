@@ -10,12 +10,12 @@ import {
 } from "../chokePoint/relationOps.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { outcomeOf } from "../testSupport/heldTransaction.js";
 import { createProjectTreeWorld, type ProjectTreeWorld } from "../testSupport/projectTreeFixtures.js";
 import { newShareOwner } from "../testSupport/projectTransferFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 
 const PROJECT_SHARED = { name: "ConflictError", code: "project_shared" };
 const FUTURE = new Date("2100-01-01T00:00:00Z");
@@ -37,7 +37,7 @@ async function newProjectSpace(): Promise<ProjectSpace> {
     await newShareOwner(adminPool, pool),
     await newShareOwner(adminPool, pool),
   ];
-  const spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Garden" });
+  const spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Garden" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, spaceId, editor.userId, "editor");
@@ -204,7 +204,7 @@ describe("the root", () => {
 
   it("changes nothing in a space whose profile names no project", async () => {
     const owner = await newShareOwner(adminPool, pool);
-    const spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "By hand" });
+    const spaceId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "By hand" });
     const space = await createProjectTreeWorld(pool, spaceId);
     const [parent, child] = [await space.newProject(), await space.newProject()];
 

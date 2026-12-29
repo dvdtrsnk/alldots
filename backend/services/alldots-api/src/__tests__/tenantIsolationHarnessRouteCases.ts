@@ -1,4 +1,5 @@
 import { seedKeptMail } from "@alldots/data/testSupport/keptMail";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 import { shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
 import { newShareOwner } from "@alldots/data/testSupport/projectTransferFixtures";
 import { z } from "zod";
@@ -224,14 +225,8 @@ const isolatedThreadOf = (tenant: TenantFixture): Promise<string> =>
   seedMailThread(tenant, `<${randomUUID()}@example.test>`, `link-${randomUUID()}`, `thread-${randomUUID()}`);
 
 /** A space of the member with one live project. */
-async function spaceWithProject(member: Member): Promise<{ spaceId: string; projectId: string }> {
-  const spaceId = readString(await sendOk(member, POST("/api/spaces", { name: "Link probe" })), "space", "id");
-  const projectId = await runInTenant(spaceId, async () => {
-    const databaseId = await databaseIdFor(spaceId, "projects");
-    return (await createChokePoint(pool).createItem({ databaseId, properties: { name: "Link probe" } })).id;
-  });
-  return { spaceId, projectId };
-}
+const spaceWithProject = (member: Member): Promise<{ spaceId: string; projectId: string }> =>
+  createSeededSpace(pool, { ownerUserId: member.userId, name: "Link probe", project: true });
 
 /** A project of a third person's, shared with A's member as an editor. */
 async function projectSharedWithA(): Promise<{ spaceId: string; projectId: string }> {
@@ -368,7 +363,7 @@ async function expectRolesRefused(
   requestFor: (probe: RoleProbe) => Request | Promise<Request>,
 ): Promise<{ owner: Member; request: Request }> {
   const owner = await newSpaceMember();
-  const spaceId = readString(await sendOk(owner, POST("/api/spaces", { name: "Role probe" })), "space", "id");
+  const { spaceId } = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Role probe", project: true });
   const other = await invitedMember(owner, spaceId, "editor");
   const invitedAddress = `${randomUUID()}@example.test`;
   await sendOk(owner, POST(`/api/spaces/${spaceId}/invitations`, { email: invitedAddress, role: "viewer" }));
@@ -612,7 +607,7 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
   "calendar feed": async () => {
     // A member of a space of their own makes a link and reads it; once revoked, its token answers like one never made.
     const member = await newSpaceMember();
-    const spaceId = readString(await sendOk(member, POST("/api/spaces", { name: "Feed probe" })), "space", "id");
+    const spaceId = await createSeededSpace(pool, { ownerUserId: member.userId, name: "Feed probe" });
     const inSpace = (request: Request): Request => inSpaceForm(spaceId, request);
     const path = readString(await sendOk(member, inSpace(POST("/api/calendar/feed-link", {}))), "path");
     const live = await send(null, GET(path));
@@ -3836,52 +3831,6 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
   },
   // A's page of its occurrence already exists, so B naming A's series, A's stored Event or A's page
   // meets stored rows of A and must still answer like a random id, and make nothing.
-  // A's Event is an ordinary Event of A's calendar; B naming it, with a space B owns, meets no Event of its own and must
-  // answer like a random id, and write nothing in either tenant.
-  "event attach to space": async () => {
-    const spaceId = readString(await sendOk(b.member, POST("/api/spaces", { name: "Attach probe" })), "space", "id");
-    const [ownEventId, foreignEventId] = [
-      await createItemAs(b, "events", { name: "Attach probe", date: "2026-10-16" }),
-      await createItemAs(a, "events", { name: "Attach probe", date: "2026-10-16" }),
-    ];
-    const attachOf = (eventId: string | undefined, space = spaceId): Request =>
-      POST(`/api/events/${eventId}/attach-to-space`, { spaceId: space, projectId: null, privateDetails: false });
-    const eventsDatabaseId = await databaseIdFor(a.tenantId, "events");
-    const eventsOfA = await sendOk(a.member, POST(`/api/databases/${eventsDatabaseId}/query`, {}));
-    const bindingsOf = async (tenantId: string): Promise<number> =>
-      Number(
-        (await adminPool.query("SELECT count(*) AS n FROM space_event_bindings WHERE tenant_id = $1", [tenantId]))
-          .rows[0].n,
-      );
-
-    const answer = await expectForeign404(b.member, [foreignEventId], ([id]) => attachOf(id));
-    expectNoneOf(answer.text, [foreignEventId], "B's refusal");
-    expect(await sendOk(a.member, POST(`/api/databases/${eventsDatabaseId}/query`, {}))).toBe(eventsOfA);
-
-    // A space B is no member of answers like an unknown space, for B's own Event too.
-    const spaceOfA = readString(
-      await sendOk(a.member, POST("/api/spaces", { name: "A's attach probe" })),
-      "space",
-      "id",
-    );
-    const foreignSpace = await expectForeignLikeRandom(b.member, [spaceOfA], ([id]) => attachOf(ownEventId, id));
-    expect(foreignSpace.status).toBe(404);
-
-    // An editor may attach; the refusal of a viewer comes before what is said about the Event itself.
-    await expectRolesRefused(["viewer"], READ_ONLY, (probe) => attachOf(ownEventId, probe.spaceId));
-
-    // The answers B's own Event must not get: a local Event is no Event of an account calendar.
-    const local = await send(b.member, attachOf(ownEventId));
-    expect(local.status, local.text).toBe(409);
-    expect(readString(local.text, "error", "code")).toBe("event_not_attachable");
-    expect(readString(local.text, "error", "details", "reason")).toBe("notAccountCalendar");
-    expect(await bindingsOf(spaceId)).toBe(0);
-    expectNoneOf(await sendOk(b.member, GET(`/api/items/${ownEventId}`)), [foreignEventId], "B's Event");
-
-    const invalid = await send(b.member, POST(`/api/events/${ownEventId}/attach-to-space`, { spaceId }));
-    expect(invalid.status).toBe(400);
-    expect(readString(invalid.text, "error", "code")).toBe("validation_failed");
-  },
   // The route reads a space's bindings; in the personal form no tenant holds one.
   "event bindings": async () => {
     const [ownEventId, foreignEventId] = [
@@ -4647,8 +4596,8 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
   // B owns a space, so only A's server or A's space stands between B's copy and A's rows.
   "copy mcp server to space": () =>
     leavesAUnchanged(async () => {
-      const newSpace = async (member: Member, name: string): Promise<string> =>
-        readString(await sendOk(member, POST("/api/spaces", { name })), "space", "id");
+      const newSpace = (member: Member, name: string): Promise<string> =>
+        createSeededSpace(pool, { ownerUserId: member.userId, name });
       const [spaceId, spaceOfA] = [await newSpace(b.member, "Copy probe"), await newSpace(a.member, "A's copy probe")];
       const copyOf = (serverId: string | undefined, space = spaceId): Request =>
         POST(`/api/mcp-servers/${serverId}/copy-to-space`, { spaceId: space });
@@ -5346,25 +5295,16 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       await expectForeign404(b.member, [a.projectItemId], ([id]) => POST(`/api/projects/${id}/sharing/end`, body));
       await expectSharingAccess((id) => POST(`/api/projects/${id}/sharing/end`, body), OWNER_REQUIRED);
     }),
-  "create space": () =>
-    leavesAUnchanged(async () => {
-      const answer = await expectExcludesA(b.member, POST("/api/spaces", { name: "B's space" }));
-      expect(JSON.parse(answer.text)).toMatchObject({ space: { name: "B's space", role: "owner" } });
-    }),
   "list spaces": async () => {
-    const created = (name: string, caller: Caller) => sendOk(caller, POST("/api/spaces", { name }));
-    const spaceOfA = readString(await created("A's space", a.member), "space", "id");
-    const spaceOfB = readString(await created("B's space for the list", b.member), "space", "id");
+    const created = async (name: string, member: Member): Promise<string> =>
+      (await createSeededSpace(pool, { ownerUserId: member.userId, name, project: true })).spaceId;
+    const spaceOfA = await created("A's space", a.member);
+    const spaceOfB = await created("B's space for the list", b.member);
     const answer = await expectExcludesA(b.member, GET("/api/spaces"), [spaceOfB], [spaceOfA]);
     expect(answer.text).not.toContain("A's space");
   },
   // B names A's space, A's member and A's invitation: every answer is the 404 of an unknown id, and the space's
   // membership, invitation and profile rows stay as they were.
-  "update space": () =>
-    leavesSpaceOfAUnchanged(async (space) => {
-      await expectOwnerOnly(({ spaceId }) => PATCH(`/api/spaces/${spaceId}`, { name: "Renamed" }));
-      await expectForeign404(b.member, [space.id], ([id]) => PATCH(`/api/spaces/${id}`, { name: "B renames it" }));
-    }),
   "invite to space": () =>
     leavesSpaceOfAUnchanged(async (space) => {
       await expectOwnerOnly(({ spaceId }) =>
@@ -5461,13 +5401,6 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
         POST(`/api/spaces/${id}/ownership`, { userId }),
       );
     }),
-  "delete space": () =>
-    leavesSpaceOfAUnchanged(async (space) => {
-      await expectOwnerOnly(({ spaceId }) => DELETE(`/api/spaces/${spaceId}`, { name: "Role probe" }));
-      await expectForeign404(b.member, [space.id], ([id]) =>
-        DELETE(`/api/spaces/${id}`, { name: "A's members space" }),
-      );
-    }),
   "leave space": () =>
     leavesSpaceOfAUnchanged(async (space) => {
       await expectForeign404(b.member, [space.id], ([id]) => POST(`/api/spaces/${id}/leave`));
@@ -5480,11 +5413,11 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
   "list own space invitations": () =>
     leavesSpaceOfAUnchanged(async (space) => {
       const inviter = await signUp(await createTestTenant(adminPool), "member");
-      const inviterSpace = readString(
-        await sendOk(inviter, POST("/api/spaces", { name: "The third tenant's space" })),
-        "space",
-        "id",
-      );
+      const { spaceId: inviterSpace } = await createSeededSpace(pool, {
+        ownerUserId: inviter.userId,
+        name: "The third tenant's space",
+        project: true,
+      });
       await sendOk(inviter, POST(`/api/spaces/${inviterSpace}/invitations`, { email: b.member.email, role: "editor" }));
       const own = await adminPool.query<{ id: string }>(
         "SELECT id FROM space_invitations WHERE tenant_id = $1 AND email = $2",

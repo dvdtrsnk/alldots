@@ -26,7 +26,6 @@ import {
   createCollectionMetadataResolver,
   createCoreTaskList,
   createItemWithClient,
-  createSpace,
   createUser,
   getDatabaseByModuleId,
   getDecryptedCredential,
@@ -41,6 +40,7 @@ import {
 import { createGenericOperationGateway } from "@alldots/application";
 import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import { createDispatcher } from "../app.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // A space's MCP servers: the owner connects them from their personal tenant, the members read them, and a transfer of
 // the space switches them off.
@@ -141,7 +141,7 @@ async function newSpace(): Promise<Space> {
   const owner = await newCaller();
   const editor = await newCaller();
   const viewer = await newCaller();
-  const id = await createSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
+  const id = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
   await addMember(id, editor.userId, "editor");
   await addMember(id, viewer.userId, "viewer");
   return { id, owner, editor, viewer };

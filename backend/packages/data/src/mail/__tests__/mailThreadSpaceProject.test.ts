@@ -11,10 +11,8 @@ import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { withTransaction } from "../../db/pool.js";
 import { setInvalidationHook, type InvalidationEvent } from "../../realtimeHook.js";
-import { createSpace } from "../../tenancy/createSpace.js";
 import { activateMembership } from "../../tenancy/membershipsStore.js";
 import { provisionTenant } from "../../tenancy/provisionTenant.js";
-import { deleteSpace } from "../../tenancy/spaceDeletion.js";
 import { changeSpaceMemberRole, leaveSpace, transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
 import { holdTransaction, outcomeOf } from "../../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
@@ -44,6 +42,7 @@ import {
   createMailThreadSpaceProjectSetRouteHandler,
 } from "../mailThreadSpaceProjectRoutes.js";
 import { triageThreadProject } from "../threadProjectTriage.js";
+import { createSeededSpace, endSpace } from "../../testSupport/spaceFixtures.js";
 
 const SPACE_NAME = "Shared";
 /** A cutoff every trashed row is older than. */
@@ -73,7 +72,7 @@ async function newMember(): Promise<Member> {
 }
 
 const newSpace = (member: Member): Promise<string> =>
-  createSpace(pool, { ownerUserId: member.userId, name: SPACE_NAME });
+  createSeededSpace(pool, { ownerUserId: member.userId, name: SPACE_NAME });
 
 /** A member of the space with a personal tenant of their own. */
 async function newSpaceMember(role: "editor" | "viewer"): Promise<Member> {
@@ -566,9 +565,7 @@ describe("the link of a mail thread to a project of a space", () => {
     it("hides the link to a deleted space and lets the user remove it", async () => {
       const { threadId } = await newThread();
       await link(threadId, garden);
-      await runAsSystem("test", () =>
-        deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName: SPACE_NAME }),
-      );
+      await runAsSystem("test", () => endSpace(pool, spaceId));
 
       expect(await spaceProjectOf(threadId)).toBeNull();
       expect(await listedIds(viewOf(garden))).toEqual([]);

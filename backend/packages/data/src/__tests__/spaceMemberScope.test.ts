@@ -15,9 +15,7 @@ import { getOrCreateDoc } from "../docs/docsStore.js";
 import { NotFoundError } from "../errors.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { updateTaskRecurrenceTemplate } from "../tasks/taskRecurrenceStore.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
-import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import {
@@ -30,6 +28,7 @@ import {
 } from "../testSupport/testDb.js";
 import { clearActionItemState, setActionItemState } from "../transcription/transcriptActionItemStates.js";
 import { enqueueTranscriptionCreate, enqueueTranscriptionJob } from "../transcription/transcriptionJob.js";
+import { createSeededSpace, endSpace } from "../testSupport/spaceFixtures.js";
 
 // A scope that carries a member runs only while that member's membership is `active` in an `active` space, and a
 // viewer's scope writes through no choke point entry. Everything runs on the runtime role pool.
@@ -70,7 +69,7 @@ async function newSpace(): Promise<Space> {
   const ownerId = await newUserId();
   const editorId = await newUserId();
   const viewerId = await newUserId();
-  const id = await createSpace(pool, { ownerUserId: ownerId, name: SPACE_NAME });
+  const id = await createSeededSpace(pool, { ownerUserId: ownerId, name: SPACE_NAME });
   await asSystem(() =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, id, editorId, "editor");
@@ -141,10 +140,7 @@ describe("a member scope", () => {
     },
     {
       label: "the space is deleting",
-      end: (space: Space) =>
-        asSystem(() =>
-          deleteSpace(pool, { spaceId: space.id, actorUserId: space.owner.userId, confirmName: SPACE_NAME }),
-        ),
+      end: (space: Space) => asSystem(() => endSpace(pool, space.id)),
     },
   ] as const;
 

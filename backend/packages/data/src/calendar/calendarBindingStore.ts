@@ -528,23 +528,6 @@ export async function lockSourceRows(
   );
 }
 
-/**
- * Gives the active binding the choice its member's repeated attach made whether the description and link stay out of
- * the space. The caller holds the binding `FOR UPDATE`.
- */
-export async function setBindingPrivateDetails(
-  client: PoolClient,
-  spaceId: string,
-  bindingId: string,
-  privateDetails: boolean,
-): Promise<void> {
-  const result = await client.query(
-    `UPDATE space_event_bindings SET private_details = $3 WHERE tenant_id = $1 AND id = $2 AND state = 'active'`,
-    [spaceId, bindingId, privateDetails],
-  );
-  requireAffectedRows(result, "space event binding");
-}
-
 /** Whether the binding `o` with its member's membership `m` may become its Event's source of truth. */
 const QUALIFIES_AS_SOURCE = `o.state = 'active' AND o.role = 'observer' AND o.writable
           AND m.state = 'active' AND m.role IN ('owner', 'editor')`;

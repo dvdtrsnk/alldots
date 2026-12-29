@@ -15,7 +15,6 @@ import {
 } from "@alldots/data/testSupport";
 import {
   createChokePoint,
-  createSpace,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -27,6 +26,7 @@ import {
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // The content listeners (page Markdown, file and blob upload, blob download, schema) serve the space form through the
 // same edge check as the route-table routes: the membership is read before a byte of the body is.
@@ -119,7 +119,7 @@ describe("the content listeners in a space", () => {
     const owner = await newCaller();
     const editor = await newCaller();
     const viewer = await newCaller();
-    const id = await createSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
+    const id = await createSeededSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
     await addMember(id, editor, "editor");
     await addMember(id, viewer, "viewer");
     const response = await fetch(`${baseUrl}/api/spaces/${id}/api/databases`, { headers: owner.headers });

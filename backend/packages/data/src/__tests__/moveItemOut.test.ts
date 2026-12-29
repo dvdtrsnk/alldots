@@ -33,7 +33,6 @@ import {
 } from "../testSupport/projectMailFixtures.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { afterEachStatement, stoppingAfterCommit } from "../testSupport/lostConnection.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import {
   FakeCalendarProvider,
@@ -64,6 +63,7 @@ import {
 } from "../testSupport/projectTransferFixtures.js";
 import { findStrings } from "../testSupport/returnedContentFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 let adminPool: Pool;
 let pool: Pool;
@@ -643,7 +643,7 @@ describe("what came about in the shared project", () => {
     await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
     const synced = await syncedEventId(adminPool, owner.tenantId, "sync");
     const { eventId } = await runAsSystem("test", () =>
-      attachEventToSpace(pool, {
+      bindSyncedEvent(pool, {
         userId: owner.userId,
         eventId: synced,
         spaceId: shared.spaceId,

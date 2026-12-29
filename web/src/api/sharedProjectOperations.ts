@@ -30,9 +30,7 @@ const spacesResponseSchema = z.object({
     z.object({
       id: z.string(),
       role: z.enum(PROJECT_ROLES),
-      // A space made by hand has no project, and the server of today answers none at all.
-      // sp-095075f8-d646-4718-a275-e72b19a0fec9 removes this tolerance.
-      project: projectSchema.nullable().default(null),
+      project: projectSchema,
     }),
   ),
 });
@@ -43,16 +41,14 @@ export type SharedProjectMember = z.infer<typeof memberSchema>;
 
 const invitationSchema = z.object({
   id: z.string(),
-  project: projectSchema.nullable(),
+  project: projectSchema,
   inviterName: z.string(),
   role: z.enum(["editor", "viewer"]),
   createdAt: z.string(),
   expiresAt: z.string(),
 });
 
-export type ProjectInvitation = Omit<z.infer<typeof invitationSchema>, "project"> & {
-  project: z.infer<typeof projectSchema>;
-};
+export type ProjectInvitation = z.infer<typeof invitationSchema>;
 
 const membersResponseSchema = z.object({ members: z.array(memberSchema) });
 const invitationsResponseSchema = z.object({ invitations: z.array(invitationSchema) });
@@ -166,9 +162,7 @@ export function createSharedProjectOperations(options: SharedProjectOperationsOp
   return {
     async listSharedProjects() {
       const { spaces } = await requestParsed(spacesResponseSchema, "/spaces", "GET");
-      return spaces.flatMap(({ id, role, project }) =>
-        project === null ? [] : [{ spaceId: id, projectId: project.id, name: project.name, role }],
-      );
+      return spaces.map(({ id, role, project }) => ({ spaceId: id, projectId: project.id, name: project.name, role }));
     },
 
     async listMembers(spaceId) {
@@ -189,10 +183,7 @@ export function createSharedProjectOperations(options: SharedProjectOperationsOp
     },
 
     async listInvitations() {
-      const { invitations } = await requestParsed(invitationsResponseSchema, "/space-invitations", "GET");
-      return invitations.flatMap((invitation) =>
-        invitation.project === null ? [] : [{ ...invitation, project: invitation.project }],
-      );
+      return (await requestParsed(invitationsResponseSchema, "/space-invitations", "GET")).invitations;
     },
 
     acceptInvitation(invitationId) {
