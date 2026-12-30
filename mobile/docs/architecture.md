@@ -1770,8 +1770,8 @@ A shared project lives in a tenant of its own and stays one of the person's proj
 - A task added from the task list takes the tenant of its project (`PlaceNewTask`, `shared/domain`): from the projects
   the list read last, else from the projects read once more, else from `ItemTenants`. A task of a project that none of
   them knows is not sent, so it is never taken for a personal one. A task of a project the person only reads is refused,
-  also in a space `ItemTenants` names: the merged catalog tells it the role of each shared tenant beside its items, and a
-  space nobody told the role of is taken as editable, so the server decides.
+  also in a space `ItemTenants` names when the projects read by then show it as read-only. A space none of them shows is
+  taken as editable: the server refuses a viewer, and the task with its title is among the refused changes.
 - A new subtask of the sheet (`ItemSubtasksFlow`) takes the tenant `ItemTenants` names for its parent, else that of the
   sheet, else the parent's own, and is always sent.
 - A move of one item to a project of another tenant is `ItemMoveRepository` over `POST /api/items/:id/move-to-project`,

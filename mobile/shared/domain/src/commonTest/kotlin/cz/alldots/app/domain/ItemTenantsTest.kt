@@ -3,9 +3,7 @@ package cz.alldots.app.domain
 import cz.alldots.app.core.StoredSession
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class ItemTenantsTest {
     private val tenants = ItemTenants()
@@ -33,27 +31,6 @@ class ItemTenantsTest {
             listOf(Tenant.Personal, Tenant.Personal, Tenant.Space("b"), Tenant.Personal),
             listOf("a1", "a2", "b1", "p1").map { tenants.of(it) },
         )
-    }
-
-    @Test fun `the latest role of this session counts, and a forgotten space has none`() {
-        var session = StoredSession("https://s.example", "first")
-        val tenants = ItemTenants { session }
-        val space = Tenant.Space("a")
-        val asked = tenants.asking()
-
-        assertFalse(tenants.readsOnly(space))
-        tenants.learnRole(space, readsOnly = true)
-        assertTrue(tenants.readsOnly(space))
-        tenants.learnRole(space, readsOnly = false)
-        assertFalse(tenants.readsOnly(space))
-        tenants.learnRole(space, readsOnly = true)
-        tenants.forget("a")
-        assertFalse(tenants.readsOnly(space))
-        tenants.learnRole(space, readsOnly = true)
-        session = StoredSession("https://s.example", "second")
-        assertFalse(tenants.readsOnly(space))
-        tenants.learnRole(space, readsOnly = true, asked)
-        assertFalse(tenants.readsOnly(space))
     }
 
     @Test fun `an answer of a session that ended tells nothing to the next one`() {

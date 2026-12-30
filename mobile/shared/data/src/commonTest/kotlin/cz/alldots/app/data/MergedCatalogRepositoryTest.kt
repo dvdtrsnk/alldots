@@ -292,7 +292,6 @@ class MergedCatalogRepositoryTest {
         assertEquals(true, tree.node("s")?.readOnly)
         assertEquals(true, tree.node("below")?.readOnly)
         assertNull(tree.parentOf("s"))
-        assertEquals(true, tenants.readsOnly(Tenant.Space(SPACE_A)))
     }
 
     @Test fun `a shared project never read is its root alone with name role and place`() = runTest {

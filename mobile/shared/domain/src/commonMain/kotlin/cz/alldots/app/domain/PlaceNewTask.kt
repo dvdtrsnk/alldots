@@ -39,10 +39,10 @@ class PlaceNewTask(
         }
     }
 
-    /** A space the registry names is only read when the projects of it, or else the registry, say so. */
+    /** A space the registry names is only read when a project of it in [tree] says so. */
     private fun registeredPlace(tenant: Tenant, tree: ProjectTree?): NewTaskPlace {
         val theirs = tree?.ids.orEmpty().mapNotNull { tree?.node(it) }.filter { it.tenant == tenant }
-        return place(tenant, if (theirs.isEmpty()) tenants.readsOnly(tenant) else theirs.any { it.readOnly })
+        return place(tenant, theirs.any { it.readOnly })
     }
 
     private fun place(tenant: Tenant, readOnly: Boolean): NewTaskPlace =
