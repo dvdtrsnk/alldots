@@ -176,6 +176,25 @@ the thread of this issue: it is a line in the handover with its reason.
 - Acceptance criteria: `````no issue of the epic is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5, if it is not closed by then, and````` became
   `````no issue of the epic is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5 and sp-cd398c7d-29fe-435b-98d8-64af445434a1, if they are not closed by then, and`````
 
+## A third issue this one does not wait for (2026-12-30, request 195)
+
+**Question.** The trial by hand found that the task list keeps showing the dragged order of a task of a shared project after the drag was taken back, until the app is started again. It became sp-095561a8-d166-45f0-9e7a-efaaaf0d4ebd, an issue of this epic. Does this issue wait for it?
+
+**Rejected.** Waiting: nothing is lost or doubled, the server has the right order, and a restart shows it. A limit: the undo looks as if it had not worked.
+
+**Decision.** The controller decided that it does not wait and names the issue as open, like sp-71dc7fe4-e709-445b-aac2-ad81466263f5 and sp-cd398c7d-29fe-435b-98d8-64af445434a1. sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d waits for it.
+
+**Exact changes**
+
+- Context: `````sp-71dc7fe4-e709-445b-aac2-ad81466263f5 and sp-cd398c7d-29fe-435b-98d8-64af445434a1 are not among them: they may still be open, and the handover names them.````` became
+  `````sp-71dc7fe4-e709-445b-aac2-ad81466263f5, sp-cd398c7d-29fe-435b-98d8-64af445434a1 and sp-095561a8-d166-45f0-9e7a-efaaaf0d4ebd are not among them: they may still be open, and the handover names them.`````
+- Task, step 6: `````When no issue of step 5 is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5 and sp-cd398c7d-29fe-435b-98d8-64af445434a1, which this issue does not wait for, write the handover: the result per point with its evidence, the reviews, the limits, and these two by name with their state.````` became
+  `````When no issue of step 5 is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5, sp-cd398c7d-29fe-435b-98d8-64af445434a1 and sp-095561a8-d166-45f0-9e7a-efaaaf0d4ebd, which this issue does not wait for, write the handover: the result per point with its evidence, the reviews, the limits, and these three by name with their state.`````
+- Acceptance criteria: `````The two exceptions are sp-71dc7fe4-e709-445b-aac2-ad81466263f5 and sp-cd398c7d-29fe-435b-98d8-64af445434a1, which block sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d instead.````` became
+  `````The three exceptions are sp-71dc7fe4-e709-445b-aac2-ad81466263f5, sp-cd398c7d-29fe-435b-98d8-64af445434a1 and sp-095561a8-d166-45f0-9e7a-efaaaf0d4ebd, which block sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d instead.`````
+- Acceptance criteria: `````no issue of the epic is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5 and sp-cd398c7d-29fe-435b-98d8-64af445434a1, if they are not closed by then, and````` became
+  `````no issue of the epic is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5, sp-cd398c7d-29fe-435b-98d8-64af445434a1 and sp-095561a8-d166-45f0-9e7a-efaaaf0d4ebd, if they are not closed by then, and`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26.
@@ -193,3 +212,5 @@ Actor of *Cells that no test proves*: the same, 2026-12-30.
 Actor of *Semp cannot read a recording of the person's own*: the same, 2026-12-30.
 
 Actor of *A second issue this one does not wait for*: the same, 2026-12-30.
+
+Actor of *A third issue this one does not wait for*: the same, 2026-12-30.
