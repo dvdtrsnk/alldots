@@ -61,7 +61,7 @@ final class SharedSempSpaceMappingTests: XCTestCase {
         )
         XCTAssertEqual(
             SharedSempThreadScreenModel.effect(
-                SharedSDK.SempThreadEffectShowChanges(itemId: "i1", databaseKey: "tasks", spaceId: "s1")
+                SharedSDK.SempThreadEffectShowChanges(itemId: "i1", databaseKey: "tasks", spaceId: "s1", above: [])
             ),
             .showChanges(itemId: "i1", databaseKey: "tasks", spaceId: "s1")
         )

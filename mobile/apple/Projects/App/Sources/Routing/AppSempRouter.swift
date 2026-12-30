@@ -79,6 +79,32 @@ extension AppSempRouter: SempRouting {
         }
     }
 
+    /// The page is pushed onto the tab's stack, also for an item that otherwise opens in a sheet, a subpage after the
+    /// pages above it, so that going back leads to them. A task and an event have their page in their sheet.
+    func showChanges(itemId: String, databaseKey: String?, spaceId: String?, above: [NoteEditorPathStep]) {
+        afterClosing { [context, tab] in
+            let tab = tab()
+            switch databaseKey {
+            case "tasks": context.showDetails(kind: .task, id: itemId, from: tab, space: spaceId)
+            case "events": context.showDetails(kind: .event, id: itemId, from: tab, opening: .page, space: spaceId)
+            case "threads": context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab, space: spaceId)
+            default:
+                context.leaveSheets(in: tab)
+                let steps = above.map { ($0.itemId, $0.databaseKey) } + [(itemId, databaseKey)]
+                let pages: [AppDestination] = steps.enumerated().map { index, step in
+                    step.1 == "pages"
+                        ? .notes(
+                            itemId: step.0, tab: tab, trail: above.prefix(index).map(\.title), space: spaceId
+                        )
+                        : .collectionItem(itemId: step.0, databaseKey: step.1, tab: tab, space: spaceId)
+                }
+                // Already in front, the page is not pushed again over the pages above it.
+                guard context.stack(for: tab)?.top != pages.last else { return }
+                for page in pages { context.push(page, in: tab) }
+            }
+        }
+    }
+
     func showProject(projectId: String, spaceId: String?) {
         afterClosing { [context, tab] in
             context.showItem(itemId: projectId, databaseKey: "projects", from: tab(), space: spaceId)

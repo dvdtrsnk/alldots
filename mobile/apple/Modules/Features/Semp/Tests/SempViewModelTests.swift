@@ -16,6 +16,7 @@ final class SempRouterSpy: SempRouting {
         case approvals
         case status
         case item(String, String?, String? = nil)
+        case changes(String, String?, String? = nil)
         case project(String, String? = nil)
         case mailbox(String)
         case itemThread(String, String, String?)
@@ -36,6 +37,9 @@ final class SempRouterSpy: SempRouting {
     func showStatus() { calls.append(.status) }
     func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
         calls.append(.item(itemId, databaseKey, spaceId))
+    }
+    func showChanges(itemId: String, databaseKey: String?, spaceId: String?, above: [NoteEditorPathStep]) {
+        calls.append(.changes(itemId, databaseKey, spaceId))
     }
     func showProject(projectId: String, spaceId: String?) { calls.append(.project(projectId, spaceId)) }
     func showMailbox(mailboxId: String) { calls.append(.mailbox(mailboxId)) }
@@ -71,6 +75,7 @@ final class SempViewModelTests: XCTestCase {
                 .openRun(runId: "h", messageId: nil, spaceId: "s1"),
                 .openItem(itemId: "i", databaseKey: "tasks"),
                 .openItem(itemId: "j", databaseKey: "projects", spaceId: "s1"),
+                .showChanges(itemId: "n", databaseKey: "pages"),
                 .openApprovals,
                 .openStatus,
                 .openHistory,
@@ -81,13 +86,13 @@ final class SempViewModelTests: XCTestCase {
         let viewModel = SempThreadViewModel(model: model, router: router)
         let observer = Task { await viewModel.observe() }
 
-        try await eventually { router.calls.count == 8 }
+        try await eventually { router.calls.count == 9 }
         observer.cancel()
         XCTAssertEqual(
             router.calls,
             [
                 .run("r", "m"), .run("h", nil, "s1"), .item("i", "tasks"), .item("j", "projects", "s1"),
-                .approvals, .status, .history, .newChat
+                .changes("n", "pages"), .approvals, .status, .history, .newChat
             ]
         )
         viewModel.send(.send("Hi"))

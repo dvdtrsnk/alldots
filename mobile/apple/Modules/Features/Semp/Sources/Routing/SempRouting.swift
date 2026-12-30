@@ -1,3 +1,4 @@
+import CoreKit
 /// Where the Semp screens lead. The app owns the chat's stack and presents the chat over the tabs, so the screens only
 /// say where they want to go.
 @MainActor
@@ -17,6 +18,9 @@ public protocol SempRouting: AnyObject {
     func showStatus()
     /// An item a reply changed; the chat closes behind it. Without `spaceId` it is the person's own.
     func showItem(itemId: String, databaseKey: String?, spaceId: String?)
+    /// The page of an item where what a reply changed in its text is marked; the chat closes behind it. `above` leads
+    /// to a subpage from its outermost item.
+    func showChanges(itemId: String, databaseKey: String?, spaceId: String?, above: [NoteEditorPathStep])
     /// The agent page of a project; without `spaceId` of one of the person's own.
     func showProject(projectId: String, spaceId: String?)
     /// The account of a mailbox that needs attention.
@@ -37,6 +41,7 @@ final class PreviewSempRouter: SempRouting {
     func showApprovals() {}
     func showStatus() {}
     func showItem(itemId: String, databaseKey: String?, spaceId: String?) {}
+    func showChanges(itemId: String, databaseKey: String?, spaceId: String?, above: [NoteEditorPathStep]) {}
     func showProject(projectId: String, spaceId: String?) {}
     func showMailbox(mailboxId: String) {}
     func showItemThread(inboxItemId: String, title: String, meta: String?) {}

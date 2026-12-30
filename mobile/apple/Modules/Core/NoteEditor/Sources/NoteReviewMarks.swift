@@ -44,7 +44,10 @@ struct NoteReviewReveal: UIViewRepresentable {
             var ancestor = superview
             while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
             guard let scroll = ancestor as? UIScrollView else { return }
-            scroll.scrollRectToVisible(convert(bounds, to: scroll).insetBy(dx: 0, dy: -160), animated: true)
+            // The room around the change stops at the ends of the content: scrolling past them would stay there.
+            let around = convert(bounds, to: scroll).insetBy(dx: 0, dy: -160)
+            let content = CGRect(origin: .zero, size: scroll.contentSize)
+            scroll.scrollRectToVisible(around.intersection(content), animated: true)
         }
     }
 }

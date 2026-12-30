@@ -242,7 +242,7 @@ private extension SempThreadPage {
             )
         case .openItem(let itemId, let databaseKey, let spaceId):
             navigator.follow(.item(id: itemId, databaseKey: databaseKey, spaceId: spaceId))
-        case .showChanges(let itemId, let databaseKey, let spaceId):
+        case .showChanges(let itemId, let databaseKey, let spaceId, _):
             navigator.showPage(.item(id: itemId, databaseKey: databaseKey, spaceId: spaceId))
         case .openApprovals: navigator.follow(.semp(.approvals))
         case .openStatus: navigator.follow(.semp(.status))

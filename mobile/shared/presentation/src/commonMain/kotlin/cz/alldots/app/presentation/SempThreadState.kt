@@ -229,8 +229,16 @@ sealed interface SempThreadEffect {
 
     data class OpenItem(val itemId: String, val databaseKey: String?, val spaceId: String? = null) : SempThreadEffect
 
-    /** The item's own page, where the changes a reply made to it are marked. */
-    data class ShowChanges(val itemId: String, val databaseKey: String?, val spaceId: String? = null) : SempThreadEffect
+    /**
+     * The item's own page, where the changes a reply made to it are marked. [above] leads to a subpage from its
+     * outermost item; it is empty for any other item, and when it could not be read.
+     */
+    data class ShowChanges(
+        val itemId: String,
+        val databaseKey: String?,
+        val spaceId: String? = null,
+        val above: List<NoteEditorPathStep> = emptyList(),
+    ) : SempThreadEffect
 
     data object OpenApprovals : SempThreadEffect
 
