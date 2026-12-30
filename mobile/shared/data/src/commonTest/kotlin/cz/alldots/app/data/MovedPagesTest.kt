@@ -4,6 +4,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -18,6 +19,7 @@ import kotlin.test.assertTrue
 
 private const val TYPED = "Base\nMine\n"
 
+@Suppress("LargeClass") // The rows of the moved pages share its typist and helpers.
 @OptIn(ExperimentalCoroutinesApi::class)
 class MovedPagesTest : MovedItemsFixture() {
     /** When the project moves, seen from the person typing. */
@@ -689,5 +691,109 @@ class MovedPagesTest : MovedItemsFixture() {
         assertEquals(setOf("/api/spaces/$FIRST_SPACE/api/items/$MOVED_NOTE/page"), device.sent.toSet())
         device.layer.store.clearAnswers()
         assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), info())
+    }
+
+    /** The server's id of the first item a device creates, known here before the device learns it. */
+    private val firstMade = "40000000-0000-4000-8000-000000000001"
+
+    /**
+     * A task made without a connection in the project, with "Made" in its page, and a copy of that page under the
+     * server's id in the tenant [space], where the item is as the connection comes back. The creation is answered then
+     * and the change after it is held back until the gate opens.
+     */
+    private suspend fun TestScope.madeOffline(
+        device: MovedDevice,
+        space: String?,
+        local: String?,
+    ): Pair<String, CompletableDeferred<Unit>> {
+        device.schema()
+        device.disconnect()
+        device.layer.observed(UNANSWERED)
+        val made = device.create("Shopping")
+        device.rename(MOVED_TASK, "Renamed")
+        device.type(made, "Made", PageDocument("", ""))
+        runCurrent()
+        device.layer.store.pages.keep(account, KeptPage(firstMade, "", "\"0\"", local, space))
+        if (space != null) server.share(space)
+        val gate = CompletableDeferred<Unit>()
+        server.afterWrite = { server.held = gate }
+        server.reachable = true
+        device.layer.observed(success())
+        device.layer.writes.replaySoon()
+        runCurrent()
+        assertEquals(mapOf(made to firstMade), device.queued().ids)
+        assertEquals(1, device.queued().writes.size)
+        return made to gate
+    }
+
+    @Test fun `a page made offline in a project shared before the connection is back is there once`() = runTest {
+        for (editing in listOf(false, true)) {
+            for (restarted in listOf(false, true)) {
+                with(MovedPagesTest()) {
+                    val row = "editing=$editing restarted=$restarted"
+                    var device = MovedDevice(this@runTest)
+                    val (made, gate) = madeOffline(device, FIRST_SPACE, "Mine")
+                    // The moves the process learned are gone after a restart.
+                    if (restarted) device = MovedDevice(this@runTest)
+
+                    if (editing) {
+                        val opened = device.open(firstMade, FIRST_SPACE)
+                        device.type(firstMade, "${opened.markdown.trimEnd()} and typed", opened, FIRST_SPACE)
+                    }
+                    gate.complete(Unit)
+                    device.reconnect()
+
+                    val mine = if (editing) "Mine and typed" else "Mine"
+                    val lines = server.row(firstMade).page.orEmpty().lines().filter { it.isNotBlank() }
+                    assertEquals(listOf("Made", mine), lines, row)
+                    assertTrue(device.waitingPages().isEmpty(), row)
+                    val text = blocks("Made", mine).trim()
+                    for (id in listOf(made, firstMade)) {
+                        assertEquals(text, device.open(id, FIRST_SPACE).markdown.trim(), "$row $id")
+                        assertEquals(text, device.open(id, null).markdown.trim(), "$row $id asked in the old tenant")
+                        for (space in listOf(null, FIRST_SPACE)) {
+                            val isPlace = id == firstMade && space == FIRST_SPACE
+                            val kept = device.layer.store.pages.page(account, id, space)
+                            assertEquals(isPlace, kept != null, "$row $id $space")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun `a process that ends while a page is carried to the server's id still holds each line once`() = runTest {
+        for (space in listOf(null, FIRST_SPACE)) {
+            var step = 1
+            var ended = true
+            while (ended) {
+                ended = with(MovedPagesTest()) { crashWhileCarrying(step, space) }
+                step += 1
+            }
+            assertTrue(step > 3, "the carrying changes several files: $step")
+        }
+    }
+
+    /** Ends the process at the [step]-th file change of the carrying; whether it got that far. */
+    private suspend fun TestScope.crashWhileCarrying(step: Int, space: String?): Boolean {
+        val device = MovedDevice(this)
+        val (made) = madeOffline(device, space, "Mine")
+        var changes = 0
+        var carrying = true
+        device.layer.store.beforeFileChange = {
+            // What still runs of the process that ended, or of the one replaced, changes no file.
+            if (!carrying) throw CancellationException("the process has ended")
+            if (++changes >= step) error("the process ends")
+        }
+
+        val carried = runCatching { device.layer.pages.localText(made, null) }
+        carrying = false
+
+        val reopened = MovedDevice(this)
+        reopened.reconnect()
+        val lines = server.row(firstMade).page.orEmpty().lines().filter { it.isNotBlank() }
+        assertEquals(listOf("Made", "Mine"), lines, "step $step $space")
+        assertTrue(reopened.waitingPages().isEmpty(), "step $step $space")
+        return carried.isFailure
     }
 }
