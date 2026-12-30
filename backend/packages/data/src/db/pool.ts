@@ -93,6 +93,10 @@ export const CONNECTION_TIMEOUT_MS = 10_000;
 
 export const STATEMENT_TIMEOUT_MS = 60_000;
 
+// JIT off: the visibility conditions make statements the planner prices as expensive while they read few rows, so
+// compiling one takes tens of seconds and running it milliseconds.
+const SESSION_OPTIONS = "-c TimeZone=UTC -c jit=off";
+
 export interface CreatePoolOptions {
   /** Per-connection `statement_timeout`; `0` disables it (the migrations CLI). */
   statementTimeoutMs?: number;
@@ -207,6 +211,17 @@ function releaseTransactionClient(
   }
 }
 
+/**
+ * pg reports a checkout that timed out without a code. graphile-worker retries `ETIMEDOUT`; any other failure to
+ * release a job it leaves as an unhandled rejection, which ends the process.
+ */
+function asRetryableTimeout(error: unknown): never {
+  if (error instanceof Error && error.message === "timeout exceeded when trying to connect") {
+    Object.assign(error, { code: "ETIMEDOUT" });
+  }
+  throw error;
+}
+
 /** Raw `connect` of a `createPool` pool, bypassing the session-level tenant hook. */
 const rawConnectors = new WeakMap<Pool, () => Promise<PoolClient>>();
 
@@ -225,7 +240,7 @@ export function createPool(connectionString: string, options: CreatePoolOptions 
     connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
     Client: DetachedScopeClient,
     // Fixed UTC so a `timestamptz` cast of an offset-less string never depends on the server zone.
-    options: options.role ? `-c TimeZone=UTC -c role=${options.role}` : "-c TimeZone=UTC",
+    options: options.role ? `${SESSION_OPTIONS} -c role=${options.role}` : SESSION_OPTIONS,
     ...(statementTimeoutMs > 0 ? { statement_timeout: statementTimeoutMs } : {}),
     ...(options.max === undefined ? {} : { max: options.max }),
   });
@@ -258,7 +273,7 @@ function installTenantScope(pool: Pool): void {
   let skipNextConnectEnforcement = false;
 
   async function checkoutWithSession(scope: TenantScope): Promise<PoolClient> {
-    const client = (await rawConnect()) as PoolClient;
+    const client = await (rawConnect() as Promise<PoolClient>).catch(asRetryableTimeout);
     try {
       await client.query(SET_TENANT_SQL, [scopeGucValue(scope), false]);
       // Outside a transaction the lock lasts one statement; the check still refuses a session for a gone membership.

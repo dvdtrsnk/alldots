@@ -144,12 +144,13 @@ Procedure: [`deploy/docker/README.md`](../../deploy/docker/README.md).
 
 ### Network boundaries
 
-- Postgres is on an `internal` network with only its environment's api container; it has no
+- Postgres is on an `internal` network with only its environment's network namespace; it has no
   route out and no published port.
-- The api container owns the environment's network namespace; `ai-gateway`, `agents` and
-  `transcribe` share it, so the gateway is on `127.0.0.1:3002` and never published. `alldots-api`
-  binds the address in `LISTEN_HOST` (loopback by default, `0.0.0.0` in the container), and its
-  port is published only on the host's loopback for Caddy.
+- A `netns` container that runs nothing owns the environment's network namespace, so no
+  service's restart cuts another off; `api`, `ai-gateway`, `agents` and `transcribe` share it, so
+  the gateway is on `127.0.0.1:3002` and never published. `alldots-api` binds the address in
+  `LISTEN_HOST` (loopback by default, `0.0.0.0` in the container), and its port is published only
+  on the host's loopback for Caddy.
 - Egress filtering: new connections from either environment's `edge` bridge to private,
   link-local (metadata) and CGNAT ranges are rejected in Docker's `DOCKER-USER` chain, as the host
   layer under the application's outbound address checks
