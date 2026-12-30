@@ -10,6 +10,8 @@ public enum MacSempPages: MacAreaPages {
         case .semp(let place): AnyView(SempPlacePage(place: place, models: models))
         case .projectAgent(let projectId, let spaceId):
             AnyView(SempAgentPage(projectId: projectId, spaceId: spaceId, models: models))
+        case .aiChanges(let messageId, let itemId):
+            AnyView(SempReviewPage(messageId: messageId, itemId: itemId, models: models))
         default: nil
         }
     }

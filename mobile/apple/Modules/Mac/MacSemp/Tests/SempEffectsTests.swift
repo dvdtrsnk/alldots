@@ -259,7 +259,8 @@ final class SempEffectsTests: XCTestCase {
             (.openRun(runId: "r", messageId: nil, spaceId: nil), .open(.semp(.run(id: "r", messageId: nil)), .current)),
             (.openItem(itemId: "i", databaseKey: "tasks"), .open(.item(id: "i", databaseKey: "tasks"), .peek)),
             (.openApprovals, .open(.semp(.approvals), .current)), (.openStatus, .open(.semp(.status), .current)),
-            (.openHistory, .open(.semp(.chats), .current))
+            (.openHistory, .open(.semp(.chats), .current)),
+            (.openReview(messageId: "m", itemId: "i"), .open(.aiChanges(messageId: "m", itemId: "i"), .current))
         ])
         page.close()
     }

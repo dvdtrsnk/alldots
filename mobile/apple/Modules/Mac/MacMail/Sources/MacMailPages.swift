@@ -17,8 +17,8 @@ public enum MacMailPages: MacAreaPages {
                 projectId: projectId, spaceId: spaceId, thread: thread, models: models.makeSpace(spaceId: spaceId)
             ), models)
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .collection,
-             .collectionItem, .note, .semp, .projectAgent, .habits, .habit, .sleep, .recordings, .transcript,
-             .trash, .settings, .pending: nil
+             .collectionItem, .note, .semp, .projectAgent, .aiChanges, .habits, .habit, .sleep, .recordings,
+             .transcript, .trash, .settings, .pending: nil
         }
     }
 

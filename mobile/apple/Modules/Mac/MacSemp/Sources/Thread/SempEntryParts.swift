@@ -132,6 +132,7 @@ struct SempStepView: View {
 struct SempChangesCard: View {
 
     // MARK: - Dependencies
+    let messageId: String
     let changes: [SempChangeCard]
     let send: (SempThreadAction) -> Void
     @Environment(\.macNavigator)
@@ -142,7 +143,10 @@ struct SempChangesCard: View {
         VStack(spacing: 0) {
             ForEach(changes) { change in
                 if change.id != changes.first?.id { Divider().padding(.leading, 36).opacity(0.6) }
-                row(change)
+                HStack(spacing: 2) {
+                    row(change)
+                    if change.reviewable { showChanges(change) }
+                }
             }
         }
         .padding(3)
@@ -150,6 +154,17 @@ struct SempChangesCard: View {
     }
 
     // MARK: - Subviews
+    private func showChanges(_ change: SempChangeCard) -> some View {
+        Button { send(.open(.review(messageId: messageId, itemId: change.itemId))) } label: {
+            Text("semp.change.show", bundle: .module)
+                .font(MacTypography.caption.weight(.medium))
+                .foregroundStyle(Theme.Colors.appAccent)
+        }
+        .macButton(.quiet)
+        .padding(.trailing, 4)
+        .accessibilityIdentifier(MacSempIdentifiers.showChangesPrefix + change.itemId)
+    }
+
     private func row(_ change: SempChangeCard) -> some View {
         let name = change.label ?? String(localized: "semp.chip.gone", bundle: .module)
         return Button {
@@ -186,13 +201,61 @@ struct SempChangesCard: View {
     }
 
     private func changeText(_ change: SempChangeCard) -> Text {
-        switch change.change {
+        if change.reverted { return Text("semp.undo.done", bundle: .module) }
+        return switch change.change {
         case .created: Text("semp.change.created", bundle: .module)
         case .updated: Text("semp.change.updated", bundle: .module)
         case .deleted: Text("semp.change.deleted", bundle: .module)
         case .restored: Text("semp.change.restored", bundle: .module)
         case .revised: Text("semp.change.revised", bundle: .module)
         }
+    }
+}
+
+/// The one button under a reply that takes all its changes back, and what became of it.
+struct SempUndoLine: View {
+
+    // MARK: - Dependencies
+    let undo: SempUndo
+    let revert: () -> Void
+
+    // MARK: - Body
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            switch undo.phase {
+            case .available:
+                Button(action: revert) {
+                    Label {
+                        Text("semp.undo.action", bundle: .module)
+                    } icon: {
+                        Image(systemName: "arrow.uturn.backward")
+                    }
+                }
+                .macButton(.second())
+                .accessibilityIdentifier(MacSempIdentifiers.undo)
+            case .undoing:
+                SempProgressLine(text: Text("semp.undo.working", bundle: .module))
+            case .undone:
+                Label {
+                    Text("semp.undo.done", bundle: .module)
+                } icon: {
+                    Image(systemName: "checkmark")
+                }
+                .font(MacTypography.body)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier(MacSempIdentifiers.undone)
+            }
+            if undo.conflicts > 0 {
+                Text(verbatim: Self.kept(undo.conflicts))
+                    .font(MacTypography.caption)
+                    .foregroundStyle(Theme.Colors.sempWaiting)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    static func kept(_ count: Int) -> String {
+        String(format: String(localized: "semp.undo.conflicts", bundle: .module), locale: .current, count)
     }
 }
 

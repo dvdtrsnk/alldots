@@ -1,4 +1,6 @@
 import AppKit
+import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -15,6 +17,8 @@ struct SempField: NSViewRepresentable {
         case previous
         case next
         case escape
+        /// Tab, asked for only while a list is open.
+        case complete
     }
 
     // MARK: - Dependencies
@@ -31,7 +35,15 @@ struct SempField: NSViewRepresentable {
     /// Takes the focus and starts the dictation of the system whenever it changes.
     var dictation = 0
     var onKey: (@MainActor (Key) -> Bool)?
+    /// The mentions written into the text, which are drawn as tokens and deleted whole.
+    var mentions: Binding<[SempDraftMention]>?
+    /// Where the caret is, in UTF-16 units.
+    var caret: Binding<Int>?
+    /// Whether a list to choose from is open, which the arrows and Tab then move in from any line.
+    var isListOpen = false
     var onFocusChange: @MainActor (Bool) -> Void = { _ in }
+    /// Takes files and pictures pasted into the field; nil for a field that takes text only.
+    var onPasteFiles: (@MainActor (NSPasteboard) -> Void)?
 
     // MARK: - NSViewRepresentable
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -53,11 +65,13 @@ struct SempField: NSViewRepresentable {
         field.apply(size: fontSize)
         field.onFocusChange = onFocusChange
         field.onEscape = { _ = onKey?(.escape) }
+        field.onPasteFiles = onPasteFiles
         if field.string != text, !field.hasMarkedText() {
             coordinator.isReplacing = true
-            field.replaceText(with: text)
+            field.replaceText(with: text, caret: caret?.wrappedValue)
             coordinator.isReplacing = false
         }
+        field.highlight(mentions?.wrappedValue ?? [])
         if coordinator.isActive, !isActive { Task { field.releaseFocus() } }
         coordinator.isActive = isActive
         let wantsFocus = coordinator.focus != focus && focus != 0
@@ -95,8 +109,39 @@ struct SempField: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
-            guard !isReplacing, let field = notification.object as? NSTextView else { return }
+            guard !isReplacing, let field = notification.object as? SempFieldTextView else { return }
             parent.text = field.string
+            if let mentions = parent.mentions {
+                let intact = SempDraftMentions.intact(mentions.wrappedValue, in: field.string)
+                if intact != mentions.wrappedValue { mentions.wrappedValue = intact }
+                field.highlight(intact)
+            }
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isReplacing, let field = notification.object as? NSTextView else { return }
+            let location = field.selectedRange().location
+            if parent.caret?.wrappedValue != location { parent.caret?.wrappedValue = location }
+        }
+
+        func textView(
+            _ textView: NSTextView, shouldChangeTextIn affected: NSRange, replacementString: String?
+        ) -> Bool {
+            guard !isReplacing, let binding = parent.mentions, let replacement = replacementString else { return true }
+            let mentions = binding.wrappedValue
+            if replacement.isEmpty {
+                let whole = SempDraftMentions.deletion(of: affected, mentions: mentions)
+                if whole != affected {
+                    // Comes back here with the whole range.
+                    textView.insertText("", replacementRange: whole)
+                    return false
+                }
+            }
+            let next = SempDraftMentions.adjusted(
+                mentions, replacing: affected, length: (replacement as NSString).length
+            )
+            if next != mentions { binding.wrappedValue = next }
+            return true
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -110,9 +155,11 @@ struct SempField: NSViewRepresentable {
                 }
                 return onKey(.submit)
             case #selector(NSResponder.moveUp):
-                return textView.isCaretOnFirstLine && onKey(.previous)
+                return (parent.isListOpen || textView.isCaretOnFirstLine) && onKey(.previous)
             case #selector(NSResponder.moveDown):
-                return textView.isCaretOnLastLine && onKey(.next)
+                return (parent.isListOpen || textView.isCaretOnLastLine) && onKey(.next)
+            case #selector(NSResponder.insertTab):
+                return parent.isListOpen && onKey(.complete)
             default: return false
             }
         }
@@ -166,6 +213,8 @@ final class SempFieldTextView: NSTextView {
     }
     var onFocusChange: @MainActor (Bool) -> Void = { _ in }
     var onEscape: @MainActor () -> Void = {}
+    var onPasteFiles: (@MainActor (NSPasteboard) -> Void)?
+    private var highlighted: [NSRange] = []
     private var size: CGFloat = 0
     private var wantsFocus = false
 
@@ -213,13 +262,33 @@ final class SempFieldTextView: NSTextView {
         textStorage?.setAttributes(attributes, range: NSRange(location: 0, length: textStorage?.length ?? 0))
     }
 
-    /// Replaces the whole text as one step of undo, with the caret at its end.
-    func replaceText(with text: String) {
+    /// Draws each mention as a token. Temporary, so that neither the text nor its undo knows of it.
+    func highlight(_ mentions: [SempDraftMention]) {
+        let length = (string as NSString).length
+        let ranges = mentions.map { NSRange(location: $0.start, length: $0.length) }.filter { NSMaxRange($0) <= length }
+        guard let layoutManager else { return }
+        let all = NSRange(location: 0, length: length)
+        guard ranges != highlighted || !ranges.isEmpty else { return }
+        layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: all)
+        layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: all)
+        let accent = NSColor(Theme.Colors.appAccent)
+        for range in ranges {
+            layoutManager.addTemporaryAttributes(
+                [.backgroundColor: accent.withAlphaComponent(0.16), .foregroundColor: accent],
+                forCharacterRange: range
+            )
+        }
+        highlighted = ranges
+    }
+
+    /// Replaces the whole text as one step of undo, with the caret at `caret` or at its end.
+    func replaceText(with text: String, caret: Int? = nil) {
         let all = NSRange(location: 0, length: (string as NSString).length)
         guard shouldChangeText(in: all, replacementString: text) else { return }
         textStorage?.replaceCharacters(in: all, with: NSAttributedString(string: text, attributes: attributes))
         didChangeText()
-        setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        let length = (text as NSString).length
+        setSelectedRange(NSRange(location: min(max(caret ?? length, 0), length), length: 0))
         scrollRangeToVisible(selectedRange())
     }
 
@@ -247,6 +316,19 @@ final class SempFieldTextView: NSTextView {
     }
 
     // MARK: - NSView
+    override func paste(_ sender: Any?) {
+        if let onPasteFiles, SempFileIntake.holdsFiles(.general) { return onPasteFiles(.general) }
+        super.paste(sender)
+    }
+
+    /// A picture alone on the pasteboard would leave Paste greyed out, as the field takes no pictures into its text.
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), onPasteFiles != nil, SempFileIntake.holdsFiles(.general) {
+            return true
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
     /// The field takes no drops, not even of text: an object of the app dropped on it goes to the page under it, which
     /// attaches it, and would otherwise arrive as its title.
     override func updateDragTypeRegistration() { unregisterDraggedTypes() }

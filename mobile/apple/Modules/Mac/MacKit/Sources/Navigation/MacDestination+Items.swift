@@ -31,7 +31,7 @@ extension MacDestination {
         case .item, .habit: .peek
         case .collectionItem(_, let databaseKey, _): Self.pageDatabases.contains(databaseKey) ? .current : .peek
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .meeting, .collection, .note, .mail,
-             .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits,
+             .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .aiChanges, .habits,
              .sleep, .recordings, .transcript, .trash, .settings, .pending: .current
         }
     }

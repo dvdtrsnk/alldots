@@ -51,6 +51,10 @@ extension MacWindowModel {
         switch (place, disposition, destination) {
         // A link between Semp's own places stays in the panel.
         case (.panel, .current, .semp(let sempPlace)): showSemp(sempPlace)
+        // The changes are looked through in the tab, so a panel that floats over it makes room.
+        case (.panel, .current, .aiChanges):
+            if showsOnePanel { closePanel() }
+            open(destination, .current)
         case (.panel, .current, _): open(destination, destination.naturalDisposition)
         case (.peek(let tab, let host), .current, _), (.peek(let tab, let host), .peek, _):
             openInPeek(destination, of: host, in: tab.id)

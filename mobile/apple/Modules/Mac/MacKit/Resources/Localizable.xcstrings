@@ -356,6 +356,22 @@
         }
       }
     },
+    "page.aiChanges" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Změny od AI"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changes by AI"
+          }
+        }
+      }
+    },
     "page.calendar" : {
       "localizations" : {
         "cs" : {

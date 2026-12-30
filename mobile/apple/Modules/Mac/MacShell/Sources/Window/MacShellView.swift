@@ -22,6 +22,8 @@ public struct MacShellView: View {
     /// Whether the hidden sidebar slid in over the page.
     @State private var isSidebarOver = false
     @State private var isFullScreen = false
+    /// Whether the Semp panel is still in sight: it keeps its page while it slides out.
+    @State private var isPanelOnScreen = false
 
     // MARK: - Init
     public init(window: MacWindowModel, shell: MacShellModel) {
@@ -187,6 +189,8 @@ private extension MacShellView {
             panel(layout)
         }
         .clipped()
+        .animation(MacMetrics.panelAnimation, value: window.isSempOpen)
+        .task(id: window.isSempOpen) { await followPanel(isOpen: window.isSempOpen) }
         .onChange(of: layout.panelIsInline, initial: true) { _, isInline in window.showsOnePanel = !isInline }
     }
 
@@ -222,7 +226,7 @@ private extension MacShellView {
                 )
                 .zIndex(1)
                 MacPagesHost(
-                    entry: window.isSempOpen ? panel.current : nil,
+                    entry: isPanelInSight ? panel.current : nil,
                     keep: Set(panel.entries.suffix(4).map(\.id)).union([panel.current.id]),
                     bars: MacBarInsets(top: MacMetrics.tabStripHeight),
                     swipe: swipe(panel.current)
@@ -232,8 +236,21 @@ private extension MacShellView {
                 .frame(width: max(layout.panel, 0))
                 .modifier(MacSempDrop(objects: window.sempObjects))
             }
-            .modifier(MacSidePlace(isShown: window.isSempOpen, floats: !layout.panelIsInline))
+            .modifier(MacSlidingPlace(
+                isShown: window.isSempOpen, isOnScreen: isPanelInSight,
+                floats: !layout.panelIsInline, distance: max(layout.panel, 0) + MacSlidingPlace.clearance
+            ))
         }
+    }
+
+    var isPanelInSight: Bool { window.isSempOpen || isPanelOnScreen }
+
+    /// The panel goes out of sight only after it has slid past the edge of the window.
+    func followPanel(isOpen: Bool) async {
+        if !isOpen {
+            guard (try? await Task.sleep(for: MacMetrics.panelAnimationDuration)) != nil else { return }
+        }
+        isPanelOnScreen = isOpen
     }
 
     func swipe(_ entry: MacPageEntry) -> (MacSwipe.Direction) -> (() -> Void)? {
@@ -304,24 +321,6 @@ private extension MacShellView {
     func closeMovePicker(of projectId: String?) {
         guard let projectId, projects.currentState.tree?.picker?.projectId == projectId else { return }
         projects.send(.tree(.closeMovePicker))
-    }
-}
-
-/// A place at the trailing side of the page, which hides without going away. Over the page it throws a shadow on it.
-private struct MacSidePlace: ViewModifier {
-
-    let isShown: Bool
-    let floats: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .background {
-                if floats { MacColors.page.macShadow(.place) } else { MacColors.page }
-            }
-            .frame(width: isShown ? nil : 0, alignment: .leading)
-            .opacity(isShown ? 1 : 0)
-            .allowsHitTesting(isShown)
-            .accessibilityHidden(!isShown)
     }
 }
 

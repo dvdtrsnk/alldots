@@ -9,8 +9,8 @@ public enum MacInboxPages: MacAreaPages {
         switch destination {
         case .inbox: AnyView(InboxPage(models: models))
         case .start, .journal, .calendar, .invitations, .tasks, .item, .meeting, .collection, .collectionItem,
-             .note, .mail, .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits,
-             .habit, .sleep, .recordings, .transcript, .trash, .settings, .pending: nil
+             .note, .mail, .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent,
+             .aiChanges, .habits, .habit, .sleep, .recordings, .transcript, .trash, .settings, .pending: nil
         }
     }
 
