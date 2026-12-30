@@ -126,10 +126,16 @@ private fun JsonElement.holdsValue(id: String, values: Boolean = false): Boolean
     is JsonPrimitive -> false
     is JsonArray -> any { it.holdsValue(id) }
     is JsonObject -> entries.any { (key, value) ->
-        val names = !values && (key != "seriesId" || seriesEvent() != null)
-        (names && value is JsonPrimitive && value.isString && value.content == id) ||
+        (!values && canName(key) && value is JsonPrimitive && value.isString && value.content == id) ||
             value.holdsValue(id, key == VALUES_FIELD)
     }
+}
+
+/** Whether the value of [key] can be an item here: not the series of a task, nor a facet's choice with no name. */
+private fun JsonObject.canName(key: String): Boolean = when (key) {
+    "seriesId" -> seriesEvent() != null
+    "value" -> containsKey("label") || !containsKey("count")
+    else -> true
 }
 
 /** The fields a list holds its rows in: the recordings under their own name, every other list under `items`. */
