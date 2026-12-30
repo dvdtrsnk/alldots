@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.SearchGroupType
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CollectionQuery
 import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.ItemAddress
@@ -10,7 +11,6 @@ import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SortSpec
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.SpaceProject
-import cz.alldots.app.domain.SpaceRole
 import cz.alldots.app.domain.SpaceSearch
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.test.runTest
