@@ -45,10 +45,12 @@ directories `/srv/alldots/<env>/data/{files,mail-attachments}`, the secret files
 keys. Only Caddy and the firewall are shared.
 
 - Postgres sits on the `db` network only, which is `internal`: no route out of the host and none
-  to anything but its own environment's api container. Nothing publishes the Postgres port.
-- The api container owns the environment's network namespace; `ai-gateway`, `agents` and
-  `transcribe` join it (`network_mode: service:api`), so the gateway stays on `127.0.0.1:3002` as
-  the services expect and is never published. Only the API port is published, on the host's
+  to anything but its own environment's network namespace and the one-shot `migrate` and
+  `db-roles` containers. Nothing publishes the Postgres port.
+- The `netns` container owns the environment's network namespace and runs nothing else; `api`,
+  `ai-gateway`, `agents` and `transcribe` join it (`network_mode: service:netns`), so the gateway
+  stays on `127.0.0.1:3002` as the services expect and is never published, and a service that
+  crashes and restarts keeps the network of the others. Only the API port is published, on the host's
   loopback, for Caddy.
 - `alldots-egress` rejects new connections from either `edge` bridge to `10/8`, `172.16/12`,
   `192.168/16`, `169.254/16` (cloud metadata) and `100.64/10`, which covers the other
