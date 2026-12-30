@@ -12,6 +12,7 @@ import { insertEdges } from "./parts/edges.js";
 import {
   deletePersonalSpaceLink,
   lockPersonalSpaceLinks,
+  lockSamePersonalSpaceLink,
   setPersonalSpaceLinkEnds,
 } from "./personalSpaceLinksStore.js";
 import type { Unrestored } from "./restoreParked.js";
@@ -27,6 +28,7 @@ export interface PointerEdge extends ReturnedEdge {
 /**
  * Ends every pointer that names the space where the project now is, `ids` mapping a copy that folded into its original;
  * with `left`, only the pointers to those items of the space. Returns those with both ends in the owner's tenant as edges; one whose end is gone is deleted and counted.
+ * Of two that then name the same items by the same relation one stays, and the other is deleted uncounted.
  */
 export async function readPointerEdges(
   client: PoolClient,
@@ -43,6 +45,8 @@ export async function readPointerEdges(
       (row.item_b_tenant_id === spaceTenantId && left.has(ids.get(row.item_b) ?? row.item_b)),
   );
   const pointers: PointerEdge[] = [];
+  // Those the loop takes in their own turn, and any it has taken in place of another.
+  const taken = new Set(rows.map((row) => row.id));
   for (const row of rows) {
     const aTenant = row.item_a_tenant_id === spaceTenantId ? personalTenantId : row.item_a_tenant_id;
     const bTenant = row.item_b_tenant_id === spaceTenantId ? personalTenantId : row.item_b_tenant_id;
@@ -55,8 +59,13 @@ export async function readPointerEdges(
       await deletePersonalSpaceLink(client, row.id);
       continue;
     }
+    const ends = { ...row, item_a: itemA, item_b: itemB };
     if (aTenant !== personalTenantId || bTenant !== personalTenantId) {
       // The other end is in another space: the pointer stays.
+      if (await lockSamePersonalSpaceLink(client, ends)) {
+        await deletePersonalSpaceLink(client, row.id);
+        continue;
+      }
       await setPersonalSpaceLinkEnds(client, {
         id: row.id,
         item_a_tenant_id: aTenant,
@@ -70,6 +79,18 @@ export async function readPointerEdges(
     if (definition === null || !(await bothExist(client, itemA, itemB))) {
       await deletePersonalSpaceLink(client, row.id);
       unrestored.add("pointers");
+      continue;
+    }
+    const same = await lockSamePersonalSpaceLink(client, ends);
+    if (same) {
+      await deletePersonalSpaceLink(client, row.id);
+      // With both ends the owner's own already the read did not name it, and it becomes the edge all the same.
+      const own = same.item_a_tenant_id === personalTenantId && same.item_b_tenant_id === personalTenantId;
+      if (own && !taken.has(same.id)) {
+        taken.add(same.id);
+        const { id, metadata } = same;
+        pointers.push({ pointerId: id, id, definitionId: definition, itemA, itemB, metadata });
+      }
       continue;
     }
     await setPersonalSpaceLinkEnds(client, {
