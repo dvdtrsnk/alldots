@@ -295,6 +295,7 @@ describe("files and blobs routes (issue #158)", () => {
     it.each([
       ["a percent-encoded name", "p%C5%99%C3%ADloha.txt", 201, "příloha.txt"],
       ["a broken percent-encoding", "%E0%A4%A.txt", 400, undefined],
+      ["an encoded control character", "a%00.txt", 400, undefined],
     ])("reads %s when the request says it is encoded", async (_case, header, status, title) => {
       const res = await fetch(`${baseUrl}/api/files`, {
         method: "POST",

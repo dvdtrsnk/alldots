@@ -33,7 +33,11 @@ function readFilename(req: IncomingMessage): string {
   const header = requireHeader(req, "X-Filename");
   if (optionalHeader(req, "X-Filename-Encoding") !== "percent") return header;
   try {
-    return decodeURIComponent(header);
+    const name = decodeURIComponent(header);
+    if (/\p{Cc}/u.test(name)) {
+      throw new ValidationError("'X-Filename' holds a control character", { field: "X-Filename" });
+    }
+    return name;
   } catch (error) {
     if (!(error instanceof URIError)) throw error;
     throw new ValidationError("'X-Filename' is not valid percent-encoded UTF-8", { field: "X-Filename" });

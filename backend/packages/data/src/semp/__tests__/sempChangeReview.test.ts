@@ -5,6 +5,7 @@ import { deleteBlocks, insertBlocks, readPageBlocks, writeBlock } from "@alldots
 import { runInTenant, type GenericOperationName, type SempRecordedChange } from "@alldots/shared";
 import { createUser } from "../../auth/usersStore.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
+import { listPropertiesByDatabase } from "../../chokePoint/propertiesStore.js";
 import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../../db/pool.js";
 import { loadDocWithClient, mutateDocWithClient } from "../../docs/docPersistence.js";
@@ -272,6 +273,59 @@ describe("reviewing and reverting what a chat reply changed", () => {
     expect((await cards(turn))[0]).toMatchObject({ reviewable: true, revertible: false });
     expect((await revert(turn)).conflicts).toEqual([{ itemId: item.id, reason: "notRevertible" }]);
     expect(await pageTexts(item.id)).toEqual(["Renamed"]);
+  });
+
+  it.each([
+    ["was linked before the reply", true],
+    ["linked first", false],
+  ])("leaves the link as it was when the task %s and the reply put it", async (_case, linkedBefore) => {
+    const task = await createFixtureItem(setup, "tasks", { name: "Plan" });
+    const project = await createFixtureItem(setup, "projects", { name: "House" });
+    const properties = await runInTenant(setup.tenant, () =>
+      withTransaction(setup.runtime, (client) => listPropertiesByDatabase(client, task.databaseId)),
+    );
+    const relationPropertyId = properties.find((property) => property.key === "project")!.id;
+    const edge = { relationPropertyId, callerItemId: task.id, targetItemId: project.id };
+    if (linkedBefore) await runInTenant(setup.tenant, () => cp.createRelation(edge));
+    const turn = await reply([await agentWrite("relation.put", edge, () => cp.createRelation(edge))]);
+
+    if (linkedBefore) await expect(revert(turn)).rejects.toThrow(NotFoundError);
+    else expect((await revert(turn)).reverted).toEqual([task.id]);
+
+    const edges = await runInTenant(setup.tenant, () => cp.listItemRelations(task.id, relationPropertyId));
+    expect(edges).toHaveLength(linkedBefore ? 1 : 0);
+  });
+
+  it.each([
+    ["the second, then the third", [1, 2]],
+    ["the third, then the second", [2, 1]],
+  ])("puts blocks removed by separate calls back in their order: %s", async (_case, order) => {
+    const texts = ["First", "Second", "Third", "Fourth"];
+    const { item, blockIds } = await page(texts);
+    const writes: Recorded[] = [];
+    for (const index of order) {
+      writes.push(await editPage(item.id, (doc) => deleteBlocks(doc, [blockIds[index]!])));
+    }
+    const turn = await reply(writes);
+
+    expect((await revert(turn)).conflicts).toEqual([]);
+
+    expect(await pageTexts(item.id)).toEqual(texts);
+  });
+
+  it("brings back the subpages a replaced page trashed", async () => {
+    const host = await createFixtureItem(setup, "tasks", { name: "Host" });
+    const subpage = await createFixtureItem(setup, "tasks", { name: "Subpage" });
+    await runInTenant(setup.tenant, () => cp.softDeleteItem(subpage.databaseId, subpage.id));
+    const turn = await reply([
+      await agentWrite("page.replace", { itemId: host.id }, () =>
+        Promise.resolve({ etag: "e", trashedPages: [{ pageItemId: subpage.id, title: "Subpage" }] }),
+      ),
+    ]);
+
+    expect((await revert(turn)).reverted).toEqual([subpage.id]);
+
+    expect((await readItem(subpage))?.deletedAt ?? null).toBeNull();
   });
 
   it("neither shows nor reverts a reply of another tenant", async () => {

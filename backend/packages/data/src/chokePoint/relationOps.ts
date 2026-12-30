@@ -4,6 +4,7 @@
 // rules (e.g. Transcripts speakers, see
 // docs/adr/2026-09-23-speaker-mappings-are-edges-proposed-on-transcript-cards.md) run through
 // `runRelationEdgeWriteHooks`, never a direct domain import.
+import { markRepeatedRelationPut } from "./repeatedRelationPuts.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
@@ -439,6 +440,7 @@ export async function createRelationWithClient(
       writer,
     });
     await announceRelation(client, edgeContext, input, "put", input.actingUserId ?? actingUserId);
+    if (!inserted) markRepeatedRelationPut(edge);
     return edge;
   });
 }

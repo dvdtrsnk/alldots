@@ -39,6 +39,8 @@ export const sempChangeEditSchema = z.strictObject({
         relationPropertyId: z.uuid(),
         targetItemId: z.uuid(),
         op: z.enum(["put", "delete"]),
+        /** What a removed edge carried. */
+        metadata: z.record(z.string(), z.unknown()).optional(),
       }),
     )
     .optional(),

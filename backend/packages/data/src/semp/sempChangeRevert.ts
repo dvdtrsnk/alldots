@@ -47,13 +47,28 @@ function presentBlocks(doc: Y.Doc): Map<string, PageBlock> {
   );
 }
 
+type RemovedBlock = SempBlockEdit & { before: SempBlockState };
+
+/**
+ * The removed blocks in the order to put them back: each after the removed block it followed, and of two that followed
+ * the same one, the later removal first.
+ */
+function removalOrder(edits: readonly SempBlockEdit[]): RemovedBlock[] {
+  const pending = edits.filter((edit): edit is RemovedBlock => edit.after === null && edit.before !== null);
+  const ordered: RemovedBlock[] = [];
+  while (pending.length > 0) {
+    const waiting = new Set(pending.map((edit) => edit.id));
+    const ready = pending.map((edit) => edit.prevId === null || !waiting.has(edit.prevId)).lastIndexOf(true);
+    ordered.push(...pending.splice(ready === -1 ? pending.length - 1 : ready, 1));
+  }
+  return ordered;
+}
+
 /** `false` when part of it was changed since and is left as it is. */
 export function revertBlockEdits(doc: Y.Doc, edits: readonly SempBlockEdit[]): boolean {
   let complete = true;
-  // Removed blocks first, in their old order, so each finds its predecessor; the added ones go last, as they may be
-  // what keeps the page from being empty.
-  for (const edit of edits) {
-    if (edit.after !== null || edit.before === null) continue;
+  // Removed blocks first, so that the added ones go last, as they may be what keeps the page from being empty.
+  for (const edit of removalOrder(edits)) {
     const present = presentBlocks(doc);
     if (present.has(edit.id)) continue;
     const input = blockInput(edit.id, edit.before);
@@ -149,10 +164,10 @@ export async function revertSempChange(
   const { properties, relations, blocks } = entry.edit;
   let complete = true;
   if (properties) complete = await revertProperties(client, entry, properties, context);
-  for (const { relationPropertyId, targetItemId, op } of relations ?? []) {
+  for (const { relationPropertyId, targetItemId, op, metadata } of relations ?? []) {
     const edge = { relationPropertyId, callerItemId: entry.itemId, targetItemId };
     if (op === "put") await deleteRelationWithClient(client, edge, undefined, writer, userId);
-    else await createRelationIfAbsentWithClient(client, edge, undefined, writer, userId);
+    else await createRelationIfAbsentWithClient(client, { ...edge, metadata }, undefined, writer, userId);
   }
   if (blocks) {
     await lockLiveItem(client, entry.itemId);

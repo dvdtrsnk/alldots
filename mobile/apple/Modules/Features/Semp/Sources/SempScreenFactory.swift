@@ -20,7 +20,7 @@ public enum SempScreenFactory {
 
     /// The bar over a page that shows what a reply changed in it; empty while no page does.
     public static func changesBar(makeModel: @escaping @MainActor () -> any SempReviewScreenModel) -> some View {
-        SempChangesBar(viewModel: SempChangesBarViewModel(model: makeModel()))
+        SempChangesBarScreen(viewModel: SempChangesBarViewModel(model: makeModel()))
     }
 
     /// The history of chats and automatic tasks.

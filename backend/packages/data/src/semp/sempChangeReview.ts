@@ -9,11 +9,11 @@ import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.j
 import { getDatabase } from "../chokePoint/databasesStore.js";
 import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
 import { listPropertiesByDatabase, listPropertiesByIds } from "../chokePoint/propertiesStore.js";
-import { withTransaction } from "../db/pool.js";
+import { withSavepoint, withTransaction } from "../db/pool.js";
 import { loadDocWithClient } from "../docs/docPersistence.js";
 import { getDocByItemId } from "../docs/docsStore.js";
 import { isSensitiveItemContent } from "../docs/sensitiveItemContent.js";
-import { ChokePointError, ForbiddenError, NotFoundError } from "../errors.js";
+import { CardinalityViolationError, ChokePointError, ConflictError, ForbiddenError, NotFoundError } from "../errors.js";
 import { getCatalogResolver } from "../inbox/proposalChanges.js";
 import {
   resolveProperty,
@@ -236,19 +236,21 @@ type Outcome = "reverted" | "changedSince" | "notRevertible";
 async function revertInSavepoint(client: PoolClient, entry: SempReplyChange, userId: string): Promise<Outcome> {
   const { edit } = entry;
   if (!edit || edit.irreversible) return "notRevertible";
-  await client.query("SAVEPOINT semp_revert");
   try {
-    const complete = await revertSempChange(
-      client,
-      { ...entry, edit },
-      { writer: { writerKind: "user", onBehalfOfUserId: userId }, userId },
+    const complete = await withSavepoint(client, () =>
+      revertSempChange(
+        client,
+        { ...entry, edit },
+        { writer: { writerKind: "user", onBehalfOfUserId: userId }, userId },
+      ),
     );
-    await client.query("RELEASE SAVEPOINT semp_revert");
     return complete ? "reverted" : "changedSince";
   } catch (error) {
     if (!(error instanceof ChokePointError)) throw error;
-    await client.query("ROLLBACK TO SAVEPOINT semp_revert");
-    return "changedSince";
+    // What the person changed since stays so; any other refusal leaves the entry to be undone later.
+    const changed =
+      error instanceof NotFoundError || error instanceof ConflictError || error instanceof CardinalityViolationError;
+    return changed ? "changedSince" : "notRevertible";
   }
 }
 

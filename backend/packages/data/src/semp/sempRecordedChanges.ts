@@ -4,6 +4,7 @@ import { boundValue } from "../agentRuns/agentRunStepPages.js";
 import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
 import { readItemPatchChangeMetadata } from "../chokePoint/itemPatchChangeMetadata.js";
 import { listPropertiesByIds } from "../chokePoint/propertiesStore.js";
+import { isRepeatedRelationPut } from "../chokePoint/repeatedRelationPuts.js";
 import { sameBlockState, type RecordedPageEdit } from "../docs/pageEditRecorder.js";
 import { isSensitiveItemContent } from "../docs/sensitiveItemContent.js";
 
@@ -73,7 +74,10 @@ async function relationWrite(
   client: PoolClient,
   op: "put" | "delete",
   args: Record<string, unknown>,
+  output: unknown,
 ): Promise<ItemWrite[]> {
+  // A put of an edge that was there already added nothing to take back.
+  if (op === "put" && isRepeatedRelationPut(output)) return [];
   const itemId = stringOf(args.callerItemId);
   const relationPropertyId = stringOf(args.relationPropertyId);
   const targetItemId = stringOf(args.targetItemId);
@@ -84,9 +88,27 @@ async function relationWrite(
       itemId,
       change: "updated",
       changedKeys: property ? [property.key] : [],
-      edit: { relations: [{ relationPropertyId, targetItemId, op }] },
+      edit: {
+        relations: [
+          {
+            relationPropertyId,
+            targetItemId,
+            op,
+            ...(op === "delete" && isRecord(output) && isRecord(output.metadata) ? { metadata: output.metadata } : {}),
+          },
+        ],
+      },
     },
   ];
+}
+
+/** A replaced page trashes the subpages it no longer links, which a revert has to bring back. */
+function trashedSubpageWrites(output: unknown): ItemWrite[] {
+  if (!isRecord(output) || !Array.isArray(output.trashedPages)) return [];
+  return output.trashedPages.flatMap((page: unknown) => {
+    const itemId = isRecord(page) ? stringOf(page.pageItemId) : undefined;
+    return itemId === undefined ? [] : [{ itemId, change: "deleted" as const, changedKeys: [], edit: {} }];
+  });
 }
 
 async function itemWrites(
@@ -109,8 +131,9 @@ async function itemWrites(
     const change = operation === "item.delete" ? "deleted" : "restored";
     return itemId === undefined ? [] : [{ itemId, change, changedKeys: [], edit: {} }];
   }
-  if (operation === "relation.put") return relationWrite(client, "put", args);
-  if (operation === "relation.delete") return relationWrite(client, "delete", args);
+  if (operation === "page.replace") return trashedSubpageWrites(output);
+  if (operation === "relation.put") return relationWrite(client, "put", args, output);
+  if (operation === "relation.delete") return relationWrite(client, "delete", args, output);
   return [];
 }
 

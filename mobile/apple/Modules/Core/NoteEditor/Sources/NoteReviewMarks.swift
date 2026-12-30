@@ -1,6 +1,5 @@
 import CoreKit
 import SwiftUI
-import UIKit
 
 /// How the page marks what a reply of Semp did to a block: a faint blue as of selected text for what it added, red for
 /// what it removed, grey for what it only edited.
