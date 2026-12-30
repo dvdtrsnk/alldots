@@ -292,6 +292,25 @@ describe("files and blobs routes (issue #158)", () => {
       expect(body.error.code).toBe("payload_too_large");
     });
 
+    it.each([
+      ["a percent-encoded name", "p%C5%99%C3%ADloha.txt", 201, "příloha.txt"],
+      ["a broken percent-encoding", "%E0%A4%A.txt", 400, undefined],
+    ])("reads %s when the request says it is encoded", async (_case, header, status, title) => {
+      const res = await fetch(`${baseUrl}/api/files`, {
+        method: "POST",
+        headers: {
+          ...(await authHeader()),
+          "Content-Type": "text/plain",
+          "X-Filename": header,
+          "X-Filename-Encoding": "percent",
+        },
+        body: `named ${header}`,
+      });
+
+      expect(res.status).toBe(status);
+      if (title !== undefined) expect(JSON.stringify(await res.json())).toContain(title);
+    });
+
     it("rejects an X-Filename over the safe storage-key length with 400, not a filesystem error", async () => {
       const res = await uploadFile("hi", { filename: "x".repeat(500) });
       expect(res.status).toBe(400);

@@ -20,6 +20,7 @@ import cz.alldots.app.domain.map
 import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
+import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.encodeToString
 
 private const val THREADS_PATH = "/api/semp/threads"
@@ -27,8 +28,13 @@ private const val MESSAGES_PAGE_SIZE = 50
 private const val SEMP_MESSAGES_PATH = "/api/semp/messages"
 private const val FILES_PATH = "/api/files"
 private const val FILENAME_HEADER = "X-Filename"
+private const val FILENAME_ENCODING_HEADER = "X-Filename-Encoding"
 private const val MENTIONS_PATH = "/api/mentions"
 private const val MENTIONS_LIMIT = 20
+
+/** A header takes only Latin-1, so the name goes percent-encoded as UTF-8. */
+private fun filenameHeaders(name: String) =
+    listOf(FILENAME_HEADER to name.encodeURLPathPart(), FILENAME_ENCODING_HEADER to "percent")
 
 /**
  * The Semp chats over the backend: `GET /api/semp/threads` for the history, the thread and its messages under
@@ -109,7 +115,7 @@ class HttpSempRepository(
     }
 
     override suspend fun uploadFile(name: String, mimeType: String, bytes: ByteArray): RepositoryResult<SempUpload> =
-        api.upload(FILES_PATH, RawBody(mimeType, bytes), listOf(FILENAME_HEADER to name)).decode<SempUploadedDto>()
+        api.upload(FILES_PATH, RawBody(mimeType, bytes), filenameHeaders(name)).decode<SempUploadedDto>()
             .map { SempUpload(it.id, it.databaseId) }
 
     override suspend fun mentions(query: String): RepositoryResult<List<SempMentionHit>> =

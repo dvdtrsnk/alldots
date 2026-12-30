@@ -272,11 +272,16 @@ private extension SempEntryView {
         if let handoff = entry.handoff {
             SempHandoffView(card: handoff) { send(.open(.handoffRun(messageId: entry.id))) }
         } else {
-            Text(systemText)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .multilineTextAlignment(.center)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(systemText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .multilineTextAlignment(.center)
+                // What an approved request wrote is listed on the message that says it ran.
+                ForEach(entry.changes) { change in changeCard(change) }
+                if let undo = entry.undo { undoRow(undo) }
+            }
         }
     }
 
