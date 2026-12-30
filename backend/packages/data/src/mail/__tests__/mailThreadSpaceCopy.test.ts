@@ -92,6 +92,16 @@ let provide: () => Promise<Readable | null>;
 /** The fetches the throttle was asked for, by user. */
 let fetches: string[];
 let fetchLimit: number;
+/** Runs when the space's ingest has written the bytes and before its transaction begins. */
+let afterBytesStored: () => Promise<void>;
+
+class HookedFilesStorage extends LocalFsBlobStorageWriter {
+  override async writeStream(...args: Parameters<LocalFsBlobStorageWriter["writeStream"]>) {
+    const written = await super.writeStream(...args);
+    await afterBytesStored();
+    return written;
+  }
+}
 
 async function newMember(): Promise<Member> {
   const tenantId = await createTestTenant(admin, { status: "provisioning" });
@@ -300,7 +310,7 @@ const dependencies = (): MailContentRouteDependencies => ({
       openAttachmentContent: () => provide(),
     }),
     attachmentStorage: new LocalFsBlobStorageWriter(mailRoot),
-    filesStorage: new LocalFsBlobStorageWriter(filesRoot),
+    filesStorage: new HookedFilesStorage(filesRoot),
   },
   throttle: {
     tryAcquire: (_action, userId) => {
@@ -416,6 +426,7 @@ describe("what an owner or editor makes in the linked space from a mail thread",
     messages = 0;
     fetches = [];
     fetchLimit = Number.MAX_SAFE_INTEGER;
+    afterBytesStored = () => Promise.resolve();
     provide = () => Promise.resolve(Readable.from([PDF]));
     owner = await newMember();
     spaceId = await newSpace(owner);
@@ -1222,7 +1233,7 @@ describe("what an owner or editor makes in the linked space from a mail thread",
         role: "editor",
         arrange: async () => ({ member: owner, emailId: (await linkedThread("remote")).emailId }),
       },
-    ])("the writing transaction of a copy waits for $name after the provider was asked", async ({ arrange, role }) => {
+    ])("the writing transaction of a copy waits for $name after the bytes were stored", async ({ arrange, role }) => {
       const { member, emailId } = await arrange();
       const tenants = [owner.tenantId, member.tenantId, spaceId];
       // The change of role itself queues jobs.
@@ -1231,9 +1242,8 @@ describe("what an owner or editor makes in the linked space from a mail thread",
       const held = new Promise<Awaited<ReturnType<typeof holdRoleChange>>>((resolve) => {
         markHeld = resolve;
       });
-      provide = async () => {
+      afterBytesStored = async () => {
         markHeld(await holdRoleChange(member, role));
-        return Readable.from([PDF]);
       };
 
       const write = outcomeOf(copy(emailId, { member }));

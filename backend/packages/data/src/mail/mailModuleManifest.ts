@@ -422,7 +422,8 @@ export const manifest: ModuleManifest = {
       path: "/api/mail/threads/:threadId/space-tasks",
       handlerExport: "createMailThreadSpaceTaskRouteHandler",
       // Personal only: reads the thread's link, which must be the target the body names, then enters the linked space
-      // as its owner and writes the task, its project and the answer to the idempotency key there in one transaction.
+      // as the member, an owner or editor, and writes the task, its project and the answer to the idempotency key there
+      // in one transaction.
       justification: "transactional-semantics",
     },
     {
@@ -563,8 +564,8 @@ export const manifest: ModuleManifest = {
       path: "/api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space",
       handlerExport: "createMailAttachmentCopyToSpaceRouteHandler",
       // Personal only: copies the attachment's bytes into the space the thread is linked to, which must be the target
-      // the body names, entered as its owner, and creates or reuses the Files item there with its project in one
-      // transaction.
+      // the body names, entered as the member, an owner or editor, and creates or reuses the Files item there with its
+      // project in one transaction.
       justification: "transactional-semantics",
     },
     {
