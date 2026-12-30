@@ -1297,8 +1297,9 @@ server's id in the tenant the item is in (`KeptPages.gathered`): the copies unde
 as two windows can start the same day of the diary, and those under the server's id, in every tenant. That tenant is
 where the server answered the newest base of the page, else where it answered the creation, or where a move known since led. Whoever comes with one of the
 ids reads and writes that one page. A write that names a version of the server over a kept text without a base meets it
-as a copy with that base. A file is deleted only after the joined one was written. When that cannot be written the old
-one stays, and the page is shown with its text but not written until there is room.
+as a copy with that base. The file of a copy with an unsent text is deleted only after the joined one was written. When
+that cannot be written both copies stay, and the page is shown with its text but not written until there is room. Without
+room, copies that hold only what the server has are deleted.
 
 A text is always merged over the base it is kept with, also when a move brings it
 into a page that is being saved (`took`) or merged (`rebase`), and an answer to a read of a page's text that went out

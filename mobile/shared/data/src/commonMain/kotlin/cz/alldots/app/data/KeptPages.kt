@@ -454,18 +454,19 @@ class OfflinePages internal constructor(
     internal suspend fun read(itemId: String, asked: String?): RepositoryResult<PageDocument> = lock.withLock {
         val sender = sender()
         val account = sender?.account() ?: return@withLock RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
-        val place = store.pages.gathered(account, itemId, asked)
-        val target = place.itemId
-        val space = place.space
         // Taken before the page is read. Until the first list of the app modules is loaded the server's copy of a page
         // of an item in an app module's database is not answered from the device, as its other reads are not; a page
         // with a local text is what the person wrote and is.
         // Adopting the kept list opens the gate for what every window shows, so they are told.
         val offline = state.locked { state.connectivity.offline }
         if (offline && unloaded.adoptKept(account)) state.tellWindows()
-        val gate = if (space == null) unloaded.gate(account) else null
-        val kept = place.page
-            ?.takeUnless { page -> page.local == null && gate?.holdsBackPage(target, itemId) == true }
+        val gate = unloaded.gate(account)
+        val place = store.pages.gathered(account, itemId, asked)
+        val target = place.itemId
+        val space = place.space
+        val kept = place.page?.takeUnless { page ->
+            page.local == null && space == null && gate?.holdsBackPage(target, itemId) == true
+        }
         val served = state.locked {
             state.connectivity.offline || state.freshness.isFresh(account, readOf(target, space).key())
         }
