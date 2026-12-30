@@ -1829,6 +1829,7 @@
         "recorder.saving",
         "recorder.uploading",
         "recorder.retry",
+        "recorder.ownPlace",
         "recorder.problem.permissionDenied",
         "recorder.problem.startFailed",
         "recorder.problem.captureFailed",

@@ -35,6 +35,68 @@ refused ones never. Decided by the controller; the case of the `outcome` is the 
 - An acknowledged write of a deleted item is not laid over a kept answer any more, and an unsent one still waits.
 - A `404` for an item the device made and has not sent`````
 
+## Names with no id beside them (2026-12-30, request 186)
+
+**Question.** The Task says that a gone item leaves everything the device keeps of the space. The server sends some names
+with no id beside them: `eventName` and `lastEventName` of a task state (`EventTaskState`), and the name of a speaker
+rendered into the summary of a recording (`renderMeetingNotes`). The client corrects a kept answer by the id, so it
+cannot find them.
+
+**Rejected.** An id beside each name in the server's answer: the server is out of scope.
+
+**Decision.** Such a name stays until its answer is read again, and the removal marks that answer stale. The answer need
+not be found: a change that names an item makes stale every kept answer of the space but the reads of one item or one
+database (`NAMED_READS` in `KeptChange.kt`), and no such read holds a name without its id. A frame does this today; a
+removal told by a `404` alone has to do it too. A limit accepted by the controller, on the implementer's request.
+
+**Exact changes**
+
+- Task, first paragraph: `````It holds for every item of a space the server can name, whatever its database.````` became
+  `````It holds for every item of a space the server can name, whatever its database. The one exception is a name the server sends with no id beside it (*Out of scope*): it stays in the answer, and the removal marks that answer stale (point 1).`````
+- Task, step 1: `````is never forgotten by this.````` became
+  `````is never forgotten by this.
+   - The kept answers of the space turn stale as after a frame that names the item (`KeptChange.Naming` in the space), also when a `404` told of the removal: every answer but the reads of one item or one database, and those that name it. The names with no id beside them (*Out of scope*) stand only in answers that so turn stale: the timeline, the agenda, the tasks of an event, the recordings and one recording.`````
+- Out of scope: `````- A link or mention inside the text of another page.````` became
+  `````- A link or mention inside the text of another page.
+- A name the server sends with no id beside it (`eventName` and `lastEventName` of a task state, a speaker name rendered into the summary of a recording): it stays until that answer is read again. The answer is marked stale by the removal, so that opening the list or the recording online reads it again.`````
+- Acceptance criteria: `````holds its title or text; both lists still answer````` became
+  `````holds its title or text, but for a name with no id beside it (*Out of scope*); both lists still answer`````
+- Acceptance criteria: `````keep all their rows without that name, and no kept answer holds it.````` became
+  `````keep all their rows without that name, and no kept answer holds it, but for a name with no id beside it (*Out of scope*). An answer that still holds such a name is stale after the removal: opening its list or its recording online reads it again, and the name is gone. The same holds when a `404` told of the removal and no frame did.`````
+
+## Names of a gone event beside its id (2026-12-30, request 187)
+
+**Question.** Two more names of a deleted event stay readable offline, and both have its id beside them. A recording
+without a name of its own is called by its event (`resolveTranscriptDisplayName`), and the row holds that event as
+`event`. An entry of a task's `sinceTime.log` holds `eventId` and `eventName`, and the lists of tasks carry it.
+
+**Rejected.** To count them among the names that stay until the next read: the client can find both by the id.
+
+**Decision.** Both are repaired here. The names of a recording are compared with the event's `name` in the same answer,
+so a name the person gave stays. An entry of the log without an event is one the server writes too
+(`taskHostEventState.ts`). This is the last extension of the issue: apart from what point 1 names, any other place where only a name
+stays until the next read online, with or without an id beside it, is a line in the handover, and an item that can still be opened offline stays a defect. Decided by the
+controller.
+
+**Exact changes**
+
+- Task, first paragraph: `````The one exception is a name the server sends with no id beside it (*Out of scope*): it stays````` became
+  `````The one exception is a name that *Out of scope* lets stay, such as one the server sends with no id beside it: it stays`````
+- Task, step 1: `````Anything else that only refers to the item is a thing of its own and stays, without the reference and the name it shows for it; so a `trace`````` became
+  `````Any other element that names it by one of these two fields is a thing of its own and stays, without the reference and the name it shows for it. In the same way a `trace``````
+- Task, step 1: `````without the event's `id` and `title`. The trash list````` became
+  `````without the event's `id` and `title`. Two names of a gone event stand beside its id and go with it. In the recordings and in one recording whose `event` it is, `displayName` and `suggestedName` become an empty text where they equal the event's `name`; a name that differs stays, and the recording stays in the list and opens. In a list, an entry of a task's `sinceTime.log` that names the event loses `eventId` and `eventName`, and the entry stays. The trash list`````
+- Out of scope: `````opening the list or the recording online reads it again.````` became
+  `````opening the list or the recording online reads it again. Apart from what point 1 names, any other place found where only a name stays until the next read online, with or without an id beside it, is named in the handover and not repaired here. An item that can still be opened offline is a defect of this issue.`````
+- Acceptance criteria: `````holds its title or text, but for a name with no id beside it (*Out of scope*);````` became
+  `````holds its title or text, but for a name that *Out of scope* lets stay;`````
+- Acceptance criteria: `````no kept answer holds it, but for a name with no id beside it (*Out of scope*).````` became
+  `````no kept answer holds it, but for a name that *Out of scope* lets stay.`````
+- Acceptance criteria: `````is still shown offline, without the event's title. `/api/schema`````` became
+  `````is still shown offline, without the event's title. The same table has one row each for a recording of a deleted event, listed and opened offline without the event's name while a name of its own stays, and for a task's `sinceTime.log` in a kept list, whose entry stays without `eventId` and `eventName`. `/api/schema``````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-30.
+Actor of *Names with no id beside them*: the same, 2026-12-30.
+Actor of *Names of a gone event beside its id*: the same, 2026-12-30.
