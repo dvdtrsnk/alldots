@@ -95,8 +95,39 @@ controller.
 - Acceptance criteria: `````is still shown offline, without the event's title. `/api/schema`````` became
   `````is still shown offline, without the event's title. The same table has one row each for a recording of a deleted event, listed and opened offline without the event's name while a name of its own stays, and for a task's `sinceTime.log` in a kept list, whose entry stays without `eventId` and `eventName`. `/api/schema``````
 
+## Mail that only a relation names (2026-12-30, request 188)
+
+**Question.** Point 4 does not ask about mail. A conversation or message that a kept answer names only as the relation of
+another item carries no database there, so the client cannot tell that it is mail and asks about it once.
+
+**Rejected.** To find the database of each relation through the kept schema: more code, for a question that changes
+nothing for the person.
+
+**Decision.** It is asked about like any other item. The controller accepted this only if the route never answers `404`
+or `item_moved` for mail the person can still read. The desk checked it in the server:
+
+- `GET /api/items/:id` in a space (`itemsHandler.ts`) finds any item of the space that is not deleted
+  (`findItem`, `getItemsByIds`). It looks at the tenant and at closed app modules only, and no app module owns the mail
+  databases (`appModuleCatalog.ts`). The role of the member, who added the conversation and in whose mailbox it lies
+  play no part.
+- Kept mail cannot be put in the trash by a member (`shared_mail_read_only`, `sharedMailWriter.ts`).
+- `item_moved` is answered only after the space did not find the item, and only for a tenant of the person that holds it
+  (`answerElsewhere`, `locateMovedItems`). Then the item left the space, and point 3 applies.
+- Relations of an item of a space name items of that space only: a link of a personal conversation to a space is stored
+  in the personal tenant (`personal_space_links`).
+- Two kept conversations that merge leave one. The item of the other is erased, which its frame tells as a deletion
+  already, and no route opens it by its old item id (`resolveKeptThreadId`). Its relations go to the one that stays.
+
+No criterion repeated the old words.
+
+**Exact changes**
+
+- Task, step 4: `````items of a lost project, and mail.````` became
+  `````items of a lost project, and mail the device keeps as mail (what an answer of `/api/mail/` or a query of a mail database shows, and an item whose kept answer names a mail database as its own). An item that only a relation of another item names is asked about like any other, whatever its database, as the answer does not say it.`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-30.
 Actor of *Names with no id beside them*: the same, 2026-12-30.
 Actor of *Names of a gone event beside its id*: the same, 2026-12-30.
+Actor of *Mail that only a relation names*: the same, 2026-12-30.
