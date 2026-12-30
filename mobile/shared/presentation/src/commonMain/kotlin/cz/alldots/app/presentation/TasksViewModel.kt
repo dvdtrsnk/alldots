@@ -478,9 +478,12 @@ class TasksViewModel internal constructor(
      */
     private fun keep(current: WorkItem, edit: TaskWrite, stored: WorkItem) {
         answered.record(current.id, edit.change, stored)
-        // A target set in a space leaves the version as it is, also when the space refuses it later.
+        // In a space a target set, also one the space refuses later, and an order set without a day leave the version
+        // as it is. The order is the member's own value, which the data layer lays over an older read by itself.
+        val change = edit.change
         val inSpace = current.tenant != Tenant.Personal
-        val unversioned = edit.change is ItemChange.OneTarget && inSpace
+        val unversioned = inSpace &&
+            (change is ItemChange.OneTarget || change is ItemChange.Arrange && change.schedule == null)
         written.record(current.id, current.version.takeUnless { unversioned }, stored)
         val latest = loaded.named(current.id)?.takeIf { pendingWrites > 0 }
         if (latest == null) answered.taken(current.id)
@@ -733,7 +736,8 @@ private fun TasksTab.scope(): TaskScope = when (this) {
  * What the last answered write of each task left, with every version the writes of the task were made against. A
  * list read right after a write can still answer the task as it was before any of them (the device answers at once
  * and reads again behind), so a row keeps what the last write left until a read names a version no write was made
- * against.
+ * against. A write that leaves the version as it is names none: a read of that version already tells what it left.
+ * Such are, in a space, a target set and an order set without a day.
  */
 internal class WrittenTasks {
     private class Written(val against: MutableSet<String>, var after: WorkItem)
