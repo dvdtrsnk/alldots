@@ -225,12 +225,16 @@ private fun mailItemsIn(body: String, databases: Set<String>): Set<String> {
     return found
 }
 
-/** The threads and messages the mail answer [body] names, which are items of the mail databases. */
+/**
+ * The threads and messages the mail answer [body] names, which are items of the mail databases. An `itemId` is one only
+ * at the root of a conversation, its Threads item: deeper in an answer it names any item a value comes from.
+ */
 private fun mailThreadsIn(body: String): Set<String> {
     val found = LinkedHashSet<String>()
     parseJson(body)?.rewritten(
         change = { node -> node.also { found += listOfNotNull(it.text("threadId"), it.text("emailId")) } },
     )
+    parseJsonObject(body)?.takeIf { it.text("threadId") != null }?.text("itemId")?.let(found::add)
     return found
 }
 

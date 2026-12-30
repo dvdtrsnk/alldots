@@ -55,6 +55,13 @@ private enum class LeavingFate { DELETED, MOVED_OUT, MOVED_TO_PROJECT, MOVED_HOM
 
 private enum class LeavingDelivery { LIVE_FRAME, MISSED_FRAME, APP_NOT_RUNNING }
 
+private const val NAMING = "11111111-0000-4000-8000-0000000000dd"
+
+/** An id a kept mail answer carries in [field], and whether it is still asked about as an item of its own. */
+private class MailAnswerId(val field: String, val asked: Boolean, number: Int) {
+    val id = "11111111-0000-4000-8000-000000f000" + number.toString().padStart(2, '0')
+}
+
 private enum class LeavingKind(val database: String) {
     TASK("tasks"),
     EVENT("events"),
@@ -75,6 +82,9 @@ private class LeavingServer(val kind: LeavingKind) {
     val connections = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
 
     @Volatile var fate: LeavingFate? = null
+
+    /** What the server answers for these paths, instead of its own answers. */
+    @Volatile var answers: Map<String, String> = emptyMap()
 
     @Volatile var writesDown = false
 
@@ -154,6 +164,7 @@ private class LeavingServer(val kind: LeavingKind) {
 
     @Suppress("CyclomaticComplexMethod", "ReturnCount") // A fake server's routes.
     private fun answer(method: HttpMethod, path: String, space: String): Triple<HttpStatusCode, String, String?> {
+        answers[path]?.let { return Triple(HttpStatusCode.OK, it, null) }
         val segments = path.split('/')
         val id = segments.getOrNull(3).orEmpty()
         val creates = createsAs.takeIf { method == HttpMethod.Post && path.endsWith("/items") }
@@ -601,6 +612,81 @@ internal class ItemLeftSpaceTest {
             device.end()
         }
     }
+
+    /** The kept mail answers carrying [fields], and one item answer that names every one of them. */
+    private fun mailAnswers(fields: List<MailAnswerId>): Map<String, String> {
+        val id = fields.associate { it.field to it.id }
+        fun of(field: String) = "\"${id.getValue(field)}\""
+        val message = """{"emailId":${of("messages[].emailId")},"attachments":[{""" +
+            """"fileItemId":${of("messages[].attachments[].fileItemId")},""" +
+            """"project":{"id":${of("messages[].attachments[].project.id")}}}]}"""
+        val task = """{"id":${of("tasks[].id")},"project":{"id":${of("tasks[].project.id")}},""" +
+            """"people":[{"id":${of("tasks[].people[].id")}}]}"""
+        val source = """{"kind":"item","itemId":${of("links.company.sources[].itemId")}}"""
+        val conversation = """{"threadId":${of("threadId")},"itemId":${of("itemId")},""" +
+            """"messages":[$message],"tasks":[$task],"projects":[{"id":${of("projects[].id")}}],""" +
+            """"project":{"id":${of("project.id")}},"company":{"id":${of("company.id")}},""" +
+            """"senderPerson":{"id":${of("senderPerson.id")}},""" +
+            """"lastSender":{"personId":${of("lastSender.personId")}},""" +
+            """"links":{"company":{"sources":[$source]}},""" +
+            """"spaceProjects":[{"projectId":${of("spaceProjects[].projectId")}}],""" +
+            """"suggestedProject":{"projectId":${of("suggestedProject.projectId")}},""" +
+            """"mailboxes":[{"id":${of("mailboxes[].id")}}]}"""
+        val references = fields.joinToString(",") { """{"id":"${it.id}","title":"t"}""" }
+        return mapOf(
+            "/api/mail/threads" to """{"threads":[{"threadId":${of("threads[].threadId")}}]}""",
+            "/api/mail/threads/$THREAD" to conversation,
+            "/api/mail/messages/$MAIL_ITEM/content" to """{"emailId":${of("emailId")}}""",
+            "/api/mail/threads/facets" to """{"projects":[{"id":${of("facets projects[].id")}}]}""",
+            "/api/items/$NAMING" to
+                """{"id":"$NAMING","databaseId":"db-children","relations":{"parent":[$references]}}""",
+        )
+    }
+
+    /** Every field of the server's mail answers that carries the id of an item or of a conversation. */
+    @Test fun `of the ids a kept mail answer carries, only those of the mail itself are not asked about`() =
+        runBlocking<Unit> {
+            val fields = listOf(
+                "threads[].threadId" to false,
+                "threadId" to false,
+                "itemId" to false,
+                "messages[].emailId" to false,
+                "emailId" to false,
+                "tasks[].id" to true,
+                "tasks[].project.id" to true,
+                "tasks[].people[].id" to true,
+                "projects[].id" to true,
+                "project.id" to true,
+                "company.id" to true,
+                "senderPerson.id" to true,
+                "lastSender.personId" to true,
+                "links.company.sources[].itemId" to true,
+                "messages[].attachments[].fileItemId" to true,
+                "messages[].attachments[].project.id" to true,
+                "spaceProjects[].projectId" to true,
+                "suggestedProject.projectId" to true,
+                "mailboxes[].id" to true,
+                "facets projects[].id" to true,
+            ).mapIndexed { number, (field, asked) -> MailAnswerId(field, asked, number) }
+            val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+            server.answers = mailAnswers(fields)
+            val (device, session) = connectedDevice(server) { kept ->
+                server.answers.keys.forEach { kept.at(SPACE_A).send(HttpMethod.Get, it) }
+            }
+            try {
+                server.requests.clear()
+                session.send(Frame.Text("""{"type":"spaces"}"""))
+                server.settled()
+
+                assertEquals(
+                    fields.associate { it.field to it.asked },
+                    fields.associate { it.field to (server.reads(it.id) > 0) },
+                    "${server.requests}",
+                )
+            } finally {
+                device.end()
+            }
+        }
 
     @Test fun `an id the device made up is not asked about, before and after its item is created`() =
         runBlocking<Unit> {

@@ -12,10 +12,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** A path whose `DELETE` removes the item itself, not something of it. */
+private val DELETES_ITEM = Regex("^/api/(?:items|tasks/series|events/series|tasks|events)/[^/?]+$")
+
 /** The writes about one recording or one event's attendance, which [pathItemId] does not read. */
 private val RECORDING_OR_ATTENDANCE = Regex("^/api/(?:transcripts|calendar/events)/([^/?]+)")
-
-private val DELETES_ITEM = Regex("^/api/(?:items|tasks/series|events/series|tasks|events)/[^/?]+$")
 
 private const val QUEUE = "queue.json"
 private val PAGE_TEXT_PATH = Regex("/api/items/[^/]+/page\\.md")
