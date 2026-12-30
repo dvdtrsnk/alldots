@@ -777,13 +777,13 @@ Only these sources may supply a tenant identity:
 - a space named by the body of a personal route, or stored in a row of the user's own personal tenant, once that user's
   active membership in it with the role the operation requires has been read; the scope that then opens for them
   (`runInSpace`) reads it again in the space's transaction. The copy of an MCP server
-  (`POST /api/mcp-servers/:id/copy-to-space`) and what is made in the space from a linked thread (`POST
-/api/mail/threads/:threadId/space-tasks`, `POST
-/api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space`), the confirmation of an Inbox card into a space
+  (`POST /api/mcp-servers/:id/copy-to-space`), the confirmation of an Inbox card into a space
   (`POST /api/proposals/:id/confirm` with `space`), the job that settles it (`inboxSpaceConfirmSettle`) and its undo
   (`POST /api/proposals/:id/reopen`), which read the space off the card, require the `owner` (`ownerOnly`), and the sync
   of a calendar binding and the merge proposals act with the role the member has. Adding a mail thread to a shared project and taking it out (`PUT`
-  and `DELETE /api/mail/threads/:threadId/space-project`) take an `owner` or `editor`, as does the writing of their jobs,
+  and `DELETE /api/mail/threads/:threadId/space-project`) take an `owner` or `editor`, as does the writing of their jobs
+  and what is made in the space from a linked thread (`POST /api/mail/threads/:threadId/space-tasks`, `POST
+/api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space`),
   and a reply to kept mail (`POST /api/mail/drafts` with `replyTo`) takes any member; the route that brings a person or company into a shared project
   (`POST /api/shared-projects/:projectId/copies`), which finds the space among the session user's memberships by the
   project, and the job `syncSharedCopy`, which takes it from the row of `project_transfer_copies` its payload points to,
@@ -866,7 +866,7 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   and bytes are `read`, and its task, attachment save and `DELETE /api/mail/threads/:threadId/project` are `write`; a
   path whose first declared route is personal answers 404 there. `POST /api/mail/threads/:threadId/space-tasks` and `POST
 /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space` are personal only too: they read the thread's link
-  in the personal tenant and write the linked space, entered as its owner. `POST /api/proposals/:id/confirm` and
+  in the personal tenant and write the linked space, entered as the member, an owner or editor. `POST /api/proposals/:id/confirm` and
   `POST /api/proposals/:id/reopen` are personal only as well and may write a space the user owns: the first confirmation
   the one its body names, a repeated confirmation of an unfinished attempt and the reopen the one stored on the card. The
   content listeners are the page

@@ -109,9 +109,10 @@
   a Semp chat's `space.*` tool names, after the run actor's active `owner` membership; and a
   space named in the body of a personal route or stored in a row of the user's own personal
   tenant, after that user's active membership with the role the operation requires (`owner`
-  for the copy of an MCP server, what is made in the space from a linked mail thread and the
+  for the copy of an MCP server and the
   confirmation of an Inbox card into a space with its settle job and undo, `owner` or `editor` for
-  adding a mail thread or taking it out, any member for a `replyTo`
+  adding a mail thread or taking it out and what is made in the space from a linked mail thread, any
+  member for a `replyTo`
   draft), read again in the space's
   transaction
   (`docs/architecture/tenancy-and-security.md`, *Trusted tenant sources*).
