@@ -10,6 +10,20 @@
 
 Exact changes: point 8 of the *Task*, `ProjectMailLiveSDKTest.kt` in *Touches*, one acceptance criterion.
 
+## The role in a space that only the registry names (2026-12-30, request 206)
+
+**Question.** The registry names the space of a project that no read shows. How does the app know whether the person may write there?
+
+**Rejected.** A role kept in the registry: reads write it in any order, so an older one can replace a newer one. It was the source of two review rounds.
+
+**Decision.** The projects read by then say it. A space none of them shows is taken as editable. The server refuses a viewer; a new task always goes through the queue of the device, so its title stays in the refused changes.
+
+Exact changes:
+
+- *Task*, point 2, the paragraph after the list: ````` and also when 3 names a space the person only reads. ````` became ````` and also when 3 names a space that the projects read by then show as read-only; a space none of them shows is taken as editable, and the server refuses a viewer, whose title stays in the refused changes. The registry keeps no role. `````
+- *Acceptance criteria*, `TasksSharedProjectsTest`: ````` and so is one the registry has in a space the person only reads. ````` became ````` and so is one the registry has in a space that the projects read by then show as read-only. One the registry has in a space none of them shows is sent there. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-30.
+Actor of *The role in a space that only the registry names*: the same, 2026-12-30.
