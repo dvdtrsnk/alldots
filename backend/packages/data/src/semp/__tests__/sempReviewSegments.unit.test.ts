@@ -4,11 +4,20 @@ import type { SempBlockEdit, SempBlockState } from "@alldots/shared";
 import { buildReviewSegments } from "../sempReviewSegments.js";
 
 function state(text: string): SempBlockState {
-  return { type: "bulletListItem", props: {}, text: [{ insert: text }], pageId: null };
+  return { type: "bullet", indent: 0, text: [{ insert: text }] };
 }
 
 function block(id: string, text: string): PageBlock {
-  return { id, synthetic: false, ...state(text) };
+  return {
+    id,
+    synthetic: false,
+    type: "bullet",
+    indent: 0,
+    done: false,
+    toggle: false,
+    text: [{ insert: text }],
+    pageId: null,
+  };
 }
 
 describe("buildReviewSegments", () => {
@@ -18,8 +27,8 @@ describe("buildReviewSegments", () => {
       "mapa",
       "turistická mapa",
       [
-        ["removed", "čelovka"],
-        ["changed", "turistická mapa"],
+        ["removed", "- čelovka"],
+        ["changed", "- turistická mapa"],
       ],
     ],
     [
@@ -27,9 +36,9 @@ describe("buildReviewSegments", () => {
       "mapa",
       "zubní kartáček",
       [
-        ["removed", "čelovka"],
-        ["removed", "mapa"],
-        ["added", "zubní kartáček"],
+        ["removed", "- čelovka"],
+        ["removed", "- mapa"],
+        ["added", "- zubní kartáček"],
       ],
     ],
   ])("marks a replace of %s", (_case, before, after, expected) => {
