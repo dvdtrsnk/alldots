@@ -116,9 +116,9 @@ class MailSpaceSharing(
     }
 
     /**
-     * The names of [project], whether it is open or closed. The merged tree leaves out a tenant that did not answer:
-     * while the shared project is still the person's, or that cannot be read, this is a failure and not a project that
-     * is gone.
+     * The names of [project], whether it is open or closed. The merged tree may lack projects of a tenant that did not
+     * answer: while the shared project is still the person's, or that cannot be read, a missing one is a failure and not
+     * a project that is gone.
      */
     suspend fun names(project: MailSpaceProject): MailSpaceProjectNames {
         val read = sharedProjects.sharedProjects()
@@ -126,7 +126,7 @@ class MailSpaceSharing(
         val shared = listed?.firstOrNull { it.space.id == project.spaceId }
         val tree = catalog.projectTree()
         val kept = listed == null || shared != null
-        val title = if (kept && tree is RepositoryResult.Content && !tree.value.reaches(project.spaceId)) {
+        val title = if (kept && tree is RepositoryResult.Content && tree.value.mayLack(project)) {
             RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         } else {
             tree.map { it.node(project.projectId)?.title }
@@ -134,5 +134,9 @@ class MailSpaceSharing(
         return MailSpaceProjectNames(spaceName = shared?.name, project = title)
     }
 
-    private fun ProjectTree.reaches(spaceId: String) = ids.any { node(it)?.tenant == Tenant.Space(spaceId) }
+    /** Whether [this] cannot tell that [project] is gone: it holds nothing of its space, or that did not answer. */
+    private fun ProjectTree.mayLack(project: MailSpaceProject): Boolean {
+        val space = Tenant.Space(project.spaceId)
+        return ids.none { node(it)?.tenant == space } || project.projectId !in this && space in unanswered
+    }
 }

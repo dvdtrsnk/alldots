@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-e7b28fbe-0940-4fad-a0ec-2a09b6efbc57"
 title: "[shared-spaces-13 27/27] A task made in a shared project goes there, also offline"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-30T11:58:02.008Z"
-updatedAt: "2026-12-30T18:49:57.447Z"
-closedAt: null
+updatedAt: "2026-12-30T19:12:37.805Z"
+closedAt: "2026-12-30T19:12:37.805Z"
 source: null
 approval: {"specSha256":"034b94f7f18f667b17d2a2a46f3e54ec1cf91bac2b07ffa2f2f3d5d6084d0934","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-30T18:49:57.447Z"}
-resolution: null
+resolution: {"pullRequests":[2772],"commit":"47a17bfb98e4f7cf726c5993c94b5ecf4da6b4bb","at":"2026-12-30T19:12:37.805Z"}
 ---
 **Blocked by:** sp-cb270702-5e12-4c3a-a68b-ae245c01c00e
 

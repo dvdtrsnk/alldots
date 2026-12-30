@@ -98,6 +98,8 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     var projectTreeAnswer: RepositoryResult<ProjectTree> = RepositoryResult.Content(
         ProjectTree.of(listOf(WORK_PROJECT, HOME_PROJECT).map { ProjectNode(it.id, it.title, it.parentId, it.color) }),
     )
+    var onProjectTree: suspend () -> RepositoryResult<ProjectTree> = { projectTreeAnswer }
+    var treeReads = 0
     var peopleAnswer: RepositoryResult<List<EntityRef>> = RepositoryResult.Content(listOf(EntityRef("u1", "Karel")))
 
     val scopes = mutableListOf<TaskScope>()
@@ -263,7 +265,10 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             return projectAnswer
         }
 
-        override suspend fun projectTree(): RepositoryResult<ProjectTree> = projectTreeAnswer
+        override suspend fun projectTree(): RepositoryResult<ProjectTree> {
+            treeReads += 1
+            return onProjectTree()
+        }
 
         override suspend fun people(): RepositoryResult<List<EntityRef>> = peopleAnswer
     }

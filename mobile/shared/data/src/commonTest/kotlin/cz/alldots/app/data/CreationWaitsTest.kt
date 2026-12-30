@@ -181,6 +181,18 @@ class CreationWaitsTest {
         assertEquals(listOf("Garden" to ChangeKind.CREATED), window.refused().map { it.title to it.kind })
     }
 
+    @Test fun `what a viewer made in a space stays among the refused changes with its title`() = runTest {
+        creation = { throw IOException("offline") }
+        val window = window()
+        val database = window.projects()
+        val space = window.api.inSpace("s1")
+        HttpCollectionWrites(space, HttpCollectionReads(space)).create(database, "Garden", null)
+        creation = { respond("""{"error":{"code":"space_read_only"}}""", HttpStatusCode.Forbidden) }
+        advanceTimeBy(1.minutes)
+        assertEquals(0, window.waiting())
+        assertEquals(listOf("Garden" to ChangeKind.CREATED), window.refused().map { it.title to it.kind })
+    }
+
     @Test fun `a refusal reaches the caller or is listed whenever the caller leaves`() = runTest {
         var left = 0
         for (dispatch in 1..DISPATCHES) {

@@ -1553,7 +1553,7 @@ A person who owns or edits a shared project can add a conversation of their own 
 (`docs/architecture/domain-mail-and-inbox.md`, *Mail of a shared project*). The server answers a link as ids only, so
 `MailSpaceSharing` (`shared/domain`) reads the shared projects the person may edit, the open projects that can be linked
 from the merged catalog, and the names of a linked project from the shared project and the merged project tree, which
-answers nothing for a tenant it could not read; the open thread reads them again when the device learns something new. A
+holds for a tenant it could not read the projects last read of it, or its root alone; the open thread reads them again when the device learns something new. A
 thread shows its links as `MailThreadState.space.links` (`MailThreadSpaceFlow`, `shared/presentation`), in the order of
 the server, and one project the server suggests (`suggested`) while the person can add it. A link to a project its shared
 project does not have any more is `UNAVAILABLE` and can only be removed, and nothing is shown once the shared project is
@@ -1761,8 +1761,19 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   that knows how many requests go to the server for those. Each goes through the api of its tenant, so its answer is kept
   under that tenant, and the answer of a space lost meanwhile is a failure.
   `MergedCatalogRepository` reads every project of
-  every tenant through it: a shared tenant that cannot be read is left out; a failed personal read, that of
-  `sharedProjects` included, fails.
+  every tenant through it. Where the read of a shared tenant fails, the projects it last read of that tenant
+  (`TenantStates`, which drops them with the session and with a lost space) take their place; a tenant it never read
+  gives the root of its shared project alone and is in `ProjectTree.unread`. Every tenant whose read failed is in
+  `ProjectTree.unanswered`, so a project missing from the tree is not known to be gone. The root of a listed shared
+  project is always the space's. `ItemTenants` learns the roots and the projects just read, never a remembered
+  subproject. A failed personal read, that of `sharedProjects` included, fails.
+- A task added from the task list takes the tenant of its project (`PlaceNewTask`, `shared/domain`): from the projects
+  the list read last, else from the projects read once more, else from `ItemTenants`. A task of a project that none of
+  them knows is not sent, so it is never taken for a personal one. A task of a project the person only reads is refused,
+  also in a space `ItemTenants` names when the projects read by then show it as read-only. A space none of them shows is
+  taken as editable: the server refuses a viewer, and the task with its title is among the refused changes.
+- A new subtask of the sheet (`ItemSubtasksFlow`) takes the tenant `ItemTenants` names for its parent, else that of the
+  sheet, else the parent's own, and is always sent.
 - A move of one item to a project of another tenant is `ItemMoveRepository` over `POST /api/items/:id/move-to-project`,
   sent to the tenant that holds the item. Its dry run, which is sent as a read, says whether the people who see the item change; `ItemMoveFlow`
   (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never

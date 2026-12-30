@@ -6,8 +6,10 @@ import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskScope
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -87,6 +89,32 @@ class ItemDetailsSubtasksTest : MainDispatcherTest() {
         assertEquals(listOf("new"), fake.deleted)
         vm.close()
     }
+
+    @Test fun `a new subtask is made in the tenant of its parent`() = runTest(dispatcher) {
+        val space = Tenant.Space("s1")
+        val cases = listOf(
+            SubtaskTenant("a personal sheet, the registry has the space", Tenant.Personal, space, sent = space),
+            SubtaskTenant("the sheet of a space, an empty registry", space, registry = null, sent = space),
+            SubtaskTenant("an empty registry", Tenant.Personal, registry = null, sent = Tenant.Personal),
+        )
+        cases.forEach { case ->
+            val tenants = ItemTenants()
+            case.registry?.let { tenants.learn(listOf("p"), it) }
+            val choices = ProjectChoices(case.sheet, fake.catalog, FakeMoves())
+            fake.onLoad = { _, _ -> RepositoryResult.Content(parent) }
+            fake.created.clear()
+            val vm = fake.factory(tenants = tenants, choices = choices).itemDetailsViewModel(parent.kind, parent.id)
+            runCurrent()
+
+            vm.onAction(ItemDetailsAction.AddSubtask("Milk"))
+            runCurrent()
+
+            assertEquals(listOf(case.sent), fake.created.map { it.tenant }, case.name)
+            vm.close()
+        }
+    }
+
+    private class SubtaskTenant(val name: String, val sheet: Tenant, val registry: Tenant?, val sent: Tenant)
 
     @Test fun `a tick shows at once and a refused one goes back with a notice`() = runTest(dispatcher) {
         val vm = open()

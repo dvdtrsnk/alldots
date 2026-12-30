@@ -93,9 +93,12 @@ private class SharedTasksServer(private val port: Int = ServerSocket(0).use { it
             """"properties":[{"id":"p-$key","key":"name","type":"text","name":"Name"}]}"""
     }
 
+    private fun projectId(space: Boolean) = if (space) SHARED_PROJECT else OWN_PROJECT
+
     private fun project(space: Boolean): String {
-        val id = if (space) SHARED_PROJECT else OWN_PROJECT
-        return """{"id":"$id","databaseId":"db-projects-${suffix(space)}","properties":{"name":"$id"}}"""
+        val id = projectId(space)
+        return """{"id":"$id","databaseId":"db-projects-${suffix(space)}","version":"1",""" +
+            """"properties":{"name":"$id"},"relations":{},"links":{}}"""
     }
 
     private suspend fun ApplicationCall.answer() {
@@ -138,6 +141,8 @@ private class SharedTasksServer(private val port: Int = ServerSocket(0).use { it
         val id = rest.substringBefore('/')
         val row = rows[id]?.takeIf { it.space == space }
         when {
+            // The offline warm-up reads a project itself; a `404` would tell the device that it is gone.
+            method == HttpMethod.Get && rest == projectId(space) -> json(project(space))
             row == null || rest != id -> missing()
             method == HttpMethod.Get -> json(item(id))
             method == HttpMethod.Patch -> {
