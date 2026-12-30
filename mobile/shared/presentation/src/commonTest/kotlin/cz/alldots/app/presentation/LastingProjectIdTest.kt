@@ -77,7 +77,7 @@ class LastingProjectIdTest : MainDispatcherTest() {
     }
 
     @Test fun `the mail of a project goes by the server's id`() = runTest(dispatcher) {
-        val mail = ScriptedMailRepository(projectNames = MailCall(mailContent("Zahrada")))
+        val mail = ScriptedMailRepository()
         val vm = MailViewModelFactory(
             mail,
             mail,
@@ -93,6 +93,27 @@ class LastingProjectIdTest : MainDispatcherTest() {
         runCurrent()
 
         assertEquals("pr1", vm.state.value.projectId)
+        vm.close()
+    }
+
+    @Test fun `the name of a project is read by the server's id before the list answers`() = runTest(dispatcher) {
+        val mail = ScriptedMailRepository(
+            threads = MailCall(neverAnswers()),
+            facets = MailCall(neverAnswers()),
+            projectNames = MailCall(mailContent("Zahrada")),
+        )
+        val vm = MailViewModelFactory(
+            mail,
+            mail,
+            ScriptedMailDraftRepository(),
+            ScriptedMailboxRepository(),
+            mail,
+            mail,
+            mailSpaces(),
+            lastingIds = knownAs("pr1"),
+        ).threadsViewModel(MailListStart(projectId = MADE))
+        runCurrent()
+
         assertEquals(listOf("pr1"), mail.projectNames.asked)
         assertEquals("Zahrada", vm.state.value.projectName)
         vm.close()
