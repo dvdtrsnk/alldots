@@ -28,6 +28,9 @@ import kotlin.test.assertFalse
 
 private const val QUIET_MILLIS = 500L
 
+private const val SPACES = """{"spaces":[{"id":"$SPACE_A","role":"editor","timezone":"UTC","locale":"en",""" +
+    """"project":{"id":"p","name":"S"}}]}"""
+
 /** A hand-over the disk refuses is remembered: a later round makes it, and none deletes the take before. */
 internal class RecordingOwedTest {
     @Test fun `a take that could not be handed over goes to the person's own recordings in a later round`() =
@@ -37,11 +40,7 @@ internal class RecordingOwedTest {
             val server = embeddedServer(CIO, port = port, host = "127.0.0.1") {
                 routing {
                     get("/api/spaces") {
-                        call.respondText(
-                            """{"spaces":[{"id":"$SPACE_A","role":"editor","timezone":"UTC","locale":"en",""" +
-                                """"project":{"id":"p","name":"S"}}]}""",
-                            ContentType.Application.Json,
-                        )
+                        call.respondText(SPACES, ContentType.Application.Json)
                     }
                     post("/api/recordings") {
                         sent.incrementAndGet()
@@ -59,9 +58,15 @@ internal class RecordingOwedTest {
                 val account = accountKey(checkNotNull(api.session()))
                 layer.store.people.keep(account, SessionUser("u1", "u1@example.com", "en", "member", null))
                 var refuses = true
+                val refused = AtomicInteger()
                 val outbox = RecordingOutbox(layer, scope, writeNote = { path, text ->
                     // Only the note that makes the take the person's own names no space.
-                    !(refuses && SPACE_A !in text) && writeCacheFile(path, text)
+                    if (refuses && SPACE_A !in text) {
+                        refused.incrementAndGet()
+                        false
+                    } else {
+                        writeCacheFile(path, text)
+                    }
                 })
                 outbox.attach(api)
                 val takes = outbox.takesOf(api.inSpace(SPACE_A), SPACE_A)
@@ -75,6 +80,8 @@ internal class RecordingOwedTest {
                 assertFalse(take.handOver())
                 take.handOverLater()
                 outbox.sendSoon()
+                // The second refusal is the round's: the first was the take's own hand-over.
+                withTimeout(WAIT_MILLIS) { while (refused.get() < 2) delay(20) }
                 delay(QUIET_MILLIS)
                 assertEquals(2, kept())
                 assertEquals(0, sent.get())
