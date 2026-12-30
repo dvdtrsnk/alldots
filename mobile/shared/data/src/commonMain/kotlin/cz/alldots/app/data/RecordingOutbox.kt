@@ -70,6 +70,7 @@ class RecordingOutbox internal constructor(
         private val epoch = api.spaceEpoch(spaceId)
         private var session: StoredSession? = null
         private var owner: String? = null
+        private var projectId: String? = null
 
         override val lost: Flow<Unit> = api.lostSpaces.filter { it == spaceId }.map { }
 
@@ -81,6 +82,7 @@ class RecordingOutbox internal constructor(
         override suspend fun prepare() {
             val signedIn = api.session() ?: return
             owner = offline.captures.ownerOf(signedIn)
+            projectId = offline.store.spaces.project(accountKey(signedIn), spaceId)
             session = signedIn
         }
 
@@ -93,6 +95,7 @@ class RecordingOutbox internal constructor(
                 newId(),
                 spaceId,
                 eventId,
+                projectId,
                 audio.fileName,
                 audio.mimeType,
                 audio.recordedAt,
@@ -166,14 +169,14 @@ class RecordingOutbox internal constructor(
         val epoch = api.spaceEpoch(space)
         val active = api.spaces.refresh(unlisted = space)
         val role = if (active?.contains(space) == true) roleIn(api, space) else null
-        // Another person may have signed in while the list or the role was read.
+        val ended = space !in active.orEmpty() && api.spaceEpoch(space) != epoch
+        val lost = if (ended) isLost(api, space, notes) else false
+        // Another person may have signed in while the list, the role or the project was read.
         val told = active != null && api.session() == session
         if (told) {
-            val ended = space !in active.orEmpty() && api.spaceEpoch(space) != epoch
-            val lost = ended && api.moves.tenantOf("", space) == space
             when {
                 // Nobody can say what the person may do there, or what became of the space, so its takes stay.
-                role == null && !ended -> Unit
+                role == null && !ended || lost == null -> Unit
                 takeLeavesSpace(lost, role == SpaceRole.VIEWER) -> handOver(owner, notes)
                 else -> notes.forEach { files.delete(owner, it.id) }
             }
@@ -218,7 +221,28 @@ class RecordingOutbox internal constructor(
     }
 }
 
-private fun RecordingNote.ofOwn() = copy(space = null, eventId = null)
+/**
+ * Whether the space [space], which ended, is lost, not one whose shared project came back to the person; `null`
+ * when nobody can say. A run that applied a return forgot the space, so it then reads as lost: the project a take
+ * names is asked about once more.
+ */
+private suspend fun isLost(api: AuthenticatedApi, space: String, notes: List<RecordingNote>): Boolean? {
+    val projectId = notes.firstNotNullOfOrNull { it.projectId }
+    return when {
+        api.moves.tenantOf("", space) != space -> false
+        projectId == null -> true
+        else -> {
+            val answer = api.whereIs(space, projectId) as? ApiResponse.Failure
+            when {
+                answer?.itemMoved() != null -> false
+                answer?.status == AuthenticatedApi.NOT_FOUND_STATUS -> true
+                else -> null
+            }
+        }
+    }
+}
+
+private fun RecordingNote.ofOwn() = copy(space = null, eventId = null, projectId = null)
 
 /** No answer, a server that is unavailable or a rejected session: the takes behind would fare the same. */
 private fun ApiResponse.Failure.endsRound(): Boolean =

@@ -19,6 +19,8 @@ struct MeetingScreen: View {
     @State var draft = MeetingTaskDraft()
     /// How many new tasks were sent; a change of it waits for the answer to the last one.
     @State var sentTasks = 0
+    /// The [sentTasks] whose answer was taken, so that a page that appears again takes none twice.
+    @State private var settledTasks = 0
     @State var importing = false
 
     // MARK: - Init
@@ -63,8 +65,11 @@ struct MeetingScreen: View {
             }
             .tellsOwnPlace(recorder)
             .task(id: sentTasks) {
-                guard sentTasks > 0 else { return }
-                draft.takeBack(await viewModel.refusedTask())
+                guard sentTasks > settledTasks else { return }
+                let refused = await viewModel.refusedTask()
+                guard !Task.isCancelled else { return }
+                draft.takeBack(refused)
+                settledTasks = sentTasks
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.meetingScreen)

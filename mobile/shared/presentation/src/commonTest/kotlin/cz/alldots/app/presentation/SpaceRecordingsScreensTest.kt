@@ -254,6 +254,20 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             assertEquals(RecorderState(), vm.state.value)
             assertEquals(emptyList<String>(), takes.log)
             vm.close()
+
+            val access = accessOf(SpaceRole.EDITOR)
+            val refusing = object : RecordingsRepository by uploads {
+                override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
+                    RepositoryResult.Failure(FailureKind.REJECTED)
+            }
+            val viewer = factory(access, takes, refusing).recorderViewModel(null)
+            runCurrent()
+            viewer.onAction(RecorderAction.Start)
+            access.writeRefused()
+            viewer.onAction(RecorderAction.Stop)
+            runCurrent()
+            assertEquals(RecorderPhase.FAILED, viewer.state.value.phase)
+            viewer.close()
         }
 
     @Test fun `a file stopped before the device can keep it is kept before its upload`() = runTest(dispatcher) {
@@ -303,6 +317,31 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             assertEquals(true, vm.state.value.canRetry)
             assertEquals(listOf("keep", "drop", "keep"), takes.log)
             vm.close()
+        }
+
+    @Test fun `a screen closed with a failed file leaves its copy, or hands it over when the space takes it no more`() =
+        runTest(dispatcher) {
+            for ((cause, end) in listOf("none" to "leave", "viewer" to "handOver", "lost" to "handOver")) {
+                val access = accessOf(SpaceRole.EDITOR)
+                val takes = FakeTakes()
+                val failing = object : RecordingsRepository by uploads {
+                    override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
+                        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                }
+                val vm = factory(access, takes, failing).recorderViewModel(null)
+                runCurrent()
+                vm.onAction(RecorderAction.Start)
+                vm.onAction(RecorderAction.Stop)
+                runCurrent()
+                assertEquals(RecorderPhase.FAILED, vm.state.value.phase, cause)
+
+                if (cause == "viewer") access.writeRefused()
+                if (cause == "lost") takes.gone = true
+                vm.close()
+                runCurrent()
+
+                assertEquals(listOf("keep", end), takes.log, cause)
+            }
         }
 
     @Test fun `a viewer whose role came back before the stop sends the take to the project's event`() =

@@ -19,6 +19,8 @@ internal data class RecordingNote(
     val id: String,
     val space: String? = null,
     val eventId: String? = null,
+    /** The root project of [space], by which a later run asks what became of it; `null` when the device knew none. */
+    val projectId: String? = null,
     val fileName: String,
     val mimeType: String,
     val recordedAt: String,

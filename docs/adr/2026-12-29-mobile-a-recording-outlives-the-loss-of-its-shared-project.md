@@ -18,7 +18,7 @@ recording of nobody's event, and the same bytes sent twice make one item.
 ## Decision
 
 From the moment the device answers the file of a take or an import made in a space, before its upload starts, the
-device keeps the bytes, with a note (space, event, name, media type, time) in the same
+device keeps the bytes, with a note (space and its project, event, name, media type, time) in the same
 atomically written file, and then the note alone, which the hand-over rewrites, in `<directory>/recordings/<owner>/`, beside the captures and, like them, outside what a lost project or a sign-out
 removes and per person ([[2026-11-27-inbox-captures-wait-in-a-device-outbox-that-outlives-the-session]],
 `CaptureOutbox`).

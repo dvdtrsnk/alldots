@@ -62,8 +62,6 @@ private class SurvivalServer {
     @Volatile var returned = false
     @Volatile var spaceUpload: suspend () -> Pair<HttpStatusCode, String> = { HttpStatusCode.Created to "{}" }
     @Volatile var personalStatus = HttpStatusCode.Created
-    /** How often the list of spaces was asked for, which a round that decides a note does. */
-    val spaceReads = java.util.concurrent.atomic.AtomicInteger()
     val spacePosts = CopyOnWriteArrayList<Post>()
     val personalPosts = CopyOnWriteArrayList<Post>()
 
@@ -94,7 +92,6 @@ private class SurvivalServer {
                 )
             }
             get("/api/spaces") {
-                spaceReads.incrementAndGet()
                 val entry = """{"id":"$SPACE","role":"$role","timezone":"UTC","locale":"en",""" +
                     """"project":{"id":"$ROOT","name":"Root"}}"""
                 call.json(spacesStatus, """{"spaces":[${if (listed) entry else ""}]}""")
@@ -370,7 +367,8 @@ class RecordingSurvivalLiveSDKTest {
         return data
     }
 
-    private fun note(space: String?, id: String = "n1") = """{"version":1,"id":"$id",""" +
+    private fun note(space: String?, id: String = "n1", project: String? = null) = """{"version":1,"id":"$id",""" +
+        (project?.let { """"projectId":"$it",""" } ?: "") +
         (space?.let { """"space":"$it",""" } ?: "") +
         """"fileName":"take-1.m4a","mimeType":"audio/mp4","recordedAt":"$RECORDED_AT"}"""
 
@@ -421,12 +419,15 @@ class RecordingSurvivalLiveSDKTest {
                     else itemStatus = HttpStatusCode.InternalServerError
                 }
                 val data = leftBehind(server, note(SPACE))
-                val before = server.spaceReads.get()
+                ownTake(server, data)
                 val app = app(server, data)
-                until({ "a round asks about $unanswered" }) { server.spaceReads.get() > before }
+                until({ "a round with $unanswered unanswered" }) {
+                    server.personalPosts.isNotEmpty() && app.kept().size == 2
+                }
                 delay(SETTLE_MILLIS)
                 assertEquals(2, app.kept().size, unanswered)
-                assertEquals(emptyList<Post>(), server.personalPosts.toList(), unanswered)
+                assertEquals(listOf("audio-marker"), server.personalPosts.map { it.bytes }, unanswered)
+                server.personalPosts.clear()
                 server.spacesStatus = HttpStatusCode.OK
                 server.itemStatus = HttpStatusCode.NotFound
                 App(server, app.data, app.takes, app.storage)
@@ -446,21 +447,43 @@ class RecordingSurvivalLiveSDKTest {
             }
         }
 
+    /** A take of the person's own in [data]: its sending shows that a round ran, which decides before it sends. */
+    private fun ownTake(server: SurvivalServer, data: File, id: String = "n2") {
+        val directory = File(data, "recordings/${hex(sha1("${server.url}\nu1"))}").apply { mkdirs() }
+        File(directory, "$id.bin").writeText(note(null, id) + "\n" + "audio-marker")
+    }
+
     @Test fun `a second window leaves alone the note of the first one's upload`() = runBlocking<Unit> {
         val server = server()
         val app = app(server)
         val screen = app.recorderScreen()
         val release = CompletableDeferred<Unit>()
         reach(Take.UPLOADING, server, screen, release)
-        val before = server.spaceReads.get()
-        val second = App(server, app.data, app.takes, app.storage).signIn()
-        second.learnsOfTheSpaces()
-        until({ "the second window's reads" }) { server.spaceReads.get() > before }
+        ownTake(server, app.data)
+        App(server, app.data, app.takes, app.storage)
+        until({ "the second window's round" }) { server.personalPosts.isNotEmpty() && app.kept().size == 2 }
         delay(SETTLE_MILLIS)
-        assertEquals(2, app.kept().size)
-        assertEquals(emptyList<Post>(), server.personalPosts.toList())
+        assertEquals(listOf("audio-marker"), server.personalPosts.map { it.bytes })
         release.complete(Unit)
     }
+
+    @Test fun `a note of a project that came back to an earlier run is not sent as the person's own`() =
+        runBlocking<Unit> {
+            // The device knows nothing of the space, as after a run that moved what it kept of it.
+            val server = server().apply {
+                lose()
+                returned = true
+            }
+            val data = folder("data")
+            app(server, data).learnsOfTheSpaces()
+            delay(SETTLE_MILLIS)
+            val directory = File(data, "recordings/${hex(sha1("${server.url}\nu1"))}").apply { mkdirs() }
+            File(directory, "n1.bin").writeText(note(SPACE, project = ROOT) + "\n" + "audio-1")
+            ownTake(server, data)
+            val app = app(server, data)
+            until({ "returned ${app.kept()}" }) { app.kept().isEmpty() }
+            assertEquals(listOf("audio-marker"), server.personalPosts.map { it.bytes })
+        }
 
     @Test fun `an upload that succeeded, a take thrown away and a failed one that is left send nothing of their own`() =
         runBlocking<Unit> {
