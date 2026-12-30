@@ -152,7 +152,8 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
             var draft = MeetingTaskDraft()
             draft.text = "Call Eva"
             let title = draft.send() ?? ""
-            let adding = Task { @MainActor in await viewModel.addTask(title) }
+            viewModel.send(.addTask(title: title))
+            let adding = Task { @MainActor in await viewModel.refusedTask() }
             try? await Task.sleep(for: .milliseconds(150))
             XCTAssertEqual(model.actions, [.addTask(title: "Call Eva")])
             draft.text = typed

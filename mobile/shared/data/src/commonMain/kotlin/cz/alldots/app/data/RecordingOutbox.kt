@@ -7,6 +7,7 @@ import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.KeptTake
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceTakes
+import cz.alldots.app.domain.takeLeavesSpace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -116,12 +117,20 @@ class RecordingOutbox internal constructor(
         override fun drop() = files.delete(owner, note.id)
 
         override fun leave() {
-            if (api.session() == session) drop()
+            if (api.session() == session) drop() else giveUp(note.id)
         }
 
         override fun handOver() {
             // A failed write leaves the note with its space, which a later start of the app decides.
-            if (files.write(owner, note.ofOwn())) sendSoon()
+            if (files.write(owner, note.ofOwn())) sendSoon() else giveUp(note.id)
+        }
+    }
+
+    /** The screen that made the take [id] is done with it and left its files: a round decides them. */
+    private fun giveUp(id: String) {
+        while (true) {
+            val current = made.load()
+            if (made.compareAndSet(current, current - id)) break
         }
     }
 
@@ -156,17 +165,20 @@ class RecordingOutbox internal constructor(
     ): Boolean {
         val epoch = api.spaceEpoch(space)
         val active = api.spaces.refresh(unlisted = space)
-        if (active == null || api.session() != session) return false
-        val role = if (space in active) roleIn(api, space) else null
-        when {
-            role == SpaceRole.VIEWER -> handOver(owner, notes)
-            role != null -> notes.forEach { files.delete(owner, it.id) }
-            // Nobody can say what the person may do there, or what became of the space, so its takes stay.
-            space in active || api.spaceEpoch(space) == epoch -> Unit
-            api.moves.tenantOf("", space) != space -> notes.forEach { files.delete(owner, it.id) }
-            else -> handOver(owner, notes)
+        val role = if (active?.contains(space) == true) roleIn(api, space) else null
+        // Another person may have signed in while the list or the role was read.
+        val told = active != null && api.session() == session
+        if (told) {
+            val ended = space !in active.orEmpty() && api.spaceEpoch(space) != epoch
+            val lost = ended && api.moves.tenantOf("", space) == space
+            when {
+                // Nobody can say what the person may do there, or what became of the space, so its takes stay.
+                role == null && !ended -> Unit
+                takeLeavesSpace(lost, role == SpaceRole.VIEWER) -> handOver(owner, notes)
+                else -> notes.forEach { files.delete(owner, it.id) }
+            }
         }
-        return true
+        return told
     }
 
     private suspend fun roleIn(api: AuthenticatedApi, space: String): SpaceRole? {

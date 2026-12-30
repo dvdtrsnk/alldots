@@ -17,12 +17,13 @@ import cz.alldots.app.domain.SpaceTakes
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -31,16 +32,21 @@ import kotlin.test.assertTrue
 private fun accessOf(role: SpaceRole?) = SpaceAccess { role }
 
 /** A device that keeps every take and logs what becomes of it. */
-private class FakeTakes : SpaceTakes {
+private class FakeTakes(private val ready: CompletableDeferred<Unit>? = null, private val keeps: Boolean = true) :
+    SpaceTakes {
     val log = mutableListOf<String>()
-    override val lost: Flow<Unit> = emptyFlow()
+    var gone = false
+    override val lost = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-    override fun isLost(): Boolean = false
+    override fun isLost(): Boolean = gone
 
-    override suspend fun prepare() = Unit
+    override suspend fun prepare() {
+        ready?.await()
+    }
 
-    override fun keep(audio: CapturedAudio, eventId: String?): KeptTake {
+    override fun keep(audio: CapturedAudio, eventId: String?): KeptTake? {
+        if (!keeps || ready?.isCompleted == false) return null
         log += "keep"
         return object : KeptTake {
             override fun drop() {
@@ -193,6 +199,110 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             assertEquals(RecorderState(ownPlace = true), vm.state.value)
             vm.close()
             assertEquals(listOf("keep", "handOver"), takes.log)
+        }
+
+    @Test fun `losing the space ends the take in hand and hands it over without saying so here`() =
+        runTest(dispatcher) {
+            for (from in listOf("recording", "paused", "uploading", "failed")) {
+                val takes = FakeTakes()
+                val recordings = object : RecordingsRepository by uploads {
+                    override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
+                        if (from == "failed") RepositoryResult.Failure(FailureKind.UNAVAILABLE) else awaitCancellation()
+                }
+                val vm = factory(accessOf(SpaceRole.EDITOR), takes, recordings).recorderViewModel(null)
+                runCurrent()
+                vm.onAction(RecorderAction.Start)
+                if (from == "paused") vm.onAction(RecorderAction.Pause)
+                if (from == "uploading" || from == "failed") vm.onAction(RecorderAction.Stop)
+                runCurrent()
+
+                takes.gone = true
+                takes.lost.emit(Unit)
+                runCurrent()
+
+                assertEquals(RecorderState(), vm.state.value, from)
+                assertEquals(listOf("keep", "handOver"), takes.log, from)
+                vm.close()
+                assertEquals(listOf("keep", "handOver"), takes.log, from)
+            }
+        }
+
+    @Test fun `a screen closed with the microphone open hands the take over when the space takes it no more`() =
+        runTest(dispatcher) {
+            for (cause in listOf("viewer", "lost")) {
+                val access = accessOf(SpaceRole.EDITOR)
+                val takes = FakeTakes()
+                val vm = factory(access, takes).recorderViewModel(null)
+                runCurrent()
+                vm.onAction(RecorderAction.Start)
+                if (cause == "viewer") access.writeRefused() else takes.gone = true
+                vm.close()
+                runCurrent()
+                assertEquals(listOf("keep", "handOver"), takes.log, cause)
+            }
+        }
+
+    @Test fun `a file the device cannot keep is uploaded and a viewer who cannot keep it has it stay`() =
+        runTest(dispatcher) {
+            val takes = FakeTakes(keeps = false)
+            val vm = factory(accessOf(SpaceRole.EDITOR), takes).recorderViewModel(null)
+            runCurrent()
+            vm.onAction(RecorderAction.Start)
+            vm.onAction(RecorderAction.Stop)
+            runCurrent()
+            assertEquals(listOf<Pair<String, String?>>("take.m4a" to null), uploads.sent)
+            assertEquals(RecorderState(), vm.state.value)
+            assertEquals(emptyList<String>(), takes.log)
+            vm.close()
+        }
+
+    @Test fun `a file stopped before the device can keep it is kept before its upload`() = runTest(dispatcher) {
+        val ready = CompletableDeferred<Unit>()
+        val takes = FakeTakes(ready)
+        val vm = factory(accessOf(SpaceRole.EDITOR), takes).recorderViewModel(null)
+        runCurrent()
+        vm.onAction(RecorderAction.Import("/tmp/file.m4a"))
+        runCurrent()
+        assertEquals(RecorderPhase.UPLOADING, vm.state.value.phase)
+        assertEquals(emptyList<Pair<String, String?>>(), uploads.sent)
+
+        ready.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("keep", "drop"), takes.log)
+        assertEquals(listOf<Pair<String, String?>>("take.m4a" to null), uploads.sent)
+        vm.close()
+    }
+
+    @Test fun `a thrown away upload that succeeds late leaves the next take and its copy alone`() =
+        runTest(dispatcher) {
+            val takes = FakeTakes()
+            val first = CompletableDeferred<Unit>()
+            var sent = 0
+            val recordings = object : RecordingsRepository by uploads {
+                override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> {
+                    if (sent++ > 0) return RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                    withContext(NonCancellable) { first.await() }
+                    return RepositoryResult.Content(Unit)
+                }
+            }
+            val vm = factory(accessOf(SpaceRole.EDITOR), takes, recordings).recorderViewModel(null)
+            runCurrent()
+            vm.onAction(RecorderAction.Import("/tmp/first.m4a"))
+            runCurrent()
+            vm.onAction(RecorderAction.Discard)
+            recorder.imported = recorder.imported?.run {
+                CapturedAudio(path, fileName, mimeType, recordedAt, durationSeconds)
+            }
+            vm.onAction(RecorderAction.Import("/tmp/second.m4a"))
+            runCurrent()
+
+            first.complete(Unit)
+            runCurrent()
+
+            assertEquals(RecorderPhase.FAILED, vm.state.value.phase)
+            assertEquals(true, vm.state.value.canRetry)
+            assertEquals(listOf("keep", "drop", "keep"), takes.log)
+            vm.close()
         }
 
     @Test fun `a viewer whose role came back before the stop sends the take to the project's event`() =

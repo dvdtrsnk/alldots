@@ -62,6 +62,8 @@ private class SurvivalServer {
     @Volatile var returned = false
     @Volatile var spaceUpload: suspend () -> Pair<HttpStatusCode, String> = { HttpStatusCode.Created to "{}" }
     @Volatile var personalStatus = HttpStatusCode.Created
+    /** How often the list of spaces was asked for, which a round that decides a note does. */
+    val spaceReads = java.util.concurrent.atomic.AtomicInteger()
     val spacePosts = CopyOnWriteArrayList<Post>()
     val personalPosts = CopyOnWriteArrayList<Post>()
 
@@ -92,6 +94,7 @@ private class SurvivalServer {
                 )
             }
             get("/api/spaces") {
+                spaceReads.incrementAndGet()
                 val entry = """{"id":"$SPACE","role":"$role","timezone":"UTC","locale":"en",""" +
                     """"project":{"id":"$ROOT","name":"Root"}}"""
                 call.json(spacesStatus, """{"spaces":[${if (listed) entry else ""}]}""")
@@ -367,7 +370,7 @@ class RecordingSurvivalLiveSDKTest {
         return data
     }
 
-    private fun note(space: String?) = """{"version":1,"id":"n1",""" +
+    private fun note(space: String?, id: String = "n1") = """{"version":1,"id":"$id",""" +
         (space?.let { """"space":"$it",""" } ?: "") +
         """"fileName":"take-1.m4a","mimeType":"audio/mp4","recordedAt":"$RECORDED_AT"}"""
 
@@ -418,8 +421,10 @@ class RecordingSurvivalLiveSDKTest {
                     else itemStatus = HttpStatusCode.InternalServerError
                 }
                 val data = leftBehind(server, note(SPACE))
+                val before = server.spaceReads.get()
                 val app = app(server, data)
-                delay(SETTLE_MILLIS * 2)
+                until({ "a round asks about $unanswered" }) { server.spaceReads.get() > before }
+                delay(SETTLE_MILLIS)
                 assertEquals(2, app.kept().size, unanswered)
                 assertEquals(emptyList<Post>(), server.personalPosts.toList(), unanswered)
                 server.spacesStatus = HttpStatusCode.OK
@@ -447,8 +452,11 @@ class RecordingSurvivalLiveSDKTest {
         val screen = app.recorderScreen()
         val release = CompletableDeferred<Unit>()
         reach(Take.UPLOADING, server, screen, release)
-        App(server, app.data, app.takes, app.storage)
-        delay(SETTLE_MILLIS * 2)
+        val before = server.spaceReads.get()
+        val second = App(server, app.data, app.takes, app.storage).signIn()
+        second.learnsOfTheSpaces()
+        until({ "the second window's reads" }) { server.spaceReads.get() > before }
+        delay(SETTLE_MILLIS)
         assertEquals(2, app.kept().size)
         assertEquals(emptyList<Post>(), server.personalPosts.toList())
         release.complete(Unit)
@@ -489,14 +497,20 @@ class RecordingSurvivalLiveSDKTest {
                 val other = InMemorySessionStorage().apply { save(StoredSession(server.url, OTHER_TOKEN)) }
                 server.personalPosts.clear()
                 server.personalStatus = HttpStatusCode.Created
+                // The other person has a take of their own, so that their round is seen to run.
+                val theirs = File(app.data, "recordings/${hex(sha1("${server.url}\nu2"))}").apply { mkdirs() }
+                File(theirs, "n2.bin").writeText(note(null, "n2") + "\n" + "audio-other")
                 App(server, app.data, app.takes, other).signIn()
-                delay(SETTLE_MILLIS * 2)
-                assertEquals(emptyList<Post>(), server.personalPosts.toList(), "$status")
+                App(server, app.data, app.takes, other)
+                until({ "the other person's round" }) { server.personalPosts.isNotEmpty() }
+                delay(SETTLE_MILLIS)
+                assertEquals(listOf("audio-other"), server.personalPosts.map { it.bytes }, "$status")
+                server.personalPosts.clear()
 
                 App(server, app.data, app.takes, app.storage).signIn()
                 // A window that starts, now that the device knows the person again.
                 App(server, app.data, app.takes, app.storage)
-                until { app.kept().isEmpty() }
+                until({ "back" }) { app.kept().none { it.name.startsWith("n1") } }
                 assertEquals(1, server.personalPosts.size, "$status")
             }
         }

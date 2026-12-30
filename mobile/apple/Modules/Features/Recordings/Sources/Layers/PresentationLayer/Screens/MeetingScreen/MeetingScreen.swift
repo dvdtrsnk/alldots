@@ -17,6 +17,8 @@ struct MeetingScreen: View {
 
     // MARK: - State
     @State var draft = MeetingTaskDraft()
+    /// How many new tasks were sent; a change of it waits for the answer to the last one.
+    @State var sentTasks = 0
     @State var importing = false
 
     // MARK: - Init
@@ -60,6 +62,10 @@ struct MeetingScreen: View {
                 Text(FailureKind.message(for: viewModel.state.writeFailure?.kind))
             }
             .tellsOwnPlace(recorder)
+            .task(id: sentTasks) {
+                guard sentTasks > 0 else { return }
+                draft.takeBack(await viewModel.refusedTask())
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.meetingScreen)
             .holdsScreen(recorder.state.phase != .idle || importing || !draft.text.isEmpty)

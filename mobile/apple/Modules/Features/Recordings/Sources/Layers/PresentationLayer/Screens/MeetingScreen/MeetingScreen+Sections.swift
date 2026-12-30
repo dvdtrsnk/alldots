@@ -102,7 +102,8 @@ extension MeetingScreen {
                 .onSubmit {
                     // A change that runs would drop the new task, so the text stays until it is over.
                     guard !viewModel.isWriting, let title = draft.send() else { return }
-                    Task { @MainActor in draft.takeBack(await viewModel.addTask(title)) }
+                    viewModel.send(.addTask(title: title))
+                    sentTasks += 1
                 }
                 .submitLabel(.done)
                 .accessibilityIdentifier(RecordingsIdentifiers.newTask)

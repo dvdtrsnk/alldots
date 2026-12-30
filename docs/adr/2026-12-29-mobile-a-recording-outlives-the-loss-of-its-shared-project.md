@@ -29,6 +29,9 @@ removes and per person ([[2026-11-27-inbox-captures-wait-in-a-device-outbox-that
 - A note of an earlier run is decided only after the server's list of spaces was read: handed over when the space is
   lost or the person is its viewer, deleted when they may still write there, kept while nobody can say.
 - A file the device cannot keep is uploaded as before.
+- This replaces one clause of [[2026-12-20-mobile-a-spaces-recordings-and-transcripts-are-served-from-the-space]]: the
+  recorder of a member who can only read no longer drops `Stop`; a take they have goes on and is stopped into their own
+  recordings. `Start`, `Retry` and `Import` stay dropped.
 
 ## Consequences
 

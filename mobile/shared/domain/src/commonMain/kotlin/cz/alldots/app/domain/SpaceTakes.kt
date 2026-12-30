@@ -27,6 +27,12 @@ interface SpaceTakes {
     fun keep(audio: CapturedAudio, eventId: String?): KeptTake?
 }
 
+/**
+ * Whether a take of a shared space is the person's own from now on: they [lost] the space, or can only read it
+ * ([readOnly]). The one rule for a take whose screen is open and for one an earlier run left.
+ */
+fun takeLeavesSpace(lost: Boolean, readOnly: Boolean): Boolean = lost || readOnly
+
 /** One take the device keeps. */
 interface KeptTake {
     /** The server has it, or the person threw it away: it goes from the device. */

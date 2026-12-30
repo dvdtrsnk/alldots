@@ -9,6 +9,7 @@ import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceTakes
+import cz.alldots.app.domain.takeLeavesSpace
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -27,7 +28,7 @@ internal const val RECORDER_LEVEL_COUNT = 40
  * server, to the page of the calendar event [eventId] when one is named: the event [pageOf] names for it, asked before
  * the first upload, which makes the page when the event had none yet. A file that failed to upload (or whose page
  * could not be had) stays on the device until it is retried or thrown away, or the screen is left. Leaving the screen with the microphone
- * open ends the take and drops it; the screen keeps people from leaving while [RecorderState.busy].
+ * open ends the take, and leaving it drops the file in hand, unless a space hands it over (below); the screen keeps people from leaving while [RecorderState.busy].
  *
  * In a space ([access]) a member who can only read starts, imports and retries nothing; a take they have goes on, and
  * they can throw it away. With [takes] the device keeps each file before it is uploaded, and the take is handed over
@@ -55,6 +56,9 @@ class RecorderViewModel internal constructor(
     /** The copy the device keeps of [kept], `null` when there is none. */
     private var held: KeptTake? = null
 
+    /** Reading what the device needs to keep a take. */
+    private var preparing: Job? = null
+
     /** The question for the microphone that waits for its answer. */
     private var question: Any? = null
     private var pageId: String? = null
@@ -62,7 +66,7 @@ class RecorderViewModel internal constructor(
     init {
         followReadOnly(access) { only -> if (only && state.value.phase == RecorderPhase.FAILED) handOverKept() }
         takes?.let { device ->
-            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { device.prepare() }
+            preparing = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { device.prepare() }
             viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { device.lost.collect { spaceEnded() } }
             viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 device.changed.conflate().collect { if (roleDecides()) access?.refreshFromServer() }
@@ -166,16 +170,21 @@ class RecorderViewModel internal constructor(
 
     private fun upload(audio: CapturedAudio) {
         kept = audio
-        keep(audio)
-        if ((lost() || readOnly) && handOverKept()) return
-        update { RecorderState(RecorderPhase.UPLOADING, audio.durationSeconds) }
         uploadJob?.cancel()
+        // A file imported as the screen opens waits until the device can keep it.
+        val ready = preparing?.isCompleted != false
+        if (ready && keptAndHandedOver(audio)) return
+        update { RecorderState(RecorderPhase.UPLOADING, audio.durationSeconds) }
         uploadJob = viewModelScope.launch {
+            preparing?.join()
+            if (!ready && keptAndHandedOver(audio)) return@launch
+            val mine = held
             val result = answer { send(audio) }
             // Before the check for cancellation: a file the space has must not be sent to the person's own place too.
-            if (result is Answer.Done) {
+            // A take that is thrown away, handed over or followed by another one is not this upload's to drop.
+            if (result is Answer.Done && kept === audio) {
                 recorder.delete(audio)
-                held?.drop()
+                mine?.drop()
                 held = null
                 kept = null
             }
@@ -186,7 +195,7 @@ class RecorderViewModel internal constructor(
                     emit(RecorderEffect.Uploaded)
                 }
                 is Answer.Rejected ->
-                    if (!((lost() || readOnly) && handOverKept())) {
+                    if (!(leavesSpace() && handOverKept())) {
                         fail(RecorderProblem.UPLOAD_FAILED, result.kind)
                         readRole()
                     }
@@ -207,7 +216,7 @@ class RecorderViewModel internal constructor(
     private fun roleDecides(): Boolean = when (state.value.phase) {
         RecorderPhase.FAILED -> kept != null
         RecorderPhase.RECORDING, RecorderPhase.PAUSED -> readOnly
-        else -> false
+        RecorderPhase.IDLE, RecorderPhase.SAVING, RecorderPhase.UPLOADING -> false
     }
 
     /** A file waits here: a member made a viewer meanwhile is learned of, so that leaving does not drop it. */
@@ -215,7 +224,15 @@ class RecorderViewModel internal constructor(
         if (takes != null && kept != null) viewModelScope.launch { access?.refreshFromServer() }
     }
 
+    /** Keeps [audio] on the device, and hands it over at once when the space takes it no more. */
+    private fun keptAndHandedOver(audio: CapturedAudio): Boolean {
+        keep(audio)
+        return leavesSpace() && handOverKept()
+    }
+
     private fun lost(): Boolean = takes?.isLost() == true
+
+    private fun leavesSpace(): Boolean = takeLeavesSpace(lost(), readOnly)
 
     private fun keep(audio: CapturedAudio) {
         if (held == null) held = takes?.keep(audio, eventId)
@@ -247,13 +264,13 @@ class RecorderViewModel internal constructor(
         question = null
         when (state.value.phase) {
             RecorderPhase.RECORDING, RecorderPhase.PAUSED -> stop()
-            else -> handOverKept()
+            RecorderPhase.IDLE, RecorderPhase.SAVING, RecorderPhase.UPLOADING, RecorderPhase.FAILED -> handOverKept()
         }
     }
 
     /** The screen is gone with the microphone open: the take is dropped, unless the space takes it no more. */
     private fun abandoned() {
-        if (!lost() && !readOnly) {
+        if (!leavesSpace()) {
             recorder.cancel()
             return
         }
@@ -265,7 +282,7 @@ class RecorderViewModel internal constructor(
     /** The screen is gone with a file that did not reach the server. */
     private fun leave() {
         val audio = kept ?: return
-        if (lost() || readOnly) {
+        if (leavesSpace()) {
             keep(audio)
             held?.handOver()
         } else {
