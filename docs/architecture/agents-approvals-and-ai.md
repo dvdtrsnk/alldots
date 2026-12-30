@@ -89,6 +89,10 @@ metadata says `reversible`.
 
 ### Module agent tools
 
+- A manifest declares its tools through `moduleAgentTools` (`backend/packages/data/src/agentTools/moduleToolFactories.ts`),
+  given the factories by name. The composer calls each one as `(pool, ruleKinds)`, and the registry hands it out
+  untyped, so this is the only place where the compiler refuses a factory that expects another second argument. A
+  variant of a tool that needs one is a function of its own that no manifest names.
 - Every `ModuleAgentToolDescriptor` declares `approval: "none" | "always" | "unlessProjectPermitted"` and an optional
   `riskClass` from the closed `RISK_CLASSES` set (`unclassified`, `read`, `write`, `destructive`, `outbound`,
   `breaksLink`). Omission is a manifest validation error, never a safe default. Mode `none` admits only no class,

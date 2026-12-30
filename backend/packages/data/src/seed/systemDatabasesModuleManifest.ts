@@ -20,6 +20,8 @@ import {
   TASKS_MODULE_ID,
   TRANSCRIPTS_MODULE_ID,
 } from "./tenDatabaseKeys.js";
+import { moduleAgentTools } from "../agentTools/moduleToolFactories.js";
+import { createTranscriptGetTool, createTranscriptSegmentGetTool } from "../transcription/transcriptAgentTools.js";
 export {
   createJournalPeriodReadRouteHandler,
   createJournalPeriodEnsureRouteHandler,
@@ -313,24 +315,30 @@ export const manifest: ModuleManifest = {
     },
   ],
   capabilities: [],
-  agentTools: [
+  agentTools: moduleAgentTools(
     {
-      name: "transcript.get",
-      handlerExport: "createTranscriptGetTool",
-      argumentSchemaExport: "transcriptGetArgsSchema",
-      capability: "core.item.read",
-      approval: "none",
-      riskClass: "read",
+      createTranscriptGetTool,
+      createTranscriptSegmentGetTool,
     },
-    {
-      name: "transcript.segment.get",
-      handlerExport: "createTranscriptSegmentGetTool",
-      argumentSchemaExport: "transcriptSegmentGetArgsSchema",
-      capability: "core.item.read",
-      approval: "none",
-      riskClass: "read",
-    },
-  ],
+    [
+      {
+        name: "transcript.get",
+        handlerExport: "createTranscriptGetTool",
+        argumentSchemaExport: "transcriptGetArgsSchema",
+        capability: "core.item.read",
+        approval: "none",
+        riskClass: "read",
+      },
+      {
+        name: "transcript.segment.get",
+        handlerExport: "createTranscriptSegmentGetTool",
+        argumentSchemaExport: "transcriptSegmentGetArgsSchema",
+        capability: "core.item.read",
+        approval: "none",
+        riskClass: "read",
+      },
+    ],
+  ),
   viewTypes: [TEMPORAL_SWITCHER_VIEW_TYPE],
   heartbeatActions: [
     FILES_TRANSCRIPTION_TRIGGER_ACTION_ID,

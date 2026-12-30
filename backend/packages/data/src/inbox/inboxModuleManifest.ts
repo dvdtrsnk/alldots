@@ -6,6 +6,12 @@ import {
   PROCESSING_PROPOSALS_MODULE_ID,
 } from "../seed/inboxPipelineKeys.js";
 import { ALLDOTS_TICK_ACTION_ID } from "./inboxTickAction.js";
+import { moduleAgentTools } from "../agentTools/moduleToolFactories.js";
+import {
+  createInboxProposalGetTool,
+  createInboxProposalReviseTool,
+  createInboxProposalSplitTool,
+} from "./inboxAgentTools.js";
 
 export {
   createInboxProposalGetTool,
@@ -65,29 +71,36 @@ export const manifest: ModuleManifest = {
     { key: PROCESSING_PROPOSALS_MODULE_ID, name: "Processing proposals" },
   ],
   capabilities: [],
-  agentTools: [
+  agentTools: moduleAgentTools(
     {
-      name: "inbox.proposal.get",
-      handlerExport: "createInboxProposalGetTool",
-      argumentSchemaExport: "inboxProposalGetArgsSchema",
-      approval: "none",
-      riskClass: "read",
+      createInboxProposalGetTool,
+      createInboxProposalReviseTool,
+      createInboxProposalSplitTool,
     },
-    {
-      name: "inbox.proposal.revise",
-      handlerExport: "createInboxProposalReviseTool",
-      argumentSchemaExport: "inboxProposalReviseArgsSchema",
-      approval: "none",
-      riskClass: "write",
-    },
-    {
-      name: "inbox.proposal.split",
-      handlerExport: "createInboxProposalSplitTool",
-      argumentSchemaExport: "inboxProposalSplitArgsSchema",
-      approval: "none",
-      riskClass: "write",
-    },
-  ],
+    [
+      {
+        name: "inbox.proposal.get",
+        handlerExport: "createInboxProposalGetTool",
+        argumentSchemaExport: "inboxProposalGetArgsSchema",
+        approval: "none",
+        riskClass: "read",
+      },
+      {
+        name: "inbox.proposal.revise",
+        handlerExport: "createInboxProposalReviseTool",
+        argumentSchemaExport: "inboxProposalReviseArgsSchema",
+        approval: "none",
+        riskClass: "write",
+      },
+      {
+        name: "inbox.proposal.split",
+        handlerExport: "createInboxProposalSplitTool",
+        argumentSchemaExport: "inboxProposalSplitArgsSchema",
+        approval: "none",
+        riskClass: "write",
+      },
+    ],
+  ),
   viewTypes: [JOURNAL_INBOX_VIEW_TYPE],
   heartbeatActions: [ALLDOTS_TICK_ACTION_ID],
   customRoutes: [
