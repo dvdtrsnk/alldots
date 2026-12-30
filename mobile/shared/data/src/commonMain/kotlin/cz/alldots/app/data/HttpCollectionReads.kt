@@ -9,13 +9,17 @@ import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionQuery
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionSchema
+import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.DeleteImpact
 import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -78,6 +82,12 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
             is RepositoryResult.Content -> RepositoryResult.Content(result.value.toDomain())
         }
     }
+
+    override fun relationOfNew(database: CollectionDatabase, scope: CollectionScope): Pair<String, String>? =
+        when (scope) {
+            is CollectionScope.Matching -> linkOf(database, ApiJson.parseToJsonElement(scope.filter.json))
+            else -> super.relationOfNew(database, scope)
+        }
 
     override suspend fun item(itemId: String, expand: List<String>): RepositoryResult<CollectionItem> {
         val schema = when (val loaded = schema()) {
@@ -156,3 +166,29 @@ private class KeptSchema(
 internal fun CollectionItemDto.decodeIn(schema: CollectionSchema): RepositoryResult<CollectionItem> =
     schema.databaseById(databaseId)?.let { RepositoryResult.Content(toDomain(it)) }
         ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
+
+private val LINK_CONDITIONS = setOf("relation_contains", "relation_in_project_subtree")
+private const val TRANSCRIPTS_DATABASE = "transcripts"
+private const val SPEAKERS_KEY = "speakers"
+
+/**
+ * The first condition of the tree [node], in its order, that ties an item to another by a relation a creation may set.
+ * A condition along a path names no relation of the item itself.
+ */
+private fun linkOf(database: CollectionDatabase, node: JsonElement): Pair<String, String>? {
+    val condition = node as? JsonObject ?: return null
+    val property = condition.text("property")?.takeIf(database::takesAtCreation)
+    val value = condition.text("value")
+    return if (condition.text("type") in LINK_CONDITIONS && property != null && value != null) {
+        property to value
+    } else {
+        (condition["nodes"] as? JsonArray)?.firstNotNullOfOrNull { linkOf(database, it) }
+    }
+}
+
+/** A speaker of a recording stands for one of its voices, which a new item has none of. */
+private fun CollectionDatabase.takesAtCreation(key: String): Boolean {
+    val property = property(key) ?: return false
+    val voice = this.key == TRANSCRIPTS_DATABASE && key == SPEAKERS_KEY
+    return property.kind == PropertyKind.RELATION && !property.system && !voice
+}

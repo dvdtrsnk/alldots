@@ -76,6 +76,8 @@ internal data class ApiRequest(
     val space: String? = null,
     val shown: ShownValues? = null,
     val readsOnly: Boolean = false,
+    /** A write whose caller waits for the server's answer although its route is shown from the queue. */
+    val awaitsAnswer: Boolean = false,
 ) {
     /** The path the request goes out with: [path] for the personal tenant, else the form `/api/spaces/<id>` + [path]. */
     val wirePath: String get() = space?.let { "$SPACES_PATH/$it$path" } ?: path

@@ -13,6 +13,12 @@ import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
 import cz.alldots.app.domain.spaceId
 
+/** The texts the system writes for itself; a property of the same name that a person made is theirs. */
+private val INTERNAL_TEXT_KEYS =
+    setOf("seriesId", "icalUid", "timeZone", "recurrenceRule", "recurrenceId", "subscribedEventKey")
+
+internal val CollectionProperty.isInternalText: Boolean get() = system && key in INTERNAL_TEXT_KEYS
+
 internal fun CollectionProperty.fieldKind(): FieldKind? = when (kind) {
     PropertyKind.TEXT -> FieldKind.TEXT
     PropertyKind.LONG_TEXT -> FieldKind.LONG_TEXT
@@ -94,7 +100,7 @@ internal fun CollectionItem.fieldViews(
     names: MemberNames? = null,
 ): List<FieldView> =
     database.properties.mapNotNull { property ->
-        val kind = property.fieldKind() ?: return@mapNotNull null
+        val kind = property.fieldKind().takeUnless { property.isInternalText } ?: return@mapNotNull null
         val content = contentOf(property, values[property.key], names)
         val origin = origins[property.key]?.toView()
         val hidden = (property.kind == PropertyKind.RELATION && property.key !in CONTEXT_RELATIONS) ||

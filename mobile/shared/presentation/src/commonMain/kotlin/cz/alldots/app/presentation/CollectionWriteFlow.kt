@@ -13,12 +13,12 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * Adding to the collection: a new item that is opened at once, or an uploaded file that joins the list. Both are
- * attached to the item a related collection is scoped to.
+ * attached to the item [relation] names, the one a related collection is of.
  */
 internal class CollectionWriteFlow(
     private val host: FlowHost<CollectionState, CollectionEffect>,
     private val writes: CollectionWrites,
-    private val config: CollectionConfig,
+    private val relation: () -> Pair<String, String>?,
     private val database: () -> CollectionDatabase?,
     private val onUploaded: () -> Unit,
     private val undo: CollectionUndo? = null,
@@ -38,7 +38,7 @@ internal class CollectionWriteFlow(
         if (title.isEmpty() || job?.isActive == true) return
         host.update { it.copy(creating = true, writeFailure = null) }
         job = host.scope.launch {
-            val created = answer { writes.create(target, title, config.relationFor()) }
+            val created = answer { writes.create(target, title, relation()) }
             ensureActive()
             when (created) {
                 is Answer.Rejected -> {
@@ -72,7 +72,7 @@ internal class CollectionWriteFlow(
         }
         host.update { it.copy(creating = true, uploadFailure = null) }
         job = host.scope.launch {
-            val saved = answer { writes.upload(action.filename, action.mimeType, bytes, config.relationFor()) }
+            val saved = answer { writes.upload(action.filename, action.mimeType, bytes, relation()) }
             ensureActive()
             when (saved) {
                 is Answer.Rejected ->

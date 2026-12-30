@@ -24,6 +24,7 @@ import cz.alldots.app.data.RecordingsData
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
+import cz.alldots.app.data.lastingIds
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CollectionWrites
@@ -132,7 +133,7 @@ class SpaceContentSDK internal constructor(
     internal val approvals: SempApprovalRepository = HttpSempApprovalRepository(api)
 
     private val projectChoices =
-        ProjectChoices(Tenant.Space(spaceId), shared.catalog, shared.moves, shared.sharedCopies)
+        ProjectChoices(Tenant.Space(spaceId), shared.catalog, shared.moves, shared.sharedCopies, api.lastingIds)
 
     private val workViewModels = WorkViewModelFactory(
         work.tasks,
@@ -152,6 +153,7 @@ class SpaceContentSDK internal constructor(
         bindings = HttpEventBindingRepository(api),
         foreignZone = { zones.foreignZoneOf(spaceId) },
         choices = projectChoices,
+        lastingIds = api.lastingIds,
     )
 
     /**
@@ -187,6 +189,7 @@ class SpaceContentSDK internal constructor(
             own = Tenant.Space(spaceId),
             personalLinks = shared.personalLinks,
             choices = projectChoices,
+            lastingIds = api.lastingIds,
         ),
     )
 
@@ -220,7 +223,15 @@ class SpaceContentSDK internal constructor(
     )
 
     private val mailViewModels =
-        ProjectMailViewModelFactory(spaceId, projectMail, currentUserId, access.readOnly, projectMailChanges, lost)
+        ProjectMailViewModelFactory(
+            spaceId,
+            projectMail,
+            currentUserId,
+            access.readOnly,
+            projectMailChanges,
+            lost,
+            api.lastingIds,
+        )
 
     /** The conversations in the mail of the project [projectId] of the space and of the projects below it. */
     fun projectMailViewModel(projectId: String): ProjectMailViewModel = mailViewModels.projectMailViewModel(projectId)

@@ -14,6 +14,7 @@ import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceDirectory
@@ -72,6 +73,7 @@ internal class TasksDependencies(
     val me: () -> String? = { null },
     /** The members of a space, to put names to the assignees. */
     val directoryOf: (String) -> SpaceDirectory? = { null },
+    val lastingIds: LastingIds = LastingIds.Unchanged,
 )
 
 /**
@@ -401,7 +403,7 @@ class TasksViewModel internal constructor(
             val result = try {
                 dependencies.fetch(
                     tab,
-                    catalog.takeIf { !catalogStale && it.projects.isNotEmpty() },
+                    knownCatalog(),
                     state.value.habitsEnabled,
                 )
             } catch (cancelled: CancellationException) {
@@ -409,6 +411,7 @@ class TasksViewModel internal constructor(
             } catch (_: Exception) {
                 RepositoryResult.Failure(FailureKind.UNAVAILABLE)
             }
+            askProject()
             ensureActive()
             when (result) {
                 is RepositoryResult.Failure -> update {
@@ -591,29 +594,46 @@ class TasksViewModel internal constructor(
         }
     }
 
+    /**
+     * The projects a load can go by without reading them again: none where they are stale, or know the chosen project
+     * only by the id the device made, so they are from before the server's answer.
+     */
+    private suspend fun knownCatalog(): TasksCatalog? {
+        val chosen = state.value.projectId
+        catalogStale = catalogStale ||
+            (chosen != null && catalog.tree?.node(chosen) != null && dependencies.lastingIds.of(chosen) != chosen)
+        return catalog.takeIf { !catalogStale && it.projects.isNotEmpty() }
+    }
+
+    /** The chosen project's id as the server knows it now; its name, its choice and its marks go by it. */
+    private suspend fun askProject() {
+        val chosen = state.value.projectId ?: return
+        val lasting = dependencies.lastingIds.of(chosen)
+        if (lasting != chosen) update { if (it.projectId == chosen) it.copy(projectId = lasting) else it }
+    }
+
+    private fun projectNode(id: String?) = id?.let { catalog.tree?.node(it) }
+
     private fun add(action: TasksAction.Add) {
         val title = singleLineTitle(action.title)
         if (title.isEmpty()) return
-        val project = action.projectId?.let { catalog.tree?.node(it) }
-        if (project?.readOnly == true) {
-            update { it.copy(notice = FailureKind.REJECTED) }
-            emit(TasksEffect.AddRefused(action))
-            return
-        }
-        val tenant = project?.tenant ?: Tenant.Personal
-        val draft = NewTask(
-            title = title,
-            date = action.date,
-            projectId = action.projectId,
-            timeFrom = action.timeFrom.takeIf { action.date != null },
-            flagged = action.flagged,
-            description = action.notes.trim(),
-            tenant = tenant,
-            assignees = action.assignees.takeIf { tenant != Tenant.Personal },
-        )
+        // The project as the screen showed it when the person added the task.
+        val shown = projectNode(action.projectId)
         pendingCreates += 1
         publishSaving()
         viewModelScope.launch {
+            val projectId = action.projectId?.let { dependencies.lastingIds.of(it) }
+            // A tree read since the server's answer knows the project by the server's id alone.
+            val project = shown ?: projectNode(projectId)
+            ensureActive()
+            if (project?.readOnly == true) {
+                pendingCreates -= 1
+                publishSaving()
+                update { it.copy(notice = FailureKind.REJECTED) }
+                emit(TasksEffect.AddRefused(action))
+                return@launch
+            }
+            val draft = action.toNewTask(title, projectId, project?.tenant ?: Tenant.Personal)
             val result = try {
                 dependencies.tasks.create(draft)
             } catch (cancelled: CancellationException) {
@@ -701,6 +721,17 @@ private class Fetched(
     val tasks: List<WorkItem>,
     val habitSeries: Set<String>?,
     val unavailableProjects: List<String> = emptyList(),
+)
+
+private fun TasksAction.Add.toNewTask(title: String, projectId: String?, tenant: Tenant) = NewTask(
+    title = title,
+    date = date,
+    projectId = projectId,
+    timeFrom = timeFrom.takeIf { date != null },
+    flagged = flagged,
+    description = notes.trim(),
+    tenant = tenant,
+    assignees = assignees.takeIf { tenant != Tenant.Personal },
 )
 
 /** Reads the tasks of [tab], and the projects too unless the [known] ones are given. */

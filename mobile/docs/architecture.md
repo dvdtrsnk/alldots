@@ -1203,6 +1203,16 @@ change (`ReadingAgain` in `OfflineLayer`)
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
 `docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 
+One creation is queued and still waited for: the one a collection makes (`HttpCollectionWrites.create`, marked
+`ApiRequest.awaitsAnswer`), whose caller opens the page of what was made. It waits for its own answer up to 10 s, gets
+the server's id, or the refusal, which is then not listed among the refused changes; without an answer it gets the one
+made up on the device, with the device's id
+(`docs/adr/2026-12-30-mobile-a-creation-that-opens-a-page-waits-for-the-server.md`). A screen can hold such an id after
+the server has answered, and compares on the device the lasting one (`LastingIds`, `AuthenticatedApi.lastingId`), which
+it asks for again at every read: the task list its chosen project, a collection and the mail of a project the project
+whose subprojects they mark, the page and the sharing of a project that project, and the merged reads and writes the
+item they look for in the shared projects.
+
 Writes whose answer has to be the server's own go out last (`AuthenticatedApi.send` with `goesLast`,
 `OfflineLayer.sendLast`): accepting a merge proposal of an event, disconnecting a tool server of a space,
 linking a mail thread to a project of a space and removing the link, the task and the copy of an attachment a linked

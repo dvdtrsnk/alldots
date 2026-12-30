@@ -46,6 +46,7 @@ import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SyncSocket
 import cz.alldots.app.data.WarmupMerge
 import cz.alldots.app.data.WorkData
+import cz.alldots.app.data.lastingIds
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
@@ -344,6 +345,14 @@ class HomeSDK(
         else -> HttpCollectionWrites(auth.api, collectionReads)
     }
 
+    private fun personalChoices() = ProjectChoices(
+        Tenant.Personal,
+        shared.catalog,
+        shared.moves,
+        shared.sharedCopies,
+        auth.api.lastingIds,
+    )
+
     /** The generic collection screens: any database's items, and one item of it. */
     val collections: CollectionSDK =
         CollectionSDK(
@@ -359,7 +368,8 @@ class HomeSDK(
                 tenants = shared.tenants,
                 personalLinks = shared.personalLinks,
                 returnedPages = shared.returnedPages,
-                choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves, shared.sharedCopies),
+                choices = personalChoices(),
+                lastingIds = auth.api.lastingIds,
             ),
         )
 
@@ -427,7 +437,8 @@ class HomeSDK(
             lostSpaces = auth.api.lostSpaces,
             spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
             merges = eventMerges,
-            choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves, shared.sharedCopies),
+            choices = personalChoices(),
+            lastingIds = auth.api.lastingIds,
         )
     }
 

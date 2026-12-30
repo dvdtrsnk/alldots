@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.MailRefusal
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.MailContentRepository
 import cz.alldots.app.domain.MailFacets
 import cz.alldots.app.domain.MailProjectNames
@@ -39,7 +40,8 @@ import kotlinx.coroutines.launch
  * the mail accounts) refreshes the list once it has been quiet for [REMOTE_REFRESH_DELAY_MILLIS].
  */
 @OptIn(FlowPreview::class)
-@Suppress("LongParameterList") // Each repository the list reads and what it follows of the window.
+// Each repository the list reads and what it follows of the window; each read and what names it is a function.
+@Suppress("LongParameterList", "TooManyFunctions")
 class MailThreadsViewModel internal constructor(
     private val mail: MailRepository,
     private val mailboxes: MailboxRepository,
@@ -51,6 +53,7 @@ class MailThreadsViewModel internal constructor(
     changes: Flow<Unit> = emptyFlow(),
     remoteChanges: Flow<Unit> = emptyFlow(),
     private val undo: MailUndo? = null,
+    private val lastingIds: LastingIds = LastingIds.Unchanged,
 ) : ScreenViewModel<MailThreadsState, MailThreadsAction, MailThreadsEffect>(
     MailThreadsState(
         box = start.box,
@@ -85,7 +88,7 @@ class MailThreadsViewModel internal constructor(
         load(showWait = true)
         loadFacets()
         loadMailboxes()
-        start.projectId?.let(::loadProjectName)
+        start.projectId?.let { loadProjectName() }
         loadSpaceProjectNames()
     }
 
@@ -146,6 +149,7 @@ class MailThreadsViewModel internal constructor(
         if (shown.search.isNotEmpty()) {
             loadJob = viewModelScope.launch {
                 val result = mailAttempt { content.search(shown.search, shown.mailboxId) }
+                askProject()
                 ensureActive()
                 update { it.afterSearch(result) }
             }
@@ -163,6 +167,7 @@ class MailThreadsViewModel internal constructor(
                 }
             }
             val result = mailAttempt { lists.refresh(query, list) }
+            askProject()
             ensureActive()
             if (result is RepositoryResult.Content) list = result.value
             update { it.afterLoad(result) }
@@ -181,6 +186,7 @@ class MailThreadsViewModel internal constructor(
             // The rows as they are now: a read mark set while the page loaded stays.
             val rows = list ?: shown
             val next = (result as? RepositoryResult.Content)?.let { lists.appended(query, rows, it.value) }
+            askProject()
             ensureActive()
             if (next != null) list = next
             update { it.afterMore(next) }
@@ -199,14 +205,24 @@ class MailThreadsViewModel internal constructor(
         update { it.copy(facets = it.facets.copy(phase = MailFacetsPhase.LOADING)) }
         facetsJob = viewModelScope.launch {
             val result = mailAttempt { mail.facets(state.value.includeSubprojects) }
+            askProject()
             ensureActive()
             update { it.afterFacets(result) }
         }
     }
 
+    /** The chosen project's id as the server knows it now; its name, its choice and its marks go by it. */
+    private suspend fun askProject() {
+        val chosen = state.value.projectId ?: return
+        val lasting = lastingIds.of(chosen)
+        if (lasting != chosen) update { if (it.projectId == chosen) it.copy(projectId = lasting) else it }
+    }
+
     /** Names the project the list starts with, also one without threads. */
-    private fun loadProjectName(projectId: String) {
+    private fun loadProjectName() {
         viewModelScope.launch {
+            askProject()
+            val projectId = state.value.projectId ?: return@launch
             val result = mailAttempt { projectNames.projectName(projectId) }
             ensureActive()
             val name = if (result is RepositoryResult.Content) result.value else null
