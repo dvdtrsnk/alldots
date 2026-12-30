@@ -88,6 +88,9 @@ private class LeavingServer(val kind: LeavingKind) {
 
     @Volatile var writesDown = false
 
+    /** Refuses every create for good, and has no item but the two it started with. */
+    @Volatile var refusesCreates = false
+
     /** The id the next create is answered with, though writes are down. */
     @Volatile var createsAs: String? = null
 
@@ -172,6 +175,9 @@ private class LeavingServer(val kind: LeavingKind) {
             createsAs = null
             return Triple(HttpStatusCode.Created, item(creates, "Made"), null)
         }
+        if (method == HttpMethod.Post && path.endsWith("/items") && refusesCreates) {
+            return Triple(HttpStatusCode.BadRequest, """{"error":{"code":"validation_error"}}""", null)
+        }
         if (method == HttpMethod.Post && path.endsWith("/items") && writesDown) {
             return Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
         }
@@ -187,7 +193,7 @@ private class LeavingServer(val kind: LeavingKind) {
                 Triple(HttpStatusCode.Gone, body, null)
             }
             itemsDown || (homeDown && space == "") -> Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
-            !has(space, id) -> Triple(HttpStatusCode.NotFound, """{"error":{"code":"not_found"}}""", null)
+            !has(space, id) || (refusesCreates && id != ITEM && id != OTHER) -> Triple(HttpStatusCode.NotFound, """{"error":{"code":"not_found"}}""", null)
             method == HttpMethod.Put && writesDown -> Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
             path.endsWith("/page.md") -> Triple(HttpStatusCode.OK, "Secret text ${kind.name}\n", "\"v1\"")
             path.endsWith("/related") -> {
@@ -721,6 +727,37 @@ internal class ItemLeftSpaceTest {
                 } finally {
                     device.end()
                 }
+            }
+        }
+
+    @Test fun `an id whose create was refused is not asked about and its typed text stays listed`() =
+        runBlocking<Unit> {
+            val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+            val (device, session) = connectedDevice(server) { }
+            try {
+                server.down = true
+                server.writesDown = true
+                val created = device.at(SPACE_A).send(
+                    HttpMethod.Post,
+                    "/api/databases/db-tasks/items",
+                    body = """{"properties":{"name":"Made"}}""",
+                )
+                val made = checkNotNull(parseJsonObject((created as ApiResponse.Success).body)?.text("id"))
+                device.layer.pages.write(made, UNSENT, "", "", SPACE_A)
+                device.socket.keepsNamesOf(setOf(SpaceItem(SPACE_A, made)))
+                server.refusesCreates = true
+                server.down = false
+                server.reset = true
+                val account = accountKey(checkNotNull(device.api.session()))
+                val queue = suspend { checkNotNull(device.layer.store.queue.state(account)) }
+                val current = server.reconnect(session)
+                eventually { queue().writes.isEmpty() }
+                server.reconnect(current)
+
+                assertEquals(0, server.reads(made), "${server.requests}")
+                assertEquals(1, queue().failures.count { UNSENT in it.writtenText().orEmpty() }, "refused texts")
+            } finally {
+                device.end()
             }
         }
 
