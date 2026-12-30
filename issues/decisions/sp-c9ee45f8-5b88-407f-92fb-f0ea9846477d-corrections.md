@@ -38,9 +38,20 @@ Exact changes: `Blocked by` gains sp-cd398c7d-29fe-435b-98d8-64af445434a1.
 
 Exact changes: `Blocked by` gains sp-095561a8-d166-45f0-9e7a-efaaaf0d4ebd.
 
+## The findings of the first trial (2026-12-30, request 198)
+
+**Question.** The trial of this issue found that a project made in the running app lists no tasks, that an event made from a project fails, that a second file of a project is not linked, that a raw id stands under a repeating task (sp-cb270702-5e12-4c3a-a68b-ae245c01c00e), and that the owner of a shown health record sees its files twice (sp-986b39e4-a8ca-4b8d-b87b-bcac3caca502). What waits for the repairs?
+
+**Rejected.** That only the second waits, because the first four exist in an ordinary project too: the scenario of this issue starts with exactly those steps.
+
+**Decision.** This issue waits for both, so the two people try the repaired apps and server.
+
+Exact changes: `Blocked by` gains sp-cb270702-5e12-4c3a-a68b-ae245c01c00e and sp-986b39e4-a8ca-4b8d-b87b-bcac3caca502.
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
 Actor of *The repeating task that leaves the offline lists*: the same, 2026-12-30.
 Actor of *The task an editor makes from their own conversation*: the same, 2026-12-30.
 Actor of *The order that is taken back in the task list*: the same, 2026-12-30.
+Actor of *The findings of the first trial*: the same, 2026-12-30.
