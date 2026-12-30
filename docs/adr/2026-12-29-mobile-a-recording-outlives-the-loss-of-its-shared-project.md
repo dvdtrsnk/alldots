@@ -36,14 +36,16 @@ stopped into their own recordings. The rest of it stands:
 
 - `SpaceContentSDK` makes a space's recordings, recorder and transcript ViewModels through
   `SpaceRecordingsViewModelFactory`, over the repositories made from the space's api, so every request goes to the
-  space's path. The page of a space's event is not offered. The microphone and speaker are the window's.
+  space's path. The microphone and speaker are the window's.
 - `AuthenticatedApi.playbackSource(path)` puts the path of the tenant into the playback URL; no repository builds one.
 - `RecordingsViewModel` and `TranscriptViewModel` carry `readOnly`, kept from the space's `SpaceAccess`. The recorder of
   a viewer drops `Start`, `Retry` and `Import` and lets them throw a take away; a transcript drops naming a speaker,
   taking up an action item and taking one back. A write refused as read-only turns the screens read-only.
-- The app treats Transcripts as on in a space, and the space's overview always has its Recordings row.
-- Native screens decide nothing: a viewer has no recorder, import, assign hint or action button, a recorder that still
-  holds a take stays so the screen can be left, and a transcript's event is named and not opened.
+- The app treats Transcripts as on in a space.
+- Native screens decide nothing: a viewer has no recorder, import, assign hint or action button, and a recorder that
+  still holds a take stays so the screen can be left.
+- Where the recordings and events of a shared project are offered is as
+  [[2026-12-28-mobile-a-project-is-shared-and-its-space-is-never-shown]] says.
 - A new write of the recorder or the transcript is listed in `RecorderAction.writes()` or `TranscriptAction.writes()`.
 
 ## Consequences

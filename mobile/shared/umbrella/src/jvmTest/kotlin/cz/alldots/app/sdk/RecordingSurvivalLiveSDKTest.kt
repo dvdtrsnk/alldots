@@ -60,6 +60,9 @@ private class SurvivalServer {
     @Volatile var spacesStatus = HttpStatusCode.OK
     @Volatile var itemStatus = HttpStatusCode.NotFound
     @Volatile var returned = false
+
+    /** Whether a request was told that the shared project came back. */
+    @Volatile var toldReturned = false
     @Volatile var spaceUpload: suspend () -> Pair<HttpStatusCode, String> = { HttpStatusCode.Created to "{}" }
     @Volatile var personalStatus = HttpStatusCode.Created
     val spacePosts = CopyOnWriteArrayList<Post>()
@@ -98,6 +101,7 @@ private class SurvivalServer {
             }
             get("/api/spaces/{space}/api/items/{id}") {
                 if (returned) {
+                    toldReturned = true
                     call.json(
                         HttpStatusCode.Gone,
                         """{"error":{"code":"item_moved","details":{"itemId":"$ROOT","spaceId":null}}}""",
@@ -574,6 +578,7 @@ class RecordingSurvivalLiveSDKTest {
         server.returned = true
         server.lose()
         app.learnsOfTheSpaces()
+        until({ "the return is told" }) { server.toldReturned }
         delay(SETTLE_MILLIS * 2)
         assertEquals(RecorderPhase.FAILED, screen.state.value.phase)
         server.spaceUpload = { HttpStatusCode.Created to "{}" }
