@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
@@ -12,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val TYPED = "Base\nMine\n"
@@ -207,6 +209,31 @@ class MovedPagesTest : MovedItemsFixture() {
         assertEquals(listOf(TYPED), device.waitingPages().map { it.second })
     }
 
+    @Test fun `a text a move brings into a page while its save is refused as stale stays and is sent`() = runTest {
+        val device = MovedDevice(this)
+        val opened = device.open(MOVED_NOTE)
+        device.disconnect()
+        device.type(MOVED_NOTE, "Base\nOld\n", opened)
+        server.reachable = true
+        server.share()
+        device.layer.observed(success())
+        val shared = device.open(MOVED_NOTE, FIRST_SPACE)
+        val held = CompletableDeferred<Unit>()
+        server.held = held
+        val write = async { device.type(MOVED_NOTE, "Base\nNew\n", shared, FIRST_SPACE) }
+        runCurrent()
+
+        device.layer.itemMoved(account, MOVED_NOTE, null, FIRST_SPACE)
+        server.holds("Theirs\nBase\n")
+        held.complete(Unit)
+        write.await()
+        device.layer.pages.writeWaiting()
+        runCurrent()
+
+        assertEquals(setOf("Theirs", "Base", "Old", "New"), server.lines(MOVED_NOTE))
+        assertTrue(device.waitingPages().isEmpty())
+    }
+
     @Test fun `a page that moves while a stale save is merged keeps the lines of both`() = runTest {
         val device = MovedDevice(this)
         val opened = device.open(MOVED_NOTE)
@@ -336,5 +363,331 @@ class MovedPagesTest : MovedItemsFixture() {
         runCurrent()
 
         assertEquals(listOf("Mine"), device.status().refused.mapNotNull { it.text?.trim() })
+    }
+
+    /** What the device kept of the page under the address the item moves to, from an earlier read. */
+    private enum class Older(val text: String?) {
+        ABSENT(null),
+        BLANK(""),
+        PART("Garden\n"),
+        OTHER_END("Garden\n\nBuy compost\n\nOwner 000 of last week\n"),
+    }
+
+    /** How the device learns that the item moved. */
+    private enum class Learns { BY_ITS_WRITE, BY_A_READ, BY_THE_LIST, BY_A_STALE_WRITE }
+
+    /** An editor of the note bound to [space]: it writes over what it holds and goes on from what each write left. */
+    private inner class Typist(private val device: MovedDevice, private val space: String?) {
+        lateinit var document: PageDocument
+            private set
+
+        suspend fun open() = apply { document = device.open(MOVED_NOTE, space) }
+
+        suspend fun types(text: String) {
+            val next = document.markdown.trimEnd('\n') + text + "\n"
+            val written = assertIs<RepositoryResult.Content<PageWrite>>(device.type(MOVED_NOTE, next, document, space))
+            document = when (val write = written.value) {
+                is PageWrite.Saved -> PageDocument(next, write.etag)
+                PageWrite.Kept -> PageDocument(next, document.etag)
+                is PageWrite.Merged -> PageDocument(write.markdown, write.etag)
+                is PageWrite.Refused, PageWrite.Conflict -> error("$write")
+            }
+        }
+    }
+
+    private fun blocks(vararg lines: String) = lines.joinToString("\n\n", postfix = "\n")
+
+    private fun MovedServer.holds(text: String) = with(row(MOVED_NOTE)) {
+        page = text
+        pageVersion += 1
+    }
+
+    /** The project is in the space ([shared]) or back with its person. */
+    private fun MovedServer.isShared(shared: Boolean) = if (shared) share() else end()
+
+    /** The page is read in the tenant the item moves to later and kept as [older]; the item is in the other then. */
+    private suspend fun MovedDevice.keepsOlder(older: String?, ending: Boolean) {
+        server.isShared(!ending)
+        if (older != null) {
+            server.holds(older)
+            open(MOVED_NOTE, FIRST_SPACE.takeUnless { ending })
+        }
+        server.isShared(ending)
+    }
+
+    private suspend fun TestScope.typesThroughAMove(older: Older, learns: Learns, ending: Boolean) {
+        val row = "$older $learns ending=$ending"
+        val from = FIRST_SPACE.takeIf { ending }
+        val device = MovedDevice(this)
+        device.keepsOlder(older.text, ending)
+        server.holds(blocks("Garden", "Buy compost", "Owner 000"))
+        device.connect()
+        val editor = Typist(device, from).open()
+        editor.types(" 001")
+        editor.types(" 002")
+
+        server.isShared(!ending)
+        device.moves.clear()
+        val theirs = learns == Learns.BY_A_STALE_WRITE
+        if (theirs) server.holds(blocks("Theirs", "Garden", "Buy compost", "Owner 000 001 002"))
+        when (learns) {
+            Learns.BY_A_READ -> device.read(MOVED_NOTE, from)
+            Learns.BY_THE_LIST ->
+                if (ending) device.connect() else device.own.moved(MOVED_NOTE, null, MovedTo(FIRST_SPACE))
+            Learns.BY_ITS_WRITE, Learns.BY_A_STALE_WRITE -> Unit
+        }
+        editor.types(" 003")
+        editor.types(" 004")
+        device.layer.pages.writeWaiting()
+        runCurrent()
+
+        val before = if (theirs) arrayOf("Theirs", "Garden") else arrayOf("Garden")
+        val expected = blocks(*before, "Buy compost", "Owner 000 001 002 003 004")
+        assertEquals(expected.trim(), server.row(MOVED_NOTE).page?.trim(), row)
+        assertTrue(device.waitingPages().isEmpty(), row)
+        assertEquals(1, device.moves.size, "$row: ${device.moves}")
+        assertEquals(expected.trim(), editor.document.markdown.trim(), row)
+        assertEquals(expected.trim(), device.open(MOVED_NOTE, FIRST_SPACE.takeUnless { ending }).markdown.trim(), row)
+    }
+
+    @Test fun `typing goes on over a move whatever older copy the device kept where the item goes`() = runTest {
+        val failed = mutableListOf<String>()
+        for (older in Older.entries) {
+            for (learns in Learns.entries) {
+                for (ending in listOf(true, false)) {
+                    val test = MovedPagesTest()
+                    try {
+                        with(test) { typesThroughAMove(older, learns, ending) }
+                    } catch (wrong: AssertionError) {
+                        failed += "$older $learns $ending: ${wrong.message}"
+                    }
+                }
+            }
+        }
+        assertTrue(failed.isEmpty(), "${failed.size} rows: ${failed.joinToString("\n")}")
+    }
+
+    /** What an iPhone held as a sharing ended, with a letter typed next: the last paragraph of three each time. */
+    private enum class Recorded(val older: String, val accepted: String, val right: String) {
+        SHORT("abc abd abe&#x20;", "abc abd abe abc&#x20;", "abc abd abe abc a"),
+        REPEATING(
+            "abc abd abe abc abd abe abc abd abe abc abd abe abc a",
+            "abc abd abe abc abd abe abc abd abe abc abd abe abc abd abe abc&#x20;",
+            "abc abd abe abc abd abe abc abd abe abc abd abe abc abd abe abc a",
+        ),
+    }
+
+    private fun threeParagraphs(end: String) = blocks("First paragraph", "Second paragraph", "Third paragraph$end")
+
+    private suspend fun TestScope.typesTheRecorded(recorded: Recorded, learns: Learns): String? {
+        val device = MovedDevice(this)
+        device.keepsOlder(threeParagraphs(recorded.older), ending = true)
+        val accepted = threeParagraphs(recorded.accepted)
+        server.holds(accepted)
+        device.connect()
+        val opened = device.open(MOVED_NOTE, FIRST_SPACE)
+        server.isShared(false)
+        when (learns) {
+            Learns.BY_ITS_WRITE -> Unit
+            Learns.BY_A_READ -> device.read(MOVED_NOTE, FIRST_SPACE)
+            Learns.BY_THE_LIST -> device.connect()
+            // The same text at a later version.
+            Learns.BY_A_STALE_WRITE -> server.holds(accepted)
+        }
+        device.type(MOVED_NOTE, threeParagraphs(recorded.right), opened, FIRST_SPACE)
+        device.layer.pages.writeWaiting()
+        runCurrent()
+        assertTrue(device.waitingPages().isEmpty(), "$recorded $learns")
+        return server.row(MOVED_NOTE).page
+    }
+
+    @Test fun `a letter typed as a sharing ended on an iPhone stands behind the last word`() = runTest {
+        val wrong = Recorded.entries.flatMap { recorded ->
+            Learns.entries.mapNotNull { learns ->
+                val page = with(MovedPagesTest()) { typesTheRecorded(recorded, learns) }
+                "$recorded $learns: $page".takeUnless { page?.trim() == threeParagraphs(recorded.right).trim() }
+            }
+        }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
+    /** A page with an unsent text at each address: the one of the tenant the item leaves is read later. */
+    private suspend fun TestScope.bothHoldATextUnsent(ending: Boolean, olderLast: Boolean): MovedDevice {
+        val (from, to) = if (ending) FIRST_SPACE to null else null to FIRST_SPACE
+        val device = MovedDevice(this)
+        device.keepsOlder(blocks("Garden", "Buy compost"), ending)
+        val older = Typist(device, to).apply {
+            server.reachable = false
+            device.layer.observed(UNANSWERED)
+            open()
+        }
+        if (!olderLast) older.types("\n\nTyped at the new address")
+        server.reachable = true
+        device.layer.observed(success())
+        server.holds(blocks("Garden", "Buy compost", "Water the beans"))
+        val newer = Typist(device, from).open()
+        device.disconnect()
+        newer.types("\n\nTyped at the old address")
+        if (olderLast) older.types("\n\nTyped at the new address")
+        assertEquals(2, device.waitingPages().size)
+        server.isShared(!ending)
+        server.reachable = true
+        device.layer.observed(success())
+        return device
+    }
+
+    @Test fun `texts that wait at both addresses are in the page once whichever is sent first`() = runTest {
+        for (ending in listOf(true, false)) {
+            for (olderLast in listOf(true, false)) {
+                for (firstSent in listOf(FIRST_SPACE, null)) {
+                    with(MovedPagesTest()) {
+                        val row = "ending=$ending olderLast=$olderLast first=$firstSent"
+                        val device = bothHoldATextUnsent(ending, olderLast)
+
+                        device.read(MOVED_NOTE, firstSent)
+                        repeat(2) { device.layer.pages.writeWaiting() }
+                        runCurrent()
+
+                        val page = server.row(MOVED_NOTE).page.orEmpty()
+                        val lines = page.lines().filter { it.isNotBlank() }
+                        assertEquals(listOf("Garden", "Buy compost"), lines.take(2), "$row: $page")
+                        val typed = setOf("Water the beans", "Typed at the old address", "Typed at the new address")
+                        assertEquals(typed, lines.drop(2).toSet(), "$row: $page")
+                        assertEquals(5, lines.size, "$row: $page")
+                        assertTrue(device.waitingPages().isEmpty(), row)
+                    }
+                }
+            }
+        }
+    }
+
+    /** A page read and written in the space over an older personal copy, before the sharing ends. */
+    private suspend fun TestScope.writtenOverAnOlderCopy(): Pair<MovedDevice, Typist> {
+        val device = MovedDevice(this)
+        device.keepsOlder("Garden\n", ending = true)
+        server.holds(blocks("Garden", "Buy compost", "Owner"))
+        device.connect()
+        val editor = Typist(device, FIRST_SPACE).open()
+        editor.types(" 001")
+        return device to editor
+    }
+
+    @Test fun `a late answer that the item moved leaves the newer copy that is there already`() = runTest {
+        val (device, editor) = writtenOverAnOlderCopy()
+        server.end()
+        val held = CompletableDeferred<Unit>()
+        server.heldRead = held
+        device.layer.frameArrived()
+        val read = async { device.read(MOVED_NOTE, FIRST_SPACE) }
+        runCurrent()
+
+        device.connect()
+        held.complete(Unit)
+
+        val expected = blocks("Garden", "Buy compost", "Owner 001")
+        assertEquals(expected, assertIs<RepositoryResult.Content<PageDocument>>(read.await()).value.markdown)
+        editor.types(" 002")
+        assertEquals(blocks("Garden", "Buy compost", "Owner 001 002"), server.row(MOVED_NOTE).page)
+    }
+
+    @Test fun `an answer of the old address that comes after the move is not shown and not kept`() = runTest {
+        val (device, _) = writtenOverAnOlderCopy()
+        val held = CompletableDeferred<Unit>()
+        server.heldRead = held
+        device.layer.frameArrived()
+        val read = async { device.read(MOVED_NOTE, FIRST_SPACE) }
+        runCurrent()
+        server.end()
+        server.holds(blocks("Garden", "Buy compost", "Owner 001", "Theirs"))
+
+        device.connect()
+        held.complete(Unit)
+
+        val expected = blocks("Garden", "Buy compost", "Owner 001", "Theirs")
+        assertEquals(expected, assertIs<RepositoryResult.Content<PageDocument>>(read.await()).value.markdown)
+        assertNull(device.layer.store.pages.page(account, MOVED_NOTE, FIRST_SPACE))
+        val reopened = Typist(device, null).open()
+        reopened.types(" 002")
+        assertEquals(blocks("Garden", "Buy compost", "Owner 001", "Theirs 002"), server.row(MOVED_NOTE).page)
+        assertTrue(device.waitingPages().isEmpty())
+    }
+
+    @Test fun `a text that waits as the process ends is sent into the right place after the move`() = runTest {
+        val (device, editor) = writtenOverAnOlderCopy()
+        device.disconnect()
+        editor.types(" 002")
+        server.end()
+
+        val reopened = MovedDevice(this)
+        server.reachable = true
+        reopened.connect()
+        reopened.reconnect()
+        reopened.layer.pages.writeWaiting()
+        runCurrent()
+
+        assertEquals(blocks("Garden", "Buy compost", "Owner 001 002"), server.row(MOVED_NOTE).page)
+        assertTrue(reopened.waitingPages().isEmpty())
+    }
+
+    @Test fun `of two copies kept by an older app the one the item left counts as newer`() = runTest {
+        for (ending in listOf(true, false)) {
+            with(MovedPagesTest()) {
+                val (from, to) = if (ending) FIRST_SPACE to null else null to FIRST_SPACE
+                val device = MovedDevice(this@runTest)
+                device.keepsOlder("Garden\n", ending)
+                server.holds(blocks("Garden", "Buy compost", "Owner"))
+                val editor = Typist(device, from).open()
+                device.disconnect()
+                editor.types(" 001")
+                val folder = "${device.layer.store.root}/$account/pages"
+                val pages = listOf(from, to).map { "$folder/${keptFileName(it, MOVED_NOTE)}" }
+                for (path in pages) {
+                    val file = checkNotNull(readCacheFile(path)) { path }
+                    assertTrue(writeCacheFile(path, file.replace(Regex(""","order":\d+"""), "")))
+                }
+                server.isShared(!ending)
+
+                val updated = MovedDevice(this@runTest)
+                updated.reconnect()
+                updated.layer.pages.writeWaiting()
+                runCurrent()
+
+                assertEquals(blocks("Garden", "Buy compost", "Owner 001"), server.row(MOVED_NOTE).page, "$ending")
+                assertTrue(updated.waitingPages().isEmpty(), "$ending")
+            }
+        }
+    }
+
+    @Test fun `a page file the app wrote before copies had an order is read with its unsent text`() = runTest {
+        val file = """{"version":1,"account":"$account","itemId":"$MOVED_NOTE","base":"Base\n","etag":"\"1\"",""" +
+            """"local":"Base\nMine\n","space":null}"""
+        val device = MovedDevice(this)
+        writeCacheFile("${device.layer.store.root}/$account/pages/${keptFileName(null, MOVED_NOTE)}", file)
+
+        assertEquals(listOf(TYPED), device.waitingPages().map { it.second })
+        device.layer.pages.writeWaiting()
+        runCurrent()
+
+        assertEquals(TYPED, server.row(MOVED_NOTE).page)
+        assertTrue(device.waitingPages().isEmpty())
+    }
+
+    @Test fun `the summary kept at the old address is given without a connection and without a request`() = runTest {
+        val device = MovedDevice(this)
+        val moved = MovedItemReads(device.own)
+        suspend fun info() =
+            HttpNotePageRepository(device.own, HttpJournalRepository(device.own), moved).info(MOVED_NOTE)
+        assertIs<RepositoryResult.Content<*>>(info())
+        server.share()
+        device.own.moved(MOVED_NOTE, null, MovedTo(FIRST_SPACE))
+        runCurrent()
+        device.disconnect()
+        device.sent.clear()
+
+        assertIs<RepositoryResult.Content<*>>(info())
+
+        assertEquals(setOf("/api/spaces/$FIRST_SPACE/api/items/$MOVED_NOTE/page"), device.sent.toSet())
+        device.layer.store.clearAnswers()
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), info())
     }
 }
