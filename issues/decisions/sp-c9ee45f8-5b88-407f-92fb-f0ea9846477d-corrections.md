@@ -78,6 +78,16 @@ Exact changes: `Blocked by` gains sp-25a76bc4-79d3-4c9a-9e40-8b10a3ec013a.
 
 Exact changes: `Blocked by` gains sp-c4739e60-2185-49f5-a138-62c07ffea022.
 
+## A new task of a shared project the device could not read (2026-12-30, request 203)
+
+**Question.** A task added while the catalog lacks its shared project is sent to the personal tenant. Is it lost to the members, and does this issue wait for the repair (sp-e7b28fbe-0940-4fad-a0ec-2a09b6efbc57)?
+
+**Rejected.** To call it a personal task nobody else sees: measured against the API, the server follows the project, so the task of an owner and of an editor is made in the shared project, and a viewer's is refused and listed. To go on without the repair: the people chosen for the task are dropped without a word, and point 3.5 has a person work without a connection. To lengthen a wait in the test that fails now and then: its fake server answers `404` for the shared project itself, so the device rightly forgets it.
+
+**Decision.** It waits. The repair comes after sp-cb270702-5e12-4c3a-a68b-ae245c01c00e, whose files it changes.
+
+Exact changes: `Blocked by` gains sp-e7b28fbe-0940-4fad-a0ec-2a09b6efbc57.
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -88,3 +98,4 @@ Actor of *The findings of the first trial*: the same, 2026-12-30.
 Actor of *The numbers of the sheet before sharing*: the same, 2026-12-30.
 Actor of *Typing through the end of a sharing*: the same, 2026-12-30.
 Actor of *The page of an item made without a connection*: the same, 2026-12-30.
+Actor of *A new task of a shared project the device could not read*: the same, 2026-12-30.
