@@ -414,9 +414,15 @@ internal class KeptQueue(private val store: OfflineStore) {
     /**
      * Removes the refused [write] and records [failure]; what it would have created is dropped with it. The text of a
      * page that is no longer queued is not recorded: its space was lost while it was sent ([dropSpace]). Nor are the
-     * values of the space that any other write of it kept.
+     * values of the space that any other write of it kept. Without [record] nothing is listed: the caller of the write
+     * takes the refusal.
      */
-    suspend fun drop(account: String, write: QueuedWrite, failure: QueuedWriteFailure): QueueState? =
+    suspend fun drop(
+        account: String,
+        write: QueuedWrite,
+        failure: QueuedWriteFailure,
+        record: Boolean = true,
+    ): QueueState? =
         change(account) {
             val current = it.writes.firstOrNull { queued -> queued.id == write.id }
             val lost = write.isPageText() && current == null
@@ -428,8 +434,15 @@ internal class KeptQueue(private val store: OfflineStore) {
             }
             val refused = failure.copy(write = kept)
             val spaceLost = write.space != null && current == null
-            if (lost) next else next.recording(if (spaceLost) refused.withoutValues() else refused)
+            if (lost || !record) next else next.recording(if (spaceLost) refused.withoutValues() else refused)
         }
+
+    /**
+     * Lists [failure], the refusal of a write that already left the queue; without any value of its space where that
+     * was [lostSpace].
+     */
+    suspend fun list(account: String, failure: QueuedWriteFailure, lostSpace: Boolean): QueueState? =
+        change(account) { it.recording(if (lostSpace) failure.withoutValues() else failure) }
 
     /**
      * A later text of the page at [path] in [space] was saved, so no refused text of it tells what a writer goes on from
@@ -478,7 +491,8 @@ internal class KeptQueue(private val store: OfflineStore) {
      * Forgets the acknowledged writes of the space [space] and removes every write that waits for it. No value of the
      * space stays with a change that was refused, or is by this. Each removed write is recorded as refused with [kind],
      * at [at]; what they would have created is dropped with them. A text of a page, waiting or refused, becomes the
-     * lines the person wrote of it, listed with those of [texts], the ones of its kept pages. Returns the queue after
+     * lines the person wrote of it, listed with those of [texts], the ones of its kept pages. A write of [answered],
+     * whose caller takes the refusal, is removed without a record. Returns the queue after
      * it and the ids of the writes removed. Called with the store's lock held.
      */
     fun dropSpace(
@@ -487,6 +501,7 @@ internal class KeptQueue(private val store: OfflineStore) {
         kind: FailureKind,
         at: String,
         texts: List<QueuedWriteFailure> = emptyList(),
+        answered: Set<String> = emptySet(),
     ): Pair<QueueState, List<String>> {
         var removed = emptyList<String>()
         val next = edited(account) { state ->
@@ -501,7 +516,7 @@ internal class KeptQueue(private val store: OfflineStore) {
                 settled = state.settled.filterNot { it.write.shownIn == space },
                 failures = (state.failures - refusedTexts.toSet())
                     .map { if (it.write?.shownIn == space) it.withoutValues() else it } +
-                    doomed.filterNot { it.isPageText() }.map { it.lost(kind, at) },
+                    doomed.filterNot { it.isPageText() || it.id in answered }.map { it.lost(kind, at) },
             )
             (written + texts).fold(remaining) { queue, failure -> queue.recording(failure) }
         }

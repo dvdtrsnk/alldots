@@ -206,10 +206,11 @@ internal class OfflineStore(
         space: String,
         kind: FailureKind,
         at: String,
+        answered: Set<String> = emptySet(),
     ): Pair<QueueState, List<String>>? = using(account, keeping = true) {
         losses[space] = (losses[space] ?: 0) + 1
         answers.forgetSpace(account, space)
-        val dropped = queue.dropSpace(account, space, kind, at, pages.lostTexts(account, space, at))
+        val dropped = queue.dropSpace(account, space, kind, at, pages.lostTexts(account, space, at), answered)
         if (!queue.unwritten) {
             pages.forgetSpace(account, space)
             spaces.forget(account, space)

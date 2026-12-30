@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemMoveRefusal
 import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionQuery
@@ -12,8 +13,11 @@ import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SortSpec
 import cz.alldots.app.domain.Tenant
+import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,8 +42,8 @@ class MergedCollectionWritesTest {
     }
 
     /** `mine` and `other` are personal; `root` and its subproject `child` are shared in `s1`, `theirs` in `s2`. */
-    private suspend fun world(role: String = "editor"): World {
-        val server = ScriptedTenants().apply {
+    private suspend fun world(role: String = "editor", offline: OfflineLayer? = null): World {
+        val server = ScriptedTenants(offline).apply {
             projects = listOf(Shared("s1", "root", role = role), Shared("s2", "theirs"))
             fun project(id: String, parent: String? = null, vararg values: Pair<String, Any?>) = Scripted(
                 id,
@@ -248,6 +252,50 @@ class MergedCollectionWritesTest {
         assertEquals(listOf("s1 DELETE /api/items/child"), world.sent().map { it.first })
     }
 
+    private val account = accountKey(StoredSession("https://s.example", "tok"))
+
+    /** A creation the server answered, whose item the device still calls `made-` and the server's id. */
+    private suspend fun OfflineLayer.learn(server: String) {
+        val request = ApiRequest(HttpMethod.Post, "/api/databases/d/items")
+        val write = QueuedWrite.of("w-$server", request, "made-$server", "2026-12-30T10:00:00Z")
+        store.queue.append(account, write)
+        store.queue.complete(account, write, server)
+    }
+
+    /** What [write] answers and queues while the server is away, with every made id read as the server's. */
+    private suspend fun TestScope.offline(
+        ids: (String) -> String,
+        write: suspend CollectionWrites.((String) -> String) -> RepositoryResult<*>,
+    ): Pair<String, List<String>> {
+        val layer = OfflineLayer(
+            OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler)),
+            backgroundScope,
+        )
+        val world = copiedPerson(ownLink = true, offline = layer)
+        listOf("root", "child", "boris").forEach { layer.learn(it) }
+        world.server.unreachable = true
+        val result = world.writes.write(ids)
+        val queued = layer.store.queue.state(account)?.writes.orEmpty()
+            .map { "${it.space} ${it.method} ${it.path}" }
+        return "$result $queued".replace("made-", "") to queued
+    }
+
+    @Test fun `a write of an item opened with the id of the device goes as one with the server's`() = runTest {
+        val rows = listOf<Pair<String, suspend CollectionWrites.((String) -> String) -> RepositoryResult<*>>>(
+            "delete a shared root" to { id -> delete(id("root")) },
+            "delete a subproject" to { id -> delete(id("child")) },
+            "move a shared root" to { id -> moveProject(id("root"), "mine", null) },
+            "move a subproject" to { id -> moveProject(id("child"), null, null) },
+            "take off a shared project" to { id -> unlinkEdge(id("boris"), "projects", id("root")) },
+        )
+        for ((name, write) in rows) {
+            val expected = offline({ it }, write)
+            assertEquals(expected.first, offline({ "made-$it" }, write).first, name)
+        }
+        val root = offline({ "made-$it" }) { id -> delete(id("root")) }
+        assertEquals(emptyList(), root.second)
+    }
+
     @Test fun `a write after the project moved goes to its new tenant`() = runTest {
         val world = world()
         world.writes.update(world.projects, "child", "1", mapOf("name" to FieldValue.Text("a")), null)
@@ -293,8 +341,8 @@ class MergedCollectionWritesTest {
     }
 
     /** The person `boris` of the person's own, whose copy in `s1` is linked to the shared project `root`. */
-    private suspend fun copiedPerson(ownLink: Boolean): World {
-        val world = world()
+    private suspend fun copiedPerson(ownLink: Boolean, offline: OfflineLayer? = null): World {
+        val world = world(offline = offline)
         val shared = Ref("root", "projects", space = "s1").takeIf { ownLink }
         val relations = mapOf("projects" to listOfNotNull(Ref("mine", "projects"), shared))
         world.server.add(MINE, Scripted("boris", "people", mapOf("name" to "boris"), relations))

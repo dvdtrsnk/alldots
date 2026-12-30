@@ -7,6 +7,7 @@ import cz.alldots.app.data.HttpMailHistoryRepository
 import cz.alldots.app.data.HttpMailRepository
 import cz.alldots.app.data.HttpMailboxRepository
 import cz.alldots.app.data.ImapMailHistorySource
+import cz.alldots.app.data.lastingIds
 import cz.alldots.app.domain.IndexMailHistory
 import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadListCache
@@ -60,6 +61,7 @@ class MailSDK internal constructor(
             threadLists,
             undo,
             api.lostSpaces,
+            api.lastingIds,
         ),
         InternetAccountViewModelFactory(
             mailboxes,

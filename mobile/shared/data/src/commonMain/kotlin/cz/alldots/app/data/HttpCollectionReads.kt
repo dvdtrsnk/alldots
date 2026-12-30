@@ -9,13 +9,18 @@ import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionQuery
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionSchema
+import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.DeleteImpact
 import cz.alldots.app.domain.FacetResult
+import cz.alldots.app.domain.FilterCondition
 import cz.alldots.app.domain.PageContent
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.relationForNew
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -78,6 +83,13 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
             is RepositoryResult.Content -> RepositoryResult.Content(result.value.toDomain())
         }
     }
+
+    override fun relationOfNew(database: CollectionDatabase, scope: CollectionScope): Pair<String, String>? =
+        when (scope) {
+            is CollectionScope.Matching ->
+                database.relationForNew(conditionsOf(ApiJson.parseToJsonElement(scope.filter.json)))
+            is CollectionScope.Related, CollectionScope.Everything -> super.relationOfNew(database, scope)
+        }
 
     override suspend fun item(itemId: String, expand: List<String>): RepositoryResult<CollectionItem> {
         val schema = when (val loaded = schema()) {
@@ -156,3 +168,17 @@ private class KeptSchema(
 internal fun CollectionItemDto.decodeIn(schema: CollectionSchema): RepositoryResult<CollectionItem> =
     schema.databaseById(databaseId)?.let { RepositoryResult.Content(toDomain(it)) }
         ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
+
+/** The conditions of the tree [node] that compare a property with one value, in its order. */
+private fun conditionsOf(node: JsonElement): List<FilterCondition> {
+    val condition = node as? JsonObject ?: return emptyList()
+    val type = condition.text("type")
+    val property = condition.text("property")
+    val value = condition.text("value")
+    val own = if (type != null && property != null && value != null) {
+        listOf(FilterCondition(type, property, value))
+    } else {
+        emptyList()
+    }
+    return own + (condition["nodes"] as? JsonArray).orEmpty().flatMap(::conditionsOf)
+}

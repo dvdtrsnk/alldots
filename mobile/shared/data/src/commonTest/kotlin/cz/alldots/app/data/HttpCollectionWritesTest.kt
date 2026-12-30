@@ -134,6 +134,19 @@ class HttpCollectionWritesTest {
     }
 
     @Test
+    fun onlyANewEventIsSentWithTheDayOfTheDevice() = runTest {
+        val f = fixture { json(PROJECT_JSON, HttpStatusCode.Created) }
+        val projects = projects(f)
+        // The kept schema can be of the day before, so the day is the device's own.
+        val writes = HttpCollectionWrites(f.recorder.api, f.reads) { "2026-10-17" }
+        listOf("events" to "2026-10-17", "projects" to null, "tasks" to null, "files" to null).forEach { (key, day) ->
+            writes.create(projects.copy(key = key), "X", null).content()
+            val sent = f.recorder.bodyJson(f.recorder.bodies.lastIndex).getValue("properties").obj()
+            assertEquals(day, sent["date"]?.jsonPrimitive?.content, key)
+        }
+    }
+
+    @Test
     fun relationsAreSetLinkedAndUnlinkedByTheirPropertyKey() = runTest {
         val f = fixture { json("{}") }
         f.writes.setRelation(PROJECT_ITEM, "company", COMPANY_ITEM).content()

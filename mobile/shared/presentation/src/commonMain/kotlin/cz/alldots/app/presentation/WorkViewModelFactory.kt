@@ -10,6 +10,7 @@ import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.SpaceAccess
@@ -36,6 +37,7 @@ class ProjectChoices(
     val catalog: CatalogRepository,
     val moves: ItemMoveRepository,
     val copies: SharedCopiesRepository? = null,
+    val lastingIds: LastingIds = LastingIds.Unchanged,
 )
 
 /**
@@ -71,6 +73,7 @@ class WorkViewModelFactory(
     foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
     today: () -> String = ::deviceToday,
     choices: ProjectChoices? = null,
+    lastingIds: LastingIds = LastingIds.Unchanged,
 ) {
     private val tasksDependencies = TasksDependencies(
         tasks,
@@ -87,6 +90,7 @@ class WorkViewModelFactory(
         tenants,
         me,
         directoryOf,
+        lastingIds,
     )
     private val detailsDependencies =
         ItemDetailsDependencies(

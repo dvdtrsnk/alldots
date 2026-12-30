@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.ProjectMailPage
 import cz.alldots.app.domain.ProjectMailRepository
 import cz.alldots.app.domain.ProjectMailRow
@@ -24,6 +25,7 @@ class ProjectMailViewModel internal constructor(
     private val currentUserId: () -> String?,
     changes: Flow<Unit> = emptyFlow(),
     lost: Flow<Unit> = emptyFlow(),
+    private val lastingIds: LastingIds = LastingIds.Unchanged,
 ) : ScreenViewModel<ProjectMailState, ProjectMailAction, ProjectMailEffect>(ProjectMailState()) {
     private var loadJob: Job? = null
     private var nextCursor: String? = null
@@ -60,7 +62,7 @@ class ProjectMailViewModel internal constructor(
             val result = mailAttempt { mail.threads(projectId, cursor = null) }
             ensureActive()
             when (result) {
-                is RepositoryResult.Content -> show(result.value, emptyList())
+                is RepositoryResult.Content -> show(result.value, emptyList(), lastingIds.of(projectId))
                 is RepositoryResult.Failure -> failed(result.kind)
                 null -> failed(null)
             }
@@ -75,17 +77,18 @@ class ProjectMailViewModel internal constructor(
             val result = mailAttempt { mail.threads(projectId, cursor) }
             ensureActive()
             if (result is RepositoryResult.Content) {
-                show(result.value, state.value.threads)
+                show(result.value, state.value.threads, lastingIds.of(projectId))
             } else {
                 failed((result as? RepositoryResult.Failure)?.kind)
             }
         }
     }
 
-    private fun show(page: ProjectMailPage, before: List<ProjectMailThreadItem>) {
+    /** [lasting] is [projectId] as the server knows it now. */
+    private fun show(page: ProjectMailPage, before: List<ProjectMailThreadItem>, lasting: String) {
         nextCursor = page.nextCursor
         val known = before.map { it.threadId }.toSet()
-        val threads = before + page.threads.filterNot { it.threadId in known }.map { it.toItem() }
+        val threads = before + page.threads.filterNot { it.threadId in known }.map { it.toItem(lasting) }
         update {
             ProjectMailState(
                 phase = if (threads.isEmpty()) ProjectMailPhase.EMPTY else ProjectMailPhase.CONTENT,
@@ -106,7 +109,7 @@ class ProjectMailViewModel internal constructor(
         }
     }
 
-    private fun ProjectMailRow.toItem(): ProjectMailThreadItem {
+    private fun ProjectMailRow.toItem(lasting: String): ProjectMailThreadItem {
         val me = currentUserId()
         val mine = ownThreadId != null || addedBy.any { it.userId == me }
         return ProjectMailThreadItem(
@@ -119,7 +122,7 @@ class ProjectMailViewModel internal constructor(
             messageCount = messageCount,
             hasAttachment = hasAttachment,
             addedByName = if (mine) null else addedBy.firstOrNull { it.displayName.isNotBlank() }?.displayName,
-            subprojectName = project?.takeIf { it.id != projectId }?.name,
+            subprojectName = project?.takeIf { it.id != lasting }?.name,
         )
     }
 }

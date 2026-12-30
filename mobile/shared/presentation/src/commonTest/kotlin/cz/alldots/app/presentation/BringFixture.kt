@@ -134,8 +134,12 @@ class FakeSharedCopies : SharedCopiesRepository {
         return RepositoryResult.Content(Unit)
     }
 
+    /** What the server refuses the next new record with. */
+    var createRefusal: cz.alldots.app.core.FailureKind? = null
+
     override suspend fun createRecord(title: String): RepositoryResult<CollectionItem> {
         calls += "createRecord:$title"
+        createRefusal?.let { return RepositoryResult.Failure(it) }
         records += 1
         val id = if (records == 1) "h-new" else "h-new$records"
         return RepositoryResult.Content(item(id, HEALTH_DB, title, Tenant.Personal))

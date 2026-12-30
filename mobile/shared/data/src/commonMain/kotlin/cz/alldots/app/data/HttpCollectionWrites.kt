@@ -31,7 +31,14 @@ private val MARKDOWN = ContentType.parse("text/markdown; charset=utf-8")
 
 /** The writes of the generic item API over the signed-in person's [api]; [reads] holds the schema they decode by. */
 @Suppress("TooManyFunctions") // Each write of the generic item API is a function.
-class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads: CollectionReads) : CollectionWrites {
+class HttpCollectionWrites internal constructor(
+    private val api: AuthenticatedApi,
+    private val reads: CollectionReads,
+    private val today: () -> String,
+) : CollectionWrites {
+    constructor(api: AuthenticatedApi, reads: CollectionReads) : this(api, reads, ::localToday)
+
+    /** Waits for the server, at most [QUEUED_WRITE_WAIT], as the page of what is created is opened with its id. */
     override suspend fun create(
         database: CollectionDatabase,
         title: String,
@@ -39,7 +46,11 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
     ): RepositoryResult<CollectionItem> {
         val titleKey = database.title?.key ?: return RepositoryResult.Failure(FailureKind.INVALID_DATA)
         val body = buildJsonObject {
-            putJsonObject("properties") { put(titleKey, title) }
+            putJsonObject("properties") {
+                put(titleKey, title)
+                // The server takes no event without a day.
+                if (database.key == WorkKeys.EVENTS) put("date", today())
+            }
             if (relation != null) {
                 put(
                     "relations",
@@ -55,7 +66,7 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
             }
         }
         val path = "/api/databases/${database.id.encodeURLPathPart()}/items"
-        return decodeItem(api.send(HttpMethod.Post, path, body = body.toString()))
+        return decodeItem(api.send(HttpMethod.Post, path, body = body.toString(), awaitsAnswer = true))
     }
 
     override suspend fun update(
@@ -205,14 +216,15 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
     private suspend fun decodeItem(
         response: ApiResponse,
         known: CollectionDatabase? = null,
-    ): RepositoryResult<CollectionItem> {
-        val schema = when (val loaded = reads.schema()) {
-            is RepositoryResult.Failure -> return loaded
-            is RepositoryResult.Content -> loaded.value
-        }
-        return when (val result = response.decode<CollectionItemDto>()) {
-            is RepositoryResult.Failure -> result
-            is RepositoryResult.Content -> result.value.inDatabase(known).decodeIn(schema)
+    ): RepositoryResult<CollectionItem> = when (response) {
+        // A refusal is told as it came: nothing is read between its answer and the caller.
+        is ApiResponse.Failure -> RepositoryResult.Failure(response.kind)
+        is ApiResponse.Success -> when (val loaded = reads.schema()) {
+            is RepositoryResult.Failure -> loaded
+            is RepositoryResult.Content -> when (val result = response.decode<CollectionItemDto>()) {
+                is RepositoryResult.Failure -> result
+                is RepositoryResult.Content -> result.value.inDatabase(known).decodeIn(loaded.value)
+            }
         }
     }
 

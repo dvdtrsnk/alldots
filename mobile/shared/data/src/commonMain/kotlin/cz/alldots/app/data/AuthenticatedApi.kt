@@ -369,11 +369,13 @@ class AuthenticatedApi(
         afterSpaceTexts: Boolean = false,
         shown: ShownValues? = null,
         readsOnly: Boolean = false,
+        awaitsAnswer: Boolean = false,
     ): ApiResponse {
         val stored = storage.load()
         val session = stored.servedFor(spaceId, method, path) ?: return refusalOf(stored)
         val request = ApiRequest(
             method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId, shown, readsOnly,
+            awaitsAnswer,
             followsItem = currentCoroutineContext()[AsksWhereMovedKey] != null,
         )
         val queued = QueuedRoute.of(method, path)?.takeIf { it.accepts(body) }

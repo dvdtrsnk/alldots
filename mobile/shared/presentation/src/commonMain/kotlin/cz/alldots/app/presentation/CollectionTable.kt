@@ -100,7 +100,8 @@ internal fun tableOf(loaded: CollectionLoaded, inputs: Inputs, readOnly: Boolean
  * none: an item holds their ids, and a collection does not read their names.
  */
 private fun CollectionProperty.isColumn(): Boolean =
-    fieldKind() != null && kind != PropertyKind.MEMBER && (kind != PropertyKind.RELATION || key in CONTEXT_RELATIONS)
+    fieldKind() != null && !isInternalText && kind != PropertyKind.MEMBER &&
+        (kind != PropertyKind.RELATION || key in CONTEXT_RELATIONS)
 
 private fun CollectionProperty.toColumn(readOnly: Boolean): CollectionColumn? = fieldKind()?.let { field ->
     CollectionColumn(

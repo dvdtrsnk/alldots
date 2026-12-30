@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.MailContentRepository
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailProjectNames
@@ -40,6 +41,7 @@ class MailViewModelFactory(
     private val threadLists: MailThreadListCache = NoMailThreadListCache(),
     undo: UndoCenter? = null,
     private val lostSpaces: Flow<String> = emptyFlow(),
+    private val lastingIds: LastingIds = LastingIds.Unchanged,
 ) {
     private val mailUndo = undo?.let { MailUndo(mail, it) }
 
@@ -55,6 +57,7 @@ class MailViewModelFactory(
         changes,
         mailChanges(),
         mailUndo,
+        lastingIds,
     )
 
     fun threadViewModel(

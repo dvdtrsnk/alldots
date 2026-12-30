@@ -4,6 +4,7 @@ package cz.alldots.app.domain
  * The reading half of the generic item API of the server: the schema, queries over any database, one item with its
  * values, links and relations, its page and its blobs. Every method answers an expected failure as a value.
  */
+@Suppress("TooManyFunctions") // The reads of the generic item API.
 interface CollectionReads {
     /** The databases and their properties; the answer is kept until [refreshSchema] asks for it again. */
     suspend fun schema(): RepositoryResult<CollectionSchema>
@@ -17,6 +18,13 @@ interface CollectionReads {
     val withNotedOptions: (CollectionDatabase) -> CollectionDatabase get() = { it }
 
     suspend fun query(database: CollectionDatabase, query: CollectionQuery): RepositoryResult<CollectionPage>
+
+    /**
+     * The relation a new item of [database] in a list of [scope] is linked by, as the property's key and the item's id;
+     * `null` for a list of everything and for one whose filter names no relation a creation may set.
+     */
+    fun relationOfNew(database: CollectionDatabase, scope: CollectionScope): Pair<String, String>? =
+        (scope as? CollectionScope.Related)?.let { it.propertyKey to it.itemId }
 
     /** The choices of each property in [propertyKeys] under [query]'s filter, each facet ignoring its own selection. */
     suspend fun facets(

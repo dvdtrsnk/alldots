@@ -76,6 +76,9 @@ class MergedCollectionWrites(
 
     private fun tenantOf(itemId: String): Tenant = shared.tenants.of(itemId, own)
 
+    /** The tenant of the server's id [lasting], which only the id the device made, [made], may have been seen under. */
+    private fun tenantOf(lasting: String, made: String): Tenant = shared.tenants.of(lasting, tenantOf(made))
+
     /**
      * The shared projects for a write of an item of [tenant]. Where they cannot be listed, a write in a space fails, as
      * what is the person's own there is not known; a personal one goes on.
@@ -219,27 +222,29 @@ class MergedCollectionWrites(
         parentId: String?,
         over: ShownTarget?,
     ): RepositoryResult<ProjectMoveOutcome> {
-        val from = tenantOf(projectId)
-        val to = parentId?.let(::tenantOf) ?: Tenant.Personal
+        val moved = shared.personal.lastingId(projectId)
+        val under = parentId?.let { shared.personal.lastingId(it) }
+        val from = tenantOf(moved, projectId)
+        val to = if (parentId == null || under == null) Tenant.Personal else tenantOf(under, parentId)
         val projects = when (val read = shared.listed()) {
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
-        val root = projects.firstOrNull { it.id == projectId }
+        val root = projects.firstOrNull { it.id == moved }
         return when {
             root != null && to == Tenant.Personal ->
                 shared.sharedProjects
-                    .setPlace(projectId, PlaceChange.Parent(parentId))
+                    .setPlace(moved, PlaceChange.Parent(under))
                     .map { ProjectMoveOutcome.Moved }
             root != null -> RepositoryResult.Content(
                 ProjectMoveOutcome.RefusedBySharing(ItemMoveRefusal.PROJECT_SHARED),
             )
-            from == to -> writes(from).moveProject(projectId, parentId, over)
+            from == to -> writes(from).moveProject(moved, under, over)
             // A project of a space made by hand has no parent outside it to ask about.
-            parentId == null && projects.none { Tenant.Space(it.space.id) == from } ->
-                writes(from).moveProject(projectId, null, over)
+            under == null && projects.none { Tenant.Space(it.space.id) == from } ->
+                writes(from).moveProject(moved, null, over)
             // A project leaves a shared one for none where the person moves it out, else to the one it is put under.
-            else -> parentRef(parentId).map { ProjectMoveOutcome.NeedsItemMove(it) }
+            else -> parentRef(under).map { ProjectMoveOutcome.NeedsItemMove(it) }
         }
     }
 
@@ -258,8 +263,10 @@ class MergedCollectionWrites(
         }
 
     override suspend fun unlinkEdge(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> {
-        val linked = copiesLinked(itemId, propertyKey, targetId)
-        if (linked.isNotEmpty()) return unlinkCopies(itemId, linked, targetId)
+        val original = shared.personal.lastingId(itemId)
+        val project = shared.personal.lastingId(targetId)
+        val linked = copiesLinked(original, propertyKey, project)
+        if (linked.isNotEmpty()) return unlinkCopies(original, linked, project)
         return inverseOf(itemId, propertyKey, targetId).then { inverse ->
             if (inverse.key == null) writesOf(itemId).unlinkEdge(itemId, propertyKey, targetId)
             else writes(Tenant.Personal).unlinkEdge(targetId, inverse.key, itemId)
@@ -345,9 +352,10 @@ class MergedCollectionWrites(
 
     override suspend fun delete(itemId: String): RepositoryResult<Unit> =
         shared.listed().then { projects ->
+            val id = shared.personal.lastingId(itemId)
             // A shared project ends in its sharing, not by a deletion of the root.
-            if (projects.any { it.id == itemId }) RepositoryResult.Failure(FailureKind.REJECTED)
-            else writesOf(itemId).delete(itemId)
+            if (projects.any { it.id == id }) RepositoryResult.Failure(FailureKind.REJECTED)
+            else writes(tenantOf(id, itemId)).delete(id)
         }
 
     override suspend fun addOption(property: CollectionProperty, label: String): RepositoryResult<PropertyOption> =

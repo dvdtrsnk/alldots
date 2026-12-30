@@ -6,6 +6,7 @@ import cz.alldots.app.core.ProjectInvitee
 import cz.alldots.app.core.ProjectSharingRefusal
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.InviteeCheck
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.ProjectSharing
 import cz.alldots.app.domain.ProjectSharingOutcome
 import cz.alldots.app.domain.ProjectSharingPreview
@@ -51,8 +52,9 @@ class ProjectSharingViewModel internal constructor(
     private val sharing: ProjectSharingRepository,
     private val spaces: SpacesRepository,
     changes: Flow<Unit> = emptyFlow(),
+    lastingIds: LastingIds = LastingIds.Unchanged,
 ) : ScreenViewModel<ProjectSharingState, ProjectSharingAction, ProjectSharingEffect>(ProjectSharingState()) {
-    private val reader = ProjectSharingReader(projectId, sharing, spaces)
+    private val reader = ProjectSharingReader(projectId, sharing, spaces, lastingIds)
     private val startSharing = StartProjectSharing(sharing)
 
     /** The read, the poll or the action that runs. */

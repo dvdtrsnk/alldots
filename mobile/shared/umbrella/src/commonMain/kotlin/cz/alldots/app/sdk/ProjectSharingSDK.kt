@@ -3,6 +3,7 @@ package cz.alldots.app.sdk
 import cz.alldots.app.data.AuthenticatedApi
 import cz.alldots.app.data.HttpProjectSharingRepository
 import cz.alldots.app.data.HttpSpacesRepository
+import cz.alldots.app.data.lastingIds
 import cz.alldots.app.presentation.ProjectInvitationsViewModel
 import cz.alldots.app.presentation.ProjectSharingViewModel
 import cz.alldots.app.presentation.ProjectSharingViewModelFactory
@@ -20,6 +21,7 @@ class ProjectSharingSDK internal constructor(private val factory: ProjectSharing
                 HttpProjectSharingRepository(api),
                 HttpSpacesRepository(api),
                 api.changes.events,
+                api.lastingIds,
             ),
         )
     }
