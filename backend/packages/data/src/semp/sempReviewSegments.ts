@@ -30,8 +30,14 @@ function bigrams(text: string): Set<string> {
   return pairs;
 }
 
+/** The shortest text whose reappearance inside another block still says it is the same block. */
+const CONTAINED_LENGTH = 3;
+
 function similarity(left: string, right: string): number {
   if (left === right) return 1;
+  const [shorter, longer] = left.length < right.length ? [left, right] : [right, left];
+  // A word or two added around a short line keeps too few pairs of letters in common to be told by them.
+  if (shorter.length >= CONTAINED_LENGTH && longer.toLowerCase().includes(shorter.toLowerCase())) return 1;
   const first = bigrams(left);
   const second = bigrams(right);
   if (first.size === 0 || second.size === 0) return 0;
@@ -40,9 +46,25 @@ function similarity(left: string, right: string): number {
   return (2 * shared) / (first.size + second.size);
 }
 
+/** Where in `removed`, from `from` on, stands the block `row` reads most like; -1 when none is alike enough. */
+function rewrittenFrom(row: Row, removed: readonly Row[], from: number): number {
+  let best = -1;
+  let score = 0;
+  for (let index = from; index < removed.length; index += 1) {
+    const old = removed[index]!;
+    if (old.state.type !== row.state.type) continue;
+    const alike = similarity(plainText(old.state), plainText(row.state));
+    if (alike >= CHANGED_SIMILARITY && alike > score) {
+      best = index;
+      score = alike;
+    }
+  }
+  return best;
+}
+
 /**
- * A replace writes an edited block as one removed and one added, so within a stretch of them the n-th removed block is
- * paired with the n-th added one and, when they read alike, only the new one is kept, as changed.
+ * A replace writes an edited block as one removed and one added, so within a stretch of them each added block takes the
+ * removed one it reads most like, in the order of the page, and only the new one is kept, as changed.
  */
 function pairRewrites(rows: readonly Row[]): Row[] {
   const result: Row[] = [];
@@ -58,20 +80,15 @@ function pairRewrites(rows: readonly Row[]): Row[] {
     const stretch = rows.slice(index, end);
     const removed = stretch.filter((row) => row.mark === "removed");
     const replaced = new Set<Row>();
-    let position = 0;
-    const added = stretch.filter((row) => row.mark === "added");
     const paired = new Map<Row, Row>();
-    for (const row of added) {
-      const old = removed[position];
-      if (!old) break;
-      if (
-        old.state.type === row.state.type &&
-        similarity(plainText(old.state), plainText(row.state)) >= CHANGED_SIMILARITY
-      ) {
-        paired.set(row, { ...row, mark: "changed" });
-        replaced.add(old);
-        position += 1;
-      }
+    let from = 0;
+    for (const row of stretch) {
+      if (row.mark !== "added") continue;
+      const match = rewrittenFrom(row, removed, from);
+      if (match === -1) continue;
+      paired.set(row, { ...row, mark: "changed" });
+      replaced.add(removed[match]!);
+      from = match + 1;
     }
     for (const row of stretch) {
       if (!replaced.has(row)) result.push(paired.get(row) ?? row);
