@@ -42,7 +42,9 @@ internal actual fun writeCacheBytes(path: String, bytes: ByteArray): Boolean = t
 }
 
 internal actual fun deleteCachePath(path: String) {
-    File(path).deleteRecursively()
+    val file = File(path)
+    // A walk of a file that another caller deletes meanwhile fails, so only a directory is walked.
+    if (!file.delete() && file.isDirectory) file.deleteRecursively()
 }
 
 internal actual fun listCacheDirectory(path: String): List<String> = File(path).list()?.toList().orEmpty()

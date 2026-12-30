@@ -272,6 +272,16 @@ internal class OfflineWrites(
         store.losePage(account, itemId, space, clock.now())?.let { mutableStatus.value = it.status() }
     }
 
+    /**
+     * The item [itemId] is gone from the tenant [space]: it is removed from what the device keeps of it
+     * ([OfflineStore.removeItem]). Answers whether anything was.
+     */
+    suspend fun removeItem(account: String, itemId: String, space: String?): Boolean {
+        val (next, removed) = store.removeItem(account, itemId, space, clock.now()) ?: return false
+        mutableStatus.value = next.status()
+        return removed
+    }
+
     /** Shows what waits of the item [itemId] in the tenant [to] it moved to from [from], and tells the windows. */
     suspend fun moved(account: String, itemId: String, from: String?, to: String?) {
         store.move(account, itemId, from, to)?.let { mutableStatus.value = it.status() }

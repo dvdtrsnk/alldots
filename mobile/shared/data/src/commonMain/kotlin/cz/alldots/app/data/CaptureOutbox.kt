@@ -188,7 +188,7 @@ internal class CaptureOutbox(
  * was cancelled, so a caller that alone wants a round (a background task the system expires) stops it, while a round
  * that another trigger also waits for goes on.
  */
-private class OneRoundAtATime(private val scope: CoroutineScope, private val pass: suspend () -> Unit) {
+internal class OneRoundAtATime(private val scope: CoroutineScope, private val pass: suspend () -> Unit) {
     private val lock = Mutex()
     private var current: Round? = null
 

@@ -1,0 +1,810 @@
+package cz.alldots.app.data
+
+import cz.alldots.app.core.InMemorySessionStorage
+import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.note.PageChanges
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.call
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.DefaultWebSocketServerSession
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.io.File
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+private const val CREATED = "11111111-0000-4000-8000-0000000c4ea7"
+private const val MAIL_ITEM = "11111111-0000-4000-8000-00000000ea11"
+private const val THREAD = "11111111-0000-4000-8000-000000007ead"
+private const val ITEM = "11111111-0000-4000-8000-0000000000aa"
+private const val OTHER = "11111111-0000-4000-8000-0000000000bb"
+private const val CHILD = "11111111-0000-4000-8000-0000000000cc"
+private const val UNSENT = "Unsent words"
+private const val SETTLED_MILLIS = 500L
+
+private enum class LeavingFate { DELETED, MOVED_OUT, MOVED_TO_PROJECT, MOVED_HOME }
+
+private enum class LeavingDelivery { LIVE_FRAME, MISSED_FRAME, APP_NOT_RUNNING }
+
+private const val NAMING = "11111111-0000-4000-8000-0000000000dd"
+
+/** An id a kept mail answer carries in [field], and whether it is still asked about as an item of its own. */
+private class MailAnswerId(val field: String, val asked: Boolean, number: Int) {
+    val id = "11111111-0000-4000-8000-000000f000" + number.toString().padStart(2, '0')
+}
+
+private enum class LeavingKind(val database: String) {
+    TASK("tasks"),
+    EVENT("events"),
+    PAGE("pages"),
+    FILE("files"),
+    PERSON("people"),
+    COMPANY("companies"),
+    TRANSCRIPT("transcripts"),
+}
+
+/**
+ * A server with two shared projects the person is a member of and one item of [kind] in the first, which then leaves it
+ * as [fate] says. It answers as the real one does: a deleted item and one moved where the person cannot read it are
+ * `404`, one moved to their other project is `410 item_moved`.
+ */
+private class LeavingServer(val kind: LeavingKind) {
+    val port = ServerSocket(0).use { it.localPort }
+    val connections = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
+
+    @Volatile var fate: LeavingFate? = null
+
+    /** What the server answers for these paths, instead of its own answers. */
+    @Volatile var answers: Map<String, String> = emptyMap()
+
+    @Volatile var writesDown = false
+
+    /** Refuses every create for good, and has no item but the two it started with. */
+    @Volatile var refusesCreates = false
+
+    /** The id the next create is answered with, though writes are down. */
+    @Volatile var createsAs: String? = null
+
+    @Volatile var down = false
+
+    /** Answers the read of the item in the person's own place with a server error. */
+    @Volatile var homeDown = false
+
+    /** Holds the answer to the read of the item in the person's own place. */
+    @Volatile var homeGate: CompletableDeferred<Unit>? = null
+
+    /** The person's other project does not show them the item that moved into it. */
+    @Volatile var unreadableThere = false
+
+    /** Answers every read of an item with a server error. */
+    @Volatile var itemsDown = false
+
+    /** Each request but the upgrade of the socket, as `METHOD path`. */
+    val requests = CopyOnWriteArrayList<String>()
+
+    /** What the next connect answers for the first space. */
+    @Volatile var reset = false
+
+    @Volatile var named = false
+    val served = AtomicInteger()
+
+    private val title = "Secret ${kind.name}"
+
+    private fun item(id: String, name: String) =
+        """{"id":"$id","databaseId":"db-${kind.database}","properties":{"name":"$name"},""" +
+            """"relations":{},"links":{}}"""
+
+    private fun has(space: String, id: String): Boolean = when {
+        id != ITEM -> space == SPACE_A && (id == OTHER || !refusesCreates)
+        fate == null -> space == SPACE_A
+        fate == LeavingFate.MOVED_TO_PROJECT -> space == SPACE_B && !unreadableThere
+        fate == LeavingFate.MOVED_HOME -> space == ""
+        else -> false
+    }
+
+    /** How often the item itself was read in the first space. */
+    fun reads(id: String = ITEM) = requests.count { it == "GET /api/spaces/$SPACE_A/api/items/$id" }
+
+    private fun rows(space: String, row: (String, String) -> String) =
+        listOf(ITEM to title, OTHER to "Other").filter { has(space, it.first) }
+            .joinToString(",") { row(it.first, it.second) }
+
+    private fun list(path: String, space: String): String = when (path) {
+        "/api/schema" -> {
+            val databases = listOf("threads", "emails")
+                .joinToString(",") { """{"databaseId":"db-$it","key":"$it","name":"$it","properties":[]}""" }
+            """{"tenant":{"timezone":"UTC","today":"2026-12-29"},"databases":[$databases]}"""
+        }
+        "/api/databases/db-${kind.database}/query" -> """{"items":[${rows(space, ::item)}],"nextCursor":null}"""
+        "/api/databases/db-children/query" -> {
+            val target = if (has(space, ITEM)) """{"id":"$ITEM","title":"$title"}""" else ""
+            """{"items":[{"id":"$CHILD","databaseId":"db-children","properties":{"name":"Child"},""" +
+                """"relations":{"parent":[$target]},"links":{}}],"nextCursor":null}"""
+        }
+        "/api/calendar/timeline" -> {
+            val entries =
+                rows(space) { id, name -> """{"kind":"${kind.name.lowercase()}","id":"$id","title":"$name"}""" }
+            """{"timezone":"UTC","items":[$entries]}"""
+        }
+        "/api/databases/db-threads/query" ->
+            """{"items":[{"id":"$MAIL_ITEM","databaseId":"db-threads","properties":{},"relations":{}}]}"""
+        "/api/mail/threads" -> """{"threads":[{"threadId":"$THREAD"}]}"""
+        "/api/transcripts" -> {
+            val listed = rows(space) { id, name -> """{"id":"$id","displayName":"$name"}""" }
+            """{"transcripts":[$listed]}"""
+        }
+        else -> "{}"
+    }
+
+    @Suppress("CyclomaticComplexMethod", "ReturnCount") // A fake server's routes.
+    private fun answer(method: HttpMethod, path: String, space: String): Triple<HttpStatusCode, String, String?> {
+        answers[path]?.let { return Triple(HttpStatusCode.OK, it, null) }
+        val segments = path.split('/')
+        val id = segments.getOrNull(3).orEmpty()
+        val creates = createsAs.takeIf { method == HttpMethod.Post && path.endsWith("/items") }
+        if (creates != null) {
+            createsAs = null
+            return Triple(HttpStatusCode.Created, item(creates, "Made"), null)
+        }
+        if (method == HttpMethod.Post && path.endsWith("/items") && refusesCreates) {
+            return Triple(HttpStatusCode.BadRequest, """{"error":{"code":"validation_error"}}""", null)
+        }
+        if (method == HttpMethod.Post && path.endsWith("/items") && writesDown) {
+            return Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
+        }
+        if (!path.startsWith("/api/items/")) return Triple(HttpStatusCode.OK, list(path, space), null)
+        val movedTo = when (fate) {
+            LeavingFate.MOVED_TO_PROJECT -> "\"$SPACE_B\""
+            LeavingFate.MOVED_HOME -> "null"
+            LeavingFate.DELETED, LeavingFate.MOVED_OUT, null -> null
+        }
+        return when {
+            movedTo != null && id == ITEM && space == SPACE_A -> {
+                val body = """{"error":{"code":"item_moved","details":{"itemId":"$ITEM","spaceId":$movedTo}}}"""
+                Triple(HttpStatusCode.Gone, body, null)
+            }
+            itemsDown || (homeDown && space == "") -> Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
+            !has(space, id) -> Triple(HttpStatusCode.NotFound, """{"error":{"code":"not_found"}}""", null)
+            method == HttpMethod.Put && writesDown -> Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
+            path.endsWith("/page.md") -> Triple(HttpStatusCode.OK, "Secret text ${kind.name}\n", "\"v1\"")
+            path.endsWith("/related") -> {
+                val filter = """{"property":"parent","value":"$id"}"""
+                Triple(HttpStatusCode.OK, """[{"databaseId":"db-children","count":1,"filter":$filter}]""", null)
+            }
+            id == MAIL_ITEM -> Triple(HttpStatusCode.OK, """{"id":"$id","databaseId":"db-threads"}""", null)
+            else -> Triple(HttpStatusCode.OK, item(id, if (id == ITEM) title else "Other"), null)
+        }
+    }
+
+    private fun space(id: String) =
+        """{"id":"$id","role":"editor","timezone":"UTC","name":"S","locale":"en",""" +
+            """"project":{"id":"p-$id","name":"S"}}"""
+
+    private fun tenant(id: String): String {
+        val first = id == SPACE_A
+        val change = """{"scope":"item","databaseId":"db-${kind.database}","itemId":"$ITEM"}"""
+        val changes = if (first && named) change else ""
+        val listed = if (id == "personal") "null" else space(id)
+        return """{"tenant":"$id","space":$listed,"cursor":"5","reset":${first && reset},"changes":[$changes],""" +
+            """"schema":{"version":"v1","databases":[]},"error":null}"""
+    }
+
+    private val server = embeddedServer(CIO, port = port, host = "127.0.0.1") {
+        install(WebSockets)
+        intercept(ApplicationCallPipeline.Plugins) {
+            val full = call.request.path()
+            if (full == "/api/sync") return@intercept
+            served.incrementAndGet()
+            requests += "${call.request.httpMethod.value} $full"
+            val space = full.removePrefix("/api/spaces/").substringBefore('/').takeIf { full.length > 12 }
+            val path = if (full.startsWith("/api/spaces/")) full.substring(full.indexOf("/api/", 12)) else full
+            if (full == "/api/items/$ITEM") homeGate?.await()
+            val (status, body, etag) = when {
+                down -> Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
+                full == "/api/spaces" ->
+                    Triple(HttpStatusCode.OK, """{"spaces":[${space(SPACE_A)},${space(SPACE_B)}]}""", null)
+                full == "/api/sync/connect" -> {
+                    val tenants = listOf("personal", SPACE_A, SPACE_B).joinToString(",", transform = ::tenant)
+                    Triple(HttpStatusCode.OK, """{"tenants":[$tenants]}""", null)
+                }
+                full.startsWith("/api/spaces/") -> answer(call.request.httpMethod, path, space.orEmpty())
+                full.startsWith("/api/items/") -> answer(call.request.httpMethod, path, "")
+                full == "/api/app-modules" -> Triple(HttpStatusCode.OK, """{"modules":[]}""", null)
+                else -> Triple(HttpStatusCode.OK, "{}", null)
+            }
+            etag?.let { call.response.headers.append(HttpHeaders.ETag, it) }
+            call.respondText(body, ContentType.Application.Json, status)
+            finish()
+        }
+        routing {
+            webSocket("/api/sync") {
+                connections.send(this)
+                for (ignored in incoming) Unit
+            }
+        }
+    }.also { it.start(wait = false) }
+
+    fun stop() = server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
+}
+
+private class LeavingDevice(val directory: String, port: Int) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val storage = InMemorySessionStorage().apply { save(StoredSession("http://127.0.0.1:$port", "tok")) }
+    val layer = OfflineLayer(OfflineStore(directory), scope)
+    val api = AuthenticatedApi(ApiClient(), storage, offline = layer) {}
+    val socket = SyncSocket(api, SyncChanges(), scope, { 50L }, 50L, layer, PageChanges())
+
+    fun at(space: String) = api.inSpace(space)
+
+    suspend fun end() {
+        socket.stopAndJoin()
+        scope.cancel()
+    }
+}
+
+/** An item that left a shared project, through the real socket, offline layer and store. */
+internal class ItemLeftSpaceTest {
+    private val servers = mutableListOf<LeavingServer>()
+
+    @AfterTest fun tearDown() = servers.forEach { it.stop() }
+
+    @Test fun task() = table(LeavingKind.TASK)
+
+    @Test fun event() = table(LeavingKind.EVENT)
+
+    @Test fun `page item`() = table(LeavingKind.PAGE)
+
+    @Test fun file() = table(LeavingKind.FILE)
+
+    @Test fun person() = table(LeavingKind.PERSON)
+
+    @Test fun company() = table(LeavingKind.COMPANY)
+
+    @Test fun transcript() = table(LeavingKind.TRANSCRIPT)
+
+    private fun table(kind: LeavingKind) = runBlocking<Unit> {
+        val failed = mutableListOf<String>()
+        val server = LeavingServer(kind).also(servers::add)
+        for (fate in LeavingFate.entries - LeavingFate.MOVED_HOME) {
+            for (delivery in LeavingDelivery.entries) {
+                for (unsent in listOf(false, true)) {
+                    val row = "$kind x $fate x $delivery x unsent=$unsent"
+                    try {
+                        withTimeout(2 * WAIT_MILLIS) { case(server, fate, delivery, unsent) }
+                    } catch (error: AssertionError) {
+                        failed += "$row: ${error.message}"
+                    } catch (error: TimeoutCancellationException) {
+                        failed += "$row: ${error.stackTraceToString().take(3000)} ${server.requests.takeLast(30)}"
+                    }
+                }
+            }
+        }
+        assertTrue(failed.isEmpty(), "${failed.size} rows fail:\n${failed.joinToString("\n")}")
+    }
+
+    private fun listsOf(kind: LeavingKind): List<ApiRequest> {
+        val query = { database: String ->
+            ApiRequest(HttpMethod.Post, "/api/databases/$database/query", body = "{}")
+        }
+        val extra = when (kind) {
+            LeavingKind.TASK, LeavingKind.EVENT ->
+                ApiRequest(HttpMethod.Get, "/api/calendar/timeline", listOf("from" to "2026-12-01"))
+            LeavingKind.TRANSCRIPT -> ApiRequest(HttpMethod.Get, "/api/transcripts")
+            LeavingKind.PAGE, LeavingKind.FILE, LeavingKind.PERSON, LeavingKind.COMPANY -> null
+        }
+        return listOfNotNull(query("db-${kind.database}"), query("db-children"), extra)
+    }
+
+    private suspend fun AuthenticatedApi.send(request: ApiRequest) =
+        send(request.method, request.path, request.query, request.body)
+
+    private suspend fun LeavingServer.connected(): DefaultWebSocketServerSession =
+        withTimeout(WAIT_MILLIS) { connections.receive() }
+
+    /** Waits until the device asks for nothing more. */
+    private suspend fun LeavingServer.settled() = withTimeout(WAIT_MILLIS) {
+        do {
+            val before = served.get()
+            delay(SETTLED_MILLIS)
+        } while (served.get() != before)
+    }
+
+    private suspend fun case(server: LeavingServer, fate: LeavingFate, delivery: LeavingDelivery, unsent: Boolean) {
+        server.fate = null
+        server.writesDown = false
+        server.down = false
+        server.reset = false
+        server.named = false
+        server.requests.clear()
+        var device = LeavingDevice(newTestDirectory(), server.port)
+        try {
+            device.socket.start()
+            var session = server.connected()
+            server.settled()
+            val space = device.at(SPACE_A)
+            for (path in listOf("/api/items/$ITEM", "/api/items/$ITEM/related")) space.send(HttpMethod.Get, path)
+            listsOf(server.kind).forEach { space.send(it) }
+            val page = device.layer.pages.read(ITEM, SPACE_A)
+            if (unsent) {
+                server.writesDown = true
+                val document = (page as RepositoryResult.Content).value
+                val typed = document.markdown + "$UNSENT\n"
+                device.layer.pages.write(ITEM, typed, document.etag, document.markdown, SPACE_A)
+            }
+            when (delivery) {
+                LeavingDelivery.LIVE_FRAME -> {
+                    server.fate = fate
+                    session.send(Frame.Text(frameOf(server.kind, fate)))
+                }
+                LeavingDelivery.MISSED_FRAME -> {
+                    server.fate = fate
+                    server.named = fate == LeavingFate.DELETED
+                    server.reset = fate != LeavingFate.DELETED
+                    session.close()
+                    session = server.connected()
+                }
+                LeavingDelivery.APP_NOT_RUNNING -> {
+                    val directory = device.directory
+                    device.end()
+                    server.fate = fate
+                    device = LeavingDevice(directory, server.port)
+                    device.socket.start()
+                    session = server.connected()
+                }
+            }
+            device.dropped()
+            server.settled()
+            device.socket.stopAndJoin()
+            server.down = true
+            if (fate == LeavingFate.MOVED_TO_PROJECT) moved(device, unsent) else gone(device, server.kind, unsent)
+        } finally {
+            device.end()
+        }
+    }
+
+    /** Waits, a bounded time, for what a quiet server does not say has happened yet. */
+    private suspend fun eventually(happened: suspend () -> Boolean) = withTimeout(WAIT_MILLIS) {
+        while (!happened()) delay(20)
+    }
+
+    /** Waits until the device keeps nothing of the item in the first space: a quiet server does not say so. */
+    private suspend fun LeavingDevice.dropped() {
+        val account = accountKey(checkNotNull(api.session()))
+        eventually { !layer.store.keeps(account, ITEM, SPACE_A) }
+    }
+
+    /** A device that keeps what [keep] reads, whose socket is connected and has nothing left to ask. */
+    private suspend fun connectedDevice(
+        server: LeavingServer,
+        keep: suspend (LeavingDevice) -> Unit,
+    ): Pair<LeavingDevice, DefaultWebSocketServerSession> {
+        val device = LeavingDevice(newTestDirectory(), server.port)
+        device.socket.start()
+        val session = server.connected()
+        server.settled()
+        keep(device)
+        return device to session
+    }
+
+    private suspend fun LeavingServer.reconnect(
+        session: DefaultWebSocketServerSession,
+    ): DefaultWebSocketServerSession {
+        requests.clear()
+        session.close()
+        return connected().also { settled() }
+    }
+
+    private val ownRead = ApiRequest(HttpMethod.Get, "/api/items/$ITEM")
+
+    @Test fun `the one who moves an item to their own place keeps it there, at the latest after the next connect`() =
+        runBlocking<Unit> {
+            for (answered in listOf(true, false)) {
+                val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+                val query = listsOf(LeavingKind.TASK).first()
+                val (device, session) = connectedDevice(server) {
+                    it.at(SPACE_A).send(ownRead)
+                    it.at(SPACE_A).send(query)
+                    it.at(SPACE_A).send(query.copy(body = """{"limit":5}"""))
+                    it.layer.pages.read(ITEM, SPACE_A)
+                }
+                try {
+                    server.homeDown = !answered
+                    server.fate = LeavingFate.MOVED_HOME
+                    session.send(Frame.Text("""{"type":"spaces"}"""))
+                    server.settled()
+                    var current = session
+                    if (answered) device.dropped()
+                    if (!answered) {
+                        val account = accountKey(checkNotNull(device.api.session()))
+                        assertTrue(device.layer.store.keeps(account, ITEM, SPACE_A), "the old copies stay")
+                        server.homeDown = false
+                        current = server.reconnect(current)
+                        device.dropped()
+                    }
+                    device.layer.pages.read(ITEM, null)
+                    device.socket.stopAndJoin()
+                    server.down = true
+                    assertTrue("Secret" in device.api.send(ownRead).text(), "answered=$answered")
+                    val page = device.layer.pages.read(ITEM, null)
+                    assertTrue(page is RepositoryResult.Content && "Secret text" in page.value.markdown, "$page")
+                    assertTrue(device.at(SPACE_A).send(ownRead).unavailable(), "the old copy, answered=$answered")
+                    current.close()
+                } finally {
+                    device.end()
+                }
+            }
+        }
+
+    @Test fun `two kept lists that show the same items are asked about with one request`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val query = listsOf(LeavingKind.TASK).first()
+        val (device, session) = connectedDevice(server) {
+            it.at(SPACE_A).send(query)
+            it.at(SPACE_A).send(query.copy(body = """{"limit":5}"""))
+        }
+        try {
+            server.reset = true
+            server.reconnect(session)
+
+            val path = "/api/spaces/$SPACE_A"
+            eventually { "POST $path${query.path}" in server.requests }
+            server.settled()
+            val asked = server.requests.filter { "/databases/" in it || "/api/items/" in it }
+            assertEquals(1, asked.count { it == "POST $path${query.path}" }, "$asked")
+            assertEquals(0, server.reads() + server.reads(OTHER), "$asked")
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `an item kept only by its own answer is read once and a catch-up that names nothing asks nothing`() =
+        runBlocking<Unit> {
+            val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+            val (device, session) = connectedDevice(server) { it.at(SPACE_A).send(ownRead) }
+            try {
+                val quiet = server.reconnect(session)
+                assertEquals(0, server.reads())
+
+                server.reset = true
+                server.reconnect(quiet)
+                eventually { server.reads() > 0 }
+                server.settled()
+                assertEquals(1, server.reads(), "${server.requests}")
+            } finally {
+                device.end()
+            }
+        }
+
+    @Test fun `a read that fails leaves everything and the next connect asks again`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val (device, session) = connectedDevice(server) { it.at(SPACE_A).send(ownRead) }
+        try {
+            val account = accountKey(checkNotNull(device.api.session()))
+            server.fate = LeavingFate.MOVED_OUT
+            server.itemsDown = true
+            server.reset = true
+            val second = server.reconnect(session)
+            eventually { server.reads() > 0 }
+            assertEquals(1, server.reads())
+            assertTrue(device.layer.store.keeps(account, ITEM, SPACE_A))
+
+            server.itemsDown = false
+            server.reset = false
+            server.reconnect(second)
+            device.dropped()
+            assertEquals(1, server.reads())
+            assertTrue(!device.layer.store.keeps(account, ITEM, SPACE_A))
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `an item that moved where the person cannot read it is removed from both places`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val (device, session) = connectedDevice(server) {
+            it.at(SPACE_A).send(ownRead)
+            it.layer.pages.read(ITEM, SPACE_A)
+        }
+        try {
+            server.unreadableThere = true
+            server.fate = LeavingFate.MOVED_TO_PROJECT
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            device.dropped()
+            eventually { device.api.moves.unsettled.isEmpty() }
+
+            val account = accountKey(checkNotNull(device.api.session()))
+            assertTrue(!device.layer.store.keeps(account, ITEM, SPACE_B), "${server.requests}")
+            assertEquals(emptySet(), device.api.moves.unsettled)
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `a move that got no answer is settled by the old place saying it has nothing`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val (device, session) = connectedDevice(server) {
+            it.at(SPACE_A).send(ownRead)
+            it.layer.pages.read(ITEM, SPACE_A)
+        }
+        try {
+            server.homeDown = true
+            server.fate = LeavingFate.MOVED_HOME
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            server.settled()
+
+            server.homeDown = false
+            server.fate = LeavingFate.MOVED_OUT
+            server.reset = true
+            server.reconnect(session)
+            device.dropped()
+            eventually { device.api.moves.unsettled.isEmpty() }
+
+            val account = accountKey(checkNotNull(device.api.session()))
+            assertTrue(!device.layer.store.keeps(account, ITEM, SPACE_A), "${server.requests}")
+            assertTrue(!device.layer.store.keeps(account, ITEM, null), "${server.requests}")
+            assertEquals(emptySet(), device.api.moves.unsettled)
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `an item that came back while it was read elsewhere keeps its copies`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val (device, session) = connectedDevice(server) {
+            it.at(SPACE_A).send(ownRead)
+            it.layer.pages.read(ITEM, SPACE_A)
+        }
+        try {
+            val gate = CompletableDeferred<Unit>().also { server.homeGate = it }
+            server.fate = LeavingFate.MOVED_HOME
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            eventually { "GET /api/items/$ITEM" in server.requests }
+            server.fate = null
+            device.api.moved(ITEM, null, MovedTo(SPACE_A))
+            gate.complete(Unit)
+            server.settled()
+
+            val account = accountKey(checkNotNull(device.api.session()))
+            assertTrue(device.layer.store.keeps(account, ITEM, SPACE_A), "${server.requests}")
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `a mail item is not asked about`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val (device, session) = connectedDevice(server) {
+            it.at(SPACE_A).send(HttpMethod.Post, "/api/databases/db-threads/query", body = "{}")
+            it.at(SPACE_A).send(HttpMethod.Get, "/api/items/$MAIL_ITEM")
+            it.at(SPACE_A).send(HttpMethod.Get, "/api/mail/threads")
+            it.at(SPACE_A).send(HttpMethod.Get, "/api/items/$THREAD")
+        }
+        try {
+            server.requests.clear()
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            server.settled()
+
+            assertEquals(0, server.reads(MAIL_ITEM) + server.reads(THREAD), "${server.requests}")
+        } finally {
+            device.end()
+        }
+    }
+
+    /** The kept mail answers carrying [fields], and one item answer that names every one of them. */
+    private fun mailAnswers(fields: List<MailAnswerId>): Map<String, String> {
+        val id = fields.associate { it.field to it.id }
+        fun of(field: String) = "\"${id.getValue(field)}\""
+        val message = """{"emailId":${of("messages[].emailId")},"attachments":[{""" +
+            """"fileItemId":${of("messages[].attachments[].fileItemId")},""" +
+            """"project":{"id":${of("messages[].attachments[].project.id")}}}]}"""
+        val task = """{"id":${of("tasks[].id")},"project":{"id":${of("tasks[].project.id")}},""" +
+            """"people":[{"id":${of("tasks[].people[].id")}}]}"""
+        val source = """{"kind":"item","itemId":${of("links.company.sources[].itemId")}}"""
+        val conversation = """{"threadId":${of("threadId")},"itemId":${of("itemId")},""" +
+            """"messages":[$message],"tasks":[$task],"projects":[{"id":${of("projects[].id")}}],""" +
+            """"project":{"id":${of("project.id")}},"company":{"id":${of("company.id")}},""" +
+            """"senderPerson":{"id":${of("senderPerson.id")}},""" +
+            """"lastSender":{"personId":${of("lastSender.personId")}},""" +
+            """"links":{"company":{"sources":[$source]}},""" +
+            """"spaceProjects":[{"projectId":${of("spaceProjects[].projectId")}}],""" +
+            """"suggestedProject":{"projectId":${of("suggestedProject.projectId")}},""" +
+            """"mailboxes":[{"id":${of("mailboxes[].id")}}]}"""
+        val references = fields.joinToString(",") { """{"id":"${it.id}","title":"t"}""" }
+        return mapOf(
+            "/api/mail/threads" to """{"threads":[{"threadId":${of("threads[].threadId")}}]}""",
+            "/api/mail/threads/$THREAD" to conversation,
+            "/api/mail/messages/$MAIL_ITEM/content" to """{"emailId":${of("emailId")}}""",
+            "/api/mail/threads/facets" to """{"projects":[{"id":${of("facets projects[].id")}}]}""",
+            "/api/items/$NAMING" to
+                """{"id":"$NAMING","databaseId":"db-children","relations":{"parent":[$references]}}""",
+        )
+    }
+
+    /** Every field of the server's mail answers that carries the id of an item or of a conversation. */
+    @Test fun `of the ids a kept mail answer carries, only those of the mail itself are not asked about`() =
+        runBlocking<Unit> {
+            val fields = listOf(
+                "threads[].threadId" to false,
+                "threadId" to false,
+                "itemId" to false,
+                "messages[].emailId" to false,
+                "emailId" to false,
+                "tasks[].id" to true,
+                "tasks[].project.id" to true,
+                "tasks[].people[].id" to true,
+                "projects[].id" to true,
+                "project.id" to true,
+                "company.id" to true,
+                "senderPerson.id" to true,
+                "lastSender.personId" to true,
+                "links.company.sources[].itemId" to true,
+                "messages[].attachments[].fileItemId" to true,
+                "messages[].attachments[].project.id" to true,
+                "spaceProjects[].projectId" to true,
+                "suggestedProject.projectId" to true,
+                "mailboxes[].id" to true,
+                "facets projects[].id" to true,
+            ).mapIndexed { number, (field, asked) -> MailAnswerId(field, asked, number) }
+            val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+            server.answers = mailAnswers(fields)
+            val (device, session) = connectedDevice(server) { kept ->
+                server.answers.keys.forEach { kept.at(SPACE_A).send(HttpMethod.Get, it) }
+            }
+            try {
+                server.requests.clear()
+                session.send(Frame.Text("""{"type":"spaces"}"""))
+                server.settled()
+
+                assertEquals(
+                    fields.associate { it.field to it.asked },
+                    fields.associate { it.field to (server.reads(it.id) > 0) },
+                    "${server.requests}",
+                )
+            } finally {
+                device.end()
+            }
+        }
+
+    @Test fun `an id the device made up is not asked about, before and after its item is created`() =
+        runBlocking<Unit> {
+            for (created in listOf(false, true)) {
+                val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+                val (device, session) = connectedDevice(server) { }
+                try {
+                    server.down = true
+                    server.writesDown = true
+                    val create = suspend {
+                        device.at(SPACE_A).send(
+                            HttpMethod.Post,
+                            "/api/databases/db-tasks/items",
+                            body = """{"properties":{"name":"Made"}}""",
+                        )
+                    }
+                    val made = checkNotNull(parseJsonObject((create() as ApiResponse.Success).body)?.text("id"))
+                    device.layer.pages.write(made, "Typed", "", "", SPACE_A)
+                    // The second create gets no answer, so the replay stops with the page still under the made id.
+                    create()
+                    if (created) server.createsAs = CREATED
+                    server.down = false
+                    server.itemsDown = true
+                    server.reset = true
+                    val current = server.reconnect(session)
+                    server.reconnect(current)
+                    eventually { server.createsAs == null }
+                    server.settled()
+
+                    assertEquals(0, server.reads(made), "created=$created ${server.requests}")
+                    assertEquals(null, server.createsAs, "the create was not sent")
+                } finally {
+                    device.end()
+                }
+            }
+        }
+
+    @Test fun `an id whose create was refused is not asked about and its typed text stays listed`() =
+        runBlocking<Unit> {
+            val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+            val (device, session) = connectedDevice(server) { }
+            try {
+                server.down = true
+                server.writesDown = true
+                val created = device.at(SPACE_A).send(
+                    HttpMethod.Post,
+                    "/api/databases/db-tasks/items",
+                    body = """{"properties":{"name":"Made"}}""",
+                )
+                val made = checkNotNull(parseJsonObject((created as ApiResponse.Success).body)?.text("id"))
+                device.layer.pages.write(made, UNSENT, "", "", SPACE_A)
+                device.socket.keepsNamesOf(setOf(SpaceItem(SPACE_A, made)))
+                server.refusesCreates = true
+                server.down = false
+                server.reset = true
+                val account = accountKey(checkNotNull(device.api.session()))
+                val queue = suspend { checkNotNull(device.layer.store.queue.state(account)) }
+                val current = server.reconnect(session)
+                eventually { queue().writes.isEmpty() }
+                server.reconnect(current)
+
+                assertEquals(0, server.reads(made), "${server.requests}")
+                assertEquals(1, queue().failures.count { UNSENT in it.writtenText().orEmpty() }, "refused texts")
+            } finally {
+                device.end()
+            }
+        }
+
+    private fun frameOf(kind: LeavingKind, fate: LeavingFate): String = if (fate == LeavingFate.DELETED) {
+        """{"spaceId":"$SPACE_A","type":"invalidate","scope":"item","databaseId":"db-${kind.database}",""" +
+            """"itemId":"$ITEM","op":"delete","updatedAt":"2026-12-29T10:00:00Z"}"""
+    } else {
+        """{"type":"spaces"}"""
+    }
+
+    private fun ApiResponse.unavailable(): Boolean =
+        this is ApiResponse.Failure && kind.name in setOf("NOT_FOUND", "UNAVAILABLE")
+
+    private fun ApiResponse.text(): String = (this as? ApiResponse.Success)?.body.orEmpty()
+
+    private suspend fun gone(device: LeavingDevice, kind: LeavingKind, unsent: Boolean) {
+        val space = device.at(SPACE_A)
+        val title = "Secret ${kind.name}"
+        for (path in listOf("/api/items/$ITEM", "/api/items/$ITEM/related")) {
+            val answer = space.send(HttpMethod.Get, path)
+            assertTrue(answer.unavailable(), "$path is answered ${answer.text()}")
+        }
+        val page = device.layer.pages.read(ITEM, SPACE_A)
+        assertTrue(page !is RepositoryResult.Content, "the page is answered")
+        listsOf(kind).forEach { list ->
+            val body = space.send(list).text()
+            val stays = if (list.path == "/api/databases/db-children/query") "Child" else "Other"
+            assertTrue(stays in body && title !in body, "${list.path} is answered $body")
+        }
+        val account = accountKey(checkNotNull(device.api.session()))
+        val queue = checkNotNull(device.layer.store.queue.state(account))
+        val holding = File(device.directory).walkTopDown().filter { it.isFile && !it.name.startsWith("queue") }
+            .filter { file -> file.readText().let { title in it || "Secret text" in it || UNSENT in it } }
+            .map { it.name }.toList()
+        assertEquals(emptyList(), holding, "files holding the item")
+        val listed = queue.failures.count { UNSENT in it.writtenText().orEmpty() }
+        assertEquals(if (unsent) 1 else 0, listed, "refused texts")
+    }
+
+    private suspend fun moved(device: LeavingDevice, unsent: Boolean) {
+        val there = device.at(SPACE_B).send(HttpMethod.Get, "/api/items/$ITEM")
+        assertTrue("Secret" in there.text(), "the item does not answer in the new space")
+        val page = device.layer.pages.read(ITEM, SPACE_B)
+        val text = (page as? RepositoryResult.Content)?.value?.markdown.orEmpty()
+        assertTrue("Secret text" in text, "the page does not answer in the new space: $page")
+        assertEquals(unsent, UNSENT in text, "the unsent text in the new space")
+        val here = device.at(SPACE_A).send(HttpMethod.Get, "/api/items/$ITEM")
+        assertTrue(here.unavailable(), "the item still answers in the old space: ${here.text()}")
+    }
+}

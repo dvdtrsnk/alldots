@@ -182,9 +182,29 @@ class AuthenticatedApi(
      */
     internal val goneItems: Flow<SpaceItem> get() = spaces.goneItems.asSharedFlow()
 
-    /** The server says that the item [itemId] of [space] is gone. */
-    internal fun itemGone(space: String, itemId: String) {
-        if (moves.tenantOf(itemId, space) == space) spaces.goneItems.tryEmit(SpaceItem(space, itemId))
+    /**
+     * The server says that the item [itemId] of [space] is gone: it is removed from the device
+     * ([OfflineLayer.removeItem]) and the screens are told. An item known to have moved is not told, and is removed
+     * only for [refused], a `404` of its read in [space]: a frame of the tenant it left says nothing of its copies. Such
+     * a `404` of an item whose move is not settled settles it, as the copies taken along are still to be judged.
+     */
+    internal suspend fun itemGone(space: String, itemId: String, refused: Boolean = false) {
+        val here = moves.tenantOf(itemId, space) == space
+        if (!here && !refused) return
+        // Whoever asked may be gone by now; the screens still have to be told what the device removes.
+        withContext(NonCancellable) {
+            val account = storage.load()?.let(::accountKey)
+            val item = SpaceItem(space, itemId)
+            val layer = offline
+            if (account != null && layer != null) {
+                layer.removeItem(account, itemId, space)
+                if (item in moves.unsettled) {
+                    val to = moves.tenantOf(itemId, space)
+                    layer.launch { personal.settleMove(account, item, to) }
+                }
+            }
+            if (here) spaces.goneItems.tryEmit(item)
+        }
     }
 
     /** The name of the project of a space of [goneSpaces]; the device has forgotten everything else of it. */
@@ -201,20 +221,77 @@ class AuthenticatedApi(
      * The item [itemId] of the tenant [from] is in [to]. News of it moves what the device keeps of the item and, for a
      * space the device does not know yet, reads the list of the spaces again behind the request that told it: the list
      * is read through this api, so a request cannot wait for it. With [told], a move known before is told once more.
+     * An item that left a space is settled behind the request too ([settleMove]), when the move is news or something
+     * of it is still to be removed there.
      */
     internal suspend fun moved(itemId: String, from: String?, to: MovedTo, told: Boolean = false): Unit =
         // A move is news once, so a caller that goes away between recording and applying it would leave it unapplied.
         withContext(NonCancellable) {
             val news = moves.moved(itemId, from, to.space)
+            to.space?.let { moves.cameBack(SpaceItem(it, itemId)) }
             if (!news && told && from != to.space) moves.told(itemId, from, to.space)
             val layer = offline
-            val account = if (news) storage.load()?.let(::accountKey) else null
+            val account = storage.load()?.let(::accountKey)
             if (layer != null && account != null) {
-                layer.itemMoved(account, itemId, from, to.space)
-                val space = to.space
-                if (space != null && spaces.active?.contains(space) != true) layer.launch { spaces.refresh() }
+                // Asked before the move is applied, which takes the page along.
+                val left = from?.takeIf { it != to.space }?.takeIf {
+                    news || SpaceItem(it, itemId) in moves.unsettled || layer.store.keeps(account, itemId, it)
+                }
+                if (news) {
+                    layer.itemMoved(account, itemId, from, to.space)
+                    val space = to.space
+                    if (space != null && spaces.active?.contains(space) != true) layer.launch { spaces.refresh() }
+                }
+                if (left != null) layer.launch { personal.settleMove(account, SpaceItem(left, itemId), to.space) }
             }
         }
+
+    /**
+     * Reads the item of [item], which moved to the tenant [to], once there, so that the device keeps it in that tenant,
+     * and then removes it from the space it left. A `404` there means the person cannot read it there either: it is
+     * removed from both. Any other answer leaves the old copies, to be asked about again ([KeptMoves.unsettled]).
+     */
+    private suspend fun settleMove(account: String, item: SpaceItem, to: String?) {
+        val layer = offline ?: return
+        if (!moves.settling(item)) return
+        var settled = false
+        try {
+            val there = to?.let { inSpace(it) } ?: this
+            val answer = there.readKept("/api/items/${item.itemId.encodeURLPathPart()}")
+            val unreadable = (answer as? ApiResponse.Failure)?.status == NOT_FOUND_STATUS
+            if ((answer is ApiResponse.Success || unreadable) && storage.load()?.let(::accountKey) == account) {
+                if (unreadable) layer.removeItem(account, item.itemId, to)
+                // An item that came back meanwhile is in its space again.
+                if (moves.tenantOf(item.itemId, item.space) != item.space) {
+                    layer.removeItem(account, item.itemId, item.space)
+                }
+                settled = true
+            }
+        } finally {
+            moves.settleEnded(item, settled)
+        }
+    }
+
+    /**
+     * Sends a read and keeps what the server answers as any read does, without answering from what is kept. A `401`
+     * signs the window out, as for [send].
+     */
+    internal suspend fun readKept(
+        path: String,
+        method: HttpMethod = HttpMethod.Get,
+        query: List<Pair<String, String>> = emptyList(),
+        body: String? = null,
+        requestTimeoutMillis: Long? = null,
+    ): ApiResponse {
+        val stored = storage.load()
+        val session = stored.servedFor(spaceId, method, path) ?: return refusalOf(stored)
+        val request = ApiRequest(
+            method, path, query, body, requestTimeoutMillis = requestTimeoutMillis, space = spaceId,
+        )
+        val response = offline?.readKept(session, request) { transmit(session, it) } ?: transmit(session, request)
+        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
+        return response
+    }
 
     /**
      * The app modules the signed-in account has switched off, as the windows of the process last learned the list,
@@ -454,7 +531,9 @@ class AuthenticatedApi(
         spaces.refreshAfter(response.status, asked)
         // A space the person lost, or whose project came back, answers `404` too: its items are not told as gone.
         val missing = itemReadBy(request).takeIf { response.status == NOT_FOUND_STATUS && answered == null }
-        if (missing != null && asked != null && spaces.active?.contains(asked) == true) itemGone(asked, missing)
+        if (missing != null && asked != null && spaces.active?.contains(asked) == true) {
+            itemGone(asked, missing, refused = true)
+        }
     }
 
     /** Uploads [body] as the raw body of a `POST`; its media type is the `Content-Type` of the request. */

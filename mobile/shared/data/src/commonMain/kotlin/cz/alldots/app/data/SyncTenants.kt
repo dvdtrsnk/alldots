@@ -16,7 +16,7 @@ internal class SyncTenants(
     private val changes: SyncChanges,
     private val offline: OfflineLayer?,
     private val timeoutMillis: Long,
-    private val named: NamedItems,
+    private val sweep: ItemSweep,
 ) {
     private val positions = SyncPositions(api, offline, timeoutMillis)
 
@@ -43,8 +43,8 @@ internal class SyncTenants(
         positions.retain(spaces)
         val caught = tenants.associate { it.space to positions.changeOf(it, askedBy) }
         dropMail(caught)
-        named.caughtUp(caught)
         offline?.connected(caught.getValue(null).change, spaces.map { caught.getValue(it).change })
+        sweep.caughtUp(caught)
         caught.values.forEach { it.applied() }
         databaseKeys.clear()
         tenants.forEach { databaseKeys[it.space] = it.caughtUp?.databaseKeys ?: readDatabaseKeys(it.space) }
@@ -63,8 +63,8 @@ internal class SyncTenants(
         val personal = positions.catchUp(null)
         val shared = spaces.map { positions.catchUp(it) }
         dropMail(spaces.zip(shared).toMap())
-        named.caughtUp(spaces.zip(shared).toMap())
         offline?.connected(personal.change, shared.map { it.change })
+        sweep.caughtUp(spaces.zip(shared).toMap())
         (listOf(personal) + shared).forEach { it.applied() }
         databaseKeys.clear()
         (listOf(null) + spaces).forEach { space -> databaseKeys[space] = readDatabaseKeys(space) }
@@ -106,6 +106,7 @@ internal class SyncTenants(
     suspend fun followSpaces(): Boolean {
         val spaces = api.spaces.refresh(requestTimeoutMillis = timeoutMillis) ?: return false
         offline?.connected(KeptChange.Everything)
+        sweep.spacesChanged(spaces)
         raiseEveryTopic(spaces.sorted())
         return true
     }

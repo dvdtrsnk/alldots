@@ -41,6 +41,7 @@ import cz.alldots.app.data.MergedOverviewRepository
 import cz.alldots.app.data.MergedTaskRepository
 import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.data.OfflineWarmup
+import cz.alldots.app.data.RecordingOutbox
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SyncSocket
 import cz.alldots.app.data.WarmupMerge
@@ -188,6 +189,10 @@ class HomeSDK(
         offline = offline,
     )
 
+    // The takes of shared spaces the device keeps; what is the person's own of them goes out through this window.
+    private val recordingOutbox: RecordingOutbox? =
+        offline?.let(RecordingOutbox::of)?.also { it.attach(auth.api) }
+
     private val threadLists: MailThreadListCache =
         cacheDirectory?.let { FileMailThreadListCache(it, auth.api) } ?: NoMailThreadListCache()
 
@@ -311,6 +316,7 @@ class HomeSDK(
                 playerSeats,
                 spaceZones,
                 shared,
+                recordingOutbox,
             )
             if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created))) &&
                 auth.api.spaceEpoch(spaceId) == epoch

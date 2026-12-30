@@ -16,7 +16,11 @@ struct MeetingScreen: View {
     @StateObject var recorder: RecorderViewModel
 
     // MARK: - State
-    @State var draft = ""
+    @State var draft = MeetingTaskDraft()
+    /// How many new tasks were sent; a change of it waits for the answer to the last one.
+    @State var sentTasks = 0
+    /// The [sentTasks] whose answer was taken, so that a page that appears again takes none twice.
+    @State private var settledTasks = 0
     @State var importing = false
 
     // MARK: - Init
@@ -59,9 +63,17 @@ struct MeetingScreen: View {
             } message: {
                 Text(FailureKind.message(for: viewModel.state.writeFailure?.kind))
             }
+            .tellsOwnPlace(recorder)
+            .task(id: sentTasks) {
+                guard sentTasks > settledTasks else { return }
+                let refused = await viewModel.refusedTask()
+                guard !Task.isCancelled else { return }
+                draft.takeBack(refused)
+                settledTasks = sentTasks
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.meetingScreen)
-            .holdsScreen(recorder.state.phase != .idle || importing || !draft.isEmpty)
+            .holdsScreen(recorder.state.phase != .idle || importing || !draft.text.isEmpty)
             .tellsScreenWrites { [viewModel] in viewModel.isWriting }
             .task { await viewModel.observe() }
             .task { await recorder.observe { viewModel.send(.refresh) } }

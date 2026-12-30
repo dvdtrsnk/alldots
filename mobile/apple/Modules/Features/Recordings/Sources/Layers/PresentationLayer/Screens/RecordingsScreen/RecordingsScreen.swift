@@ -50,6 +50,7 @@ struct RecordingsScreen: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie]) { result in
                 if case .success(let url) = result { recorder.sendImport(of: url) }
             }
+            .tellsOwnPlace(recorder)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.recordingsScreen)
             .holdsScreen(recorder.state.phase != .idle || importing)

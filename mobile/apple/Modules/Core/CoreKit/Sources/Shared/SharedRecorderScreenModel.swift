@@ -53,7 +53,8 @@ extension SharedRecorderScreenModel {
             problem: state.problem.map(problem),
             failure: state.failure.map(FailureKind.init),
             busy: state.busy,
-            canRetry: state.canRetry
+            canRetry: state.canRetry,
+            ownPlace: state.ownPlace
         )
     }
 
