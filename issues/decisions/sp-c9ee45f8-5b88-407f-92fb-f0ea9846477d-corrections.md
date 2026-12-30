@@ -58,6 +58,16 @@ Exact changes: `Blocked by` gains sp-cb270702-5e12-4c3a-a68b-ae245c01c00e and sp
 
 Exact changes: `Blocked by` gains sp-8b503ceb-c8c6-4339-94db-d88fb3c5b2c8.
 
+## Typing through the end of a sharing (2026-12-30, request 200)
+
+**Question.** The trial saw a paragraph doubled and a space lost while a person typed over the end of a sharing. A test proved the cause on the device: an older copy of the page, kept under the other address, is merged as if it were newer. What waits, and where is it repaired?
+
+**Rejected.** To change `NoteMerge` so that a block without a place goes to the end: two texts typed into a blank page have an order that is decided and tested, and a wrong base would still drop the blocks between. To send the version of the page from the server as a number: the device can tell the order of its own copies. To remove every other copy when a page is kept: a copy may hold a text the server does not have. To go on without the repair: a typed page can lose its other blocks.
+
+**Decision.** This issue waits for sp-25a76bc4-79d3-4c9a-9e40-8b10a3ec013a, which repairs the rule in shared Kotlin for iPhone, iPad, Mac and Android. What only the native editor can show, this trial walks by hand on the Mac and on the iPhone, with a device whose app data is new.
+
+Exact changes: `Blocked by` gains sp-25a76bc4-79d3-4c9a-9e40-8b10a3ec013a.
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -66,3 +76,4 @@ Actor of *The task an editor makes from their own conversation*: the same, 2026-
 Actor of *The order that is taken back in the task list*: the same, 2026-12-30.
 Actor of *The findings of the first trial*: the same, 2026-12-30.
 Actor of *The numbers of the sheet before sharing*: the same, 2026-12-30.
+Actor of *Typing through the end of a sharing*: the same, 2026-12-30.
