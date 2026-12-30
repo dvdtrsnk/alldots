@@ -157,6 +157,25 @@ the thread of this issue: it is a line in the handover with its reason.
 
 - `**Blocked by:**`: sp-25c0e6fd-5310-4c4a-8d36-abd4fb55f0cd was added at the end of the line.
 
+## A second issue this one does not wait for (2026-12-30, request 194)
+
+**Question.** The trial by hand found that an editor who added a conversation of their own to a shared project is refused when they make a task from it, or copy an attachment, though the app offers it. It became sp-cd398c7d-29fe-435b-98d8-64af445434a1, an issue of this epic. Does this issue wait for it?
+
+**Rejected.** Waiting: nothing is lost or doubled, nobody sees what they may not, and the same editor can make the task from the copy of the conversation in the project. A limit: the app offers what the server refuses, with a sentence that is not true.
+
+**Decision.** The controller decided that it does not wait and names the issue as open, like sp-71dc7fe4-e709-445b-aac2-ad81466263f5. sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d waits for it.
+
+**Exact changes**
+
+- Context: `````sp-71dc7fe4-e709-445b-aac2-ad81466263f5 is not one of them: it may still be open, and the handover names it.````` became
+  `````sp-71dc7fe4-e709-445b-aac2-ad81466263f5 and sp-cd398c7d-29fe-435b-98d8-64af445434a1 are not among them: they may still be open, and the handover names them.`````
+- Task, step 6: `````When no issue of step 5 is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5, which this issue does not wait for, write the handover: the result per point with its evidence, the reviews, the limits, and sp-71dc7fe4-e709-445b-aac2-ad81466263f5 by name with its state.````` became
+  `````When no issue of step 5 is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5 and sp-cd398c7d-29fe-435b-98d8-64af445434a1, which this issue does not wait for, write the handover: the result per point with its evidence, the reviews, the limits, and these two by name with their state.`````
+- Acceptance criteria: `````The one exception is sp-71dc7fe4-e709-445b-aac2-ad81466263f5, which blocks sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d instead.````` became
+  `````The two exceptions are sp-71dc7fe4-e709-445b-aac2-ad81466263f5 and sp-cd398c7d-29fe-435b-98d8-64af445434a1, which block sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d instead.`````
+- Acceptance criteria: `````no issue of the epic is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5, if it is not closed by then, and````` became
+  `````no issue of the epic is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5 and sp-cd398c7d-29fe-435b-98d8-64af445434a1, if they are not closed by then, and`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26.
@@ -172,3 +191,5 @@ Actor of *An issue this one does not wait for*: the same, 2026-12-30.
 Actor of *Cells that no test proves*: the same, 2026-12-30.
 
 Actor of *Semp cannot read a recording of the person's own*: the same, 2026-12-30.
+
+Actor of *A second issue this one does not wait for*: the same, 2026-12-30.
