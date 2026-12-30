@@ -1,6 +1,8 @@
+import type { SempChangeEdit, SempRecordedChange } from "@alldots/shared";
 import type { AgentRunEventRow } from "../agentRuns/agentRunEventsStore.js";
 import { boundValue } from "../agentRuns/agentRunStepPages.js";
 import type { SempReplyTargets } from "./sempReplyTargets.js";
+import { mergeRecordedChanges } from "./sempRecordedChanges.js";
 import {
   pairSempToolCalls,
   sempToolCallApprovalRequestId,
@@ -28,6 +30,12 @@ export interface SempReplyChange {
   before?: Record<string, unknown>;
   /** The card a `revised` change belongs to; no mapping sets it yet. */
   proposalId?: string;
+  /** What to draw and undo, absent for content that may not be kept. */
+  edit?: SempChangeEdit;
+  /** When the person undid this entry. */
+  revertedAt?: string;
+  /** Why the undo left part of it in place. */
+  revertConflict?: "changedSince" | "notRevertible";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -136,26 +144,12 @@ const CHANGE_MAPPINGS: Readonly<Record<string, ChangeMapping>> = {
   "relation.delete": relationChange,
 };
 
-/**
- * Keys are united and each keeps the `before` of its first change. A created item stays `created` with no
- * `before`; any other takes the kind of its last change.
- */
-function mergeChanges(first: SempReplyChange, next: SempReplyChange): SempReplyChange {
-  const created = first.change === "created";
-  const keys = new Set(first.changedKeys);
-  const before: Record<string, unknown> = { ...first.before };
-  for (const key of next.changedKeys) {
-    if (!keys.has(key) && next.before !== undefined && Object.hasOwn(next.before, key)) before[key] = next.before[key];
-    keys.add(key);
-  }
-  return {
-    itemId: first.itemId,
-    databaseId: first.databaseId,
-    ...(first.spaceId === undefined ? {} : { spaceId: first.spaceId }),
-    change: created && next.change !== "deleted" ? "created" : next.change,
-    changedKeys: [...keys],
-    ...(!created && Object.keys(before).length > 0 ? { before } : {}),
-  };
+/** A call that recorded its writes is taken from them; the mappings below cover the calls that recorded nothing. */
+function recordedChanges(call: SempToolCall, targets: SempReplyTargets): SempReplyChange[] {
+  return (call.result?.details?.edits ?? []).map((change) => {
+    const spaceId = targets.items.get(change.itemId)?.spaceId;
+    return { ...change, ...(spaceId === undefined ? {} : { spaceId }) };
+  });
 }
 
 /** One entry per item in order of first change; `[]` when nothing changed. */
@@ -163,14 +157,17 @@ export function projectSempReplyChanges(input: {
   events: readonly AgentRunEventRow[];
   targets: SempReplyTargets;
 }): SempReplyChange[] {
-  const merged = new Map<string, SempReplyChange>();
+  const changes: SempReplyChange[] = [];
   for (const call of pairSempToolCalls(input.events)) {
-    const mapping = call.operation === undefined ? undefined : CHANGE_MAPPINGS[call.operation];
-    if (!mapping || call.result === null || call.failed || sempToolCallApprovalRequestId(call) !== undefined) continue;
-    const change = mapping(call, input.targets);
-    if (!change) continue;
-    const earlier = merged.get(change.itemId);
-    merged.set(change.itemId, earlier ? mergeChanges(earlier, change) : change);
+    if (call.operation === undefined || call.result === null || call.failed) continue;
+    if (sempToolCallApprovalRequestId(call) !== undefined) continue;
+    const recorded = recordedChanges(call, input.targets);
+    if (recorded.length > 0) {
+      changes.push(...recorded);
+      continue;
+    }
+    const change = CHANGE_MAPPINGS[call.operation]?.(call, input.targets);
+    if (change) changes.push(change);
   }
-  return [...merged.values()];
+  return mergeRecordedChanges(changes as (SempReplyChange & SempRecordedChange)[]);
 }

@@ -1,0 +1,273 @@
+/**
+ * What one reply changed in one item, drawn on demand, and the undo of everything a reply changed. Both read the
+ * entries stored on the message and reach a shared project as the member the person is now.
+ */
+import type { Pool, PoolClient } from "pg";
+import { readPageBlocks } from "@alldots/block-model";
+import type { SempChangeReview, SempRevertResult } from "@alldots/shared";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
+import { getDatabase } from "../chokePoint/databasesStore.js";
+import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
+import { listPropertiesByDatabase, listPropertiesByIds } from "../chokePoint/propertiesStore.js";
+import { withTransaction } from "../db/pool.js";
+import { loadDocWithClient } from "../docs/docPersistence.js";
+import { getDocByItemId } from "../docs/docsStore.js";
+import { isSensitiveItemContent } from "../docs/sensitiveItemContent.js";
+import { ChokePointError, ForbiddenError, NotFoundError } from "../errors.js";
+import { publishSempThreadInvalidation } from "../realtimeHook.js";
+import type { PropertyRow } from "../types.js";
+import { inProjectTenant, listProjectTenants } from "./chatReach.js";
+import { parseStoredChanges } from "./sempChangeHistory.js";
+import { revertSempChange } from "./sempChangeRevert.js";
+import type { SempReplyChange } from "./sempReplyChanges.js";
+import { buildReviewSegments, type SempReviewSegment } from "./sempReviewSegments.js";
+
+interface StoredMessage {
+  threadId: string;
+  tenantId: string;
+  changes: unknown;
+  locale: string;
+}
+
+async function readMessage(client: PoolClient, messageId: string, lock: boolean): Promise<StoredMessage> {
+  const { rows } = await client.query<{
+    thread_id: string;
+    tenant_id: string;
+    changes: unknown;
+    locale: string | null;
+  }>(
+    `SELECT m.thread_id, m.tenant_id, m.changes,
+            (SELECT u.locale FROM users u WHERE u.tenant_id = (SELECT app_tenant_default())) AS locale
+       FROM semp_messages m WHERE m.id = $1${lock ? " FOR UPDATE OF m" : ""}`,
+    [messageId],
+  );
+  const row = rows[0];
+  if (!row) throw new NotFoundError("Message not found");
+  return { threadId: row.thread_id, tenantId: row.tenant_id, changes: row.changes, locale: row.locale ?? "cs" };
+}
+
+/** Runs `work` in the tenant that holds the entry; `null` when the person is no member of its project (any more). */
+async function inEntryTenant<T>(
+  pool: Pool,
+  userId: string,
+  spaceId: string | undefined,
+  write: boolean,
+  work: () => Promise<T>,
+): Promise<T | null> {
+  if (spaceId === undefined) return work();
+  const project = (await listProjectTenants(pool, userId)).find((entry) => entry.spaceId === spaceId);
+  if (!project || (write && project.role === "viewer")) return null;
+  try {
+    return await inProjectTenant(userId, project, work);
+  } catch (error) {
+    // The membership ended after the list was read.
+    if (error instanceof NotFoundError || error instanceof ForbiddenError) return null;
+    throw error;
+  }
+}
+
+function optionLabels(property: PropertyRow): Map<string, string> {
+  const options: unknown = property.config.options;
+  const labels = new Map<string, string>();
+  if (!Array.isArray(options)) return labels;
+  for (const option of options as unknown[]) {
+    if (typeof option !== "object" || option === null || !("key" in option) || typeof option.key !== "string") continue;
+    labels.set(option.key, "label" in option && typeof option.label === "string" ? option.label : option.key);
+  }
+  return labels;
+}
+
+function displayValue(value: unknown, property: PropertyRow | undefined, locale: string): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "boolean") {
+    const czech = locale.startsWith("cs");
+    return value ? (czech ? "Ano" : "Yes") : czech ? "Ne" : "No";
+  }
+  const labels = property ? optionLabels(property) : new Map<string, string>();
+  const text = (entry: unknown): string =>
+    typeof entry === "string" ? (labels.get(entry) ?? entry) : JSON.stringify(entry);
+  if (Array.isArray(value)) return value.length === 0 ? null : value.map(text).join(", ");
+  return text(value);
+}
+
+function titleOf(properties: Record<string, unknown>, definitions: readonly PropertyRow[]): string | null {
+  const key = definitions.find((property) => property.type === "title")?.key;
+  const value = key === undefined ? undefined : properties[key];
+  const title = typeof value === "string" ? value : properties.name;
+  return typeof title === "string" ? title : null;
+}
+
+async function relationRows(client: PoolClient, entry: SempReplyChange): Promise<SempChangeReview["properties"]> {
+  const relations = entry.edit?.relations ?? [];
+  if (relations.length === 0) return [];
+  const definitions = await listPropertiesByIds(client, [...new Set(relations.map((r) => r.relationPropertyId))]);
+  const targets = await getItemsByIdsIncludingDeleted(client, [...new Set(relations.map((r) => r.targetItemId))]);
+  const titles = new Map<string, string>();
+  for (const target of targets) {
+    if (await isSensitiveItemContent(client, target.id)) continue;
+    const title = titleOf(target.properties, await listPropertiesByDatabase(client, target.databaseId));
+    if (title !== null) titles.set(target.id, title);
+  }
+  return relations.map((relation) => {
+    const property = definitions.find((definition) => definition.id === relation.relationPropertyId);
+    const title = titles.get(relation.targetItemId) ?? null;
+    return {
+      key: property?.key ?? "relation",
+      label: property?.name ?? property?.key ?? "relation",
+      before: relation.op === "delete" ? title : null,
+      after: relation.op === "put" ? title : null,
+    };
+  });
+}
+
+async function readSegments(client: PoolClient, entry: SempReplyChange): Promise<SempReviewSegment[]> {
+  const doc = await getDocByItemId(client, entry.itemId);
+  if (doc?.kind !== "page") return [];
+  const loaded = await loadDocWithClient(client, doc.id);
+  try {
+    const change = entry.change === "revised" ? "updated" : entry.change;
+    return buildReviewSegments(change, readPageBlocks(loaded), entry.edit?.blocks ?? []);
+  } finally {
+    loaded.destroy();
+  }
+}
+
+async function readReview(client: PoolClient, entry: SempReplyChange, locale: string): Promise<SempChangeReview> {
+  const notFound = () => new NotFoundError("Change not found");
+  const hidden = await listAppModuleHiddenItemIds(client, [entry.itemId], { lock: "" });
+  if (hidden.has(entry.itemId)) throw notFound();
+  const [item] = await getItemsByIdsIncludingDeleted(client, [entry.itemId]);
+  if (!item || item.databaseId !== entry.databaseId) throw notFound();
+  if (await isSensitiveItemContent(client, item.id)) throw notFound();
+  const database = await getDatabase(client, item.databaseId);
+  const definitions = await listPropertiesByDatabase(client, item.databaseId);
+  const byKey = new Map(definitions.map((property) => [property.key, property]));
+  const title = titleOf(item.properties, definitions);
+  const titleKey = definitions.find((property) => property.type === "title")?.key;
+  const values =
+    entry.change === "created"
+      ? entry.changedKeys.map((key) => [key, { before: null, after: item.properties[key] }] as const)
+      : Object.entries(entry.edit?.properties ?? {});
+  const properties = values.flatMap(([key, { before, after }]) => {
+    const property = byKey.get(key);
+    // Relation values live in the edges, listed below.
+    if (property?.type === "relation" || (entry.change === "created" && key === titleKey)) return [];
+    const row = {
+      key,
+      label: property?.name ?? key,
+      before: displayValue(before, property, locale),
+      after: displayValue(after, property, locale),
+    };
+    return row.before === null && row.after === null ? [] : [row];
+  });
+  return {
+    itemId: entry.itemId,
+    databaseId: entry.databaseId,
+    databaseKey: database?.key ?? database?.ownerModuleId ?? null,
+    spaceId: entry.spaceId ?? null,
+    title,
+    change: entry.change === "revised" ? "updated" : entry.change,
+    revertible: entry.revertedAt === undefined && entry.edit?.irreversible !== true,
+    revertedAt: entry.revertedAt ?? null,
+    properties: [...properties, ...(await relationRows(client, entry))],
+    segments: await readSegments(client, entry),
+  };
+}
+
+export async function readSempChangeReview(
+  pool: Pool,
+  userId: string,
+  messageId: string,
+  itemId: string,
+): Promise<SempChangeReview> {
+  const message = await withTransaction(pool, (client) => readMessage(client, messageId, false));
+  const entry = parseStoredChanges(message.changes).find((change) => change.itemId === itemId);
+  if (!entry?.edit) throw new NotFoundError("Change not found");
+  const review = await inEntryTenant(pool, userId, entry.spaceId, false, () =>
+    withTransaction(pool, (client) => readReview(client, entry, message.locale)),
+  );
+  if (!review) throw new NotFoundError("Change not found");
+  return review;
+}
+
+type Outcome = "reverted" | "changedSince" | "notRevertible";
+
+/** A refused write rolls back its own entry only, so the other entries of the reply are still undone. */
+async function revertInSavepoint(client: PoolClient, entry: SempReplyChange, userId: string): Promise<Outcome> {
+  const { edit } = entry;
+  if (!edit || edit.irreversible) return "notRevertible";
+  await client.query("SAVEPOINT semp_revert");
+  try {
+    const complete = await revertSempChange(
+      client,
+      { ...entry, edit },
+      { writer: { writerKind: "user", onBehalfOfUserId: userId }, userId },
+    );
+    await client.query("RELEASE SAVEPOINT semp_revert");
+    return complete ? "reverted" : "changedSince";
+  } catch (error) {
+    if (!(error instanceof ChokePointError)) throw error;
+    await client.query("ROLLBACK TO SAVEPOINT semp_revert");
+    return "changedSince";
+  }
+}
+
+async function revertEntry(pool: Pool, home: PoolClient, entry: SempReplyChange, userId: string): Promise<Outcome> {
+  if (entry.spaceId === undefined) return revertInSavepoint(home, entry, userId);
+  const outcome = await inEntryTenant(pool, userId, entry.spaceId, true, () =>
+    withTransaction(pool, (client) => revertInSavepoint(client, entry, userId)),
+  );
+  return outcome ?? "notRevertible";
+}
+
+function resultOf(entries: readonly SempReplyChange[], fallback: string): SempRevertResult {
+  return {
+    revertedAt: entries.find((entry) => entry.revertedAt !== undefined)?.revertedAt ?? fallback,
+    reverted: entries.filter((e) => e.revertedAt !== undefined && e.revertConflict === undefined).map((e) => e.itemId),
+    conflicts: entries.flatMap((entry) =>
+      entry.revertConflict === undefined ? [] : [{ itemId: entry.itemId, reason: entry.revertConflict }],
+    ),
+  };
+}
+
+/**
+ * Undoes everything the reply changed, in reverse order. The message row lock makes a repeated or concurrent call find
+ * the entries already marked and answer what the first one did. An entry with no inverse is reported and left unmarked.
+ */
+export async function revertSempReply(pool: Pool, userId: string, messageId: string): Promise<SempRevertResult> {
+  return withTransaction(pool, async (client) => {
+    const message = await readMessage(client, messageId, true);
+    const entries = parseStoredChanges(message.changes);
+    if (entries.length === 0) throw new NotFoundError("The message changed nothing");
+    const revertedAt = new Date().toISOString();
+    const skipped: SempReplyChange[] = [];
+    let wrote = false;
+    for (const entry of [...entries].reverse()) {
+      if (entry.revertedAt !== undefined) continue;
+      const outcome = await revertEntry(pool, client, entry, userId);
+      if (outcome === "notRevertible") {
+        skipped.push(entry);
+        continue;
+      }
+      wrote = true;
+      entry.revertedAt = revertedAt;
+      if (outcome === "changedSince") entry.revertConflict = "changedSince";
+    }
+    if (wrote) {
+      const updated = await client.query(
+        "UPDATE semp_messages SET changes = $2::jsonb, updated_at = now() WHERE id = $1",
+        [messageId, JSON.stringify(entries)],
+      );
+      if (updated.rowCount !== 1) throw new NotFoundError("Message not found");
+      publishSempThreadInvalidation(client, message.tenantId, message.threadId);
+    }
+    const result = resultOf(entries, revertedAt);
+    return {
+      ...result,
+      conflicts: [
+        ...result.conflicts,
+        ...skipped.map((entry) => ({ itemId: entry.itemId, reason: "notRevertible" as const })),
+      ],
+    };
+  });
+}

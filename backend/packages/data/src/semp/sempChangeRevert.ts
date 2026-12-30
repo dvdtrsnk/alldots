@@ -1,0 +1,165 @@
+/**
+ * Undoing what a Semp reply wrote, as the person: every write goes through the choke point or the document writer, and
+ * whatever the person changed since is left alone and reported.
+ */
+import type * as Y from "yjs";
+import type { PoolClient } from "pg";
+import {
+  BLOCK_TYPE_RULES,
+  deleteBlocks,
+  insertBlocks,
+  isBlockType,
+  readPageBlocks,
+  writeBlock,
+  type BlockInput,
+  type PageBlock,
+} from "@alldots/block-model";
+import { canonicalizeJson, type SempBlockEdit, type SempBlockState, type SempChangeEdit } from "@alldots/shared";
+import { getItemsByIdsIncludingDeleted, lockItemById } from "../chokePoint/itemsStore.js";
+import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
+import { updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { createRelationIfAbsentWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
+import type { WriterIdentity } from "../chokePoint/writerKind.js";
+import { mutateDocWithClient } from "../docs/docPersistence.js";
+import { getDocByItemId } from "../docs/docsStore.js";
+import { lockLiveItem } from "../docs/lockLiveItem.js";
+import { blockStateOf, sameBlockState } from "../docs/pageEditRecorder.js";
+import { createActionQueueAffinity } from "../scheduler/actions.js";
+import type { SempReplyChange } from "./sempReplyChanges.js";
+
+function blockInput(id: string, state: SempBlockState): BlockInput | null {
+  if (!isBlockType(state.type)) return null;
+  const rule = BLOCK_TYPE_RULES[state.type];
+  return {
+    id,
+    type: state.type,
+    indent: state.indent,
+    ...(rule.hasDone ? { done: state.done ?? false } : {}),
+    ...(rule.hasToggle ? { toggle: state.toggle ?? false } : {}),
+    ...(rule.hasPageId && state.pageId !== undefined ? { pageId: state.pageId } : {}),
+    text: state.text,
+  };
+}
+
+function presentBlocks(doc: Y.Doc): Map<string, PageBlock> {
+  return new Map(
+    readPageBlocks(doc).flatMap((block) => (block.synthetic || block.id === null ? [] : [[block.id, block] as const])),
+  );
+}
+
+/** `false` when part of it was changed since and is left as it is. */
+export function revertBlockEdits(doc: Y.Doc, edits: readonly SempBlockEdit[]): boolean {
+  let complete = true;
+  // Removed blocks first, in their old order, so each finds its predecessor; the added ones go last, as they may be
+  // what keeps the page from being empty.
+  for (const edit of edits) {
+    if (edit.after !== null || edit.before === null) continue;
+    const present = presentBlocks(doc);
+    if (present.has(edit.id)) continue;
+    const input = blockInput(edit.id, edit.before);
+    if (!input) {
+      complete = false;
+      continue;
+    }
+    const anchor =
+      edit.prevId === null ? null : present.has(edit.prevId) ? edit.prevId : ([...present.keys()].at(-1) ?? null);
+    insertBlocks(doc, anchor, [input]);
+  }
+  for (const edit of edits) {
+    if (edit.before === null || edit.after === null) continue;
+    const block = presentBlocks(doc).get(edit.id);
+    const state = block && blockStateOf(block);
+    if (state && sameBlockState(state, edit.before)) continue;
+    const input = blockInput(edit.id, edit.before);
+    if (!state || !input || !sameBlockState(state, edit.after)) complete = false;
+    else writeBlock(doc, input);
+  }
+  const present = presentBlocks(doc);
+  const unchanged: string[] = [];
+  for (const edit of edits) {
+    if (edit.before !== null || edit.after === null) continue;
+    const block = present.get(edit.id);
+    if (!block) continue;
+    if (sameBlockState(blockStateOf(block), edit.after)) unchanged.push(edit.id);
+    else complete = false;
+  }
+  deleteBlocks(doc, unchanged);
+  return complete;
+}
+
+export interface SempRevertContext {
+  writer: WriterIdentity;
+  userId: string;
+}
+
+async function revertProperties(
+  client: PoolClient,
+  entry: SempReplyChange,
+  properties: NonNullable<SempChangeEdit["properties"]>,
+  context: SempRevertContext,
+): Promise<boolean> {
+  const item = await lockItemById(client, entry.databaseId, entry.itemId);
+  if (!item) return false;
+  let complete = true;
+  const patch: Record<string, unknown> = {};
+  for (const [key, { before, after }] of Object.entries(properties)) {
+    const current = item.properties[key] ?? null;
+    if (canonicalizeJson(current) === canonicalizeJson(before ?? null)) continue;
+    if (canonicalizeJson(current) === canonicalizeJson(after ?? null)) patch[key] = before ?? null;
+    else complete = false;
+  }
+  if (Object.keys(patch).length > 0) {
+    await updateItemWithClient(
+      client,
+      { databaseId: entry.databaseId, itemId: entry.itemId, propertiesPatch: patch },
+      { writer: context.writer, actingUserId: context.userId, queueAffinity: createActionQueueAffinity() },
+    );
+  }
+  return complete;
+}
+
+/**
+ * Undoes one entry on the caller's transaction, in the tenant that holds the item. `false` when part of it was left in
+ * place; a refused write throws.
+ */
+export async function revertSempChange(
+  client: PoolClient,
+  entry: SempReplyChange & { edit: SempChangeEdit },
+  context: SempRevertContext,
+): Promise<boolean> {
+  const [item] = await getItemsByIdsIncludingDeleted(client, [entry.itemId]);
+  if (!item || item.databaseId !== entry.databaseId) return false;
+  const { writer, userId } = context;
+  if (entry.change === "created" || entry.change === "restored") {
+    if (item.deletedAt === null) {
+      await itemDeleteWithClient(client, entry.databaseId, entry.itemId, {
+        writer,
+        actingUserId: userId,
+        queueAffinity: createActionQueueAffinity(),
+      });
+    }
+    return true;
+  }
+  if (entry.change === "deleted") {
+    if (item.deletedAt === null) return true;
+    await restoreItemWithClient(client, entry.databaseId, entry.itemId, createActionQueueAffinity(), userId, writer);
+    return true;
+  }
+  if (item.deletedAt !== null) return false;
+  const { properties, relations, blocks } = entry.edit;
+  let complete = true;
+  if (properties) complete = await revertProperties(client, entry, properties, context);
+  for (const { relationPropertyId, targetItemId, op } of relations ?? []) {
+    const edge = { relationPropertyId, callerItemId: entry.itemId, targetItemId };
+    if (op === "put") await deleteRelationWithClient(client, edge, undefined, writer, userId);
+    else await createRelationIfAbsentWithClient(client, edge, undefined, writer, userId);
+  }
+  if (blocks) {
+    await lockLiveItem(client, entry.itemId);
+    const doc = await getDocByItemId(client, entry.itemId);
+    if (doc?.kind !== "page") return false;
+    const reverted = await mutateDocWithClient(client, doc.id, "user", (live) => revertBlockEdits(live, blocks));
+    complete = complete && reverted;
+  }
+  return complete;
+}

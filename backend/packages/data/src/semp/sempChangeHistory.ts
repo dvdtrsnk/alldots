@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import type { SempThreadChange } from "@alldots/shared";
+import { sempChangeEditSchema, type SempThreadChange } from "@alldots/shared";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { boundValue } from "../agentRuns/agentRunStepPages.js";
 import { sensitiveSourceDatabaseIdsByItem } from "../agentGrants/inheritedSensitivity.js";
@@ -24,11 +24,14 @@ const storedChangeSchema = z.object({
   changedKeys: z.array(z.string()),
   before: z.record(z.string(), z.unknown()).optional(),
   proposalId: z.string().optional(),
+  edit: sempChangeEditSchema.optional(),
+  revertedAt: z.string().optional(),
+  revertConflict: z.enum(["changedSince", "notRevertible"]).optional(),
 }) satisfies z.ZodType<SempReplyChange>;
 
 const storedChangesSchema = z.array(z.unknown());
 
-function parseStoredChanges(stored: unknown): SempReplyChange[] {
+export function parseStoredChanges(stored: unknown): SempReplyChange[] {
   const entries = storedChangesSchema.safeParse(stored);
   if (!entries.success) return [];
   return entries.data.flatMap((entry) => {
@@ -121,12 +124,16 @@ export async function resolveSempHistoryChanges(
               .filter((key) => !relationKeys.get(item.databaseId)?.has(key))
               .map((key) => [key, Object.hasOwn(item.properties, key) ? boundValue(item.properties[key]) : null]),
           );
-    const { before, ...stored } = entry;
+    const { before, edit, revertedAt, revertConflict: _conflict, ...stored } = entry;
     // Outside its project a shared item's earlier values would tell a former member what the project held.
     const hidden = sensitive || (entry.spaceId !== undefined && item === undefined);
     return {
       ...stored,
       spaceId: entry.spaceId ?? null,
+      reviewable: edit !== undefined && !hidden && resolved.state !== "purged",
+      revertible:
+        edit !== undefined && !edit.irreversible && !hidden && resolved.state !== "purged" && revertedAt === undefined,
+      revertedAt: revertedAt ?? null,
       ...(before === undefined || hidden ? {} : { before }),
       resolved: { ...resolved, ...(values === undefined ? {} : { values }) },
     };

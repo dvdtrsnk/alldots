@@ -45,6 +45,9 @@ import {
   mergeApprovedJournalDuplicates,
   propertyDeleteWithClient,
   postApprovalOutcomeMessage,
+  buildRecordedItemChanges,
+  recordPageEdits,
+  recordedOperationChanges,
   replacePageMarkdown,
   restorePageVersionWithClient,
   setRelationWithClient,
@@ -78,6 +81,7 @@ import {
   type OutputByOperation,
   type ValidationIssueLike,
   validationIssueField,
+  type SempRecordedChange,
 } from "@alldots/shared";
 import { createGenericApplicationService, toActor } from "./genericApplicationService.js";
 
@@ -620,7 +624,9 @@ async function verifyReplayRequest(client: PoolClient, locked: ApprovalRequest):
   return { operation, input, actor, requestedByUserId: caller?.userId ?? null };
 }
 
-type ReplayResult = { kind: "conflict"; details: Record<string, unknown> } | { kind: "succeeded"; result: unknown };
+type ReplayResult =
+  | { kind: "conflict"; details: Record<string, unknown> }
+  | { kind: "succeeded"; result: unknown; changes: SempRecordedChange[] };
 
 /** Turns a revalidation refusal into a conflict; a busy resource and a failure of the infrastructure escape. */
 function revalidationConflict(err: unknown): ReplayResult {
@@ -674,41 +680,41 @@ async function replayOn(client: PoolClient, locked: ApprovalRequest, request: Re
   }
   if (checked.kind !== "ready") return checked;
   const { currentResource } = checked;
-  const result = await executeDestructiveWithClient(
-    client,
-    operation,
-    input,
-    dataActor,
-    actor.userId,
-    currentResource,
-    {
+  const { result, pages } = await recordPageEdits(() =>
+    executeDestructiveWithClient(client, operation, input, dataActor, actor.userId, currentResource, {
       writerKind: "agent",
       agentRunId: locked.agentRunId,
       agentProjectItemId: actor.agentProjectItemId,
       onBehalfOfUserId: actor.userId,
       ...(requestedByUserId === null ? {} : { requestedByUserId }),
       ...(LINK_DEFERRAL_OPERATIONS.includes(operation) ? { approvedRequestId: locked.id } : {}),
-    },
+    }),
   );
+  // The delete answers `null` for a row that left the database after the check, which changed nothing.
+  const itemChanges = result === null ? [] : await buildRecordedItemChanges(client, operation, input, result);
+  const changes = recordedOperationChanges(operation, itemChanges, pages);
   // The result is what the project that asked would have been given without the approval.
   // The delete returns `null` when the row left the database after the check.
   const shown =
     result !== null && (operation === "item.patch" || operation === "item.delete")
       ? await itemShownTo(client, actor.agentProjectItemId, result as ItemRow)
       : result;
-  return { kind: "succeeded", result: shown };
+  return { kind: "succeeded", result: shown, changes };
 }
 
 async function recordReplay(
   client: PoolClient,
   locked: ApprovalRequest,
   replayed: ReplayResult,
+  /** The shared project the operation acted in, `null` for the run's own tenant. */
+  spaceId: string | null = null,
 ): Promise<{ error: boolean; result: string }> {
   const outcome =
     replayed.kind === "conflict"
       ? await terminalizeApprovalRequestAsConflict(client, locked.id, replayed.details)
       : await markApprovalRequestExecutionSucceeded(client, locked.id, replayed.result);
-  await postApprovalOutcomeMessage(client, locked, replayed.kind === "conflict" ? "conflict" : "executed");
+  if (replayed.kind === "conflict") await postApprovalOutcomeMessage(client, locked, "conflict");
+  else await postApprovalOutcomeMessage(client, locked, "executed", { changes: replayed.changes, spaceId });
   await publishApprovalRequestChange(client, locked);
   return outcome;
 }
@@ -800,7 +806,7 @@ async function replayInProjectTenant(
   return withTransaction(pool, async (client) => {
     // The outcome is what the chat reads next, and it came from a shared project.
     await markRunReadSharedText(client, locked.agentRunId);
-    return recordReplay(client, locked, replayed);
+    return recordReplay(client, locked, replayed, spaceId);
   });
 }
 

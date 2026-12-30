@@ -646,7 +646,13 @@ An approval of a chat's write in a shared project is a row of the person's own t
   confer no access; expansion and history labels read through `readSempRefContext` under the turn's tenant scope. An
   `item`, `block` or `transcriptSegment` ref to an item a disabled app module hides is refused as a ref to an id that
   names nothing is (`validateSempMessageRefs`; the switches are read without a lock, so the send takes none)
-  (data-model-and-writes.md, _App modules_).
+  (data-model-and-writes.md, _App modules_). A message with refs may have blank text. An upload of no recognised type
+  (`application/octet-stream`) is read into the prompt as text when its name has a text extension and its bytes are
+  UTF-8 without NUL (`alldots-agents/src/refTextFile.ts`), within the size cap of other attachments.
+- A mention in a message's text is the Markdown link `[@Title](alldots://items/<itemId>)`; it grants nothing, the client
+  adds an `item` ref for it. A title or preview made of the text reads it as `@Title` (`shared/src/chatMentions.ts`).
+  `GET /api/mentions` lists what a person's message can name: items of their own tenant only, by title, without
+  diacritics.
 - A rejected tick approval outcome continues with a tool-less acknowledgement turn; the outcome excerpt is untrusted
   data capped at 32 KiB.
 - Heartbeat agent runs receive composition-root dependencies (gateway client, run project resolvers) as an argument;
@@ -658,6 +664,28 @@ An approval of a chat's write in a shared project is a row of the person's own t
 - `withSavepoint` (`backend/packages/data/src/db/pool.ts`) discards the after-commit callbacks, keyed callbacks and
   search jobs queued inside a failed step; any new transaction-level queue must be restored by it.
 - `raiseProblem` validates a project reference against the tenant's Projects database inside its conditional insert.
+
+### What a reply changed
+
+The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedChanges.ts`, `sempChangeReview.ts`,
+`sempChangeRevert.ts`).
+
+- **Recorded as it is written.** The operation tool records the writes of each call: item values, relations and
+  creations from the call's arguments and answer, page blocks from the document writer itself
+  (`docs/pageEditRecorder.ts`). The entries travel in the tool result's details and the turn's projector merges them,
+  one per item, into `semp_messages.changes`. An approved operation runs after its turn ended, so its entries are stored
+  on the `approval.outcome` system message of the chat.
+- **What is kept.** The values and blocks before and after. Nothing for content of a sensitive database or one that
+  inherits sensitivity, and nothing for an entry over 200,000 characters: such an entry is listed but can be neither
+  drawn nor reverted. Writes of module tools and of outside MCP tools are not recorded.
+- **Review** (`GET /api/semp/messages/:messageId/changes/:itemId`) draws the current page with the added, changed and
+  removed blocks marked, from the stored edits.
+- **Revert** (`POST /api/semp/messages/:messageId/revert`) is the person's own write through the choke point and the
+  document writer, for every entry of the message, with the message row locked, so a second call answers as the first.
+  A property or block that holds something else than the reply left is kept and reported (`changedSince`). What the
+  reply created goes to the trash, edited since or not. A page rename, a conversion to a block, a journal merge and the
+  deletion of what the reply itself created have no inverse (`notRevertible`). The rules of a person's write apply, so a
+  past day put back on an open task moves to today.
 
 ### A chat and shared projects
 
@@ -694,7 +722,8 @@ A space made by hand is no shared project: the chat neither lists nor reads what
 
 - **Reply changes** (`data/src/semp/sempChangeHistory.ts`). A changed item of a project is stored with its `spaceId`
   and answered with it, `null` for a personal one. The history reads such a card in the project; for a person who is no
-  member any more it is purged, with no label, values or earlier values.
+  member any more it is purged, with no label, values or earlier values. Review and revert enter the project as the
+  member the person is then; a viewer or a person who left can revert nothing there.
 
 ### Text of others
 

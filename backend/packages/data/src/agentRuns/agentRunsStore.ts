@@ -1,5 +1,6 @@
 import { Pool, type PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
+import { plainMentions } from "@alldots/shared";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { getTenantKind, getTenantOwnerUserId, holdSpaceOwner } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
@@ -580,7 +581,7 @@ function mapAnswer(row: ProjectAgentRunListDbRow): ProjectAgentRunAnswer | null 
         : assertKnownValue(AGENT_RUN_ERROR_CODES, row.answer_error_code, "Semp message error_code"),
     steps: row.answer_steps,
     attempt: row.answer_attempt,
-    userText: row.answer_user_text,
+    userText: row.answer_user_text === null ? null : plainMentions(row.answer_user_text),
     systemKey: row.answer_system_key,
     threadKind: assertKnownValue(SEMP_THREAD_KINDS, row.answer_thread_kind ?? "null", "thread kind"),
   };

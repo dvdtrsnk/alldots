@@ -1,0 +1,60 @@
+import { z } from "zod";
+
+/**
+ * What one Semp turn wrote to an item, kept on the reply so the change can be drawn and reverted. Stored as JSONB and
+ * carried in tool result details, so every reader parses it with these schemas.
+ */
+
+const textRunSchema = z.strictObject({
+  insert: z.string(),
+  attributes: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const sempBlockStateSchema = z.strictObject({
+  type: z.string(),
+  indent: z.number().int(),
+  done: z.boolean().optional(),
+  toggle: z.boolean().optional(),
+  text: z.array(textRunSchema),
+  pageId: z.string().optional(),
+});
+export type SempBlockState = z.infer<typeof sempBlockStateSchema>;
+
+export const sempBlockEditSchema = z.strictObject({
+  id: z.string(),
+  /** `null` for a block the turn added. */
+  before: sempBlockStateSchema.nullable(),
+  /** `null` for a block the turn removed. */
+  after: sempBlockStateSchema.nullable(),
+  /** The block before it at the time of the first write; `null` at the start of the page. */
+  prevId: z.string().nullable(),
+});
+export type SempBlockEdit = z.infer<typeof sempBlockEditSchema>;
+
+export const sempChangeEditSchema = z.strictObject({
+  properties: z.record(z.string(), z.strictObject({ before: z.unknown(), after: z.unknown() })).optional(),
+  relations: z
+    .array(
+      z.strictObject({
+        relationPropertyId: z.uuid(),
+        targetItemId: z.uuid(),
+        op: z.enum(["put", "delete"]),
+      }),
+    )
+    .optional(),
+  blocks: z.array(sempBlockEditSchema).optional(),
+  /** Set when part of the write has no inverse, so the entry is shown but not reverted. */
+  irreversible: z.boolean().optional(),
+});
+export type SempChangeEdit = z.infer<typeof sempChangeEditSchema>;
+
+export const sempRecordedChangeSchema = z.strictObject({
+  itemId: z.uuid(),
+  databaseId: z.uuid(),
+  change: z.enum(["created", "updated", "deleted", "restored"]),
+  changedKeys: z.array(z.string()),
+  before: z.record(z.string(), z.unknown()).optional(),
+  /** Absent when the content is not stored (a sensitive database, or past the size cap). */
+  edit: sempChangeEditSchema.optional(),
+});
+export type SempRecordedChange = z.infer<typeof sempRecordedChangeSchema>;

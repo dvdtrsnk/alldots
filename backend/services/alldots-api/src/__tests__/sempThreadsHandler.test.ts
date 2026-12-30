@@ -1348,6 +1348,9 @@ describe("durable Semp thread history", () => {
         before: { date: "2026-11-02" },
         resolved: { label: "Moved task", databaseKey: "tasks", state: "active", values: { date: "2026-11-09" } },
         spaceId: null,
+        reviewable: false,
+        revertible: false,
+        revertedAt: null,
       },
       {
         itemId: deleted,
@@ -1356,6 +1359,9 @@ describe("durable Semp thread history", () => {
         changedKeys: [],
         resolved: { label: "Deleted task", databaseKey: "tasks", state: "trashed", values: {} },
         spaceId: null,
+        reviewable: false,
+        revertible: false,
+        revertedAt: null,
       },
     ]);
     expect(Object.hasOwn(rows.find((row) => row.role === "user") ?? {}, "changes")).toBe(false);
@@ -1363,5 +1369,124 @@ describe("durable Semp thread history", () => {
     const foreignView = await getHistory(foreign.token, threadId);
     expect(foreignView.status).toBe(404);
     expect(await foreignView.text()).not.toContain("Moved task");
+  });
+
+  it("accepts a message of attachments alone, and refuses blank text without any", async () => {
+    const tenant = await createTestTenant(admin);
+    const { token } = await signIn(tenant);
+    const { files } = await databaseIds(tenant, "files");
+    const file = await runInTenant(tenant, () =>
+      createChokePoint(pool).createItem({ databaseId: files, properties: { name: "notes.txt" } }),
+    );
+    const context = [{ kind: "item", itemId: file.id, databaseId: files }];
+
+    const blank = await send(token, NEW_THREAD, { text: "", context: [] });
+    expect(blank.status).toBe(400);
+    const created = await send(token, NEW_THREAD, { text: "", context });
+    expect(created.status).toBe(202);
+    const { threadId } = sentSchema.parse(await created.json());
+
+    const rows = await historyRows(token, threadId);
+    expect(rows.find((row) => row.role === "user")).toMatchObject({
+      text: "",
+      context: [
+        {
+          ...context[0],
+          resolved: { label: "notes.txt", databaseKey: "files", state: "active" },
+        },
+      ],
+    });
+  });
+
+  it("lists what a mention can name, title prefix first, without diacritics and only the person's own", async () => {
+    const tenant = await createTestTenant(admin);
+    const { token } = await signIn(tenant);
+    const foreign = await signIn(await createTestTenant(admin));
+    const { tasks, projects } = await databaseIds(tenant, "tasks", "projects");
+    const { report, weekly, project } = await runInTenant(tenant, async () => {
+      const chokePoint = createChokePoint(pool);
+      const create = (databaseId: string, name: string) => chokePoint.createItem({ databaseId, properties: { name } });
+      const projectItem = await create(projects, "Zpráva o stavu");
+      const weeklyItem = await create(tasks, "Týdenní zpráva");
+      const reportItem = await create(tasks, "Zpráva pro vedení");
+      const trashed = await create(tasks, "Zpráva v koši");
+      await chokePoint.softDeleteItem(tasks, trashed.id);
+      return { report: reportItem.id, weekly: weeklyItem.id, project: projectItem.id };
+    });
+    const mentions = async (as: string, query: string) => {
+      const response = await fetch(`${baseUrl}/api/mentions?${query}`, { headers: headersFor(as) });
+      return {
+        status: response.status,
+        body: z
+          .object({ results: z.array(z.object({ itemId: z.string() }).passthrough()).optional() })
+          .parse(await response.json()),
+      };
+    };
+
+    const found = await mentions(token, "q=zprava");
+    expect(found.body.results?.map((result) => result.itemId)).toEqual([report, project, weekly]);
+    expect(found.body.results?.[0]).toEqual({
+      itemId: report,
+      databaseId: tasks,
+      databaseKey: "tasks",
+      title: "Zpráva pro vedení",
+      projectTitle: null,
+    });
+    expect((await mentions(token, "q=zprava&limit=1")).body.results).toHaveLength(1);
+    expect((await mentions(token, "q=%25")).body.results).toEqual([]);
+    expect((await mentions(foreign.token, "q=zprava")).body.results).toEqual([]);
+    for (const query of ["limit=0", "limit=31", `q=${"a".repeat(101)}`, "q=%00"]) {
+      expect((await mentions(token, query)).status, query).toBe(400);
+    }
+    expect((await fetch(`${baseUrl}/api/mentions`)).status).toBe(401);
+  });
+
+  it("draws and reverts a reply's change for its owner only", async () => {
+    const tenant = await createTestTenant(admin);
+    const { userId, token } = await signIn(tenant);
+    const foreign = await signIn(await createTestTenant(admin));
+    const { tasks } = await databaseIds(tenant, "tasks");
+    const item = await runInTenant(tenant, () =>
+      createChokePoint(pool).createItem({ databaseId: tasks, properties: { name: "After" } }),
+    );
+    const { answerId } = await chatWithAnswer(tenant, userId, {
+      steps: [],
+      durationMs: null,
+      tokens: { input: 0, output: 0 },
+      changes: [
+        {
+          itemId: item.id,
+          databaseId: tasks,
+          change: "updated",
+          changedKeys: ["name"],
+          edit: { properties: { name: { before: "Before", after: "After" } } },
+        },
+      ],
+    });
+    const changePath = `/api/semp/messages/${answerId}/changes/${item.id}`;
+    const revertPath = `/api/semp/messages/${answerId}/revert`;
+    const get = (as: string, path: string) => fetch(`${baseUrl}${path}`, { headers: headersFor(as) });
+
+    expect((await get(foreign.token, changePath)).status).toBe(404);
+    expect((await send(foreign.token, revertPath, {})).status).toBe(404);
+    expect((await get(token, `/api/semp/messages/nonsense/changes/${item.id}`)).status).toBe(400);
+    const drawn = await get(token, changePath);
+    expect(drawn.status).toBe(200);
+    expect(await drawn.json()).toMatchObject({
+      itemId: item.id,
+      databaseKey: "tasks",
+      title: "After",
+      change: "updated",
+      revertible: true,
+      revertedAt: null,
+      properties: [{ key: "name", before: "Before", after: "After" }],
+      segments: [],
+    });
+
+    const reverted = await send(token, revertPath, {});
+    expect(reverted.status).toBe(200);
+    expect(await reverted.json()).toEqual({ revertedAt: expect.any(String), reverted: [item.id], conflicts: [] });
+    const stored = await runInTenant(tenant, () => createChokePoint(pool).getItem(tasks, item.id));
+    expect(stored?.properties.name).toBe("Before");
   });
 });

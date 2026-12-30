@@ -1,3 +1,4 @@
+import { sempRecordedChangeSchema, type SempRecordedChange } from "./sempChangeEdit.js";
 import { GENERIC_OPERATION_NAMES, type GenericOperationName } from "./genericOperations/operationNames.js";
 
 export interface McpToolEventIdentity {
@@ -42,6 +43,8 @@ export interface ToolResultDetails {
   timeoutMs?: number;
   /** Kept even when the result text is redacted as sensitive. */
   createdItemId?: string;
+  /** What the call wrote; content of a sensitive database is never part of it. */
+  edits?: SempRecordedChange[];
 }
 
 export interface ToolResultEventPayload extends ToolEventPayload {
@@ -62,7 +65,13 @@ function parseChange(value: unknown): ToolResultChange | null {
 /** Lenient on purpose: a malformed `changes` entry is dropped, a malformed field is ignored, nothing throws. */
 function parseResultDetails(result: unknown): ToolResultDetails | undefined {
   if (!isRecord(result) || !isRecord(result.details)) return undefined;
-  const { approvalRequestId, changes, errorCode, failureKind, timeoutMs, createdItemId } = result.details;
+  const { approvalRequestId, changes, errorCode, failureKind, timeoutMs, createdItemId, edits } = result.details;
+  const parsedEdits = Array.isArray(edits)
+    ? edits.flatMap((edit) => {
+        const parsed = sempRecordedChangeSchema.safeParse(edit);
+        return parsed.success ? [parsed.data] : [];
+      })
+    : [];
   const parsedChanges = Array.isArray(changes)
     ? changes.map(parseChange).filter((change): change is ToolResultChange => change !== null)
     : undefined;
@@ -73,6 +82,7 @@ function parseResultDetails(result: unknown): ToolResultDetails | undefined {
     ...(typeof failureKind === "string" ? { failureKind } : {}),
     ...(typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0 ? { timeoutMs } : {}),
     ...(typeof createdItemId === "string" ? { createdItemId } : {}),
+    ...(parsedEdits.length > 0 ? { edits: parsedEdits } : {}),
   };
   return Object.keys(details).length > 0 ? details : undefined;
 }

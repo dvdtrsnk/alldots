@@ -140,6 +140,8 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "PATCH /api/app-preferences",
   "PATCH /api/app-modules",
   "PUT /api/journal/periods/:type/:period/doc",
+  // Names a message, not an item; it finds the tenant of each entry of the reply itself.
+  "POST /api/semp/messages/:messageId/revert",
   "POST /api/events/:id/attach-to-space",
   "POST /api/calendar/merge-proposals/:id/accept",
   "POST /api/calendar/merge-proposals/:id/dismiss",

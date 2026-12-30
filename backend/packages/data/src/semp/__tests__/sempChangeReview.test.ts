@@ -1,0 +1,290 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { deleteBlocks, insertBlocks, readPageBlocks, writeBlock } from "@alldots/block-model";
+import { runInTenant, type GenericOperationName, type SempRecordedChange } from "@alldots/shared";
+import { createUser } from "../../auth/usersStore.js";
+import { createChokePoint } from "../../chokePoint/chokePoint.js";
+import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
+import { withTransaction } from "../../db/pool.js";
+import { loadDocWithClient, mutateDocWithClient } from "../../docs/docPersistence.js";
+import { getOrCreateDoc } from "../../docs/docsStore.js";
+import { recordPageEdits } from "../../docs/pageEditRecorder.js";
+import { NotFoundError } from "../../errors.js";
+import { listSempThreadMessages } from "../../sempThreads/sempThreadsStore.js";
+import { seedSystem } from "../../seed/seedSystem.js";
+import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import { readSempChangeReview, revertSempReply } from "../sempChangeReview.js";
+import { buildRecordedItemChanges, recordedOperationChanges } from "../sempRecordedChanges.js";
+import {
+  createFixtureItem,
+  finishPlayedTurn,
+  playTurn,
+  toolResultEvent,
+  toolUseEvent,
+  turnEndEvent,
+  turnStartEvent,
+  userMessageEvent,
+  type PlayedTurn,
+  type TurnSetup,
+} from "./sempReplyTestSupport.js";
+
+// Seeding the tenants' system databases takes a while.
+const SEEDING_TEST_TIMEOUT_MS = 120_000;
+
+let setup: TurnSetup;
+let userId: string;
+let foreignTenant: string;
+let foreignUserId: string;
+let cp: ReturnType<typeof createChokePoint>;
+
+interface Fixture {
+  id: string;
+  databaseId: string;
+}
+
+interface Recorded {
+  operation: GenericOperationName;
+  changes: SempRecordedChange[];
+}
+
+/** One agent write, recorded the way the operation tool records it. */
+function agentWrite(operation: GenericOperationName, args: unknown, write: () => Promise<unknown>): Promise<Recorded> {
+  return runInTenant(setup.tenant, async () => {
+    const { result, pages } = await recordPageEdits(write);
+    const items = await withTransaction(setup.runtime, (client) =>
+      buildRecordedItemChanges(client, operation, args, result),
+    );
+    return { operation, changes: recordedOperationChanges(operation, items, pages) };
+  });
+}
+
+function patch(item: Fixture, properties: Record<string, unknown>): Promise<Recorded> {
+  return agentWrite("item.patch", { itemId: item.id, properties }, () =>
+    cp.updateItem({ databaseId: item.databaseId, itemId: item.id, propertiesPatch: properties }),
+  );
+}
+
+function editPage(itemId: string, edit: (doc: Y.Doc) => void, operation: GenericOperationName = "page.insert") {
+  return agentWrite(operation, { pageItemId: itemId }, () =>
+    withTransaction(setup.runtime, async (client) => {
+      const doc = await getOrCreateDoc(client, itemId, "page");
+      await mutateDocWithClient(client, doc.id, "user", edit);
+      return {};
+    }),
+  );
+}
+
+async function reply(writes: readonly Recorded[]): Promise<PlayedTurn> {
+  const events = writes.flatMap(({ operation, changes }, index) => {
+    const call = { toolCallId: `c-${index}`, name: operation.replace(".", "_"), operation };
+    return [
+      toolUseEvent(call, 5 + index * 10),
+      toolResultEvent(call, 9 + index * 10, { details: { error: false, edits: changes } }),
+    ];
+  });
+  const turn = await playTurn(setup, [
+    userMessageEvent(),
+    turnStartEvent(1),
+    ...events,
+    turnEndEvent(20 + writes.length * 10),
+  ]);
+  await finishPlayedTurn(setup, turn, "done");
+  return turn;
+}
+
+const review = (turn: PlayedTurn, itemId: string) =>
+  runInTenant(setup.tenant, () => readSempChangeReview(setup.runtime, userId, turn.messageId, itemId));
+
+const revert = (turn: PlayedTurn) =>
+  runInTenant(setup.tenant, () => revertSempReply(setup.runtime, userId, turn.messageId));
+
+async function cards(turn: PlayedTurn) {
+  const { rows } = await runInTenant(setup.tenant, () =>
+    withTransaction(setup.runtime, (client) => listSempThreadMessages(client, turn.threadId, 100, null)),
+  );
+  return rows.find((row) => row.id === turn.messageId)?.changes ?? [];
+}
+
+const readItem = (item: Fixture) => runInTenant(setup.tenant, () => cp.getItem(item.databaseId, item.id));
+
+async function pageTexts(itemId: string): Promise<string[]> {
+  return runInTenant(setup.tenant, () =>
+    withTransaction(setup.runtime, async (client) => {
+      const doc = await getOrCreateDoc(client, itemId, "page");
+      const loaded = await loadDocWithClient(client, doc.id);
+      try {
+        return readPageBlocks(loaded).map((block) => block.text.map((run) => run.insert).join(""));
+      } finally {
+        loaded.destroy();
+      }
+    }),
+  );
+}
+
+/** An item's page holding one paragraph per text, written before the reply. */
+async function page(texts: readonly string[]): Promise<{ item: Fixture; blockIds: string[] }> {
+  const created = await createFixtureItem(setup, "tasks", { name: "Notes" });
+  const blockIds = texts.map(() => randomUUID());
+  await editPage(created.id, (doc) =>
+    insertBlocks(
+      doc,
+      null,
+      texts.map((text, index) => ({ id: blockIds[index]!, type: "text", indent: 0, text: [{ insert: text }] })),
+    ),
+  );
+  return { item: created, blockIds };
+}
+
+describe("reviewing and reverting what a chat reply changed", () => {
+  beforeAll(async () => {
+    const admin = getTestPool();
+    await resetDatabase(admin);
+    const runtime = await createRuntimeRolePool(admin, "alldots_data");
+    const tenant = await createTestTenant(admin);
+    foreignTenant = await createTestTenant(admin);
+    const users: string[] = [];
+    for (const tenantId of [tenant, foreignTenant]) {
+      const user = await createUser(admin, {
+        tenantId,
+        email: `${randomUUID()}@example.test`,
+        passwordHash: "unused",
+      });
+      users.push(user.id);
+      await runInTenant(tenantId, () => seedSystem(runtime, createViewTypeRegistry()));
+    }
+    [userId, foreignUserId] = users as [string, string];
+    setup = { admin, runtime, tenant };
+    cp = createChokePoint(runtime);
+  }, SEEDING_TEST_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await setup?.runtime.end();
+    await setup?.admin.end();
+  });
+
+  it("marks the added, changed and removed blocks and puts the page and the values back once", async () => {
+    const { item, blockIds } = await page(["Agenda for Monday", "Old decision", "Untouched line"]);
+    const task = await createFixtureItem(setup, "tasks", { name: "Plan", date: "2027-11-02" });
+    const turn = await reply([
+      await patch(task, { date: "2027-11-05" }),
+      await editPage(item.id, (doc) => {
+        writeBlock(doc, { id: blockIds[0]!, type: "text", indent: 0, text: [{ insert: "Agenda for Tuesday" }] });
+        deleteBlocks(doc, [blockIds[1]!]);
+        insertBlocks(doc, blockIds[2]!, [
+          { id: randomUUID(), type: "text", indent: 0, text: [{ insert: "Brand new" }] },
+        ]);
+      }),
+    ]);
+
+    const drawn = await review(turn, item.id);
+    expect(drawn.segments.map((segment) => [segment.mark, segment.markdown.trim()])).toEqual([
+      ["changed", "Agenda for Tuesday"],
+      ["removed", "Old decision"],
+      ["same", "Untouched line"],
+      ["added", "Brand new"],
+    ]);
+    expect((await review(turn, task.id)).properties).toEqual([
+      { key: "date", label: expect.any(String), before: "2027-11-02", after: "2027-11-05" },
+    ]);
+    expect((await cards(turn)).map((card) => [card.itemId, card.reviewable, card.revertible])).toEqual([
+      [task.id, true, true],
+      [item.id, true, true],
+    ]);
+
+    const first = await revert(turn);
+
+    expect(first.conflicts).toEqual([]);
+    expect([...first.reverted].sort()).toEqual([task.id, item.id].sort());
+    expect(await pageTexts(item.id)).toEqual(["Agenda for Monday", "Old decision", "Untouched line"]);
+    expect((await readItem(task))?.properties.date).toBe("2027-11-02");
+    expect((await cards(turn)).map((card) => [card.revertible, card.revertedAt])).toEqual([
+      [false, first.revertedAt],
+      [false, first.revertedAt],
+    ]);
+    expect(await revert(turn)).toEqual(first);
+  });
+
+  it("leaves what the person changed since and reports it, undoing the rest", async () => {
+    const { item, blockIds } = await page(["First line", "Second line"]);
+    const task = await createFixtureItem(setup, "tasks", { name: "Plan", date: "2027-11-02" });
+    const turn = await reply([
+      await patch(task, { date: "2027-11-05" }),
+      await editPage(item.id, (doc) =>
+        writeBlock(doc, { id: blockIds[0]!, type: "text", indent: 0, text: [{ insert: "First line by AI" }] }),
+      ),
+    ]);
+    await runInTenant(setup.tenant, () =>
+      cp.updateItem({ databaseId: task.databaseId, itemId: task.id, propertiesPatch: { date: "2027-11-09" } }),
+    );
+
+    const result = await revert(turn);
+
+    expect(result.reverted).toEqual([item.id]);
+    expect(result.conflicts).toEqual([{ itemId: task.id, reason: "changedSince" }]);
+    expect((await readItem(task))?.properties.date).toBe("2027-11-09");
+    expect(await pageTexts(item.id)).toEqual(["First line", "Second line"]);
+  });
+
+  it("trashes what the reply created and restores what it deleted", async () => {
+    const gone = await createFixtureItem(setup, "tasks", { name: "Deleted by AI" });
+    const made = await createFixtureItem(setup, "tasks", { name: "Created by AI" });
+    await runInTenant(setup.tenant, () => cp.softDeleteItem(gone.databaseId, gone.id));
+    const turn = await reply([
+      await agentWrite("item.create", { databaseId: made.databaseId, properties: { name: "Created by AI" } }, () =>
+        Promise.resolve(made),
+      ),
+      await agentWrite("item.delete", { itemId: gone.id }, () => Promise.resolve({ id: gone.id })),
+    ]);
+
+    expect((await revert(turn)).conflicts).toEqual([]);
+
+    expect((await readItem(made))?.deletedAt ?? null).not.toBeNull();
+    expect((await readItem(gone))?.properties.name).toBe("Deleted by AI");
+  });
+
+  it("keeps no content of a sensitive record, so it can be neither drawn nor reverted", async () => {
+    const record = await createFixtureItem(setup, "healthRecords", { name: "Blood test" });
+    const turn = await reply([await patch(record, { name: "PRIVATE-AFTER" })]);
+
+    const stored = await setup.admin.query<{ changes: unknown }>("SELECT changes FROM semp_messages WHERE id = $1", [
+      turn.messageId,
+    ]);
+    expect(JSON.stringify(stored.rows[0]?.changes)).not.toMatch(/Blood test|PRIVATE/u);
+    await expect(review(turn, record.id)).rejects.toThrow(NotFoundError);
+    expect(await revert(turn)).toMatchObject({
+      reverted: [],
+      conflicts: [{ itemId: record.id, reason: "notRevertible" }],
+    });
+    expect((await readItem(record))?.properties.name).toBe("PRIVATE-AFTER");
+  });
+
+  it("reports an operation with no inverse and leaves the page as it is", async () => {
+    const { item, blockIds } = await page(["Heading"]);
+    const turn = await reply([
+      await editPage(
+        item.id,
+        (doc) => writeBlock(doc, { id: blockIds[0]!, type: "text", indent: 0, text: [{ insert: "Renamed" }] }),
+        "page.rename",
+      ),
+    ]);
+
+    expect((await cards(turn))[0]).toMatchObject({ reviewable: true, revertible: false });
+    expect((await revert(turn)).conflicts).toEqual([{ itemId: item.id, reason: "notRevertible" }]);
+    expect(await pageTexts(item.id)).toEqual(["Renamed"]);
+  });
+
+  it("neither shows nor reverts a reply of another tenant", async () => {
+    const task = await createFixtureItem(setup, "tasks", { name: "Plan", date: "2027-11-02" });
+    const turn = await reply([await patch(task, { date: "2027-11-05" })]);
+    const asForeigner = <T>(work: () => Promise<T>) => runInTenant(foreignTenant, work);
+
+    await expect(
+      asForeigner(() => readSempChangeReview(setup.runtime, foreignUserId, turn.messageId, task.id)),
+    ).rejects.toThrow(NotFoundError);
+    await expect(asForeigner(() => revertSempReply(setup.runtime, foreignUserId, turn.messageId))).rejects.toThrow(
+      NotFoundError,
+    );
+    expect((await readItem(task))?.properties.date).toBe("2027-11-05");
+  });
+});
