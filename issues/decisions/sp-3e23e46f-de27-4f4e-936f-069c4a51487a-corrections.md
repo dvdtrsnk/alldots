@@ -132,18 +132,18 @@ the thread of this issue: it is a line in the handover with its reason.
 
 **Rejected.** Taking the cells for proved because the tasks and the page of a project are: the test read no other kind. A known limit: a test is small and gives the answer.
 
-**Decision.** The controller decided that this issue writes the missing test. It is a table over every kind Semp may read, in the file that has the fixtures of a shared project and Semp's tools. An existing backend test file therefore joins *Touches*; product code stays out. Before the share a health record is the person's own and letter R does not speak of it, so the refusal is asked for in the shared project only.
+**Decision.** The controller decided that this issue writes the missing test. It is a table over every kind Semp may read, in the file that has the fixtures of a shared project and Semp's tools. That existing file therefore joins *Touches*, and new test files under backend/ for the cells of other columns; product code stays out. Before the share a health record is the person's own and letter R does not speak of it, so the refusal is asked for in the shared project only.
 
 **Exact changes**
 
 - Task, step 3: `````the handover names the test and says that the row was not walked by hand.````` became
-  `````the handover names the test and says that the row was not walked by hand. A cell of the table of section 10 that was not walked by hand and that no test proves gets a test in this issue. For the Semp column that is one table in `backend/services/alldots-agents/src/__tests__/sempSharedProjects.test.ts`, through the tools a chat of Semp uses: every object whose Semp cell names 13/04, read in a project before it is shared, by the owner after it and by an invited member. A health record in the shared project is refused to the owner and to the member (letter R; the one a person attaches to a message is proved there already). An object that fails is a finding, told to the controller whatever its kind.`````
+  `````the handover names the test and says that the row was not walked by hand. A cell of the table of section 10 that was not walked by hand and that no test proves gets a test in this issue. For the Semp column that is one table in `backend/services/alldots-agents/src/__tests__/sempSharedProjects.test.ts`, through the tools a chat of Semp uses: every object whose Semp cell names 13/04, read in a project before it is shared, by the owner after it and by an invited member. A health record in the shared project is refused to the owner and to the member (letter R; the one a person attaches to a message is proved there already). An object that fails is a finding, told to the controller whatever its kind, who decides whether it becomes an issue or a known limit. As an issue it blocks this one, and its row passes once that issue is closed. As a limit its row stays in the table, marked as failing (`it.fails`) with the reason, and the handover names it.`````
 - Touches: `````- tests under mobile/ and web/src/ (new files only)````` became
-  `````- tests under mobile/ and web/src/ (new files only)⏎- `backend/services/alldots-agents/src/__tests__/sempSharedProjects.test.ts`: the table of step 3`````
+  `````- tests under mobile/ and web/src/ (new files only)⏎- tests under backend/ (new files only), for a cell of section 10 outside the Semp column⏎- `backend/services/alldots-agents/src/__tests__/sempSharedProjects.test.ts`: the table of step 3`````
 - Scope, In scope: `````- The checks, the tests they need, the reviews, the records and the issues of findings.````` became
   `````- The checks, the tests they need, the reviews, the records and the issues of findings.⏎- A test for a cell of the table of section 10 that no test proves: tests only, no product code.`````
 - Acceptance criteria: `````no cell is without an issue or a named exclusion.````` became
-  `````no cell is without an issue or a named exclusion. Each cell was walked by hand or names the test that proves it; the table test of the Semp column has a row for every object whose Semp cell names 13/04 and one for the refused health record.`````
+  `````no cell is without an issue or a named exclusion. Each cell was walked by hand or names the test that proves it, unless a letter or "–" excludes it, the case cannot occur (with its reason), or a finding covers it; the table test of the Semp column has a row for every object whose Semp cell names 13/04 and one for the refused health record.`````
 
 ## Actor and model
 
