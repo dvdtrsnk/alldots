@@ -4,7 +4,8 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -141,7 +142,10 @@ internal class ItemSweep(
         }
         due += unsettled
         val current = named + held + unsettled
-        due.retainAll { it in current && it.space in spaces }
+        val madeUp = offline?.store?.let { store ->
+            store.using(account, keeping = false) { store.queue.madeUp(account) }
+        }.orEmpty()
+        due.retainAll { it in current && it.space in spaces && it.itemId !in madeUp }
         return kept to since
     }
 
@@ -158,17 +162,16 @@ internal class ItemSweep(
         val chosen = stale.filter { list -> open.removeAll(list.rows) }
         if (chosen.isEmpty()) return
         val tenant = api.inSpace(space)
-        api.batched {
-            chosen.forEach { list ->
-                launch {
+        val shown = api.batched {
+            chosen.map { list ->
+                async {
                     val request = list.request
-                    val response = tenant.readKept(
-                        request.path, request.method, request.query, request.body,
-                    )
-                    if (response is ApiResponse.Success) rowsOf(response.body).forEach { due -= SpaceItem(space, it) }
+                    val response = tenant.readKept(request.path, request.method, request.query, request.body)
+                    if (response is ApiResponse.Success) rowsOf(response.body) else emptySet()
                 }
-            }
+            }.awaitAll()
         }
+        shown.flatten().forEach { due -= SpaceItem(space, it) }
     }
 
     private suspend fun keptOf(account: String, space: String): KeptOfSpace {
@@ -187,7 +190,6 @@ internal class ItemSweep(
                     if (isItemList(request.path)) lists += KeptList(request, rowsOf(body))
                 }
             items += store.pages.items(account, space).filter(::isServerId)
-            items.removeAll(store.queue.unmade(account))
             KeptOfSpace(items, lists)
         } ?: KeptOfSpace(emptySet(), emptyList())
     }

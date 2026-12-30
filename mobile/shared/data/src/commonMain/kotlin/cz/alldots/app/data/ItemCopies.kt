@@ -73,9 +73,14 @@ private fun JsonElement.holdsValue(id: String): Boolean = when (this) {
     is JsonObject -> values.any { (it is JsonPrimitive && it.isString && it.content == id) || it.holdsValue(id) }
 }
 
+/** The fields a list holds its rows in: the recordings under their own name, every other list under `items`. */
+private val ROW_FIELDS = listOf("items", "transcripts")
+
 /** The rows of the list [body]: the items it shows as rows of its own. */
 internal fun rowsOf(body: String): Set<String> =
-    (parseJsonObject(body)?.get("items") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+    parseJsonObject(body)
+        ?.let { root -> ROW_FIELDS.flatMap { (root[it] as? JsonArray).orEmpty() } }
+        .orEmpty().filterIsInstance<JsonObject>()
         .flatMap { row -> listOfNotNull(row.text("id"), row.text("itemId"), row.text("seriesId")) }
         .filterTo(LinkedHashSet(), ::isServerId)
 
@@ -101,10 +106,12 @@ private fun JsonObject.namedItems(): List<String> {
     val own = text("id").takeIf {
         (containsKey("databaseId") && get("properties") is JsonObject) || text("kind") in ENTRY_KINDS
     }
+    // A facet's choice of a relation: the item it stands for, shown under its name.
+    val choice = text("value").takeIf { containsKey("label") && containsKey("count") }
     val fields = ITEM_FIELDS.mapNotNull { (get(it) as? JsonObject)?.text("id") }
     val related = (get("relations") as? JsonObject)?.values.orEmpty()
         .flatMap { targets -> (targets as? JsonArray).orEmpty().mapNotNull { it.idOf() } }
     val derived = (((get("derived") as? JsonObject)?.get("company") as? JsonObject)?.get("values") as? JsonArray)
         .orEmpty().mapNotNull { it.idOf() }
-    return listOfNotNull(own) + ID_FIELDS.mapNotNull(::text) + fields + related + derived
+    return listOfNotNull(own, choice) + ID_FIELDS.mapNotNull(::text) + fields + related + derived
 }

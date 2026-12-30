@@ -41,6 +41,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+private const val CREATED = "11111111-0000-4000-8000-0000000c4ea7"
 private const val ITEM = "11111111-0000-4000-8000-0000000000aa"
 private const val OTHER = "11111111-0000-4000-8000-0000000000bb"
 private const val CHILD = "11111111-0000-4000-8000-0000000000cc"
@@ -73,6 +74,9 @@ private class LeavingServer(val kind: LeavingKind) {
     @Volatile var fate: LeavingFate? = null
 
     @Volatile var writesDown = false
+
+    /** The id the next create is answered with, though writes are down. */
+    @Volatile var createsAs: String? = null
 
     @Volatile var down = false
 
@@ -131,7 +135,7 @@ private class LeavingServer(val kind: LeavingKind) {
         }
         "/api/transcripts" -> {
             val listed = rows(space) { id, name -> """{"id":"$id","displayName":"$name"}""" }
-            """{"items":[$listed],"nextCursor":null}"""
+            """{"transcripts":[$listed]}"""
         }
         else -> "{}"
     }
@@ -140,6 +144,11 @@ private class LeavingServer(val kind: LeavingKind) {
     private fun answer(method: HttpMethod, path: String, space: String): Triple<HttpStatusCode, String, String?> {
         val segments = path.split('/')
         val id = segments.getOrNull(3).orEmpty()
+        val creates = createsAs.takeIf { method == HttpMethod.Post && path.endsWith("/items") }
+        if (creates != null) {
+            createsAs = null
+            return Triple(HttpStatusCode.Created, item(creates, "Made"), null)
+        }
         if (method == HttpMethod.Post && path.endsWith("/items") && writesDown) {
             return Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
         }
@@ -468,29 +477,39 @@ internal class ItemLeftSpaceTest {
         }
     }
 
-    @Test fun `an item the device made and the server does not have yet is not asked about`() = runBlocking<Unit> {
-        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
-        val (device, session) = connectedDevice(server) { }
-        try {
-            server.down = true
-            server.writesDown = true
-            val created = device.at(SPACE_A).send(
-                HttpMethod.Post,
-                "/api/databases/db-tasks/items",
-                body = """{"properties":{"name":"Made"}}""",
-            )
-            val made = checkNotNull(parseJsonObject((created as ApiResponse.Success).body)?.text("id"))
-            device.layer.pages.write(made, "Typed", "", "", SPACE_A)
-            server.down = false
-            server.itemsDown = true
-            server.reset = true
-            server.reconnect(session)
+    @Test fun `an id the device made up is not asked about, before and after its item is created`() =
+        runBlocking<Unit> {
+            for (created in listOf(false, true)) {
+                val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+                val (device, session) = connectedDevice(server) { }
+                try {
+                    server.down = true
+                    server.writesDown = true
+                    val create = suspend {
+                        device.at(SPACE_A).send(
+                            HttpMethod.Post,
+                            "/api/databases/db-tasks/items",
+                            body = """{"properties":{"name":"Made"}}""",
+                        )
+                    }
+                    val made = checkNotNull(parseJsonObject((create() as ApiResponse.Success).body)?.text("id"))
+                    device.layer.pages.write(made, "Typed", "", "", SPACE_A)
+                    // The second create gets no answer, so the replay stops with the page still under the made id.
+                    create()
+                    if (created) server.createsAs = CREATED
+                    server.down = false
+                    server.itemsDown = true
+                    server.reset = true
+                    val current = server.reconnect(session)
+                    server.reconnect(current)
 
-            assertEquals(0, server.reads(made), "${server.requests}")
-        } finally {
-            device.end()
+                    assertEquals(0, server.reads(made), "created=$created ${server.requests}")
+                    assertEquals(null, server.createsAs, "the create was not sent")
+                } finally {
+                    device.end()
+                }
+            }
         }
-    }
 
     private fun frameOf(kind: LeavingKind, fate: LeavingFate): String = if (fate == LeavingFate.DELETED) {
         """{"spaceId":"$SPACE_A","type":"invalidate","scope":"item","databaseId":"db-${kind.database}",""" +

@@ -313,6 +313,13 @@ internal class KeptQueue(private val store: OfflineStore) {
     /** The ids the device made up for items the server has not created yet. Called with the store's lock held. */
     fun unmade(account: String): Set<String> = unmadeIn(load(account))
 
+    /**
+     * Every id the device made up: of an item not created yet, and of a created one, under which its page may still be
+     * kept. The server knows none of them. Called with the store's lock held.
+     */
+    fun madeUp(account: String): Set<String> =
+        load(account).let { state -> state.writes.mapNotNullTo(HashSet()) { it.newId } + state.ids.keys }
+
     private fun unmadeIn(state: QueueState): Set<String> =
         state.writes.mapNotNull { it.newId }.filterNot { it in state.ids }.toSet()
 

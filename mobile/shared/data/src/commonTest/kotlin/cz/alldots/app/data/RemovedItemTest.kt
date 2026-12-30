@@ -68,6 +68,13 @@ class RemovedItemTest : QueueReplayFixture() {
         assertTrue(told > before, "the reminders are not told to plan again")
     }
 
+    @Test fun `a choice of a facet names its item, a choice that is a key does not`() {
+        val body = """{"facets":[{"property":"project","values":[{"value":"$GONE","label":"$NAME","count":1},""" +
+            """{"value":"done","label":"Done","count":2}]}]}"""
+
+        assertEquals(setOf(GONE), itemsNamedIn(body))
+    }
+
     @Test fun `a 404 of an item the device made and has not sent leaves its page and text`() = runTest {
         val layer = layer()
         layer.write(create.copy(space = SPACE_A))
