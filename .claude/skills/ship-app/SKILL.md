@@ -30,6 +30,9 @@ code (`0000` as the e-mail, then five sign-ins in a row; `DebugMenuGesture` coun
 `mobile/apple/Projects/App/Project.swift` and `mobile/apple/Projects/MacApp/Project.swift`, and the icons are in their
 `Resources/` (the production icon of both is in `mobile/apple/Projects/App/Resources/`).
 
+RoamRun carries only the dev variant: never publish a production build with `roamrun ota`
+(`docs/adr/2026-12-30-mobile-roamrun-carries-only-the-dev-variant.md`).
+
 ## Run it
 
 A request that names no platform means the iPhone app (`prod` or `dev`). Run `mac` or `mac-dev` only when the user names
