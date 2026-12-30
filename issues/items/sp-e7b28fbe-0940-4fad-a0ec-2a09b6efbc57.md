@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-30T11:58:02.008Z"
-updatedAt: "2026-12-30T12:03:14.480Z"
+updatedAt: "2026-12-30T14:30:07.948Z"
 closedAt: null
 source: null
-approval: {"specSha256":"0f3e983a3e11c6b3cbd255ec9e8c45ac6a98e2161bf2db6ad9b74a73950454f5","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-30T12:03:14.480Z"}
+approval: {"specSha256":"fd7b3a584c671e9b149ef3e232f95761f2c91f9372c9a2649d17e61bd0b0265f","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-30T14:30:07.948Z"}
 resolution: null
 ---
 **Blocked by:** sp-cb270702-5e12-4c3a-a68b-ae245c01c00e
@@ -85,6 +85,9 @@ So it is never a personal task the members do not see, for the server follows th
    The apps have no comments on items, so there is nothing to look at there.
 6. **The test.** The fake server of `SharedTasksLiveSDKTest` answers `GET /api/items/:id` of both projects, each in its own tenant. No wait in the test grows and none is added.
 7. **Write it down** in `mobile/docs/architecture.md`, *Projects of several tenants*: what the merged catalog does when a shared tenant cannot be read, what `ItemTenants` learns from it, and that a new task of an unknown project is not sent. `docs/adr/2026-12-29-mobile-the-read-of-a-created-task-follows-it.md` stays valid: a project can be shared after the device last read it.
+8. **The live test of the project mail.** `ProjectMailLiveSDKTest`, "a conversation taken out while the app is open leaves the device", fails about one run in three because its fake server sends less than the real one. The real one names the conversation and also the deletion of each of its messages and of its Threads item (`eraseItem`; `sharedMail.test.ts`, "leaves nothing when it is taken out"). The fake server sends the first frame alone, so the device finds the text of a message only through the kept detail of the conversation, and that one is missing when its answer was on its way while the server answered `404` for the project.
+   - After the `mailThread` frame the test sends an `item` frame with `op: "delete"` for the message (database `emails`) and one for the Threads item (database `threads`), as the real server does. `frame` puts the socket back for the next one, and the fake schema of the space gets the database `emails`.
+   - No wait changes, and no code of the app changes for this point.
 
 ## Touches
 
@@ -92,7 +95,7 @@ So it is never a personal task the members do not see, for the server follows th
 - `mobile/shared/data/src/commonMain/kotlin/cz/alldots/app/data/`: `HttpCatalogRepository.kt`, `TenantStates.kt`, `SharedContent.kt`
 - `mobile/shared/presentation/src/commonMain/kotlin/cz/alldots/app/presentation/`: `TasksViewModel.kt`, `TasksCatalog.kt`, `TaskWrite.kt`, `ItemSubtasksFlow.kt`, `ItemDetailsViewModel.kt`, `WorkViewModelFactory.kt`; a new file beside them where one is at its limit of lines
 - `mobile/shared/domain/src/commonTest/kotlin/cz/alldots/app/domain/`: `ItemTenantsTest.kt`, `ProjectTreeTest.kt`; `mobile/shared/data/src/commonTest/kotlin/cz/alldots/app/data/MergedCatalogRepositoryTest.kt`, `mobile/shared/presentation/src/commonTest/kotlin/cz/alldots/app/presentation/`: `TasksSharedProjectsTest.kt`, `TasksMoveTest.kt`, `TasksSubtasksTest.kt`, `MailThreadLinksTest.kt`, the test of the subtasks of the sheet and `FakeWork.kt`
-- `mobile/shared/umbrella/src/jvmTest/kotlin/cz/alldots/app/sdk/SharedTasksLiveSDKTest.kt`
+- `mobile/shared/umbrella/src/jvmTest/kotlin/cz/alldots/app/sdk/`: `SharedTasksLiveSDKTest.kt`, `ProjectMailLiveSDKTest.kt`
 - `mobile/docs/architecture.md`
 
 ## Scope
@@ -119,6 +122,7 @@ So it is never a personal task the members do not see, for the server follows th
 - `MailThreadLinksTest`: a linked subproject that is missing from the tree is an error and not gone while its tenant is in `unanswered`, with the root in the tree and with remembered projects; it is gone when the tenant answered.
 - A subtask added in the sheet of a task of a shared project names its tenant, for a sheet that was opened as a personal one too, and for the sheet of a space with an empty registry and a parent that names no space.
 - `SharedTasksLiveSDKTest` passes 20 of 20 runs alone (`./gradlew :shared:umbrella:jvmTest --tests '*SharedTasksLiveSDKTest*' --rerun`), and its waits are those of today. The pull request gives the count.
+- The same for `ProjectMailLiveSDKTest`.
 - `mobile/scripts/check-changed.mjs` once before the pull request. Apple tests, `sharedAppleTest` and `connectedDebugAndroidTest` are named "NOT RUN (owner decision: Apple build-only)"; the Apple apps are built.
 
 ## Execution
