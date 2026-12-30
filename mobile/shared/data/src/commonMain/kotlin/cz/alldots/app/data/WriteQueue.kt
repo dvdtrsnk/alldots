@@ -12,6 +12,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** A path whose `DELETE` removes the item itself, not something of it. */
+/** The writes about one recording or one event's attendance, which [pathItemId] does not read. */
+private val RECORDING_OR_ATTENDANCE = Regex("^/api/(?:transcripts|calendar/events)/([^/?]+)")
+
 private val DELETES_ITEM = Regex("^/api/(?:items|tasks/series|events/series|tasks|events)/[^/?]+$")
 
 private const val QUEUE = "queue.json"
@@ -339,7 +342,8 @@ internal class KeptQueue(private val store: OfflineStore) {
         val state = load(account)
         val (gone, kept) = state.settled.partition { settled ->
             val write = settled.write
-            val subject = pathItemId(write.path) ?: write.newId
+            val subject = pathItemId(write.path) ?: RECORDING_OR_ATTENDANCE.find(write.path)?.groupValues?.get(1)
+                ?: write.newId
             write.shownIn == space && (state.ids[subject] ?: subject) == itemId
         }
         if (gone.isNotEmpty()) edited(account) { it.copy(settled = kept) }

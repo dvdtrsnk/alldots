@@ -663,7 +663,8 @@ An item the server says is gone from a space leaves everything the device keeps 
 (`OfflineStore.removeItem`, under one hold of the store's lock), on a frame that says the item was deleted and on a `404` of
 `GET /api/items/:id` of a listed space, whoever sent it. The kept answers to requests about the item go; every other
 kept answer of the space is corrected in place (`leftWithout`): the array elements that are the item and the fields
-whose value is the item are taken out, in a list an element with no
+whose value is the item are taken out
+(the `outcome` of a trace stays and loses only its `id` and `title`), in a list an element with no
 item id of its own that names it as a task or a person goes too, while one with its own id stays and loses only that
 reference and the name, and an answer that
 still holds its id as a value is removed, but for the lists, the schema and the catalog; the trash list is not touched. A recording of a gone event loses its `displayName` and `suggestedName`

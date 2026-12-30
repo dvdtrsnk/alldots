@@ -172,6 +172,25 @@ class RemovedItemTest : QueueReplayFixture() {
         }
     }
 
+    @Test fun `acknowledged writes of a gone recording or event attendance are forgotten`() = runTest {
+        val writes = listOf(
+            ApiRequest(HttpMethod.Put, "/api/transcripts/$GONE/speakers/1", body = """{"personId":null}"""),
+            ApiRequest(HttpMethod.Post, "/api/calendar/events/$GONE/attendance/respond", body = """{"a":1}"""),
+        )
+        for (request in writes) {
+            val layer = layer()
+            layer.write(request.copy(space = SPACE_A))
+            layer.writes.attach(FakeSender(account))
+            runCurrent()
+            assertEquals(1, layer.queued().settled.size, request.path)
+
+            layer.removeItem(account, GONE, SPACE_A)
+
+            assertTrue(layer.queued().settled.isEmpty(), request.path)
+            layer.clear()
+        }
+    }
+
     @Test fun `a choice of a facet names its item, a choice that is a key does not`() {
         val body = """{"facets":[{"property":"project","values":[{"value":"$GONE","label":"$NAME","count":1},""" +
             """{"value":"done","label":"Done","count":2}]}]}"""

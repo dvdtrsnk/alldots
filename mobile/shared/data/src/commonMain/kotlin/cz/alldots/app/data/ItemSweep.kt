@@ -187,7 +187,7 @@ internal class ItemSweep(
                 .mapNotNull { (key, body) -> requestOfKey(key)?.let { it to body } }
                 .filterNot { (request, _) -> request.path.startsWith(TRASH) }
                 .partition { (request, _) -> (mail + MAIL).any(request.path::startsWith) }
-            ofMail.forEach { (_, body) -> mailItems += rowsOf(body) }
+            ofMail.forEach { (_, body) -> mailItems += rowsOf(body) + mailThreadsIn(body) }
             others.forEach { (request, body) ->
                 mailItems += mailItemsIn(body, mailDatabases)
                 itemOfPath(request.path)?.takeIf(::isServerId)?.let(items::add)
@@ -221,6 +221,15 @@ private fun mailItemsIn(body: String, databases: Set<String>): Set<String> {
     val found = LinkedHashSet<String>()
     parseJson(body)?.rewritten(
         change = { node -> node.also { if (it.text("databaseId") in databases) it.text("id")?.let(found::add) } },
+    )
+    return found
+}
+
+/** The threads and messages the mail answer [body] names, which are items of the mail databases. */
+private fun mailThreadsIn(body: String): Set<String> {
+    val found = LinkedHashSet<String>()
+    parseJson(body)?.rewritten(
+        change = { node -> node.also { found += listOfNotNull(it.text("threadId"), it.text("emailId")) } },
     )
     return found
 }

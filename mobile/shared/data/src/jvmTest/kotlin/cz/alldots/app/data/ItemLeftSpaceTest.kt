@@ -44,6 +44,7 @@ import kotlin.test.assertTrue
 
 private const val CREATED = "11111111-0000-4000-8000-0000000c4ea7"
 private const val MAIL_ITEM = "11111111-0000-4000-8000-00000000ea11"
+private const val THREAD = "11111111-0000-4000-8000-000000007ead"
 private const val ITEM = "11111111-0000-4000-8000-0000000000aa"
 private const val OTHER = "11111111-0000-4000-8000-0000000000bb"
 private const val CHILD = "11111111-0000-4000-8000-0000000000cc"
@@ -143,6 +144,7 @@ private class LeavingServer(val kind: LeavingKind) {
         }
         "/api/databases/db-threads/query" ->
             """{"items":[{"id":"$MAIL_ITEM","databaseId":"db-threads","properties":{},"relations":{}}]}"""
+        "/api/mail/threads" -> """{"threads":[{"threadId":"$THREAD"}]}"""
         "/api/transcripts" -> {
             val listed = rows(space) { id, name -> """{"id":"$id","displayName":"$name"}""" }
             """{"transcripts":[$listed]}"""
@@ -380,7 +382,7 @@ internal class ItemLeftSpaceTest {
     /** Waits until the device keeps nothing of the item in the first space: a quiet server does not say so. */
     private suspend fun LeavingDevice.dropped() {
         val account = accountKey(checkNotNull(api.session()))
-        while (layer.store.keeps(account, ITEM, SPACE_A)) delay(20)
+        eventually { !layer.store.keeps(account, ITEM, SPACE_A) }
     }
 
     /** A device that keeps what [keep] reads, whose socket is connected and has nothing left to ask. */
@@ -568,7 +570,7 @@ internal class ItemLeftSpaceTest {
             val gate = CompletableDeferred<Unit>().also { server.homeGate = it }
             server.fate = LeavingFate.MOVED_HOME
             session.send(Frame.Text("""{"type":"spaces"}"""))
-            while ("GET /api/items/$ITEM" !in server.requests) delay(20)
+            eventually { "GET /api/items/$ITEM" in server.requests }
             server.fate = null
             device.api.moved(ITEM, null, MovedTo(SPACE_A))
             gate.complete(Unit)
@@ -586,13 +588,15 @@ internal class ItemLeftSpaceTest {
         val (device, session) = connectedDevice(server) {
             it.at(SPACE_A).send(HttpMethod.Post, "/api/databases/db-threads/query", body = "{}")
             it.at(SPACE_A).send(HttpMethod.Get, "/api/items/$MAIL_ITEM")
+            it.at(SPACE_A).send(HttpMethod.Get, "/api/mail/threads")
+            it.at(SPACE_A).send(HttpMethod.Get, "/api/items/$THREAD")
         }
         try {
             server.requests.clear()
             session.send(Frame.Text("""{"type":"spaces"}"""))
             server.settled()
 
-            assertEquals(0, server.reads(MAIL_ITEM), "${server.requests}")
+            assertEquals(0, server.reads(MAIL_ITEM) + server.reads(THREAD), "${server.requests}")
         } finally {
             device.end()
         }
