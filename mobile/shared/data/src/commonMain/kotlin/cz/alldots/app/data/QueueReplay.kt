@@ -341,6 +341,7 @@ internal class OfflineWrites(
         val write = QueuedWrite.of(newId(), request, made, clock.now())
         val waiter = if (wait) waiters.register(write.id, request.awaitsAnswer) else null
         var answered: ApiResponse? = null
+        var taken = false
         val appended = try {
             store.queue.append(account, write, request.shown).also { appended ->
                 if (appended != null) {
@@ -353,9 +354,11 @@ internal class OfflineWrites(
                     // Taken off the waiters by an answer under way, the caller takes it.
                     if (answered == null && !waiters.remove(write.id)) answered = waiter.await()
                 }
+                taken = true
             }
         } finally {
-            withContext(NonCancellable) { waiters.remove(write.id) }
+            val untaken = waiter?.takeIf { request.awaitsAnswer && !taken }
+            withContext(NonCancellable) { leave(account, write, untaken) }
         }
         return when {
             appended == null -> ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
@@ -364,6 +367,20 @@ internal class OfflineWrites(
                 store.madeUp(account, route, request, queued, appended)
             }
         }
+    }
+
+    /**
+     * Takes the caller of [write] off the waiters. One that leaves before it took the answer claimed for it
+     * ([untaken]) has a refusal, which left the queue unlisted, listed among the refused changes after all.
+     */
+    private suspend fun leave(account: String, write: QueuedWrite, untaken: CompletableDeferred<ApiResponse?>?) {
+        val claimed = !waiters.remove(write.id)
+        val refusal = untaken?.takeIf { claimed }?.await() as? ApiResponse.Failure ?: return
+        val failure = store.failureOf(account, write, refusal.kind, clock.now())
+        // Only a space that was lost answers not found for a write of it: nothing of its values stays then.
+        val lostSpace = write.space != null && refusal.kind == FailureKind.NOT_FOUND
+        store.queue.list(account, failure, lostSpace)?.let { mutableStatus.value = it.status() }
+        state.signal()
     }
 }
 

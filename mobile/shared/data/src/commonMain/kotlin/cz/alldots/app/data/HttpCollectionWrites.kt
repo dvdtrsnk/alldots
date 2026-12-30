@@ -216,14 +216,15 @@ class HttpCollectionWrites internal constructor(
     private suspend fun decodeItem(
         response: ApiResponse,
         known: CollectionDatabase? = null,
-    ): RepositoryResult<CollectionItem> {
-        val schema = when (val loaded = reads.schema()) {
-            is RepositoryResult.Failure -> return loaded
-            is RepositoryResult.Content -> loaded.value
-        }
-        return when (val result = response.decode<CollectionItemDto>()) {
-            is RepositoryResult.Failure -> result
-            is RepositoryResult.Content -> result.value.inDatabase(known).decodeIn(schema)
+    ): RepositoryResult<CollectionItem> = when (response) {
+        // A refusal is told as it came: nothing is read between its answer and the caller.
+        is ApiResponse.Failure -> RepositoryResult.Failure(response.kind)
+        is ApiResponse.Success -> when (val loaded = reads.schema()) {
+            is RepositoryResult.Failure -> loaded
+            is RepositoryResult.Content -> when (val result = response.decode<CollectionItemDto>()) {
+                is RepositoryResult.Failure -> result
+                is RepositoryResult.Content -> result.value.inDatabase(known).decodeIn(loaded.value)
+            }
         }
     }
 

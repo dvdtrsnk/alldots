@@ -12,10 +12,11 @@ import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.DeleteImpact
 import cz.alldots.app.domain.FacetResult
+import cz.alldots.app.domain.FilterCondition
 import cz.alldots.app.domain.PageContent
-import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.relationForNew
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.json.JsonArray
@@ -85,8 +86,9 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
 
     override fun relationOfNew(database: CollectionDatabase, scope: CollectionScope): Pair<String, String>? =
         when (scope) {
-            is CollectionScope.Matching -> linkOf(database, ApiJson.parseToJsonElement(scope.filter.json))
-            else -> super.relationOfNew(database, scope)
+            is CollectionScope.Matching ->
+                database.relationForNew(conditionsOf(ApiJson.parseToJsonElement(scope.filter.json)))
+            is CollectionScope.Related, CollectionScope.Everything -> super.relationOfNew(database, scope)
         }
 
     override suspend fun item(itemId: String, expand: List<String>): RepositoryResult<CollectionItem> {
@@ -167,28 +169,16 @@ internal fun CollectionItemDto.decodeIn(schema: CollectionSchema): RepositoryRes
     schema.databaseById(databaseId)?.let { RepositoryResult.Content(toDomain(it)) }
         ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
 
-private val LINK_CONDITIONS = setOf("relation_contains", "relation_in_project_subtree")
-private const val TRANSCRIPTS_DATABASE = "transcripts"
-private const val SPEAKERS_KEY = "speakers"
-
-/**
- * The first condition of the tree [node], in its order, that ties an item to another by a relation a creation may set.
- * A condition along a path names no relation of the item itself.
- */
-private fun linkOf(database: CollectionDatabase, node: JsonElement): Pair<String, String>? {
-    val condition = node as? JsonObject ?: return null
-    val property = condition.text("property")?.takeIf(database::takesAtCreation)
+/** The conditions of the tree [node] that compare a property with one value, in its order. */
+private fun conditionsOf(node: JsonElement): List<FilterCondition> {
+    val condition = node as? JsonObject ?: return emptyList()
+    val type = condition.text("type")
+    val property = condition.text("property")
     val value = condition.text("value")
-    return if (condition.text("type") in LINK_CONDITIONS && property != null && value != null) {
-        property to value
+    val own = if (type != null && property != null && value != null) {
+        listOf(FilterCondition(type, property, value))
     } else {
-        (condition["nodes"] as? JsonArray)?.firstNotNullOfOrNull { linkOf(database, it) }
+        emptyList()
     }
-}
-
-/** A speaker of a recording stands for one of its voices, which a new item has none of. */
-private fun CollectionDatabase.takesAtCreation(key: String): Boolean {
-    val property = property(key) ?: return false
-    val voice = this.key == TRANSCRIPTS_DATABASE && key == SPEAKERS_KEY
-    return property.kind == PropertyKind.RELATION && !property.system && !voice
+    return own + (condition["nodes"] as? JsonArray).orEmpty().flatMap(::conditionsOf)
 }

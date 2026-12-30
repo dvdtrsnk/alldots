@@ -438,6 +438,13 @@ internal class KeptQueue(private val store: OfflineStore) {
         }
 
     /**
+     * Lists [failure], the refusal of a write that already left the queue; without any value of its space where that
+     * was [lostSpace].
+     */
+    suspend fun list(account: String, failure: QueuedWriteFailure, lostSpace: Boolean): QueueState? =
+        change(account) { it.recording(if (lostSpace) failure.withoutValues() else failure) }
+
+    /**
      * A later text of the page at [path] in [space] was saved, so no refused text of it tells what a writer goes on from
      * ([QueueState.textRefusedAgainst]). The refused texts stay as they are listed or wait. Called with the store's lock
      * held.

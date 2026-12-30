@@ -182,11 +182,11 @@ class MailThreadsViewModel internal constructor(
         val query = state.value.toQuery(cursor)
         loadJob = viewModelScope.launch {
             val result = mailAttempt { mail.threads(query) }
+            askProject()
             ensureActive()
             // The rows as they are now: a read mark set while the page loaded stays.
             val rows = list ?: shown
             val next = (result as? RepositoryResult.Content)?.let { lists.appended(query, rows, it.value) }
-            askProject()
             ensureActive()
             if (next != null) list = next
             update { it.afterMore(next) }

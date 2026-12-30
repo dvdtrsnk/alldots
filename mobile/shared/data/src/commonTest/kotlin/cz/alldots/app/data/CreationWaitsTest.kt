@@ -16,7 +16,10 @@ import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -27,10 +30,12 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.ExperimentalUuidApi
@@ -38,7 +43,19 @@ import kotlin.uuid.Uuid
 
 private const val SERVER_ID = "33333333-3333-4333-8333-333333333333"
 private const val CREATE = "/api/databases/$PROJECTS_ID/items"
+private val SPACE_PREFIX = Regex("^/api/spaces/[^/]+")
+private const val DISPATCHES = 8
 private const val CREATED = """{"id":"$SERVER_ID","databaseId":"$PROJECTS_ID","properties":{"name":"Garden"}}"""
+
+/** Calls [onDispatch] before each piece of work it passes to [inner]. */
+private class Watched(private val inner: CoroutineDispatcher) : CoroutineDispatcher() {
+    var onDispatch: () -> Unit = {}
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        onDispatch()
+        inner.dispatch(context, block)
+    }
+}
 
 /** What the caller of a creation made by a collection gets, and what the queue keeps of it. */
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalUuidApi::class)
@@ -50,7 +67,9 @@ class CreationWaitsTest {
 
     private class Window(val layer: OfflineLayer, val api: AuthenticatedApi, val writes: HttpCollectionWrites)
 
-    private fun TestScope.window(): Window {
+    private fun TestScope.window(
+        store: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+    ): Window {
         val engine = MockEngine(
             MockEngineConfig().apply {
                 dispatcher = StandardTestDispatcher(testScheduler)
@@ -59,7 +78,7 @@ class CreationWaitsTest {
         )
         val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
         val layer = OfflineLayer(
-            OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler)),
+            OfflineStore(newTestDirectory(), store),
             backgroundScope,
             newId = { Uuid.random().toString() },
         )
@@ -68,7 +87,7 @@ class CreationWaitsTest {
     }
 
     private suspend fun MockRequestHandleScope.answer(request: HttpRequestData): HttpResponseData {
-        val path = request.url.encodedPath
+        val path = request.url.encodedPath.replace(SPACE_PREFIX, "")
         return when {
             path == "/api/schema" -> json(SCHEMA_JSON)
             request.method != HttpMethod.Post || path != CREATE -> json("{}")
@@ -156,6 +175,46 @@ class CreationWaitsTest {
         advanceTimeBy(1.minutes)
         assertEquals(0, window.waiting())
         assertEquals(listOf("Garden" to ChangeKind.CREATED), window.refused().map { it.title to it.kind })
+    }
+
+    @Test fun `a refusal reaches the caller or is listed whenever the caller leaves`() = runTest {
+        var left = 0
+        for (dispatch in 1..DISPATCHES) {
+            val store = Watched(StandardTestDispatcher(testScheduler))
+            val window = window(store)
+            val database = window.projects()
+            var remaining = 0
+            creation = {
+                remaining = dispatch
+                respond("", HttpStatusCode.BadRequest)
+            }
+            val caller = async(start = CoroutineStart.LAZY) { window.writes.create(database, "Garden", null) }
+            store.onDispatch = { if (remaining > 0 && --remaining == 0) caller.cancel() }
+            caller.start()
+            advanceTimeBy(1.minutes)
+            if (caller.isCancelled) left += 1
+            assertEquals(if (caller.isCancelled) 1 else 0, window.refused().size, "$dispatch")
+        }
+        assertTrue(left > 0)
+    }
+
+    @Test fun `a creation in a space that is lost while the caller waits answers not found`() = runTest {
+        creation = {
+            delay(3.seconds)
+            respond(CREATED, HttpStatusCode.Created)
+        }
+        val window = window()
+        val database = window.projects()
+        val space = window.api.inSpace("s1")
+        val writes = HttpCollectionWrites(space, HttpCollectionReads(space))
+        val caller = async { writes.create(database, "Garden", null) }
+        advanceTimeBy(1.seconds)
+        val account = accountKey(StoredSession("https://s.example", "tok"))
+        window.layer.forgetSpaces(account, setOf("s1"))
+        runCurrent()
+        assertEquals(FailureKind.NOT_FOUND, assertIs<RepositoryResult.Failure>(caller.await()).kind)
+        assertEquals(0, window.waiting())
+        assertEquals(emptyList(), window.refused())
     }
 
     @Test fun `a creation whose answer is lost is sent again with the same key and made once`() = runTest {

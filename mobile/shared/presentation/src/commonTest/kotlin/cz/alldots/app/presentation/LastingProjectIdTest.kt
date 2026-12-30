@@ -3,6 +3,8 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.LastingIds
+import cz.alldots.app.domain.MailNamedRef
+import cz.alldots.app.domain.ProjectMailPage
 import cz.alldots.app.domain.ProjectNode
 import cz.alldots.app.domain.ProjectSharingStatus
 import cz.alldots.app.domain.ProjectTree
@@ -11,6 +13,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runCurrent
@@ -90,6 +93,87 @@ class LastingProjectIdTest : MainDispatcherTest() {
         runCurrent()
 
         assertEquals("pr1", vm.state.value.projectId)
+        vm.close()
+    }
+
+    @Test fun `a read mark set while the id is looked up stays when the next page comes`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var held = false
+        val lasting = LastingIds {
+            if (held) gate.await()
+            if (it == MADE) "pr1" else it
+        }
+        val mail = ScriptedMailRepository(
+            threads = MailCall(
+                mailContent(mailPage(mailThread("a", unread = true), next = "c1")),
+                mailContent(mailPage(mailThread("c"))),
+            ),
+            read = MailCall(mailDone(false)),
+        )
+        val vm = MailViewModelFactory(
+            mail,
+            mail,
+            ScriptedMailDraftRepository(),
+            ScriptedMailboxRepository(),
+            mail,
+            mail,
+            mailSpaces(),
+            lastingIds = lasting,
+        ).threadsViewModel(MailListStart(projectId = MADE))
+        runCurrent()
+
+        held = true
+        vm.onAction(MailThreadsAction.LoadMore)
+        runCurrent()
+        vm.onAction(MailThreadsAction.ToggleRead("a"))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("a" to false, "c" to true), vm.state.value.threads.map { it.threadId to it.unread })
+        vm.close()
+    }
+
+    @Test fun `the mail of a shared project marks no conversation of its own as a subproject's`() =
+        runTest(dispatcher) {
+            val mail = FakeProjectMail()
+            val own = projectMailRow("own", emptyList(), MailNamedRef("real", "Garden"))
+            mail.pages = { RepositoryResult.Content(ProjectMailPage(listOf(own), null)) }
+            val vm = ProjectMailViewModel(
+                MADE,
+                "space-1",
+                mail,
+                { "me" },
+                MutableSharedFlow(),
+                MutableSharedFlow(),
+                knownAs("real"),
+            )
+            runCurrent()
+
+            assertEquals(listOf<String?>(null), vm.state.value.threads.map { it.subprojectName })
+            vm.close()
+        }
+
+    @Test fun `a person is brought into the project by the server's id`() = runTest(dispatcher) {
+        val fixture = BringFixture()
+        fixture.reads.itemAnswer = { RepositoryResult.Content(item("p-shared", PROJECTS, "Chata")) }
+        val vm = CollectionViewModelFactory(
+            fixture.reads,
+            fixture.reads,
+            access = fixture.access,
+            tenants = fixture.tenants,
+            own = S1_TENANT,
+            choices = fixture.choices(),
+            lastingIds = knownAs("p-shared"),
+        ).itemViewModel(MADE, "projects")
+        runCurrent()
+
+        vm.onAction(ItemAction.Picker.Open("people"))
+        runCurrent()
+        vm.onAction(ItemAction.Picker.Choose("p-own"))
+        runCurrent()
+
+        assertEquals(listOf("preview:p-shared:p-own"), fixture.copies.calls)
         vm.close()
     }
 
