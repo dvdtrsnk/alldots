@@ -47,6 +47,8 @@ class FakeMoves : ItemMoveRepository {
     }
 }
 
+private val HIDDEN = ProjectRef("p-hidden", "Hidden")
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class TasksMoveTest : MainDispatcherTest() {
     private val fake = FakeWork()
@@ -275,13 +277,16 @@ class TasksMoveTest : MainDispatcherTest() {
             Triple("p-gone", setOf<Tenant>(space), FailureKind.UNAVAILABLE),
             Triple(OWN_PROJECT.id, setOf<Tenant>(space), null),
             Triple("p-closed", setOf<Tenant>(space), null),
+            // The task is in it already, though neither the list nor its tree has it.
+            Triple(HIDDEN.id, setOf<Tenant>(space), null),
         )
         cases.forEach { (project, unanswered, notice) ->
             fake.updates.clear()
             moves.previews.clear()
+            val current = if (project == HIDDEN.id) HIDDEN else OWN_PROJECT
             fake.projectTreeAnswer =
                 RepositoryResult.Content(ProjectTree.of(nodes + closed, emptySet(), unanswered))
-            shared.tasks = listOf(aTask("t", project = OWN_PROJECT))
+            shared.tasks = listOf(aTask("t", project = current))
             val vm = tasks()
             runCurrent()
 
@@ -290,7 +295,7 @@ class TasksMoveTest : MainDispatcherTest() {
 
             assertEquals(notice, vm.state.value.notice, "$project $unanswered")
             assertTrue(fake.updates.isEmpty() && moves.previews.isEmpty(), project)
-            assertEquals(OWN_PROJECT.id, row(vm, "t").projectId, project)
+            assertEquals(current.id, row(vm, "t").projectId, project)
             vm.close()
         }
     }

@@ -291,14 +291,14 @@ class MergedCatalogRepositoryTest {
     }
 
     @Test fun `a shared project never read is its root alone with name role and place`() = runTest {
-        shared = listOf(shared(SPACE_A, "s", parent = "p", role = SpaceRole.VIEWER))
+        shared = listOf(shared(SPACE_A, "s", parent = "p", role = SpaceRole.VIEWER).copy(name = "Cottage"))
         personal = page(project("p", "Own"))
         failing = setOf(SPACE_A)
 
         val tree = tree()
 
         val root = requireNotNull(tree.node("s"))
-        assertEquals(listOf("s", "s", "p"), listOf(root.id, root.title, tree.parentOf("s")))
+        assertEquals(listOf("s", "Cottage", "p"), listOf(root.id, root.title, tree.parentOf("s")))
         assertEquals(true, root.shared && root.readOnly)
         assertEquals(Tenant.Space(SPACE_A), root.tenant)
         assertEquals(listOf("p", "s"), tree.ids)

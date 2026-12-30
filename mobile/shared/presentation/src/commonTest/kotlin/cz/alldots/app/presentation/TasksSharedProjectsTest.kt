@@ -410,9 +410,9 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
         val read = fake.treeReads
 
         vm.onAction(TasksAction.Add("New", "", WORK_TODAY, null, null, false, false, listOf("u2")))
-        assertEquals(read, fake.treeReads)
         runCurrent()
 
+        assertEquals(read, fake.treeReads)
         assertEquals(listOf<Tenant>(Tenant.Personal), fake.created.map { it.tenant })
     }
 
