@@ -72,8 +72,10 @@ class ProjectTree private constructor(
     private val nodes: Map<String, ProjectNode>,
     private val parents: Map<String, String>,
     private val children: Map<String, List<String>>,
-    /** The shared tenants whose projects could not be read, so none of theirs is in the tree. */
+    /** The shared tenants nothing was ever read of: of theirs the tree holds the root alone. */
     val unread: Set<Tenant>,
+    /** Every shared tenant whose last read failed, so a project of theirs that is missing is not known to be gone. */
+    val unanswered: Set<Tenant>,
 ) {
     /** The ids of the top-level projects. */
     val roots: List<String> = nodes.keys.filter { it !in parents }
@@ -141,7 +143,11 @@ class ProjectTree private constructor(
 
     companion object {
         /** The tree of [projects]; a project listed twice counts once, as its first entry says. */
-        fun of(projects: List<ProjectNode>, unread: Set<Tenant> = emptySet()): ProjectTree {
+        fun of(
+            projects: List<ProjectNode>,
+            unread: Set<Tenant> = emptySet(),
+            unanswered: Set<Tenant> = unread,
+        ): ProjectTree {
             val nodes = LinkedHashMap<String, ProjectNode>()
             projects.forEach { if (it.id !in nodes) nodes[it.id] = it }
             val parents = HashMap<String, String>()
@@ -153,7 +159,7 @@ class ProjectTree private constructor(
             }
             val children = LinkedHashMap<String, MutableList<String>>()
             nodes.keys.forEach { id -> parents[id]?.let { children.getOrPut(it, ::mutableListOf).add(id) } }
-            return ProjectTree(nodes, parents, children, unread)
+            return ProjectTree(nodes, parents, children, unread, unanswered)
         }
 
         /** Whether walking up from [from] along [parents] meets [target]; [parents] holds no cycle. */

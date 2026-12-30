@@ -12,11 +12,13 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 class ItemTenants(private val session: () -> StoredSession? = { null }) {
     private data class Told(val session: StoredSession?, val tenant: Tenant)
 
-    private val known = AtomicReference<Map<String, Told>>(emptyMap())
+    private val items = AtomicReference<Map<String, Told>>(emptyMap())
 
     /** The tenant of [itemId]; [own], the tenant of the asking screen, for an item nobody told of. */
-    fun of(itemId: String, own: Tenant = Tenant.Personal): Tenant =
-        known.load()[itemId]?.takeIf { it.session == session() }?.tenant ?: own
+    fun of(itemId: String, own: Tenant = Tenant.Personal): Tenant = known(itemId) ?: own
+
+    /** The tenant of [itemId], `null` for an item nobody told of. */
+    fun known(itemId: String): Tenant? = items.load()[itemId]?.takeIf { it.session == session() }?.tenant
 
     /** The session to take before a request, for the [learn] of what it answers. */
     fun asking(): StoredSession? = session()
@@ -30,14 +32,14 @@ class ItemTenants(private val session: () -> StoredSession? = { null }) {
     }
 
     /** Forgets every item of the space [spaceId]. */
-    fun forget(spaceId: String) = change { items -> items.filterValues { it.tenant != Tenant.Space(spaceId) } }
+    fun forget(spaceId: String) = change { told -> told.filterValues { it.tenant != Tenant.Space(spaceId) } }
 
     private fun stamp(itemIds: Collection<String>, told: Told) = change { it + itemIds.associateWith { told } }
 
     private fun change(next: (Map<String, Told>) -> Map<String, Told>) {
         while (true) {
-            val current = known.load()
-            if (known.compareAndSet(current, next(current))) return
+            val current = items.load()
+            if (items.compareAndSet(current, next(current))) return
         }
     }
 }

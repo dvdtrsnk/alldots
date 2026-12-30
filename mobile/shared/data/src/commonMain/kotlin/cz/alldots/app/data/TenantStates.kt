@@ -31,6 +31,9 @@ internal class TenantState(api: AuthenticatedApi) {
     /** The next moment of this tenant, which orders the reads and the changes of [copies]. */
     fun moment(): Int = moments.incrementAndFetch()
 
+    /** The projects last read of a space, `null` before its first read. */
+    val projects = AtomicReference<List<ItemDto>?>(null)
+
     /** The options of a select property that the space has, by database key and property key. */
     val options = AtomicReference<Map<Pair<String, String>, List<PropertyOption>>>(emptyMap())
 

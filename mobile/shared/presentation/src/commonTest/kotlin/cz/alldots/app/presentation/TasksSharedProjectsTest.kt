@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskSectionKind
@@ -10,6 +11,7 @@ import cz.alldots.app.core.TasksTab
 import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskList
 import cz.alldots.app.domain.TaskLists
@@ -41,7 +43,11 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
     private val tenants = ItemTenants()
     private val effects = mutableListOf<TasksEffect>()
 
-    private fun TestScope.tasks(tab: TasksTab = TasksTab.TODAY, me: String? = "u1"): TasksViewModel {
+    private fun TestScope.tasks(
+        tab: TasksTab = TasksTab.TODAY,
+        me: String? = "u1",
+        tenants: ItemTenants = this@TasksSharedProjectsTest.tenants,
+    ): TasksViewModel {
         val vm = fake.factory(
             lists = shared.lists,
             tenants = tenants,
@@ -57,7 +63,7 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
     private fun TasksViewModel.rows() = state.value.groups.flatMap { it.rows }
     private fun TasksViewModel.ids() = rows().map { it.id }
 
-    private fun sample(project: cz.alldots.app.core.ProjectRef, mine: List<String>): List<WorkItem> {
+    private fun sample(project: ProjectRef, mine: List<String>): List<WorkItem> {
         val parent = aTask("parent", project = project, assignees = mine)
         return listOf(
             parent.copy(manualOrder = 2.0),
@@ -296,22 +302,135 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
         assertEquals(listOf<TasksEffect>(TasksEffect.OpenDetails("new", "s1")), effects)
     }
 
-    @Test fun `a task added while its project is not known is added and opens where it was made`() =
+    private val late = ProjectRef("p-late", "Late", spaceId = "s1", isShared = true)
+
+    private fun tree(
+        vararg more: ProjectRef,
+        unread: Set<Tenant> = emptySet(),
+        unanswered: Set<Tenant> = unread,
+    ): RepositoryResult<ProjectTree> {
+        val known = listOf(OWN_PROJECT, SHARED_PROJECT, READ_ONLY_PROJECT) + more
+        return RepositoryResult.Content(ProjectTree.of(known.map { it.node() }, unread, unanswered))
+    }
+
+    /** How a task for the project `p-late`, unknown to the list, ends: [sent] with a tenant, or [notice] only. */
+    private class NewRow(
+        val name: String,
+        val second: RepositoryResult<ProjectTree>,
+        val registry: Tenant? = null,
+        val sent: Tenant? = null,
+        val notice: FailureKind? = null,
+    )
+
+    @Test fun `a new task takes its tenant from the second read or the registry, else is not sent`() =
         runTest(dispatcher) {
-            // The repository names the space the server made the task in.
-            fake.onCreate = { RepositoryResult.Content(aTask("new").inSpace()) }
-            shared.tasks = listOf(aTask("new").inSpace())
+            val space = Tenant.Space("s1")
+            val rows = listOf(
+                NewRow("found by the second read as shared", tree(late), sent = space),
+                NewRow("found as personal", tree(late.copy(spaceId = null, isShared = false)), sent = Tenant.Personal),
+                NewRow("found, and only read", tree(late.copy(readOnly = true)), notice = FailureKind.REJECTED),
+                NewRow("known to the registry alone", tree(), registry = space, sent = space),
+                NewRow(
+                    "known to the registry, the second read failed",
+                    RepositoryResult.Failure(FailureKind.UNAVAILABLE),
+                    registry = space,
+                    sent = space,
+                ),
+                NewRow(
+                    "in the registry in a space only read",
+                    tree(),
+                    registry = Tenant.Space("s2"),
+                    notice = FailureKind.REJECTED,
+                ),
+                NewRow(
+                    "nobody knows, the second read failed",
+                    RepositoryResult.Failure(FailureKind.UNAUTHORIZED),
+                    notice = FailureKind.UNAVAILABLE,
+                ),
+                NewRow("a space never read", tree(unread = setOf(space)), notice = FailureKind.UNAVAILABLE),
+                NewRow("a space read before", tree(unanswered = setOf(space)), notice = FailureKind.UNAVAILABLE),
+                NewRow("a complete read without it", tree(), notice = FailureKind.NOT_FOUND),
+            )
+            rows.forEach { row ->
+                fake.created.clear()
+                effects.clear()
+                fake.projectTreeAnswer = tree()
+                fake.onProjectTree = { fake.projectTreeAnswer }
+                fake.onCreate = { task -> RepositoryResult.Content(aTask("new").copy(tenant = task.tenant)) }
+                val registry = ItemTenants()
+                row.registry?.let { registry.learn(listOf("p-late"), it) }
+                val vm = tasks(tenants = registry)
+                fake.projectTreeAnswer = row.second
+                val add = TasksAction.Add("New", "", WORK_TODAY, null, "p-late", false, false, listOf("u2"))
+
+                vm.onAction(add)
+                runCurrent()
+
+                if (row.sent != null) {
+                    val created = fake.created.single()
+                    assertEquals(row.sent, created.tenant, row.name)
+                    assertEquals(listOf("u2").takeIf { row.sent != Tenant.Personal }, created.assignees, row.name)
+                    assertNull(vm.state.value.notice, row.name)
+                } else {
+                    assertTrue(fake.created.isEmpty(), row.name)
+                    assertEquals(row.notice, vm.state.value.notice, row.name)
+                    assertEquals(listOf<TasksEffect>(TasksEffect.AddRefused(add)), effects, row.name)
+                }
+                assertFalse(vm.state.value.saving, row.name)
+                vm.close()
+            }
+        }
+
+    @Test fun `a task added before the projects are read reads them once more and is saving meanwhile`() =
+        runTest(dispatcher) {
+            val first = CompletableDeferred<Unit>()
+            val second = CompletableDeferred<Unit>()
+            fake.onProjectTree = {
+                if (fake.treeReads == 1) first.await() else second.await()
+                tree(late)
+            }
+            fake.onCreate = { task -> RepositoryResult.Content(aTask("new").copy(tenant = task.tenant)) }
             val vm = tasks()
 
-            vm.onAction(TasksAction.Add("New", "", WORK_TODAY, null, "unknown", false, false))
-            vm.onAction(TasksAction.Add("New", "", WORK_TODAY, null, "unknown", false, true))
+            vm.onAction(TasksAction.Add("New", "", WORK_TODAY, null, "p-late", false, false, listOf("u2")))
             runCurrent()
 
-            assertEquals(listOf(Tenant.Personal, Tenant.Personal), fake.created.map { it.tenant })
-            assertEquals(listOf(TasksEffect.Added, TasksEffect.OpenDetails("new", "s1")), effects)
-            // A task made in a space without a choice of assignees is the person's until a read names others.
-            assertEquals(listOf("u1"), vm.rows().single { it.id == "new" }.assignees.map { it.userId })
+            assertTrue(vm.state.value.saving)
+            assertTrue(fake.created.isEmpty())
+            second.complete(Unit)
+            runCurrent()
+            assertEquals(listOf<Tenant>(Tenant.Space("s1")), fake.created.map { it.tenant })
+            assertEquals(listOf(listOf("u2")), fake.created.map { it.assignees })
+            first.complete(Unit)
         }
+
+    @Test fun `a task without a project reads nothing more and is personal`() = runTest(dispatcher) {
+        fake.onCreate = { task -> RepositoryResult.Content(aTask("new").copy(tenant = task.tenant)) }
+        val vm = tasks()
+        val read = fake.treeReads
+
+        vm.onAction(TasksAction.Add("New", "", WORK_TODAY, null, null, false, false, listOf("u2")))
+        assertEquals(read, fake.treeReads)
+        runCurrent()
+
+        assertEquals(listOf<Tenant>(Tenant.Personal), fake.created.map { it.tenant })
+    }
+
+    @Test fun `a task the server made in a space opens there and is the person's`() = runTest(dispatcher) {
+        // The list knows the project as personal; the repository names the space the server made the task in.
+        fake.onCreate = { RepositoryResult.Content(aTask("new").inSpace()) }
+        shared.tasks = listOf(aTask("new").inSpace())
+        val vm = tasks()
+
+        vm.onAction(TasksAction.Add("New", "", WORK_TODAY, null, OWN_PROJECT.id, false, false))
+        vm.onAction(TasksAction.Add("New", "", WORK_TODAY, null, OWN_PROJECT.id, false, true))
+        runCurrent()
+
+        assertEquals(listOf(Tenant.Personal, Tenant.Personal), fake.created.map { it.tenant })
+        assertEquals(listOf(TasksEffect.Added, TasksEffect.OpenDetails("new", "s1")), effects)
+        // A task made in a space without a choice of assignees is the person's until a read names others.
+        assertEquals(listOf("u1"), vm.rows().single { it.id == "new" }.assignees.map { it.userId })
+    }
 
     @Test fun `a task for a project the person can only read is refused`() = runTest(dispatcher) {
         val vm = tasks()

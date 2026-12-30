@@ -65,6 +65,7 @@ class SharedContent(
         reads,
         tenants,
         personalReads,
+        states,
     )
 
     val moves: ItemMoveRepository = HttpItemMoveRepository(api, tenants)

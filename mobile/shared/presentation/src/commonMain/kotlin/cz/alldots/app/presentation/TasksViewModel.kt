@@ -248,6 +248,7 @@ class TasksViewModel internal constructor(
 
     /** What the change [action] asks for: writes to the tasks' own tenants, then the moves between tenants. */
     private fun change(action: TasksAction) {
+        action.unknownMoveFailure(loaded, catalog)?.let { failure -> update { it.copy(notice = failure) } }
         val moves = action.movesBetweenTenants()
         val rest = when {
             action is TasksAction.Batch -> action.copy(actions = action.actions - moves.map { it.action }.toSet())
@@ -624,16 +625,19 @@ class TasksViewModel internal constructor(
         viewModelScope.launch {
             val projectId = action.projectId?.let { dependencies.lastingIds.of(it) }
             // A tree read since the server's answer knows the project by the server's id alone.
-            val project = shown ?: projectNode(projectId)
+            val place = dependencies.placeOfNew(projectId, shown) { catalog }
             ensureActive()
-            if (project?.readOnly == true) {
-                pendingCreates -= 1
-                publishSaving()
-                update { it.copy(notice = FailureKind.REJECTED) }
-                emit(TasksEffect.AddRefused(action))
-                return@launch
+            val tenant = when (place) {
+                is NewTaskPlace.Known -> place.tenant
+                is NewTaskPlace.Refused -> {
+                    pendingCreates -= 1
+                    publishSaving()
+                    update { it.copy(notice = place.failure) }
+                    emit(TasksEffect.AddRefused(action))
+                    return@launch
+                }
             }
-            val draft = action.toNewTask(title, projectId, project?.tenant ?: Tenant.Personal)
+            val draft = action.toNewTask(title, projectId, tenant)
             val result = try {
                 dependencies.tasks.create(draft)
             } catch (cancelled: CancellationException) {

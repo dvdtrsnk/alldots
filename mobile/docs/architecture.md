@@ -1720,8 +1720,15 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   that knows how many requests go to the server for those. Each goes through the api of its tenant, so its answer is kept
   under that tenant, and the answer of a space lost meanwhile is a failure.
   `MergedCatalogRepository` reads every project of
-  every tenant through it: a shared tenant that cannot be read is left out; a failed personal read, that of
-  `sharedProjects` included, fails.
+  every tenant through it. Where the read of a shared tenant fails, the projects it last read of that tenant
+  (`TenantStates`, which drops them with the session and with a lost space) take their place; a tenant it never read
+  gives the root of its shared project alone and is in `ProjectTree.unread`. Every tenant whose read failed is in
+  `ProjectTree.unanswered`, so a project missing from the tree is not known to be gone. The root of a listed shared
+  project is always the space's. `ItemTenants` learns the roots and the projects just read, never a remembered
+  subproject. A failed personal read, that of `sharedProjects` included, fails.
+- A new task takes the tenant of its project: from the projects the task list read last, else from the projects read
+  once more, else from `ItemTenants`. A task of a project that none of them knows is not sent, so it is never taken
+  for a personal one.
 - A move of one item to a project of another tenant is `ItemMoveRepository` over `POST /api/items/:id/move-to-project`,
   sent to the tenant that holds the item. Its dry run, which is sent as a read, says whether the people who see the item change; `ItemMoveFlow`
   (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never

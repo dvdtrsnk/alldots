@@ -288,6 +288,7 @@ class ItemDetailsViewModel internal constructor(
             dependencies.work,
             viewModelScope,
             task = { item },
+            tenantOf = { dependencies.tenants.known(it.id) ?: dependencies.choices?.own ?: it.tenant },
             changed = { publish() },
             failed = { failure -> update { it.copy(notice = Failed(failure)) } },
         )
