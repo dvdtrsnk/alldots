@@ -17,14 +17,6 @@ private val ENTRY_KINDS = setOf("event", "task")
 /** The fields that name an item by their text value, besides the series of an event ([seriesEvent]). */
 private val ID_FIELDS = listOf("itemId", "taskId", "personId", "transcriptId", "eventId")
 
-/** The field an item holds its property values in: what stands directly in it names no item, whatever its key. */
-private const val VALUES_FIELD = "properties"
-
-private const val APPROVALS = "/api/approval-requests"
-
-/** What an agent sent to a tool, under the tool's own names: it names no item. */
-private const val ARGUMENTS_FIELD = "arguments"
-
 /** The fields whose value is an item as an object with its `id`. */
 private val ITEM_FIELDS = listOf("project", "company", "event", "hostEvent", "outcome")
 
@@ -84,33 +76,6 @@ private fun rootWithout(path: String, root: JsonElement, id: String): Left {
     }
 }
 
-/** The arguments [this] answer of a request of [path] shows of an approval request; they are not looked into. */
-private fun JsonElement.argumentsOf(path: String): Map<String, JsonElement> =
-    if (path.startsWith(APPROVALS) && this is JsonObject) filterKeys { it == ARGUMENTS_FIELD } else emptyMap()
-
-private fun JsonElement.without(fields: Map<String, JsonElement>): JsonElement =
-    if (fields.isEmpty() || this !is JsonObject) this else JsonObject(this - fields.keys)
-
-private fun JsonElement.with(fields: Map<String, JsonElement>): JsonElement =
-    if (fields.isEmpty() || this !is JsonObject) this else JsonObject(this + fields)
-
-/** [rewritten], but the object of an item's property values is not changed itself; what stands deeper in it is. */
-private fun JsonElement.itemsRewritten(
-    drop: (JsonObject) -> Boolean,
-    change: (JsonObject) -> JsonObject,
-    values: Boolean = false,
-): JsonElement = when (this) {
-    is JsonObject -> {
-        val inner = JsonObject(mapValues { (key, value) -> value.itemsRewritten(drop, change, key == VALUES_FIELD) })
-        if (values) inner else change(inner)
-    }
-    is JsonArray -> JsonArray(filterNot { it is JsonObject && drop(it) }.map { it.itemsRewritten(drop, change) })
-    else -> this
-}
-
-/** The repeating event [this] is a day of. A task's series is no item. */
-private fun JsonObject.seriesEvent(): String? = text("seriesId").takeIf { text("kind") == "event" }
-
 private fun JsonObject.isTheItem(id: String, list: Boolean): Boolean =
     text("id") == id || text("itemId") == id || seriesEvent() == id ||
         (list && text("id")?.let(::isServerId) != true && referencesTo(id).isNotEmpty())
@@ -129,13 +94,6 @@ private fun JsonElement.holdsValue(id: String, values: Boolean = false): Boolean
         (!values && canName(key) && value is JsonPrimitive && value.isString && value.content == id) ||
             value.holdsValue(id, key == VALUES_FIELD)
     }
-}
-
-/** Whether the value of [key] can be an item here: not the series of a task, nor a facet's choice with no name. */
-private fun JsonObject.canName(key: String): Boolean = when (key) {
-    "seriesId" -> seriesEvent() != null
-    "value" -> containsKey("label") || !containsKey("count")
-    else -> true
 }
 
 /** The fields a list holds its rows in: the recordings under their own name, every other list under `items`. */
