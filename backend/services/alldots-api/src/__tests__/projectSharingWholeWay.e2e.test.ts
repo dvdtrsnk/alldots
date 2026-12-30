@@ -349,7 +349,7 @@ describe("a project that is shared, worked in, ended and shared again", () => {
     expect(Object.entries(contents.shared).filter(([, count]) => count === 0 || count === false)).toEqual([]);
     expect(contents).toMatchObject({
       copied: { people: 1, companies: 2, healthRecords: 1 },
-      staysYours: { hasOlderPageVersions: true, agentRuns: 1, mcpTools: 1, trashedItems: 2 },
+      staysYours: { hasOlderPageVersions: true, agentRuns: 1, mcpTools: 1, trashedItems: 3 },
       notShared: { sharedSubprojects: [{ projectId: sharedBefore, name: "Shed" }] },
       connectedCalendarEvents: 2,
     });
