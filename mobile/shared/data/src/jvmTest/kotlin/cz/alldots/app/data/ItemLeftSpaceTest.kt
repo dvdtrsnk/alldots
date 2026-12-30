@@ -372,6 +372,11 @@ internal class ItemLeftSpaceTest {
         }
     }
 
+    /** Waits, a bounded time, for what a quiet server does not say has happened yet. */
+    private suspend fun eventually(happened: suspend () -> Boolean) = withTimeout(WAIT_MILLIS) {
+        while (!happened()) delay(20)
+    }
+
     /** Waits until the device keeps nothing of the item in the first space: a quiet server does not say so. */
     private suspend fun LeavingDevice.dropped() {
         val account = accountKey(checkNotNull(api.session()))
@@ -424,6 +429,7 @@ internal class ItemLeftSpaceTest {
                         assertTrue(device.layer.store.keeps(account, ITEM, SPACE_A), "the old copies stay")
                         server.homeDown = false
                         current = server.reconnect(current)
+                        device.dropped()
                     }
                     device.layer.pages.read(ITEM, null)
                     device.socket.stopAndJoin()
@@ -451,6 +457,8 @@ internal class ItemLeftSpaceTest {
             server.reconnect(session)
 
             val path = "/api/spaces/$SPACE_A"
+            eventually { "POST $path${query.path}" in server.requests }
+            server.settled()
             val asked = server.requests.filter { "/databases/" in it || "/api/items/" in it }
             assertEquals(1, asked.count { it == "POST $path${query.path}" }, "$asked")
             assertEquals(0, server.reads() + server.reads(OTHER), "$asked")
@@ -469,6 +477,8 @@ internal class ItemLeftSpaceTest {
 
                 server.reset = true
                 server.reconnect(quiet)
+                eventually { server.reads() > 0 }
+                server.settled()
                 assertEquals(1, server.reads(), "${server.requests}")
             } finally {
                 device.end()
@@ -484,12 +494,14 @@ internal class ItemLeftSpaceTest {
             server.itemsDown = true
             server.reset = true
             val second = server.reconnect(session)
+            eventually { server.reads() > 0 }
             assertEquals(1, server.reads())
             assertTrue(device.layer.store.keeps(account, ITEM, SPACE_A))
 
             server.itemsDown = false
             server.reset = false
             server.reconnect(second)
+            device.dropped()
             assertEquals(1, server.reads())
             assertTrue(!device.layer.store.keeps(account, ITEM, SPACE_A))
         } finally {
@@ -508,7 +520,7 @@ internal class ItemLeftSpaceTest {
             server.fate = LeavingFate.MOVED_TO_PROJECT
             session.send(Frame.Text("""{"type":"spaces"}"""))
             device.dropped()
-            server.settled()
+            eventually { device.api.moves.unsettled.isEmpty() }
 
             val account = accountKey(checkNotNull(device.api.session()))
             assertTrue(!device.layer.store.keeps(account, ITEM, SPACE_B), "${server.requests}")
@@ -534,6 +546,8 @@ internal class ItemLeftSpaceTest {
             server.fate = LeavingFate.MOVED_OUT
             server.reset = true
             server.reconnect(session)
+            device.dropped()
+            eventually { device.api.moves.unsettled.isEmpty() }
 
             val account = accountKey(checkNotNull(device.api.session()))
             assertTrue(!device.layer.store.keeps(account, ITEM, SPACE_A), "${server.requests}")
@@ -609,6 +623,8 @@ internal class ItemLeftSpaceTest {
                     server.reset = true
                     val current = server.reconnect(session)
                     server.reconnect(current)
+                    eventually { server.createsAs == null }
+                    server.settled()
 
                     assertEquals(0, server.reads(made), "created=$created ${server.requests}")
                     assertEquals(null, server.createsAs, "the create was not sent")
