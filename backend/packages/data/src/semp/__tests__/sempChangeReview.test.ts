@@ -185,7 +185,7 @@ describe("reviewing and reverting what a chat reply changed", () => {
       ["added", "Brand new"],
     ]);
     expect((await review(turn, task.id)).properties).toEqual([
-      { key: "date", label: expect.any(String), before: "2027-11-02", after: "2027-11-05" },
+      { key: "date", label: "Datum", before: "2. 11. 2027", after: "5. 11. 2027" },
     ]);
     expect((await cards(turn)).map((card) => [card.itemId, card.reviewable, card.revertible])).toEqual([
       [task.id, true, true],

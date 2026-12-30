@@ -41,7 +41,7 @@ type RelationTarget = string | { ref: string };
 let catalogResolverPromise: Promise<CatalogResolver> | undefined;
 
 /** Built once per process from `loadFullModuleRegistry`; a failed load is not cached, so the next call retries. */
-function getCatalogResolver(): Promise<CatalogResolver> {
+export function getCatalogResolver(): Promise<CatalogResolver> {
   catalogResolverPromise ??= loadFullModuleRegistry()
     .then((registry) => createCatalogResolver(registry))
     .catch((error: unknown) => {

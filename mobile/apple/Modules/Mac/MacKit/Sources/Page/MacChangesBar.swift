@@ -82,7 +82,7 @@ private extension MacChangesBar {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 4) {
                 ForEach(state.fields.prefix(6)) { field in
                     GridRow {
-                        Text(verbatim: MacChangeWords.name(of: field, in: state.databaseKey))
+                        Text(verbatim: field.label)
                             .foregroundStyle(.secondary)
                         value(field)
                     }
@@ -120,51 +120,4 @@ enum MacChangesIdentifiers {
     static let bar = "semp.review"
     static let undo = "semp.review.undo"
     static let done = "semp.review.done"
-}
-
-/// The words for the properties of a change. A property without a name of its own arrives as its key.
-private enum MacChangeWords {
-
-    @MainActor
-    static func name(of field: SempReviewField, in databaseKey: String?) -> String {
-        guard field.label == field.key else { return field.label }
-        // A project calls its date and tags otherwise.
-        let projectKeys = ["date": "deadline", "tags": "areas"]
-        let key = databaseKey == "projects" ? projectKeys[field.key] ?? field.key : field.key
-        return names[key] ?? field.label
-    }
-
-    @MainActor private static let names: [String: String] = [
-        "name": String(localized: "changes.property.name", bundle: .module),
-        "status": String(localized: "changes.property.status", bundle: .module),
-        "date": String(localized: "changes.property.date", bundle: .module),
-        "deadline": String(localized: "changes.property.deadline", bundle: .module),
-        "endDate": String(localized: "changes.property.endDate", bundle: .module),
-        "time": String(localized: "changes.property.time", bundle: .module),
-        "timeFrom": String(localized: "changes.property.timeFrom", bundle: .module),
-        "timeTo": String(localized: "changes.property.timeTo", bundle: .module),
-        "description": String(localized: "changes.property.description", bundle: .module),
-        "privateNote": String(localized: "changes.property.privateNote", bundle: .module),
-        "type": String(localized: "changes.property.type", bundle: .module),
-        "place": String(localized: "changes.property.place", bundle: .module),
-        "url": String(localized: "changes.property.url", bundle: .module),
-        "link": String(localized: "changes.property.link", bundle: .module),
-        "web": String(localized: "changes.property.web", bundle: .module),
-        "color": String(localized: "changes.property.color", bundle: .module),
-        "tags": String(localized: "changes.property.tags", bundle: .module),
-        "areas": String(localized: "changes.property.areas", bundle: .module),
-        "flagged": String(localized: "changes.property.flagged", bundle: .module),
-        "pinned": String(localized: "changes.property.pinned", bundle: .module),
-        "project": String(localized: "changes.property.project", bundle: .module),
-        "parent": String(localized: "changes.property.parent", bundle: .module),
-        "people": String(localized: "changes.property.people", bundle: .module),
-        "files": String(localized: "changes.property.files", bundle: .module),
-        "company": String(localized: "changes.property.company", bundle: .module),
-        "assignees": String(localized: "changes.property.assignees", bundle: .module),
-        "contact": String(localized: "changes.property.contact", bundle: .module),
-        "phones": String(localized: "changes.property.phones", bundle: .module),
-        "birthday": String(localized: "changes.property.birthday", bundle: .module),
-        "relationship": String(localized: "changes.property.relationship", bundle: .module),
-        "recurrence": String(localized: "changes.property.recurrence", bundle: .module)
-    ]
 }

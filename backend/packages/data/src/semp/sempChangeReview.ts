@@ -14,6 +14,13 @@ import { loadDocWithClient } from "../docs/docPersistence.js";
 import { getDocByItemId } from "../docs/docsStore.js";
 import { isSensitiveItemContent } from "../docs/sensitiveItemContent.js";
 import { ChokePointError, ForbiddenError, NotFoundError } from "../errors.js";
+import { getCatalogResolver } from "../inbox/proposalChanges.js";
+import {
+  resolveProperty,
+  toManifestLocale,
+  type CatalogResolver,
+  type ResolvedProperty,
+} from "../manifest/catalogResolution.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
 import type { PropertyRow } from "../types.js";
 import { inProjectTenant, listProjectTenants } from "./chatReach.js";
@@ -66,28 +73,44 @@ async function inEntryTenant<T>(
   }
 }
 
-function optionLabels(property: PropertyRow): Map<string, string> {
-  const options: unknown = property.config.options;
-  const labels = new Map<string, string>();
-  if (!Array.isArray(options)) return labels;
-  for (const option of options as unknown[]) {
-    if (typeof option !== "object" || option === null || !("key" in option) || typeof option.key !== "string") continue;
-    labels.set(option.key, "label" in option && typeof option.label === "string" ? option.label : option.key);
-  }
-  return labels;
+function displayDate(value: string, locale: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  return new Intl.DateTimeFormat(toManifestLocale(locale), { dateStyle: "medium", timeZone: "UTC" }).format(
+    new Date(value),
+  );
 }
 
-function displayValue(value: unknown, property: PropertyRow | undefined, locale: string): string | null {
+function displayValue(value: unknown, property: ResolvedProperty | undefined, locale: string): string | null {
   if (value === null || value === undefined || value === "") return null;
   if (typeof value === "boolean") {
     const czech = locale.startsWith("cs");
     return value ? (czech ? "Ano" : "Yes") : czech ? "Ne" : "No";
   }
-  const labels = property ? optionLabels(property) : new Map<string, string>();
-  const text = (entry: unknown): string =>
-    typeof entry === "string" ? (labels.get(entry) ?? entry) : JSON.stringify(entry);
+  const labels = new Map(property?.options?.map((option) => [option.key, option.label]));
+  const text = (entry: unknown): string => {
+    if (typeof entry !== "string") return JSON.stringify(entry);
+    return property?.type === "date" ? displayDate(entry, locale) : (labels.get(entry) ?? entry);
+  };
   if (Array.isArray(value)) return value.length === 0 ? null : value.map(text).join(", ");
   return text(value);
+}
+
+/** Names and option labels of a database's properties as the person reads them, by property key. */
+async function resolvedProperties(
+  client: PoolClient,
+  resolver: CatalogResolver,
+  databaseId: string,
+  locale: string,
+): Promise<Map<string, ResolvedProperty>> {
+  const database = await getDatabase(client, databaseId);
+  const catalogs = await resolver.getCatalogsForDbKey(database?.key ?? null);
+  const definitions = await listPropertiesByDatabase(client, databaseId);
+  return new Map(
+    definitions.map((property) => [
+      property.key,
+      resolveProperty(property, database?.key ?? null, catalogs, toManifestLocale(locale)),
+    ]),
+  );
 }
 
 function titleOf(properties: Record<string, unknown>, definitions: readonly PropertyRow[]): string | null {
@@ -97,7 +120,12 @@ function titleOf(properties: Record<string, unknown>, definitions: readonly Prop
   return typeof title === "string" ? title : null;
 }
 
-async function relationRows(client: PoolClient, entry: SempReplyChange): Promise<SempChangeReview["properties"]> {
+async function relationRows(
+  client: PoolClient,
+  resolver: CatalogResolver,
+  entry: SempReplyChange,
+  locale: string,
+): Promise<SempChangeReview["properties"]> {
   const relations = entry.edit?.relations ?? [];
   if (relations.length === 0) return [];
   const definitions = await listPropertiesByIds(client, [...new Set(relations.map((r) => r.relationPropertyId))]);
@@ -108,12 +136,18 @@ async function relationRows(client: PoolClient, entry: SempReplyChange): Promise
     const title = titleOf(target.properties, await listPropertiesByDatabase(client, target.databaseId));
     if (title !== null) titles.set(target.id, title);
   }
+  const names = new Map<string, string>();
+  for (const databaseId of new Set(definitions.map((definition) => definition.databaseId))) {
+    for (const property of (await resolvedProperties(client, resolver, databaseId, locale)).values()) {
+      names.set(property.id, property.name);
+    }
+  }
   return relations.map((relation) => {
     const property = definitions.find((definition) => definition.id === relation.relationPropertyId);
     const title = titles.get(relation.targetItemId) ?? null;
     return {
       key: property?.key ?? "relation",
-      label: property?.name ?? property?.key ?? "relation",
+      label: names.get(relation.relationPropertyId) ?? property?.key ?? "relation",
       before: relation.op === "delete" ? title : null,
       after: relation.op === "put" ? title : null,
     };
@@ -132,7 +166,12 @@ async function readSegments(client: PoolClient, entry: SempReplyChange): Promise
   }
 }
 
-async function readReview(client: PoolClient, entry: SempReplyChange, locale: string): Promise<SempChangeReview> {
+async function readReview(
+  client: PoolClient,
+  resolver: CatalogResolver,
+  entry: SempReplyChange,
+  locale: string,
+): Promise<SempChangeReview> {
   const notFound = () => new NotFoundError("Change not found");
   const hidden = await listAppModuleHiddenItemIds(client, [entry.itemId], { lock: "" });
   if (hidden.has(entry.itemId)) throw notFound();
@@ -141,7 +180,7 @@ async function readReview(client: PoolClient, entry: SempReplyChange, locale: st
   if (await isSensitiveItemContent(client, item.id)) throw notFound();
   const database = await getDatabase(client, item.databaseId);
   const definitions = await listPropertiesByDatabase(client, item.databaseId);
-  const byKey = new Map(definitions.map((property) => [property.key, property]));
+  const byKey = await resolvedProperties(client, resolver, item.databaseId, locale);
   const title = titleOf(item.properties, definitions);
   const titleKey = definitions.find((property) => property.type === "title")?.key;
   const values =
@@ -169,7 +208,7 @@ async function readReview(client: PoolClient, entry: SempReplyChange, locale: st
     change: entry.change === "revised" ? "updated" : entry.change,
     revertible: entry.revertedAt === undefined && entry.edit?.irreversible !== true,
     revertedAt: entry.revertedAt ?? null,
-    properties: [...properties, ...(await relationRows(client, entry))],
+    properties: [...properties, ...(await relationRows(client, resolver, entry, locale))],
     segments: await readSegments(client, entry),
   };
 }
@@ -183,8 +222,9 @@ export async function readSempChangeReview(
   const message = await withTransaction(pool, (client) => readMessage(client, messageId, false));
   const entry = parseStoredChanges(message.changes).find((change) => change.itemId === itemId);
   if (!entry?.edit) throw new NotFoundError("Change not found");
+  const resolver = await getCatalogResolver();
   const review = await inEntryTenant(pool, userId, entry.spaceId, false, () =>
-    withTransaction(pool, (client) => readReview(client, entry, message.locale)),
+    withTransaction(pool, (client) => readReview(client, resolver, entry, message.locale)),
   );
   if (!review) throw new NotFoundError("Change not found");
   return review;
