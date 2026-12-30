@@ -44,20 +44,25 @@ cannot find them.
 
 **Rejected.** An id beside each name in the server's answer: the server is out of scope.
 
-**Decision.** Such a name stays until its answer is read again, and the removal marks that answer stale. A limit accepted
-by the controller, on the implementer's request.
+**Decision.** Such a name stays until its answer is read again, and the removal marks that answer stale. The answer need
+not be found: a change that names an item makes stale every kept answer of the space but the reads of one item or one
+database (`NAMED_READS` in `KeptChange.kt`), and no such read holds a name without its id. A frame does this today; a
+removal told by a `404` alone has to do it too. A limit accepted by the controller, on the implementer's request.
 
 **Exact changes**
 
 - Task, first paragraph: `````It holds for every item of a space the server can name, whatever its database.````` became
-  `````It holds for every item of a space the server can name, whatever its database. The one exception is a name the server sends with no id beside it (*Out of scope*): it stays in the answer, and the removal marks that answer stale.`````
+  `````It holds for every item of a space the server can name, whatever its database. The one exception is a name the server sends with no id beside it (*Out of scope*): it stays in the answer, and the removal marks that answer stale (point 1).`````
+- Task, step 1: `````is never forgotten by this.````` became
+  `````is never forgotten by this.
+   - The kept answers of the space turn stale as after a frame that names the item (`KeptChange.Naming` in the space), also when a `404` told of the removal: every answer but the reads of one item or one database, and those that name it. The names with no id beside them (*Out of scope*) stand only in answers that so turn stale: the timeline, the agenda, the tasks of an event, the recordings and one recording.`````
 - Out of scope: `````- A link or mention inside the text of another page.````` became
   `````- A link or mention inside the text of another page.
-- A name the server sends with no id beside it (`eventName` and `lastEventName` of a task state, a speaker name rendered into the summary of a recording): it stays until that answer is read again. The answer is marked stale by the removal, so that opening the list online reads it again.`````
+- A name the server sends with no id beside it (`eventName` and `lastEventName` of a task state, a speaker name rendered into the summary of a recording): it stays until that answer is read again. The answer is marked stale by the removal, so that opening the list or the recording online reads it again.`````
 - Acceptance criteria: `````holds its title or text; both lists still answer````` became
   `````holds its title or text, but for a name with no id beside it (*Out of scope*); both lists still answer`````
 - Acceptance criteria: `````keep all their rows without that name, and no kept answer holds it.````` became
-  `````keep all their rows without that name, and no kept answer holds it, but for a name with no id beside it (*Out of scope*). An answer that still holds such a name is stale after the removal: opening its list online reads it again, and the name is gone.`````
+  `````keep all their rows without that name, and no kept answer holds it, but for a name with no id beside it (*Out of scope*). An answer that still holds such a name is stale after the removal: opening its list or its recording online reads it again, and the name is gone. The same holds when a `404` told of the removal and no frame did.`````
 
 ## Actor and model
 
