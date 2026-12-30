@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 
 private val SPACE = Tenant.Space("s1")
 private const val TOMORROW = "2026-10-17"
@@ -36,14 +37,13 @@ class OwnValuesReadAgainTest : MainDispatcherTest() {
         fake.onLoad = { _, id -> RepositoryResult.Content(shared.tasks.first { it.id == id }) }
         fake.onUpdate = { item, change ->
             val held = shared.tasks.first { it.id == item.id }
-            val stored = when (change) {
-                is ItemChange.Arrange -> held.copy(manualOrder = change.order).let { ordered ->
-                    change.schedule?.let {
-                        ordered.copy(schedule = it, effectiveDate = it.date, version = "${held.version}+")
-                    } ?: ordered
-                }
-                is ItemChange.Flagged -> held.copy(flagged = change.flagged, version = "${held.version}+")
-                else -> held
+            val stored = if (change is ItemChange.Arrange) {
+                val ordered = held.copy(manualOrder = change.order)
+                change.schedule?.let {
+                    ordered.copy(schedule = it, effectiveDate = it.date, version = "${held.version}+")
+                } ?: ordered
+            } else {
+                held.copy(flagged = assertIs<ItemChange.Flagged>(change).flagged, version = "${held.version}+")
             }
             shared.tasks = shared.tasks.map { if (it.id == stored.id) stored else it }
             RepositoryResult.Content(stored)
@@ -80,23 +80,14 @@ class OwnValuesReadAgainTest : MainDispatcherTest() {
     private suspend fun TestScope.sheet(
         item: WorkItem,
         action: ItemDetailsAction,
+        stored: (WorkItem, ItemChange) -> WorkItem,
         elsewhere: (WorkItem) -> WorkItem,
         shown: (ItemDetailsState) -> Any?,
     ): Any? {
         var held = item.inSpace()
         fake.onLoad = { _, _ -> RepositoryResult.Content(held) }
         fake.onUpdate = { current, change ->
-            held = when (change) {
-                is ItemChange.Reminder -> current.copy(reminder = change.reminder)
-                is ItemChange.Alert -> current.copy(alertMinutes = change.minutes)
-                is ItemChange.Travel -> current.copy(travelMinutes = change.minutes)
-                is ItemChange.Response -> current.copy(response = change.response)
-                is ItemChange.PrivateNote -> current.copy(privateNote = change.text)
-                is ItemChange.InMyDay -> current.copy(
-                    timelineVisibility = if (change.shown) TimelineVisibility.SHOWN else TimelineVisibility.HIDDEN,
-                )
-                else -> current
-            }
+            held = stored(current, change)
             RepositoryResult.Content(held)
         }
         val vm = fake.factory(accessAs(SpaceRole.EDITOR), directoryOf()).itemDetailsViewModel(item.kind, item.id)
@@ -158,6 +149,9 @@ class OwnValuesReadAgainTest : MainDispatcherTest() {
         return shown(vm.state.value.calendars.single()).also { vm.close() }
     }
 
+    private fun reminded(item: WorkItem, change: ItemChange) =
+        item.copy(reminder = assertIs<ItemChange.Reminder>(change).reminder)
+
     private val meeting = aTask("e1").copy(kind = ItemKind.EVENT)
     private val timed = aTask("t1", from = "14:00").copy(schedule = Schedule(WORK_TODAY, "14:00", null))
 
@@ -175,6 +169,7 @@ class OwnValuesReadAgainTest : MainDispatcherTest() {
             sheet(
                 timed,
                 ItemDetailsAction.SetReminder(TaskReminder.NOTIFICATION),
+                ::reminded,
                 { it.copy(reminder = TaskReminder.OFF) },
             ) { it.reminder }
         },
@@ -182,31 +177,50 @@ class OwnValuesReadAgainTest : MainDispatcherTest() {
             sheet(
                 timed,
                 ItemDetailsAction.SetReminder(TaskReminder.ALARM),
+                ::reminded,
                 { it.copy(reminder = TaskReminder.NOTIFICATION) },
             ) { it.reminder }
         },
         Row("alert", 30) {
-            sheet(meeting, ItemDetailsAction.SetAlert(5), { it.copy(alertMinutes = 30) }) { it.alertMinutes }
+            sheet(
+                meeting,
+                ItemDetailsAction.SetAlert(5),
+                { item, change -> item.copy(alertMinutes = assertIs<ItemChange.Alert>(change).minutes) },
+                { it.copy(alertMinutes = 30) },
+            ) { it.alertMinutes }
         },
         Row("travel time", 90) {
-            sheet(meeting, ItemDetailsAction.SetTravel(60), { it.copy(travelMinutes = 90) }) { it.travelMinutes }
+            sheet(
+                meeting,
+                ItemDetailsAction.SetTravel(60),
+                { item, change -> item.copy(travelMinutes = assertIs<ItemChange.Travel>(change).minutes) },
+                { it.copy(travelMinutes = 90) },
+            ) { it.travelMinutes }
         },
         Row("answer", EventResponse.DECLINED) {
             sheet(
                 meeting,
                 ItemDetailsAction.SetResponse(EventResponse.ACCEPTED),
+                { item, change -> item.copy(response = assertIs<ItemChange.Response>(change).response) },
                 { it.copy(response = EventResponse.DECLINED) },
             ) { it.response }
         },
         Row("private note", "Theirs") {
-            sheet(meeting, ItemDetailsAction.SetPrivateNote("Mine"), { it.copy(privateNote = "Theirs") }) {
-                it.privateNote
-            }
+            sheet(
+                meeting,
+                ItemDetailsAction.SetPrivateNote("Mine"),
+                { item, change -> item.copy(privateNote = assertIs<ItemChange.PrivateNote>(change).text) },
+                { it.copy(privateNote = "Theirs") },
+            ) { it.privateNote }
         },
         Row("in my day", false) {
             sheet(
                 aTask("t1", assignees = listOf("u2")),
                 ItemDetailsAction.SetInMyDay(true),
+                { item, change ->
+                    val shown = assertIs<ItemChange.InMyDay>(change).shown
+                    item.copy(timelineVisibility = if (shown) TimelineVisibility.SHOWN else TimelineVisibility.HIDDEN)
+                },
                 { it.copy(timelineVisibility = TimelineVisibility.HIDDEN) },
             ) { it.inMyDay }
         },
@@ -265,7 +279,7 @@ class OwnValuesReadAgainTest : MainDispatcherTest() {
         // The device answers the read that follows the write with what it held before.
         fake.onUpdate = { item, change ->
             write(item, change).also {
-                moved = (it as RepositoryResult.Content).value
+                moved = assertIs<RepositoryResult.Content<WorkItem>>(it).value
                 shared.tasks = before
             }
         }
@@ -312,7 +326,8 @@ class OwnValuesReadAgainTest : MainDispatcherTest() {
         )
         serve(*before.toTypedArray())
         fake.onUpdate = { item, change ->
-            RepositoryResult.Content(item.copy(manualOrder = (change as ItemChange.Arrange).order, version = "v2"))
+            val order = assertIs<ItemChange.Arrange>(change).order
+            RepositoryResult.Content(item.copy(manualOrder = order, version = "v2"))
         }
         val vm = list()
         dragAbove(vm, "b", "a")

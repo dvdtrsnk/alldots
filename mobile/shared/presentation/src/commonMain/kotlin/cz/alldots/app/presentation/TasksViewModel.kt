@@ -479,7 +479,8 @@ class TasksViewModel internal constructor(
     private fun keep(current: WorkItem, edit: TaskWrite, stored: WorkItem) {
         answered.record(current.id, edit.change, stored)
         // In a space a target set, also one the space refuses later, and an order set without a day leave the version
-        // as it is. The order is the member's own value, which the data layer lays over an older read by itself.
+        // as it is. The order is the member's own value: the data layer lays it over the reads begun after the write,
+        // and the list reads again once the server has taken it.
         val change = edit.change
         val inSpace = current.tenant != Tenant.Personal
         val unversioned = inSpace &&
