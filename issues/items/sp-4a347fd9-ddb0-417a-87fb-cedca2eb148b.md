@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-30T21:25:32.461Z"
-updatedAt: "2026-12-30T21:34:39.374Z"
+updatedAt: "2026-12-30T23:12:20.360Z"
 closedAt: null
 source: null
-approval: {"specSha256":"38d06bbb8fd9ec4d1afd997c40df6ed285bedf20e9bdc6ee42ee35f6b8ca82a6","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-30T21:34:39.374Z"}
+approval: {"specSha256":"0dba2f99994de454c3888a6f4f2be752d5143cc8fe169f3c75c222cc3a454197","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-30T23:12:20.360Z"}
 resolution: null
 ---
 **Blocked by:** none
@@ -57,8 +57,8 @@ Issue 28 of epic sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b of the shared spaces pr
 ## Touches
 
 - `mobile/shared/presentation/src/commonMain/kotlin/cz/alldots/app/presentation/`: `RecorderViewModel.kt`, `RecorderTake.kt`
-- `mobile/shared/domain/src/commonMain/kotlin/cz/alldots/app/domain/SpaceTakes.kt`
-- `mobile/shared/data/src/commonMain/kotlin/cz/alldots/app/data/`: `SyncTenants.kt`, `SyncPositions.kt`, `ItemSweep.kt` (its comment), `RecordingOutbox.kt`; `KeptMail.kt` and `OfflineLayer.kt` only for the question whether mail of a space is kept and for the answers on their way
+- `mobile/shared/domain/src/commonMain/kotlin/cz/alldots/app/domain/`: `SpaceTakes.kt`, `RecordingUpload.kt` (new), `WorkItem.kt` (one function for the rule that a day of a repeating event is named `<id>@<date>`)
+- `mobile/shared/data/src/commonMain/kotlin/cz/alldots/app/data/`: `SyncTenants.kt`, `SyncPositions.kt`, `ItemSweep.kt` (its comment), `RecordingOutbox.kt`, `KeptRecordingFiles.kt` (the seam through which a test lets the write of a note fail); `KeptMail.kt` and `OfflineLayer.kt` only for the question whether mail of a space is kept and for the answers on their way
 - the tests of these modules and `mobile/shared/umbrella/src/jvmTest/kotlin/cz/alldots/app/sdk/RecordingSurvivalLiveSDKTest.kt`
 - `docs/adr/` (one new file; `status` and `superseded-by` in the frontmatter of the one it replaces), `mobile/docs/architecture.md`
 
@@ -84,7 +84,7 @@ No Swift and no Compose code changes; `SharedSDK` exports nothing new.
 - In `RecorderViewModelTest`, one table: the question is answered (found, not found, no connection) × the event is (an item id, a day of a repeating event) × the upload is answered (taken, not found, refused, no connection), without `takes`, with what was sent, with which event, the phase after it, and whether the file is still there. "a page that cannot be had keeps the file and retry asks for the page again" (no connection) and "a recording of a calendar event goes to the page the server names and asks for it once" pass unchanged. Further rows: a page had before whose upload is refused asks the question then, with each of its answers; Transcripts is off at the first try and on at the retry, and the recording has its event.
 - In `SpaceRecordingsScreensTest`: the same with `takes`, for an editor: the hand-over happens once, the state is idle and `ownPlace` is `false`; with a device that cannot keep the file, and with one that keeps it and cannot write the hand-over, it stays with the screen and a retry can succeed; a viewer and a lost space behave as before.
 - In `SpaceRecordingsScreensTest`: a screen of an editor who may still write is closed while the take runs and while it is paused: kept and handed over once. After `Discard` nothing is. A take that cannot be kept is stopped, its file is deleted and nothing is handed over.
-- The server of `RecordingSurvivalLiveSDKTest` answers the question for the page as the real one does: `404` once the project came back, was lost or the event is gone, and `200` otherwise. "a shared project that came back gets the recording at its event once" makes the return happen before the stop, with no upload tried before it, and passes: one recording, at the event. New rows: the event moved where the person cannot read it, and where they can only read it (`403 space_read_only` with the header `X-Alldots-Space` of that space); one recording in their own Recordings and none in either space. An editor closes the screen while the take runs and the note of the hand-over cannot be written: a later round of the same process hands it over once, and none deletes it before.
+- The server of `RecordingSurvivalLiveSDKTest` answers the question for the page as the real one does: `404` once the project came back, was lost or the event is gone, and `200` otherwise. "a shared project that came back gets the recording at its event once" makes the return happen before the stop, with no upload tried before it, and passes: one recording, at the event. New rows: the event moved where the person cannot read it, and where they can only read it (`403 space_read_only` with the header `X-Alldots-Space` of that space); one recording in their own Recordings and none in either space. An editor closes the screen while the take runs: it is handed over once. In `:shared:data`, a hand-over whose note cannot be written is made by a later round of the same process once, and none deletes the take before (`RecordingOwedTest`).
 - In `ItemLeftSpaceTest`: a kept list of conversations, a conversation and its text in two spaces; the frame `spaces` comes and one space answers `reset`. Without a connection afterwards nothing of that space's mail answers, all of the other's does, and so do lists in both that are not mail and name none of it. Further rows: the read of the changes fails and the next connect drops it; no space was reset and nothing goes; a space without a cursor loses its mail at the first frame and keeps what is read after it at the next; the next connect asks from the cursor the frame's read answered, and from the old one when that read failed. "a mail item is not asked about" stays: no conversation is asked about one by one.
 - A `spaces` frame for a device that keeps no mail makes no request more than today. A first mail read of a space that is under way when the frame arrives is not kept.
 - With two spaces whose reads of the changes get no answer, the frame is handled after one time limit, not two.
