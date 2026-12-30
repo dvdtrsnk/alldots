@@ -216,7 +216,8 @@ class AuthenticatedApi(
 
     /**
      * Each item the device learns to be in another tenant, and again each time a read that went out after that is told
-     * so, and once for each editor opened later at the address the item left ([MovedItemReads]).
+     * so. A read that goes after the item itself, as those of a page's text and of a note's editor do, tells no known
+     * move again; an editor opened later at the address the item left tells it once ([MovedItemReads]).
      */
     val movedItems: Flow<MovedItem> get() = moves.items
 

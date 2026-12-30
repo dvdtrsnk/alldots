@@ -39,12 +39,14 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.net.ServerSocket
 import java.nio.file.Files
@@ -251,9 +253,14 @@ class TypingThroughAMoveTest {
         }
     }
 
+    /** Whether [condition] holds before [millis] pass. */
+    private suspend fun within(millis: Long, condition: () -> Boolean): Boolean = withTimeoutOrNull(millis) {
+        while (!condition()) delay(10)
+        true
+    } == true
+
     private suspend fun until(what: () -> String, condition: () -> Boolean) {
-        val met = runCatching { withTimeout(WAIT_MILLIS) { while (!condition()) delay(10) } }
-        check(met.isSuccess) { "never: ${what()}" }
+        check(within(WAIT_MILLIS, condition)) { "never: ${what()}" }
     }
 
     /** One person's keys: each goes into the paragraph as the editor shows it, as the screens send them. */
@@ -368,7 +375,7 @@ class TypingThroughAMoveTest {
         saved()
 
         val expected = row.expected()
-        val settled = runCatching { withTimeout(1_500) { while (account.seen() != expected) delay(20) } }.isSuccess
+        val settled = within(1_500) { account.seen() == expected }
         val shown = editor.seen()
         editor.closed()
         val opened = sdk.open(row.move.to)
@@ -390,7 +397,9 @@ class TypingThroughAMoveTest {
         val wrong = coroutineScope {
             rows.map { row ->
                 async(Dispatchers.Default) {
-                    val failure = runCatching { typedThrough(row) }.fold({ it }, { "$it" })
+                    val failure = runCatching { typedThrough(row) }
+                        .onFailure { ensureActive() }
+                        .fold({ it }, { "$it" })
                     failure?.let { "$row: $it; asked ${server.accounts[row.toString()]?.asked?.takeLast(12)}" }
                 }
             }.awaitAll().filterNotNull()
@@ -400,6 +409,21 @@ class TypingThroughAMoveTest {
 
     @Test fun `an editor opened before the move reads at the new address and tells the move once`() = runBlocking {
         for (move in Move.entries) followsTheMove(move)
+    }
+
+    /**
+     * Runs [cause] and waits until the reads it makes an editor do have reached the server where the page is now:
+     * whatever one of them asks the old address or tells of the move comes before that. The text is read [withText]
+     * only, as the device answers it itself while nothing says that it changed.
+     */
+    private suspend fun Account.readAgain(move: Move, withText: Boolean, cause: suspend () -> Unit) {
+        val item = "/api/items/$PAGE"
+        // Only an editor of a space checks for a shared record, which reads the item.
+        val paths = listOfNotNull("$item/page", item.takeIf { move.from != null }, "$item/page.md".takeIf { withText })
+        fun arrived() = paths.map { path -> asked.count { it == Asked(move.to, "GET", path) } }
+        val before = arrived()
+        cause()
+        until({ "$move read again: ${asked.takeLast(12)}" }) { arrived().zip(before).all { (now, then) -> now > then } }
     }
 
     private suspend fun followsTheMove(move: Move) = coroutineScope {
@@ -413,21 +437,21 @@ class TypingThroughAMoveTest {
         val event = MovedItemEvent(PAGE, move.from, move.to, everything = false)
 
         account.tenant = move.to
-        editor.act(NoteEditorAction.Refresh)
+        account.readAgain(move, withText = true) { editor.act(NoteEditorAction.Refresh) }
         fun gone(path: String = PAGE) =
             account.asked.count { it.tenant == move.from && it.method == "GET" && path in it.path }
         until({ "told of $move" }) { told.isNotEmpty() }
-        // The check and the read of the page go out together, so both may have gone to the old address by now.
-        delay(300)
         val reads = gone()
         val schemas = gone("/api/schema")
         repeat(3) { number ->
-            val block = editor.state.value.blocks.first()
-            editor.act(NoteEditorAction.SetRuns(block.id, listOf(NoteEditorRun("${block.text()} $number"))))
-            editor.act(NoteEditorAction.Flush)
-            until({ "saved $number" }) { !editor.state.value.saving && "$number" in account.page }
-            editor.act(NoteEditorAction.Refresh)
-            delay(100)
+            // The save itself makes the editor read again, so that is waited for from before it.
+            account.readAgain(move, withText = false) {
+                val block = editor.state.value.blocks.first()
+                editor.act(NoteEditorAction.SetRuns(block.id, listOf(NoteEditorRun("${block.text()} $number"))))
+                editor.act(NoteEditorAction.Flush)
+                until({ "saved $number" }) { !editor.state.value.saving && "$number" in account.page }
+                editor.act(NoteEditorAction.Refresh)
+            }
         }
         assertEquals(reads, gone(), "$move: ${account.asked}")
         // Other parts of the app read the person's own schema too; of a space only this editor does so far.
@@ -449,16 +473,21 @@ class TypingThroughAMoveTest {
         assertEquals(null, editor.state.value.problem)
         val before = told.toList()
 
+        // Its reads would be taken for those of the editor opened later.
+        editor.closed()
         val later = sdk.open(move.from)
-        repeat(3) {
-            later.act(NoteEditorAction.Refresh)
-            delay(100)
+        repeat(3) { number ->
+            account.readAgain(move, withText = true) {
+                account.holds(account.page + "\nLater $number\n")
+                socket.send(Frame.Text(pageFrame(move.to)))
+            }
+            until({ "$move shows $number: ${later.seen()}" }) { later.seen().last().text == "Later $number" }
         }
-        assertEquals(listOf("Garden 0 1 2", "Theirs"), later.seen().map { it.text })
+        assertEquals(listOf("Garden 0 1 2", "Theirs", "Later 0", "Later 1", "Later 2"), later.seen().map { it.text })
         assertEquals(before + event, told.toList(), "$move: an editor opened later")
         assertEquals(reads, gone(), "$move: an editor opened later")
         following.cancel()
-        listOf(editor, later).forEach { it.closed() }
+        later.closed()
         sdk.sync.stopAndJoin()
     }
 

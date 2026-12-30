@@ -230,6 +230,48 @@ class OfflineStoreTest {
         assertEquals(3, order(SPACE_B))
     }
 
+    @Test fun `moved copies that cannot be joined on the disk are deleted unless one holds a text`() = runTest {
+        val left = KeptPage("p1", "newer", "e2", null, SPACE_A)
+        val there = KeptPage("p1", "older", "e1", null)
+        val rows = listOf(left to there, left.copy(local = "typed") to there, left to there.copy(local = "typed"))
+        for ((from, to) in rows) {
+            val store = store()
+            store.pages.keep("a1", to)
+            store.pages.keep("a1", from)
+            suspend fun kept() = listOf(SPACE_A, null).map { store.pages.page("a1", "p1", it) }
+            val before = kept()
+            val disk = "$directory/offline/a1/pages"
+            val files = listCacheDirectory(disk).associateWith { checkNotNull(readCacheFile("$disk/$it")) }
+            fun repair() {
+                deleteCachePath(disk)
+                files.forEach { (name, text) -> writeCacheFile("$disk/$name", text) }
+            }
+            var changes = 0
+            store.beforeFileChange = {
+                when (++changes) {
+                    // A file in place of the directory: the joined page has nowhere to go.
+                    1 -> {
+                        deleteCachePath(disk)
+                        writeCacheFile(disk, "")
+                    }
+                    2 -> repair()
+                }
+            }
+
+            store.pages.relocate("a1", listOf("p1"), SPACE_A, null)
+
+            store.beforeFileChange = {}
+            if (from.local == null && to.local == null) {
+                assertEquals(3, changes)
+                assertEquals(listOf<KeptPage?>(null, null), kept())
+            } else {
+                assertEquals(1, changes)
+                repair()
+                assertEquals(before, kept())
+            }
+        }
+    }
+
     @Test fun `after the answers were cleared the account keeps answers again`() = runTest {
         val store = store()
         store.answers.keep("a1", "k1", answer)

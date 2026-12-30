@@ -390,7 +390,7 @@ class MovedPagesTest : MovedItemsFixture() {
                 is PageWrite.Saved -> PageDocument(next, write.etag)
                 PageWrite.Kept -> PageDocument(next, document.etag)
                 is PageWrite.Merged -> PageDocument(write.markdown, write.etag)
-                else -> error("$write")
+                is PageWrite.Refused, PageWrite.Conflict -> error("$write")
             }
         }
     }
@@ -434,7 +434,7 @@ class MovedPagesTest : MovedItemsFixture() {
             Learns.BY_A_READ -> device.read(MOVED_NOTE, from)
             Learns.BY_THE_LIST ->
                 if (ending) device.connect() else device.own.moved(MOVED_NOTE, null, MovedTo(FIRST_SPACE))
-            else -> Unit
+            Learns.BY_ITS_WRITE, Learns.BY_A_STALE_WRITE -> Unit
         }
         editor.types(" 003")
         editor.types(" 004")
@@ -674,7 +674,9 @@ class MovedPagesTest : MovedItemsFixture() {
 
     @Test fun `the summary kept at the old address is given without a connection and without a request`() = runTest {
         val device = MovedDevice(this)
-        suspend fun info() = HttpNotePageRepository(device.own, HttpJournalRepository(device.own)).info(MOVED_NOTE)
+        val moved = MovedItemReads(device.own)
+        suspend fun info() =
+            HttpNotePageRepository(device.own, HttpJournalRepository(device.own), moved).info(MOVED_NOTE)
         assertIs<RepositoryResult.Content<*>>(info())
         server.share()
         device.own.moved(MOVED_NOTE, null, MovedTo(FIRST_SPACE))

@@ -65,13 +65,13 @@ internal data class NoteBreadcrumbDto(
 
 /**
  * The note editor's page routes. The Markdown read and replace are the Journal's `page.md` routes, so both write
- * pages the same way; the summary and the subpage operations are the item page routes. The summary is read where the
- * item is now ([moved]).
+ * pages the same way; the summary and the subpage operations are the item page routes. For an editor, which gives its
+ * reader [moved], the summary is read where the item is now; without one a moved item fails it as any other read.
  */
 class HttpNotePageRepository(
     private val api: AuthenticatedApi,
     private val markdown: JournalRepository,
-    private val moved: MovedItemReads = MovedItemReads(api),
+    private val moved: MovedItemReads? = null,
 ) : NotePageRepository {
 
     override suspend fun read(itemId: String): RepositoryResult<PageDocument> = markdown.page(itemId)
@@ -83,8 +83,11 @@ class HttpNotePageRepository(
         base: String,
     ): RepositoryResult<PageWrite> = this.markdown.replacePage(itemId, markdown, etag, base)
 
-    override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> = moved.read(itemId) { there ->
-        there.send(HttpMethod.Get, "/api/items/$itemId/page").decode<NotePageInfoDto>().map { page ->
+    override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> =
+        moved?.read(itemId) { there -> there.info(itemId) } ?: api.info(itemId)
+
+    private suspend fun AuthenticatedApi.info(itemId: String): RepositoryResult<NotePageInfo> =
+        send(HttpMethod.Get, "/api/items/$itemId/page").decode<NotePageInfoDto>().map { page ->
             NotePageInfo(
                 page.title,
                 page.blocks.map { NotePageBlock.of(it.id, it.type, it.text, it.pageId) },
@@ -92,7 +95,6 @@ class HttpNotePageRepository(
                 page.breadcrumbs.orEmpty().map { it.toStep() },
             )
         }
-    }
 
     override suspend fun subpageFromBlock(itemId: String, blockId: String): RepositoryResult<String?> {
         val body = buildJsonObject { put("fromBlockIds", JsonArray(listOf(JsonPrimitive(blockId)))) }

@@ -143,6 +143,27 @@ class NoteEditorSharedRecordTest : NoteEditorTest() {
         }
     }
 
+    @Test fun `a dismissed problem of a check does not come back`() = runTest(dispatcher) {
+        var answer: RepositoryResult<Boolean> = RepositoryResult.Content(false)
+        val (vm, checkAgain) = checked { answer }
+        pages.failing = "replace"
+        typed(vm, 1, "Refused")
+        answer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        checkAgain()
+        assertEquals(NoteEditorProblem.FAILED, vm.state.value.problem)
+
+        vm.onAction(NoteEditorAction.DismissProblem)
+        assertNull(vm.state.value.problem)
+        pages.failing = null
+        typed(vm, 1, "Saved")
+        assertNull(vm.state.value.problem, "after a save")
+
+        answer = RepositoryResult.Content(false)
+        checkAgain()
+        assertNull(vm.state.value.problem, "after a check")
+        vm.close()
+    }
+
     @Test fun `a page whose first check failed is read only until one succeeds`() = runTest(dispatcher) {
         var answer: RepositoryResult<Boolean> = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         val (vm, checkAgain) = checked { answer }

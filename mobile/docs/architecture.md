@@ -1301,7 +1301,7 @@ such place. No text is left out. A move alone never makes such a place.
 
 A note's editor stays bound to the address it was opened at while somebody types in it. Its summary and its check for a
 shared record are read through `MovedItemReads` with the api of the tenant the item is in, and a first `410` is followed
-in the same read. Without a connection and with nothing kept there, the answer kept under the old address is given from
+in the same read (`docs/adr/2026-12-30-mobile-a-notes-editor-reads-where-its-page-is.md`). Without a connection and with nothing kept there, the answer kept under the old address is given from
 the device, while it is still kept. Each editor has a reader of its own, which tells a move that was known before the
 editor opened once on `movedItems`. A check that fails shows a problem, which the next check that succeeds takes away,
 and no other problem; the page stays read-only until the first check succeeds.
