@@ -8,6 +8,17 @@ Exact changes:
 
 - ````` 4. **What the preview cannot show** ````` became ````` 12. Every row of a trial that the handover of sp-3e23e46f-de27-4f4e-936f-069c4a51487a passes on to this issue.⏎4. **What the preview cannot show** `````
 
+## The repeating task that leaves the offline lists (2026-12-30, request 189)
+
+**Question.** A trial by hand found that a repeating task of a shared project leaves the offline lists after another item was moved out (sp-71dc7fe4-e709-445b-aac2-ad81466263f5). What waits for the repair?
+
+**Rejected.** That sp-3e23e46f-de27-4f4e-936f-069c4a51487a waits for it: nothing is lost on the server, the next read online brings the task back, and that check names it as open.
+
+**Decision.** This issue waits for it, so the two people try the repaired app.
+
+Exact changes: `Blocked by` gains sp-71dc7fe4-e709-445b-aac2-ad81466263f5.
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+Actor of *The repeating task that leaves the offline lists*: the same, 2026-12-30.
