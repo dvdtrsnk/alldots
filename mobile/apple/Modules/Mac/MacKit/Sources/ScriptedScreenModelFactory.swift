@@ -24,6 +24,7 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
     public var item: (@MainActor (String, String?) -> any ItemScreenModel)?
     public var journal: (@MainActor (String) -> any JournalScreenModel)?
     public var noteEditor: (@MainActor (NoteEditorSource) -> any NoteEditorScreenModel)?
+    public var pagePath: (@MainActor (String) -> [NoteEditorPathStep])?
     public var inboxCapture: (@MainActor () -> any InboxCaptureScreenModel)?
     public var calendarAgenda: (@MainActor (String) -> any CalendarAgendaScreenModel)?
     public var sleep: (@MainActor (String?, Bool) -> any SleepScreenModel)?
@@ -139,6 +140,10 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
 
     public func makeJournal(initialDay: String) -> any JournalScreenModel {
         journal?(initialDay) ?? real.makeJournal(initialDay: initialDay)
+    }
+
+    public func pagePath(itemId: String) async -> [NoteEditorPathStep] {
+        pagePath?(itemId) ?? []
     }
 
     public func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {

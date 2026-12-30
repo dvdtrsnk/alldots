@@ -103,6 +103,10 @@ extension MacWindowModel {
     /// Opens `destination` as a link in the tab `tabId` does.
     func open(_ destination: MacDestination, _ disposition: MacDisposition, in tabId: UUID) {
         if case .settings(let page) = destination { return openSettings(page) }
+        if resolvesSubpage(destination, disposition, in: tabId) { return }
+        show(destination, disposition, in: tabId)
+    }
+    func show(_ destination: MacDestination, _ disposition: MacDisposition, in tabId: UUID) {
         let tab = tabs.first { $0.id == tabId }
         switch disposition {
         case .current:
