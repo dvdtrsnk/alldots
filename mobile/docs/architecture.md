@@ -1296,13 +1296,27 @@ The device keeps a page once for each tenant it was read in, so a move can bring
 `KeptPage.order` says which has the newer base: a base that comes from the server (a read, a save, a merge with the
 server's page, the first keeping) comes after every copy of the item, and typing, a merge of two copies and a move to
 another tenant or id leave it. A file without an order is the oldest; of two such copies the one the item left counts as
-newer. `KeptPages.moved` is the one place where two copies meet: the newer one gives the base, its version and its text,
-and a text of the older one that the server does not have is merged into it over the base it was written on. An older
-copy without such a text is dropped. A text is always merged over the base it is kept with, also when a move brings it
+newer. A copy without a base of the server is older than every copy with one, whatever its order says, and its base is a
+blank page. Two copies meet by one rule (`KeptPage.joined`), wherever they do: the newer one gives the base, its version and its
+text, and a text of the older one that the server does not have is merged into it over the base it was written on. An
+older copy without such a text is dropped, and two texts without a base are one text without a base.
+
+The page of an item the device made is kept under the id the device made until the queue knows the server's id. From then
+on every read, write and send of the page, and every question for its unsent text, first carries each copy of it to the
+server's id in the tenant the item is in (`KeptPages.gathered`): the copies under every id the device made for the item,
+as two windows can start the same day of the diary, and those under the server's id, in every tenant. That tenant is
+where the server answered the newest base of the page, else where it answered the creation, or where a move known since led. Whoever comes with one of the
+ids reads and writes that one page. A write that names a version of the server over a kept text without a base meets it
+as a copy with that base. The file of a copy with an unsent text is deleted only after the joined one was written. When
+that cannot be written both copies stay, and the page is shown with its text but not written until there is room. Without
+room, copies that hold only what the server has are deleted.
+
+A text is always merged over the base it is kept with, also when a move brings it
 into a page that is being saved (`took`) or merged (`rebase`), and an answer to a read of a page's text that went out
 before the device learned of the move is neither kept nor shown: the page is read again where it is. What an editor
-writes is kept only where the item still is (`keepWritten`): when a move came after the page was read for the write, it
-is read once more and the text is merged with what is there. `SentText` holds the text of the page as it was kept, so
+writes is kept only over the page it was merged with (`keepWritten`): when the item moved, its server's id became known or
+a text was brought into the page after the page was read for the write, it is read once more and the text is merged with
+what is there. `SentText` holds the text of the page as it was kept, so
 one that a move brings later is told apart, whether the save is taken or refused as stale.
 
 `NoteMerge` puts a block that the device added behind the nearest block of the base before it. Where both sides added
