@@ -124,7 +124,7 @@ private class LeavingServer(val kind: LeavingKind) {
             """"relations":{},"links":{}}"""
 
     private fun has(space: String, id: String): Boolean = when {
-        id != ITEM -> space == SPACE_A
+        id != ITEM -> space == SPACE_A && (id == OTHER || !refusesCreates)
         fate == null -> space == SPACE_A
         fate == LeavingFate.MOVED_TO_PROJECT -> space == SPACE_B && !unreadableThere
         fate == LeavingFate.MOVED_HOME -> space == ""
@@ -193,7 +193,7 @@ private class LeavingServer(val kind: LeavingKind) {
                 Triple(HttpStatusCode.Gone, body, null)
             }
             itemsDown || (homeDown && space == "") -> Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
-            !has(space, id) || (refusesCreates && id != ITEM && id != OTHER) -> Triple(HttpStatusCode.NotFound, """{"error":{"code":"not_found"}}""", null)
+            !has(space, id) -> Triple(HttpStatusCode.NotFound, """{"error":{"code":"not_found"}}""", null)
             method == HttpMethod.Put && writesDown -> Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
             path.endsWith("/page.md") -> Triple(HttpStatusCode.OK, "Secret text ${kind.name}\n", "\"v1\"")
             path.endsWith("/related") -> {
