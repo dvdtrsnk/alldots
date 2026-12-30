@@ -15,7 +15,7 @@ private const val TRASH_PATHS = "/api/trash/"
 private val ENTRY_KINDS = setOf("event", "task")
 
 /** The fields that name an item by their text value. */
-private val ID_FIELDS = listOf("itemId", "seriesId", "taskId", "personId")
+private val ID_FIELDS = listOf("itemId", "seriesId", "taskId", "personId", "transcriptId")
 
 /** The fields whose value is an item as an object with its `id`. */
 private val ITEM_FIELDS = listOf("project", "company", "event", "hostEvent", "outcome")
@@ -45,11 +45,11 @@ internal sealed interface Left {
  */
 internal fun leftWithout(path: String, body: String, id: String): Left {
     if (itemOfPath(path) == id) return Left.Removed
-    val root = parseJsonObject(body)?.takeIf { !path.startsWith(TRASH_PATHS) && id in body }
+    val root = parseJson(body)?.takeIf { !path.startsWith(TRASH_PATHS) && id in body }
     return if (root == null) Left.Unchanged else rootWithout(path, root, id)
 }
 
-private fun rootWithout(path: String, root: JsonObject, id: String): Left {
+private fun rootWithout(path: String, root: JsonElement, id: String): Left {
     val list = isItemList(path)
     val left = root.rewritten(
         drop = { it.isTheItem(id, list) },
@@ -113,7 +113,7 @@ internal fun itemsNamedIn(body: String): Set<String> {
             }
         }
     }
-    parseJsonObject(body)?.let(::walk)
+    parseJson(body)?.let(::walk)
     return found.filterTo(LinkedHashSet(), ::isServerId)
 }
 
@@ -127,7 +127,8 @@ private fun JsonObject.namedItems(): List<String> {
     val fields = ITEM_FIELDS.mapNotNull { (get(it) as? JsonObject)?.text("id") }
     val related = (get("relations") as? JsonObject)?.values.orEmpty()
         .flatMap { targets -> (targets as? JsonArray).orEmpty().mapNotNull { it.idOf() } }
+    val people = (get("people") as? JsonArray).orEmpty().mapNotNull { it.idOf() }
     val derived = (((get("derived") as? JsonObject)?.get("company") as? JsonObject)?.get("values") as? JsonArray)
         .orEmpty().mapNotNull { it.idOf() }
-    return listOfNotNull(own, choice) + ID_FIELDS.mapNotNull(::text) + fields + related + derived
+    return listOfNotNull(own, choice) + ID_FIELDS.mapNotNull(::text) + fields + related + people + derived
 }

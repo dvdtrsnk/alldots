@@ -177,19 +177,25 @@ internal class ItemSweep(
     private suspend fun keptOf(account: String, space: String): KeptOfSpace {
         val store = offline?.store ?: return KeptOfSpace(emptySet(), emptyList())
         val schema = store.keptSchema(account, space).databases()
-        val mail = listOfNotNull(schema["threads"], schema["emails"]).map { "/api/databases/$it/" }
+        val mailDatabases = setOfNotNull(schema["threads"], schema["emails"])
+        val mail = mailDatabases.map { "/api/databases/$it/" }
         return store.using(account, keeping = false) {
             val items = LinkedHashSet<String>()
             val lists = mutableListOf<KeptList>()
-            store.answers.ofTenantNow(account, space)
+            val mailItems = HashSet<String>()
+            val (ofMail, others) = store.answers.ofTenantNow(account, space)
                 .mapNotNull { (key, body) -> requestOfKey(key)?.let { it to body } }
-                .filterNot { (request, _) -> (listOf(TRASH, MAIL) + mail).any(request.path::startsWith) }
-                .forEach { (request, body) ->
-                    itemOfPath(request.path)?.takeIf(::isServerId)?.let(items::add)
-                    items += itemsNamedIn(body)
-                    if (isItemList(request.path)) lists += KeptList(request, rowsOf(body))
-                }
+                .filterNot { (request, _) -> request.path.startsWith(TRASH) }
+                .partition { (request, _) -> (mail + MAIL).any(request.path::startsWith) }
+            ofMail.forEach { (_, body) -> mailItems += rowsOf(body) }
+            others.forEach { (request, body) ->
+                mailItems += mailItemsIn(body, mailDatabases)
+                itemOfPath(request.path)?.takeIf(::isServerId)?.let(items::add)
+                items += itemsNamedIn(body)
+                if (isItemList(request.path)) lists += KeptList(request, rowsOf(body))
+            }
             items += store.pages.items(account, space).filter(::isServerId)
+            items.removeAll(mailItems)
             KeptOfSpace(items, lists)
         } ?: KeptOfSpace(emptySet(), emptyList())
     }
@@ -208,6 +214,15 @@ internal class ItemSweep(
         const val TRASH = "/api/trash/"
         const val MAIL = "/api/mail/"
     }
+}
+
+/** The items of the mail [databases] that the answer [body] holds: they are not items to ask about. */
+private fun mailItemsIn(body: String, databases: Set<String>): Set<String> {
+    val found = LinkedHashSet<String>()
+    parseJson(body)?.rewritten(
+        change = { node -> node.also { if (it.text("databaseId") in databases) it.text("id")?.let(found::add) } },
+    )
+    return found
 }
 
 /** The request a key names ([ApiRequest.key]), without the headers it went out with; `null` for one not read. */

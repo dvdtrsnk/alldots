@@ -23,6 +23,7 @@ import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,6 +43,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val CREATED = "11111111-0000-4000-8000-0000000c4ea7"
+private const val MAIL_ITEM = "11111111-0000-4000-8000-00000000ea11"
 private const val ITEM = "11111111-0000-4000-8000-0000000000aa"
 private const val OTHER = "11111111-0000-4000-8000-0000000000bb"
 private const val CHILD = "11111111-0000-4000-8000-0000000000cc"
@@ -83,6 +85,12 @@ private class LeavingServer(val kind: LeavingKind) {
     /** Answers the read of the item in the person's own place with a server error. */
     @Volatile var homeDown = false
 
+    /** Holds the answer to the read of the item in the person's own place. */
+    @Volatile var homeGate: CompletableDeferred<Unit>? = null
+
+    /** The person's other project does not show them the item that moved into it. */
+    @Volatile var unreadableThere = false
+
     /** Answers every read of an item with a server error. */
     @Volatile var itemsDown = false
 
@@ -104,7 +112,7 @@ private class LeavingServer(val kind: LeavingKind) {
     private fun has(space: String, id: String): Boolean = when {
         id != ITEM -> space == SPACE_A
         fate == null -> space == SPACE_A
-        fate == LeavingFate.MOVED_TO_PROJECT -> space == SPACE_B
+        fate == LeavingFate.MOVED_TO_PROJECT -> space == SPACE_B && !unreadableThere
         fate == LeavingFate.MOVED_HOME -> space == ""
         else -> false
     }
@@ -133,6 +141,8 @@ private class LeavingServer(val kind: LeavingKind) {
                 rows(space) { id, name -> """{"kind":"${kind.name.lowercase()}","id":"$id","title":"$name"}""" }
             """{"timezone":"UTC","items":[$entries]}"""
         }
+        "/api/databases/db-threads/query" ->
+            """{"items":[{"id":"$MAIL_ITEM","databaseId":"db-threads","properties":{},"relations":{}}]}"""
         "/api/transcripts" -> {
             val listed = rows(space) { id, name -> """{"id":"$id","displayName":"$name"}""" }
             """{"transcripts":[$listed]}"""
@@ -171,6 +181,7 @@ private class LeavingServer(val kind: LeavingKind) {
                 val filter = """{"property":"parent","value":"$id"}"""
                 Triple(HttpStatusCode.OK, """[{"databaseId":"db-children","count":1,"filter":$filter}]""", null)
             }
+            id == MAIL_ITEM -> Triple(HttpStatusCode.OK, """{"id":"$id","databaseId":"db-threads"}""", null)
             else -> Triple(HttpStatusCode.OK, item(id, if (id == ITEM) title else "Other"), null)
         }
     }
@@ -197,6 +208,7 @@ private class LeavingServer(val kind: LeavingKind) {
             requests += "${call.request.httpMethod.value} $full"
             val space = full.removePrefix("/api/spaces/").substringBefore('/').takeIf { full.length > 12 }
             val path = if (full.startsWith("/api/spaces/")) full.substring(full.indexOf("/api/", 12)) else full
+            if (full == "/api/items/$ITEM") homeGate?.await()
             val (status, body, etag) = when {
                 down -> Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
                 full == "/api/spaces" ->
@@ -350,6 +362,7 @@ internal class ItemLeftSpaceTest {
                     session = server.connected()
                 }
             }
+            device.dropped()
             server.settled()
             device.socket.stopAndJoin()
             server.down = true
@@ -357,6 +370,12 @@ internal class ItemLeftSpaceTest {
         } finally {
             device.end()
         }
+    }
+
+    /** Waits until the device keeps nothing of the item in the first space: a quiet server does not say so. */
+    private suspend fun LeavingDevice.dropped() {
+        val account = accountKey(checkNotNull(api.session()))
+        while (layer.store.keeps(account, ITEM, SPACE_A)) delay(20)
     }
 
     /** A device that keeps what [keep] reads, whose socket is connected and has nothing left to ask. */
@@ -399,6 +418,7 @@ internal class ItemLeftSpaceTest {
                     session.send(Frame.Text("""{"type":"spaces"}"""))
                     server.settled()
                     var current = session
+                    if (answered) device.dropped()
                     if (!answered) {
                         val account = accountKey(checkNotNull(device.api.session()))
                         assertTrue(device.layer.store.keeps(account, ITEM, SPACE_A), "the old copies stay")
@@ -472,6 +492,93 @@ internal class ItemLeftSpaceTest {
             server.reconnect(second)
             assertEquals(1, server.reads())
             assertTrue(!device.layer.store.keeps(account, ITEM, SPACE_A))
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `an item that moved where the person cannot read it is removed from both places`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val (device, session) = connectedDevice(server) {
+            it.at(SPACE_A).send(ownRead)
+            it.layer.pages.read(ITEM, SPACE_A)
+        }
+        try {
+            server.unreadableThere = true
+            server.fate = LeavingFate.MOVED_TO_PROJECT
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            device.dropped()
+            server.settled()
+
+            val account = accountKey(checkNotNull(device.api.session()))
+            assertTrue(!device.layer.store.keeps(account, ITEM, SPACE_B), "${server.requests}")
+            assertEquals(emptySet(), device.api.moves.unsettled)
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `a move that got no answer is settled by the old place saying it has nothing`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val (device, session) = connectedDevice(server) {
+            it.at(SPACE_A).send(ownRead)
+            it.layer.pages.read(ITEM, SPACE_A)
+        }
+        try {
+            server.homeDown = true
+            server.fate = LeavingFate.MOVED_HOME
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            server.settled()
+
+            server.homeDown = false
+            server.fate = LeavingFate.MOVED_OUT
+            server.reset = true
+            server.reconnect(session)
+
+            val account = accountKey(checkNotNull(device.api.session()))
+            assertTrue(!device.layer.store.keeps(account, ITEM, SPACE_A), "${server.requests}")
+            assertTrue(!device.layer.store.keeps(account, ITEM, null), "${server.requests}")
+            assertEquals(emptySet(), device.api.moves.unsettled)
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `an item that came back while it was read elsewhere keeps its copies`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val (device, session) = connectedDevice(server) {
+            it.at(SPACE_A).send(ownRead)
+            it.layer.pages.read(ITEM, SPACE_A)
+        }
+        try {
+            val gate = CompletableDeferred<Unit>().also { server.homeGate = it }
+            server.fate = LeavingFate.MOVED_HOME
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            while ("GET /api/items/$ITEM" !in server.requests) delay(20)
+            server.fate = null
+            device.api.moved(ITEM, null, MovedTo(SPACE_A))
+            gate.complete(Unit)
+            server.settled()
+
+            val account = accountKey(checkNotNull(device.api.session()))
+            assertTrue(device.layer.store.keeps(account, ITEM, SPACE_A), "${server.requests}")
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `a mail item is not asked about`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val (device, session) = connectedDevice(server) {
+            it.at(SPACE_A).send(HttpMethod.Post, "/api/databases/db-threads/query", body = "{}")
+            it.at(SPACE_A).send(HttpMethod.Get, "/api/items/$MAIL_ITEM")
+        }
+        try {
+            server.requests.clear()
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            server.settled()
+
+            assertEquals(0, server.reads(MAIL_ITEM), "${server.requests}")
         } finally {
             device.end()
         }

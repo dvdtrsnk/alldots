@@ -185,14 +185,26 @@ class AuthenticatedApi(
     /**
      * The server says that the item [itemId] of [space] is gone: it is removed from the device
      * ([OfflineLayer.removeItem]) and the screens are told. An item known to have moved is not told, and is removed
-     * only for [refused], a `404` of its read in [space]: a frame of the tenant it left says nothing of its copies.
+     * only for [refused], a `404` of its read in [space]: a frame of the tenant it left says nothing of its copies. Such
+     * a `404` of an item whose move is not settled settles it, as the copies taken along are still to be judged.
      */
     internal suspend fun itemGone(space: String, itemId: String, refused: Boolean = false) {
         val here = moves.tenantOf(itemId, space) == space
         if (!here && !refused) return
-        val account = storage.load()?.let(::accountKey)
-        if (account != null) offline?.removeItem(account, itemId, space)
-        if (here) spaces.goneItems.tryEmit(SpaceItem(space, itemId))
+        // Whoever asked may be gone by now; the screens still have to be told what the device removes.
+        withContext(NonCancellable) {
+            val account = storage.load()?.let(::accountKey)
+            val item = SpaceItem(space, itemId)
+            val layer = offline
+            if (account != null && layer != null) {
+                layer.removeItem(account, itemId, space)
+                if (item in moves.unsettled) {
+                    val to = moves.tenantOf(itemId, space)
+                    layer.launch { personal.settleMove(account, item, to) }
+                }
+            }
+            if (here) spaces.goneItems.tryEmit(item)
+        }
     }
 
     /** The name of the project of a space of [goneSpaces]; the device has forgotten everything else of it. */

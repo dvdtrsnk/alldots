@@ -15,6 +15,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
@@ -192,6 +193,9 @@ class SyncSocket internal constructor(
         private var following: Job? = null
         private var loading: Job
 
+        /** The sweeps the frames start, which end with the connection: its reconnect does not wait for them. */
+        private val sweeps = Job(connection.coroutineContext.job)
+
         init {
             connection.launch { coalesce(raised) }
             loading = connection.launch { loadAppModules() }
@@ -203,7 +207,7 @@ class SyncSocket internal constructor(
                 following?.cancel()
                 // The list is settled before a screen reads, so what came back or is lost is applied first.
                 if (tenants.followSpaces()) {
-                    connection.launch { sweep.read() }
+                    connection.launch(sweeps) { sweep.read() }
                 } else {
                     following = connection.launch { followSpacesAgain() }
                 }
@@ -251,6 +255,7 @@ class SyncSocket internal constructor(
             raised.close()
             loading.cancel()
             following?.cancel()
+            sweeps.cancel()
         }
     }
 

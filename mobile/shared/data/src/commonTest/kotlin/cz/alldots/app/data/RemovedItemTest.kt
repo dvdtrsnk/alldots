@@ -22,6 +22,7 @@ import kotlin.test.assertTrue
 private const val GONE = "11111111-0000-4000-8000-00000000d0d0"
 private const val STAYS = "11111111-0000-4000-8000-0000000057a1"
 private const val NAME = "Vanished"
+private const val SPACE_ITEM = "11111111-0000-4000-8000-00000000bee1"
 
 private fun read(path: String, space: String? = SPACE_A) = ApiRequest(HttpMethod.Get, path, space = space)
 
@@ -128,6 +129,22 @@ class RemovedItemTest : QueueReplayFixture() {
         layer.removeItem(account, "i1", SPACE_A)
 
         assertTrue(layer.queued().settled.isEmpty())
+    }
+
+    @Test fun `the people of an entry and the recording of a proposal are named items`() {
+        val body = """[{"id":"$STAYS","transcriptId":"$GONE","people":[{"id":"$SPACE_ITEM","name":"$NAME"}]}]"""
+
+        assertEquals(setOf(GONE, SPACE_ITEM), itemsNamedIn(body))
+    }
+
+    @Test fun `an answer that is a list at its root and still holds a gone id goes`() = runTest {
+        val layer = layer()
+        val request = read("/api/events/$STAYS/transcript-action-items")
+        layer.keep(request, """[{"id":1,"transcriptId":"$GONE","text":"$NAME"}]""")
+
+        layer.removeItem(account, GONE, SPACE_A)
+
+        assertEquals(null, layer.kept(request))
     }
 
     @Test fun `a choice of a facet names its item, a choice that is a key does not`() {
