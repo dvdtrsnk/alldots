@@ -302,6 +302,7 @@ describe("every kind of object a project holds, read by a chat", () => {
     read: (id: string) => Call;
     /** The name it is listed under. */
     name: string;
+    /** What its own answer holds besides the id and the name of a listed item. */
     shows: string[];
   }
 
@@ -327,7 +328,7 @@ describe("every kind of object a project holds, read by a chat", () => {
       name: "Stretch",
       shows: ['"preset":"daily"'],
     },
-    { kind: "an event", from: ["events", "project"], read: item, name: "Seed fair", shows: ["10:00"] },
+    { kind: "an event", from: ["events", "project"], read: item, name: "Seed fair", shows: ['"timeFrom":"10:00"'] },
     {
       kind: "a series of events and its next day",
       from: ["events", "project"],
@@ -340,11 +341,11 @@ describe("every kind of object a project holds, read by a chat", () => {
       from: ["events", "project"],
       read: item,
       name: "Office visit",
-      shows: ["2027-03-11"],
+      shows: ['"date":"2027-03-11"'],
     },
     { kind: "the page of the project", read: () => page(ids.project!), name: "", shows: ["Sow in May", "Budget"] },
     { kind: "a subpage", read: () => page(ids.subpage!), name: "", shows: ["Two hundred for seeds"] },
-    { kind: "a file", from: ["files", "projects"], read: item, name: "plan.pdf", shows: ["plan.pdf"] },
+    { kind: "a file", from: ["files", "projects"], read: item, name: "plan.pdf", shows: [] },
     {
       kind: "a recording and its transcript",
       from: ["transcripts", "project"],
@@ -352,8 +353,8 @@ describe("every kind of object a project holds, read by a chat", () => {
       name: "Talk with the builder",
       shows: ["Start with the shed"],
     },
-    { kind: "a person", from: ["people", "projects"], read: item, name: "Boris Builder", shows: ["Boris"] },
-    { kind: "a company", from: ["companies", "projects"], read: item, name: "Tiles Ltd", shows: ["Tiles"] },
+    { kind: "a person", from: ["people", "projects"], read: item, name: "Boris Builder", shows: [] },
+    { kind: "a company", from: ["companies", "projects"], read: item, name: "Tiles Ltd", shows: [] },
     {
       kind: "a collection of the project",
       read: () => ({ name: "database_get", args: { databaseId: ids.collection! } }),
@@ -364,14 +365,14 @@ describe("every kind of object a project holds, read by a chat", () => {
       kind: "a row of the collection",
       read: () => ({ name: "database_query", args: { databaseId: ids.collection! } }),
       name: "",
-      shows: ["White paint", "30"],
+      shows: ["White paint", '"price":30'],
     },
     {
       kind: "a mail conversation",
       from: ["threads", "project"],
       read: item,
       name: "Garden plan",
-      shows: ["Garden plan"],
+      shows: [],
     },
     {
       kind: "a message of the conversation",
@@ -383,8 +384,10 @@ describe("every kind of object a project holds, read by a chat", () => {
   ];
 
   const ids: Record<string, string> = {};
-  /** The answer that read each kind in each look; the list's own answer where the list did not name it. */
-  const seen = new Map<string, string>();
+  /** The answer that read each kind in each look, and the id its list named. */
+  const seen = new Map<string, { result: string; id: unknown }>();
+  /** The answer of the list that did not name a kind it should. */
+  const notListed = new Map<string, string>();
   const healthSeen = new Map<Look, string[]>();
   const attachmentSeen = new Map<Look, string>();
   let storage: string;
@@ -408,18 +411,18 @@ describe("every kind of object a project holds, read by a chat", () => {
     const listed = await say(person, [...lists.values()]);
     const answers = new Map([...lists.keys()].map((from, index) => [from, listed.results[index]!]));
 
-    const reads: { kind: string; call: Call }[] = [];
+    const reads: { kind: string; id: unknown; call: Call }[] = [];
     for (const { kind, from, read, name } of KINDS) {
       const answer = from && answers.get(String(from));
       const row = answer === undefined ? undefined : rowsOf(answer).find((candidate) => nameOf(candidate) === name);
-      if (answer !== undefined && row === undefined) seen.set(key(look, kind), `Not listed: ${answer}`);
-      else reads.push({ kind, call: read(String(row?.id)) });
+      if (answer !== undefined && row === undefined) notListed.set(key(look, kind), answer);
+      else reads.push({ kind, id: row?.id, call: read(String(row?.id)) });
     }
     const turn = await say(
       person,
       reads.map(({ call }) => call),
     );
-    reads.forEach(({ kind }, index) => seen.set(key(look, kind), turn.results[index]!));
+    reads.forEach(({ kind, id }, index) => seen.set(key(look, kind), { id, result: turn.results[index]! }));
 
     const health = await databaseIdOf(pool, person.tenantId, "healthRecords");
     const refused = await say(person, [
@@ -550,11 +553,14 @@ describe("every kind of object a project holds, read by a chat", () => {
     await rm(storage, { recursive: true, force: true });
   });
 
-  it.each(KINDS)("shows $kind before the share, to the owner after it and to an invited member", ({ kind, shows }) => {
+  it.each(KINDS)("shows $kind before the share, to the owner after it and to an invited member", (row) => {
+    const { kind, read, name, shows } = row;
     for (const look of LOOKS) {
-      const result = seen.get(key(look, kind));
+      expect(notListed.get(key(look, kind)), look).toBeUndefined();
+      const { result, id } = seen.get(key(look, kind))!;
+      if (read === item) expect(answerOf(result), look).toMatchObject({ id, properties: { name } });
       for (const text of shows) expect(result, look).toContain(text);
-      expect(isMarked(result!), look).toBe(look !== "before the share");
+      expect(isMarked(result), look).toBe(look !== "before the share");
     }
   });
 
@@ -570,8 +576,9 @@ describe("every kind of object a project holds, read by a chat", () => {
 
     expect(listed).toContain("forbidden");
     expect(read).toMatch(/^(## Shared content[^]*\n)?forbidden/);
-    expect(found).not.toContain("Dust allergy");
-    expect(related).not.toContain("Dust allergy");
+    expect(answerOf(found!)).toMatchObject({ groups: [] });
+    expect(related).toContain('"databaseKey":"files"');
+    expect(related).not.toContain("healthRecords");
   });
 });
 
