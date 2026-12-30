@@ -409,22 +409,18 @@ class TypingThroughAMoveTest {
         val following = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
             sdk.sync.movedItems.collect { if (it.itemId == PAGE) told += it }
         }
-        withContext(Dispatchers.Main) { sdk.sync.start() }
-        val socket = withTimeout(WAIT_MILLIS) { account.sockets.receive() }
         val editor = sdk.open(move.from)
         val event = MovedItemEvent(PAGE, move.from, move.to, everything = false)
 
         account.tenant = move.to
         editor.act(NoteEditorAction.Refresh)
-        // The app reads the person's own schema for its other screens too; of a space only this editor does.
-        fun gone() = account.asked.count {
-            it.tenant == move.from && it.method == "GET" &&
-                (PAGE in it.path || (move.from != null && it.path == "/api/schema"))
-        }
+        fun gone(path: String = PAGE) =
+            account.asked.count { it.tenant == move.from && it.method == "GET" && path in it.path }
         until({ "told of $move" }) { told.isNotEmpty() }
         // The check and the read of the page go out together, so both may have gone to the old address by now.
         delay(300)
         val reads = gone()
+        val schemas = gone("/api/schema")
         repeat(3) { number ->
             val block = editor.state.value.blocks.first()
             editor.act(NoteEditorAction.SetRuns(block.id, listOf(NoteEditorRun("${block.text()} $number"))))
@@ -434,7 +430,16 @@ class TypingThroughAMoveTest {
             delay(100)
         }
         assertEquals(reads, gone(), "$move: ${account.asked}")
+        // Other parts of the app read the person's own schema too; of a space only this editor does so far.
+        if (move.from != null) assertEquals(schemas, gone("/api/schema"), "$move: ${account.asked}")
+        // The end of a sharing may be learned from the list of the spaces too, which tells it of the whole space.
+        val first = told.toList()
+        assertEquals(setOf(event), first.map { it.copy(everything = false) }.toSet(), "$move")
+        assertEquals(first.distinct(), first, "$move")
 
+        // Only now: a connect asks about what the device keeps of a space, which tells of a move by itself.
+        withContext(Dispatchers.Main) { sdk.sync.start() }
+        val socket = withTimeout(WAIT_MILLIS) { account.sockets.receive() }
         account.holds(account.page + "\nTheirs\n")
         socket.send(Frame.Text(pageFrame(move.to)))
         editor.act(NoteEditorAction.Refresh)
@@ -442,7 +447,7 @@ class TypingThroughAMoveTest {
             editor.seen().last().text == "Theirs"
         }
         assertEquals(null, editor.state.value.problem)
-        assertEquals(listOf(event), told.toList(), "$move")
+        val before = told.toList()
 
         val later = sdk.open(move.from)
         repeat(3) {
@@ -450,7 +455,7 @@ class TypingThroughAMoveTest {
             delay(100)
         }
         assertEquals(listOf("Garden 0 1 2", "Theirs"), later.seen().map { it.text })
-        assertEquals(listOf(event, event), told.toList(), "$move: an editor opened later")
+        assertEquals(before + event, told.toList(), "$move: an editor opened later")
         assertEquals(reads, gone(), "$move: an editor opened later")
         following.cancel()
         listOf(editor, later).forEach { it.closed() }
