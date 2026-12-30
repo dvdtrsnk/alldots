@@ -1290,7 +1290,10 @@ newer. `KeptPages.moved` is the one place where two copies meet: the newer one g
 and a text of the older one that the server does not have is merged into it over the base it was written on. An older
 copy without such a text is dropped. A text is always merged over the base it is kept with, also when a move brings it
 into a page that is being saved (`took`) or merged (`rebase`), and an answer to a read of a page's text that went out
-before the device learned of the move is neither kept nor shown: the page is read again where it is.
+before the device learned of the move is neither kept nor shown: the page is read again where it is. What an editor
+writes is kept only where the item still is (`keepWritten`): when a move came after the page was read for the write, it
+is read once more and the text is merged with what is there. `SentText` holds the text of the page as it was kept, so
+one that a move brings later is told apart, whether the save is taken or refused as stale.
 
 `NoteMerge` puts a block that the device added behind the nearest block of the base before it. Where both sides added
 blocks in one place, the device's go first and the others after them, each once; a page that was blank for both is one
