@@ -8,9 +8,10 @@ Repository-Issue: sp-e7b28fbe-0940-4fad-a0ec-2a09b6efbc57
   `TenantStates`). An older, slower read does not replace what a newer one
   remembered. A project never read gives its root alone and is in `ProjectTree.unread`; every tenant whose last
   read failed is in the new `ProjectTree.unanswered`. The root of a listed shared project is always the space's.
-- **A new task takes the tenant of its project** (`PlaceNewTask`, `shared/domain`, a file beside those the record's Touches name): the list's catalog, else the projects read once
-  more, else `ItemTenants.known`. A project none of them knows is not sent; the draft comes back with a notice. So is one
-  of a space the registry names when the second read fails and the list's catalog holds nothing of that space.
+- **A new task takes the tenant of its project** (`PlaceNewTask`, `shared/domain`, a file beside those the record's
+  Touches name): the list's catalog, else the projects read once more, else `ItemTenants.known`. A project none of them
+  knows is not sent; the draft comes back with a notice. `ItemTenants` also holds which shared tenants the person only
+  reads, told by the merged catalog.
 - A move to a project the list does not know says so. A new subtask names the tenant of its parent.
 - A linked mail project missing from a tree whose space did not answer is an error, not gone.
 - `SharedTasksLiveSDKTest` and `ProjectMailLiveSDKTest`: the fake servers answer and announce what the real one does.

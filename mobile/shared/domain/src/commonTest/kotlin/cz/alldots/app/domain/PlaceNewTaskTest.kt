@@ -43,10 +43,10 @@ class PlaceNewTaskTest {
         }
     }
 
-    @Test fun `a space of the registry is judged by what was read of it, and unavailable without any`() = runTest {
+    @Test fun `a space of the registry is judged by what was read of it, else by the registry`() = runTest {
         val cases = listOf(
-            Triple("nothing was ever read", null, NewTaskPlace.Refused(FailureKind.UNAVAILABLE)),
-            Triple("another space alone", tree(), NewTaskPlace.Refused(FailureKind.UNAVAILABLE)),
+            Triple("nothing was ever read", null, NewTaskPlace.Known(SPACE)),
+            Triple("nothing of it was read", tree(), NewTaskPlace.Known(SPACE)),
             Triple("read before", tree(node("other")), NewTaskPlace.Known(SPACE)),
             Triple("only read", tree(node("other", readOnly = true)), NewTaskPlace.Refused(FailureKind.REJECTED)),
         )
@@ -54,5 +54,11 @@ class PlaceNewTaskTest {
         cases.forEach { (name, last, expected) ->
             assertEquals(expected, PlaceNewTask(catalog, tenants, lastingIds)("p", null) { last }, name)
         }
+        tenants.learnRole(SPACE, readsOnly = true)
+        assertEquals(
+            NewTaskPlace.Refused(FailureKind.REJECTED),
+            PlaceNewTask(catalog, tenants, lastingIds)("p", null) { null },
+            "only the registry knows it is only read",
+        )
     }
 }

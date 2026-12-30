@@ -113,6 +113,7 @@ internal class MergedCatalogRepository(
                 val found = (read.getValue(tenant) as? RepositoryResult.Content)?.value
                 if (found != null) before.getValue(tenant).remember(moments.getValue(tenant), found)
                 tenants.learn(found.orEmpty().map { it.id } + project.id, tenant, asked)
+                tenants.learnRole(tenant, project.space.role == SpaceRole.VIEWER, asked)
                 SpaceProjects(project, fresh = found != null, found ?: states.of(tenant).projects.load()?.items)
             }
             val answered = theirs.filter { it.fresh }.mapTo(mutableSetOf<Tenant>()) { it.tenant }

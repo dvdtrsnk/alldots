@@ -12,7 +12,10 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 class ItemTenants(private val session: () -> StoredSession? = { null }) {
     private data class Told(val session: StoredSession?, val tenant: Tenant)
 
+    private data class Role(val session: StoredSession?, val readsOnly: Boolean)
+
     private val items = AtomicReference<Map<String, Told>>(emptyMap())
+    private val roles = AtomicReference<Map<Tenant, Role>>(emptyMap())
 
     /** The tenant of [itemId]; [own], the tenant of the asking screen, for an item nobody told of. */
     fun of(itemId: String, own: Tenant = Tenant.Personal): Tenant = known(itemId) ?: own
@@ -31,15 +34,26 @@ class ItemTenants(private val session: () -> StoredSession? = { null }) {
         if (asked == session()) stamp(itemIds, Told(asked, tenant))
     }
 
-    /** Forgets every item of the space [spaceId]. */
-    fun forget(spaceId: String) = change { told -> told.filterValues { it.tenant != Tenant.Space(spaceId) } }
+    /** Whether the person was last told to only read [tenant]; `false` for one nobody told the role of. */
+    fun readsOnly(tenant: Tenant): Boolean = roles.load()[tenant]?.takeIf { it.session == session() }?.readsOnly == true
 
-    private fun stamp(itemIds: Collection<String>, told: Told) = change { it + itemIds.associateWith { told } }
+    /** What the person may do in [tenant], as the answer to a request started in [asked] has it. */
+    fun learnRole(tenant: Tenant, readsOnly: Boolean, asked: StoredSession? = asking()) {
+        if (asked == session()) roles.change { it + (tenant to Role(asked, readsOnly)) }
+    }
 
-    private fun change(next: (Map<String, Told>) -> Map<String, Told>) {
+    /** Forgets every item of the space [spaceId] and the role in it. */
+    fun forget(spaceId: String) {
+        items.change { told -> told.filterValues { it.tenant != Tenant.Space(spaceId) } }
+        roles.change { it - Tenant.Space(spaceId) }
+    }
+
+    private fun stamp(itemIds: Collection<String>, told: Told) = items.change { it + itemIds.associateWith { told } }
+
+    private fun <T> AtomicReference<T>.change(next: (T) -> T) {
         while (true) {
-            val current = items.load()
-            if (items.compareAndSet(current, next(current))) return
+            val current = load()
+            if (compareAndSet(current, next(current))) return
         }
     }
 }

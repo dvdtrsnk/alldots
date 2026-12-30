@@ -19,7 +19,6 @@ class PlaceNewTask(
     /**
      * The place of a new task of [projectId] (`null` for none): that of the project as the screen [shown] it or as
      * [last], the tree read last, has it, else in the projects read once more, else the one the registry has for it.
-     * A space of the registry is refused as unavailable when the second read fails and [last] holds nothing of it.
      */
     suspend operator fun invoke(projectId: String?, shown: ProjectNode?, last: () -> ProjectTree?): NewTaskPlace {
         if (projectId == null) return NewTaskPlace.Known(Tenant.Personal)
@@ -35,19 +34,15 @@ class PlaceNewTask(
         val registered = tenants.known(lasting)
         return when {
             found != null -> place(found.tenant, found.readOnly)
-            registered != null -> registeredPlace(registered, read, last())
+            registered != null -> registeredPlace(registered, read ?: last())
             else -> NewTaskPlace.Refused(read.failureOfMissing())
         }
     }
 
-    private fun registeredPlace(tenant: Tenant, read: ProjectTree?, last: ProjectTree?): NewTaskPlace {
-        val tree = read ?: last
+    /** A space the registry names is only read when the projects of it, or else the registry, say so. */
+    private fun registeredPlace(tenant: Tenant, tree: ProjectTree?): NewTaskPlace {
         val theirs = tree?.ids.orEmpty().mapNotNull { tree?.node(it) }.filter { it.tenant == tenant }
-        return if (read == null && theirs.isEmpty() && tenant != Tenant.Personal) {
-            NewTaskPlace.Refused(FailureKind.UNAVAILABLE)
-        } else {
-            place(tenant, theirs.any { it.readOnly })
-        }
+        return place(tenant, if (theirs.isEmpty()) tenants.readsOnly(tenant) else theirs.any { it.readOnly })
     }
 
     private fun place(tenant: Tenant, readOnly: Boolean): NewTaskPlace =
