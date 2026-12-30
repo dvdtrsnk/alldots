@@ -11,6 +11,9 @@ import cz.alldots.app.domain.SempHandoffOutcome
 import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
+import cz.alldots.app.domain.SempRevertConflict
+import cz.alldots.app.domain.SempReviewMark
+import cz.alldots.app.domain.SempReviewSegment
 import cz.alldots.app.domain.SempRole
 import cz.alldots.app.domain.SempSendRequest
 import cz.alldots.app.domain.SempStepStatus
@@ -96,6 +99,36 @@ class HttpSempRepositoryTest {
 
     private fun MockRequestHandleScope.json(body: String, status: HttpStatusCode = HttpStatusCode.OK) =
         respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))
+
+    @Test
+    fun `a review keeps its marked segments and a mark this app does not know refuses it`() = runTest {
+        fun review(mark: String) = """{"itemId":"i1","databaseId":"d1","databaseKey":"tasks","spaceId":null,
+            "title":"Plan","change":"updated","revertible":true,"revertedAt":null,"properties":[],
+            "segments":[{"mark":"$mark","markdown":"Hi"}]}"""
+
+        val read = repository { json(review("added")) }.review("m1", "i1") as RepositoryResult.Content
+        val refused = repository { json(review("moved")) }.review("m1", "i1")
+
+        assertEquals("/api/semp/messages/m1/changes/i1", requests.first().url.encodedPath)
+        assertEquals(listOf(SempReviewSegment(SempReviewMark.ADDED, "Hi")), read.value.segments)
+        assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), refused)
+    }
+
+    @Test
+    fun `a revert posts to the message and says which items changed since`() = runTest {
+        val repository = repository {
+            json(
+                """{"revertedAt":"2026-01-01T00:00:00Z","reverted":["i1"],
+                    "conflicts":[{"itemId":"i2","reason":"changedSince"}]}""",
+            )
+        }
+
+        val result = (repository.revert("m1") as RepositoryResult.Content).value
+
+        assertEquals("/api/semp/messages/m1/revert", requests.single().url.encodedPath)
+        assertEquals(HttpMethod.Post, requests.single().method)
+        assertEquals(listOf(SempRevertConflict("i2", changedSince = true)), result.conflicts)
+    }
 
     @Test
     fun `the history asks for the kinds the search and the page and maps every row it can read`() = runTest {

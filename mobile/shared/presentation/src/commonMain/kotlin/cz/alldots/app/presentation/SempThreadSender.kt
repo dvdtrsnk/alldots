@@ -4,7 +4,12 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RegenerateSempReply
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RetrySempReply
+import cz.alldots.app.domain.RevertSempChanges
+import cz.alldots.app.domain.SEMP_MAX_CONTEXT
+import cz.alldots.app.domain.SempMentionText
 import cz.alldots.app.domain.SempProjectTaskRepository
+import cz.alldots.app.domain.SempRefInput
+import cz.alldots.app.domain.SempRefKind
 import cz.alldots.app.domain.SempSendRequest
 import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SendSempMessage
@@ -12,6 +17,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+
+private const val FILES_DATABASE_KEY = "files"
 
 /**
  * What goes from the chat to the server: a message of the person, asking for a reply again, and running an automatic
@@ -28,21 +35,60 @@ internal class SempThreadSender(
     private var counter = 0
     private val jobs = mutableMapOf<String, Job>()
 
-    fun send(text: String) {
+    /** Returns whether the message went out; one with a file still uploading, or with nothing to say, does not. */
+    fun send(text: String, mentions: List<SempDraftMention>): Boolean {
         val data = store.data
-        if (text.isBlank() || data.locals.any { it.delivery == SempDelivery.SENDING }) return
-        val attachments = if (data.type == SempThreadType.CHAT) data.attachments else emptyList()
+        val chat = data.type == SempThreadType.CHAT
+        val files = if (chat) data.files else emptyList()
+        val uploaded = files.mapNotNull { file -> file.upload?.let { file to it } }
+        val attachments = if (chat) data.attachments else emptyList()
+        val empty = text.isBlank() && attachments.isEmpty() && uploaded.isEmpty()
+        val busy = files.any { it.phase == SempFilePhase.UPLOADING } ||
+            data.locals.any { it.delivery == SempDelivery.SENDING }
+        if (empty || busy) return false
         val keys = attachments.map { it.key }.toSet()
+        val refs = session.refs().filter { "${it.kind}:${it.id}" in keys } +
+            uploaded.map { (_, upload) -> SempRefInput(SempRefKind.ITEM, upload.itemId, upload.databaseId) }
+        // Only a chat takes objects. A mention over the limit still names its item in the text.
+        val named = if (chat) mentions else emptyList()
         val local = SempLocalMessage(
             id = "local-${counter++}",
-            text = text.trim(),
+            text = SempMentionText.encode(text, mentions.map { it.toSpan() }).trim(),
             attachments = attachments,
-            refs = session.refs().filter { "${it.kind}:${it.id}" in keys },
+            refs = (refs + named.map { SempRefInput(SempRefKind.ITEM, it.itemId, it.databaseId) })
+                .distinctBy { it.kind to it.id }
+                .take(SEMP_MAX_CONTEXT),
             delivery = SempDelivery.SENDING,
             failure = null,
+            files = uploaded.map { (file, upload) ->
+                SempChip(SempTargetKind.FILE, file.name, true, upload.itemId, FILES_DATABASE_KEY)
+            },
         )
-        store.change { copy(locals = locals + local) }
+        val sent = uploaded.map { it.first.key }.toSet()
+        store.change { copy(locals = locals + local, files = this.files.filterNot { it.key in sent }) }
         deliver(local)
+        return true
+    }
+
+    /** Takes back what the reply [messageId] changed. */
+    fun revert(messageId: String) {
+        val threadId = store.data.threadId ?: return
+        if (messageId in store.data.reverting) return
+        store.change { copy(reverting = reverting + messageId, actionFailed = false, actionFailure = null) }
+        store.scope.launch {
+            val result = guarded { cases.revert(messageId) }
+            currentCoroutineContext().ensureActive()
+            if (result is RepositoryResult.Content) {
+                val conflicts = result.value.conflicts.size
+                store.change {
+                    copy(reverting = reverting - messageId, reverted = reverted + (messageId to conflicts))
+                }
+                loader.reload(threadId)
+            } else {
+                val kind = (result as? RepositoryResult.Failure)?.kind
+                store.change { copy(reverting = reverting - messageId).failedAction(kind) }
+            }
+        }
     }
 
     fun deliver(local: SempLocalMessage) {
@@ -126,5 +172,6 @@ internal class SempSendCases(
     val send: SendSempMessage,
     val retry: RetrySempReply,
     val regenerate: RegenerateSempReply,
+    val revert: RevertSempChanges,
     val tasks: SempProjectTaskRepository,
 )

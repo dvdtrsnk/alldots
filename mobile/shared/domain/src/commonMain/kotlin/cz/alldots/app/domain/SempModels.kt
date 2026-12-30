@@ -106,6 +106,10 @@ data class SempChange(
     val active: Boolean,
     /** Where the item is, `null` when the server named no space. */
     val tenant: Tenant? = null,
+    /** Whether what the reply did can be looked at. */
+    val reviewable: Boolean = false,
+    val revertible: Boolean = false,
+    val revertedAt: String? = null,
 )
 
 /** Why a reply is incomplete or failed, as the server's closed codes; [message] is the server's text. */

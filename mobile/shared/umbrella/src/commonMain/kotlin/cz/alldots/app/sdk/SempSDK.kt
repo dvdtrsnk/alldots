@@ -19,6 +19,7 @@ import cz.alldots.app.presentation.SempBubbleViewModel
 import cz.alldots.app.presentation.SempChatsViewModel
 import cz.alldots.app.presentation.SempProjectAgentViewModel
 import cz.alldots.app.presentation.SempProjectAgentViewModelFactory
+import cz.alldots.app.presentation.SempReviewViewModel
 import cz.alldots.app.presentation.SempRunViewModel
 import cz.alldots.app.presentation.SempSession
 import cz.alldots.app.presentation.SempStatusViewModel
@@ -99,6 +100,10 @@ class SempSDK internal constructor(
         title: String?,
         meta: String?,
     ): SempThreadViewModel = viewModels.threadViewModel(start, threadId, inboxItemId, title, meta)
+
+    /** What the reply [messageId] did to the item [itemId], to look through and take back. */
+    fun reviewViewModel(messageId: String, itemId: String): SempReviewViewModel =
+        viewModels.reviewViewModel(messageId, itemId)
 
     fun chatsViewModel(): SempChatsViewModel = viewModels.chatsViewModel()
 

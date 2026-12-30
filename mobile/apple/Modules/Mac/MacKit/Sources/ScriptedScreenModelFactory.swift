@@ -51,6 +51,7 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
     public var projectMailSignals: (@MainActor (String) -> any ProjectMailSignalsScreenModel)?
     public var sempThread:
         (@MainActor (SempThreadStart, String?, String?, String?, String?) -> any SempThreadScreenModel)?
+    public var sempReview: (@MainActor (String, String) -> any SempReviewScreenModel)?
     public var sempChats: (@MainActor () -> any SempChatsScreenModel)?
     public var sempStatus: (@MainActor () -> any SempStatusScreenModel)?
     public var sempRun: (@MainActor (String, String?) -> any SempRunScreenModel)?
@@ -253,6 +254,10 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
     ) -> any SempThreadScreenModel {
         sempThread?(start, threadId, inboxItemId, title, meta)
             ?? real.makeSempThread(start: start, threadId: threadId, inboxItemId: inboxItemId, title: title, meta: meta)
+    }
+
+    public func makeSempReview(messageId: String, itemId: String) -> any SempReviewScreenModel {
+        sempReview?(messageId, itemId) ?? real.makeSempReview(messageId: messageId, itemId: itemId)
     }
 
     public func makeSempChats() -> any SempChatsScreenModel {

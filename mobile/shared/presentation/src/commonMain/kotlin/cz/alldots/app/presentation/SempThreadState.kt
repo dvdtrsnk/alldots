@@ -22,7 +22,14 @@ enum class SempDelivery { SENDING, FAILED }
 enum class SempReplyPhase { THINKING, WORKING, DONE, FAILED }
 
 /** An object a message was about. [label] is `null` when the server no longer knows it. */
-data class SempChip(val kind: SempTargetKind, val label: String?, val exists: Boolean)
+data class SempChip(
+    val kind: SempTargetKind,
+    val label: String?,
+    val exists: Boolean,
+    /** The item the chip opens, when it is one. */
+    val itemId: String? = null,
+    val databaseKey: String? = null,
+)
 
 enum class SempChangeType { CREATED, UPDATED, DELETED, RESTORED, REVISED }
 
@@ -36,6 +43,8 @@ data class SempChangeCard(
     val label: String?,
     val active: Boolean,
     val spaceId: String? = null,
+    val reviewable: Boolean = false,
+    val reverted: Boolean = false,
 )
 
 enum class SempStepsPhase { NONE, LOADING, READY, ERROR }
@@ -95,6 +104,10 @@ data class SempEntry(
     val handoff: SempHandoffCard? = null,
     val createdAt: String? = null,
     val notTaken: Boolean = false,
+    /** The mentions in the text of a message of the person. */
+    val mentions: List<SempEntryMention> = emptyList(),
+    /** Set for a reply whose changes can be or were taken back. */
+    val undo: SempUndo? = null,
 )
 
 /** The automatic task behind a tick thread. */
@@ -132,6 +145,8 @@ data class SempThreadState(
     val actionFailure: FailureKind? = null,
     /** Whether the chat asks for the awaited reply by itself; it gives up after a while, until it is refreshed. */
     val asking: Boolean = false,
+    val files: List<SempFile> = emptyList(),
+    val mention: SempMentionState? = null,
 )
 
 sealed interface SempThreadAction {
@@ -140,7 +155,20 @@ sealed interface SempThreadAction {
     /** Reads the thread again, for a screen that comes back to the front. */
     data object Refresh : SempThreadAction
 
-    data class Send(val text: String) : SempThreadAction
+    data class Send(val text: String, val mentions: List<SempDraftMention> = emptyList()) : SempThreadAction
+
+    /** The text being written changed, or the cursor in it; the list of objects to mention follows it. */
+    data class Compose(val text: String, val caret: Int, val mentions: List<SempDraftMention>) : SempThreadAction
+
+    data object CloseMentions : SempThreadAction
+
+    /** Adds a file of the device to the next message; its bytes are in [base64]. */
+    data class AttachFile(val name: String, val mimeType: String, val base64: String) : SempThreadAction
+
+    data class RetryFile(val key: String) : SempThreadAction
+
+    /** Takes back what the reply [messageId] changed. */
+    data class Revert(val messageId: String) : SempThreadAction
 
     /** Sends a message that did not reach the server again ([retry]), or drops it. */
     data class ResolveUnsent(val id: String, val retry: Boolean) : SempThreadAction
@@ -163,6 +191,8 @@ sealed interface SempThreadAction {
         data object Failure : Dismiss
 
         data class Attachment(val key: String) : Dismiss
+
+        data class File(val key: String) : Dismiss
     }
 
     /** The person opens something that the app shows; the answer is an effect. */
@@ -173,6 +203,9 @@ sealed interface SempThreadAction {
         data class HandoffRun(val messageId: String) : Open
 
         data class Change(val itemId: String, val databaseKey: String?) : Open
+
+        /** The changes the reply [messageId] made to the item [itemId]. */
+        data class Review(val messageId: String, val itemId: String) : Open
 
         data object Approvals : Open
 
@@ -189,6 +222,8 @@ sealed interface SempThreadEffect {
     data class OpenRun(val runId: String, val messageId: String?, val spaceId: String? = null) : SempThreadEffect
 
     data class OpenItem(val itemId: String, val databaseKey: String?, val spaceId: String? = null) : SempThreadEffect
+
+    data class OpenReview(val messageId: String, val itemId: String) : SempThreadEffect
 
     data object OpenApprovals : SempThreadEffect
 

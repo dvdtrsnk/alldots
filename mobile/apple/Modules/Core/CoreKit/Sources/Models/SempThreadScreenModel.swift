@@ -46,11 +46,22 @@ public struct SempChip: Equatable, Sendable {
     public let kind: SempTargetKind
     public let label: String?
     public let exists: Bool
+    /// The item the chip opens, when it is one.
+    public let itemId: String?
+    public let databaseKey: String?
 
-    public init(kind: SempTargetKind, label: String?, exists: Bool = true) {
+    public init(
+        kind: SempTargetKind,
+        label: String?,
+        exists: Bool = true,
+        itemId: String? = nil,
+        databaseKey: String? = nil
+    ) {
         self.kind = kind
         self.label = label
         self.exists = exists
+        self.itemId = itemId
+        self.databaseKey = databaseKey
     }
 }
 
@@ -76,6 +87,9 @@ public struct SempChangeCard: Equatable, Identifiable, Sendable {
     public let active: Bool
     /// The space of an item of a shared project.
     public let spaceId: String?
+    /// Whether what the reply did to the item can be looked through.
+    public let reviewable: Bool
+    public let reverted: Bool
 
     public init(
         itemId: String,
@@ -85,7 +99,9 @@ public struct SempChangeCard: Equatable, Identifiable, Sendable {
         change: SempChangeType,
         label: String?,
         active: Bool,
-        spaceId: String? = nil
+        spaceId: String? = nil,
+        reviewable: Bool = false,
+        reverted: Bool = false
     ) {
         self.itemId = itemId
         self.databaseId = databaseId
@@ -95,6 +111,8 @@ public struct SempChangeCard: Equatable, Identifiable, Sendable {
         self.label = label
         self.active = active
         self.spaceId = spaceId
+        self.reviewable = reviewable
+        self.reverted = reverted
     }
 }
 
@@ -191,6 +209,10 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
     public let createdAt: String?
     /// Whether the reply has waited for its turn so long that the chat says nobody took the message up.
     public let notTaken: Bool
+    /// The mentions in the text of a message of the person.
+    public let mentions: [SempEntryMention]
+    /// Set for a reply whose changes can be or were taken back.
+    public let undo: SempUndo?
 
     public init(
         id: String,
@@ -209,7 +231,9 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
         canRegenerate: Bool = false,
         handoff: SempHandoffCard? = nil,
         createdAt: String? = nil,
-        notTaken: Bool = false
+        notTaken: Bool = false,
+        mentions: [SempEntryMention] = [],
+        undo: SempUndo? = nil
     ) {
         self.id = id
         self.role = role
@@ -228,6 +252,8 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
         self.handoff = handoff
         self.createdAt = createdAt
         self.notTaken = notTaken
+        self.mentions = mentions
+        self.undo = undo
     }
 }
 
@@ -302,6 +328,8 @@ public struct SempThreadState: Equatable, Sendable {
     public var actionFailure: Failed?
     /// Whether the chat asks for the awaited reply by itself; it gives up after a while, until it is refreshed.
     public var isAsking: Bool
+    public var files: [SempFile]
+    public var mention: SempMentionState?
 
     public init(
         phase: SempPhase,
@@ -318,7 +346,9 @@ public struct SempThreadState: Equatable, Sendable {
         sending: Bool = false,
         notice: SempNotice? = nil,
         actionFailure: Failed? = nil,
-        isAsking: Bool = false
+        isAsking: Bool = false,
+        files: [SempFile] = [],
+        mention: SempMentionState? = nil
     ) {
         self.phase = phase
         self.type = type
@@ -335,56 +365,9 @@ public struct SempThreadState: Equatable, Sendable {
         self.notice = notice
         self.actionFailure = actionFailure
         self.isAsking = isAsking
+        self.files = files
+        self.mention = mention
     }
-}
-
-public enum SempThreadAction: Equatable, Sendable {
-
-    case retry
-    case refresh
-    case send(String)
-    /// Sends a message that did not reach the server again, or drops it.
-    case resolveUnsent(id: String, retry: Bool)
-    /// Asks the server for the reply again: a failed reply is retried, an answer is written again.
-    case askAgain(messageId: String, regenerate: Bool)
-    case toggleRun(messageId: String)
-    case decide(approvalId: String, approve: Bool)
-    case loadOlder
-    case runAgain
-    case dismiss(SempThreadDismissal)
-    case open(SempThreadOpening)
-}
-
-/// What the person puts away: the notice of a problem, a failure that was shown, or an object staged for the message.
-public enum SempThreadDismissal: Equatable, Sendable {
-
-    case notice
-    case failure
-    case attachment(key: String)
-}
-
-/// What the person opens from the conversation; the answer is an effect that the app carries out.
-public enum SempThreadOpening: Equatable, Sendable {
-
-    case run(runId: String, messageId: String?)
-    /// The run of the hand-off the message `messageId` ends, in its space.
-    case handoffRun(messageId: String)
-    case change(itemId: String, databaseKey: String?)
-    case approvals
-    case status
-    case history
-    case newChat
-}
-
-public enum SempThreadEffect: Equatable, Sendable {
-
-    /// A run of the space `spaceId`, or one of the person's own.
-    case openRun(runId: String, messageId: String?, spaceId: String?)
-    case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
-    case openApprovals
-    case openStatus
-    case openHistory
-    case openNewChat
 }
 
 public typealias SempThreadScreenModel = ScreenModel<SempThreadState, SempThreadAction, SempThreadEffect>

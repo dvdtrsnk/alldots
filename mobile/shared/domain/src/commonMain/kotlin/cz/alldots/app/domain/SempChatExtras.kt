@@ -1,0 +1,173 @@
+package cz.alldots.app.domain
+
+import cz.alldots.app.core.FailureKind
+
+/** The largest file a message takes, which is what the server takes. */
+const val SEMP_MAX_FILE_BYTES: Long = 100L * 1024 * 1024
+
+/** The longest file name in UTF-8 bytes that an upload takes. */
+private const val MAX_FILE_NAME_BYTES = 200
+
+/** The most of a mention query that is searched. */
+const val SEMP_MENTION_QUERY_MAX = 60
+
+private const val MENTION_LINK_PREFIX = "alldots://items/"
+private val MENTION_LINK = Regex("\\[@([^\\]\\n]*)]\\(alldots://items/([0-9a-fA-F-]{36})\\)")
+
+/** The Files item an upload made. */
+data class SempUpload(val itemId: String, val databaseId: String)
+
+/** An object the person can mention; [projectTitle] is the project it belongs to. */
+data class SempMentionHit(
+    val itemId: String,
+    val databaseId: String,
+    val databaseKey: String?,
+    val title: String,
+    val projectTitle: String?,
+)
+
+/**
+ * A mention inside the text a person writes: the [length] UTF-16 units from [start] show as `@[title]` and stand for
+ * the item [itemId] of the database [databaseId].
+ */
+data class SempMentionSpan(
+    val start: Int,
+    val length: Int,
+    val itemId: String,
+    val databaseId: String,
+    val title: String,
+)
+
+/** A mention of a stored message, where its `@title` is in the text the person reads. */
+data class SempTextMention(val start: Int, val length: Int, val itemId: String)
+
+/** The text of a message as the person reads it, with where its mentions are. */
+data class SempReadText(val text: String, val mentions: List<SempTextMention>)
+
+/** The `@` the person is typing after: where it is and what follows it up to the cursor. */
+data class SempMentionTrigger(val start: Int, val query: String)
+
+/**
+ * How mentions travel in the text of a message: each is a Markdown link `[@title](alldots://items/id)` where the person
+ * put it, so the reader of the text knows both the object and the sentence it belongs to.
+ */
+object SempMentionText {
+
+    /** The text to send for [text] with [mentions]; a span that overlaps another or ends outside the text stays text. */
+    fun encode(text: String, mentions: List<SempMentionSpan>): String {
+        val result = StringBuilder()
+        var at = 0
+        for (mention in mentions.sortedBy { it.start }) {
+            val end = mention.start + mention.length
+            if (mention.start < at || mention.length <= 0 || end > text.length) continue
+            val title = mention.title.filterNot { it == '[' || it == ']' || it == '\n' || it == '\r' }
+            result.append(text, at, mention.start)
+            result.append("[@$title]($MENTION_LINK_PREFIX${mention.itemId})")
+            at = end
+        }
+        result.append(text, at, text.length)
+        return result.toString()
+    }
+
+    fun read(sent: String): SempReadText {
+        val result = StringBuilder()
+        val mentions = mutableListOf<SempTextMention>()
+        var at = 0
+        for (match in MENTION_LINK.findAll(sent)) {
+            result.append(sent, at, match.range.first)
+            val shown = "@${match.groupValues[1]}"
+            mentions += SempTextMention(result.length, shown.length, match.groupValues[2])
+            result.append(shown)
+            at = match.range.last + 1
+        }
+        result.append(sent, at, sent.length)
+        return SempReadText(result.toString(), mentions)
+    }
+
+    /**
+     * The mention being typed at [caret]: an `@` at the start or after a blank or an opening bracket, on the caret's
+     * line, not part of a mention already made, and followed by at most [SEMP_MENTION_QUERY_MAX] characters that do not
+     * start with a blank.
+     */
+    fun trigger(text: String, caret: Int, mentions: List<SempMentionSpan>): SempMentionTrigger? {
+        val at = if (caret in 1..text.length) text.lastIndexOf('@', caret - 1) else -1
+        if (at < 0) return null
+        val query = text.substring(at + 1, caret)
+        val opens = at == 0 || text[at - 1].isWhitespace() || text[at - 1] == '('
+        val made = mentions.any { at >= it.start && at < it.start + it.length }
+        val oneLine = query.length <= SEMP_MENTION_QUERY_MAX && '\n' !in query
+        val fits = oneLine && query.firstOrNull()?.isWhitespace() != true
+        return if (opens && !made && fits) SempMentionTrigger(at, query) else null
+    }
+}
+
+/** Uploads a file for a message. A file that is too large is refused here, a too long name is cut before its suffix. */
+class UploadSempFile(private val repository: SempRepository) {
+    suspend operator fun invoke(name: String, mimeType: String, bytes: ByteArray): RepositoryResult<SempUpload> {
+        if (bytes.size > SEMP_MAX_FILE_BYTES) return RepositoryResult.Failure(FailureKind.REJECTED)
+        return repository.uploadFile(fitted(name), mimeType, bytes)
+    }
+
+    private fun fitted(name: String): String {
+        val clean = name.filterNot { it == '\n' || it == '\r' }.trim().ifEmpty { "file" }
+        if (clean.encodeToByteArray().size <= MAX_FILE_NAME_BYTES) return clean
+        val dot = clean.lastIndexOf('.')
+        val suffix = if (dot > 0 && clean.length - dot <= MAX_SUFFIX) clean.substring(dot) else ""
+        var stem = clean.dropLast(suffix.length)
+        while (stem.isNotEmpty() && (stem + suffix).encodeToByteArray().size > MAX_FILE_NAME_BYTES) {
+            stem = stem.dropLast(if (stem.last().isLowSurrogate()) 2 else 1)
+        }
+        return stem + suffix
+    }
+
+    private companion object {
+        const val MAX_SUFFIX = 16
+    }
+}
+
+/** The objects a mention can name for [query]; a blank query lists the recently changed ones. */
+class FindSempMentions(private val repository: SempRepository) {
+    suspend operator fun invoke(query: String): RepositoryResult<List<SempMentionHit>> =
+        repository.mentions(query.trim().take(SEMP_MENTION_QUERY_MAX))
+}
+
+enum class SempReviewMark { SAME, ADDED, CHANGED, REMOVED }
+
+/** A stretch of the page as Markdown, and what the reply did to it. */
+data class SempReviewSegment(val mark: SempReviewMark, val markdown: String)
+
+/** A property the reply changed, as the person reads its values; `null` where it had or has none. */
+data class SempReviewProperty(val key: String, val label: String, val before: String?, val after: String?)
+
+/** What one reply did to one item. */
+data class SempReview(
+    val itemId: String,
+    val databaseId: String,
+    val databaseKey: String?,
+    val tenant: Tenant,
+    val title: String?,
+    val change: SempChangeKind,
+    val revertible: Boolean,
+    val revertedAt: String?,
+    val properties: List<SempReviewProperty>,
+    val segments: List<SempReviewSegment>,
+)
+
+/** An item a revert left alone; [changedSince] says the person changed it after the reply. */
+data class SempRevertConflict(val itemId: String, val changedSince: Boolean)
+
+data class SempRevertResult(
+    val revertedAt: String?,
+    val reverted: List<String>,
+    val conflicts: List<SempRevertConflict>,
+)
+
+class LoadSempReview(private val repository: SempRepository) {
+    suspend operator fun invoke(messageId: String, itemId: String): RepositoryResult<SempReview> =
+        repository.review(messageId, itemId)
+}
+
+/** Takes back every change of the reply [messageId]. */
+class RevertSempChanges(private val repository: SempRepository) {
+    suspend operator fun invoke(messageId: String): RepositoryResult<SempRevertResult> = repository.revert(messageId)
+}

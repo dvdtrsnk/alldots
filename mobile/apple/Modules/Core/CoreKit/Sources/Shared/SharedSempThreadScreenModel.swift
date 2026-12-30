@@ -61,15 +61,27 @@ extension SharedSempThreadScreenModel {
             sending: state.sending,
             notice: state.notice.map { SempNotice(id: $0.id, title: $0.title, text: $0.text) },
             actionFailure: state.actionFailed ? Failed(kind: state.actionFailure.map(FailureKind.init)) : nil,
-            isAsking: state.asking
+            isAsking: state.asking,
+            files: state.files.map(SempFile.init),
+            mention: state.mention.map(SempMentionState.init)
         )
     }
 
+    // One flat mapping with a case per action.
+    // swiftlint:disable:next cyclomatic_complexity
     static func action(_ action: SempThreadAction) -> any SharedSDK.SempThreadAction {
         switch action {
         case .retry: SharedSDK.SempThreadActionRetry.shared
         case .refresh: SharedSDK.SempThreadActionRefresh.shared
-        case .send(let text): SharedSDK.SempThreadActionSend(text: text)
+        case .send(let text, let mentions):
+            SharedSDK.SempThreadActionSend(text: text, mentions: mentions.map(\.shared))
+        case .compose(let text, let caret, let mentions):
+            SharedSDK.SempThreadActionCompose(text: text, caret: Int32(caret), mentions: mentions.map(\.shared))
+        case .closeMentions: SharedSDK.SempThreadActionCloseMentions.shared
+        case .attachFile(let name, let mimeType, let data):
+            SharedSDK.SempThreadActionAttachFile(name: name, mimeType: mimeType, base64: data.base64EncodedString())
+        case .retryFile(let id): SharedSDK.SempThreadActionRetryFile(key: id)
+        case .revert(let messageId): SharedSDK.SempThreadActionRevert(messageId: messageId)
         case .resolveUnsent(let id, let retry): SharedSDK.SempThreadActionResolveUnsent(id: id, retry: retry)
         case .askAgain(let messageId, let regenerate):
             SharedSDK.SempThreadActionAskAgain(messageId: messageId, regenerate: regenerate)
@@ -88,6 +100,7 @@ extension SharedSempThreadScreenModel {
         case .notice: SharedSDK.SempThreadActionDismissNotice.shared
         case .failure: SharedSDK.SempThreadActionDismissFailure.shared
         case .attachment(let key): SharedSDK.SempThreadActionDismissAttachment(key: key)
+        case .file(let id): SharedSDK.SempThreadActionDismissFile(key: id)
         }
     }
 
@@ -97,6 +110,8 @@ extension SharedSempThreadScreenModel {
         case .handoffRun(let messageId): SharedSDK.SempThreadActionOpenHandoffRun(messageId: messageId)
         case .change(let itemId, let databaseKey):
             SharedSDK.SempThreadActionOpenChange(itemId: itemId, databaseKey: databaseKey)
+        case .review(let messageId, let itemId):
+            SharedSDK.SempThreadActionOpenReview(messageId: messageId, itemId: itemId)
         case .approvals: SharedSDK.SempThreadActionOpenApprovals.shared
         case .status: SharedSDK.SempThreadActionOpenStatus.shared
         case .history: SharedSDK.SempThreadActionOpenHistory.shared
@@ -109,6 +124,7 @@ extension SharedSempThreadScreenModel {
         case .openRun(let run): .openRun(runId: run.runId, messageId: run.messageId, spaceId: run.spaceId)
         case .openItem(let item):
             .openItem(itemId: item.itemId, databaseKey: item.databaseKey, spaceId: item.spaceId)
+        case .openReview(let review): .openReview(messageId: review.messageId, itemId: review.itemId)
         case .openApprovals: .openApprovals
         case .openStatus: .openStatus
         case .openHistory: .openHistory

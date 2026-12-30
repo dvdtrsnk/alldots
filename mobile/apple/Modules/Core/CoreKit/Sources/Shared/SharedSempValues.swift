@@ -11,6 +11,14 @@ extension SempPhase {
         }
     }
 
+    init(_ phase: SharedSDK.SempReviewPhase, failure: SharedSDK.FailureKind?) {
+        switch phase {
+        case .loading: self = .loading
+        case .ready: self = .ready
+        case .error: self = .failure(failure.map(FailureKind.init))
+        }
+    }
+
     init(_ phase: SharedSDK.SempChatsPhase, failure: SharedSDK.FailureKind?) {
         switch phase {
         case .loading: self = .loading

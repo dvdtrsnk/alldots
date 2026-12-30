@@ -1,9 +1,11 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.domain.FindSempMentions
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadOlderSempMessages
 import cz.alldots.app.domain.LoadSempRunSteps
+import cz.alldots.app.domain.UploadSempFile
 import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -23,13 +25,18 @@ internal class SempThreadOrigin(
     val subject: SempSubject?,
 )
 
+/** What the message being written reads and writes. */
+internal class SempComposeCases(val upload: UploadSempFile, val mentions: FindSempMentions)
+
 /** What a chat reads and writes besides the thread itself. */
+@Suppress("LongParameterList") // What a chat reads and writes, one part each.
 internal class SempThreadServices(
     val reader: SempThreadReader,
     val send: SempSendCases,
     val older: LoadOlderSempMessages,
     val steps: LoadSempRunSteps,
     val approvals: SempApprovalFlow,
+    val compose: SempComposeCases,
     val now: () -> Instant,
 )
 
@@ -58,6 +65,8 @@ class SempThreadViewModel internal constructor(
     private val loader = SempThreadLoader(store, services.reader, services.older, services.now)
     private val sender = SempThreadSender(store, loader, session, origin.inboxItemId, services.send)
     private val details = SempThreadDetails(store, loader, services.steps, services.approvals)
+    private val files = SempThreadFiles(store, services.compose.upload)
+    private val mentions = SempThreadMentions(store, services.compose.mentions)
     private var loadJob: Job? = null
 
     init {
@@ -67,12 +76,18 @@ class SempThreadViewModel internal constructor(
         load()
     }
 
+    @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: SempThreadAction) {
         if (isClosed) return
         when (action) {
             SempThreadAction.Retry -> load()
             SempThreadAction.Refresh -> loader.refreshNow()
-            is SempThreadAction.Send -> sender.send(action.text)
+            is SempThreadAction.Send -> if (sender.send(action.text, action.mentions)) mentions.hide()
+            is SempThreadAction.Compose -> mentions.compose(action.text, action.caret, action.mentions)
+            SempThreadAction.CloseMentions -> mentions.close()
+            is SempThreadAction.AttachFile -> files.attach(action.name, action.mimeType, action.base64)
+            is SempThreadAction.RetryFile -> files.retry(action.key)
+            is SempThreadAction.Revert -> sender.revert(action.messageId)
             is SempThreadAction.ResolveUnsent -> sender.resolveUnsent(action.id, action.retry)
             is SempThreadAction.AskAgain -> sender.reply(action.messageId, action.regenerate)
             is SempThreadAction.ToggleRun -> details.toggleRun(action.messageId)
@@ -88,6 +103,7 @@ class SempThreadViewModel internal constructor(
         SempThreadAction.Dismiss.Notice -> store.data.summary?.bannerProblemId?.let(session::closeNotice) ?: Unit
         SempThreadAction.Dismiss.Failure -> store.change { copy(actionFailed = false, actionFailure = null) }
         is SempThreadAction.Dismiss.Attachment -> session.unstage(setOf(action.key))
+        is SempThreadAction.Dismiss.File -> files.remove(action.key)
     }
 
     private fun open(action: SempThreadAction.Open) {
@@ -95,6 +111,7 @@ class SempThreadViewModel internal constructor(
             is SempThreadAction.Open.Run -> SempThreadEffect.OpenRun(action.runId, action.messageId)
             is SempThreadAction.Open.HandoffRun -> handoffRun(action.messageId)
             is SempThreadAction.Open.Change -> openItem(action.itemId, action.databaseKey)
+            is SempThreadAction.Open.Review -> SempThreadEffect.OpenReview(action.messageId, action.itemId)
             SempThreadAction.Open.Approvals -> SempThreadEffect.OpenApprovals
             SempThreadAction.Open.Status -> SempThreadEffect.OpenStatus
             SempThreadAction.Open.History -> SempThreadEffect.OpenHistory
