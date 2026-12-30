@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b"
 title: "[shared-spaces-13 28/29] Lose no recording and keep no mail when something leaves a shared project"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-30T21:25:32.461Z"
-updatedAt: "2026-12-30T21:34:39.374Z"
-closedAt: null
+updatedAt: "2026-12-30T22:46:44.705Z"
+closedAt: "2026-12-30T22:46:44.705Z"
 source: null
 approval: {"specSha256":"38d06bbb8fd9ec4d1afd997c40df6ed285bedf20e9bdc6ee42ee35f6b8ca82a6","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-30T21:34:39.374Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"aecb69c5141f18480064c085e3f0e296a78107a0","at":"2026-12-30T22:46:44.705Z"}
 ---
 **Blocked by:** none
 
