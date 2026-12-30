@@ -23,6 +23,57 @@ extension NoteReviewMark {
     }
 }
 
+// MARK: - Marked rows
+extension View {
+
+    /// The row on the colour of what Semp did to its block, when the page shows that, below the blocks Semp removed
+    /// from before it.
+    @ViewBuilder
+    func noteReviewMark(of blockId: String, review: NoteEditorReview?, blocks: [NoteEditorBlock]) -> some View {
+        let mark = review?.mark(of: blockId)
+        NoteReviewGhosts(review: review, blocks: blocks, before: blockId)
+        background(mark?.color ?? .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background { NoteReviewFirstPlace(review: review, blocks: blocks, blockId: blockId) }
+            .accessibilityValue(mark?.name ?? "")
+    }
+}
+
+/// The blocks Semp removed from before the block `before`, or from the end of the page, struck through; they are only
+/// shown.
+struct NoteReviewGhosts: View {
+
+    let review: NoteEditorReview?
+    let blocks: [NoteEditorBlock]
+    let before: String?
+
+    var body: some View {
+        ForEach(review?.ghosts(before: before) ?? []) { ghost in
+            NoteReviewBlockView(block: ghost.block, struck: true)
+                .background(NoteReviewMark.removed.color, in: RoundedRectangle(cornerRadius: 6))
+                .background {
+                    if before == nil { NoteReviewFirstPlace(review: review, blocks: blocks, blockId: nil) }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(NoteReviewMark.removed.name)
+                .accessibilityIdentifier(NoteEditorIdentifiers.ghost(ghost.id))
+        }
+    }
+}
+
+/// Scrolls to the first change of the page, when this is its place.
+private struct NoteReviewFirstPlace: View {
+
+    let review: NoteEditorReview?
+    let blocks: [NoteEditorBlock]
+    let blockId: String?
+
+    var body: some View {
+        if let review, review.firstPlace(in: blocks) == blockId, blockId != nil || !review.removed.isEmpty {
+            NoteReviewReveal()
+        }
+    }
+}
+
 /// Scrolls the page around it until this place shows, once it is on screen.
 struct NoteReviewReveal: UIViewRepresentable {
 

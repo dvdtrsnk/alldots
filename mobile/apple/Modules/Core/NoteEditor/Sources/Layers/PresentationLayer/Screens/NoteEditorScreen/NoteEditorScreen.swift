@@ -22,7 +22,6 @@ struct NoteEditorScreen: View {
     @State private var link: NoteLinkDraft?
     @State private var confirmations = 0
     @State private var hasAppeared = false
-    /// The toggles closed on this device.
     @State private var folded: Set<String> = []
     /// Counts the folds and unfolds the person makes, for their haptic.
     @State private var folds = 0
@@ -162,56 +161,17 @@ private extension NoteEditorScreen {
             if state.readOnly && viewModel.variant == .full { NoteReadOnlyNotice() }
             if let problem = state.problem { NoteProblemBanner(problem: problem) { viewModel.send(.dismissProblem) } }
             ForEach(NoteFolding.visible(state.blocks, folded: folded)) { block in
-                line(block)
+                slot(block).noteReviewMark(of: block.id, review: state.review, blocks: state.blocks)
+                if showsEmptyToggle(block) {
+                    NoteEmptyToggleRow(block: block) { viewModel.typing(.addChild(blockId: block.id)) }
+                }
             }
                 .animation(.snappy(duration: 0.3), value: state.blocks.map(\.id))
                 .animation(.snappy(duration: 0.25), value: folded)
-            ghosts(before: nil)
+            NoteReviewGhosts(review: state.review, blocks: state.blocks, before: nil)
             if !interaction.selecting && viewModel.canEdit { tapBelow }
         }
         .padding(.horizontal, viewModel.variant == .full ? Theme.Spacing.medium : 0)
-    }
-
-    /// `row` on the colour of what Semp did to its block, when the page shows that.
-    @ViewBuilder
-    func marked(_ row: some View, _ blockId: String) -> some View {
-        let mark = state.review?.mark(of: blockId)
-        row
-            .background(mark?.color ?? .clear, in: RoundedRectangle(cornerRadius: 6))
-            .background { revealChange(blockId) }
-            .accessibilityValue(mark?.name ?? "")
-    }
-
-    /// The blocks Semp removed from here, struck through; they are only shown.
-    @ViewBuilder
-    func ghosts(before blockId: String?) -> some View {
-        ForEach(state.review?.ghosts(before: blockId) ?? []) { ghost in
-            NoteReviewBlockView(block: ghost.block, struck: true)
-                .background(NoteReviewMark.removed.color, in: RoundedRectangle(cornerRadius: 6))
-                .background { if blockId == nil { revealChange(nil) } }
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(NoteReviewMark.removed.name)
-                .accessibilityIdentifier(NoteEditorIdentifiers.ghost(ghost.id))
-        }
-    }
-
-    /// The first change of the page is scrolled to.
-    @ViewBuilder
-    func revealChange(_ blockId: String?) -> some View {
-        if let review = state.review, review.firstPlace(in: state.blocks) == blockId,
-           blockId != nil || !review.removed.isEmpty {
-            NoteReviewReveal()
-        }
-    }
-
-    /// A block with what belongs around it: the removed blocks before it and the line of an empty toggle.
-    @ViewBuilder
-    func line(_ block: NoteEditorBlock) -> some View {
-        ghosts(before: block.id)
-        marked(slot(block), block.id)
-        if showsEmptyToggle(block) {
-            NoteEmptyToggleRow(block: block) { viewModel.typing(.addChild(blockId: block.id)) }
-        }
     }
 
     var hint: LocalizedStringKey? {

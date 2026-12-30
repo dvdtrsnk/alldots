@@ -177,6 +177,7 @@ public enum NoteReviewMark: Equatable, Sendable {
     case added, changed, removed
 }
 
+// MARK: - Review marks
 extension NoteEditorReview {
 
     public func mark(of blockId: String) -> NoteReviewMark? {

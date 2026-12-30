@@ -1,9 +1,10 @@
 import CoreKit
 import Foundation
 
-/// What a preview build does around its thread's preview backend: it checks that the backend answers, goes back to the
-/// development deployment when it does not, signs the preview user in whenever the sign-in form shows while the preview is
-/// the chosen deployment. A normal build has no `PreviewConfiguration`, and every method returns at once.
+/// What a preview build does around its thread's preview backend: it checks that the backend answers, goes back to
+/// the development deployment when it does not, signs the preview user in whenever the sign-in form shows while the
+/// preview is the chosen deployment. A normal build has no `PreviewConfiguration`, and every method returns at
+/// once.
 @MainActor
 final class PreviewSupport: ObservableObject {
 

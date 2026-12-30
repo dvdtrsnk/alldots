@@ -155,9 +155,10 @@ struct SempChangesCard: View {
 
     // MARK: - Subviews
     private func showChanges(_ change: SempChangeCard) -> some View {
-        Button { send(.open(.review(
-                messageId: messageId, itemId: change.itemId, databaseKey: change.databaseKey, spaceId: change.spaceId
-            ))) } label: {
+        let review = SempThreadOpening.review(
+            messageId: messageId, itemId: change.itemId, databaseKey: change.databaseKey, spaceId: change.spaceId
+        )
+        return Button { send(.open(review)) } label: {
             Text("semp.change.show", bundle: .module)
                 .font(MacTypography.caption.weight(.medium))
                 .foregroundStyle(Theme.Colors.appAccent)
@@ -268,6 +269,7 @@ extension SempChangeCard {
     var destination: MacDestination { .item(id: itemId, databaseKey: databaseKey, spaceId: spaceId) }
 }
 
+// MARK: - Change cards
 extension Sequence where Element == SempChangeCard {
 
     /// The tenant of every item of a shared project among the changes, for a link in an answer to open there.

@@ -35,6 +35,7 @@ struct MarkedPage {
     let editor: @MainActor () -> AnyView
 }
 
+// MARK: - Environment
 extension EnvironmentValues {
 
     @Entry var markedPage: MarkedPage?

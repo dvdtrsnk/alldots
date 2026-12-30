@@ -65,23 +65,27 @@ extension NoteEditor {
     }
 
     private func draw(removed blocks: [NoteEditorBlock], top: CGFloat) {
-        var y = top
+        var lineTop = top
         for block in blocks {
             let height = self.height(ofRemoved: block)
             let left = textView.gutter + style.textIndent(block)
             fill(
                 NSRect(
-                    x: textView.gutter - 4, y: y, width: textView.bounds.width - textView.gutter + 4, height: height
+                    x: textView.gutter - 4, y: lineTop,
+                    width: textView.bounds.width - textView.gutter + 4, height: height
                 ),
                 .removed
             )
             // The marker stands left of the text, where the markers of the other rows do.
-            let x = left - marker(ofRemoved: block).size().width
+            let markerLeft = left - marker(ofRemoved: block).size().width
             removedText(block).draw(
-                with: NSRect(x: x, y: y + removedGap, width: textView.bounds.width - x, height: height - removedGap),
+                with: NSRect(
+                    x: markerLeft, y: lineTop + removedGap,
+                    width: textView.bounds.width - markerLeft, height: height - removedGap
+                ),
                 options: [.usesLineFragmentOrigin]
             )
-            y += height
+            lineTop += height
         }
     }
 
