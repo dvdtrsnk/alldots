@@ -4,7 +4,6 @@ import cz.alldots.app.core.SearchGroupType
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CollectionQuery
 import cz.alldots.app.domain.CollectionScope
-import cz.alldots.app.domain.ItemAddress
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchEverywhere
@@ -100,16 +99,9 @@ class RecordFilesOnceTest {
 
     @Test fun `removing a project from the original file's page sends nothing to the copy`() = runTest {
         val server = owner("file")
-        val repository = HttpSharedCopiesRepository(
-            api = server::apiOf,
-            reads = { HttpCollectionReads(server.apiOf(it)) },
-            writes = server.shared::writesOf,
-            copies = server.shared.copies,
-            tenants = server.shared.tenants,
-        )
-        server.shared.copies.copies(anew = true)
+        val writes = MergedCollectionWrites(Tenant.Personal, server.shared::writesOf, server.reads(), server.shared)
 
-        repository.takeOut(ItemAddress("photo", Tenant.Personal), "s1", "projects", "root", "photo").value()
+        writes.unlinkEdge("photo", "projects", "root").value()
 
         assertEquals(
             listOf("$MINE DELETE /api/items/photo/relations/projects/root"),
