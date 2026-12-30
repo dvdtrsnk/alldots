@@ -28,6 +28,76 @@ private fun read(path: String, space: String? = SPACE_A) = ApiRequest(HttpMethod
 
 private fun query(path: String) = ApiRequest(HttpMethod.Post, path, body = "{}", space = SPACE_A)
 
+/** An answer of [path] that carries [GONE] in [field], and whether that field names an item there. */
+private class IdField(val field: String, val path: String, val body: String, val item: Boolean)
+
+private const val TIMELINE = "/api/calendar/timeline"
+private const val AGENDA = "/api/calendar/agenda"
+private const val QUERY = "/api/databases/tasks/query"
+private const val ONE = "/api/items/$STAYS"
+private const val APPROVAL = "/api/approval-requests/$STAYS"
+
+private fun entries(entry: String) = """{"items":[$entry]}"""
+
+private fun row(rest: String) = """{"id":"$STAYS","databaseId":"tasks",$rest}"""
+
+/** A value directly in `properties`, in a row of a list and in the answer about the item. */
+private fun direct(key: String, database: String = "tasks"): List<IdField> {
+    val row = """{"id":"$STAYS","databaseId":"$database","properties":{"name":"Kept","$key":"$GONE"},""" +
+        """"relations":{}}"""
+    return listOf(
+        IdField("properties.$key of a row of $database", QUERY, entries(row), item = false),
+        IdField("properties.$key of an item of $database", ONE, row, item = false),
+    )
+}
+
+private fun named(field: String, path: String, body: String) = IdField(field, path, body, item = true)
+
+/** Every field a kept answer carries an id in, in the shape the server writes it. */
+private val ID_TABLE: List<IdField> = buildList {
+    val day = """"id":"$STAYS@2026-12-01","seriesId":"$GONE","title":"Standup""""
+    add(named("seriesId of an event of the timeline", TIMELINE, entries("""{"kind":"event",$day}""")))
+    add(named("seriesId of an event of the agenda", AGENDA, entries("""{"kind":"event",$day}""")))
+    add(IdField("seriesId of a task of the timeline", TIMELINE, entries("""{"kind":"task",$day}"""), false))
+    add(IdField("seriesId of a task of the agenda", AGENDA, entries("""{"kind":"task",$day}"""), false))
+    addAll(direct("seriesId"))
+    addAll(direct("seriesId", database = "events"))
+    listOf("note", "itemId", "taskId", "personId", "transcriptId", "eventId", "id").forEach { addAll(direct(it)) }
+    val log = """"properties":{"sinceTime":{"log":[{"day":"2026-12-01","eventId":"$GONE","eventName":"$NAME"}]}}"""
+    add(named("sinceTime.log of a row", QUERY, entries(row(log))))
+    add(named("sinceTime.log of an item", ONE, row(log)))
+    val sent = """"arguments":{"itemId":"$GONE","id":"$GONE","kind":"event","seriesId":"$GONE",""" +
+        """"rows":[{"itemId":"$GONE"}],"project":{"id":"$GONE"},"taskId":"$GONE"}"""
+    add(IdField("arguments of an approval", APPROVAL, """{"id":"$STAYS","toolName":"mcp",$sent}""", false))
+    val source = """{"itemId":"$GONE","propertyKey":"company","sourceName":"$NAME"}"""
+    val links = """"properties":{},"links":{"company":{"sources":[$source]}}"""
+    add(named("links sources itemId", ONE, row(links)))
+    add(named("breaksLinks itemId", APPROVAL, """{"id":"$STAYS","breaksLinks":[$source]}"""))
+    add(named("endsInheritance itemId", APPROVAL, """{"id":"$STAYS","endsInheritance":[$source]}"""))
+    add(named("taskId of a trace", TIMELINE, entries("""{"kind":"trace","id":"trace:x","taskId":"$GONE"}""")))
+    add(named("taskId of the tasks of an event", "/api/events/$STAYS/tasks", """[{"taskId":"$GONE"}]"""))
+    add(named("taskId of the tasks of an entry", TIMELINE, entries("""{"tasks":[{"taskId":"$GONE"}]}""")))
+    val actions = "/api/events/$STAYS/transcript-action-items"
+    add(named("taskId of an action item", actions, """[{"id":1,"taskId":"$GONE"}]"""))
+    add(named("transcriptId", actions, """[{"id":1,"transcriptId":"$GONE"}]"""))
+    add(named("eventId of the tasks of an event", "/api/events/$STAYS/tasks", """[{"eventId":"$GONE"}]"""))
+    add(named("personId of a birthday", TIMELINE, entries("""{"kind":"birthday","personId":"$GONE"}""")))
+    val recording = "/api/transcripts/$STAYS"
+    add(named("personId of a speaker", recording, """{"id":"$STAYS","speakers":[{"personId":"$GONE"}]}"""))
+    listOf("project", "company", "event", "hostEvent", "outcome").forEach { key ->
+        add(named("$key id", recording, """{"id":"$STAYS","$key":{"id":"$GONE","name":"$NAME"}}"""))
+    }
+    add(named("people id", recording, """{"id":"$STAYS","people":[{"id":"$GONE","name":"$NAME"}]}"""))
+    val relations = """"properties":{},"relations":{"parent":[{"id":"$GONE","title":"$NAME"}]}"""
+    add(named("relations id", ONE, row(relations)))
+    val derived = """"properties":{},"derived":{"company":{"values":[{"id":"$GONE"}]}}"""
+    add(named("derived company id", ONE, row(derived)))
+    val facets = "/api/databases/tasks/facets"
+    fun facet(choice: String) = """{"facets":[{"property":"p","values":[$choice]}]}"""
+    add(named("value of a relation facet", facets, facet("""{"value":"$GONE","label":"$NAME","count":1}""")))
+    add(IdField("value of a member facet", facets, facet("""{"value":"$GONE","count":1}"""), false))
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class RemovedItemTest : QueueReplayFixture() {
     private suspend fun OfflineLayer.keep(request: ApiRequest, body: String) =
@@ -35,6 +105,37 @@ class RemovedItemTest : QueueReplayFixture() {
 
     private suspend fun OfflineLayer.kept(request: ApiRequest): String? =
         store.answers.answer(account, request.key())?.body
+
+    @Test fun `only a field that is an item names one`() {
+        for (case in ID_TABLE) {
+            assertEquals(case.item, GONE in itemsNamedIn(case.body, case.path), case.field)
+        }
+    }
+
+    @Test fun `a gone id leaves a field that is not an item as it is`() {
+        for (case in ID_TABLE) {
+            val left = leftWithout(case.path, case.body, GONE)
+
+            assertEquals(!case.item, left == Left.Unchanged, case.field)
+        }
+    }
+
+    @Test fun `a row settles the series of an event and not of a task`() {
+        for ((kind, settled) in listOf("event" to true, "task" to false)) {
+            val body = entries("""{"kind":"$kind","id":"$STAYS@2026-12-01","seriesId":"$GONE"}""")
+
+            assertEquals(settled, GONE in rowsOf(body), kind)
+        }
+    }
+
+    @Test fun `the arguments of an approval stay while the rest of it loses a gone item`() {
+        val arguments = """"arguments":{"itemId":"$GONE","ids":["$GONE"]}"""
+        val body = """{"id":"$STAYS",$arguments,"breaksLinks":[{"itemId":"$GONE"}]}"""
+
+        val left = leftWithout(APPROVAL, body, GONE)
+
+        assertEquals("""{"id":"$STAYS","breaksLinks":[],$arguments}""", assertIs<Left.Rewritten>(left).body)
+    }
 
     @Test fun `a gone subproject and person leave every name of them and the lists keep their rows`() = runTest {
         val layer = layer()
