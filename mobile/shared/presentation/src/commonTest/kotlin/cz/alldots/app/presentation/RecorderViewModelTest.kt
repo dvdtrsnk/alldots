@@ -533,7 +533,8 @@ class RecorderViewModelTest : MainDispatcherTest() {
             val deleted = "delete:take.m4a" in recorder.log
             val state = vm.state.value
             val phase = if (row.failure == null) RecorderPhase.IDLE else RecorderPhase.FAILED
-            if (sent != row.sent || state.phase != phase || state.failure != row.failure || deleted == (phase == RecorderPhase.FAILED)) {
+            val expected = listOf(row.sent, phase, row.failure, phase != RecorderPhase.FAILED)
+            if (listOf(sent, state.phase, state.failure, deleted) != expected) {
                 failed += "$row: $sent $state deleted=$deleted"
             }
             vm.close()

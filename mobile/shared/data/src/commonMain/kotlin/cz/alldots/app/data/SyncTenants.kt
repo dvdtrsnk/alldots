@@ -109,29 +109,13 @@ internal class SyncTenants(
      */
     suspend fun followSpaces(): Boolean {
         val spaces = api.spaces.refresh(requestTimeoutMillis = timeoutMillis) ?: return false
-        val caught = catchUpMail(spaces)
+        val caught = positions.catchUpMail(offline, spaces)
         dropMail(caught)
         offline?.connected(KeptChange.Everything)
         sweep.spacesChanged(spaces)
         caught.values.forEach { it.applied() }
         raiseEveryTopic(spaces.sorted())
         return true
-    }
-
-    /**
-     * What changed since its cursor in each space of [spaces] the device keeps mail of. The reads run at the same
-     * time, so that they hold the caller for one time limit at most.
-     */
-    private suspend fun catchUpMail(spaces: Collection<String>): Map<String, Caught> {
-        val layer = offline ?: return emptyMap()
-        val account = positions.account() ?: return emptyMap()
-        val keeping = spaces.filter { layer.keepsMail(account, it) }
-        return coroutineScope {
-            // Started undispatched: a read takes its cursor before the next one starts.
-            keeping.map { space -> async(start = CoroutineStart.UNDISPATCHED) { space to positions.catchUp(space) } }
-                .awaitAll()
-                .toMap()
-        }
     }
 
     /** The person lost [space]: what was read of it is read again should it come back. */
@@ -150,6 +134,22 @@ internal class SyncTenants(
                     .mapNotNull { database -> database.key?.let { database.databaseId to it } }
                     .toMap()
         }
+}
+
+/**
+ * What changed since its cursor in each space of [spaces] the device keeps mail of. The reads run at the same time, so
+ * that they hold the caller for one time limit at most.
+ */
+private suspend fun SyncPositions.catchUpMail(offline: OfflineLayer?, spaces: Collection<String>): Map<String, Caught> {
+    val account = account()
+    if (offline == null || account == null) return emptyMap()
+    val keeping = spaces.filter { offline.keepsMail(account, it) }
+    return coroutineScope {
+        // Started undispatched: a read takes its cursor before the next one starts.
+        keeping.map { space -> async(start = CoroutineStart.UNDISPATCHED) { space to catchUp(space) } }
+            .awaitAll()
+            .toMap()
+    }
 }
 
 @Serializable

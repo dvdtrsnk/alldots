@@ -511,7 +511,8 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
                 )
                 rows += Gone("not found day $upload", FailureKind.NOT_FOUND, day, upload, emptyList(), handed, null)
             }
-            rows += Gone("no connection", FailureKind.UNAVAILABLE, "ev-1", null, emptyList(), staying, FailureKind.UNAVAILABLE)
+            val off = FailureKind.UNAVAILABLE
+            rows += Gone("no connection", off, "ev-1", null, emptyList(), staying, off)
 
             val failed = mutableListOf<String>()
             for (row in rows) {

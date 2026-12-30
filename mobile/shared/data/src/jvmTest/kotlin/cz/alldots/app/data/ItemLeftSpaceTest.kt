@@ -25,15 +25,15 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.async
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -303,6 +303,7 @@ private class LeavingDevice(val directory: String, port: Int, readTimeoutMillis:
 }
 
 /** An item that left a shared project, through the real socket, offline layer and store. */
+@Suppress("LargeClass") // One server and device for every way something leaves a shared project.
 internal class ItemLeftSpaceTest {
     private val servers = mutableListOf<LeavingServer>()
 

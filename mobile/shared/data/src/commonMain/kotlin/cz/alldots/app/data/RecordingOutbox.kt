@@ -125,7 +125,7 @@ class RecordingOutbox internal constructor(
         override fun drop() = files.delete(owner, note.id)
 
         override fun leave() {
-            if (api.session() == session) drop() else giveUp(note.id)
+            if (api.session() == session) drop() else made.change { it - note.id }
         }
 
         override fun handOver(): Boolean {
@@ -137,12 +137,9 @@ class RecordingOutbox internal constructor(
         override fun handOverLater() {
             // Owed before it is given up, so that a round that no longer sees it as a screen's sees it as owed.
             owed.change { it + note.id }
-            giveUp(note.id)
+            made.change { it - note.id }
         }
     }
-
-    /** The screen that made the take [id] is done with it and left its files: a round decides them. */
-    private fun giveUp(id: String) = made.change { it - id }
 
     private fun writeOwn(owner: String, note: RecordingNote): Boolean =
         !refusesOwnNotes && files.write(owner, note.ofOwn())
