@@ -18,6 +18,14 @@ public enum SempScreenFactory {
         SempThreadScreen(viewModel: SempThreadViewModel(model: makeModel(), router: router))
     }
 
+    /// What one reply changed in one item, drawn as the item's page.
+    public static func review(
+        makeModel: @escaping @MainActor () -> any SempReviewScreenModel,
+        router: any SempRouting
+    ) -> some View {
+        SempReviewScreen(viewModel: SempReviewViewModel(model: makeModel(), router: router))
+    }
+
     /// The history of chats and automatic tasks.
     public static func chats(
         makeModel: @escaping @MainActor () -> any SempChatsScreenModel,

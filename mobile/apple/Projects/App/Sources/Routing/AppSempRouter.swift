@@ -69,6 +69,15 @@ extension AppSempRouter: SempRouting {
         show(.status)
     }
 
+    func showReview(messageId: String, itemId: String) {
+        show(.review(messageId: messageId, itemId: itemId))
+    }
+
+    func closeReview() {
+        guard case .review = presenter.path.last else { return }
+        presenter.path.removeLast()
+    }
+
     func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
         afterClosing { [context, tab] in
             switch databaseKey {

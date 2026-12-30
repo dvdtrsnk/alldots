@@ -19,6 +19,8 @@ enum SempRoute: Hashable {
     /// The approvals with one request on top, which a notification names: a personal one, or one of a space.
     case approval(id: String, spaceId: String?)
     case status
+    /// What one reply of a chat changed in one item.
+    case review(messageId: String, itemId: String)
     /// One of the person's own runs, or with a `space` a run of that space.
     case run(runId: String, messageId: String?, space: String? = nil)
 
@@ -32,7 +34,7 @@ enum SempRoute: Hashable {
     var space: String? {
         switch self {
         case .run(_, _, let space): space
-        case .thread, .chats, .approvals, .approval, .status: nil
+        case .thread, .chats, .approvals, .approval, .status, .review: nil
         }
     }
 }

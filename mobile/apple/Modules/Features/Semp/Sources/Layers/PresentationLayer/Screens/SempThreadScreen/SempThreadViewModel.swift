@@ -53,6 +53,7 @@ private extension SempThreadViewModel {
             router.showRun(runId: runId, messageId: messageId, spaceId: spaceId)
         case .openItem(let itemId, let databaseKey, let spaceId):
             router.showItem(itemId: itemId, databaseKey: databaseKey, spaceId: spaceId)
+        case .openReview(let messageId, let itemId): router.showReview(messageId: messageId, itemId: itemId)
         case .openApprovals: router.showApprovals()
         case .openStatus: router.showStatus()
         case .openHistory: router.showHistory()

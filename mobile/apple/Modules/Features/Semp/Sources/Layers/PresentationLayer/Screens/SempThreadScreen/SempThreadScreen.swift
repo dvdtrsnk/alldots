@@ -88,6 +88,7 @@ private extension SempThreadScreen {
                 .padding(.top, Theme.Spacing.small)
             }
             .defaultScrollAnchor(.bottom)
+            .environment(\.openURL, openItemLinks)
             .onChange(of: state.entries.last?.id) { _, _ in
                 withAnimation { proxy.scrollTo(SempThreadScreen.bottom, anchor: .bottom) }
             }
@@ -101,6 +102,15 @@ private extension SempThreadScreen {
     }
 
     static let bottom = "semp.thread.bottom"
+
+    /// A link to an item, in a mention or in a reply, opens the item; any other link stays the system's.
+    var openItemLinks: OpenURLAction {
+        OpenURLAction { url in
+            guard let itemId = SempItemLink.itemId(of: url) else { return .systemAction }
+            viewModel.send(.open(.change(itemId: itemId, databaseKey: state.databaseKey(of: itemId))))
+            return .handled
+        }
+    }
 
     var loadOlder: some View {
         Button { viewModel.send(.loadOlder) } label: {

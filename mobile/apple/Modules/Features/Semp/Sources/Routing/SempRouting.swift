@@ -17,6 +17,10 @@ public protocol SempRouting: AnyObject {
     func showStatus()
     /// An item a reply changed; the chat closes behind it. Without `spaceId` it is the person's own.
     func showItem(itemId: String, databaseKey: String?, spaceId: String?)
+    /// What the reply `messageId` changed in an item, on a page of the chat.
+    func showReview(messageId: String, itemId: String)
+    /// Back from that page to the conversation.
+    func closeReview()
     /// The agent page of a project; without `spaceId` of one of the person's own.
     func showProject(projectId: String, spaceId: String?)
     /// The account of a mailbox that needs attention.
@@ -37,6 +41,8 @@ final class PreviewSempRouter: SempRouting {
     func showApprovals() {}
     func showStatus() {}
     func showItem(itemId: String, databaseKey: String?, spaceId: String?) {}
+    func showReview(messageId: String, itemId: String) {}
+    func closeReview() {}
     func showProject(projectId: String, spaceId: String?) {}
     func showMailbox(mailboxId: String) {}
     func showItemThread(inboxItemId: String, title: String, meta: String?) {}
