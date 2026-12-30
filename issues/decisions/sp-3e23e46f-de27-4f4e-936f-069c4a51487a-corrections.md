@@ -126,6 +126,25 @@ the thread of this issue: it is a line in the handover with its reason.
 - Acceptance criteria: `````- With this issue closed, no issue of the epic is open and````` became
   `````- With this issue closed, no issue of the epic is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5, if it is not closed by then, and`````
 
+## Cells that no test proves (2026-12-30, request 190)
+
+**Question.** The review of the pull request of this issue (#2732) found that in the Semp column of section 10 of the client contract the cells of events, files, people, companies, collections and other kinds were neither walked by hand nor proved by a test. How are they proved?
+
+**Rejected.** Taking the cells for proved because the tasks and the page of a project are: the test read no other kind. A known limit: a test is small and gives the answer.
+
+**Decision.** The controller decided that this issue writes the missing test. It is a table over every kind Semp may read, in the file that has the fixtures of a shared project and Semp's tools. An existing backend test file therefore joins *Touches*; product code stays out. Before the share a health record is the person's own and letter R does not speak of it, so the refusal is asked for in the shared project only.
+
+**Exact changes**
+
+- Task, step 3: `````the handover names the test and says that the row was not walked by hand.````` became
+  `````the handover names the test and says that the row was not walked by hand. A cell of the table of section 10 that was not walked by hand and that no test proves gets a test in this issue. For the Semp column that is one table in `backend/services/alldots-agents/src/__tests__/sempSharedProjects.test.ts`, through the tools a chat of Semp uses: every object whose Semp cell names 13/04, read in a project before it is shared, by the owner after it and by an invited member. A health record in the shared project is refused to the owner and to the member (letter R; the one a person attaches to a message is proved there already). An object that fails is a finding, told to the controller whatever its kind.`````
+- Touches: `````- tests under mobile/ and web/src/ (new files only)````` became
+  `````- tests under mobile/ and web/src/ (new files only)⏎- `backend/services/alldots-agents/src/__tests__/sempSharedProjects.test.ts`: the table of step 3`````
+- Scope, In scope: `````- The checks, the tests they need, the reviews, the records and the issues of findings.````` became
+  `````- The checks, the tests they need, the reviews, the records and the issues of findings.⏎- A test for a cell of the table of section 10 that no test proves: tests only, no product code.`````
+- Acceptance criteria: `````no cell is without an issue or a named exclusion.````` became
+  `````no cell is without an issue or a named exclusion. Each cell was walked by hand or names the test that proves it; the table test of the Semp column has a row for every object whose Semp cell names 13/04 and one for the refused health record.`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26.
@@ -137,3 +156,5 @@ Actor of *Limits the controller decided, and rows proved by a test*: the same, 2
 Actor of *Fifteen more limits*: the same, 2026-12-29.
 
 Actor of *An issue this one does not wait for*: the same, 2026-12-30.
+
+Actor of *Cells that no test proves*: the same, 2026-12-30.
