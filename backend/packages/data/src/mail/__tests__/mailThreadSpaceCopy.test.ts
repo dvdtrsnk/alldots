@@ -19,7 +19,12 @@ import { readPageMarkdown } from "../../docs/pageMarkdown.js";
 import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { activateMembership, setMembershipRole } from "../../tenancy/membershipsStore.js";
 import { provisionTenant } from "../../tenancy/provisionTenant.js";
-import { changeSpaceMemberRole, leaveSpace, transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
+import {
+  changeSpaceMemberRole,
+  leaveSpace,
+  removeSpaceMember,
+  transferSpaceOwnership,
+} from "../../tenancy/spaceMembers.js";
 import { holdTransaction, outcomeOf } from "../../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
 import { losingAnswerOfCommit, losingAnswerOfCommitAfter } from "../../testSupport/lostConnection.js";
@@ -52,6 +57,7 @@ const SPACE_NAME = "Shared";
 const SUBJECT = "Confidential offer from the client";
 const FILENAME = "report.pdf";
 const LINK_CHANGED = { status: 409, code: "mail_thread_link_changed" };
+const READ_ONLY = { status: 403, code: "space_read_only" };
 const PDF = Buffer.from(`%PDF-1.4 ${"report ".repeat(200)}`);
 /** A cutoff every trashed row is older than. */
 const EVERYTHING_EXPIRED = new Date("2999-01-01T00:00:00Z");
@@ -86,6 +92,16 @@ let provide: () => Promise<Readable | null>;
 /** The fetches the throttle was asked for, by user. */
 let fetches: string[];
 let fetchLimit: number;
+/** Runs when the space's ingest has written the bytes and before its transaction begins. */
+let afterBytesStored: () => Promise<void>;
+
+class HookedFilesStorage extends LocalFsBlobStorageWriter {
+  override async writeStream(...args: Parameters<LocalFsBlobStorageWriter["writeStream"]>) {
+    const written = await super.writeStream(...args);
+    await afterBytesStored();
+    return written;
+  }
+}
 
 async function newMember(): Promise<Member> {
   const tenantId = await createTestTenant(admin, { status: "provisioning" });
@@ -109,6 +125,22 @@ const transfer = (from: Member, to: Member): Promise<void> =>
   runAsSystem("test", () =>
     transferSpaceOwnership(pool, { spaceId, actorUserId: from.userId, newOwnerUserId: to.userId }),
   );
+
+const changeRole = (actor: Member, member: Member, role: "editor" | "viewer"): Promise<unknown> =>
+  runAsSystem("test", () =>
+    changeSpaceMemberRole(pool, { spaceId, actorUserId: actor.userId, memberUserId: member.userId, role }),
+  );
+
+/** An editor of the space with a mailbox of their own and a conversation of it added to `garden`. */
+async function editorWithThread(held: Stored = "stored", bytes: Buffer = PDF) {
+  const editor = await newSpaceMember("editor");
+  const box = await runInTenant(editor.tenantId, () =>
+    createMoveFixtureMailbox(pool, { name: "Own", kind: "gmail", ownAddress: MOVE_FIXTURE_OWN_ADDRESS }),
+  );
+  const thread = await newThread(held, bytes, editor, box);
+  await link(thread.threadId, garden, spaceId, editor);
+  return { editor, box, thread };
+}
 
 /** Run inside the tenant the database belongs to. */
 async function databaseId(moduleId: string): Promise<string> {
@@ -148,7 +180,12 @@ const asOwner = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(owner.tenan
 const inSpace = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(spaceId, fn);
 
 /** One message in the owner's Inbox with one attachment, whose bytes the user's storage or only the provider holds. */
-function newThread(held: Stored = "stored", bytes: Buffer = PDF): Promise<TestThread> {
+function newThread(
+  held: Stored = "stored",
+  bytes: Buffer = PDF,
+  member: Member = owner,
+  box: MoveFixtureMailbox = mailbox,
+): Promise<TestThread> {
   messages += 1;
   const part = {
     filename: FILENAME,
@@ -156,11 +193,11 @@ function newThread(held: Stored = "stored", bytes: Buffer = PDF): Promise<TestTh
     contentId: null,
     disposition: "attachment" as const,
   };
-  return asOwner(async () => {
+  return runInTenant(member.tenantId, async () => {
     const emailId = await ingest({
       id: `<${messages}-${randomUUID()}@example.test>`,
       day: messages,
-      mailbox,
+      mailbox: box,
       folders: ["inbox"],
       subject: SUBJECT,
       content:
@@ -180,12 +217,12 @@ function newThread(held: Stored = "stored", bytes: Buffer = PDF): Promise<TestTh
   });
 }
 
-const link = (threadId: string, projectId: string, space = spaceId) =>
-  asOwner(() =>
+const link = (threadId: string, projectId: string, space = spaceId, member: Member = owner) =>
+  runInTenant(member.tenantId, () =>
     createMailThreadSpaceProjectSetRouteHandler(pool)({
       params: { threadId },
       body: { spaceId: space, projectId },
-      identity: { user: { id: owner.userId } },
+      identity: { user: { id: member.userId } },
     }),
   );
 
@@ -273,7 +310,7 @@ const dependencies = (): MailContentRouteDependencies => ({
       openAttachmentContent: () => provide(),
     }),
     attachmentStorage: new LocalFsBlobStorageWriter(mailRoot),
-    filesStorage: new LocalFsBlobStorageWriter(filesRoot),
+    filesStorage: new HookedFilesStorage(filesRoot),
   },
   throttle: {
     tryAcquire: (_action, userId) => {
@@ -376,7 +413,7 @@ const downloadAs = (member: Member, role: "owner" | "editor" | "viewer", fileIte
     }),
   );
 
-describe("what the owner makes in the linked space from a mail thread", () => {
+describe("what an owner or editor makes in the linked space from a mail thread", () => {
   beforeAll(async () => {
     admin = getTestPool();
     pool = await createRuntimeRolePool(admin, "alldots_data", { max: 8 });
@@ -389,6 +426,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
     messages = 0;
     fetches = [];
     fetchLimit = Number.MAX_SAFE_INTEGER;
+    afterBytesStored = () => Promise.resolve();
     provide = () => Promise.resolve(Readable.from([PDF]));
     owner = await newMember();
     spaceId = await newSpace(owner);
@@ -510,15 +548,16 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(await makeTask(threadId, { key: "key-1" })).toEqual(first);
     });
 
-    it("refuses a repeated key after the link was removed and after the space got another owner", async () => {
+    it("answers a repeated key to a former owner who is an editor, refuses a viewer and refuses after the link was removed", async () => {
       const { threadId } = await linkedThread();
-      await makeTask(threadId, { key: "key-1" });
+      const first = await makeTask(threadId, { key: "key-1" });
 
-      await transfer(owner, await newSpaceMember("editor"));
-      await expect(makeTask(threadId, { key: "key-1" })).rejects.toMatchObject({
-        status: 403,
-        code: "space_owner_required",
-      });
+      const successor = await newSpaceMember("editor");
+      await transfer(owner, successor);
+      expect(await makeTask(threadId, { key: "key-1" })).toEqual(first);
+      await changeRole(successor, owner, "viewer");
+      await expect(makeTask(threadId, { key: "key-1" })).rejects.toMatchObject(READ_ONLY);
+      await changeRole(successor, owner, "editor");
       await asOwner(() =>
         createMailThreadSpaceProjectClearRouteHandler(pool)({
           params: { threadId },
@@ -886,16 +925,16 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect([files, mailFiles, blobs]).toEqual([[], [], []]);
     });
 
-    it("the entry into the space, for a user who lost the ownership while the provider was read", async () => {
-      const { emailId } = await linkedThread("remote");
-      const successor = await newSpaceMember("editor");
-      // The hand-over itself queues jobs.
-      const { jobs: _jobs, ...before } = await written();
-      whileProviderIsRead(() => transfer(owner, successor));
+    it("the entry into the space, for an editor who became a viewer while the provider was read", async () => {
+      const { editor, thread } = await editorWithThread("remote");
+      const tenants = [owner.tenantId, editor.tenantId, spaceId];
+      // The change of role itself queues jobs.
+      const { jobs: _jobs, ...before } = await written(tenants);
+      whileProviderIsRead(() => changeRole(owner, editor, "viewer"));
 
-      await expect(copy(emailId)).rejects.toMatchObject({ status: 403, code: "space_owner_required" });
+      await expect(copy(thread.emailId, { member: editor })).rejects.toMatchObject(READ_ONLY);
 
-      expect(await written()).toMatchObject(before);
+      expect(await written(tenants)).toMatchObject(before);
     });
 
     it("the space's transaction, for a Files item of the same bytes that another request is changing", async () => {
@@ -976,28 +1015,31 @@ describe("what the owner makes in the linked space from a mail thread", () => {
         },
         refusal: LINK_CHANGED,
       },
-      ...(["editor", "viewer"] as const).map((role) => ({
-        name: `an owner who became an ${role}`,
+      {
+        name: "an owner who became a viewer",
         arrange: async () => {
           const successor = await newSpaceMember("editor");
           await transfer(owner, successor);
-          if (role === "viewer")
-            await runAsSystem("test", () =>
-              changeSpaceMemberRole(pool, {
-                spaceId,
-                actorUserId: successor.userId,
-                memberUserId: owner.userId,
-                role,
-              }),
-            );
+          await changeRole(successor, owner, "viewer");
         },
-        refusal: { status: 403, code: "space_owner_required" },
-      })),
+        refusal: READ_ONLY,
+      },
       {
-        name: "a former member",
+        name: "a former member who left",
         arrange: async () => {
           await transfer(owner, await newSpaceMember("editor"));
           await runAsSystem("test", () => leaveSpace(pool, spaceId, owner.userId));
+        },
+        refusal: notFound,
+      },
+      {
+        name: "a former member who was removed",
+        arrange: async () => {
+          const successor = await newSpaceMember("editor");
+          await transfer(owner, successor);
+          await runAsSystem("test", () =>
+            removeSpaceMember(pool, { spaceId, actorUserId: successor.userId, memberUserId: owner.userId }),
+          );
         },
         refusal: notFound,
       },
@@ -1032,31 +1074,6 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(fetches).toEqual([]);
     });
 
-    it.each<{ name: string; request: (thread: TestThread) => Promise<unknown> }>([
-      { name: "a task", request: ({ threadId }) => makeTask(threadId) },
-      { name: "a copy", request: ({ emailId }) => copy(emailId) },
-    ])(
-      "$name of an owner whose role changes after it was read and before the space's transaction",
-      async (scenario) => {
-        const thread = await linkedThread();
-        const before = await written();
-        const change = await holdTransaction(
-          (fn) => runAsSystem("test", fn),
-          pool,
-          (client) => setMembershipRole(client, spaceId, owner.userId, "editor"),
-        );
-        const write = outcomeOf(scenario.request(thread));
-        try {
-          await waitForBackendBlockedBy(admin, change.pid);
-        } finally {
-          change.release();
-          await change.done;
-        }
-        expect(await write).toMatchObject({ status: 403, code: "space_owner_required" });
-        expect(await written()).toEqual(before);
-      },
-    );
-
     it("an unknown or foreign thread, message and attachment, and one of another message", async () => {
       const thread = await linkedThread();
       const other = await linkedThread();
@@ -1078,6 +1095,167 @@ describe("what the owner makes in the linked space from a mail thread", () => {
         await expect(copy(foreign.emailId, { member: stranger })).rejects.toMatchObject(notFound);
       await expect(copy(trashed.emailId)).rejects.toMatchObject(notFound);
       expect(await written()).toEqual(before);
+    });
+  });
+
+  describe("an editor, from their own conversation", () => {
+    it("makes the task and the copy, which the owner finds in the linked project", async () => {
+      const { editor, thread } = await editorWithThread();
+      const personalBefore = await written([editor.tenantId]);
+
+      const { taskId } = (await makeTask(thread.threadId, { member: editor })).body;
+      const { fileItemId } = (await copy(thread.emailId, { member: editor })).body;
+
+      const [task] = await itemsOf(spaceId, "tasks");
+      expect(task).toMatchObject({ id: taskId, created_by: editor.userId });
+      expect(task?.properties.assignees).toEqual([editor.userId]);
+      for (const ofTheMail of [thread.threadId, thread.emailId, SUBJECT, MOVE_FIXTURE_CLIENT_ADDRESS, "confidential"])
+        expect(JSON.stringify(task)).not.toContain(ofTheMail);
+      const files = await itemsOf(spaceId, "files");
+      expect(files).toMatchObject([{ id: fileItemId, created_by: editor.userId }]);
+      expect(await projectsOf("tasks", taskId, "project")).toEqual([garden]);
+      expect(await projectsOf("files", fileItemId, "projects")).toEqual([garden]);
+      expect((await downloadAs(owner, "owner", fileItemId)).bytes.equals(PDF)).toBe(true);
+      expect(await written([editor.tenantId])).toEqual({ ...personalBefore, files: await filesUnder(filesRoot) });
+    });
+
+    it.each<{ name: string; arrange: (editor: Member) => Promise<unknown>; refusal: Record<string, unknown> }>([
+      { name: "a viewer", arrange: (editor) => changeRole(owner, editor, "viewer"), refusal: READ_ONLY },
+      {
+        name: "a member who left",
+        arrange: (editor) => runAsSystem("test", () => leaveSpace(pool, spaceId, editor.userId)),
+        refusal: { status: 404, code: "not_found" },
+      },
+    ])("is refused as $name, writing nothing", async ({ arrange, refusal }) => {
+      const { editor, thread } = await editorWithThread("remote");
+      await arrange(editor);
+      const tenants = [owner.tenantId, editor.tenantId, spaceId];
+      const before = await written(tenants);
+
+      await expect(makeTask(thread.threadId, { member: editor })).rejects.toMatchObject(refusal);
+      await expect(copy(thread.emailId, { member: editor })).rejects.toMatchObject(refusal);
+
+      expect(await written(tenants)).toEqual(before);
+      expect(fetches).toEqual([]);
+    });
+
+    it("reaches nothing of somebody else and no conversation without the named link", async () => {
+      const { editor, box, thread } = await editorWithThread();
+      const other = await editorWithThread();
+      const unlinked = await newThread("stored", PDF, editor, box);
+      const attachment = await attachmentOf(thread.emailId);
+      const own = await newThread("stored", PDF, editor, box);
+      await link(own.threadId, kitchen, spaceId, editor);
+      const tenants = [owner.tenantId, editor.tenantId, other.editor.tenantId, spaceId];
+      const before = await written(tenants);
+      const notFound = { status: 404, code: "not_found" };
+      const notLinked = { status: 409, code: "mail_thread_not_linked" };
+
+      await expect(makeTask(other.thread.threadId, { member: editor })).rejects.toMatchObject(notFound);
+      await expect(copy(other.thread.emailId, { member: editor })).rejects.toMatchObject(notFound);
+      const foreignAttachment = (await attachmentOf(other.thread.emailId)).id;
+      await expect(copy(thread.emailId, { member: editor, attachmentId: foreignAttachment })).rejects.toMatchObject(
+        notFound,
+      );
+      await expect(copy(own.emailId, { member: editor, attachmentId: attachment.id })).rejects.toMatchObject(notFound);
+      await expect(makeTask(unlinked.threadId, { member: editor })).rejects.toMatchObject(notLinked);
+      await expect(copy(unlinked.emailId, { member: editor })).rejects.toMatchObject(notLinked);
+      await expect(makeTask(own.threadId, { member: editor })).rejects.toMatchObject(LINK_CHANGED);
+      await expect(copy(own.emailId, { member: editor })).rejects.toMatchObject(LINK_CHANGED);
+
+      expect(await written(tenants)).toEqual(before);
+    });
+  });
+
+  describe("a role that changes after it was read", () => {
+    /** Holds the change of `member` to `role` open until `release`, in a scope of its own. */
+    const holdRoleChange = (member: Member, role: "editor" | "viewer") =>
+      runDetachedAsSystem("test", () =>
+        holdTransaction(
+          (fn) => fn(),
+          pool,
+          (client) => setMembershipRole(client, spaceId, member.userId, role),
+        ),
+      );
+
+    /** A change held open until the transaction of `write` waits for it. */
+    async function commitWhileBlocked(change: Awaited<ReturnType<typeof holdRoleChange>>): Promise<void> {
+      try {
+        await waitForBackendBlockedBy(admin, change.pid);
+      } finally {
+        change.release();
+        await change.done;
+      }
+    }
+
+    interface Scenario {
+      name: string;
+      request: (member: Member, thread: TestThread) => Promise<unknown>;
+    }
+    const scenarios: Scenario[] = [
+      { name: "a task", request: (member, { threadId }) => makeTask(threadId, { member }) },
+      { name: "a copy", request: (member, { emailId }) => copy(emailId, { member }) },
+    ];
+
+    it.each(scenarios)("$name of an editor who becomes a viewer is refused and leaves nothing", async (scenario) => {
+      const { editor, thread } = await editorWithThread();
+      const tenants = [owner.tenantId, editor.tenantId, spaceId];
+      const before = await written(tenants);
+      const change = await holdRoleChange(editor, "viewer");
+      const write = outcomeOf(scenario.request(editor, thread));
+      await commitWhileBlocked(change);
+
+      expect(await write).toMatchObject(READ_ONLY);
+      expect(await written(tenants)).toEqual(before);
+    });
+
+    it.each(scenarios)("$name of an owner who becomes an editor goes on", async (scenario) => {
+      const thread = await linkedThread();
+      const change = await holdRoleChange(owner, "editor");
+      const write = outcomeOf(scenario.request(owner, thread));
+      await commitWhileBlocked(change);
+
+      expect(await write).toBe("committed");
+      expect([...(await itemsOf(spaceId, "tasks")), ...(await itemsOf(spaceId, "files"))]).toHaveLength(1);
+    });
+
+    it.each<{ name: string; arrange: () => Promise<{ member: Member; emailId: string }>; role: "editor" | "viewer" }>([
+      {
+        name: "an editor who becomes a viewer",
+        role: "viewer",
+        arrange: async () => {
+          const { editor, thread } = await editorWithThread("remote");
+          return { member: editor, emailId: thread.emailId };
+        },
+      },
+      {
+        name: "an owner who becomes an editor",
+        role: "editor",
+        arrange: async () => ({ member: owner, emailId: (await linkedThread("remote")).emailId }),
+      },
+    ])("the writing transaction of a copy waits for $name after the bytes were stored", async ({ arrange, role }) => {
+      const { member, emailId } = await arrange();
+      const tenants = [owner.tenantId, member.tenantId, spaceId];
+      // The change of role itself queues jobs.
+      const { jobs: _jobs, ...before } = await written(tenants);
+      let markHeld: (change: Awaited<ReturnType<typeof holdRoleChange>>) => void = () => {};
+      const held = new Promise<Awaited<ReturnType<typeof holdRoleChange>>>((resolve) => {
+        markHeld = resolve;
+      });
+      afterBytesStored = async () => {
+        markHeld(await holdRoleChange(member, role));
+      };
+
+      const write = outcomeOf(copy(emailId, { member }));
+      await commitWhileBlocked(await held);
+
+      if (role === "editor") {
+        expect(await write).toBe("committed");
+        expect(await itemsOf(spaceId, "files")).toHaveLength(1);
+        return;
+      }
+      expect(await write).toMatchObject(READ_ONLY);
+      expect(await written(tenants)).toMatchObject(before);
     });
   });
 });

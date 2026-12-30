@@ -1,4 +1,4 @@
-// What the owner of a space makes in it from a thread of their mail that is linked to a project there: a task (`POST
+// What an owner or editor of a space makes in it from a thread of their mail that is linked to a project there: a task (`POST
 // /api/mail/threads/:threadId/space-tasks`) and a copy of an attachment (`POST
 // /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space`), in the personal form only. The request
 // names the space and the project the person was shown, which the link has to name still; the space is entered through
@@ -6,7 +6,6 @@
 import { Readable } from "node:stream";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getBlob } from "../blobs/blobsStore.js";
 import { ingestUploadedFileWithTransaction } from "../blobs/fileUploadStore.js";
 import { openBlobFromRoots } from "../blobs/openBlobFromRoots.js";
@@ -33,7 +32,6 @@ import { idempotencyKeyOf, schemaCodec, withIdempotentTransaction } from "../ide
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { findProjectVisibleToPerson } from "../scheduler/heartbeatRunScope.js";
 import { FILES_MODULE_ID, PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { requireActiveSpaceOwner } from "../tenancy/membershipsStore.js";
 import { MaxBytesExceededError, type BlobStorageWriter } from "./blobStorage.js";
 import {
   deleteStoredBytes,
@@ -53,6 +51,8 @@ import {
   hasStoredMailThreadSpaceLink,
   type MailThreadSpaceProject,
 } from "./mailThreadSpaceLinksStore.js";
+import { inKeptSpace } from "./sharedMail/sharedMailSpace.js";
+import { requireKeeperRole } from "./sharedMail/threadSharing.js";
 import { threadTaskBodyFields } from "./mailThreadTaskRouteHandlers.js";
 import { MAX_ATTACHMENT_BYTES } from "./providerTypes.js";
 
@@ -88,14 +88,12 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown, shape: string): T {
 }
 
 /**
- * `work` in the linked space, entered as its active owner, whose membership each of its transactions reads again: 404
- * for a user who is no active member any more, 403 `space_owner_required` for one who no longer owns it.
+ * `work` in the linked space, with the role the user has there now, which must be `owner` or `editor`: 404 for a user
+ * who is no active member of it, 403 `space_read_only` for a viewer.
  */
 async function inLinkedSpace<T>(pool: Pool, userId: string, spaceId: string, work: () => Promise<T>): Promise<T> {
-  await requireActiveSpaceOwner(pool, spaceId, userId);
-  return runDetachedAsSystem("mail-thread-space-copy", () =>
-    runInSpace(spaceId, { userId, role: "owner", ownerOnly: true }, work),
-  );
+  const role = await requireKeeperRole(pool, spaceId, userId);
+  return inKeptSpace(spaceId, userId, role, work);
 }
 
 async function requireDatabaseId(client: PoolClient, moduleId: string): Promise<string> {

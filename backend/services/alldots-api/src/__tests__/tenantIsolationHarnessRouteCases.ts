@@ -302,8 +302,9 @@ async function afterLosingTheSpace(
 }
 
 /**
- * A request that B makes for a thread of theirs, refused while the thread has no link, in the space form, once B is an
- * editor or a viewer of the linked space and once B left it. No refusal writes a row in B's tenant or the space.
+ * A request that B makes for a thread of theirs, refused while the thread has no link, in the space form, once B is a
+ * viewer of the linked space and once B left it, and answered while B is an editor of it. No refusal writes a row in
+ * B's tenant or the space.
  */
 async function expectLinkedSpaceRefusals(
   threadId: string,
@@ -316,9 +317,10 @@ async function expectLinkedSpaceRefusals(
 
   await sendOk(b.member, PUT(`/api/mail/threads/${threadId}/space-project`, shared));
   await expectRefusedUnchanged(spaceId, inSpaceForm(spaceId, request), [404, "not_found"], "the space form");
-  await afterLosingTheSpace(spaceId, (who) =>
-    expectRefusedUnchanged(spaceId, request, who === "no member" ? NO_MEMBER : OWNER_REQUIRED, who),
-  );
+  await afterLosingTheSpace(spaceId, async (who) => {
+    if (who === "editor") await sendOk(b.member, request);
+    else await expectRefusedUnchanged(spaceId, request, who === "no member" ? NO_MEMBER : READ_ONLY, who);
+  });
 }
 
 /**

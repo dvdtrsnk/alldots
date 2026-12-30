@@ -602,10 +602,10 @@ byteSize, stored, blobId, fileItemId }` with `blobId`/`fileItemId` `null` until 
 - `POST /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space` (`mail/mailThreadSpaceCopyRoutes.ts`) with
   `{ spaceId, projectId }` copies an attachment of a thread linked to that project of a space into it (*Mail of a
   shared project*) and answers `{ spaceId, fileItemId }`, the Files item of the space. A user action; no agent tool calls it.
-  The attachment, the link, the user's ownership of the space and the project are checked before the bytes are looked
-  for. Stored bytes are read from the personal storage. Others are fetched as the save fetches them, with its throttle,
-  cap and failures, into the mail attachment storage, copied from there and removed whether the copy succeeds or not, so
-  the attachment row and the user's Files stay as they were. The bytes then go through the space's own file ingest (see
+  The attachment, the link, the user's role in the space (`owner` or `editor`) and the project are checked before the
+  bytes are looked for. Stored bytes are read from the personal storage. Others are fetched as the save fetches them,
+  with its throttle, cap and failures, into the mail attachment storage, copied from there and removed whether the copy
+  succeeds or not, so the attachment row and the user's Files stay as they were. The bytes then go through the space's own file ingest (see
   *Uploads and attach* in `domain-calendar-tasks-and-media.md`).
 - Agent reads never fetch a body (`mail.search` asks the providers to search only): `mail.thread.get` gives a
   `remote` message's preview as `bodyText` with a `contentNote` saying its content is not downloaded, and the
@@ -1105,22 +1105,23 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   `spaceProject`, the first of them or `null`: ids only, nothing of the space is read for them. A link is shown, and
   matches the list's `spaceId` filter, only while the user is an active member of the space and the space is `active`;
   the row stays meanwhile.
-- The owner of a space makes a task and copies of attachments in a linked project from their own thread
+- An owner or editor of a space makes a task and copies of attachments in a linked project from their own thread
   (`mail/mailThreadSpaceCopyRoutes.ts`). `POST /api/mail/threads/:threadId/space-tasks` with `{ spaceId, projectId,
   name, date? }` answers 201 `{ spaceId, taskId }`; the copy of an attachment is under *On-demand content and
   attachments*. Both are personal only and name the space and the project the person was shown, because the links may
   have changed on another device or by a merge since. The request goes on only while a stored link names the same two,
-  and the space is entered through that link. What is made is written by the owner, names nothing of the mail, and the
-  personal tenant keeps no reference to it.
+  and the space is entered through that link, with the role the user has there, read again before each step in the
+  space. What is made is written by that user, names nothing of the mail, and the personal tenant keeps no reference to
+  it.
   - Refusals, none of which writes anything: 404 for an unknown thread, message or attachment, 409
     `mail_thread_not_linked` without a link, 409 `mail_thread_link_changed` when no link names the space and project of
-    the request, 404 for a user who is no active member of the linked space any more, 403 `space_owner_required` for one
-    who does not own it, 409 `space_project_unavailable` for a project that is trashed, gone or hidden by a disabled app
-    module of the space. A Files item of the same bytes that another request is changing is 409
+    the request, 404 for a user who is no active member of the linked space any more or a space that is not active, 403
+    `space_read_only` for a viewer of it, 409 `space_project_unavailable` for a project that is trashed, gone or hidden
+    by a disabled app module of the space. A Files item of the same bytes that another request is changing is 409
     `upload_attach_conflict`; the copy may be sent again.
   - The link is read and compared, after the id of a merged thread was resolved, in a transaction of the personal tenant
-    that ends before the space is entered as its active owner and before a stored answer is looked up, so a link set or
-    removed in between does not change a request that has read it. The transaction that writes in the space holds the
+    that ends before the space is entered as its active owner or editor and before a stored answer is looked up, so a
+    link set or removed in between does not change a request that has read it. The transaction that writes in the space holds the
     project's row, so the project cannot be trashed before it commits.
   - The task route takes an `Idempotency-Key`. Its answer is stored in the space, in the transaction that writes the
     task, so a repeat finds it also when the first answer was lost. A repeat after the link was removed is refused like
