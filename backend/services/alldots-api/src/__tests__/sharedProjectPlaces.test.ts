@@ -39,6 +39,7 @@ const places = z.object({
 const copies = z.object({
   copies: z.array(
     z.object({
+      spaceId: z.uuid(),
       kind: z.string(),
       originalId: z.uuid(),
       copyId: z.uuid(),
@@ -731,6 +732,74 @@ describe("a shared project in a person's own list", () => {
     const thread = await make(owner, "threads", {});
     const linked = await harness.call(owner, "PUT", `/api/items/${thread}/relations/project/${project.id}`, {});
     expect(linked).toMatchObject({ status: 409, body: { error: { code: "item_link_elsewhere" } } });
+  });
+
+  it("names the files of a shown record to the person whose record it is, and to nobody else", async () => {
+    const { owner, editor, project, spaceId } = await shared();
+    const third = await harness.newPerson();
+    const invited = await harness.call(owner, "POST", `/api/spaces/${spaceId}/invitations`, {
+      email: third.email,
+      role: "editor",
+    });
+    expect(invited.status).toBe(202);
+    const invitations = await harness.adminPool.query<{ id: string }>(
+      "SELECT id FROM space_invitations WHERE tenant_id = $1 AND email = $2",
+      [spaceId, third.email],
+    );
+    const accepted = await harness.call(third, "POST", `/api/space-invitations/${invitations.rows[0]?.id}/accept`);
+    expect(accepted.status).toBe(200);
+
+    const record = async (who: Person, fileNames: readonly string[]) => {
+      const itemId = await make(who, "healthRecords", { name: "Checkup" });
+      const files: string[] = [];
+      for (const name of fileNames) {
+        const file = await make(who, "files", { name });
+        await who.world.link("healthRecords", "files", itemId, file);
+        files.push(file);
+      }
+      return { itemId, files };
+    };
+    const show = async (who: Person, itemId: string) => {
+      const answer = await harness.call(who, "POST", `/api/shared-projects/${project.id}/copies`, { itemId });
+      expect(answer.status).toBe(200);
+      return z.object({ copy: z.object({ itemId: z.uuid() }) }).parse(answer.body).copy.itemId;
+    };
+    const mine = await record(owner, ["Photo", "Report"]);
+    const subpage = await harness.call(owner, "POST", `/api/items/${mine.itemId}/page/subpages`, { title: "Doctor" });
+    expect(subpage.status).toBe(201);
+    const theirs = await record(editor, ["Scan"]);
+    const mineCopy = await show(owner, mine.itemId);
+    const theirsCopy = await show(editor, theirs.itemId);
+
+    const read = async (who: Person) =>
+      copies.parse((await harness.call(who, "GET", "/api/shared-projects/copies")).body).copies;
+    const spaceItems = await harness.adminPool.query<{ item_id: string; source_item_id: string }>(
+      "SELECT item_id, source_item_id FROM shared_health_record_items WHERE tenant_id = $1",
+      [spaceId],
+    );
+    const copyOf = (originalId: string) => spaceItems.rows.find((row) => row.source_item_id === originalId)?.item_id;
+    const pairOfFile = (originalId: string) => ({
+      spaceId,
+      kind: "file",
+      originalId,
+      copyId: copyOf(originalId),
+      projects: [],
+    });
+    const pairOfRecord = (originalId: string, copyId: string) =>
+      expect.objectContaining({ spaceId, kind: "healthRecord", originalId, copyId });
+
+    // The subpage is one of the items the record is made of, and has no pair.
+    expect(spaceItems.rows).toHaveLength(mine.files.length + theirs.files.length + 1);
+    const recordPairs = async (who: Person) =>
+      (await read(who)).filter((copy) => copy.kind === "healthRecord" || copy.kind === "file");
+    const ownPairs = await recordPairs(owner);
+    expect(ownPairs).toHaveLength(3);
+    expect(ownPairs).toEqual(
+      expect.arrayContaining([pairOfRecord(mine.itemId, mineCopy), ...mine.files.map(pairOfFile)]),
+    );
+    expect(await read(editor)).toEqual([pairOfFile(theirs.files[0]!), pairOfRecord(theirs.itemId, theirsCopy)]);
+    expect(await read(third)).toEqual([]);
+    expect(await read(await harness.newPerson())).toEqual([]);
   });
 
   it("lists a person once when everybody sees a copy of them where the own link leads", async () => {
