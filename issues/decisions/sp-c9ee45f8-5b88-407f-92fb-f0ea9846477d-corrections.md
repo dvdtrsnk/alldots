@@ -18,7 +18,18 @@ Exact changes:
 
 Exact changes: `Blocked by` gains sp-71dc7fe4-e709-445b-aac2-ad81466263f5.
 
+## The task an editor makes from their own conversation (2026-12-30, request 194)
+
+**Question.** A trial by hand found that an editor is refused a task, and the copy of an attachment, from a conversation they added to a shared project themselves (sp-cd398c7d-29fe-435b-98d8-64af445434a1). What waits for the repair?
+
+**Rejected.** That sp-3e23e46f-de27-4f4e-936f-069c4a51487a waits for it: nothing is lost, and that check names it as open.
+
+**Decision.** This issue waits for it, so the two people try the repaired server.
+
+Exact changes: `Blocked by` gains sp-cd398c7d-29fe-435b-98d8-64af445434a1.
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
 Actor of *The repeating task that leaves the offline lists*: the same, 2026-12-30.
+Actor of *The task an editor makes from their own conversation*: the same, 2026-12-30.
