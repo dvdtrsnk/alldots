@@ -60,12 +60,6 @@ private extension SempChatHost {
             .id(route)
         case .status:
             SempScreenFactory.status(makeModel: { composition.models.makeSempStatus() }, router: composition.chatRouter)
-        case .review(let messageId, let itemId):
-            SempScreenFactory.review(
-                makeModel: { composition.models.makeSempReview(messageId: messageId, itemId: itemId) },
-                router: composition.chatRouter
-            )
-            .id(route)
         case .run(let runId, let messageId, let space):
             SempScreenFactory.run(
                 makeModel: { composition.models(in: space).makeSempRun(runId: runId, messageId: messageId) },

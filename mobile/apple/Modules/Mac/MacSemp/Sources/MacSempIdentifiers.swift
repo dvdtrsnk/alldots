@@ -47,11 +47,6 @@ enum MacSempIdentifiers {
     static let undo = "semp.undo"
     static let undone = "semp.undone"
 
-    // MARK: - Review
-    static let review = "semp.review"
-    static let reviewUndo = "semp.review.undo"
-    static let reviewDone = "semp.review.done"
-
     // MARK: - Chats
     static let chats = "semp.chats"
     static let chatsSearch = "semp.chats.search"

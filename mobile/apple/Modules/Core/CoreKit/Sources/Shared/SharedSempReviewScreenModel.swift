@@ -7,13 +7,11 @@ final class SharedSempReviewScreenModel {
     // MARK: - Dependencies
     /// Internal so that CoreKitTests can see what an action did to the Kotlin ViewModel's state.
     let viewModel: SharedSDK.SempReviewViewModel
-    private let effectQueue: EffectQueue<SempReviewEffect>
     let lease: SharedViewModelLease
 
     // MARK: - Init
     init(_ viewModel: SharedSDK.SempReviewViewModel) {
         self.viewModel = viewModel
-        effectQueue = EffectQueue(collecting: viewModel.effects, Self.effect)
         lease = SharedViewModelLease { viewModel.close() }
     }
 
@@ -31,8 +29,9 @@ extension SharedSempReviewScreenModel: ScreenModel {
         relay(viewModel.state, buffering: .bufferingNewest(1), Self.state)
     }
 
-    func effects() -> AsyncStream<SempReviewEffect> {
-        effectQueue.stream()
+    /// The bar asks nothing of its host.
+    func effects() -> AsyncStream<Never> {
+        AsyncStream { $0.finish() }
     }
 
     func send(_ action: SempReviewAction) {
@@ -45,16 +44,11 @@ extension SharedSempReviewScreenModel {
 
     static func state(_ state: SharedSDK.SempReviewState) -> SempReviewState {
         SempReviewState(
-            phase: SempPhase(state.phase, failure: state.failure),
+            phase: SempReviewPhase(state.phase, failure: state.failure),
             title: state.title,
             databaseKey: state.databaseKey,
-            kind: SempTargetKind(state.kind),
-            change: state.change.map(SempChangeType.init),
             fields: state.fields.map {
                 SempReviewField(key: $0.key, label: $0.label, before: $0.before, after: $0.after)
-            },
-            blocks: state.blocks.map {
-                SempReviewBlock(mark: SempReviewBlockMark($0.mark), block: NoteEditorBlock($0.block))
             },
             canRevert: state.canRevert,
             isReverting: state.reverting,
@@ -71,29 +65,17 @@ extension SharedSempReviewScreenModel {
         case .done: SharedSDK.SempReviewActionDone.shared
         }
     }
-
-    static func effect(_ effect: any SharedSDK.SempReviewEffect) -> SempReviewEffect {
-        switch onEnum(of: effect) {
-        case .close(let close):
-            .close(
-                itemId: close.itemId,
-                databaseKey: close.databaseKey,
-                spaceId: close.spaceId,
-                itemExists: close.itemExists
-            )
-        }
-    }
 }
 
-// MARK: - SempReviewBlockMark
-extension SempReviewBlockMark {
+// MARK: - SempReviewPhase
+extension SempReviewPhase {
 
-    init(_ mark: SharedSDK.SempReviewBlockMark) {
-        switch mark {
-        case .same: self = .same
-        case .added: self = .added
-        case .changed: self = .changed
-        case .removed: self = .removed
+    init(_ phase: SharedSDK.SempReviewPhase, failure: SharedSDK.FailureKind?) {
+        switch phase {
+        case .hidden: self = .hidden
+        case .loading: self = .loading
+        case .ready: self = .ready
+        case .error: self = .failure(failure.map(FailureKind.init))
         }
     }
 }

@@ -237,8 +237,8 @@ final class SignedInModels: ScreenModelFactory {
         real.makeSempThread(start: start, threadId: threadId, inboxItemId: inboxItemId, title: title, meta: meta)
     }
 
-    func makeSempReview(messageId: String, itemId: String) -> any SempReviewScreenModel {
-        real.makeSempReview(messageId: messageId, itemId: itemId)
+    func makeSempReview() -> any SempReviewScreenModel {
+        real.makeSempReview()
     }
 
     func makeSempChats() -> any SempChatsScreenModel { real.makeSempChats() }

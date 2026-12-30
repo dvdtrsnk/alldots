@@ -19,8 +19,6 @@ final class SempRouterSpy: SempRouting {
         case project(String, String? = nil)
         case mailbox(String)
         case itemThread(String, String, String?)
-        case review(String, String)
-        case closeReview
     }
 
     private(set) var calls: [Call] = []
@@ -34,8 +32,6 @@ final class SempRouterSpy: SempRouting {
     func showRun(runId: String, messageId: String?, spaceId: String?) {
         calls.append(.run(runId, messageId, spaceId))
     }
-    func showReview(messageId: String, itemId: String) { calls.append(.review(messageId, itemId)) }
-    func closeReview() { calls.append(.closeReview) }
     func showApprovals() { calls.append(.approvals) }
     func showStatus() { calls.append(.status) }
     func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
@@ -336,24 +332,5 @@ final class SempViewModelTests: XCTestCase {
             if Date() > deadline { return XCTFail("The condition did not hold in time") }
             try await Task.sleep(for: .milliseconds(20))
         }
-    }
-}
-
-// MARK: - Review
-extension SempViewModelTests {
-
-    @MainActor
-    func testClosingTheReviewOpensTheItemOrGoesBackWhenThereIsNone() async throws {
-        let model = ScriptedSempReviewScreenModel(state: SempReviewState(phase: .ready))
-        let router = SempRouterSpy()
-        let viewModel = SempReviewViewModel(model: model, router: router)
-        let observer = Task { await viewModel.observe() }
-        defer { observer.cancel() }
-
-        model.emit(.close(itemId: "item", databaseKey: "tasks", spaceId: nil, itemExists: true))
-        model.emit(.close(itemId: "item", databaseKey: "tasks", spaceId: nil, itemExists: false))
-        try await eventually { router.calls.count == 2 }
-
-        XCTAssertEqual(router.calls, [.item("item", "tasks"), .closeReview])
     }
 }

@@ -149,8 +149,8 @@ public protocol ScreenModelFactory: ContentScreenModelFactory {
         title: String?,
         meta: String?
     ) -> any SempThreadScreenModel
-    /// What the reply `messageId` did to the item `itemId`.
-    func makeSempReview(messageId: String, itemId: String) -> any SempReviewScreenModel
+    /// The bar over a page that shows what a reply changed in it.
+    func makeSempReview() -> any SempReviewScreenModel
     func makeSempChats() -> any SempChatsScreenModel
     func makeSempStatus() -> any SempStatusScreenModel
     /// The approval requests, with the request `approvalId` of the space `spaceId` (nil for a personal one) on top when

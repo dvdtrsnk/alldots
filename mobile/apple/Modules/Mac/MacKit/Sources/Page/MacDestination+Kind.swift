@@ -25,7 +25,6 @@ extension MacDestination {
         case .projectMail: String(localized: "page.mail", bundle: .module)
         case .semp(let place): Self.sempTitle(place)
         case .projectAgent: String(localized: "page.projectAgent", bundle: .module)
-        case .aiChanges: String(localized: "page.aiChanges", bundle: .module)
         case .habits: String(localized: "page.habits", bundle: .module)
         case .habit: String(localized: "page.habit", bundle: .module)
         case .sleep: String(localized: "page.sleep", bundle: .module)
@@ -51,7 +50,7 @@ extension MacDestination {
         case .note: MacPageIcon(symbol: "doc.text")
         case .mail, .mailThread, .mailCompose, .projectMailSignals, .projectMail:
             MacPageIcon(symbol: "envelope", hex: "#1C6ED6")
-        case .semp, .projectAgent, .aiChanges: MacPageIcon(symbol: "sparkles", hex: "#5856D6")
+        case .semp, .projectAgent: MacPageIcon(symbol: "sparkles", hex: "#5856D6")
         case .habits, .habit: MacPageIcon(symbol: "flame", hex: "#FF5E3A")
         case .sleep: MacPageIcon(symbol: "bed.double", hex: "#5856D6")
         case .recordings, .transcript: MacPageIcon(symbol: "mic", hex: "#1C1C1E")

@@ -11,6 +11,7 @@ import cz.alldots.app.data.HttpSempStatusRepository
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.domain.SempApprovalRepository
 import cz.alldots.app.domain.SempApprovalTenants
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
@@ -46,6 +47,7 @@ class SempSDK internal constructor(
     private val shared: SharedContent,
     private val inSpace: (String) -> AuthenticatedApi,
     followsApprovals: Boolean = false,
+    private val changeMarks: SempChangeMarks = SempChangeMarks(),
 ) {
     private val runs = HttpSempRunRepository(api)
     private val tasks = HttpSempProjectTaskRepository(api)
@@ -78,6 +80,7 @@ class SempSDK internal constructor(
             emptyFlow()
         },
         tenants = shared.tenants,
+        changeMarks = changeMarks,
     )
     private val agents = SempProjectAgentViewModelFactory(HttpSempProjectAgentRepository(api), tasks, runs)
 
@@ -87,7 +90,7 @@ class SempSDK internal constructor(
      * time and keeps its pages open.
      */
     fun forWindow(): SempSDK =
-        SempSDK(api, sync, spaces, approvalsOf, shared, inSpace, followsApprovals = true)
+        SempSDK(api, sync, spaces, approvalsOf, shared, inSpace, followsApprovals = true, changeMarks = changeMarks)
 
     /**
      * A conversation. [threadId] names the thread of [SempThreadStart.EXISTING]; [inboxItemId] the Inbox item of
@@ -101,9 +104,8 @@ class SempSDK internal constructor(
         meta: String?,
     ): SempThreadViewModel = viewModels.threadViewModel(start, threadId, inboxItemId, title, meta)
 
-    /** What the reply [messageId] did to the item [itemId], to look through and take back. */
-    fun reviewViewModel(messageId: String, itemId: String): SempReviewViewModel =
-        viewModels.reviewViewModel(messageId, itemId)
+    /** The bar over a page that shows what a reply changed in it. */
+    fun reviewViewModel(): SempReviewViewModel = viewModels.reviewViewModel()
 
     fun chatsViewModel(): SempChatsViewModel = viewModels.chatsViewModel()
 

@@ -47,6 +47,7 @@ public struct MacShellView: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) { MacChangesBar { pages.models.makeSempReview() } }
         .overlay { floating }
         // The sheet belongs to the window: the row and the page it was asked from go away when the project moves.
         .sheet(item: $window.sharing) { sharing(of: $0.id) }

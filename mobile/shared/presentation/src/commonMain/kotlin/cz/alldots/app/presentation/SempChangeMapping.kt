@@ -25,8 +25,8 @@ internal fun SempChange.toCard(reverted: Boolean) = SempChangeCard(
     label = label,
     active = active,
     spaceId = tenant?.spaceId,
-    // Taken back, there is nothing left to mark on the page.
-    reviewable = reviewable && !reverted,
+    // Taken back there is nothing left to mark, and a deleted item has no page to mark it in.
+    reviewable = reviewable && !reverted && kind != SempChangeKind.DELETED,
     reverted = reverted,
 )
 

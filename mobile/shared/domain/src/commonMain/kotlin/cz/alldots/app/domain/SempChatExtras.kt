@@ -2,8 +2,11 @@ package cz.alldots.app.domain
 
 import cz.alldots.app.core.FailureKind
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** The largest file a message takes, which is what the server takes. */
 const val SEMP_MAX_FILE_BYTES: Long = 100L * 1024 * 1024
@@ -155,6 +158,28 @@ data class SempReview(
     val properties: List<SempReviewProperty>,
     val segments: List<SempReviewSegment>,
 )
+
+/** The changes of the reply [messageId] that the page of the item [itemId] shows; [review] once they are read. */
+data class SempMarkedChanges(val messageId: String, val itemId: String, val review: SempReview? = null)
+
+/** Which page shows what a reply changed in it, shared by the chat that asks for it and the page that draws it. */
+class SempChangeMarks {
+    private val flow = MutableStateFlow<SempMarkedChanges?>(null)
+    val current: StateFlow<SempMarkedChanges?> = flow.asStateFlow()
+
+    fun show(messageId: String, itemId: String) {
+        flow.value = SempMarkedChanges(messageId, itemId)
+    }
+
+    /** Takes [review], unless the marks moved to another reply or item while it was read. */
+    fun loaded(shown: SempMarkedChanges, review: SempReview) {
+        flow.compareAndSet(shown, shown.copy(review = review))
+    }
+
+    fun end() {
+        flow.value = null
+    }
+}
 
 /** An item a revert left alone; [changedSince] says the person changed it after the reply. */
 data class SempRevertConflict(val itemId: String, val changedSince: Boolean)

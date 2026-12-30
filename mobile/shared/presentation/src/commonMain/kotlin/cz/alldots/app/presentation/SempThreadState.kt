@@ -205,7 +205,13 @@ sealed interface SempThreadAction {
         data class Change(val itemId: String, val databaseKey: String?) : Open
 
         /** The changes the reply [messageId] made to the item [itemId]. */
-        data class Review(val messageId: String, val itemId: String) : Open
+        /** Opens the item with the changes of the reply [messageId] marked in its page. */
+        data class Review(
+            val messageId: String,
+            val itemId: String,
+            val databaseKey: String?,
+            val spaceId: String?,
+        ) : Open
 
         data object Approvals : Open
 
@@ -222,8 +228,6 @@ sealed interface SempThreadEffect {
     data class OpenRun(val runId: String, val messageId: String?, val spaceId: String? = null) : SempThreadEffect
 
     data class OpenItem(val itemId: String, val databaseKey: String?, val spaceId: String? = null) : SempThreadEffect
-
-    data class OpenReview(val messageId: String, val itemId: String) : SempThreadEffect
 
     data object OpenApprovals : SempThreadEffect
 

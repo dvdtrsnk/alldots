@@ -160,12 +160,12 @@ class SempThreadComposeTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(SempUndo(SempUndoPhase.AVAILABLE, 0), vm.state.value.entries.first { it.id == "a1" }.undo)
 
-        vm.onAction(SempThreadAction.Open.Review("a1", "i1"))
+        vm.onAction(SempThreadAction.Open.Review("a1", "i1", "tasks", null))
         vm.onAction(SempThreadAction.Revert("a1"))
         vm.onAction(SempThreadAction.Revert("a1"))
         runCurrent()
 
-        assertEquals(listOf<SempThreadEffect>(SempThreadEffect.OpenReview("a1", "i1")), effects)
+        assertEquals(listOf<SempThreadEffect>(SempThreadEffect.OpenItem("i1", "tasks", null)), effects)
         assertEquals(listOf("a1"), chats.reverts)
         assertEquals(SempUndo(SempUndoPhase.UNDONE, 1), vm.state.value.entries.first { it.id == "a1" }.undo)
         assertTrue(vm.state.value.entries.first { it.id == "a1" }.changes.single().reverted)

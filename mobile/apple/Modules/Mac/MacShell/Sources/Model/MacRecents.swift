@@ -105,7 +105,7 @@ private extension MacDestination {
         switch self {
         case .start, .settings, .mailCompose, .pending, .semp: false
         case .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .collection, .collectionItem, .note,
-             .mail, .mailThread, .projectMailSignals, .projectMail, .projectAgent, .aiChanges, .habits, .habit,
+             .mail, .mailThread, .projectMailSignals, .projectMail, .projectAgent, .habits, .habit,
              .sleep, .recordings, .transcript, .trash: true
         }
     }

@@ -17,7 +17,7 @@ public enum MacCollectionsPages: MacAreaPages {
                 sharing: models
             ))
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .note, .mail, .mailThread,
-             .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .aiChanges, .habits, .habit,
+             .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits, .habit,
              .sleep, .recordings, .transcript,
              .trash, .settings, .pending: nil
         }

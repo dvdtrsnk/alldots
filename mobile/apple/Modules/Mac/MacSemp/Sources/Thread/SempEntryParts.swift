@@ -155,7 +155,9 @@ struct SempChangesCard: View {
 
     // MARK: - Subviews
     private func showChanges(_ change: SempChangeCard) -> some View {
-        Button { send(.open(.review(messageId: messageId, itemId: change.itemId))) } label: {
+        Button { send(.open(.review(
+                messageId: messageId, itemId: change.itemId, databaseKey: change.databaseKey, spaceId: change.spaceId
+            ))) } label: {
             Text("semp.change.show", bundle: .module)
                 .font(MacTypography.caption.weight(.medium))
                 .foregroundStyle(Theme.Colors.appAccent)

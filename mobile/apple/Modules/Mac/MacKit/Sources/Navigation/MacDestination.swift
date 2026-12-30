@@ -55,8 +55,6 @@ public enum MacDestination: Hashable, Codable, Sendable {
     case semp(MacSempPlace = .latest)
     /// The agent of a project: its instructions, tools, automatic tasks and runs (MacSemp).
     case projectAgent(projectId: String, spaceId: String? = nil)
-    /// What the Semp reply `messageId` changed of the item `itemId`, drawn as the item's page (MacSemp).
-    case aiChanges(messageId: String, itemId: String)
 
     // MARK: - Modules
     case habits

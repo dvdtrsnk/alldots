@@ -5,6 +5,7 @@ import cz.alldots.app.domain.FindSempMentions
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadOlderSempMessages
 import cz.alldots.app.domain.LoadSempRunSteps
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.UploadSempFile
 import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.Job
@@ -60,6 +61,7 @@ class SempThreadViewModel internal constructor(
     private val services: SempThreadServices,
     lostSpaces: Flow<String> = emptyFlow(),
     private val tenants: ItemTenants = ItemTenants(),
+    private val changeMarks: SempChangeMarks = SempChangeMarks(),
 ) : ScreenViewModel<SempThreadState, SempThreadAction, SempThreadEffect>(initialData(origin).render()) {
     private val store = SempThreadStore(viewModelScope, initialData(origin)) { next -> update { next } }
     private val loader = SempThreadLoader(store, services.reader, services.older, services.now)
@@ -73,6 +75,7 @@ class SempThreadViewModel internal constructor(
         session.attachments.onEach { store.change { copy(attachments = it) } }.launchIn(viewModelScope)
         session.closed.onEach { store.change { copy(closedNotices = it) } }.launchIn(viewModelScope)
         lostSpaces.onEach(loader::lose).launchIn(viewModelScope)
+        services.send.reverts.notices.onEach(sender::reverted).launchIn(viewModelScope)
         load()
     }
 
@@ -111,7 +114,10 @@ class SempThreadViewModel internal constructor(
             is SempThreadAction.Open.Run -> SempThreadEffect.OpenRun(action.runId, action.messageId)
             is SempThreadAction.Open.HandoffRun -> handoffRun(action.messageId)
             is SempThreadAction.Open.Change -> openItem(action.itemId, action.databaseKey)
-            is SempThreadAction.Open.Review -> SempThreadEffect.OpenReview(action.messageId, action.itemId)
+            is SempThreadAction.Open.Review -> {
+                changeMarks.show(action.messageId, action.itemId)
+                SempThreadEffect.OpenItem(action.itemId, action.databaseKey, action.spaceId)
+            }
             SempThreadAction.Open.Approvals -> SempThreadEffect.OpenApprovals
             SempThreadAction.Open.Status -> SempThreadEffect.OpenStatus
             SempThreadAction.Open.History -> SempThreadEffect.OpenHistory

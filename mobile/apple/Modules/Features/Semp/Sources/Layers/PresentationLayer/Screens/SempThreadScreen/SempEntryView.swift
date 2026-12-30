@@ -199,7 +199,9 @@ private extension SempEntryView {
     func showChanges(_ change: SempChangeCard) -> some View {
         VStack(spacing: 0) {
             Divider().padding(.horizontal, 12)
-            Button { send(.open(.review(messageId: entry.id, itemId: change.itemId))) } label: {
+            Button { send(.open(.review(
+                    messageId: entry.id, itemId: change.itemId, databaseKey: change.databaseKey, spaceId: change.spaceId
+                ))) } label: {
                 Label {
                     Text("semp.change.show", bundle: .module)
                 } icon: {

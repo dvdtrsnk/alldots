@@ -14,10 +14,12 @@ final class SempLayerHitRegion {
     /// Whether the bubble can be touched, which it cannot while it steps aside.
     var bubbleShown = false
     var chatShown = false
+    /// The frame of the bar over a page with a reply's changes, in global coordinates; null while there is none.
+    var changesBar = CGRect.null
 
     // MARK: - Methods
     func takes(_ point: CGPoint) -> Bool {
-        chatShown || (bubbleShown && bubble.contains(point))
+        chatShown || (bubbleShown && bubble.contains(point)) || changesBar.contains(point)
     }
 }
 
@@ -62,6 +64,7 @@ struct SempLayer: View {
         .allowsHitTesting(!away)
         .animation(.snappy(duration: 0.2), value: away)
         .background { zoomSource(drawn: chatOnScreen) }
+        .overlay(alignment: .bottom) { changesBar(hidden: chatOnScreen || dock.isGuarded || isKeyboardShown) }
         .onChange(of: away, initial: true) { _, isAway in hitRegion.bubbleShown = !isAway }
         .onChange(of: presenter.isPresented, initial: true) { _, shown in
             hitRegion.chatShown = shown
@@ -89,6 +92,18 @@ struct SempLayer: View {
 private extension SempLayer {
 
     static let zoomID = "semp.chat"
+    /// The room the tab bar takes under the bar of changes.
+    static let tabBarRoom: CGFloat = 64
+
+    func changesBar(hidden: Bool) -> some View {
+        SempScreenFactory.changesBar(makeModel: { composition.models.makeSempReview() })
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { frame in
+                hitRegion.changesBar = hidden || frame.height == 0 ? .null : frame
+            })
+            .padding(.bottom, Self.tabBarRoom)
+            .opacity(hidden ? 0 : 1)
+            .onChange(of: hidden) { _, hidden in if hidden { hitRegion.changesBar = .null } }
+    }
 
     /// The source of the chat's zoom: the bubble's face, exactly where the bubble is, drawn while the chat is on
     /// screen. The bubble itself cannot be the source: the system zooms out of the middle of the screen when the source

@@ -18,12 +18,9 @@ public enum SempScreenFactory {
         SempThreadScreen(viewModel: SempThreadViewModel(model: makeModel(), router: router))
     }
 
-    /// What one reply changed in one item, drawn as the item's page.
-    public static func review(
-        makeModel: @escaping @MainActor () -> any SempReviewScreenModel,
-        router: any SempRouting
-    ) -> some View {
-        SempReviewScreen(viewModel: SempReviewViewModel(model: makeModel(), router: router))
+    /// The bar over a page that shows what a reply changed in it; empty while no page does.
+    public static func changesBar(makeModel: @escaping @MainActor () -> any SempReviewScreenModel) -> some View {
+        SempChangesBar(viewModel: SempChangesBarViewModel(model: makeModel()))
     }
 
     /// The history of chats and automatic tasks.

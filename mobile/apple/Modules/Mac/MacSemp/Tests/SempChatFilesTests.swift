@@ -132,23 +132,6 @@ final class SempChatFilesTests: XCTestCase {
         XCTAssertThrowsError(try SempFileIntake.read(folder))
     }
 
-    // MARK: - Review
-    func testDoneLeadsToTheItemAndOnlyLeavesWhenItIsGone() async throws {
-        for itemExists in [true, false] {
-            let models = ScriptedScreenModelFactory()
-            let model = ScriptedSempReviewScreenModel(state: SempReviewState(phase: .loading))
-            models.sempReview = { _, _ in model }
-            let page = try ShownPage(MacSempPages.view(for: .aiChanges(messageId: "m", itemId: "i"), models: models))
-            defer { page.close() }
-            await page.until { model.observations > 0 }
-            model.emit(.close(itemId: "i", databaseKey: "tasks", spaceId: nil, itemExists: itemExists))
-            await page.until { page.shell.calls.last == .leave }
-            let opened: [RecordingMacNavigator.Call] = itemExists
-                ? [.open(.item(id: "i", databaseKey: "tasks"), .current)] : []
-            XCTAssertEqual(page.shell.calls, opened + [.leave], "\(itemExists)")
-        }
-    }
-
     // MARK: - Private
     /// One pixel encoded as `type`.
     private func picture(_ type: UTType) throws -> Data {

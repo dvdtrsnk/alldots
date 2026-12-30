@@ -4661,50 +4661,18 @@
         }
       }
     },
-    "semp.review.added" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Přidáno"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Added"
-          }
-        }
-      }
-    },
     "semp.review.banner" : {
       "localizations" : {
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Změny od Sempa"
+            "value" : "Změny od Semp"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Changes by Semp"
-          }
-        }
-      }
-    },
-    "semp.review.changed" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Upraveno"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Changed"
           }
         }
       }
@@ -4741,18 +4709,18 @@
         }
       }
     },
-    "semp.review.removed" : {
+    "semp.review.retry" : {
       "localizations" : {
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odebráno"
+            "value" : "Zkusit znovu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Removed"
+            "value" : "Try again"
           }
         }
       }
@@ -4769,22 +4737,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The changes could not be undone."
-          }
-        }
-      }
-    },
-    "semp.review.title" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Změny"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Changes"
           }
         }
       }

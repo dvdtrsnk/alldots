@@ -10,6 +10,8 @@ import cz.alldots.app.domain.SempMentionText
 import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
+import cz.alldots.app.domain.SempRevertNotice
+import cz.alldots.app.domain.SempReverts
 import cz.alldots.app.domain.SempSendRequest
 import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SendSempMessage
@@ -89,6 +91,14 @@ internal class SempThreadSender(
                 store.change { copy(reverting = reverting - messageId).failedAction(kind) }
             }
         }
+    }
+
+    /** A reply of this thread was taken back outside the chat, over the page that showed its changes. */
+    fun reverted(notice: SempRevertNotice) {
+        val threadId = store.data.threadId ?: return
+        if (notice.messageId in store.data.reverting || notice.messageId in store.data.reverted) return
+        store.change { copy(reverted = reverted + (notice.messageId to notice.conflicts)) }
+        store.scope.launch { loader.reload(threadId) }
     }
 
     fun deliver(local: SempLocalMessage) {
@@ -174,4 +184,5 @@ internal class SempSendCases(
     val regenerate: RegenerateSempReply,
     val revert: RevertSempChanges,
     val tasks: SempProjectTaskRepository,
+    val reverts: SempReverts,
 )

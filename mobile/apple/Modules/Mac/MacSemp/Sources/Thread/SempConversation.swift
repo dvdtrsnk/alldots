@@ -90,9 +90,6 @@ struct SempConversation: View {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 if isActive { store.send(.refresh) }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .sempChangesReverted)) { _ in
-                store.send(.refresh)
-            }
             .onDrop(of: state.type == .chat ? [.fileURL, .image] : [], isTargeted: $isTargeted) { providers in
                 Task { addFiles(await SempDroppedFiles.read(providers)) }
                 return true

@@ -49,8 +49,6 @@ enum SempIdentifiers {
     static let review = "semp.review"
     static let reviewDone = "semp.review.done"
     static let reviewUndo = "semp.review.undo"
-    /// Followed by the block id.
-    static let reviewBlockPrefix = "semp.review.block."
 
     // MARK: - Chats
     static let chats = "semp.chats"

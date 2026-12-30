@@ -242,8 +242,6 @@ private extension SempThreadPage {
             )
         case .openItem(let itemId, let databaseKey, let spaceId):
             navigator.follow(.item(id: itemId, databaseKey: databaseKey, spaceId: spaceId))
-        case .openReview(let messageId, let itemId):
-            navigator.follow(.aiChanges(messageId: messageId, itemId: itemId))
         case .openApprovals: navigator.follow(.semp(.approvals))
         case .openStatus: navigator.follow(.semp(.status))
         case .openHistory: toggleChats()

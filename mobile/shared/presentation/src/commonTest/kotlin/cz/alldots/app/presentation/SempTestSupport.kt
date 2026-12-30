@@ -17,6 +17,7 @@ import cz.alldots.app.domain.SempApprovalTenants
 import cz.alldots.app.domain.SempApprovalsPage
 import cz.alldots.app.domain.SempChange
 import cz.alldots.app.domain.SempChangeKind
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SempContextRef
 import cz.alldots.app.domain.SempDrift
 import cz.alldots.app.domain.SempDriftChoice
@@ -657,6 +658,7 @@ fun sempFactory(
     approvalChanges: Flow<Unit> = emptyFlow(),
     now: () -> Instant = { Clock.System.now() },
     tenants: ItemTenants = ItemTenants(),
+    changeMarks: SempChangeMarks = SempChangeMarks(),
 ) = SempViewModelFactory(
     chats,
     status,
@@ -671,6 +673,7 @@ fun sempFactory(
     approvalChanges,
     now,
     tenants,
+    changeMarks = changeMarks,
 )
 
 /** Makes the page of a project's agent and of a run; [space] for the agent of a space's project. */

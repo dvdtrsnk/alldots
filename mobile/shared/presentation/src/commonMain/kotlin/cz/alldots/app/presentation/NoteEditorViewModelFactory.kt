@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.note.NotePageRepository
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +29,7 @@ class NoteEditorViewModelFactory(
     undo: UndoCenter? = null,
     private val access: SpaceAccess? = null,
     private val sharedRecord: (suspend (String) -> RepositoryResult<Boolean>)? = null,
+    private val changeMarks: SempChangeMarks? = null,
 ) {
     private val noteUndo = undo?.let { NoteUndo(pages, it) }
 
@@ -48,5 +50,6 @@ class NoteEditorViewModelFactory(
             noteUndo,
             access,
             sharedRecord,
+            changeMarks,
         )
 }

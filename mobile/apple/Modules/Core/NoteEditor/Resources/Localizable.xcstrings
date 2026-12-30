@@ -869,6 +869,54 @@
         }
       }
     },
+    "noteEditor.review.added" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidáno od Semp"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Added by Semp"
+          }
+        }
+      }
+    },
+    "noteEditor.review.changed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upraveno od Semp"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edited by Semp"
+          }
+        }
+      }
+    },
+    "noteEditor.review.removed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odebráno od Semp"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removed by Semp"
+          }
+        }
+      }
+    },
     "noteEditor.selection.all" : {
       "localizations" : {
         "en" : {

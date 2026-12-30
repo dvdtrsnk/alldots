@@ -1,24 +1,12 @@
 import Foundation
 
-public enum SempReviewBlockMark: Equatable, Sendable {
+public enum SempReviewPhase: Equatable, Sendable {
 
-    case same
-    case added
-    case changed
-    case removed
-}
-
-/// A block of the page as it is drawn under review.
-public struct SempReviewBlock: Equatable, Identifiable, Sendable {
-
-    public var id: String { block.id }
-    public let mark: SempReviewBlockMark
-    public let block: NoteEditorBlock
-
-    public init(mark: SempReviewBlockMark, block: NoteEditorBlock) {
-        self.mark = mark
-        self.block = block
-    }
+    /// No page shows the changes of a reply.
+    case hidden
+    case loading
+    case ready
+    case failure(FailureKind?)
 }
 
 /// A property the reply changed, in the server's words; nil where it had or has no value.
@@ -38,16 +26,13 @@ public struct SempReviewField: Equatable, Identifiable, Sendable {
     }
 }
 
-/// What one reply did to one item, drawn as its page.
+/// The bar over a page that shows what a reply changed in it.
 public struct SempReviewState: Equatable, Sendable {
 
-    public var phase: SempPhase
+    public var phase: SempReviewPhase
     public var title: String?
     public var databaseKey: String?
-    public var kind: SempTargetKind
-    public var change: SempChangeType?
     public var fields: [SempReviewField]
-    public var blocks: [SempReviewBlock]
     public var canRevert: Bool
     public var isReverting: Bool
     public var isReverted: Bool
@@ -56,13 +41,10 @@ public struct SempReviewState: Equatable, Sendable {
     public var revertFailed: Bool
 
     public init(
-        phase: SempPhase,
+        phase: SempReviewPhase = .hidden,
         title: String? = nil,
         databaseKey: String? = nil,
-        kind: SempTargetKind = .other,
-        change: SempChangeType? = nil,
         fields: [SempReviewField] = [],
-        blocks: [SempReviewBlock] = [],
         canRevert: Bool = false,
         isReverting: Bool = false,
         isReverted: Bool = false,
@@ -72,10 +54,7 @@ public struct SempReviewState: Equatable, Sendable {
         self.phase = phase
         self.title = title
         self.databaseKey = databaseKey
-        self.kind = kind
-        self.change = change
         self.fields = fields
-        self.blocks = blocks
         self.canRevert = canRevert
         self.isReverting = isReverting
         self.isReverted = isReverted
@@ -88,18 +67,11 @@ public enum SempReviewAction: Equatable, Sendable {
 
     case retry
     case revert
-    /// Ends the review and goes to the item itself.
+    /// Takes the marks off the page.
     case done
 }
 
-public enum SempReviewEffect: Equatable, Sendable {
-
-    /// Leave the review, and open the item when it `itemExists`.
-    case close(itemId: String, databaseKey: String?, spaceId: String?, itemExists: Bool)
-}
-
-public typealias SempReviewScreenModel = ScreenModel<SempReviewState, SempReviewAction, SempReviewEffect>
+public typealias SempReviewScreenModel = ScreenModel<SempReviewState, SempReviewAction, Never>
 
 /// Review screen model for previews and tests; it never starts the Kotlin runtime.
-public typealias ScriptedSempReviewScreenModel =
-    ScriptedScreenModel<SempReviewState, SempReviewAction, SempReviewEffect>
+public typealias ScriptedSempReviewScreenModel = ScriptedScreenModel<SempReviewState, SempReviewAction, Never>

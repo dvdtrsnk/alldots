@@ -110,8 +110,10 @@ extension SharedSempThreadScreenModel {
         case .handoffRun(let messageId): SharedSDK.SempThreadActionOpenHandoffRun(messageId: messageId)
         case .change(let itemId, let databaseKey):
             SharedSDK.SempThreadActionOpenChange(itemId: itemId, databaseKey: databaseKey)
-        case .review(let messageId, let itemId):
-            SharedSDK.SempThreadActionOpenReview(messageId: messageId, itemId: itemId)
+        case .review(let messageId, let itemId, let databaseKey, let spaceId):
+            SharedSDK.SempThreadActionOpenReview(
+                messageId: messageId, itemId: itemId, databaseKey: databaseKey, spaceId: spaceId
+            )
         case .approvals: SharedSDK.SempThreadActionOpenApprovals.shared
         case .status: SharedSDK.SempThreadActionOpenStatus.shared
         case .history: SharedSDK.SempThreadActionOpenHistory.shared
@@ -124,7 +126,6 @@ extension SharedSempThreadScreenModel {
         case .openRun(let run): .openRun(runId: run.runId, messageId: run.messageId, spaceId: run.spaceId)
         case .openItem(let item):
             .openItem(itemId: item.itemId, databaseKey: item.databaseKey, spaceId: item.spaceId)
-        case .openReview(let review): .openReview(messageId: review.messageId, itemId: review.itemId)
         case .openApprovals: .openApprovals
         case .openStatus: .openStatus
         case .openHistory: .openHistory

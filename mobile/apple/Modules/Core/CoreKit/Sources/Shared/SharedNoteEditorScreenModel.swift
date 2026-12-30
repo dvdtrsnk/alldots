@@ -63,7 +63,16 @@ extension SharedNoteEditorScreenModel {
             readOnly: state.readOnly,
             canUndo: state.canUndo,
             canRedo: state.canRedo,
-            path: state.path.map(NoteEditorPathStep.init)
+            path: state.path.map(NoteEditorPathStep.init),
+            review: state.review.map { review in
+                NoteEditorReview(
+                    added: review.added,
+                    changed: review.changed,
+                    removed: review.removed.map {
+                        NoteEditorGhost(beforeBlockId: $0.beforeBlockId, block: NoteEditorBlock($0.block))
+                    }
+                )
+            }
         )
     }
 

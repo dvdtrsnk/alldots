@@ -22,7 +22,7 @@ extension MacDestination {
         case .projectMail(_, let spaceId, _):
             spaceId
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .mail, .mailThread, .mailCompose,
-             .projectMailSignals, .semp, .aiChanges, .habits, .habit, .sleep, .recordings, .trash, .settings, .pending:
+             .projectMailSignals, .semp, .habits, .habit, .sleep, .recordings, .trash, .settings, .pending:
             nil
         }
     }
@@ -62,8 +62,7 @@ extension MacDestination {
         case .projectMailSignals(let projectId)
             where item.from == nil && item.to != nil && projectId == item.itemId:
             return .becomes(.project(id: projectId, spaceId: item.to))
-        case .item, .meeting, .collectionItem, .note, .transcript, .projectAgent, .collection, .semp, .aiChanges,
-             .projectMail, .projectMailSignals, .start, .inbox, .journal, .calendar, .invitations, .tasks, .mail,
+        case .item, .meeting, .collectionItem, .note, .transcript, .projectAgent, .collection, .semp, .projectMail, .projectMailSignals, .start, .inbox, .journal, .calendar, .invitations, .tasks, .mail,
              .mailThread, .mailCompose, .habits, .habit, .sleep, .recordings, .trash, .settings, .pending:
             return .stays
         }
@@ -76,8 +75,7 @@ extension MacDestination {
         case .tasks(let start): start.projectId
         case .mail(let start, _): start.projectId
         case .projectMailSignals(let projectId), .projectMail(let projectId, _, _): projectId
-        case .item, .meeting, .collectionItem, .note, .transcript, .projectAgent, .collection, .semp, .aiChanges,
-             .start, .inbox,
+        case .item, .meeting, .collectionItem, .note, .transcript, .projectAgent, .collection, .semp, .start, .inbox,
              .journal, .calendar, .invitations, .mailThread, .mailCompose, .habits, .habit, .sleep, .recordings, .trash,
              .settings, .pending:
             nil

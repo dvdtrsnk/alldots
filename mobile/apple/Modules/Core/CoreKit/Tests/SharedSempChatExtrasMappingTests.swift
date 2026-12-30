@@ -7,9 +7,7 @@ private typealias SempFilePhase = CoreKit.SempFilePhase
 private typealias SempFileProblem = CoreKit.SempFileProblem
 private typealias SempDraftMention = CoreKit.SempDraftMention
 private typealias SempUndoPhase = CoreKit.SempUndoPhase
-private typealias SempReviewBlockMark = CoreKit.SempReviewBlockMark
 private typealias SempReviewField = CoreKit.SempReviewField
-private typealias SempReviewEffect = CoreKit.SempReviewEffect
 private typealias SempThreadEffect = CoreKit.SempThreadEffect
 private typealias SempPhase = CoreKit.SempPhase
 
@@ -55,14 +53,13 @@ final class SharedSempChatExtrasMappingTests: XCTestCase {
                 .messageId,
             "m"
         )
-        let open = SharedSempThreadScreenModel.action(.open(.review(messageId: "m", itemId: "i")))
-            as? SharedSDK.SempThreadActionOpenReview
+        let open = SharedSempThreadScreenModel.action(
+            .open(.review(messageId: "m", itemId: "i", databaseKey: "tasks", spaceId: "s"))
+        ) as? SharedSDK.SempThreadActionOpenReview
         XCTAssertEqual(open?.messageId, "m")
         XCTAssertEqual(open?.itemId, "i")
-        XCTAssertEqual(
-            SharedSempThreadScreenModel.effect(SharedSDK.SempThreadEffectOpenReview(messageId: "m", itemId: "i")),
-            .openReview(messageId: "m", itemId: "i")
-        )
+        XCTAssertEqual(open?.databaseKey, "tasks")
+        XCTAssertEqual(open?.spaceId, "s")
     }
 
     func testFilesMapEveryPhaseAndProblem() {
@@ -111,17 +108,14 @@ final class SharedSempChatExtrasMappingTests: XCTestCase {
         XCTAssertEqual(phases.map(\.conflicts), [2, 2, 2])
     }
 
-    func testTheReviewStateActionsAndEffectMap() {
+    func testTheReviewStateAndActionsMap() {
         let state = SharedSempReviewScreenModel.state(
             SharedSDK.SempReviewState(
                 phase: .ready,
                 failure: nil,
                 title: "Plan",
                 databaseKey: "tasks",
-                kind: .task,
-                change: .updated,
                 fields: [SharedSDK.SempReviewField(key: "status", label: "Status", before: "Open", after: nil)],
-                blocks: [],
                 canRevert: true,
                 reverting: true,
                 reverted: false,
@@ -131,27 +125,18 @@ final class SharedSempChatExtrasMappingTests: XCTestCase {
         )
         XCTAssertEqual(state.phase, .ready)
         XCTAssertEqual(state.title, "Plan")
-        XCTAssertEqual(state.change, .updated)
         XCTAssertEqual(state.fields, [SempReviewField(key: "status", label: "Status", before: "Open", after: nil)])
         XCTAssertTrue(state.canRevert)
         XCTAssertTrue(state.isReverting)
         XCTAssertFalse(state.isReverted)
         XCTAssertEqual(state.conflicts, 1)
         XCTAssertTrue(state.revertFailed)
-        XCTAssertEqual(SempPhase(SharedSDK.SempReviewPhase.loading, failure: nil), .loading)
-        XCTAssertEqual(SempPhase(SharedSDK.SempReviewPhase.error, failure: nil), .failure(nil))
         XCTAssertEqual(
-            [SharedSDK.SempReviewBlockMark.same, .added, .changed, .removed].map(SempReviewBlockMark.init),
-            [.same, .added, .changed, .removed]
+            [SharedSDK.SempReviewPhase.hidden, .loading, .error].map { SempReviewPhase($0, failure: nil) },
+            [.hidden, .loading, .failure(nil)]
         )
         XCTAssertTrue(SharedSempReviewScreenModel.action(.retry) is SharedSDK.SempReviewActionRetry)
         XCTAssertTrue(SharedSempReviewScreenModel.action(.revert) is SharedSDK.SempReviewActionRevert)
         XCTAssertTrue(SharedSempReviewScreenModel.action(.done) is SharedSDK.SempReviewActionDone)
-        XCTAssertEqual(
-            SharedSempReviewScreenModel.effect(
-                SharedSDK.SempReviewEffectClose(itemId: "i", databaseKey: nil, spaceId: "s", itemExists: false)
-            ),
-            .close(itemId: "i", databaseKey: nil, spaceId: "s", itemExists: false)
-        )
     }
 }

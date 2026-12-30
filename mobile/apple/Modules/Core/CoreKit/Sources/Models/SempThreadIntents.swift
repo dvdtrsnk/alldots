@@ -40,8 +40,8 @@ public enum SempThreadOpening: Equatable, Sendable {
     /// The run of the hand-off the message `messageId` ends, in its space.
     case handoffRun(messageId: String)
     case change(itemId: String, databaseKey: String?)
-    /// The changes the reply made to the item.
-    case review(messageId: String, itemId: String)
+    /// The item, with the changes the reply made marked in its page.
+    case review(messageId: String, itemId: String, databaseKey: String?, spaceId: String?)
     case approvals
     case status
     case history
@@ -53,7 +53,6 @@ public enum SempThreadEffect: Equatable, Sendable {
     /// A run of the space `spaceId`, or one of the person's own.
     case openRun(runId: String, messageId: String?, spaceId: String?)
     case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
-    case openReview(messageId: String, itemId: String)
     case openApprovals
     case openStatus
     case openHistory
