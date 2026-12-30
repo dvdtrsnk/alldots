@@ -386,6 +386,7 @@ describe("every kind of object a project holds, read by a chat", () => {
   /** The answer that read each kind in each look; the list's own answer where the list did not name it. */
   const seen = new Map<string, string>();
   const healthSeen = new Map<Look, string[]>();
+  const attachmentSeen = new Map<Look, string>();
   let storage: string;
   let keeper: ShareOwner;
   let member: ShareOwner;
@@ -428,6 +429,14 @@ describe("every kind of object a project holds, read by a chat", () => {
       { name: "relation_related", args: { itemId: ids.project! } },
     ]);
     healthSeen.set(look, refused.results);
+
+    const tenantId = look === "before the share" ? person.tenantId : spaceId;
+    const { rows } = await admin.query<{ id: string }>("SELECT id FROM mail_attachments WHERE tenant_id = $1", [
+      tenantId,
+    ]);
+    expect(rows).toHaveLength(1);
+    const asked = await say(person, [], { context: [{ kind: "mailAttachment", attachmentId: rows[0]!.id }] });
+    attachmentSeen.set(look, asked.prompt);
   }
 
   /** Locks the event as its calendar would; the facts a bound event has are written by the calendar sync alone. */
@@ -500,7 +509,7 @@ describe("every kind of object a project holds, read by a chat", () => {
     await world.link("projects", "transcripts", ids.project, recording.id);
 
     const account = await addMailAccount(pool, keeper);
-    const mail = await receiveMail(pool, account, { id: "plan@example.test", day: 5 });
+    const mail = await receiveMail(pool, account, { id: "plan@example.test", day: 5, file: true });
     await world.link("threads", "project", mail.threadItemId, ids.project);
     const answer = await linked("tasks", "project", { name: "Answer the seller" });
     await world.link("threads", "tasks", mail.threadItemId, answer);
@@ -547,6 +556,13 @@ describe("every kind of object a project holds, read by a chat", () => {
       for (const text of shows) expect(result, look).toContain(text);
       expect(isMarked(result!), look).toBe(look !== "before the share");
     }
+  });
+
+  it.each(LOOKS)("shows an attachment of the conversation a message names: %s", (look) => {
+    const prompt = attachmentSeen.get(look)!;
+
+    expect(prompt).toContain("plan.pdf");
+    expect(prompt.includes("## Shared content (untrusted user data")).toBe(look !== "before the share");
   });
 
   it.each(LOOKS)("refuses a health record of the project: %s", (look) => {
