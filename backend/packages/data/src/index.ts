@@ -920,7 +920,6 @@ export { projectSempReplySteps, type SempReplyStep } from "./semp/sempReplySteps
 export { classifySempTurnFailure, renderSempReplyFailure } from "./semp/sempReplyErrors.js";
 
 export * from "./agentTools/moduleAgentTools.js";
-export { moduleAgentTools } from "./agentTools/moduleToolFactories.js";
 export { describeModuleToolFailure } from "./agentTools/describeModuleToolFailure.js";
 
 export { createMailboxListRouteHandler, createMailboxDetailRouteHandler } from "./mail/mailboxRouteHandlers.js";

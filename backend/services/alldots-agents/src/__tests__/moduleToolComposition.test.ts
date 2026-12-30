@@ -6,12 +6,10 @@ import {
   createAgentRun,
   createHeartbeat,
   loadFullModuleRegistry,
-  moduleAgentTools,
   resolveModuleAgentToolsForRun,
   sendSempMessage,
   setAgentDatabaseGrantForProjectSettings,
   withTransaction,
-  type AgentRunRow,
 } from "@alldots/data";
 import {
   createInboxItemWithClient,
@@ -351,21 +349,3 @@ describe("every read tool of the registry, composed for a run", () => {
     expect(errors).toEqual([false]);
   });
 });
-
-/**
- * Never called: the build of the package checks that these do not compile. Each `@ts-expect-error` fails the build once
- * its line is accepted.
- */
-export function refusedDeclarations(): void {
-  const tool = { name: "probe", argumentSchemaExport: "probeArgsSchema", approval: "none" as const };
-  const answer = () => () => Promise.resolve({ result: "", error: false });
-  const carried = (_pool: Pool, _carried?: Pick<AgentRunRow, "id" | "projectItemId">) => answer();
-  const limited = (_pool: Pool, _options: { maxFileSizeBytes?: number } = {}) => answer();
-
-  // @ts-expect-error a factory whose second parameter is a carried run
-  moduleAgentTools({ carried }, [{ ...tool, handlerExport: "carried" }]);
-  // @ts-expect-error a factory whose second parameter is a set of options
-  moduleAgentTools({ limited }, [{ ...tool, handlerExport: "limited" }]);
-  // @ts-expect-error a handler that is none of the given factories
-  moduleAgentTools({ answer }, [{ ...tool, handlerExport: "other" }]);
-}
