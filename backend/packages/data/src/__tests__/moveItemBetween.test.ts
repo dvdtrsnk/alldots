@@ -76,6 +76,8 @@ import {
   runTransferStrictly,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
+import { writePointerEdge } from "../projectTransfer/pointerEdges.js";
+import { MAX_TRANSFER_ATTEMPTS } from "../projectTransfer/transferStore.js";
 import { bringIntoSharedProject } from "../projectTransfer/syncSharedCopy.js";
 import { companiesLinkedTo, linkCompanyByHand, propagateValueLinks } from "../testSupport/companyLinkFixtures.js";
 import {
@@ -392,6 +394,162 @@ describe("a file that has its company only from the shared project it leaves", (
     expect(await companiesLinkedTo(adminPool, file)).toEqual([]);
     expect(await findStrings(adminPool, to.shared.spaceId, ["Zzsecretcompany", company, companyCopy!])).toEqual([]);
     expect(await tenantsOf(companyCopy!)).toEqual([shared.spaceId]);
+  });
+});
+
+describe("a file whose owner linked the company it left in the first shared project again", () => {
+  type Scene = Awaited<ReturnType<typeof linkedAgain>>;
+
+  /** The pointer the move kept, to the copy in the first space, beside the owner's own, to the company itself. */
+  async function linkedAgain(metadata: Record<string, unknown> = {}) {
+    let company = "";
+    let file = "";
+    const { owner, project, shared, to, filled } = await twoShared(async (person, filledProject) => {
+      company = await item(person, "companies", { name: "Zzsecretcompany" });
+      await person.world.link("projects", "company", filledProject, company);
+      const moved = await task(person, filledProject, { name: "Sow" });
+      file = await fileWith(person, "plan.txt");
+      await person.world.link("tasks", "files", moved, file);
+      await propagateValueLinks(adminPool, pool);
+      return moved;
+    });
+    const [companyCopy = ""] = await companiesLinkedTo(adminPool, file);
+    await moveOut(owner, filled, to.project);
+    const request = {
+      subjectId: file,
+      subject: { tenantId: to.shared.spaceId, member: { userId: owner.userId, role: "owner" as const } },
+      targetId: company,
+      target: { tenantId: owner.tenantId, member: null },
+      propertyKey: "companies",
+    };
+    const user = { userId: owner.userId, personalTenantId: owner.tenantId };
+    expect(await writePointerEdge(pool, user, request, metadata)).not.toBeNull();
+    return { owner, project, shared, to, file, company, companyCopy };
+  }
+
+  const end = async ({ owner }: Scene, projectId: string) =>
+    runTransferStrictly(pool, (await endShare(pool, owner, projectId)).id);
+
+  async function pointersOf({ owner, file }: Scene) {
+    const { rows } = await adminPool.query<{ id: string; item_b: string; metadata: unknown }>(
+      "SELECT id, item_b, metadata FROM personal_space_links WHERE tenant_id = $1 AND item_a = $2 ORDER BY id",
+      [owner.tenantId, file],
+    );
+    return rows;
+  }
+
+  const namingSpace = ({ owner }: Scene, spaceId: string) =>
+    count("personal_space_links WHERE tenant_id = $1 AND (item_a_tenant_id = $2 OR item_b_tenant_id = $2)", [
+      owner.tenantId,
+      spaceId,
+    ]);
+
+  async function edgesOf({ owner, file, company }: Scene) {
+    const { rows } = await adminPool.query<{ metadata: unknown }>(
+      "SELECT metadata FROM item_relations WHERE tenant_id = $1 AND item_a = $2 AND item_b = $3",
+      [owner.tenantId, file, company],
+    );
+    return rows;
+  }
+
+  async function unrestoredOf(projectId: string) {
+    const { rows } = await adminPool.query<{ counts: unknown }>(
+      `SELECT unrestored_counts AS counts FROM project_transfers
+        WHERE project_item_id = $1 AND direction = 'return' ORDER BY created_at`,
+      [projectId],
+    );
+    return rows.map((row) => row.counts);
+  }
+
+  it("ends the first sharing and keeps the owner's own link", async () => {
+    const scene = await linkedAgain({ mine: true });
+    expect(await pointersOf(scene)).toHaveLength(2);
+
+    await end(scene, scene.project);
+
+    expect(await pointersOf(scene)).toEqual([
+      { id: expect.any(String), item_b: scene.company, metadata: { mine: true } },
+    ]);
+    expect(await unrestoredOf(scene.project)).toEqual([{}]);
+    expect(await tenantsOf(scene.file)).toEqual([scene.to.shared.spaceId]);
+    expect(
+      await findStrings(adminPool, scene.to.shared.spaceId, ["Zzsecretcompany", scene.company, scene.companyCopy]),
+    ).toEqual([]);
+    expect(await namingSpace(scene, scene.shared.spaceId)).toBe(0);
+  });
+
+  it.each([
+    { name: "the first sharing ends before the second", first: true },
+    { name: "the second sharing ends before the first", first: false },
+  ])("leaves one edge and no pointer when $name", async ({ first }) => {
+    const scene = await linkedAgain();
+    const projects = [scene.project, scene.to.project];
+
+    for (const projectId of first ? projects : projects.reverse()) await end(scene, projectId);
+
+    expect(await edgesOf(scene)).toHaveLength(1);
+    expect(await pointersOf(scene)).toEqual([]);
+  });
+
+  /** A run of the return whose move fails, as a write of it that the database refuses does. */
+  const failingMove: TransferSteps = {
+    ...TRANSFER_STEPS,
+    return: {
+      ...TRANSFER_STEPS.return,
+      move: { name: "failingMove", run: async () => Promise.reject(new Error("The move fails")) },
+    },
+  };
+
+  it("ends a sharing whose return failed for good before", async () => {
+    const scene = await linkedAgain();
+    const { id } = await endShare(pool, scene.owner, scene.project);
+    await adminPool.query("UPDATE project_transfers SET attempts = $2 WHERE id = $1", [id, MAX_TRANSFER_ATTEMPTS - 1]);
+    await runTransfer(pool, id, failingMove);
+    await runTransfer(pool, id);
+    const { rows } = await adminPool.query("SELECT state, error_code FROM project_transfers WHERE id = $1", [id]);
+    expect(rows).toEqual([{ state: "failed", error_code: "attempts_exhausted" }]);
+
+    await end(scene, scene.project);
+
+    expect(await pointersOf(scene)).toHaveLength(1);
+    expect(await tenantsOf(scene.file)).toEqual([scene.to.shared.spaceId]);
+  });
+
+  it("ends a sharing whose return is still being repeated", async () => {
+    const scene = await linkedAgain();
+    const { id } = await endShare(pool, scene.owner, scene.project);
+    await runTransfer(pool, id, failingMove);
+    await letLeaseRunOut(adminPool, id);
+
+    await runTransferStrictly(pool, id);
+
+    const { rows } = await adminPool.query("SELECT state FROM project_transfers WHERE id = $1", [id]);
+    expect(rows).toEqual([{ state: "done" }]);
+    expect(await pointersOf(scene)).toHaveLength(1);
+  });
+
+  it("makes the edge of a pointer with both ends the owner's own, which the return does not read", async () => {
+    const scene = await linkedAgain();
+    await end(scene, scene.to.project);
+    // Stored rows: the owner's own link still a pointer, as one is that its relation had no room for.
+    await adminPool.query("DELETE FROM item_relations WHERE tenant_id = $1 AND item_a = $2 AND item_b = $3", [
+      scene.owner.tenantId,
+      scene.file,
+      scene.company,
+    ]);
+    await adminPool.query(
+      `INSERT INTO personal_space_links
+         (tenant_id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+       SELECT tenant_id, database_key, relation_key, tenant_id, item_a, tenant_id, $3, '{"mine":true}'::jsonb
+         FROM personal_space_links WHERE tenant_id = $1 AND item_a = $2`,
+      [scene.owner.tenantId, scene.file, scene.company],
+    );
+
+    await end(scene, scene.project);
+
+    expect(await edgesOf(scene)).toEqual([{ metadata: { mine: true } }]);
+    expect(await pointersOf(scene)).toEqual([]);
+    expect((await unrestoredOf(scene.project)).at(-1)).toEqual({});
   });
 });
 
