@@ -680,7 +680,8 @@ named is asked about after each connect and after a `spaces` frame, behind the s
 catch-up names, or all the device keeps of a space whose changes it could not tell. The stale kept lists that show one
 of them are read again together, the one kept last first, and each item no answer read since shows is then read once by
 `GET /api/items/:id`; a read without a connection, a `5xx` or a `429` decides nothing and the item is asked about at the
-next connect. Items of a lost project and mail are not asked about; health records, mail and a lost or returned project
+next connect. Items of a lost project and mail the device keeps as mail are not asked about; an item that only a
+relation names is asked about whatever its database; health records, mail and a lost or returned project
 are removed or moved by their own paths.
 Reads made inside `AuthenticatedApi.batched` (the warm-up's task lists, calendar windows and agenda page, and a shared
 project's projects) go out together as `POST /api/batch-read` (`BatchedReads`), which takes a database query or facet
