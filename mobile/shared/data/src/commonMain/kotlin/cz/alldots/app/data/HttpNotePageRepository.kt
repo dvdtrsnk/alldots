@@ -65,11 +65,13 @@ internal data class NoteBreadcrumbDto(
 
 /**
  * The note editor's page routes. The Markdown read and replace are the Journal's `page.md` routes, so both write
- * pages the same way; the summary and the subpage operations are the item page routes.
+ * pages the same way; the summary and the subpage operations are the item page routes. The summary is read where the
+ * item is now ([moved]).
  */
 class HttpNotePageRepository(
     private val api: AuthenticatedApi,
     private val markdown: JournalRepository,
+    private val moved: MovedItemReads = MovedItemReads(api),
 ) : NotePageRepository {
 
     override suspend fun read(itemId: String): RepositoryResult<PageDocument> = markdown.page(itemId)
@@ -81,20 +83,16 @@ class HttpNotePageRepository(
         base: String,
     ): RepositoryResult<PageWrite> = this.markdown.replacePage(itemId, markdown, etag, base)
 
-    override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> =
-        when (val read = api.send(HttpMethod.Get, "/api/items/$itemId/page").decode<NotePageInfoDto>()) {
-            is RepositoryResult.Failure -> read
-            is RepositoryResult.Content -> with(read.value) {
-                RepositoryResult.Content(
-                    NotePageInfo(
-                        title,
-                        blocks.map { NotePageBlock.of(it.id, it.type, it.text, it.pageId) },
-                        lastEditedAt,
-                        breadcrumbs.orEmpty().map { it.toStep() },
-                    ),
-                )
-            }
+    override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> = moved.read(itemId) { there ->
+        there.send(HttpMethod.Get, "/api/items/$itemId/page").decode<NotePageInfoDto>().map { page ->
+            NotePageInfo(
+                page.title,
+                page.blocks.map { NotePageBlock.of(it.id, it.type, it.text, it.pageId) },
+                page.lastEditedAt,
+                page.breadcrumbs.orEmpty().map { it.toStep() },
+            )
         }
+    }
 
     override suspend fun subpageFromBlock(itemId: String, blockId: String): RepositoryResult<String?> {
         val body = buildJsonObject { put("fromBlockIds", JsonArray(listOf(JsonPrimitive(blockId)))) }

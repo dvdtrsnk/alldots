@@ -296,6 +296,18 @@ class OfflineLayer internal constructor(
             if (writes.removeItem(account, itemId, space) || record) state.tellWindows()
         }
 
+    /** What the device keeps for [request], as [read] answers it, without sending it. */
+    internal suspend fun kept(session: StoredSession, request: ApiRequest): ApiResponse {
+        val account = accountKey(session)
+        val queued = store.queue.state(account)
+        val resolved = queued?.let { request.resolved(it.ids) } ?: request
+        val kept = reads.kept(account, resolved)
+        return views.project(account, resolved, kept.response, kept.acknowledged, queued)
+    }
+
+    /** Whether the process counts itself without a connection. */
+    internal suspend fun isOffline(): Boolean = state.locked { state.connectivity.offline }
+
     /**
      * Reads [request] from the server with [transmit] whatever is kept of it, and keeps or forgets what it answers as
      * any read does.
@@ -570,6 +582,14 @@ private class KeptReads(
     /** The app modules are the personal tenant's: what a space keeps is never held back for them. */
     private suspend fun gateOf(account: String, request: ApiRequest): ClosedDatabases? =
         if (request.space == null) unloaded.gate(account) else null
+
+    /** The answer kept for [request], else a copy of the item it reads, else what a read without an answer is. */
+    suspend fun kept(account: String, request: ApiRequest): ReadAnswer {
+        val gate = gateOf(account, request)
+        val kept = store.answers.answer(account, request.key())
+            ?.let { answer -> if (gate == null) answer else gate.filter(request, answer) }
+        return fallback(ApiResponse.Failure(FailureKind.UNAVAILABLE, null), kept) { itemCopy(account, request) }
+    }
 
     /** Sends [request] and settles its answer ([settle]), without answering from what is kept. */
     suspend fun refresh(

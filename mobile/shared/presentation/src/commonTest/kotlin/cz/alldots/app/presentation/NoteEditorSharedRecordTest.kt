@@ -5,11 +5,13 @@ import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -82,6 +84,76 @@ class NoteEditorSharedRecordTest : NoteEditorTest() {
         changes.emit("p1")
         runCurrent()
         assertFalse(vm.state.value.readOnly)
+        vm.close()
+    }
+
+    /** An editor whose checks answer as [check] says, read again on every emission of the flow. */
+    private fun TestScope.checked(check: () -> RepositoryResult<Boolean>): Pair<NoteEditorViewModel, () -> Unit> {
+        val changes = MutableSharedFlow<String>(extraBufferCapacity = 1)
+        val vm = NoteEditorViewModel(
+            NoteEditorSource.Page("p1", true), pages, journal, NoteEditorSettings(saveDelayMillis = 700),
+            pageChanges = changes, sharedRecord = { check() },
+        )
+        runCurrent()
+        return vm to {
+            changes.tryEmit("p1")
+            runCurrent()
+        }
+    }
+
+    @Test fun `a check that succeeds takes away the problem of the one that failed`() = runTest(dispatcher) {
+        var answer: RepositoryResult<Boolean> = RepositoryResult.Content(false)
+        val (vm, checkAgain) = checked { answer }
+        repeat(2) {
+            answer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            checkAgain()
+            assertEquals(NoteEditorProblem.FAILED, vm.state.value.problem)
+            typed(vm, 1, "Typed $it")
+            assertEquals(NoteEditorProblem.FAILED, vm.state.value.problem, "a save says nothing of the check")
+
+            answer = RepositoryResult.Content(false)
+            checkAgain()
+            assertNull(vm.state.value.problem)
+            assertNull(vm.state.value.problemFailure)
+        }
+        vm.close()
+    }
+
+    @Test fun `a check that succeeds leaves the problem of a refused write`() = runTest(dispatcher) {
+        for (refusedFirst in listOf(false, true)) {
+            var answer: RepositoryResult<Boolean> = RepositoryResult.Content(false)
+            val (vm, checkAgain) = checked { answer }
+            fun refuse() {
+                pages.failing = "replace"
+                typed(vm, 1, "Refused $refusedFirst")
+            }
+            if (refusedFirst) refuse()
+            answer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            checkAgain()
+            if (!refusedFirst) refuse()
+
+            answer = RepositoryResult.Content(false)
+            checkAgain()
+
+            assertEquals(NoteEditorProblem.FAILED, vm.state.value.problem, "$refusedFirst")
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.problemFailure, "$refusedFirst")
+            pages.failing = null
+            vm.close()
+            runCurrent()
+        }
+    }
+
+    @Test fun `a page whose first check failed is read only until one succeeds`() = runTest(dispatcher) {
+        var answer: RepositoryResult<Boolean> = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        val (vm, checkAgain) = checked { answer }
+        checkAgain()
+        assertTrue(vm.state.value.readOnly)
+
+        answer = RepositoryResult.Content(false)
+        checkAgain()
+
+        assertFalse(vm.state.value.readOnly)
+        assertNull(vm.state.value.problem)
         vm.close()
     }
 }

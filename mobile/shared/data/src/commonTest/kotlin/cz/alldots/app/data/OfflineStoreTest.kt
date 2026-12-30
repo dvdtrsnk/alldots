@@ -180,7 +180,7 @@ class OfflineStoreTest {
             assertNull(readCacheFile(pageFile("a1", "p2")))
             assertNull(readCacheFile(pageFile("a2", "p2")))
             assertNull(store().pages.page("a1", "p2", null))
-            assertEquals(waiting, store().pages.page("a1", "p1", null))
+            assertEquals(waiting.copy(order = 1), store().pages.page("a1", "p1", null))
         }
 
     @Test fun `a page read from the server that went out before the answers were cleared is not kept`() = runTest {
@@ -193,7 +193,25 @@ class OfflineStoreTest {
 
         val page = KeptPage("p1", base = "served", etag = "\"v1\"", local = null)
         store.pages.keep("a1", page, store.answersClearedNow())
-        assertEquals(page, store().pages.page("a1", "p1", null))
+        assertEquals(page.copy(order = 1), store().pages.page("a1", "p1", null))
+    }
+
+    @Test fun `a base of the server comes after every copy of its page and a text leaves the order`() = runTest {
+        val store = store()
+        suspend fun order(space: String?) = store.pages.page("a1", "p1", space)?.order
+
+        store.pages.keep("a1", KeptPage("p1", "one", "e1", null))
+        store.pages.keep("a1", KeptPage("p1", "two", "e2", null, SPACE_A))
+        store.pages.keep("a1", KeptPage("p2", "other", "e1", null, SPACE_B))
+        assertEquals(listOf<Long?>(1, 2), listOf(order(null), order(SPACE_A)))
+
+        val typed = checkNotNull(store.pages.page("a1", "p1", null)).copy(local = "one more")
+        store.pages.keep("a1", typed)
+        assertEquals(1, order(null))
+        store.pages.took("a1", typed.copy(etag = "e3"), SentText("one more", "one more", "one")) {}
+        assertEquals(KeptPage("p1", "one more", "e3", null, null, order = 3), store.pages.page("a1", "p1", null))
+        store.pages.relocate("a1", listOf("p1"), null, SPACE_B)
+        assertEquals(3, order(SPACE_B))
     }
 
     @Test fun `after the answers were cleared the account keeps answers again`() = runTest {
