@@ -33,7 +33,11 @@ internal data class RecordingNote(
  * `<id>.json` was never written is still known; `<id>.json` is the note as it is now. The `.bin` is written first and
  * deleted first. Every call is synchronous.
  */
-internal class KeptRecordingFiles(directory: String, private val json: Json) {
+internal class KeptRecordingFiles(
+    directory: String,
+    private val json: Json,
+    private val writeNote: (path: String, text: String) -> Boolean,
+) {
     private val root = "$directory/$RECORDINGS"
 
     /** Writes the take, its bytes with the note first; whether all of it was written. */
@@ -43,7 +47,7 @@ internal class KeptRecordingFiles(directory: String, private val json: Json) {
     }
 
     fun write(owner: String, note: RecordingNote): Boolean =
-        writeCacheFile(path(owner, note.id, NOTE_JSON), encode(note))
+        writeNote(path(owner, note.id, NOTE_JSON), encode(note))
 
     fun bytes(owner: String, id: String): ByteArray? {
         val kept = readCacheBytes(path(owner, id, NOTE_BYTES)) ?: return null

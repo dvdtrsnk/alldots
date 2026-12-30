@@ -41,6 +41,15 @@ interface KeptTake {
     /** The person left the screen that had it: it goes from the device, unless they are signed out by then. */
     fun leave()
 
-    /** The space takes it no more: it is the person's own from now on and is sent to their own recordings. */
-    fun handOver()
+    /**
+     * Makes it the person's own, sent to their own recordings from now on. `false` when the device could not write
+     * that, which changes nothing: the take stays as it was kept.
+     */
+    fun handOver(): Boolean
+
+    /**
+     * The screen is done with a take that is to be handed over and could not be: each later round of this process tries
+     * again, and none decides it by the role. An app that ends before one succeeds forgets that.
+     */
+    fun handOverLater()
 }

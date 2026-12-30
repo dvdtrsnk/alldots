@@ -5,6 +5,8 @@ import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.KeptTake
+import cz.alldots.app.domain.RecordingDelivery
+import cz.alldots.app.domain.RecordingUpload
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
@@ -25,17 +27,21 @@ internal const val RECORDER_LEVEL_COUNT = 40
 
 /**
  * Makes a recording: asks for the microphone, runs the take (start, pause, resume, stop), and sends the file to the
- * server, to the page of the calendar event [eventId] when one is named: the event [pageOf] names for it, asked before
- * the first upload, which makes the page when the event had none yet. A file that failed to upload (or whose page
- * could not be had) stays on the device until it is retried or thrown away, or the screen is left. Leaving the screen with the microphone
- * open ends the take, and leaving it drops the file in hand, unless a space hands it over (below); the screen keeps people from leaving while [RecorderState.busy].
+ * server, as [RecordingUpload] does for the calendar event [eventId] when one is named, with [pageOf] naming its page.
+ * A file that failed to upload stays on the device until it is retried or thrown away, or the screen is left. Leaving
+ * the screen with the microphone open drops the take, and leaving it drops the file in hand, unless a space hands it
+ * over (below); the screen keeps people from leaving while [RecorderState.busy].
  *
  * In a space ([access]) a member who can only read starts, imports and retries nothing; a take they have goes on, and
  * they can throw it away. With [takes] the device keeps each file before it is uploaded, and the take is handed over
  * to the person's own recordings, once: when the person loses the space, which also ends a running or paused take and
- * is not said here, or when they can only read it at the stop or after an upload that did not succeed, which is said
- * ([RecorderState.ownPlace]). The role is read from the server after a failed upload, and whenever the server is reached again
- * while a failed file waits or a take of a member who can only read runs. A file the device cannot keep is uploaded and dropped as without [takes].
+ * is not said here, when they can only read it at the stop or after an upload that did not succeed, which is said
+ * ([RecorderState.ownPlace]), when its event is gone, which is not said, and when the screen is closed with the
+ * microphone open. A file of a gone event that could not be kept or handed over, while the person may still write in
+ * the space, stays with the screen; closing the screen tries once more. The role is read from the server after a failed
+ * upload, and whenever the server is reached again while a failed file waits or a take of a member who can only read
+ * runs. A file the device cannot keep is uploaded as without [takes]; when its event is gone it is not handed over, and
+ * it goes with the screen.
  */
 @Suppress("TooManyFunctions") // The one owner of a take: each way it moves on or leaves the screen is a function.
 class RecorderViewModel internal constructor(
@@ -56,12 +62,15 @@ class RecorderViewModel internal constructor(
     /** The copy the device keeps of [kept], `null` when there is none. */
     private var held: KeptTake? = null
 
+    /** Whether [kept] is to be the person's own because its event is gone, though it could not be handed over yet. */
+    private var owed = false
+
     /** Reading what the device needs to keep a take. */
     private var preparing: Job? = null
 
     /** The question for the microphone that waits for its answer. */
     private var question: Any? = null
-    private var pageId: String? = null
+    private val sending = RecordingUpload(recordings, eventId, pageOf, handsOver = takes != null)
 
     init {
         followReadOnly(access) { only -> if (only && state.value.phase == RecorderPhase.FAILED) handOverKept() }
@@ -111,6 +120,7 @@ class RecorderViewModel internal constructor(
             !recorder.start() -> fail(RecorderProblem.START_FAILED)
             else -> {
                 kept = null
+                owed = false
                 update { RecorderState(RecorderPhase.RECORDING) }
                 take.begin()
             }
@@ -152,6 +162,7 @@ class RecorderViewModel internal constructor(
         kept?.let(recorder::delete)
         held?.drop()
         held = null
+        owed = false
     }
 
     private fun retry() {
@@ -179,37 +190,40 @@ class RecorderViewModel internal constructor(
             preparing?.join()
             if (!ready && keptAndHandedOver(audio)) return@launch
             val mine = held
-            val result = answer { send(audio) }
+            val result = answer { sending.send(audio) }
+            val taken = result is Answer.Done && result.value == RecordingDelivery.Taken
             // Before the check for cancellation: a file the space has must not be sent to the person's own place too.
             // A take that is thrown away, handed over or followed by another one is not this upload's to drop.
-            if (result is Answer.Done && kept === audio) {
+            if (taken && kept === audio) {
                 recorder.delete(audio)
                 mine?.drop()
                 held = null
                 kept = null
+                owed = false
             }
             ensureActive()
             when (result) {
-                is Answer.Done -> {
-                    update { RecorderState() }
-                    emit(RecorderEffect.Uploaded)
-                }
-                is Answer.Rejected ->
-                    if (!(leavesSpace() && handOverKept())) {
-                        fail(RecorderProblem.UPLOAD_FAILED, result.kind)
-                        readRole()
+                is Answer.Done -> when (val delivery = result.value) {
+                    RecordingDelivery.Taken -> {
+                        update { RecorderState() }
+                        emit(RecorderEffect.Uploaded)
                     }
+                    is RecordingDelivery.EventGone -> eventGone(delivery.failure)
+                }
+                is Answer.Rejected -> if (!(leavesSpace() && handOverKept())) failUpload(result.kind)
             }
         }
     }
 
-    private suspend fun send(audio: CapturedAudio): RepositoryResult<Unit> {
-        val known = pageId
-        val page = if (eventId == null || known != null) RepositoryResult.Content(known) else pageOf(eventId)
-        return when (page) {
-            is RepositoryResult.Content -> recordings.upload(audio, page.value).also { pageId = page.value }
-            is RepositoryResult.Failure -> page
-        }
+    private fun failUpload(failure: FailureKind?) {
+        fail(RecorderProblem.UPLOAD_FAILED, failure)
+        readRole()
+    }
+
+    /** The event of the take in hand is gone in a space: the rule of a lost or read-only space is asked first. */
+    private fun eventGone(failure: FailureKind) {
+        val handed = if (leavesSpace()) handOverKept() else handOverOwed()
+        if (!handed) failUpload(failure)
     }
 
     /** Whether the role says where the take in hand goes: a failed one, or one of a member who could only read. */
@@ -239,8 +253,9 @@ class RecorderViewModel internal constructor(
     }
 
     /**
-     * Makes the file in hand the person's own recording and leaves the recorder idle; `false` when the device could
-     * not keep it, so that it stays with the screen.
+     * Makes the file in hand the person's own recording, as the space takes it no more, and leaves the recorder idle;
+     * `false` when the device could not keep it, so that it stays with the screen. One that cannot be written as
+     * theirs is left to the outbox.
      */
     private fun handOverKept(): Boolean {
         val audio = kept
@@ -248,14 +263,34 @@ class RecorderViewModel internal constructor(
         val mine = held
         if (audio == null || mine == null) return false
         val told = !lost()
+        if (!mine.handOver()) mine.handOverLater()
+        handedOver(audio, told)
+        return true
+    }
+
+    /**
+     * Hands over the file in hand whose event is gone while the person may still write in the space, and leaves the
+     * recorder idle; `false` when it could not be, so that it stays with the screen: a round of the outbox would delete
+     * a take of a space they may write in.
+     */
+    private fun handOverOwed(): Boolean {
+        owed = true
+        val audio = kept
+        audio?.let(::keep)
+        val mine = held
+        if (audio == null || mine == null || !mine.handOver()) return false
+        handedOver(audio, told = false)
+        return true
+    }
+
+    private fun handedOver(audio: CapturedAudio, told: Boolean) {
         uploadJob?.cancel()
-        mine.handOver()
         recorder.delete(audio)
         held = null
         kept = null
+        owed = false
         question = null
         update { RecorderState(ownPlace = told) }
-        return true
     }
 
     /** The server's list may no longer name the space: a lost one ends the take and hands over what there is. */
@@ -268,23 +303,20 @@ class RecorderViewModel internal constructor(
         }
     }
 
-    /** The screen is gone with the microphone open: the take is dropped, unless the space takes it no more. */
+    /** The screen is gone with the microphone open: the take is dropped, or in a space kept and handed over. */
     private fun abandoned() {
-        if (!leavesSpace()) {
-            recorder.cancel()
-            return
-        }
+        val device = takes ?: return recorder.cancel()
         val audio = recorder.stop() ?: return
-        takes?.keep(audio, eventId)?.handOver()
+        device.keep(audio, eventId)?.let { if (!it.handOver()) it.handOverLater() }
         recorder.delete(audio)
     }
 
     /** The screen is gone with a file that did not reach the server. */
     private fun leave() {
         val audio = kept ?: return
-        if (leavesSpace()) {
+        if (leavesSpace() || owed) {
             keep(audio)
-            held?.handOver()
+            held?.let { if (!it.handOver()) it.handOverLater() }
         } else {
             held?.leave()
         }

@@ -25,12 +25,15 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -116,6 +119,25 @@ private class LeavingServer(val kind: LeavingKind) {
     @Volatile var reset = false
 
     @Volatile var named = false
+
+    /** The spaces whose changes since a cursor cannot be told. */
+    @Volatile var resetSpaces = emptySet<String>()
+
+    /** Answers the read of a space's changes with a server error. */
+    @Volatile var changesDown = false
+
+    /** Holds every read of a space's changes. */
+    @Volatile var changesGate: CompletableDeferred<Unit>? = null
+
+    /** Holds the answer to the list of conversations. */
+    @Volatile var mailGate: CompletableDeferred<Unit>? = null
+
+    /** The spaces a connect answers for. */
+    @Volatile var connectedSpaces = listOf(SPACE_A, SPACE_B)
+
+    /** The cursors each connect sent. */
+    val since = CopyOnWriteArrayList<String>()
+
     val served = AtomicInteger()
 
     private val title = "Secret ${kind.name}"
@@ -169,6 +191,11 @@ private class LeavingServer(val kind: LeavingKind) {
     @Suppress("CyclomaticComplexMethod", "ReturnCount") // A fake server's routes.
     private fun answer(method: HttpMethod, path: String, space: String): Triple<HttpStatusCode, String, String?> {
         answers[path]?.let { return Triple(HttpStatusCode.OK, it, null) }
+        if (path == "/api/sync/changes") {
+            val reset = space in resetSpaces
+            val status = if (changesDown) HttpStatusCode.ServiceUnavailable else HttpStatusCode.OK
+            return Triple(status, """{"cursor":"7","reset":$reset,"changes":[]}""", null)
+        }
         val segments = path.split('/')
         val id = segments.getOrNull(3).orEmpty()
         val creates = createsAs.takeIf { method == HttpMethod.Post && path.endsWith("/items") }
@@ -229,12 +256,15 @@ private class LeavingServer(val kind: LeavingKind) {
             val space = full.removePrefix("/api/spaces/").substringBefore('/').takeIf { full.length > 12 }
             val path = if (full.startsWith("/api/spaces/")) full.substring(full.indexOf("/api/", 12)) else full
             if (full == "/api/items/$ITEM") homeGate?.await()
+            if (path == "/api/sync/changes") changesGate?.await()
+            if (path == "/api/mail/threads") mailGate?.await()
+            if (full == "/api/sync/connect") since += call.request.queryParameters["since"].orEmpty()
             val (status, body, etag) = when {
                 down -> Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
                 full == "/api/spaces" ->
                     Triple(HttpStatusCode.OK, """{"spaces":[${space(SPACE_A)},${space(SPACE_B)}]}""", null)
                 full == "/api/sync/connect" -> {
-                    val tenants = listOf("personal", SPACE_A, SPACE_B).joinToString(",", transform = ::tenant)
+                    val tenants = (listOf("personal") + connectedSpaces).joinToString(",", transform = ::tenant)
                     Triple(HttpStatusCode.OK, """{"tenants":[$tenants]}""", null)
                 }
                 full.startsWith("/api/spaces/") -> answer(call.request.httpMethod, path, space.orEmpty())
@@ -257,12 +287,12 @@ private class LeavingServer(val kind: LeavingKind) {
     fun stop() = server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
 }
 
-private class LeavingDevice(val directory: String, port: Int) {
+private class LeavingDevice(val directory: String, port: Int, readTimeoutMillis: Long = 5_000L) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val storage = InMemorySessionStorage().apply { save(StoredSession("http://127.0.0.1:$port", "tok")) }
     val layer = OfflineLayer(OfflineStore(directory), scope)
     val api = AuthenticatedApi(ApiClient(), storage, offline = layer) {}
-    val socket = SyncSocket(api, SyncChanges(), scope, { 50L }, 50L, layer, PageChanges())
+    val socket = SyncSocket(api, SyncChanges(), scope, { 50L }, 50L, layer, PageChanges(), readTimeoutMillis)
 
     fun at(space: String) = api.inSpace(space)
 
@@ -273,6 +303,7 @@ private class LeavingDevice(val directory: String, port: Int) {
 }
 
 /** An item that left a shared project, through the real socket, offline layer and store. */
+@Suppress("LargeClass") // One server and device for every way something leaves a shared project.
 internal class ItemLeftSpaceTest {
     private val servers = mutableListOf<LeavingServer>()
 
@@ -406,9 +437,10 @@ internal class ItemLeftSpaceTest {
     /** A device that keeps what [keep] reads, whose socket is connected and has nothing left to ask. */
     private suspend fun connectedDevice(
         server: LeavingServer,
+        readTimeoutMillis: Long = 5_000L,
         keep: suspend (LeavingDevice) -> Unit,
     ): Pair<LeavingDevice, DefaultWebSocketServerSession> {
-        val device = LeavingDevice(newTestDirectory(), server.port)
+        val device = LeavingDevice(newTestDirectory(), server.port, readTimeoutMillis)
         device.socket.start()
         val session = server.connected()
         server.settled()
@@ -616,6 +648,178 @@ internal class ItemLeftSpaceTest {
 
             assertEquals(0, server.reads(MAIL_ITEM) + server.reads(THREAD), "${server.requests}")
         } finally {
+            device.end()
+        }
+    }
+
+    private val mailReads = listOf(
+        ApiRequest(HttpMethod.Get, "/api/mail/threads"),
+        ApiRequest(HttpMethod.Get, "/api/mail/threads/$THREAD"),
+        ApiRequest(HttpMethod.Get, "/api/mail/messages/$MAIL_ITEM/content"),
+    )
+
+    private fun mailServer() = LeavingServer(LeavingKind.TASK).also(servers::add).apply {
+        answers = mapOf(
+            "/api/mail/threads/$THREAD" to """{"threadId":"$THREAD","itemId":"$MAIL_ITEM","subject":"Mail"}""",
+            "/api/mail/messages/$MAIL_ITEM/content" to """{"emailId":"$MAIL_ITEM","body":"Mail text"}""",
+        )
+    }
+
+    /** A list of the space that is not mail and names none of it. */
+    private val otherList = ApiRequest(HttpMethod.Post, "/api/databases/db-task/query", body = "{}")
+
+    private suspend fun LeavingDevice.keepMail(vararg spaces: String) {
+        for (space in spaces) (mailReads + otherList).forEach { at(space).send(it) }
+    }
+
+    /** Without the server, whether each mail read of [space] answers, and whether its other list does. */
+    private suspend fun LeavingDevice.answered(server: LeavingServer, space: String): Pair<List<Boolean>, Boolean> {
+        server.down = true
+        return mailReads.map { !at(space).send(it).unavailable() } to !at(space).send(otherList).unavailable()
+    }
+
+    private val kept = listOf(true, true, true) to true
+    private val dropped = listOf(false, false, false) to true
+
+    private suspend fun DefaultWebSocketServerSession.spaces(server: LeavingServer) {
+        send(Frame.Text("""{"type":"spaces"}"""))
+        delay(SETTLED_MILLIS)
+        server.settled()
+    }
+
+    @Test fun `a spaces frame drops the mail of the space that was reset and no other`() = runBlocking<Unit> {
+        val server = mailServer()
+        val (device, session) = connectedDevice(server) { it.keepMail(SPACE_A, SPACE_B) }
+        try {
+            server.resetSpaces = setOf(SPACE_A)
+            session.spaces(server)
+            device.socket.stopAndJoin()
+
+            assertEquals(dropped, device.answered(server, SPACE_A))
+            assertEquals(kept, device.answered(server, SPACE_B))
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `a frame whose read of the changes fails drops nothing and the next connect does`() = runBlocking<Unit> {
+        val server = mailServer()
+        val (device, session) = connectedDevice(server) { it.keepMail(SPACE_A, SPACE_B) }
+        try {
+            server.resetSpaces = setOf(SPACE_A)
+            server.changesDown = true
+            session.spaces(server)
+            server.down = true
+            mailReads.forEach { assertTrue(!device.at(SPACE_A).send(it).unavailable(), it.path) }
+            server.down = false
+
+            server.since.clear()
+            server.reset = true
+            val current = server.reconnect(session)
+            assertTrue("$SPACE_A:5" in server.since.single(), "${server.since}")
+            device.socket.stopAndJoin()
+            assertEquals(dropped, device.answered(server, SPACE_A))
+            current.close()
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `no space reset drops nothing and the next connect asks from the frame's cursor`() = runBlocking<Unit> {
+        val server = mailServer()
+        val (device, session) = connectedDevice(server) { it.keepMail(SPACE_A, SPACE_B) }
+        try {
+            session.spaces(server)
+            server.since.clear()
+            val current = server.reconnect(session)
+            val asked = server.since.single()
+            assertTrue("$SPACE_A:7" in asked && "$SPACE_B:7" in asked, asked)
+            device.socket.stopAndJoin()
+            assertEquals(kept, device.answered(server, SPACE_A))
+            server.down = false
+            assertEquals(kept, device.answered(server, SPACE_B))
+            current.close()
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `a space without a cursor loses its mail at the first frame and keeps what is read after it`() =
+        runBlocking<Unit> {
+            val server = mailServer().apply { connectedSpaces = listOf(SPACE_A) }
+            val (device, session) = connectedDevice(server) { it.keepMail(SPACE_B) }
+            try {
+                session.spaces(server)
+                server.down = true
+                mailReads.forEach { assertTrue(device.at(SPACE_B).send(it).unavailable(), "first frame: ${it.path}") }
+                server.down = false
+
+                device.keepMail(SPACE_B)
+                session.spaces(server)
+                device.socket.stopAndJoin()
+                assertEquals(kept, device.answered(server, SPACE_B))
+            } finally {
+                device.end()
+            }
+        }
+
+    @Test fun `a device that keeps no mail reads no changes for a frame`() = runBlocking<Unit> {
+        val server = mailServer()
+        val (device, session) = connectedDevice(server) { kept ->
+            listOf(SPACE_A, SPACE_B).forEach { kept.at(it).send(otherList) }
+        }
+        try {
+            server.requests.clear()
+            val told = device.scope.async(start = CoroutineStart.UNDISPATCHED) {
+                device.layer.keptMayHaveChanged.first()
+            }
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            withTimeout(WAIT_MILLIS) { told.await() }
+            assertTrue(server.requests.any { it == "GET /api/spaces" }, "${server.requests}")
+            assertTrue(server.requests.none { "sync/changes" in it }, "${server.requests}")
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `a first read of mail under way when the frame comes is not kept`() = runBlocking<Unit> {
+        val server = mailServer()
+        val (device, session) = connectedDevice(server) {}
+        try {
+            val gate = CompletableDeferred<Unit>()
+            server.mailGate = gate
+            val read = device.scope.async { device.at(SPACE_A).send(mailReads.first()) }
+            eventually { server.requests.any { "mail/threads" in it } }
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            eventually { server.requests.count { it == "GET /api/spaces" } > 0 }
+            server.settled()
+            gate.complete(Unit)
+            assertTrue(!read.await().unavailable())
+            device.socket.stopAndJoin()
+            server.down = true
+            assertTrue(device.at(SPACE_A).send(mailReads.first()).unavailable())
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `two spaces whose changes get no answer hold the frame for one time limit`() = runBlocking<Unit> {
+        val server = mailServer()
+        val limit = 3_000L
+        val (device, session) = connectedDevice(server, limit) { it.keepMail(SPACE_A, SPACE_B) }
+        val gate = CompletableDeferred<Unit>()
+        try {
+            server.changesGate = gate
+            val told = device.scope.async(start = CoroutineStart.UNDISPATCHED) {
+                device.layer.keptMayHaveChanged.first()
+            }
+            val started = System.nanoTime()
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            withTimeout(WAIT_MILLIS) { told.await() }
+            val took = (System.nanoTime() - started) / 1_000_000
+            assertTrue(took in limit / 2 until 2 * limit, "$took ms")
+        } finally {
+            gate.complete(Unit)
             device.end()
         }
     }

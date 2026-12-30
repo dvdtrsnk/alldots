@@ -5,6 +5,10 @@ import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.domain.Tenant
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
 
 /**
@@ -99,14 +103,17 @@ internal class SyncTenants(
     }
 
     /**
-     * What a `spaces` frame does: the list of the spaces is read, then the offline layer is told that anything may
-     * have changed, and every topic of the personal tenant and of each listed space is raised. `false`, having done
-     * none of it, when the list cannot be read.
+     * What a `spaces` frame does: the list of the spaces is read, the mail that may have left a listed space is
+     * dropped, then the offline layer is told that anything may have changed, and every topic of the personal tenant
+     * and of each listed space is raised. `false`, having done none of it, when the list cannot be read.
      */
     suspend fun followSpaces(): Boolean {
         val spaces = api.spaces.refresh(requestTimeoutMillis = timeoutMillis) ?: return false
+        val caught = positions.catchUpMail(offline, spaces)
+        dropMail(caught)
         offline?.connected(KeptChange.Everything)
         sweep.spacesChanged(spaces)
+        caught.values.forEach { it.applied() }
         raiseEveryTopic(spaces.sorted())
         return true
     }
@@ -127,6 +134,22 @@ internal class SyncTenants(
                     .mapNotNull { database -> database.key?.let { database.databaseId to it } }
                     .toMap()
         }
+}
+
+/**
+ * What changed since its cursor in each space of [spaces] the device keeps mail of. The reads run at the same time, so
+ * that they hold the caller for one time limit at most.
+ */
+private suspend fun SyncPositions.catchUpMail(offline: OfflineLayer?, spaces: Collection<String>): Map<String, Caught> {
+    val account = account()
+    if (offline == null || account == null) return emptyMap()
+    val keeping = spaces.filter { offline.keepsMail(account, it) }
+    return coroutineScope {
+        // Started undispatched: a read takes its cursor before the next one starts.
+        keeping.map { space -> async(start = CoroutineStart.UNDISPATCHED) { space to catchUp(space) } }
+            .awaitAll()
+            .toMap()
+    }
 }
 
 @Serializable

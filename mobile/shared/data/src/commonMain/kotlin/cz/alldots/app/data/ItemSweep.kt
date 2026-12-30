@@ -24,7 +24,8 @@ data class SpaceItem(val space: String, val itemId: String)
  * Asks the server about the items of spaces that a connect or a `spaces` frame may have left stale without naming that
  * they are gone: the items the device keeps of a space and those the app keeps a name of ([name]). The answers tell the
  * rest ([AuthenticatedApi.goneItems], [AuthenticatedApi.movedItems]). A read with no answer is made again after the next
- * connect.
+ * connect. Mail is not asked about: what may have left a space of it is dropped by the changes the connect or the frame
+ * reads of the space.
  */
 internal class ItemSweep(
     private val api: AuthenticatedApi,

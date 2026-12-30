@@ -482,6 +482,163 @@ class RecorderViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    private data class Row(
+        val page: FailureKind?,
+        val event: String,
+        val upload: FailureKind?,
+        val sent: List<String?>,
+        val failure: FailureKind?,
+    )
+
+    private fun failingWith(kind: FailureKind) = RepositoryResult.Failure(kind)
+
+    private fun answering(kind: FailureKind?): ScriptedStep<Unit> =
+        { kind?.let(::failingWith) ?: RepositoryResult.Content(Unit) }
+
+    /** The first upload of each row answers [Row.upload]; any further one succeeds. */
+    @Test fun `what is sent depends on the page the event and the answer to the upload`() = runTest(dispatcher) {
+        val day = "series-1@2026-10-16"
+        val off = FailureKind.UNAVAILABLE
+        val notFound = FailureKind.NOT_FOUND
+        val refused = FailureKind.UNAUTHORIZED
+        val rows = buildList {
+            for (event in listOf("ev-1", day)) {
+                add(Row(null, event, null, listOf("occ-1"), null))
+                add(Row(null, event, notFound, listOf("occ-1", null), null))
+                add(Row(null, event, refused, listOf("occ-1"), refused))
+                add(Row(null, event, off, listOf("occ-1"), off))
+                for (upload in listOf(null, notFound, refused, off)) add(Row(off, event, upload, emptyList(), off))
+            }
+            add(Row(notFound, "ev-1", null, listOf("ev-1"), null))
+            add(Row(notFound, "ev-1", notFound, listOf("ev-1", null), null))
+            add(Row(notFound, "ev-1", refused, listOf("ev-1", null), null))
+            add(Row(notFound, "ev-1", off, listOf("ev-1"), off))
+            add(Row(notFound, day, null, listOf(null), null))
+            for (upload in listOf(notFound, refused, off)) add(Row(notFound, day, upload, listOf(null), upload))
+        }
+        val failed = mutableListOf<String>()
+        for (row in rows) {
+            val recorder = LoggedRecorder()
+            val (vm, repository) = viewModel(
+                recorder,
+                answering(row.upload),
+                answering(null),
+                eventId = row.event,
+                pages = listOf({ row.page?.let(::failingWith) ?: RepositoryResult.Content("occ-1") }),
+            )
+            vm.onAction(RecorderAction.Start)
+            vm.onAction(RecorderAction.Stop)
+            runCurrent()
+            val sent = repository.sent.map { it.second }
+            val deleted = "delete:take.m4a" in recorder.log
+            val state = vm.state.value
+            val phase = if (row.failure == null) RecorderPhase.IDLE else RecorderPhase.FAILED
+            val expected = listOf(row.sent, phase, row.failure, phase != RecorderPhase.FAILED)
+            if (listOf(sent, state.phase, state.failure, deleted) != expected) {
+                failed += "$row: $sent $state deleted=$deleted"
+            }
+            vm.close()
+            runCurrent()
+        }
+        assertEquals(emptyList<String>(), failed)
+    }
+
+    @Test fun `the upload without the event is tried once and whatever it answers but success keeps the file`() =
+        runTest(dispatcher) {
+            for (second in listOf(FailureKind.NOT_FOUND, FailureKind.UNAUTHORIZED, FailureKind.UNAVAILABLE)) {
+                val recorder = LoggedRecorder()
+                val (vm, repository) = viewModel(
+                    recorder,
+                    answering(FailureKind.NOT_FOUND),
+                    answering(second),
+                    pages = listOf({ failingWith(FailureKind.NOT_FOUND) }),
+                )
+                vm.onAction(RecorderAction.Start)
+                vm.onAction(RecorderAction.Stop)
+                runCurrent()
+                assertEquals(listOf("event-1", null), repository.sent.map { it.second }, "$second")
+                assertEquals(RecorderPhase.FAILED, vm.state.value.phase, "$second")
+                assertEquals(second, vm.state.value.failure, "$second")
+                assertTrue("delete:take.m4a" !in recorder.log, "$second")
+                vm.close()
+                runCurrent()
+            }
+        }
+
+    @Test fun `a page had before whose upload is refused asks the question again`() = runTest(dispatcher) {
+        val refused = FailureKind.UNAUTHORIZED
+        for ((again, sent) in listOf(
+            null to listOf("occ-1", "occ-1"),
+            FailureKind.NOT_FOUND to listOf("occ-1", "occ-1", null),
+            FailureKind.UNAVAILABLE to listOf("occ-1", "occ-1"),
+        )) {
+            pageRefs.clear()
+            val recorder = LoggedRecorder()
+            val (vm, repository) = viewModel(
+                recorder,
+                answering(FailureKind.UNAVAILABLE),
+                answering(refused),
+                answering(null),
+                pages = listOf(
+                    { RepositoryResult.Content("occ-1") },
+                    { again?.let(::failingWith) ?: RepositoryResult.Content("occ-1") },
+                ),
+            )
+            vm.onAction(RecorderAction.Start)
+            vm.onAction(RecorderAction.Stop)
+            runCurrent()
+            vm.onAction(RecorderAction.Retry)
+            runCurrent()
+            assertEquals(sent, repository.sent.map { it.second }, "$again")
+            assertEquals(2, pageRefs.size, "$again")
+            val phase = if (again == FailureKind.NOT_FOUND) RecorderPhase.IDLE else RecorderPhase.FAILED
+            assertEquals(phase, vm.state.value.phase, "$again")
+            assertEquals(refused.takeIf { phase == RecorderPhase.FAILED }, vm.state.value.failure, "$again")
+            vm.close()
+            runCurrent()
+        }
+    }
+
+    @Test fun `a page had before whose upload is not found uploads the file without the event`() = runTest(dispatcher) {
+        val recorder = LoggedRecorder()
+        val (vm, repository) = viewModel(
+            recorder,
+            answering(FailureKind.UNAVAILABLE),
+            answering(FailureKind.NOT_FOUND),
+            answering(null),
+            pages = listOf({ RepositoryResult.Content("occ-1") }),
+        )
+        vm.onAction(RecorderAction.Start)
+        vm.onAction(RecorderAction.Stop)
+        runCurrent()
+        vm.onAction(RecorderAction.Retry)
+        runCurrent()
+        assertEquals(listOf("occ-1", "occ-1", null), repository.sent.map { it.second })
+        assertEquals(RecorderState(), vm.state.value)
+        assertEquals(1, pageRefs.size)
+        vm.close()
+    }
+
+    @Test fun `a recording refused while Transcripts was off keeps its event at the retry`() = runTest(dispatcher) {
+        val recorder = LoggedRecorder()
+        val (vm, repository) = viewModel(
+            recorder,
+            answering(FailureKind.NOT_FOUND),
+            answering(FailureKind.NOT_FOUND),
+            answering(null),
+            pages = listOf({ RepositoryResult.Content("occ-1") }),
+        )
+        vm.onAction(RecorderAction.Start)
+        vm.onAction(RecorderAction.Stop)
+        runCurrent()
+        assertEquals(RecorderPhase.FAILED, vm.state.value.phase)
+        vm.onAction(RecorderAction.Retry)
+        runCurrent()
+        assertEquals(RecorderState(), vm.state.value)
+        assertEquals(listOf("occ-1", null, "occ-1"), repository.sent.map { it.second })
+        vm.close()
+    }
+
     @Test fun `a closed ViewModel ignores actions`() = runTest(dispatcher) {
         val recorder = LoggedRecorder()
         val (vm, _) = viewModel(recorder)
