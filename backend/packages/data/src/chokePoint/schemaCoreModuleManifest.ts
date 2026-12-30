@@ -1,8 +1,22 @@
 import type { ModuleManifest } from "@alldots/module-registry";
 import { CAPABILITY_IDS } from "@alldots/shared";
 import type { Pool } from "pg";
-import { createHeartbeatTriggerTool } from "../scheduler/heartbeatAgentTools.js";
+import {
+  createHeartbeatListTool,
+  createHeartbeatHistoryTool,
+  createHeartbeatTriggerTool,
+} from "../scheduler/heartbeatAgentTools.js";
 import type { HeartbeatRuleKindRegistry } from "../scheduler/rule.js";
+import { moduleAgentTools } from "../agentTools/moduleToolFactories.js";
+import {
+  createHeartbeatCreateTool,
+  createHeartbeatUpdateTool,
+  createHeartbeatSetEnabledTool,
+  createHeartbeatCreateSnapshot,
+  createHeartbeatUpdateSnapshot,
+  createHeartbeatSetEnabledSnapshot,
+} from "../scheduler/heartbeatWriteAgentTools.js";
+import { createProjectAgentRunStartTool, createProjectAgentRunGetTool } from "../semp/sempSpaceHandoffTools.js";
 
 export function createGuardedHeartbeatTriggerTool(pool: Pool, ruleKinds: HeartbeatRuleKindRegistry) {
   return createHeartbeatTriggerTool(pool, ruleKinds, { refuseWhileActive: true });
@@ -94,70 +108,85 @@ export const manifest: ModuleManifest = {
   systemProject: true,
   databases: [],
   capabilities: [...CAPABILITY_IDS],
-  agentTools: [
+  agentTools: moduleAgentTools(
     {
-      name: "heartbeat.list",
-      handlerExport: "createHeartbeatListTool",
-      argumentSchemaExport: "heartbeatListArgsSchema",
-      approval: "none",
-      riskClass: "read",
+      createHeartbeatListTool,
+      createHeartbeatHistoryTool,
+      createGuardedHeartbeatTriggerTool,
+      createHeartbeatCreateTool,
+      createHeartbeatUpdateTool,
+      createHeartbeatSetEnabledTool,
+      createHeartbeatCreateSnapshot,
+      createHeartbeatUpdateSnapshot,
+      createHeartbeatSetEnabledSnapshot,
+      createProjectAgentRunStartTool,
+      createProjectAgentRunGetTool,
     },
-    {
-      name: "heartbeat.history",
-      handlerExport: "createHeartbeatHistoryTool",
-      argumentSchemaExport: "heartbeatHistoryArgsSchema",
-      approval: "none",
-      riskClass: "read",
-    },
-    {
-      name: "heartbeat.trigger",
-      handlerExport: "createGuardedHeartbeatTriggerTool",
-      argumentSchemaExport: "heartbeatTriggerArgsSchema",
-      approval: "none",
-      riskClass: "write",
-    },
-    {
-      name: "heartbeat.create",
-      handlerExport: "createHeartbeatCreateTool",
-      argumentSchemaExport: "heartbeatCreateArgsSchema",
-      approval: "always",
-      riskClass: "write",
-      requiresApproval: true,
-      snapshotExport: "createHeartbeatCreateSnapshot",
-    },
-    {
-      name: "heartbeat.update",
-      handlerExport: "createHeartbeatUpdateTool",
-      argumentSchemaExport: "heartbeatUpdateArgsSchema",
-      approval: "always",
-      riskClass: "write",
-      requiresApproval: true,
-      snapshotExport: "createHeartbeatUpdateSnapshot",
-    },
-    {
-      name: "heartbeat.setEnabled",
-      handlerExport: "createHeartbeatSetEnabledTool",
-      argumentSchemaExport: "heartbeatSetEnabledArgsSchema",
-      approval: "always",
-      riskClass: "write",
-      requiresApproval: true,
-      snapshotExport: "createHeartbeatSetEnabledSnapshot",
-    },
-    {
-      name: "project.agentRun.start",
-      handlerExport: "createProjectAgentRunStartTool",
-      argumentSchemaExport: "projectAgentRunStartArgsSchema",
-      approval: "none",
-      riskClass: "write",
-    },
-    {
-      name: "project.agentRun.get",
-      handlerExport: "createProjectAgentRunGetTool",
-      argumentSchemaExport: "projectAgentRunGetArgsSchema",
-      approval: "none",
-      riskClass: "read",
-    },
-  ],
+    [
+      {
+        name: "heartbeat.list",
+        handlerExport: "createHeartbeatListTool",
+        argumentSchemaExport: "heartbeatListArgsSchema",
+        approval: "none",
+        riskClass: "read",
+      },
+      {
+        name: "heartbeat.history",
+        handlerExport: "createHeartbeatHistoryTool",
+        argumentSchemaExport: "heartbeatHistoryArgsSchema",
+        approval: "none",
+        riskClass: "read",
+      },
+      {
+        name: "heartbeat.trigger",
+        handlerExport: "createGuardedHeartbeatTriggerTool",
+        argumentSchemaExport: "heartbeatTriggerArgsSchema",
+        approval: "none",
+        riskClass: "write",
+      },
+      {
+        name: "heartbeat.create",
+        handlerExport: "createHeartbeatCreateTool",
+        argumentSchemaExport: "heartbeatCreateArgsSchema",
+        approval: "always",
+        riskClass: "write",
+        requiresApproval: true,
+        snapshotExport: "createHeartbeatCreateSnapshot",
+      },
+      {
+        name: "heartbeat.update",
+        handlerExport: "createHeartbeatUpdateTool",
+        argumentSchemaExport: "heartbeatUpdateArgsSchema",
+        approval: "always",
+        riskClass: "write",
+        requiresApproval: true,
+        snapshotExport: "createHeartbeatUpdateSnapshot",
+      },
+      {
+        name: "heartbeat.setEnabled",
+        handlerExport: "createHeartbeatSetEnabledTool",
+        argumentSchemaExport: "heartbeatSetEnabledArgsSchema",
+        approval: "always",
+        riskClass: "write",
+        requiresApproval: true,
+        snapshotExport: "createHeartbeatSetEnabledSnapshot",
+      },
+      {
+        name: "project.agentRun.start",
+        handlerExport: "createProjectAgentRunStartTool",
+        argumentSchemaExport: "projectAgentRunStartArgsSchema",
+        approval: "none",
+        riskClass: "write",
+      },
+      {
+        name: "project.agentRun.get",
+        handlerExport: "createProjectAgentRunGetTool",
+        argumentSchemaExport: "projectAgentRunGetArgsSchema",
+        approval: "none",
+        riskClass: "read",
+      },
+    ],
+  ),
   // The baseline holds the whole schema of every module that existed before the first release.
   migrations: ["0001_baseline.sql"],
   customRoutes: [
