@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-e7b28fbe-0940-4fad-a0ec-2a09b6efbc57"
 title: "[shared-spaces-13 27/27] A task made in a shared project goes there, also offline"
 kind: "implementation"
-state: "closed"
-stateReason: "completed"
+state: "open"
+stateReason: null
 labels: ["spec:approved"]
 parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-30T11:58:02.008Z"
-updatedAt: "2026-12-30T17:30:04.286Z"
-closedAt: "2026-12-30T17:30:04.286Z"
+updatedAt: "2026-12-30T18:49:57.447Z"
+closedAt: null
 source: null
-approval: {"specSha256":"fd7b3a584c671e9b149ef3e232f95761f2c91f9372c9a2649d17e61bd0b0265f","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-30T14:30:07.948Z"}
-resolution: {"pullRequests":[],"commit":"4df57636536605f98f83584a09207ebcc7d89bd0","at":"2026-12-30T17:30:04.286Z"}
+approval: {"specSha256":"034b94f7f18f667b17d2a2a46f3e54ec1cf91bac2b07ffa2f2f3d5d6084d0934","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-30T18:49:57.447Z"}
+resolution: null
 ---
 **Blocked by:** sp-cb270702-5e12-4c3a-a68b-ae245c01c00e
 
@@ -56,7 +56,7 @@ So it is never a personal task the members do not see, for the server follows th
    2. the projects read once more, which also covers a list that is still loading. The new task counts as being saved meanwhile (`saving`);
    3. the registry, asked by a new function that answers `null` for an item nobody told of. `ItemTenants.of` stays as it is.
 
-   A project the person only reads is refused as today, also when 2 finds it, and also when 3 names a space the person only reads. When none knows the project, nothing is sent: `AddRefused` gives the draft back with its title, as for any refused task, and the notice is `UNAVAILABLE` when the second read failed or its tree has a tenant in `unanswered`, else `NOT_FOUND`. A task without a project is personal, as today. The people a person chose go with a task of a shared project in every one of these ways.
+   A project the person only reads is refused as today, also when 2 finds it, and also when 3 names a space that the projects read by then show as read-only; a space none of them shows is taken as editable, and the server refuses a viewer, whose title stays in the refused changes. The registry keeps no role. When none knows the project, nothing is sent: `AddRefused` gives the draft back with its title, as for any refused task, and the notice is `UNAVAILABLE` when the second read failed or its tree has a tenant in `unanswered`, else `NOT_FOUND`. A task without a project is personal, as today. The people a person chose go with a task of a shared project in every one of these ways.
 
    Without a connection a task of a shared project waits in the queue as today. That needs the databases of the space, which the device keeps from any read of them. Where it knows none, the repository refuses the task with `UNAVAILABLE`, and the person gets the draft back with that notice. Leave that: today the task would wait as a personal one without the chosen people.
 3. **A task moved to a project the list does not know says so.** Today `TasksAction.MoveToProject` with a project that is neither among the projects of the list nor in its tree does nothing and says nothing. The notice tells it: `UNAVAILABLE` when no catalog was read or its tree has a tenant in `unanswered`, else `NOT_FOUND`, without a second read. The task stays where it is, and the other changes of a `Batch` are made. The project the task is in already, a task the person only reads, and a closed or a system project, which the tree knows and no picker offers, stay as today.
@@ -116,7 +116,7 @@ So it is never a personal task the members do not see, for the server follows th
 ## Acceptance criteria
 
 - `MergedCatalogRepositoryTest`, table: a shared tenant read before with a root and a subproject, whose next read fails with no answer, `503`, `403` and `404`, at the database id and at the second page: both projects are still there with their tenant, `unread` is empty and the tenant is in `unanswered`; the role changed to viewer meanwhile makes them `readOnly`. A tenant never read: its root alone, with name, role and parent, and the tenant in `unread` and `unanswered`. The root in the personal answer as well while the space fails, never read and read before: it is the space's, in the tree and in the registry. A subproject remembered in the space and read in the personal tenant counts as personal. A successful read without the subproject drops it, also for a failure after that. A space lost, one lost and joined again, and another session, also one that began while the read was out, show nothing of what was remembered. The registry knows the root of a tenant that was never read. The existing test of a tenant that fails is changed to this.
-- `TasksSharedProjectsTest`, table over a new task with chosen people: the project in the projects read last; missing there and found by the second read, as shared and as a personal one; added while the first read of the screen is still out; known to the registry alone; known to nobody with a second read that fails, that leaves a tenant unanswered (never read, and read before), and that is complete. Checked: the tenant and the `assignees` of what is sent, or that nothing is sent, `AddRefused` with the draft, and the kind of the notice. A project found by the second read that the person only reads is refused, and so is one the registry has in a space the person only reads. `saving` is true while the second read is out. A task without a project reads nothing more and is personal.
+- `TasksSharedProjectsTest`, table over a new task with chosen people: the project in the projects read last; missing there and found by the second read, as shared and as a personal one; added while the first read of the screen is still out; known to the registry alone; known to nobody with a second read that fails, that leaves a tenant unanswered (never read, and read before), and that is complete. Checked: the tenant and the `assignees` of what is sent, or that nothing is sent, `AddRefused` with the draft, and the kind of the notice. A project found by the second read that the person only reads is refused, and so is one the registry has in a space that the projects read by then show as read-only. One the registry has in a space none of them shows is sent there. `saving` is true while the second read is out. A task without a project reads nothing more and is personal.
 - The existing test "a task added while its project is not known is added and opens where it was made" is replaced by these rows. What it says of the answer stays tested with a project the list knows as personal and the server has in a space: the task opens there and is the person's.
 - `TasksMoveTest`: a move to an unknown project changes and sends nothing and gives the notice; in a `Batch` the other change is made; the project the task is in already gives no notice.
 - `MailThreadLinksTest`: a linked subproject that is missing from the tree is an error and not gone while its tenant is in `unanswered`, with the root in the tree and with remembered projects; it is gone when the tenant answered.
