@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-12-29
 area: [mobile]
-supersedes: []
+supersedes: [2026-12-20-mobile-a-spaces-recordings-and-transcripts-are-served-from-the-space]
 superseded-by: null
 ---
 
@@ -29,9 +29,22 @@ removes and per person ([[2026-11-27-inbox-captures-wait-in-a-device-outbox-that
 - A note of an earlier run is decided only after the server's list of spaces was read: handed over when the space is
   lost or the person is its viewer, deleted when they may still write there, kept while nobody can say.
 - A file the device cannot keep is uploaded as before.
-- This replaces one clause of [[2026-12-20-mobile-a-spaces-recordings-and-transcripts-are-served-from-the-space]]: the
-  recorder of a member who can only read no longer drops `Stop`; a take they have goes on and is stopped into their own
-  recordings. `Start`, `Retry` and `Import` stay dropped.
+
+This record replaces [[2026-12-20-mobile-a-spaces-recordings-and-transcripts-are-served-from-the-space]]. One rule of
+it changes: the recorder of a member who can only read no longer drops `Stop`, so a take they have goes on and is
+stopped into their own recordings. The rest of it stands:
+
+- `SpaceContentSDK` makes a space's recordings, recorder and transcript ViewModels through
+  `SpaceRecordingsViewModelFactory`, over the repositories made from the space's api, so every request goes to the
+  space's path. The page of a space's event is not offered. The microphone and speaker are the window's.
+- `AuthenticatedApi.playbackSource(path)` puts the path of the tenant into the playback URL; no repository builds one.
+- `RecordingsViewModel` and `TranscriptViewModel` carry `readOnly`, kept from the space's `SpaceAccess`. The recorder of
+  a viewer drops `Start`, `Retry` and `Import` and lets them throw a take away; a transcript drops naming a speaker,
+  taking up an action item and taking one back. A write refused as read-only turns the screens read-only.
+- The app treats Transcripts as on in a space, and the space's overview always has its Recordings row.
+- Native screens decide nothing: a viewer has no recorder, import, assign hint or action button, a recorder that still
+  holds a take stays so the screen can be left, and a transcript's event is named and not opened.
+- A new write of the recorder or the transcript is listed in `RecorderAction.writes()` or `TranscriptAction.writes()`.
 
 ## Consequences
 

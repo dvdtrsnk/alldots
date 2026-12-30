@@ -485,6 +485,31 @@ class RecordingSurvivalLiveSDKTest {
             assertEquals(listOf("audio-marker"), server.personalPosts.map { it.bytes })
         }
 
+    @Test fun `a note stays while the project it names cannot be told and the answer then decides`() =
+        runBlocking<Unit> {
+            // The device knows nothing of the space, so only the project the note names can be asked about.
+            val server = server().apply {
+                lose()
+                itemStatus = HttpStatusCode.InternalServerError
+            }
+            val data = folder("data")
+            app(server, data).learnsOfTheSpaces()
+            delay(SETTLE_MILLIS)
+            val directory = File(data, "recordings/${hex(sha1("${server.url}\nu1"))}").apply { mkdirs() }
+            File(directory, "n1.bin").writeText(note(SPACE, project = ROOT) + "\n" + "audio-1")
+            ownTake(server, data)
+            val app = app(server, data)
+            until({ "undecided ${app.kept()}" }) { server.personalPosts.isNotEmpty() && app.kept().size == 2 }
+            delay(SETTLE_MILLIS)
+            assertEquals(2, app.kept().size)
+            assertEquals(listOf("audio-marker"), server.personalPosts.map { it.bytes })
+
+            server.itemStatus = HttpStatusCode.NotFound
+            App(server, app.data, app.takes, app.storage)
+            until({ "decided ${app.kept()}" }) { app.kept().isEmpty() }
+            assertEquals(listOf("audio-marker", "audio-1"), server.personalPosts.map { it.bytes })
+        }
+
     @Test fun `an upload that succeeded, a take thrown away and a failed one that is left send nothing of their own`() =
         runBlocking<Unit> {
             for (end in listOf("success", "discard", "leave")) {
