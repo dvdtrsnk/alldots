@@ -84,6 +84,7 @@ extension SempTargetKind {
         case .company: .company
         case .file: .file
         case .note: .note
+        case .page: .page
         case .recording: .recording
         case .finance: .finance
         case .health: .health
@@ -112,6 +113,7 @@ extension SharedSDK.SempTargetKind {
         case .company: .company
         case .file: .file
         case .note: .note
+        case .page: .page
         case .recording: .recording
         case .finance: .finance
         case .health: .health

@@ -269,6 +269,7 @@ private val TARGET_KINDS: Map<String?, SempTargetKind> = mapOf(
     "recipes" to SempTargetKind.RECIPE,
     "books" to SempTargetKind.BOOK,
     "movies" to SempTargetKind.MOVIE,
+    "pages" to SempTargetKind.PAGE,
 )
 
 internal fun SempThreadKind.toType(): SempThreadType = when (this) {
