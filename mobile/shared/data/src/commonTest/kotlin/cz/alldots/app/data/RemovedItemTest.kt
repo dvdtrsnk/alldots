@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.TraceOutcome
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -10,6 +11,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -66,6 +70,64 @@ class RemovedItemTest : QueueReplayFixture() {
         }
         (lists + others).forEach { (request, _) -> assertTrue(NAME !in layer.kept(request).orEmpty()) }
         assertTrue(told > before, "the reminders are not told to plan again")
+    }
+
+    @Test fun `a row about a gone task or person leaves a list, a thing that only refers to one stays`() {
+        // Every element of a list that names a task or a person, as the server writes them today: all are rows about
+        // it. The last two are things of their own, which only refer to it.
+        val cases = listOf(
+            """{"kind":"trace","id":"trace:$GONE:2026-12-01","taskId":"$GONE","day":"2026-12-01"}""" to null,
+            """{"kind":"birthday","id":"birthday:$GONE:2026","personId":"$GONE","personName":"$NAME"}""" to null,
+            """{"taskId":"$GONE","title":"$NAME","state":{}}""" to null,
+            """{"kind":"event","id":"$STAYS","title":"Kept","taskId":"$GONE"}""" to
+                """{"kind":"event","id":"$STAYS","title":"Kept"}""",
+            """{"id":"$STAYS","title":"Kept","personId":"$GONE","personName":"$NAME"}""" to
+                """{"id":"$STAYS","title":"Kept"}""",
+            """{"kind":"event","id":"$STAYS","tasks":[{"taskId":"$GONE","title":"$NAME","state":{}}]}""" to
+                """{"kind":"event","id":"$STAYS","tasks":[]}""",
+        )
+        for ((element, left) in cases) {
+            val body = """{"items":[$element]}"""
+
+            val outcome = leftWithout("/api/calendar/timeline", body, GONE)
+
+            assertEquals("""{"items":[${left.orEmpty()}]}""", assertIs<Left.Rewritten>(outcome).body, element)
+        }
+    }
+
+    @Test fun `a trace whose task moved into a gone event is still shown, without the title of the event`() {
+        val trace = """{"kind":"trace","id":"trace:$STAYS:2026-12-01","taskId":"$STAYS","day":"2026-12-01",""" +
+            """"outcome":{"kind":"movedToEvent","id":"$GONE","title":"$NAME"}}"""
+
+        val outcome = leftWithout("/api/calendar/timeline", """{"items":[$trace]}""", GONE)
+
+        val body = assertIs<Left.Rewritten>(outcome).body
+        val left = checkNotNull(parseJsonObject(body)?.get("items") as? JsonArray).single()
+        val entry = Json { ignoreUnknownKeys = true }.decodeFromJsonElement<TimelineEntryDto>(left)
+        assertEquals(TraceOutcome.MOVED_TO_EVENT, entry.toTrace(emptyMap())?.trace)
+        assertTrue(GONE !in body && NAME !in body, body)
+    }
+
+    @Test fun `the schema and the list of databases stay whatever they name`() = runTest {
+        val layer = layer()
+        val kept = listOf(read("/api/schema"), read("/api/databases"))
+        kept.forEach { layer.keep(it, """{"databases":[{"databaseId":"tasks","defaultItem":"$GONE"}]}""") }
+
+        layer.removeItem(account, GONE, SPACE_A)
+
+        kept.forEach { assertTrue(layer.kept(it) != null, it.path) }
+    }
+
+    @Test fun `an acknowledged write of a gone item is forgotten`() = runTest {
+        val layer = layer()
+        layer.write(patch.copy(space = SPACE_A))
+        layer.writes.attach(FakeSender(account))
+        runCurrent()
+        assertEquals(1, layer.queued().settled.size)
+
+        layer.removeItem(account, "i1", SPACE_A)
+
+        assertTrue(layer.queued().settled.isEmpty())
     }
 
     @Test fun `a choice of a facet names its item, a choice that is a key does not`() {

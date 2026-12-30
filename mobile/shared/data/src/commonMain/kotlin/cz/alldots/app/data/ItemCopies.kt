@@ -37,9 +37,11 @@ internal sealed interface Left {
 
 /**
  * What is left of the answer [body] of a request of [path] without the item [id]. A request about the item itself goes.
- * Any other answer loses the array elements that are the item and the fields whose value is the item; in a list, also
- * the elements that name it as a task or a person, which carry its name. An answer in which the id still stands as the
- * value of a field goes, but for the lists, the schema and the catalog of databases. The trash list is left as it is.
+ * Any other answer loses the array elements that are the item and the fields whose value is the item. In a list, an
+ * element that names it as a task or a person and has no item id of its own is a row about it and goes too; one with
+ * such an id is a thing of its own, which stays without the reference and the name. An answer in which the id still
+ * stands as the value of a field goes, but for the lists, the schema and the catalog of databases. The trash list is
+ * left as it is.
  */
 internal fun leftWithout(path: String, body: String, id: String): Left {
     if (itemOfPath(path) == id) return Left.Removed
@@ -52,8 +54,16 @@ private fun rootWithout(path: String, root: JsonObject, id: String): Left {
     val left = root.rewritten(
         drop = { it.isTheItem(id, list) },
         change = { node ->
-            val kept = node.filterValues { it !is JsonObject || !it.isTheItem(id, list = false) }
-            if (kept.size == node.size) node else JsonObject(kept)
+            val references = if (list) node.referencesTo(id) else emptySet()
+            val kept = node.filterKeys { it !in references }.mapNotNull { (key, value) ->
+                when {
+                    value !is JsonObject || !value.isTheItem(id, list = false) -> key to value
+                    // Without its outcome a trace is not shown at all; only what names the event goes.
+                    key == "outcome" -> key to JsonObject(value - "id" - "title")
+                    else -> null
+                }
+            }.toMap()
+            if (kept == node) node else JsonObject(kept)
         },
     )
     return when {
@@ -65,7 +75,13 @@ private fun rootWithout(path: String, root: JsonObject, id: String): Left {
 
 private fun JsonObject.isTheItem(id: String, list: Boolean): Boolean =
     text("id") == id || text("itemId") == id || text("seriesId") == id ||
-        (list && (text("taskId") == id || text("personId") == id))
+        (list && text("id")?.let(::isServerId) != true && referencesTo(id).isNotEmpty())
+
+/** The fields by which this names the item [id] as a task or a person, with the name that goes with it. */
+private fun JsonObject.referencesTo(id: String): Set<String> = buildSet {
+    if (text("taskId") == id) add("taskId")
+    if (text("personId") == id) addAll(listOf("personId", "personName"))
+}
 
 private fun JsonElement.holdsValue(id: String): Boolean = when (this) {
     is JsonPrimitive -> false
