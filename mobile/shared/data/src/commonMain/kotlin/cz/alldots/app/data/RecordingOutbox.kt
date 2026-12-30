@@ -24,8 +24,8 @@ private const val RECORDINGS_PATH = "/api/recordings"
 private const val SESSION_REJECTED_STATUS = 401
 
 /**
- * The takes of shared spaces that wait on the device (docs/adr/2026-12-29-mobile-a-recording-outlives-the-loss-of-its-
- * shared-project.md), one per process and offline layer ([of]), in the same way the captures wait ([CaptureOutbox]).
+ * The takes of shared spaces that wait on the device (docs/adr/2026-12-30-mobile-a-recording-outlives-an-event-that-
+ * moved-or-went.md), one per process and offline layer ([of]), in the same way the captures wait ([CaptureOutbox]).
  *
  * A take that is the person's own ([RecordingNote.space] is `null`) is sent to `POST /api/recordings` of their own
  * tenant, one after the other, when it is handed over, when what the device keeps may differ from the server (which
@@ -36,6 +36,8 @@ private const val SESSION_REJECTED_STATUS = 401
  * A take of a space that no screen of this process made is decided once the server's list of spaces was read
  * ([SpaceMembership.refresh]): it is handed over when its space is lost or the list names the person as its viewer,
  * deleted when they may still write there or its shared project came back to them, and stays while nobody can say.
+ * A take a screen could not hand over is remembered for the life of the process: each round tries that again in place
+ * of deciding it.
  */
 @OptIn(ExperimentalAtomicApi::class, ExperimentalUuidApi::class)
 class RecordingOutbox internal constructor(
@@ -48,6 +50,12 @@ class RecordingOutbox internal constructor(
 
     /** The takes screens of this process made: their screen decides them, not a round. */
     private val made = AtomicReference<Set<String>>(emptySet())
+
+    /** The takes screens of this process could not hand over: a round hands them over, whatever the role. */
+    private val owed = AtomicReference<Set<String>>(emptySet())
+
+    /** A test sets it: the disk takes no note that makes a take the person's own. */
+    var refusesOwnNotes: Boolean = false
     private val rounds = OneRoundAtATime(scope) { pass() }
     private val following = AtomicReference(false)
 
@@ -101,10 +109,7 @@ class RecordingOutbox internal constructor(
                 audio.recordedAt,
             )
             // Named before the bytes are written, so that no round takes them for the rest of a take that never was.
-            while (true) {
-                val current = made.load()
-                if (made.compareAndSet(current, current + note.id)) break
-            }
+            made.change { it + note.id }
             val written = files.add(owner, note, bytes)
             if (!written) files.delete(owner, note.id)
             return if (written) Take(owner, note, api, session) else null
@@ -123,19 +128,24 @@ class RecordingOutbox internal constructor(
             if (api.session() == session) drop() else giveUp(note.id)
         }
 
-        override fun handOver() {
-            // A failed write leaves the note with its space, which a later start of the app decides.
-            if (files.write(owner, note.ofOwn())) sendSoon() else giveUp(note.id)
+        override fun handOver(): Boolean {
+            val written = writeOwn(owner, note)
+            if (written) sendSoon()
+            return written
+        }
+
+        override fun handOverLater() {
+            // Owed before it is given up, so that a round that no longer sees it as a screen's sees it as owed.
+            owed.change { it + note.id }
+            giveUp(note.id)
         }
     }
 
     /** The screen that made the take [id] is done with it and left its files: a round decides them. */
-    private fun giveUp(id: String) {
-        while (true) {
-            val current = made.load()
-            if (made.compareAndSet(current, current - id)) break
-        }
-    }
+    private fun giveUp(id: String) = made.change { it - id }
+
+    private fun writeOwn(owner: String, note: RecordingNote): Boolean =
+        !refusesOwnNotes && files.write(owner, note.ofOwn())
 
     private suspend fun pass() {
         val api = sender.load()
@@ -152,7 +162,8 @@ class RecordingOutbox internal constructor(
         val listed = files.list(owner) { made.load() }
         // Asked after the listing, so a take a screen of this process made is never taken for an earlier run's.
         val open = made.load()
-        val earlier = listed.filter { it.space != null && it.id !in open }
+        val (due, earlier) = listed.filter { it.space != null && it.id !in open }.partition { it.id in owed.load() }
+        due.forEach { note -> if (writeOwn(owner, note)) owed.change { it - note.id } }
         for ((space, notes) in earlier.groupBy { checkNotNull(it.space) }) {
             if (!settle(api, session, owner, space, notes)) break
         }
@@ -190,7 +201,7 @@ class RecordingOutbox internal constructor(
     }
 
     private fun handOver(owner: String, notes: List<RecordingNote>) {
-        notes.forEach { files.write(owner, it.ofOwn()) }
+        notes.forEach { writeOwn(owner, it) }
     }
 
     private suspend fun send(api: AuthenticatedApi, session: StoredSession, owner: String) {
@@ -239,6 +250,14 @@ private suspend fun isLost(api: AuthenticatedApi, space: String, notes: List<Rec
                 else -> null
             }
         }
+    }
+}
+
+@OptIn(ExperimentalAtomicApi::class)
+private fun AtomicReference<Set<String>>.change(to: (Set<String>) -> Set<String>) {
+    while (true) {
+        val current = load()
+        if (compareAndSet(current, to(current))) break
     }
 }
 

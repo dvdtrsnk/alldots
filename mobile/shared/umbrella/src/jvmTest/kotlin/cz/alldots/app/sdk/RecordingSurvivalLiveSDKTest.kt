@@ -4,6 +4,8 @@ import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.data.OfflineLayer
+import cz.alldots.app.data.RecordingOutbox
 import cz.alldots.app.presentation.RecorderAction
 import cz.alldots.app.presentation.RecorderPhase
 import cz.alldots.app.presentation.RecorderState
@@ -51,6 +53,11 @@ private const val RECORDED_AT = "2026-10-16T10:00:00+02:00"
 private const val TOKEN = "tok"
 private const val OTHER_TOKEN = "other"
 
+/** Where the event of the recorder went: nowhere, out of the person's sight, or where they can only read it. */
+private enum class EventMove { NONE, UNREADABLE, READ_ONLY }
+
+private const val OTHER_SPACE = "eeeeeeee-5555-4555-8555-555555555555"
+
 private data class Post(val bytes: String, val fileName: String?, val recordedAt: String?, val eventId: String?)
 
 /** One space with its role, the routes a lost or returned space answers, and both recording routes. */
@@ -60,6 +67,10 @@ private class SurvivalServer {
     @Volatile var spacesStatus = HttpStatusCode.OK
     @Volatile var itemStatus = HttpStatusCode.NotFound
     @Volatile var returned = false
+    @Volatile var eventMove = EventMove.NONE
+
+    /** The posts with an event a space took. */
+    val spaceTaken = CopyOnWriteArrayList<Post>()
 
     /** Whether a request was told that the shared project came back. */
     @Volatile var toldReturned = false
@@ -112,12 +123,31 @@ private class SurvivalServer {
             }
             get("/api/spaces/{space}/api/transcripts") { call.respond(HttpStatusCode.NotFound) }
             post("/api/spaces/{space}/api/events/pages/{ref}") {
-                call.json(HttpStatusCode.OK, """{"eventId":"$PAGE"}""")
+                if (listed && !returned && eventMove == EventMove.NONE) {
+                    call.json(HttpStatusCode.OK, """{"eventId":"$PAGE"}""")
+                } else {
+                    call.respond(HttpStatusCode.NotFound)
+                }
+            }
+            post("/api/events/pages/{ref}") {
+                if (returned) call.json(HttpStatusCode.OK, """{"eventId":"$PAGE"}""")
+                else call.respond(HttpStatusCode.NotFound)
             }
             post("/api/spaces/{space}/api/recordings") {
-                spacePosts += call.post()
-                val (status, body) = spaceUpload()
-                call.json(status, body)
+                val received = call.post()
+                spacePosts += received
+                when (eventMove) {
+                    EventMove.UNREADABLE -> call.respond(HttpStatusCode.NotFound)
+                    EventMove.READ_ONLY -> {
+                        call.response.headers.append("X-Alldots-Space", OTHER_SPACE)
+                        call.json(HttpStatusCode.Forbidden, """{"error":{"code":"space_read_only"}}""")
+                    }
+                    EventMove.NONE -> {
+                        val (status, body) = spaceUpload()
+                        if (status == HttpStatusCode.Created) spaceTaken += received
+                        call.json(status, body)
+                    }
+                }
             }
             post("/api/recordings") {
                 val received = call.post()
@@ -571,21 +601,66 @@ class RecordingSurvivalLiveSDKTest {
         val server = server()
         val app = app(server)
         val screen = app.recorderScreen("event-1")
-        server.spaceUpload = { HttpStatusCode.InternalServerError to "{}" }
         onMain { screen.onAction(RecorderAction.Start) }
-        onMain { screen.onAction(RecorderAction.Stop) }
-        until({ "L499" }) { screen.state.value.phase == RecorderPhase.FAILED }
         server.returned = true
         server.lose()
         app.learnsOfTheSpaces()
         until({ "the return is told" }) { server.toldReturned }
         delay(SETTLE_MILLIS * 2)
-        assertEquals(RecorderPhase.FAILED, screen.state.value.phase)
+        assertEquals(RecorderPhase.RECORDING, screen.state.value.phase)
         server.spaceUpload = { HttpStatusCode.Created to "{}" }
-        onMain { screen.onAction(RecorderAction.Retry) }
-        until({ "L507" }) { screen.state.value == RecorderState() }
-        assertEquals(PAGE, server.spacePosts.last().eventId)
-        assertEquals(emptyList<Post>(), server.personalPosts.toList())
+        onMain { screen.onAction(RecorderAction.Stop) }
+        until({ "L507 ${screen.state.value}" }) { screen.state.value == RecorderState() }
+        delay(SETTLE_MILLIS)
+        val taken = server.spaceTaken + server.personalPosts
+        assertEquals(listOf("event-1"), taken.map { it.eventId })
         assertEquals(emptyList<File>(), app.kept())
     }
+
+    @Test fun `an event moved where the person cannot write it leaves one recording of their own`() =
+        runBlocking<Unit> {
+            for (move in listOf(EventMove.UNREADABLE, EventMove.READ_ONLY)) {
+                val server = server()
+                val app = app(server)
+                val screen = app.recorderScreen("event-1")
+                onMain { screen.onAction(RecorderAction.Start) }
+                server.eventMove = move
+                onMain { screen.onAction(RecorderAction.Stop) }
+                until({ "$move ${screen.state.value} ${app.kept()}" }) {
+                    screen.state.value == RecorderState() && app.kept().isEmpty() && server.personalPosts.size == 1
+                }
+                delay(SETTLE_MILLIS)
+                assertEquals(listOf(Post("audio-1", "take-1.m4a", RECORDED_AT, null)), server.personalPosts.toList())
+                assertEquals(emptyList<Post>(), server.spaceTaken.toList(), "$move")
+                assertEquals(listOf("event-1"), server.spacePosts.map { it.eventId }, "$move")
+                onMain { screen.close() }
+            }
+        }
+
+    @Test fun `a take closed with a note that cannot be written is handed over by a later round once`() =
+        runBlocking<Unit> {
+            val server = server()
+            val app = app(server)
+            val screen = app.recorderScreen()
+            val outbox = RecordingOutbox.of(OfflineLayer.shared(app.data.path))
+            outbox.refusesOwnNotes = true
+            onMain { screen.onAction(RecorderAction.Start) }
+            onMain { screen.close() }
+            delay(SETTLE_MILLIS)
+            // A round of a new window finds the take owed and still cannot write it; it stays.
+            ownTake(server, app.data)
+            App(server, app.data, app.takes, app.storage)
+            until({ "a round ${app.kept()}" }) { server.personalPosts.isNotEmpty() && app.kept().size == 2 }
+            delay(SETTLE_MILLIS)
+            assertEquals(2, app.kept().size)
+            assertEquals(listOf("audio-marker"), server.personalPosts.map { it.bytes })
+
+            outbox.refusesOwnNotes = false
+            server.personalPosts.clear()
+            App(server, app.data, app.takes, app.storage)
+            until({ "handed over ${app.kept()}" }) { app.kept().isEmpty() }
+            delay(SETTLE_MILLIS)
+            assertEquals(listOf("audio-1"), server.personalPosts.map { it.bytes })
+            assertEquals(emptyList<Post>(), server.spacePosts.toList())
+        }
 }

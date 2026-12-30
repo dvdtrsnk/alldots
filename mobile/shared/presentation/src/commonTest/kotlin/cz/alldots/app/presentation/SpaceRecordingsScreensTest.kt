@@ -32,10 +32,13 @@ import kotlin.test.assertTrue
 private fun accessOf(role: SpaceRole?) = SpaceAccess { role }
 
 /** A device that keeps every take and logs what becomes of it. */
-private class FakeTakes(private val ready: CompletableDeferred<Unit>? = null, private val keeps: Boolean = true) :
+private class FakeTakes(private val ready: CompletableDeferred<Unit>? = null, var keeps: Boolean = true) :
     SpaceTakes {
     val log = mutableListOf<String>()
     var gone = false
+
+    /** Whether the hand-over can be written. */
+    var writes = true
     override val lost = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
@@ -57,8 +60,13 @@ private class FakeTakes(private val ready: CompletableDeferred<Unit>? = null, pr
                 log += "leave"
             }
 
-            override fun handOver() {
+            override fun handOver(): Boolean {
                 log += "handOver"
+                return writes
+            }
+
+            override fun handOverLater() {
+                log += "handOverLater"
             }
         }
     }
@@ -433,6 +441,186 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             assertEquals(listOf<Pair<String, String?>>("take.m4a" to "page-ev-1"), uploads.sent)
             editor.close()
         }
+
+    private fun failingWith(kind: FailureKind) = RepositoryResult.Failure(kind)
+
+    /** A space whose event is gone when the upload runs: the page is not found, and the upload answers [upload]. */
+    private fun eventGone(access: SpaceAccess, takes: FakeTakes, event: String, upload: FailureKind?) =
+        recorderOver(access, takes, event, { failingWith(FailureKind.NOT_FOUND) }, answering(upload))
+
+    private fun answering(upload: FailureKind?): ScriptedStep<Unit> =
+        { upload?.let(::failingWith) ?: RepositoryResult.Content(Unit) }
+
+    private fun recorderOver(
+        access: SpaceAccess,
+        takes: FakeTakes,
+        event: String,
+        page: ScriptedStep<String>,
+        vararg answers: ScriptedStep<Unit>,
+    ): Pair<RecorderViewModel, UploadingRecordings> {
+        val repository = UploadingRecordings(answers.toList())
+        val pages = CallScript(listOf(page))
+        return RecorderViewModel(event, recorder, repository, { pages.next() }, access, takes) to repository
+    }
+
+    private fun TestScope.record(vm: RecorderViewModel) {
+        runCurrent()
+        vm.onAction(RecorderAction.Start)
+        vm.onAction(RecorderAction.Stop)
+        runCurrent()
+    }
+
+    private data class Gone(
+        val name: String,
+        val page: FailureKind?,
+        val event: String,
+        val upload: FailureKind?,
+        val sent: List<String?>,
+        val log: List<String>,
+        val failure: FailureKind?,
+    )
+
+    @Test fun `a recording whose event is gone is handed over once and one that can still go is not`() =
+        runTest(dispatcher) {
+            val handed = listOf("keep", "handOver")
+            val dropped = listOf("keep", "drop")
+            val staying = listOf("keep", "leave")
+            val rows = mutableListOf<Gone>()
+            val day = "series-1@2026-10-16"
+            for (upload in listOf(null, FailureKind.NOT_FOUND, FailureKind.UNAUTHORIZED, FailureKind.UNAVAILABLE)) {
+                for (event in listOf("ev-1", day)) {
+                    // The page is had: the upload goes to it.
+                    rows += Gone(
+                        "found $event $upload", null, event, upload, listOf("occ-1"),
+                        when (upload) {
+                            null -> dropped
+                            FailureKind.NOT_FOUND -> handed
+                            else -> staying
+                        },
+                        upload.takeIf { it != FailureKind.NOT_FOUND },
+                    )
+                }
+                rows += Gone(
+                    "not found ev-1 $upload", FailureKind.NOT_FOUND, "ev-1", upload, listOf("ev-1"),
+                    when (upload) {
+                        null -> dropped
+                        FailureKind.UNAVAILABLE -> staying
+                        else -> handed
+                    },
+                    upload.takeIf { it == FailureKind.UNAVAILABLE },
+                )
+                rows += Gone("not found day $upload", FailureKind.NOT_FOUND, day, upload, emptyList(), handed, null)
+            }
+            rows += Gone("no connection", FailureKind.UNAVAILABLE, "ev-1", null, emptyList(), staying, FailureKind.UNAVAILABLE)
+
+            val failed = mutableListOf<String>()
+            for (row in rows) {
+                val takes = FakeTakes()
+                val (vm, repository) = recorderOver(
+                    accessOf(SpaceRole.EDITOR),
+                    takes,
+                    row.event,
+                    { row.page?.let(::failingWith) ?: RepositoryResult.Content("occ-1") },
+                    answering(row.upload),
+                )
+                record(vm)
+                val phase = vm.state.value
+                vm.close()
+                runCurrent()
+                val seen = Triple(repository.sent.map { it.second }, takes.log.toList(), phase.failure)
+                val expected = Triple(row.sent, row.log, row.failure)
+                val idle = phase == RecorderState()
+                if (seen != expected || idle != (row.failure == null)) failed += "${row.name}: $seen $phase"
+            }
+            assertEquals(emptyList<String>(), failed)
+        }
+
+    @Test fun `a recording that cannot be handed over stays with the screen and a retry can succeed`() =
+        runTest(dispatcher) {
+            for (cause in listOf("cannot keep", "cannot write")) {
+                val takes = FakeTakes(keeps = cause != "cannot keep").apply { writes = cause != "cannot write" }
+                val (vm, repository) = eventGone(accessOf(SpaceRole.EDITOR), takes, "ev-1", FailureKind.NOT_FOUND)
+                record(vm)
+                assertEquals(RecorderPhase.FAILED, vm.state.value.phase, cause)
+                assertEquals(FailureKind.NOT_FOUND, vm.state.value.failure, cause)
+                assertTrue(vm.state.value.canRetry, cause)
+                assertTrue(recorder.log.none { it.startsWith("delete") }, cause)
+
+                takes.keeps = true
+                takes.writes = true
+                vm.onAction(RecorderAction.Retry)
+                runCurrent()
+                assertEquals(RecorderState(), vm.state.value, cause)
+                assertEquals("delete:take.m4a", recorder.log.last(), cause)
+                assertEquals(listOf<String?>("ev-1", "ev-1"), repository.sent.map { it.second }, cause)
+                vm.close()
+                runCurrent()
+                recorder.log.clear()
+            }
+        }
+
+    @Test fun `a screen closed with a file that could not be handed over leaves it to the outbox`() =
+        runTest(dispatcher) {
+            val takes = FakeTakes().apply { writes = false }
+            val (vm, _) = eventGone(accessOf(SpaceRole.EDITOR), takes, "ev-1", FailureKind.NOT_FOUND)
+            record(vm)
+            vm.close()
+            runCurrent()
+            assertEquals(listOf("keep", "handOver", "handOver", "handOverLater"), takes.log)
+            assertEquals("delete:take.m4a", recorder.log.last())
+        }
+
+    @Test fun `a viewer and a lost space are asked about before an event that is gone`() = runTest(dispatcher) {
+        for (cause in listOf("viewer", "lost")) {
+            val access = accessOf(SpaceRole.EDITOR)
+            val takes = FakeTakes()
+            val (vm, _) = recorderOver(
+                access,
+                takes,
+                "ev-1",
+                {
+                    if (cause == "viewer") access.writeRefused() else takes.gone = true
+                    failingWith(FailureKind.NOT_FOUND)
+                },
+                answering(FailureKind.UNAUTHORIZED),
+            )
+            record(vm)
+            assertEquals(RecorderState(ownPlace = cause == "viewer"), vm.state.value, cause)
+            assertEquals(listOf("keep", "handOver"), takes.log, cause)
+            vm.close()
+        }
+    }
+
+    private enum class Closing { RUNNING, PAUSED, DISCARDED }
+
+    @Test fun `a screen closed with a take keeps and hands it over unless it was thrown away`() = runTest(dispatcher) {
+        for (closing in Closing.entries) {
+            for (cause in listOf("kept", "cannot keep", "cannot write")) {
+                val takes = FakeTakes(keeps = cause != "cannot keep").apply { writes = cause != "cannot write" }
+                recorder.log.clear()
+                val vm = factory(accessOf(SpaceRole.EDITOR), takes).recorderViewModel(null)
+                runCurrent()
+                vm.onAction(RecorderAction.Start)
+                if (closing == Closing.PAUSED) vm.onAction(RecorderAction.Pause)
+                if (closing == Closing.DISCARDED) vm.onAction(RecorderAction.Discard)
+                vm.close()
+                runCurrent()
+
+                val label = "$closing $cause"
+                val expected = when {
+                    closing == Closing.DISCARDED || cause == "cannot keep" -> emptyList()
+                    cause == "cannot write" -> listOf("keep", "handOver", "handOverLater")
+                    else -> listOf("keep", "handOver")
+                }
+                assertEquals(expected, takes.log, label)
+                if (closing == Closing.DISCARDED) {
+                    assertEquals("cancel", recorder.log.last(), label)
+                } else {
+                    assertEquals(listOf("stop", "delete:take.m4a"), recorder.log.takeLast(2), label)
+                }
+            }
+        }
+    }
 
     @Test fun `a transcript of a space and a personal one take turns on the one speaker`() = runTest(dispatcher) {
         val own = RecordingsViewModelFactory(uploads, transcripts, NoMeetings, NoEvents, recorder, seats)
