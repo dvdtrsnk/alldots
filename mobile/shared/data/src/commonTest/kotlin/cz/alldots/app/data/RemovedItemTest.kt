@@ -210,6 +210,22 @@ class RemovedItemTest : QueueReplayFixture() {
         assertTrue(GONE !in body && NAME !in body, body)
     }
 
+    @Test fun `a task whose own answer goes with an event of its log opens from its row in a list`() = runTest {
+        val layer = layer()
+        val log = """"sinceTime":{"log":[{"day":"2026-12-01","eventId":"$GONE","eventName":"$NAME"}]}"""
+        val task = """{"id":"$STAYS","databaseId":"tasks","properties":{"name":"Kept",$log}}"""
+        val own = read(ONE)
+        layer.keep(own, task)
+        layer.keep(query(QUERY), entries(task))
+
+        layer.removeItem(account, GONE, SPACE_A)
+        offline(layer)
+
+        assertEquals(null, layer.kept(own))
+        val opened = assertIs<ApiResponse.Success>(layer.read(QUEUE_SESSION, own) { UNANSWERED })
+        assertTrue("Kept" in opened.body && GONE !in opened.body, opened.body)
+    }
+
     @Test fun `the schema and the list of databases stay whatever they name`() = runTest {
         val layer = layer()
         val kept = listOf(read("/api/schema"), read("/api/databases"))
