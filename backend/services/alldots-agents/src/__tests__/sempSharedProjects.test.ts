@@ -290,7 +290,7 @@ describe("a chat on a project, personal and shared", () => {
 });
 
 describe("every kind of object a project holds, read by a chat", () => {
-  /** What a chat finds: the calls that read the object, given what the calls before them answered. */
+  /** When, and by whom, the project is read. */
   type Look = "before the share" | "the owner after it" | "an invited member";
   const LOOKS: Look[] = ["before the share", "the owner after it", "an invited member"];
 
