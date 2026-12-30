@@ -38,6 +38,8 @@ export interface Turn {
   threadId: string;
   /** The text each call was answered with, in order. */
   results: string[];
+  /** Whether each of them was an error. */
+  errors: boolean[];
   systemPrompt: string;
   toolCatalog: string;
   /** What the model was told with the person's message. */
@@ -74,6 +76,10 @@ export function rowsOf(result: string): Record<string, unknown>[] {
   });
 }
 
+function isErrorOf(value: unknown): boolean {
+  return typeof value === "object" && value !== null && "isError" in value && value.isError === true;
+}
+
 function textOf(value: unknown): string {
   if (typeof value !== "object" || value === null || !("content" in value)) return "";
   if (typeof value.content === "string") return value.content;
@@ -92,13 +98,16 @@ export async function chat(
   calls: Call[],
   options: { context?: SempMessageRef[]; threadId?: string } = {},
 ): Promise<Turn> {
-  const turn: Turn = { threadId: "", results: [], systemPrompt: "", toolCatalog: "", prompt: "" };
+  const turn: Turn = { threadId: "", results: [], errors: [], systemPrompt: "", toolCatalog: "", prompt: "" };
   const responses: FauxResponseStep[] = [...calls, null].map((call, index) => (context) => {
     if (index === 0) {
       turn.systemPrompt = systemPromptOf(context) ?? "";
       turn.toolCatalog = JSON.stringify(toolsOf(context));
       turn.prompt = context.messages.map(textOf).join("\n");
-    } else turn.results.push(textOf(context.messages.at(-1)));
+    } else {
+      turn.results.push(textOf(context.messages.at(-1)));
+      turn.errors.push(isErrorOf(context.messages.at(-1)));
+    }
     return call === null
       ? fauxAssistantMessage("Done")
       : fauxAssistantMessage([fauxToolCall(call.name, call.args, { id: randomUUID() })], { stopReason: "toolUse" });
@@ -173,10 +182,14 @@ export async function projectAgentRun(
   registry: ModuleRegistry,
   agent: { userId: string; tenantId: string; projectItemId: string; triggeredBy?: "user" | "heartbeat" },
   calls: Call[],
-): Promise<{ results: string[]; runId: string }> {
+): Promise<{ results: string[]; errors: boolean[]; runId: string }> {
   const results: string[] = [];
+  const errors: boolean[] = [];
   const responses: FauxResponseStep[] = [...calls, null].map((call, index) => (context) => {
-    if (index > 0) results.push(textOf(context.messages.at(-1)));
+    if (index > 0) {
+      results.push(textOf(context.messages.at(-1)));
+      errors.push(isErrorOf(context.messages.at(-1)));
+    }
     return call === null
       ? fauxAssistantMessage("Done")
       : fauxAssistantMessage([fauxToolCall(call.name, call.args, { id: randomUUID() })], { stopReason: "toolUse" });
@@ -197,7 +210,7 @@ export async function projectAgentRun(
     agent.userId,
   );
   if (results.length !== calls.length) throw new Error(`The run ended after ${results.length} calls`);
-  return { results, runId };
+  return { results, errors, runId };
 }
 
 /**
