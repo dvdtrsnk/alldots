@@ -174,12 +174,15 @@ class NoteEditorViewModel internal constructor(
      */
     private fun updatePage(change: (NoteEditorState) -> NoteEditorState) {
         val check = checkProblem ?: return update(change)
-        val changed = change(state.value.copy(problem = check.over, problemFailure = check.overKind))
-        val isRaised = changed.problem != null &&
-            (changed.problem != check.over || changed.problemFailure != check.overKind)
-        checkProblem = if (isRaised) null else CheckProblem(check.kind, changed.problem, changed.problemFailure)
-        update {
-            if (isRaised) changed else changed.copy(problem = NoteEditorProblem.FAILED, problemFailure = check.kind)
+        // Applied over no problem, a change shows whether it raises one, whatever was shown before the check.
+        val raising = change(state.value.copy(problem = null, problemFailure = null))
+        if (raising.problem != null) {
+            checkProblem = null
+            update { raising }
+        } else {
+            val changed = change(state.value.copy(problem = check.over, problemFailure = check.overKind))
+            checkProblem = CheckProblem(check.kind, changed.problem, changed.problemFailure)
+            update { changed.copy(problem = NoteEditorProblem.FAILED, problemFailure = check.kind) }
         }
     }
 

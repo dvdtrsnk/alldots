@@ -143,6 +143,24 @@ class NoteEditorSharedRecordTest : NoteEditorTest() {
         }
     }
 
+    @Test fun `the same refusal of a write before and after a failed check is shown again`() = runTest(dispatcher) {
+        var answer: RepositoryResult<Boolean> = RepositoryResult.Content(false)
+        val (vm, checkAgain) = checked { answer }
+        pages.failing = "replace"
+        typed(vm, 1, "Refused")
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.problemFailure)
+        answer = RepositoryResult.Failure(FailureKind.INVALID_DATA)
+        checkAgain()
+        assertEquals(FailureKind.INVALID_DATA, vm.state.value.problemFailure)
+
+        typed(vm, 1, "Refused again")
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.problemFailure)
+
+        pages.failing = null
+        vm.close()
+        runCurrent()
+    }
+
     @Test fun `a dismissed problem of a check does not come back`() = runTest(dispatcher) {
         var answer: RepositoryResult<Boolean> = RepositoryResult.Content(false)
         val (vm, checkAgain) = checked { answer }
