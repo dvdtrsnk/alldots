@@ -209,6 +209,31 @@ class MovedPagesTest : MovedItemsFixture() {
         assertEquals(listOf(TYPED), device.waitingPages().map { it.second })
     }
 
+    @Test fun `a text a move brings into a page while its save is refused as stale stays and is sent`() = runTest {
+        val device = MovedDevice(this)
+        val opened = device.open(MOVED_NOTE)
+        device.disconnect()
+        device.type(MOVED_NOTE, "Base\nOld\n", opened)
+        server.reachable = true
+        server.share()
+        device.layer.observed(success())
+        val shared = device.open(MOVED_NOTE, FIRST_SPACE)
+        val held = CompletableDeferred<Unit>()
+        server.held = held
+        val write = async { device.type(MOVED_NOTE, "Base\nNew\n", shared, FIRST_SPACE) }
+        runCurrent()
+
+        device.layer.itemMoved(account, MOVED_NOTE, null, FIRST_SPACE)
+        server.holds("Theirs\nBase\n")
+        held.complete(Unit)
+        write.await()
+        device.layer.pages.writeWaiting()
+        runCurrent()
+
+        assertEquals(setOf("Theirs", "Base", "Old", "New"), server.lines(MOVED_NOTE))
+        assertTrue(device.waitingPages().isEmpty())
+    }
+
     @Test fun `a page that moves while a stale save is merged keeps the lines of both`() = runTest {
         val device = MovedDevice(this)
         val opened = device.open(MOVED_NOTE)
@@ -402,6 +427,7 @@ class MovedPagesTest : MovedItemsFixture() {
         editor.types(" 002")
 
         server.isShared(!ending)
+        device.moves.clear()
         val theirs = learns == Learns.BY_A_STALE_WRITE
         if (theirs) server.holds(blocks("Theirs", "Garden", "Buy compost", "Owner 000 001 002"))
         when (learns) {
@@ -419,6 +445,7 @@ class MovedPagesTest : MovedItemsFixture() {
         val expected = blocks(*before, "Buy compost", "Owner 000 001 002 003 004")
         assertEquals(expected.trim(), server.row(MOVED_NOTE).page?.trim(), row)
         assertTrue(device.waitingPages().isEmpty(), row)
+        assertEquals(1, device.moves.size, "$row: ${device.moves}")
         assertEquals(expected.trim(), editor.document.markdown.trim(), row)
         assertEquals(expected.trim(), device.open(MOVED_NOTE, FIRST_SPACE.takeUnless { ending }).markdown.trim(), row)
     }
@@ -438,6 +465,50 @@ class MovedPagesTest : MovedItemsFixture() {
             }
         }
         assertTrue(failed.isEmpty(), "${failed.size} rows: ${failed.joinToString("\n")}")
+    }
+
+    /** What an iPhone held as a sharing ended, with a letter typed next: the last paragraph of three each time. */
+    private enum class Recorded(val older: String, val accepted: String, val right: String) {
+        SHORT("abc abd abe&#x20;", "abc abd abe abc&#x20;", "abc abd abe abc a"),
+        REPEATING(
+            "abc abd abe abc abd abe abc abd abe abc abd abe abc a",
+            "abc abd abe abc abd abe abc abd abe abc abd abe abc abd abe abc&#x20;",
+            "abc abd abe abc abd abe abc abd abe abc abd abe abc abd abe abc a",
+        ),
+    }
+
+    private fun threeParagraphs(end: String) = blocks("First paragraph", "Second paragraph", "Third paragraph$end")
+
+    private suspend fun TestScope.typesTheRecorded(recorded: Recorded, learns: Learns): String? {
+        val device = MovedDevice(this)
+        device.keepsOlder(threeParagraphs(recorded.older), ending = true)
+        val accepted = threeParagraphs(recorded.accepted)
+        server.holds(accepted)
+        device.connect()
+        val opened = device.open(MOVED_NOTE, FIRST_SPACE)
+        server.isShared(false)
+        when (learns) {
+            Learns.BY_ITS_WRITE -> Unit
+            Learns.BY_A_READ -> device.read(MOVED_NOTE, FIRST_SPACE)
+            Learns.BY_THE_LIST -> device.connect()
+            // The same text at a later version.
+            Learns.BY_A_STALE_WRITE -> server.holds(accepted)
+        }
+        device.type(MOVED_NOTE, threeParagraphs(recorded.right), opened, FIRST_SPACE)
+        device.layer.pages.writeWaiting()
+        runCurrent()
+        assertTrue(device.waitingPages().isEmpty(), "$recorded $learns")
+        return server.row(MOVED_NOTE).page
+    }
+
+    @Test fun `a letter typed as a sharing ended on an iPhone stands behind the last word`() = runTest {
+        val wrong = Recorded.entries.flatMap { recorded ->
+            Learns.entries.mapNotNull { learns ->
+                val page = with(MovedPagesTest()) { typesTheRecorded(recorded, learns) }
+                "$recorded $learns: $page".takeUnless { page?.trim() == threeParagraphs(recorded.right).trim() }
+            }
+        }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
     }
 
     /** A page with an unsent text at each address: the one of the tenant the item leaves is read later. */

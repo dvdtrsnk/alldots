@@ -391,7 +391,7 @@ class TypingThroughAMoveTest {
             rows.map { row ->
                 async(Dispatchers.Default) {
                     val failure = runCatching { typedThrough(row) }.fold({ it }, { "$it" })
-                    failure?.let { "$row: $it" }
+                    failure?.let { "$row: $it; asked ${server.accounts[row.toString()]?.asked?.takeLast(12)}" }
                 }
             }.awaitAll().filterNotNull()
         }
@@ -416,7 +416,11 @@ class TypingThroughAMoveTest {
 
         account.tenant = move.to
         editor.act(NoteEditorAction.Refresh)
-        fun gone() = account.asked.count { it.tenant == move.from && it.method == "GET" && PAGE in it.path }
+        // The app reads the person's own schema for its other screens too; of a space only this editor does.
+        fun gone() = account.asked.count {
+            it.tenant == move.from && it.method == "GET" &&
+                (PAGE in it.path || (move.from != null && it.path == "/api/schema"))
+        }
         until({ "told of $move" }) { told.isNotEmpty() }
         // The check and the read of the page go out together, so both may have gone to the old address by now.
         delay(300)

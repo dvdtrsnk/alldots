@@ -63,7 +63,8 @@ private const val NOT_FOUND_STATUS = 404
 /**
  * One request as [AuthenticatedApi.send] got it, without the session it goes out with. [path] is always the personal
  * `/api/...` form, which every routing decision is made on; with a [space] the request goes to that space's form of it
- * ([wirePath]). [shown] is what the screen shows where a write of a space writes; it is not sent.
+ * ([wirePath]). [shown] is what the screen shows where a write of a space writes; it is not sent. With [followsItem] the
+ * reader asks again where the item is, so a move it is told of that the device knows already is not told to the app.
  */
 internal data class ApiRequest(
     val method: HttpMethod,
@@ -76,6 +77,7 @@ internal data class ApiRequest(
     val space: String? = null,
     val shown: ShownValues? = null,
     val readsOnly: Boolean = false,
+    val followsItem: Boolean = false,
 ) {
     /** The path the request goes out with: [path] for the personal tenant, else the form `/api/spaces/<id>` + [path]. */
     val wirePath: String get() = space?.let { "$SPACES_PATH/$it$path" } ?: path

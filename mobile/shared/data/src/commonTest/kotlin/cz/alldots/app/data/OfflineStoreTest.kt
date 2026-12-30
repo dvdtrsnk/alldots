@@ -107,6 +107,22 @@ class OfflineStoreTest {
         assertNull(store().answers.answer("a1", "k1"))
     }
 
+    @Test fun `a text written over a page that moved since it was read is not kept where the page was`() = runTest {
+        val store = store()
+        store.pages.keep("a1", KeptPage("p1", "base", "e1", "one"))
+        val read = checkNotNull(store.pages.page("a1", "p1", null)).copy(local = "one two")
+        store.moves.moved("p1", null, SPACE_A)
+        store.move("a1", "p1", null, SPACE_A)
+
+        assertNull(store.pages.keepWritten("a1", read, "one two", from = "p1", asked = null))
+
+        assertNull(store.pages.page("a1", "p1", null))
+        val there = checkNotNull(store.pages.page("a1", "p1", SPACE_A))
+        assertEquals("one", there.local)
+        val sent = store.pages.keepWritten("a1", there.copy(local = "one two"), "one two", "p1", asked = null)
+        assertEquals("one two", sent?.held)
+    }
+
     @Test fun `a file of another account reads as nothing`() = runTest {
         store().answers.keep("a1", "k1", answer)
         val foreign = readCacheFile(answerFile("a1", "k1"))?.replace("\"account\":\"a1\"", "\"account\":\"a2\"")

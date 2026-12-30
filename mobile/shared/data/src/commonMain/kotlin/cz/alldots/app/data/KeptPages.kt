@@ -75,18 +75,30 @@ internal class KeptPages(private val store: OfflineStore) {
     /**
      * Keeps [page]. With [clears], the [OfflineStore.clearedOf] the request that read it went out under, a page read
      * from the server is not kept when the answers were cleared or its space was lost since: it may hold what that
-     * removed, nor over a text that a move brought there meanwhile. A page kept for the item [from], the id the device
-     * made for the item of [page], is removed with it.
+     * removed, nor over a text that a move brought there meanwhile.
      */
-    suspend fun keep(account: String, page: KeptPage, clears: Long? = null, from: String = page.itemId) {
+    suspend fun keep(account: String, page: KeptPage, clears: Long? = null) {
         store.using(account, keeping = true) {
             if (clears != null && clears != store.clearedOf(page.space)) return@using
             if (clears != null && at(account, page.itemId, page.space)?.local != null) return@using
             page.space?.let { store.spaces.note(account, it) }
             write(account, page)
-            if (from != page.itemId) delete(account, from, page.space)
         }
     }
+
+    /**
+     * Keeps [page] with the local text [text], written by an editor bound to the tenant [asked], in place of the page
+     * kept for [from], and answers the text as it goes out. `null`, with nothing kept, when the item was moved since
+     * the page was read: what is kept of it is in another tenant now, and the text has to be merged with that.
+     */
+    suspend fun keepWritten(account: String, page: KeptPage, text: String, from: String, asked: String?): SentText? =
+        store.using(account, keeping = true) {
+            if (store.moves.tenantOf(page.itemId, asked) != page.space) return@using null
+            page.space?.let { store.spaces.note(account, it) }
+            write(account, page)
+            if (from != page.itemId) delete(account, from, page.space)
+            SentText(text, at(account, page.itemId, page.space)?.local, page.base)
+        }
 
     /**
      * Keeps [page] in place of the page kept for the item [from], which is its item, or the id the device made for it.
@@ -130,6 +142,16 @@ internal class KeptPages(private val store: OfflineStore) {
     /** [moved] for each of [itemIds], for a caller that does not hold the store's lock. */
     suspend fun relocate(account: String, itemIds: List<String>, from: String?, to: String?) {
         store.using(account, keeping = true) { itemIds.forEach { moved(account, it, from, to) } }
+    }
+
+    /**
+     * The tenant the page of [target], the server's id of [itemId], is in now, for an editor or an undo step that is
+     * bound to [asked]: the page kept there is moved first, so both go on in one page.
+     */
+    suspend fun whereNow(account: String, itemId: String, target: String, asked: String?): String? {
+        val now = store.moves.tenantOf(target, asked)
+        if (now != asked) relocate(account, listOf(itemId, target).distinct(), asked, now)
+        return now
     }
 
     /**
@@ -221,10 +243,15 @@ internal class KeptPages(private val store: OfflineStore) {
     /**
      * Merges the text of [sent], written over the base of [page], with what the server holds now, [read], which becomes
      * the base. What a move brought into the page since is merged instead, over the base it is kept with, as it holds
-     * the sent text. `null` when a move took the page away meanwhile, so that its text goes out from where it is now,
-     * against the base it was written over.
+     * the sent text. Answers the page with the merge, and the merge as it goes out next; `null` when a move took the
+     * page away meanwhile, so that its text goes out from where it is now, against the base it was written over.
      */
-    suspend fun rebase(account: String, page: KeptPage, sent: SentText, read: PageDocument): KeptPage? =
+    suspend fun rebase(
+        account: String,
+        page: KeptPage,
+        sent: SentText,
+        read: PageDocument,
+    ): Pair<KeptPage, SentText>? =
         store.using(account, keeping = true) {
             val now = at(account, page.itemId, page.space)
             // The file was there as the request went out, or the move is known: it is kept elsewhere now.
@@ -232,8 +259,9 @@ internal class KeptPages(private val store: OfflineStore) {
             if (now == null && taken) return@using null
             val brought = now?.takeIf { it.base != page.base || (it.local != null && it.local != sent.held) }
             val merged = NoteMerge.merge((brought ?: page).base.orEmpty(), brought?.text ?: sent.text, read.markdown)
-            page.copy(base = read.markdown, etag = read.etag, local = merged, order = null)
-                .also { if (now != null) write(account, it) }
+            val rebased = page.copy(base = read.markdown, etag = read.etag, local = merged, order = null)
+            if (now != null) write(account, rebased)
+            rebased to SentText(merged, at(account, page.itemId, page.space)?.local, rebased.base)
         }
 
     private fun KeptPage.lost(at: String): QueuedWriteFailure? =
@@ -362,7 +390,7 @@ class OfflinePages internal constructor(
         val account = sender?.account() ?: return@withLock RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
         val queued = store.queue.state(account)
         val target = queued.serverIdOf(itemId)
-        val space = whereNow(account, itemId, target, asked)
+        val space = store.pages.whereNow(account, itemId, target, asked)
         // Taken before the page is read. Until the first list of the app modules is loaded the server's copy of a page
         // of an item in an app module's database is not answered from the device, as its other reads are not; a page
         // with a local text is what the person wrote and is.
@@ -393,9 +421,28 @@ class OfflinePages internal constructor(
     ): RepositoryResult<PageWrite> = lock.withLock {
         val sender = sender()
         val account = sender?.account() ?: return@withLock RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+        repeat(MAX_FOLLOWED_MOVES + 1) {
+            val written = writtenNow(account, sender, itemId, PageDocument(markdown, etag, base), asked)
+            if (written != null) return@withLock written
+        }
+        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+    }
+
+    /**
+     * Writes [edited], the text of the writer with the version and the text it was edited from, where the item is now;
+     * `null` when the item moved before the text was kept.
+     */
+    private suspend fun writtenNow(
+        account: String,
+        sender: QueueSender,
+        itemId: String,
+        edited: PageDocument,
+        asked: String?,
+    ): RepositoryResult<PageWrite>? {
+        val (markdown, etag, base) = edited
         val queued = store.queue.state(account)
         val target = queued.serverIdOf(itemId)
-        val space = whereNow(account, itemId, target, asked)
+        val space = store.pages.whereNow(account, itemId, target, asked)
         val kept = store.pages.page(account, target, space) ?: store.pages.page(account, itemId, space)
         val current = kept?.let { it.local ?: it.base }
         // The writer may have edited on from a text that was refused and left the page. Against that text a merge would
@@ -405,32 +452,22 @@ class OfflinePages internal constructor(
         val text = if (current == null || current == from) markdown else NoteMerge.merge(from, markdown, current)
         val fresh = KeptPage(target, base.takeIf { etag.isNotEmpty() }, etag.takeIf { it.isNotEmpty() }, null, space)
         val page = (kept ?: fresh).copy(itemId = target, local = text)
-        store.pages.keep(account, page, from = kept?.itemId ?: target)
+        val sent = store.pages.keepWritten(account, page, text, kept?.itemId ?: target, asked) ?: return null
         val written = if (queued.waitsFor(target)) {
             sync.held(account, page, text, markdown)
         } else {
-            sync.push(PageWriting(account, sender, markdown), page, text)
+            sync.push(PageWriting(account, sender, markdown), page, sent)
         }
         told(itemId, target, written)
-        written
+        return written
     }
 
     /** The local text of the page of [itemId] that the server does not hold yet, or `null`. */
     internal suspend fun localText(itemId: String, asked: String?): String? {
         val account = sender()?.account() ?: return null
         val target = store.queue.state(account).serverIdOf(itemId)
-        val space = whereNow(account, itemId, target, asked)
+        val space = store.pages.whereNow(account, itemId, target, asked)
         return (store.pages.page(account, target, space) ?: store.pages.page(account, itemId, space))?.local
-    }
-
-    /**
-     * The tenant the page is in now, for an editor or an undo step that is bound to [asked]: the page kept there is
-     * moved first, so both go on in one page.
-     */
-    private suspend fun whereNow(account: String, itemId: String, target: String, asked: String?): String? {
-        val now = store.moves.tenantOf(target, asked)
-        if (now != asked) store.pages.relocate(account, listOf(itemId, target).distinct(), asked, now)
-        return now
     }
 
     /** The id the device made for the page of the diary [periodPath] (`/api/journal/periods/:type/:period`), if any. */
@@ -460,10 +497,10 @@ class OfflinePages internal constructor(
         val target = queued.serverIdOf(page.itemId)
         if (queued.waitsFor(target)) return true
         moved(account, page, target)
-        val space = whereNow(account, page.itemId, target, page.space)
+        val space = store.pages.whereNow(account, page.itemId, target, page.space)
         // Read again: the page may have moved here, and taken in the text of another one.
         val now = store.pages.page(account, target, space)
-        val written = now?.local?.let { sync.push(PageWriting(account, sender, it), now, it) }
+        val written = now?.local?.let { sync.push(PageWriting(account, sender, it), now, SentText(now, it)) }
         written?.let { told(page.itemId, target, it) }
         val refused = when (written) {
             null -> true
@@ -489,7 +526,7 @@ class OfflinePages internal constructor(
         page: KeptPage,
         itemId: String,
     ): RepositoryResult<PageDocument> {
-        val written = sync.push(writing, page, writing.sent)
+        val written = sync.push(writing, page, SentText(page, writing.sent))
         told(itemId, page.itemId, written)
         val space = store.moves.tenantOf(page.itemId, page.space)
         val now = store.pages.page(writing.account, page.itemId, space)
@@ -514,7 +551,10 @@ class OfflinePages internal constructor(
  * The text a request of a page is about: [text] it sends, and [held] the local text of the page as it went out, so that
  * a text that reached the page meanwhile is told apart from both; [over] is the base of the page then.
  */
-internal class SentText(val text: String, val held: String?, val over: String?)
+internal class SentText(val text: String, val held: String?, val over: String?) {
+    /** [text], the local text of [page] as it was read from the device. */
+    constructor(page: KeptPage, text: String) : this(text, held = text, over = page.base)
+}
 
 /** A write of a page under way: the account it is kept for, the sender and the Markdown the writer sent. */
 private class PageWriting(val account: String, val sender: QueueSender, val sent: String)
@@ -539,18 +579,23 @@ private class PageSync(
     private val lose: suspend (account: String, itemId: String, space: String?) -> Unit,
 ) {
     /**
-     * Sends [text], the local text of [page], merging with the server's text on a stale version. The answer compares
+     * Sends [sent], the local text of [page], merging with the server's text on a stale version. The answer compares
      * what the page holds afterwards with what the writer sent: the same text is [PageWrite.Saved] or [PageWrite.Kept],
      * another one [PageWrite.Merged].
      */
-    suspend fun push(writing: PageWriting, page: KeptPage, text: String, round: Int = 0): RepositoryResult<PageWrite> =
-        when (val step = attempt(writing, page, text, last = round == MAX_PAGE_MERGE_ROUNDS)) {
+    suspend fun push(
+        writing: PageWriting,
+        page: KeptPage,
+        sent: SentText,
+        round: Int = 0,
+    ): RepositoryResult<PageWrite> =
+        when (val step = attempt(writing, page, sent, last = round == MAX_PAGE_MERGE_ROUNDS)) {
             is Attempt.Saved -> RepositoryResult.Content(
                 if (step.text == writing.sent) PageWrite.Saved(step.etag) else PageWrite.Merged(step.etag, step.text),
             )
-            Attempt.Waits -> held(writing.account, page, text, writing.sent)
+            Attempt.Waits -> held(writing.account, page, sent.text, writing.sent)
             is Attempt.Finished -> step.result
-            is Attempt.Rebased -> push(writing, step.page, step.text, round + 1)
+            is Attempt.Rebased -> push(writing, step.page, step.sent, round + 1)
         }
 
     /**
@@ -587,8 +632,11 @@ private class PageSync(
         if (to != space && followed < MAX_FOLLOWED_MOVES) {
             store.pages.relocate(account, listOf(itemId), space, to)
             val there = store.pages.page(account, itemId, to)
-            if (there?.local != null) return RepositoryResult.Content(there.document())
-            return fetched(account, itemId, there, sender, to, followed + 1)
+            return if (there?.local != null) {
+                RepositoryResult.Content(there.document())
+            } else {
+                fetched(account, itemId, there, sender, to, followed + 1)
+            }
         }
         val etag = (response as? ApiResponse.Success)?.etag
         return when {
@@ -641,22 +689,25 @@ private class PageSync(
         return if (movedTo == null) store.moves.tenantOf(page.itemId, page.space) else movedTo.space
     }
 
-    /** One write of [text]; a page without a version reads the server first, as does a stale one before the [last]. */
-    private suspend fun attempt(writing: PageWriting, page: KeptPage, text: String, last: Boolean): Attempt {
-        val etag = page.etag ?: return rebased(writing, page, text)
+    /** One write of [sent]; a page without a version reads the server first, as does a stale one before the [last]. */
+    private suspend fun attempt(writing: PageWriting, page: KeptPage, sent: SentText, last: Boolean): Attempt {
+        val etag = page.etag ?: return rebased(writing, page, sent)
+        val text = sent.text
         val request = writeOf(page, text, etag)
         val sentAt = state.locked { state.freshness.signal }
-        val held = store.pages.page(writing.account, page.itemId, page.space)?.local
+        val place = placeOf(page.itemId, page.space)
         val answer = writing.sender.send(request).also { state.answered(it) }
+        val now = placeOf(page.itemId, page.space).known
         return when {
-            answer is ApiResponse.Success ->
-                saved(writing.account, page, SentText(text, held, page.base), answer, sentAt)
+            answer is ApiResponse.Success -> saved(writing.account, page, sent, answer, sentAt)
             answer.waits() -> Attempt.Waits
             answer.isGone() -> gone(writing.account, page.itemId, tenantAfter(page, answer))
             answer.refusesAViewer(page.space) -> viewerRefused(writing.account, page, text, answer)
             !answer.isStale() -> refused(writing.account, page, text, answer.failureKind())
             last -> Attempt.Finished(RepositoryResult.Content(PageWrite.Conflict))
-            else -> rebased(writing, page, text)
+            // The refusal told of a move, or another request did meanwhile.
+            now != place.known -> rebasedThere(writing, page, now, followed = 0)
+            else -> rebased(writing, page, sent)
         }
     }
 
@@ -711,9 +762,8 @@ private class PageSync(
         return Attempt.Finished(RepositoryResult.Failure(FailureKind.NOT_FOUND))
     }
 
-    /** Reads the server's text of [page] and merges [text] with it against the base; it becomes the new base. */
-    private suspend fun rebased(writing: PageWriting, page: KeptPage, text: String, followed: Int = 0): Attempt {
-        val held = store.pages.page(writing.account, page.itemId, page.space)?.local
+    /** Reads the server's text of [page] and merges [sent] with it against the base; it becomes the new base. */
+    private suspend fun rebased(writing: PageWriting, page: KeptPage, sent: SentText, followed: Int = 0): Attempt {
         val place = placeOf(page.itemId, page.space)
         val remote = writing.sender.send(readOf(page.itemId, page.space))
         state.answered(remote)
@@ -726,12 +776,12 @@ private class PageSync(
         return when {
             read != null && version != null -> {
                 val remoteText = PageDocument(read.body, version)
-                val rebased = store.pages.rebase(writing.account, page, SentText(text, held, page.base), remoteText)
-                rebased?.local?.let { Attempt.Rebased(rebased, it) } ?: Attempt.Waits
+                store.pages.rebase(writing.account, page, sent, remoteText)
+                    ?.let { (rebased, next) -> Attempt.Rebased(rebased, next) } ?: Attempt.Waits
             }
             remote.waits() -> Attempt.Waits
             remote.isGone() -> gone(writing.account, page.itemId, page.space)
-            else -> refused(writing.account, page, text, remote.failureKind())
+            else -> refused(writing.account, page, sent.text, remote.failureKind())
         }
     }
 
@@ -743,7 +793,7 @@ private class PageSync(
         return when {
             there == null -> Attempt.Waits
             local == null -> Attempt.Saved(there.etag.orEmpty(), there.base.orEmpty())
-            else -> rebased(writing, there, local, followed + 1)
+            else -> rebased(writing, there, SentText(there, local), followed + 1)
         }
     }
 
@@ -771,7 +821,7 @@ private class PageSync(
 
         class Finished(val result: RepositoryResult<PageWrite>) : Attempt
 
-        class Rebased(val page: KeptPage, val text: String) : Attempt
+        class Rebased(val page: KeptPage, val sent: SentText) : Attempt
     }
 }
 
@@ -790,7 +840,7 @@ private fun QueueState?.waitsFor(itemId: String): Boolean = this?.writes.orEmpty
 
 /** The request that reads the page of [itemId] in [space]; the page's freshness is found by its key. */
 private fun readOf(itemId: String, space: String?) =
-    ApiRequest(HttpMethod.Get, "/api/items/$itemId/page.md", space = space)
+    ApiRequest(HttpMethod.Get, "/api/items/$itemId/page.md", space = space, followsItem = true)
 
 /** No answer, a server error or a throttle: what can be written later. A moved item is asked about first. */
 private fun ApiResponse.waits(): Boolean =

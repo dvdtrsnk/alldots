@@ -32,11 +32,11 @@ class MovedItemReads(private val api: AuthenticatedApi) {
         if (knownAtOpening.tenantOf(id, asked) != asked && tenant != asked && told.add(id)) {
             api.moves.told(id, asked, tenant)
         }
-        var answer = ask(api.at(tenant))
+        var answer = withContext(AsksWhereMoved) { ask(api.at(tenant)) }
         var followed = 0
         while (followed < MAX_FOLLOWED_MOVES && api.moves.tenantOf(id, asked) != tenant) {
             tenant = api.moves.tenantOf(id, asked)
-            answer = ask(api.at(tenant))
+            answer = withContext(AsksWhereMoved) { ask(api.at(tenant)) }
             followed += 1
         }
         val isUnanswered = (answer as? RepositoryResult.Failure)?.kind == FailureKind.UNAVAILABLE
@@ -52,6 +52,11 @@ class MovedItemReads(private val api: AuthenticatedApi) {
         else -> inSpace(space)
     }
 }
+
+/** Marks a coroutine whose requests are sent again where the item is once they are told that it moved. */
+internal object AsksWhereMoved : AbstractCoroutineContextElement(AsksWhereMovedKey)
+
+internal object AsksWhereMovedKey : CoroutineContext.Key<AsksWhereMoved>
 
 /** Marks a coroutine whose reads of the offline set are answered from what the device keeps alone. */
 internal object FromTheDevice : AbstractCoroutineContextElement(FromTheDeviceKey)

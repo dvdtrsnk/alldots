@@ -373,6 +373,7 @@ class AuthenticatedApi(
         val session = stored.servedFor(spaceId, method, path) ?: return refusalOf(stored)
         val request = ApiRequest(
             method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId, shown, readsOnly,
+            followsItem = currentCoroutineContext()[AsksWhereMovedKey] != null,
         )
         val queued = QueuedRoute.of(method, path)?.takeIf { it.accepts(body) }
         val layer = offline
@@ -522,7 +523,8 @@ class AuthenticatedApi(
 
     /**
      * Records what [response] to [request] tells of an item that is in another tenant than the one asked. A read sent
-     * before the move was [known] tells only the news of it, which reached whoever asked.
+     * before the move was [known] tells only the news of it, which reached whoever asked, as does one whose reader
+     * follows the item ([ApiRequest.followsItem]).
      */
     private suspend fun noteMoves(request: ApiRequest, response: ApiResponse, known: KnownMoves) {
         val to = when (response) {
@@ -535,7 +537,7 @@ class AuthenticatedApi(
         }
         (response as? ApiResponse.Failure)?.itemMoved()?.let {
             val wasKnown = known.tenantOf(it.itemId, request.space) != request.space
-            moved(it.itemId, request.space, it.to, told = wasKnown)
+            moved(it.itemId, request.space, it.to, told = wasKnown && !request.followsItem)
         }
     }
 
