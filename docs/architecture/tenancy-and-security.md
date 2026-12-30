@@ -230,7 +230,9 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   project and its content, and `GET /api/shared-projects/copies` their originals that have a copy there, both from
   their personal tenant. The first leaves out an original only when the space links its copy to every item that the person's
   own links to it name, a health record by its own rule; the second names on each copy the live projects of the space it is linked
-  to, read with the person's membership. A project of a space the person is no member of answers as one that does not exist.
+  to, read with the person's membership. For each health record among them it also names every file the record brought
+  into the space, with the original it was made from and no projects, read from `shared_health_record_items` with that
+  membership; only the person whose record it is gets these, and a subpage is not named. A project of a space the person is no member of answers as one that does not exist.
 - `project_returned_pages` and `project_returned_values` are tenant tables of a personal tenant that say what returned
   projects left at the owner's people and companies.
 - An operation that writes in two tenants, as the hand-off of a task and the confirmation of an
@@ -730,7 +732,8 @@ nobody edits. Everything of it is in `projectTransfer/sharedHealthRecords/`, the
   garbage-collected state (links to items that are not in the space lose their address), the files linked to it with
   their bytes (a file the project has already is linked, not copied), and its links to tasks of the project. Never another record, another project, or that there is one.
 - **In the space**, `shared_health_records` names each copy and whose it is, `shared_health_record_items` its files and
-  subpages. Triggers refuse every write to them, their pages and relations, and the creation of an item in Health records,
+  subpages, each with its original; `GET /api/shared-projects/copies` names the files of the person's own records from
+  there. Triggers refuse every write to them, their pages and relations, and the creation of an item in Health records,
   with `403 health_record_locked`, unless the module's writer set `alldots.health_copy_writer` for its transaction; an
   owner or editor may link a record to a task and take it off a project. A copy is written past the domain hooks, so
   nothing is transcribed and no rule fires.

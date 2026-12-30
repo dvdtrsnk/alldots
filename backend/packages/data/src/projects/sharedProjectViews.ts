@@ -6,6 +6,7 @@ import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { appModuleSatelliteHiddenSql, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { inSharedSpace } from "../calendar/sharedEventMailSpace.js";
 import { lockPointerParent, readPointerParent, setPointerParent } from "../projectTransfer/personalSpaceLinksStore.js";
+import { listRecordFileCopies } from "../projectTransfer/sharedHealthRecords/store.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -267,7 +268,11 @@ const copyRow = z.object({
   copy_id: z.uuid(),
 });
 
-/** The copies the person's own records have in their shared projects, those in the trash left out. */
+/**
+ * The copies the person's own records have in their shared projects, those in the trash left out. The files of a shown
+ * health record come first: of two copies of an original in a space the client takes the last, which is then the one the
+ * project has on its own.
+ */
 export async function listOwnSharedCopies(pool: Pool, person: SharedProjectPerson): Promise<SharedProjectCopy[]> {
   const spaces = await activeSpaces(pool, person.userId);
   const copies = await inPersonalTenant(pool, person, async (client) => {
@@ -291,14 +296,47 @@ export async function listOwnSharedCopies(pool: Pool, person: SharedProjectPerso
         copyId: row.copy_id,
       }));
   });
-  const bySpace = new Map<string, string[]>();
-  for (const copy of copies) bySpace.set(copy.spaceId, [...(bySpace.get(copy.spaceId) ?? []), copy.copyId]);
+  const bySpace = new Map<string, typeof copies>();
+  for (const copy of copies) bySpace.set(copy.spaceId, [...(bySpace.get(copy.spaceId) ?? []), copy]);
   const projects = new Map<string, Map<string, SharedProjectCopy["projects"]>>();
-  for (const [spaceId, copyIds] of bySpace) {
-    const found = await inSharedSpace(pool, spaceId, person.userId, (client) => readProjectsOfCopies(client, copyIds));
-    if (found) projects.set(spaceId, found);
+  const recordFiles: Omit<SharedProjectCopy, "projects">[] = [];
+  for (const [spaceId, inSpace] of bySpace) {
+    const records = inSpace.filter((copy) => copy.kind === "healthRecord").map((copy) => copy.copyId);
+    const found = await inSharedSpace(pool, spaceId, person.userId, async (client) => ({
+      projects: await readProjectsOfCopies(
+        client,
+        inSpace.map((copy) => copy.copyId),
+      ),
+      files: records.length > 0 ? await listRecordFileCopies(client, person.userId, records) : [],
+    }));
+    if (!found) continue;
+    projects.set(spaceId, found.projects);
+    recordFiles.push(...found.files.map((file) => ({ spaceId, kind: "file" as const, ...file })));
   }
-  return copies.map((copy) => ({ ...copy, projects: projects.get(copy.spaceId)?.get(copy.copyId) ?? [] }));
+  const originals = await liveOriginals(
+    pool,
+    person,
+    recordFiles.map((file) => file.originalId),
+  );
+  return [
+    ...recordFiles.filter((file) => originals.has(file.originalId)).map((file) => ({ ...file, projects: [] })),
+    ...copies.map((copy) => ({ ...copy, projects: projects.get(copy.spaceId)?.get(copy.copyId) ?? [] })),
+  ];
+}
+
+/** Which of `ids` are items of the person's own, neither in the trash nor in a closed app module. */
+async function liveOriginals(pool: Pool, person: SharedProjectPerson, ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  return inPersonalTenant(pool, person, async (client) => {
+    const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
+    const { rows } = await client.query<{ id: string }>(
+      `SELECT i.id FROM items i
+        WHERE i.tenant_id = app_tenant_default() AND i.id = ANY($1::uuid[]) AND i.deleted_at IS NULL
+          AND i.database_id <> ALL($2::uuid[]) AND ${NOT_SATELLITE}`,
+      [ids, [...closed]],
+    );
+    return new Set(rows.map((row) => row.id));
+  });
 }
 
 const copyProjectRow = z.object({ copy_id: z.uuid(), id: z.uuid(), name: z.string(), color: z.string().nullable() });

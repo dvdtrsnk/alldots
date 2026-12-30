@@ -68,6 +68,9 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
 
     /** The projects of a space each copy is linked to, by copy id; a copy without an entry names none. */
     val copyProjects = mutableMapOf<String, List<String>>()
+
+    /** The kind the answer on copies names for a copy, by copy id; a copy without an entry names none. */
+    val copyKinds = mutableMapOf<String, String>()
     val items = mutableMapOf<String, MutableList<Scripted>>()
     val related = mutableMapOf<String, Map<String, Int>>()
 
@@ -294,6 +297,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                         put("spaceId", space)
                         put("originalId", original)
                         put("copyId", copy)
+                        copyKinds[copy]?.let { put("kind", it) }
                         copyProjects[copy]?.let { linked ->
                             putJsonArray("projects") {
                                 linked.forEach {

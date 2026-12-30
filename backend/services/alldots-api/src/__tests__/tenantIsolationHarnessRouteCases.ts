@@ -5354,8 +5354,31 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       return (await createChokePoint(pool).createItem({ databaseId, properties: { name: "Copy probe" } })).id;
     });
     await sendOk(a.member, POST(`/api/shared-projects/${projectId}/copies`, { itemId }));
-    expect((await send(a.member, GET("/api/shared-projects/copies"))).text).toContain(itemId);
-    expectNoneOf((await send(b.member, GET("/api/shared-projects/copies"))).text, [itemId], "copies");
+    const { recordId, fileId } = await runInTenant(a.tenantId, async () => {
+      const cp = createChokePoint(pool);
+      const records = await databaseIdFor(a.tenantId, "healthRecords");
+      const record = await cp.createItem({ databaseId: records, properties: { name: "Shown probe" } });
+      const file = await cp.createItem({
+        databaseId: await databaseIdFor(a.tenantId, "files"),
+        properties: { name: "Shown probe file" },
+      });
+      const files = await cp.getPropertyByKey(records, "files");
+      await cp.createRelation({ relationPropertyId: files!.id, callerItemId: record.id, targetItemId: file.id });
+      return { recordId: record.id, fileId: file.id };
+    });
+    await sendOk(a.member, POST(`/api/shared-projects/${projectId}/copies`, { itemId: recordId }));
+    const own = (await send(a.member, GET("/api/shared-projects/copies"))).text;
+    const fileCopy = z
+      .object({ copies: z.array(z.object({ originalId: z.uuid(), copyId: z.uuid() })) })
+      .parse(JSON.parse(own))
+      .copies.find((copy) => copy.originalId === fileId);
+    expect(own).toContain(itemId);
+    expect(fileCopy).toBeDefined();
+    expectNoneOf(
+      (await send(b.member, GET("/api/shared-projects/copies"))).text,
+      [itemId, recordId, fileId, fileCopy!.copyId],
+      "copies",
+    );
   },
   "list the person's own links to a shared project": async () => {
     const { projectId } = await projectSharedWithA();

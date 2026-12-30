@@ -33,6 +33,7 @@ import { readSyncChangesSince } from "../sync/syncChangeLog.js";
 import { handleItemSearchPageTextTask } from "../search/pageTextJob.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { removePointerEdge, writePointerEdge } from "../projectTransfer/pointerEdges.js";
+import { listOwnSharedCopies } from "../projects/sharedProjectViews.js";
 import {
   eraseRecordsOfMember,
   handleEraseSharedHealthOfAccountTask,
@@ -2372,5 +2373,196 @@ describe("a subproject moved into another shared project", () => {
     expect(await shown(editor.tenantId, theirs)).toBe(0);
     expect(await projectLinks(editor, theirs, scene.sub)).toBe(0);
     expect(await editorRows()).toEqual(theirsBefore);
+  });
+});
+
+describe("the answer on copies of a shown record's files", () => {
+  const answer = (owner: ShareOwner) =>
+    listOwnSharedCopies(pool, { userId: owner.userId, personalTenantId: owner.tenantId });
+  const filePairs = async (owner: ShareOwner, originalId: string) =>
+    (await answer(owner)).filter((copy) => copy.originalId === originalId);
+  const originals = async (owner: ShareOwner) => (await answer(owner)).map((copy) => copy.originalId);
+
+  async function partCopyOf(scene: Scene, originalId: string): Promise<string> {
+    const { rows } = await adminPool.query<{ item_id: string }>(
+      "SELECT DISTINCT item_id FROM shared_health_record_items WHERE tenant_id = $1 AND source_item_id = $2",
+      [scene.shared.spaceId, originalId],
+    );
+    expect(rows).toHaveLength(1);
+    return rows[0]!.item_id;
+  }
+
+  const unlinkFile = (scene: Scene, recordId: string, fileId: string) =>
+    scene.owner.world.run(async () => {
+      const { cp } = scene.owner.world;
+      const property = await cp.getPropertyByKey(scene.owner.world.databaseId("healthRecords"), "files");
+      await cp.deleteRelation({ relationPropertyId: property!.id, callerItemId: recordId, targetItemId: fileId });
+    });
+
+  const bringRecord = (scene: Scene, itemId: string) =>
+    bringIntoSharedProject(pool, scene.owner.tenantId, {
+      userId: scene.owner.userId,
+      projectId: scene.root,
+      itemId,
+      dryRun: false,
+    });
+
+  it("names each file of the record with its original, and no subpage", async () => {
+    const scene = await newScene();
+
+    expect(await filePairs(scene.owner, scene.file)).toEqual([
+      {
+        spaceId: scene.shared.spaceId,
+        kind: "file",
+        originalId: scene.file,
+        copyId: await partCopyOf(scene, scene.file),
+        projects: [],
+      },
+    ]);
+    expect(await originals(scene.owner)).not.toContain(scene.subpage);
+  });
+
+  it("names a file of two records once, until the last of them is taken out", async () => {
+    const scene = await newScene();
+    const second = await item(scene.owner, "healthRecords", { name: "Second shown" });
+    await scene.owner.world.link("healthRecords", "files", second, scene.file);
+    await bringRecord(scene, second);
+    await drain();
+    const [secondPair] = await filePairs(scene.owner, second);
+    expect(await filePairs(scene.owner, scene.file)).toHaveLength(1);
+
+    await takeOffProject(scene, scene.root);
+    await drain();
+    expect(await filePairs(scene.owner, scene.file)).toHaveLength(1);
+
+    await takeOffProject({ ...scene, copy: secondPair!.copyId }, scene.root);
+    await drain();
+    expect(await filePairs(scene.owner, scene.file)).toEqual([]);
+  });
+
+  it("follows the files of the original once the job ran", async () => {
+    const scene = await newScene();
+    const added = await bytesIn(scene.owner, scene.record, "xray.png", "image/png");
+    await drain();
+    expect(await filePairs(scene.owner, added)).toEqual([
+      expect.objectContaining({ kind: "file", copyId: await partCopyOf(scene, added) }),
+    ]);
+
+    await unlinkFile(scene, scene.record, added);
+    await drain();
+    expect(await filePairs(scene.owner, added)).toEqual([]);
+  });
+
+  it("keeps the pair of a record taken out, without a project, and names none of its files", async () => {
+    const scene = await newScene();
+    await takeOffProject(scene, scene.root);
+    await drain();
+
+    expect(await filePairs(scene.owner, scene.record)).toEqual([
+      expect.objectContaining({ kind: "healthRecord", projects: [] }),
+    ]);
+    expect(await filePairs(scene.owner, scene.file)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "the person left the project",
+      (scene: Scene) =>
+        runInTenant(scene.shared.spaceId, () =>
+          withTransaction(pool, (client) =>
+            endMembership(client, scene.shared.spaceId, scene.shared.editor.userId, "removed"),
+          ),
+        ),
+    ],
+    [
+      "the sharing ended",
+      async (scene: Scene) => {
+        const transfer = await endShare(pool, scene.owner, scene.root);
+        await runTransferStrictly(pool, transfer.id);
+      },
+    ],
+  ])("names neither the record nor its files after %s", async (label, end) => {
+    const scene = await newScene();
+    const who = label === "the person left the project" ? scene.shared.editor : scene.owner;
+    let record = scene.record;
+    let file = scene.file;
+    if (who !== scene.owner) {
+      record = await item(who, "healthRecords", { name: "Editor's" });
+      file = await item(who, "files", { name: "Editor's scan" });
+      await who.world.link("healthRecords", "files", record, file);
+      await bringIntoSharedProject(pool, who.tenantId, {
+        userId: who.userId,
+        projectId: scene.root,
+        itemId: record,
+        dryRun: false,
+      });
+    }
+    expect(await originals(who)).toEqual(expect.arrayContaining([record, file]));
+
+    await end(scene);
+
+    expect(await originals(who)).not.toContain(record);
+    expect(await originals(who)).not.toContain(file);
+  });
+
+  it.each([
+    ["the file", "files", (scene: Scene) => scene.file, (scene: Scene) => [scene.file]],
+    ["the record", "healthRecords", (scene: Scene) => scene.record, (scene: Scene) => [scene.record, scene.file]],
+  ])("does not name %s in the trash, before and after the job", async (_what, moduleId, trashed, gone) => {
+    const scene = await newScene();
+    expect(await originals(scene.owner)).toEqual(expect.arrayContaining(gone(scene)));
+
+    await trash(scene.owner, trashed(scene), moduleId);
+    for (const id of gone(scene)) expect(await originals(scene.owner)).not.toContain(id);
+    await drain();
+    for (const id of gone(scene)) expect(await originals(scene.owner)).not.toContain(id);
+  });
+
+  it("names a file the project had on its own before the record was shown by that copy alone", async () => {
+    let file = "";
+    const scene = await newScene(async (owner, root) => {
+      file = await item(owner, "files", { name: "Plan.pdf" });
+      await owner.world.link("files", "projects", file, root);
+      // Used outside the project too, so the sharing copies it.
+      await owner.world.link("tasks", "files", await item(owner, "tasks", { name: "Mine" }), file);
+    });
+    await scene.owner.world.link("healthRecords", "files", scene.record, file);
+    await drain();
+
+    const { rows } = await adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE tenant_id = $1 AND kind = 'file' AND original_id = $2",
+      [scene.owner.tenantId, file],
+    );
+    expect(await filePairs(scene.owner, file)).toEqual([expect.objectContaining({ copyId: rows[0]!.copy_id })]);
+  });
+
+  it("names both copies of a file the project got later, its own last", async () => {
+    let file = "";
+    const scene = await newScene(async (owner) => {
+      // Without bytes: the move of a task refuses a file whose blob a copy of a record names.
+      file = await item(owner, "files", { name: "Referral" });
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Knee surgery'",
+        [owner.tenantId],
+      );
+      await owner.world.link("healthRecords", "files", rows[0]!.id, file);
+    });
+    const task = await item(scene.owner, "tasks", { name: "Read the referral" });
+    await scene.owner.world.link("tasks", "files", task, file);
+
+    const moved = await runAsSystem("test", () =>
+      moveItemToProject(pool, { userId: scene.owner.userId, itemId: task, projectId: scene.root, dryRun: false }),
+    );
+    if (moved.kind === "transfer") await runTransferStrictly(pool, moved.transferId);
+    await drain();
+
+    const { rows } = await adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE tenant_id = $1 AND kind = 'file' AND original_id = $2",
+      [scene.owner.tenantId, file],
+    );
+    expect((await filePairs(scene.owner, file)).map((copy) => copy.copyId)).toEqual([
+      await partCopyOf(scene, file),
+      rows[0]!.copy_id,
+    ]);
   });
 });
