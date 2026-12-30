@@ -45,7 +45,8 @@ directories `/srv/alldots/<env>/data/{files,mail-attachments}`, the secret files
 keys. Only Caddy and the firewall are shared.
 
 - Postgres sits on the `db` network only, which is `internal`: no route out of the host and none
-  to anything but its own environment's network namespace. Nothing publishes the Postgres port.
+  to anything but its own environment's network namespace and the one-shot `migrate` and
+  `db-roles` containers. Nothing publishes the Postgres port.
 - The `netns` container owns the environment's network namespace and runs nothing else; `api`,
   `ai-gateway`, `agents` and `transcribe` join it (`network_mode: service:netns`), so the gateway
   stays on `127.0.0.1:3002` as the services expect and is never published, and a service that

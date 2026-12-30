@@ -16,6 +16,7 @@ import {
 } from "@alldots/queue";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import { assertOwnerRole, lockActiveMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
+import { markRetryableTimeout } from "./connectionTimeout.js";
 import { logger } from "./logger.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -211,17 +212,6 @@ function releaseTransactionClient(
   }
 }
 
-/**
- * pg reports a checkout that timed out without a code. graphile-worker retries `ETIMEDOUT`; any other failure to
- * release a job it leaves as an unhandled rejection, which ends the process.
- */
-function asRetryableTimeout(error: unknown): never {
-  if (error instanceof Error && error.message === "timeout exceeded when trying to connect") {
-    Object.assign(error, { code: "ETIMEDOUT" });
-  }
-  throw error;
-}
-
 /** Raw `connect` of a `createPool` pool, bypassing the session-level tenant hook. */
 const rawConnectors = new WeakMap<Pool, () => Promise<PoolClient>>();
 
@@ -265,15 +255,25 @@ function installTenantScope(pool: Pool): void {
   };
   const protoConnect = proto.connect;
   const protoQuery = proto.query;
-  const rawConnect = (cb?: ConnectCallback): Promise<PoolClient> | void => protoConnect.call(pool, cb);
-  rawConnectors.set(pool, () => protoConnect.call(pool) as Promise<PoolClient>);
+  // Every checkout of the pool goes through here, so a timeout carries its code on every path.
+  function rawConnect(): Promise<PoolClient>;
+  function rawConnect(cb: ConnectCallback | undefined): Promise<PoolClient> | void;
+  function rawConnect(cb?: ConnectCallback): Promise<PoolClient> | void {
+    if (cb) {
+      return protoConnect.call(pool, (err, client, done) => cb(err && markRetryableTimeout(err), client, done));
+    }
+    return (protoConnect.call(pool) as Promise<PoolClient>).catch((error: unknown) => {
+      throw markRetryableTimeout(toError(error));
+    });
+  }
+  rawConnectors.set(pool, () => rawConnect());
 
   // pg-pool's `query` acquires through the overridden `this.connect`; this flag stops that inner call
   // from enforcing the scope a second time.
   let skipNextConnectEnforcement = false;
 
   async function checkoutWithSession(scope: TenantScope): Promise<PoolClient> {
-    const client = await (rawConnect() as Promise<PoolClient>).catch(asRetryableTimeout);
+    const client = await rawConnect();
     try {
       await client.query(SET_TENANT_SQL, [scopeGucValue(scope), false]);
       // Outside a transaction the lock lasts one statement; the check still refuses a session for a gone membership.

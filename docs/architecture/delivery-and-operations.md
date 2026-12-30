@@ -144,8 +144,8 @@ Procedure: [`deploy/docker/README.md`](../../deploy/docker/README.md).
 
 ### Network boundaries
 
-- Postgres is on an `internal` network with only its environment's network namespace; it has no
-  route out and no published port.
+- Postgres is on an `internal` network that only its environment's network namespace and the
+  one-shot `migrate` and `db-roles` containers join; it has no route out and no published port.
 - A `netns` container that runs nothing owns the environment's network namespace, so no
   service's restart cuts another off; `api`, `ai-gateway`, `agents` and `transcribe` share it, so
   the gateway is on `127.0.0.1:3002` and never published. `alldots-api` binds the address in
