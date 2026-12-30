@@ -4,8 +4,6 @@ import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
-import cz.alldots.app.data.OfflineLayer
-import cz.alldots.app.data.RecordingOutbox
 import cz.alldots.app.presentation.RecorderAction
 import cz.alldots.app.presentation.RecorderPhase
 import cz.alldots.app.presentation.RecorderState
@@ -637,30 +635,15 @@ class RecordingSurvivalLiveSDKTest {
             }
         }
 
-    @Test fun `a take closed with a note that cannot be written is handed over by a later round once`() =
-        runBlocking<Unit> {
-            val server = server()
-            val app = app(server)
-            val screen = app.recorderScreen()
-            val outbox = RecordingOutbox.of(OfflineLayer.shared(app.data.path))
-            outbox.refusesOwnNotes = true
-            onMain { screen.onAction(RecorderAction.Start) }
-            onMain { screen.close() }
-            delay(SETTLE_MILLIS)
-            // A round of a new window finds the take owed and still cannot write it; it stays.
-            ownTake(server, app.data)
-            App(server, app.data, app.takes, app.storage)
-            until({ "a round ${app.kept()}" }) { server.personalPosts.isNotEmpty() && app.kept().size == 2 }
-            delay(SETTLE_MILLIS)
-            assertEquals(2, app.kept().size)
-            assertEquals(listOf("audio-marker"), server.personalPosts.map { it.bytes })
-
-            outbox.refusesOwnNotes = false
-            server.personalPosts.clear()
-            App(server, app.data, app.takes, app.storage)
-            until({ "handed over ${app.kept()}" }) { app.kept().isEmpty() }
-            delay(SETTLE_MILLIS)
-            assertEquals(listOf("audio-1"), server.personalPosts.map { it.bytes })
-            assertEquals(emptyList<Post>(), server.spacePosts.toList())
-        }
+    @Test fun `a take an editor closes the screen on is handed over once`() = runBlocking<Unit> {
+        val server = server()
+        val app = app(server)
+        val screen = app.recorderScreen()
+        onMain { screen.onAction(RecorderAction.Start) }
+        onMain { screen.close() }
+        until({ "handed over ${app.kept()}" }) { app.kept().isEmpty() && server.personalPosts.isNotEmpty() }
+        delay(SETTLE_MILLIS)
+        assertEquals(listOf("audio-1"), server.personalPosts.map { it.bytes })
+        assertEquals(emptyList<Post>(), server.spacePosts.toList())
+    }
 }

@@ -44,8 +44,9 @@ class RecordingOutbox internal constructor(
     private val offline: OfflineLayer,
     private val scope: CoroutineScope,
     private val newId: () -> String = { Uuid.random().toString() },
+    writeNote: (path: String, text: String) -> Boolean = ::writeCacheFile,
 ) {
-    private val files = KeptRecordingFiles(offline.store.directory, offline.store.json)
+    private val files = KeptRecordingFiles(offline.store.directory, offline.store.json, writeNote)
     private val sender = AtomicReference<AuthenticatedApi?>(null)
 
     /** The takes screens of this process made: their screen decides them, not a round. */
@@ -54,8 +55,6 @@ class RecordingOutbox internal constructor(
     /** The takes screens of this process could not hand over: a round hands them over, whatever the role. */
     private val owed = AtomicReference<Set<String>>(emptySet())
 
-    /** A test sets it: the disk takes no note that makes a take the person's own. */
-    var refusesOwnNotes: Boolean = false
     private val rounds = OneRoundAtATime(scope) { pass() }
     private val following = AtomicReference(false)
 
@@ -129,7 +128,7 @@ class RecordingOutbox internal constructor(
         }
 
         override fun handOver(): Boolean {
-            val written = writeOwn(owner, note)
+            val written = files.write(owner, note.ofOwn())
             if (written) sendSoon()
             return written
         }
@@ -140,9 +139,6 @@ class RecordingOutbox internal constructor(
             made.change { it - note.id }
         }
     }
-
-    private fun writeOwn(owner: String, note: RecordingNote): Boolean =
-        !refusesOwnNotes && files.write(owner, note.ofOwn())
 
     private suspend fun pass() {
         val api = sender.load()
@@ -160,7 +156,7 @@ class RecordingOutbox internal constructor(
         // Asked after the listing, so a take a screen of this process made is never taken for an earlier run's.
         val open = made.load()
         val (due, earlier) = listed.filter { it.space != null && it.id !in open }.partition { it.id in owed.load() }
-        due.forEach { note -> if (writeOwn(owner, note)) owed.change { it - note.id } }
+        due.forEach { note -> if (files.write(owner, note.ofOwn())) owed.change { it - note.id } }
         for ((space, notes) in earlier.groupBy { checkNotNull(it.space) }) {
             if (!settle(api, session, owner, space, notes)) break
         }
@@ -198,7 +194,7 @@ class RecordingOutbox internal constructor(
     }
 
     private fun handOver(owner: String, notes: List<RecordingNote>) {
-        notes.forEach { writeOwn(owner, it) }
+        notes.forEach { files.write(owner, it.ofOwn()) }
     }
 
     private suspend fun send(api: AuthenticatedApi, session: StoredSession, owner: String) {

@@ -599,6 +599,26 @@ class RecorderViewModelTest : MainDispatcherTest() {
         }
     }
 
+    @Test fun `a page had before whose upload is not found uploads the file without the event`() = runTest(dispatcher) {
+        val recorder = LoggedRecorder()
+        val (vm, repository) = viewModel(
+            recorder,
+            answering(FailureKind.UNAVAILABLE),
+            answering(FailureKind.NOT_FOUND),
+            answering(null),
+            pages = listOf({ RepositoryResult.Content("occ-1") }),
+        )
+        vm.onAction(RecorderAction.Start)
+        vm.onAction(RecorderAction.Stop)
+        runCurrent()
+        vm.onAction(RecorderAction.Retry)
+        runCurrent()
+        assertEquals(listOf("occ-1", "occ-1", null), repository.sent.map { it.second })
+        assertEquals(RecorderState(), vm.state.value)
+        assertEquals(1, pageRefs.size)
+        vm.close()
+    }
+
     @Test fun `a recording refused while Transcripts was off keeps its event at the retry`() = runTest(dispatcher) {
         val recorder = LoggedRecorder()
         val (vm, repository) = viewModel(

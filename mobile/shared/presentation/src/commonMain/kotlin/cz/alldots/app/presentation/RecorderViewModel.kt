@@ -5,6 +5,8 @@ import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.KeptTake
+import cz.alldots.app.domain.RecordingDelivery
+import cz.alldots.app.domain.RecordingUpload
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
@@ -25,27 +27,21 @@ internal const val RECORDER_LEVEL_COUNT = 40
 
 /**
  * Makes a recording: asks for the microphone, runs the take (start, pause, resume, stop), and sends the file to the
- * server, to the page of the calendar event [eventId] when one is named: the event [pageOf] names for it, asked before
- * the first upload, which makes the page when the event had none yet. A file that failed to upload (or whose page
- * could not be had) stays on the device until it is retried or thrown away, or the screen is left. Leaving the screen
- * with the microphone open drops the take, and leaving it drops the file in hand, unless a space hands it over (below);
- * the screen keeps people from leaving while [RecorderState.busy].
- *
- * A page that is answered "not found" does not stop the upload: an [eventId] that is an item's own id is sent with the
- * file, for the server to put it where the event is. When that upload is answered "not found" too or is refused, or
- * the [eventId] names a day of a repeating event, the event is gone for this person: the recording becomes their own,
- * without an event. Without [takes] it is uploaded so once. A page that was had is kept for the next upload and is
- * asked about again only when that one is refused.
+ * server, as [RecordingUpload] does for the calendar event [eventId] when one is named, with [pageOf] naming its page.
+ * A file that failed to upload stays on the device until it is retried or thrown away, or the screen is left. Leaving
+ * the screen with the microphone open drops the take, and leaving it drops the file in hand, unless a space hands it
+ * over (below); the screen keeps people from leaving while [RecorderState.busy].
  *
  * In a space ([access]) a member who can only read starts, imports and retries nothing; a take they have goes on, and
  * they can throw it away. With [takes] the device keeps each file before it is uploaded, and the take is handed over
  * to the person's own recordings, once: when the person loses the space, which also ends a running or paused take and
  * is not said here, when they can only read it at the stop or after an upload that did not succeed, which is said
  * ([RecorderState.ownPlace]), when its event is gone, which is not said, and when the screen is closed with the
- * microphone open. Where the event is gone and the person may still write in the space, a file that could not be handed
- * over stays with the screen, and is handed over later should the screen be closed. The role is read from the server
- * after a failed upload, and whenever the server is reached again while a failed file waits or a take of a member who
- * can only read runs. A file the device cannot keep is uploaded and dropped as without [takes].
+ * microphone open. A file of a gone event that could not be kept or handed over, while the person may still write in
+ * the space, stays with the screen; closing the screen tries once more. The role is read from the server after a failed
+ * upload, and whenever the server is reached again while a failed file waits or a take of a member who can only read
+ * runs. A file the device cannot keep is uploaded as without [takes]; when its event is gone it is not handed over, and
+ * it goes with the screen.
  */
 @Suppress("TooManyFunctions") // The one owner of a take: each way it moves on or leaves the screen is a function.
 class RecorderViewModel internal constructor(
@@ -74,7 +70,7 @@ class RecorderViewModel internal constructor(
 
     /** The question for the microphone that waits for its answer. */
     private var question: Any? = null
-    private var pageId: String? = null
+    private val sending = RecordingUpload(recordings, eventId, pageOf, handsOver = takes != null)
 
     init {
         followReadOnly(access) { only -> if (only && state.value.phase == RecorderPhase.FAILED) handOverKept() }
@@ -194,8 +190,8 @@ class RecorderViewModel internal constructor(
             preparing?.join()
             if (!ready && keptAndHandedOver(audio)) return@launch
             val mine = held
-            val result = answer { send(audio) }
-            val taken = result is Answer.Done && result.value == Delivery.Taken
+            val result = answer { sending.send(audio) }
+            val taken = result is Answer.Done && result.value == RecordingDelivery.Taken
             // Before the check for cancellation: a file the space has must not be sent to the person's own place too.
             // A take that is thrown away, handed over or followed by another one is not this upload's to drop.
             if (taken && kept === audio) {
@@ -208,11 +204,11 @@ class RecorderViewModel internal constructor(
             ensureActive()
             when (result) {
                 is Answer.Done -> when (val delivery = result.value) {
-                    Delivery.Taken -> {
+                    RecordingDelivery.Taken -> {
                         update { RecorderState() }
                         emit(RecorderEffect.Uploaded)
                     }
-                    is Delivery.EventGone -> eventGone(delivery.failure)
+                    is RecordingDelivery.EventGone -> eventGone(delivery.failure)
                 }
                 is Answer.Rejected -> if (!(leavesSpace() && handOverKept())) failUpload(result.kind)
             }
@@ -229,53 +225,6 @@ class RecorderViewModel internal constructor(
         val handed = if (leavesSpace()) handOverKept() else handOverOwed()
         if (!handed) failUpload(failure)
     }
-
-    private suspend fun send(audio: CapturedAudio): RepositoryResult<Delivery> {
-        val event = eventId ?: return recordings.upload(audio, null).asTaken()
-        val known = pageId
-        return if (known != null) sendToKnownPage(audio, event, known) else sendToAskedPage(audio, event)
-    }
-
-    private suspend fun sendToKnownPage(audio: CapturedAudio, event: String, page: String): RepositoryResult<Delivery> {
-        val sent = recordings.upload(audio, page)
-        val kind = (sent as? RepositoryResult.Failure)?.kind
-        val eventLost = kind == FailureKind.NOT_FOUND ||
-            (kind == FailureKind.UNAUTHORIZED && pageOf(event).isNotFound())
-        return if (kind != null && eventLost) withoutEvent(audio, kind) else sent.asTaken()
-    }
-
-    private suspend fun sendToAskedPage(audio: CapturedAudio, event: String): RepositoryResult<Delivery> =
-        when (val page = pageOf(event)) {
-            is RepositoryResult.Content -> {
-                pageId = page.value
-                val sent = recordings.upload(audio, page.value)
-                if (sent.isNotFound()) withoutEvent(audio, FailureKind.NOT_FOUND) else sent.asTaken()
-            }
-            is RepositoryResult.Failure -> when {
-                page.kind != FailureKind.NOT_FOUND -> page
-                // A day of a repeating event has no item until its page was had, so there is no id to send.
-                REPEATING_DAY in event -> withoutEvent(audio, page.kind)
-                else -> sendToEvent(audio, event)
-            }
-        }
-
-    private suspend fun sendToEvent(audio: CapturedAudio, event: String): RepositoryResult<Delivery> {
-        val sent = recordings.upload(audio, event)
-        val kind = (sent as? RepositoryResult.Failure)?.kind
-        val eventLost = kind == FailureKind.NOT_FOUND || kind == FailureKind.UNAUTHORIZED
-        return if (kind != null && eventLost) withoutEvent(audio, kind) else sent.asTaken()
-    }
-
-    /**
-     * The event cannot take [audio] any more, as [failure] said: a space hands the take over; the person's own tenant
-     * uploads it without an event.
-     */
-    private suspend fun withoutEvent(audio: CapturedAudio, failure: FailureKind): RepositoryResult<Delivery> =
-        if (takes != null) {
-            RepositoryResult.Content(Delivery.EventGone(failure))
-        } else {
-            recordings.upload(audio, null).asTaken()
-        }
 
     /** Whether the role says where the take in hand goes: a failed one, or one of a member who could only read. */
     private fun roleDecides(): Boolean = when (state.value.phase) {
@@ -379,25 +328,6 @@ class RecorderViewModel internal constructor(
         update { RecorderState(RecorderPhase.FAILED, it.elapsedSeconds, emptyList(), problem, failure) }
     }
 }
-
-/** What a day of a repeating event is named with: `<id>@<date>`. */
-private const val REPEATING_DAY = '@'
-
-/** What became of a file that was sent. */
-private sealed interface Delivery {
-    data object Taken : Delivery
-
-    /** A space's event takes it no more, as [failure] said: it is to be the person's own. */
-    data class EventGone(val failure: FailureKind) : Delivery
-}
-
-private fun RepositoryResult<Unit>.asTaken(): RepositoryResult<Delivery> = when (this) {
-    is RepositoryResult.Content -> RepositoryResult.Content(Delivery.Taken)
-    is RepositoryResult.Failure -> this
-}
-
-private fun RepositoryResult<*>.isNotFound(): Boolean =
-    this is RepositoryResult.Failure && kind == FailureKind.NOT_FOUND
 
 /** Whether a recorder [screen] drops this action: it is closed, or the member can only read and the action writes. */
 private fun RecorderAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly: Boolean): Boolean =

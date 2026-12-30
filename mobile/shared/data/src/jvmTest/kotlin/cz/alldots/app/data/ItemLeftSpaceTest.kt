@@ -770,7 +770,12 @@ internal class ItemLeftSpaceTest {
         }
         try {
             server.requests.clear()
-            session.spaces(server)
+            val told = device.scope.async(start = CoroutineStart.UNDISPATCHED) {
+                device.layer.keptMayHaveChanged.first()
+            }
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            withTimeout(WAIT_MILLIS) { told.await() }
+            assertTrue(server.requests.any { it == "GET /api/spaces" }, "${server.requests}")
             assertTrue(server.requests.none { "sync/changes" in it }, "${server.requests}")
         } finally {
             device.end()

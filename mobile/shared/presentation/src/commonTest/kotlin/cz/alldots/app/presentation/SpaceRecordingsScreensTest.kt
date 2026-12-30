@@ -571,6 +571,25 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             assertEquals("delete:take.m4a", recorder.log.last())
         }
 
+    @Test fun `a page had before whose upload is not found hands the recording over`() = runTest(dispatcher) {
+        val takes = FakeTakes()
+        val (vm, repository) = recorderOver(
+            accessOf(SpaceRole.EDITOR),
+            takes,
+            "ev-1",
+            { RepositoryResult.Content("occ-1") },
+            answering(FailureKind.UNAVAILABLE),
+            answering(FailureKind.NOT_FOUND),
+        )
+        record(vm)
+        vm.onAction(RecorderAction.Retry)
+        runCurrent()
+        assertEquals(listOf<String?>("occ-1", "occ-1"), repository.sent.map { it.second })
+        assertEquals(RecorderState(), vm.state.value)
+        assertEquals(listOf("keep", "handOver"), takes.log)
+        vm.close()
+    }
+
     @Test fun `a viewer and a lost space are asked about before an event that is gone`() = runTest(dispatcher) {
         for (cause in listOf("viewer", "lost")) {
             val access = accessOf(SpaceRole.EDITOR)
