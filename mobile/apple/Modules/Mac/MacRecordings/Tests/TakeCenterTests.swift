@@ -41,6 +41,20 @@ final class TakeCenterTests: XCTestCase {
         XCTAssertEqual(center.uploads, 1)
     }
 
+    func testARecordingHandedToTheOwnPlaceIsToldOnceAndEnds() async {
+        var told = 0
+        let center = TakeCenter(openWork: MacOpenWork(), tellOwnPlace: { told += 1 })
+        center.record(.noEvent, models: models)
+        await until { self.recorder.observations == 1 }
+        await publish(RecorderState(phase: .uploading, busy: true), to: center)
+        recorder.publish(RecorderState(ownPlace: true))
+        await until { center.take == nil && told == 1 }
+        XCTAssertNil(center.take)
+        XCTAssertEqual(told, 1)
+        XCTAssertEqual(center.uploads, 0, "the file did not reach the project")
+        XCTAssertEqual(recorder.actions.last, .discard)
+    }
+
     func testAFileThatIsUploadedBeforeAnybodyLookedEndsTheRecording() async {
         let center = TakeCenter(openWork: MacOpenWork())
         center.importFile(

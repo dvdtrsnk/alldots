@@ -98,10 +98,12 @@ extension MeetingScreen {
     var newTaskRow: some View {
         HStack {
             Image(systemName: "plus").foregroundStyle(Theme.Colors.accent)
-            TextField(text: $draft) { Text("meeting.newTask", bundle: .module) }
+            TextField(text: $draft.text) { Text("meeting.newTask", bundle: .module) }
                 .onSubmit {
-                    viewModel.send(.addTask(title: draft))
-                    draft = ""
+                    // A change that runs would drop the new task, so the text stays until it is over.
+                    guard !viewModel.isWriting, let title = draft.send() else { return }
+                    viewModel.send(.addTask(title: title))
+                    sentTasks += 1
                 }
                 .submitLabel(.done)
                 .accessibilityIdentifier(RecordingsIdentifiers.newTask)

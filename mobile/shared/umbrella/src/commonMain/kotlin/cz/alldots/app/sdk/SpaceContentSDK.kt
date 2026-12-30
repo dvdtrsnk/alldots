@@ -19,6 +19,7 @@ import cz.alldots.app.data.HttpSempRunRepository
 import cz.alldots.app.data.HttpSempSpaceAgentRepository
 import cz.alldots.app.data.MergedCollectionReads
 import cz.alldots.app.data.MergedCollectionWrites
+import cz.alldots.app.data.RecordingOutbox
 import cz.alldots.app.data.RecordingsData
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SpaceCalendars
@@ -94,6 +95,7 @@ class SpaceContentSDK internal constructor(
     playerSeats: PlayerSeats,
     zones: SpaceZones,
     internal val shared: SharedContent,
+    takes: RecordingOutbox? = null,
 ) {
     private val reads = HttpCollectionReads(api)
     private val work = WorkData(api)
@@ -207,6 +209,7 @@ class SpaceContentSDK internal constructor(
         Tenant.Space(spaceId),
         work.attendance,
         shared.sharedCopies,
+        takes?.let { outbox -> { outbox.takesOf(api, spaceId) } },
     )
 
     private val agents = SempProjectAgentViewModelFactory(

@@ -143,6 +143,27 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testARefusedTaskComesBackIntoAnEmptyFieldAndNotOverANewOne() async {
+        for (typed, refused, expected) in [
+            ("", "Call Eva", "Call Eva"), ("Write", "Call Eva", "Write"), ("", nil, "")
+        ] {
+            let model = ScriptedMeetingScreenModel(state: MeetingState(phase: .content, working: true))
+            let viewModel = MeetingViewModel(model: model, router: RouterSpy(), pageRefused: {})
+            var draft = MeetingTaskDraft()
+            draft.text = "Call Eva"
+            let title = draft.send() ?? ""
+            viewModel.send(.addTask(title: title))
+            let adding = Task { @MainActor in await viewModel.refusedTask() }
+            try? await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(model.actions, [.addTask(title: "Call Eva")])
+            draft.text = typed
+            model.publish(MeetingState(phase: .content, refusedTask: refused))
+            draft.takeBack(await adding.value)
+            XCTAssertEqual(draft.text, expected)
+        }
+    }
+
+    @MainActor
     func testAMeetingsWriteOnItsWayIsTheOneTheModelSaysRunsNow() {
         let model = ScriptedMeetingScreenModel(state: MeetingState())
         let viewModel = MeetingViewModel(model: model, router: RouterSpy(), pageRefused: {})

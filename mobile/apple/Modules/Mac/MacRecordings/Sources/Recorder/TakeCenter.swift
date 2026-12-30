@@ -62,6 +62,7 @@ final class TakeCenter: ObservableObject {
     /// Asks the person about the recording, and tells that one was lost with the session.
     let ask: @MainActor (TakeQuestion) async -> TakeQuestion.Answer
     let tellLoss: @MainActor () -> Void
+    let tellOwnPlace: @MainActor () -> Void
     /// How long leaving waits for the recording to be sent before it asks again.
     let patience: Duration
 
@@ -70,12 +71,14 @@ final class TakeCenter: ObservableObject {
         openWork: MacOpenWork = .shared,
         patience: Duration = .seconds(20),
         ask: @escaping @MainActor (TakeQuestion) async -> TakeQuestion.Answer = { $0.ask() },
-        tellLoss: @escaping @MainActor () -> Void = TakeCenter.showLoss
+        tellLoss: @escaping @MainActor () -> Void = TakeCenter.showLoss,
+        tellOwnPlace: @escaping @MainActor () -> Void = TakeCenter.showOwnPlace
     ) {
         self.openWork = openWork
         self.patience = patience
         self.ask = ask
         self.tellLoss = tellLoss
+        self.tellOwnPlace = tellOwnPlace
     }
 
     // MARK: - Methods
@@ -143,13 +146,17 @@ private extension TakeCenter {
         // The recorder is idle before the microphone is allowed and again when the recording is done with: after an
         // upload it reached the server, and otherwise it was thrown away.
         var last = RecorderPhase.idle
+        var told = false
         take.store.$state.sink { [weak self] state in
             let isOver = state.phase == .idle && last != .idle
-            let isUploaded = isOver && last == .uploading
+            let isUploaded = isOver && last == .uploading && !state.ownPlace
+            let isHandedOver = state.ownPlace && !told
+            told = state.ownPlace
             last = state.phase
             // The publisher sends before the store holds the new state.
             Task { @MainActor in
                 if isOver { self?.finish(take, isUploaded: isUploaded) } else { self?.placeWindow() }
+                if isHandedOver { self?.tellOwnPlace() }
             }
         }
         .store(in: &observations)
@@ -186,6 +193,13 @@ private extension TakeCenter {
 
 // MARK: - Loss
 extension TakeCenter {
+
+    /// Says that the recording goes to the person's own recordings, as they can only read the project now.
+    static func showOwnPlace() {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "recorder.ownPlace", bundle: .module)
+        alert.runModal()
+    }
 
     /// Says that the recording went with the session, once the sign-out it happens in is over.
     static func showLoss() {

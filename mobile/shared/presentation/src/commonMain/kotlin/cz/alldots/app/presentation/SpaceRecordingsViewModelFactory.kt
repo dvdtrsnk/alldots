@@ -9,6 +9,7 @@ import cz.alldots.app.domain.MeetingRepository
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceTakes
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.TranscriptRepository
 import kotlinx.coroutines.flow.Flow
@@ -40,13 +41,14 @@ class SpaceRecordingsViewModelFactory(
     private val tenant: Tenant = Tenant.Personal,
     private val attendance: EventAttendanceRepository? = null,
     private val copies: SharedCopiesRepository? = null,
+    private val takes: (() -> SpaceTakes)? = null,
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun recordingsViewModel(): RecordingsViewModel = RecordingsViewModel(recordings, changes, access = access)
 
     /** The recorder; its recording belongs to the page of the event [eventId] of the space when one is named. */
     fun recorderViewModel(eventId: String?): RecorderViewModel =
-        RecorderViewModel(eventId, recorder, recordings, meetings::page, access)
+        RecorderViewModel(eventId, recorder, recordings, meetings::page, access, takes?.invoke())
 
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
         TranscriptViewModel(
