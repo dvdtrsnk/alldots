@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-30T21:25:32.461Z"
-updatedAt: "2026-12-30T21:31:58.217Z"
+updatedAt: "2026-12-30T21:34:39.374Z"
 closedAt: null
 source: null
-approval: {"specSha256":"efc4efe167a8d3ca40ff40b438af393f0df43360b369b3db63c08d79afc7f8cc","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-30T21:31:58.217Z"}
+approval: {"specSha256":"38d06bbb8fd9ec4d1afd997c40df6ed285bedf20e9bdc6ee42ee35f6b8ca82a6","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-30T21:34:39.374Z"}
 resolution: null
 ---
 **Blocked by:** none
@@ -60,7 +60,7 @@ Issue 28 of epic sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b of the shared spaces pr
 - `mobile/shared/domain/src/commonMain/kotlin/cz/alldots/app/domain/SpaceTakes.kt`
 - `mobile/shared/data/src/commonMain/kotlin/cz/alldots/app/data/`: `SyncTenants.kt`, `SyncPositions.kt`, `ItemSweep.kt` (its comment), `RecordingOutbox.kt`; `KeptMail.kt` and `OfflineLayer.kt` only for the question whether mail of a space is kept and for the answers on their way
 - the tests of these modules and `mobile/shared/umbrella/src/jvmTest/kotlin/cz/alldots/app/sdk/RecordingSurvivalLiveSDKTest.kt`
-- `docs/adr/` (one new file, the status line of the one it replaces), `mobile/docs/architecture.md`
+- `docs/adr/` (one new file; `status` and `superseded-by` in the frontmatter of the one it replaces), `mobile/docs/architecture.md`
 
 No Swift and no Compose code changes; `SharedSDK` exports nothing new.
 
