@@ -147,6 +147,31 @@ class RemovedItemTest : QueueReplayFixture() {
         assertEquals(null, layer.kept(request))
     }
 
+    @Test fun `a name of a gone event goes from a recording and from the history of a task, which stay`() {
+        val event = """"event":{"id":"$GONE","name":"$NAME"}"""
+        val cases = listOf(
+            Triple(
+                "/api/transcripts",
+                """{"transcripts":[{"id":"$STAYS","displayName":"$NAME","suggestedName":null,$event}]}""",
+                """{"transcripts":[{"id":"$STAYS","displayName":"","suggestedName":null}]}""",
+            ),
+            Triple(
+                "/api/transcripts/$STAYS",
+                """{"id":"$STAYS","displayName":"Own","suggestedName":"$NAME",$event}""",
+                """{"id":"$STAYS","displayName":"Own","suggestedName":""}""",
+            ),
+            Triple(
+                "/api/databases/tasks/query",
+                """{"items":[{"id":"$STAYS","properties":{"sinceTime":{"log":[""" +
+                    """{"day":"2026-12-01","eventId":"$GONE","eventName":"$NAME"}]}}}]}""",
+                """{"items":[{"id":"$STAYS","properties":{"sinceTime":{"log":[{"day":"2026-12-01"}]}}}]}""",
+            ),
+        )
+        for ((path, body, left) in cases) {
+            assertEquals(left, assertIs<Left.Rewritten>(leftWithout(path, body, GONE)).body, path)
+        }
+    }
+
     @Test fun `a choice of a facet names its item, a choice that is a key does not`() {
         val body = """{"facets":[{"property":"project","values":[{"value":"$GONE","label":"$NAME","count":1},""" +
             """{"value":"done","label":"Done","count":2}]}]}"""
@@ -193,6 +218,26 @@ class RemovedItemTest : QueueReplayFixture() {
 
         assertIs<ApiResponse.Success>(reading.await())
         assertEquals(null, layer.kept(request))
+    }
+
+    @Test fun `a list read a moment ago is read from the server again after a removal`() = runTest {
+        val layer = layer()
+        val request = read("/api/calendar/timeline")
+        val body = """{"items":[{"kind":"task","id":"$STAYS","eventName":"$NAME"}]}"""
+        layer.keep(request, body)
+        layer.keep(read("/api/items/$GONE"), """{"id":"$GONE"}""")
+        var asked = 0
+        val open = suspend {
+            layer.read(QUEUE_SESSION, request) { success(body).also { asked += 1 } }
+            runCurrent()
+        }
+        open()
+        assertEquals(0, asked, "a fresh answer is given without a request")
+
+        layer.removeItem(account, GONE, SPACE_A)
+        open()
+
+        assertEquals(1, asked)
     }
 
     @Test fun `a deleted item stays in the kept trash list`() = runTest {

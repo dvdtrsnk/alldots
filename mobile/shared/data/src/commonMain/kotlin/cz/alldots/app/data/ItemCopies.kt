@@ -15,7 +15,7 @@ private const val TRASH_PATHS = "/api/trash/"
 private val ENTRY_KINDS = setOf("event", "task")
 
 /** The fields that name an item by their text value. */
-private val ID_FIELDS = listOf("itemId", "seriesId", "taskId", "personId", "transcriptId")
+private val ID_FIELDS = listOf("itemId", "seriesId", "taskId", "personId", "transcriptId", "eventId")
 
 /** The fields whose value is an item as an object with its `id`. */
 private val ITEM_FIELDS = listOf("project", "company", "event", "hostEvent", "outcome")
@@ -53,7 +53,8 @@ private fun rootWithout(path: String, root: JsonElement, id: String): Left {
     val list = isItemList(path)
     val left = root.rewritten(
         drop = { it.isTheItem(id, list) },
-        change = { node ->
+        change = { original ->
+            val node = original.withoutNamesOf(id, path)
             val references = if (list) node.referencesTo(id) else emptySet()
             val kept = node.filterKeys { it !in references }.mapNotNull { (key, value) ->
                 when {
@@ -63,7 +64,7 @@ private fun rootWithout(path: String, root: JsonElement, id: String): Left {
                     else -> null
                 }
             }.toMap()
-            if (kept == node) node else JsonObject(kept)
+            if (kept == original) original else JsonObject(kept)
         },
     )
     return when {

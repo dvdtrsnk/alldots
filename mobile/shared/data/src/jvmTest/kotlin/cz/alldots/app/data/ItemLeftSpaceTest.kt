@@ -166,7 +166,7 @@ private class LeavingServer(val kind: LeavingKind) {
         val movedTo = when (fate) {
             LeavingFate.MOVED_TO_PROJECT -> "\"$SPACE_B\""
             LeavingFate.MOVED_HOME -> "null"
-            else -> null
+            LeavingFate.DELETED, LeavingFate.MOVED_OUT, null -> null
         }
         return when {
             movedTo != null && id == ITEM && space == SPACE_A -> {
@@ -300,7 +300,7 @@ internal class ItemLeftSpaceTest {
             LeavingKind.TASK, LeavingKind.EVENT ->
                 ApiRequest(HttpMethod.Get, "/api/calendar/timeline", listOf("from" to "2026-12-01"))
             LeavingKind.TRANSCRIPT -> ApiRequest(HttpMethod.Get, "/api/transcripts")
-            else -> null
+            LeavingKind.PAGE, LeavingKind.FILE, LeavingKind.PERSON, LeavingKind.COMPANY -> null
         }
         return listOfNotNull(query("db-${kind.database}"), query("db-children"), extra)
     }

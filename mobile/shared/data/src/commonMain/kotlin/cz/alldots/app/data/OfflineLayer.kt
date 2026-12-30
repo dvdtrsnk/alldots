@@ -289,6 +289,9 @@ class OfflineLayer internal constructor(
     internal suspend fun removeItem(account: String, itemId: String, space: String?): Unit =
         // A caller that goes away meanwhile must not leave a part of the item on the device.
         withContext(NonCancellable) {
+            // As after a frame that names the item, so an answer that still shows a name of it with no id beside it
+            // is not given as fresh.
+            state.stale(KeptChange.Naming(setOf(itemId)).inSpace(space), store.answers)
             val record = space != null && store.purgeRecords(account, space, MailGone.Named(setOf(itemId)))
             if (writes.removeItem(account, itemId, space) || record) state.tellWindows()
         }
