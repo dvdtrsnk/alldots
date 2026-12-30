@@ -68,6 +68,16 @@ Exact changes: `Blocked by` gains sp-8b503ceb-c8c6-4339-94db-d88fb3c5b2c8.
 
 Exact changes: `Blocked by` gains sp-25a76bc4-79d3-4c9a-9e40-8b10a3ec013a.
 
+## The page of an item made without a connection (2026-12-30, request 201)
+
+**Question.** Can a page kept under an id the device made overwrite an unsent text of the copy under the server's id? A test proved that it can, and that a second one doubles a paragraph. Does this issue wait for the repair (sp-c4739e60-2185-49f5-a138-62c07ffea022)?
+
+**Rejected.** To add it to sp-25a76bc4-79d3-4c9a-9e40-8b10a3ec013a: that issue may be under way, and this one needs no move. To go on without it: this issue has a person work without a connection and come back.
+
+**Decision.** It waits. The repair comes after sp-25a76bc4-79d3-4c9a-9e40-8b10a3ec013a, whose rule it uses.
+
+Exact changes: `Blocked by` gains sp-c4739e60-2185-49f5-a138-62c07ffea022.
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -77,3 +87,4 @@ Actor of *The order that is taken back in the task list*: the same, 2026-12-30.
 Actor of *The findings of the first trial*: the same, 2026-12-30.
 Actor of *The numbers of the sheet before sharing*: the same, 2026-12-30.
 Actor of *Typing through the end of a sharing*: the same, 2026-12-30.
+Actor of *The page of an item made without a connection*: the same, 2026-12-30.
