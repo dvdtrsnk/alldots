@@ -16,6 +16,8 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.NewTask
+import cz.alldots.app.domain.NewTaskPlace
+import cz.alldots.app.domain.PlaceNewTask
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.TaskLists
@@ -74,7 +76,9 @@ internal class TasksDependencies(
     /** The members of a space, to put names to the assignees. */
     val directoryOf: (String) -> SpaceDirectory? = { null },
     val lastingIds: LastingIds = LastingIds.Unchanged,
-)
+) {
+    val placeNew = PlaceNewTask(catalog, tenants, lastingIds)
+}
 
 /**
  * The Tasks screen: one list for every start ([TasksStart]). The tab decides what is asked of the server; the filter,
@@ -625,7 +629,7 @@ class TasksViewModel internal constructor(
         viewModelScope.launch {
             val projectId = action.projectId?.let { dependencies.lastingIds.of(it) }
             // A tree read since the server's answer knows the project by the server's id alone.
-            val place = dependencies.placeOfNew(projectId, shown) { catalog }
+            val place = dependencies.placeNew(projectId, shown) { catalog.tree }
             ensureActive()
             val tenant = when (place) {
                 is NewTaskPlace.Known -> place.tenant

@@ -21,7 +21,9 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
@@ -90,6 +92,8 @@ class MergedCatalogRepositoryTest {
         val space = Regex("^/api/spaces/([^/]+)/api/").find(path)?.groupValues?.get(1)
         if (path.endsWith("/api/schema")) beforeSchema()
         if (space == null && path.endsWith("/query") && ++personalPages == 2) beforeSecondPage()
+        // What a query of a space answers is what it held when the query arrived, however late it goes out.
+        val asked = space?.takeIf { path.endsWith("/query") }?.let { inSpace[it] }
         if (space != null && path.endsWith("/query")) beforeSpaceQuery()
         val failure = broken?.takeIf { space == SPACE_A && it.hits(path) }
         when {
@@ -108,7 +112,7 @@ class MergedCatalogRepositoryTest {
                 when {
                     space == null -> personal
                     broken?.secondPage == true && space == SPACE_A -> page(project("s", "S"), next = "2")
-                    else -> inSpace.getValue(space)
+                    else -> requireNotNull(asked)
                 },
             )
             else -> json("{}", HttpStatusCode.NotFound)
@@ -379,6 +383,28 @@ class MergedCatalogRepositoryTest {
 
             assertNull(tree().node("below"), name)
         }
+    }
+
+    @Test fun `a slower, older read does not replace what a newer one remembered`() = runTest {
+        shared = listOf(shared(SPACE_A, "s"))
+        inSpace[SPACE_A] = page(project("s", "Shared"), project("old", "Old", "s"))
+        val arrived = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        beforeSpaceQuery = {
+            if (arrived.complete(Unit)) release.await()
+        }
+        val older = async { tree() }
+        arrived.await()
+        inSpace[SPACE_A] = page(project("s", "Shared"), project("new", "New", "s"))
+        tree()
+        release.complete(Unit)
+        older.await()
+        failing = setOf(SPACE_A)
+
+        val tree = tree()
+
+        assertEquals("New", tree.node("new")?.title)
+        assertNull(tree.node("old"))
     }
 
     @Test fun `an answer that comes after the session changed is not remembered for the next one`() = runTest {

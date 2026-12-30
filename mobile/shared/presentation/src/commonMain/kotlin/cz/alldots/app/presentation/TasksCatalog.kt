@@ -19,7 +19,7 @@ import kotlinx.coroutines.CancellationException
 /** The projects the filter sheet offers, and every project as the tree that says what lies below each. */
 internal class TasksCatalog(val projects: List<ProjectRef> = emptyList(), val tree: ProjectTree? = null) {
     /** The shared spaces the person can only read. */
-    val viewerSpaces: Set<String> = tree?.let { all ->
+    private val viewerSpaces: Set<String> = tree?.let { all ->
         all.ids.mapNotNull { all.node(it) }.filter { it.readOnly }.mapNotNullTo(mutableSetOf()) { it.tenant.spaceId }
     }.orEmpty()
 

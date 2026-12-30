@@ -12,6 +12,9 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
 
+/** The [items] a read of the projects answered; [asked] is the moment it was sent. */
+internal class RememberedProjects(val asked: Int, val items: List<ItemDto>)
+
 /**
  * What the device remembers of one tenant, for one signed-in session and one membership of its space. The screens and
  * the warm-up use it from their own threads, so each part is an atomic reference to a value that never changes.
@@ -31,8 +34,8 @@ internal class TenantState(api: AuthenticatedApi) {
     /** The next moment of this tenant, which orders the reads and the changes of [copies]. */
     fun moment(): Int = moments.incrementAndFetch()
 
-    /** The projects last read of a space, `null` before its first read. */
-    val projects = AtomicReference<List<ItemDto>?>(null)
+    /** The projects of a space as the latest read asked for them, `null` before the first one. */
+    val projects = AtomicReference<RememberedProjects?>(null)
 
     /** The options of a select property that the space has, by database key and property key. */
     val options = AtomicReference<Map<Pair<String, String>, List<PropertyOption>>>(emptyMap())

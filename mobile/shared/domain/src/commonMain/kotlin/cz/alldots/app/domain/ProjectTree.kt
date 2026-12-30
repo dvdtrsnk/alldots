@@ -45,6 +45,10 @@ data class ProjectNode(
 /** The tenant the project lives in. */
 val ProjectRef.tenant: Tenant get() = tenantOf(spaceId)
 
+/** Why a project that [this], the tree just read or `null` without one, does not hold cannot be used. */
+fun ProjectTree?.failureOfMissing(): FailureKind =
+    if (this == null || unanswered.isNotEmpty()) FailureKind.UNAVAILABLE else FailureKind.NOT_FOUND
+
 /** A space whose projects were not read is not known to hold none, so nothing is offered for it. */
 suspend fun CatalogRepository.projectsOf(tree: ProjectTree, space: Tenant): RepositoryResult<List<ProjectRef>> =
     if (space in tree.unread) RepositoryResult.Failure(FailureKind.UNAVAILABLE) else projects()

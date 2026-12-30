@@ -98,6 +98,7 @@ internal class MergedCatalogRepository(
         val epochs = spaces.associateWith { reads.epochOf(it) }
         // Taken before the reads are sent, so an answer that comes after a change is not remembered past it.
         val before = spaces.associateWith { states.of(it) }
+        val moments = before.mapValues { it.value.moment() }
         val read = readProjects(listOf<Tenant>(Tenant.Personal) + spaces)
         return read.getValue(Tenant.Personal).map { own ->
             tenants.learn(own.map { it.id }, Tenant.Personal, asked)
@@ -110,9 +111,9 @@ internal class MergedCatalogRepository(
             val theirs = kept.map { project ->
                 val tenant = Tenant.Space(project.space.id)
                 val found = (read.getValue(tenant) as? RepositoryResult.Content)?.value
-                if (found != null) before.getValue(tenant).projects.store(found)
+                if (found != null) before.getValue(tenant).remember(moments.getValue(tenant), found)
                 tenants.learn(found.orEmpty().map { it.id } + project.id, tenant, asked)
-                SpaceProjects(project, fresh = found != null, found ?: states.of(tenant).projects.load())
+                SpaceProjects(project, fresh = found != null, found ?: states.of(tenant).projects.load()?.items)
             }
             val answered = theirs.filter { it.fresh }.mapTo(mutableSetOf<Tenant>()) { it.tenant }
             val remembered = theirs.filter { it.items != null }.map { it.tenant }
@@ -122,6 +123,11 @@ internal class MergedCatalogRepository(
                 unanswered = spaces.toSet<Tenant>() - answered,
             )
         }
+    }
+
+    /** Keeps [items], unless a read sent after the one [asked] then has answered already. */
+    private fun TenantState.remember(asked: Int, items: List<ItemDto>) = projects.change { kept ->
+        kept?.takeIf { it.asked > asked } ?: RememberedProjects(asked, items)
     }
 
     /** The projects of one shared tenant: [items] just read when [fresh], else remembered, `null` when never read. */
