@@ -107,6 +107,25 @@ the thread of this issue: it is a line in the handover with its reason.
 - Task, step 5: `````The controller decided these: a person,````` became
   `````The controller decided these limits itself: a person,`````
 
+## An issue this one does not wait for (2026-12-30, request 189)
+
+**Question.** The trial by hand found that a repeating task of a shared project leaves the offline lists after another item was moved out. It became sp-71dc7fe4-e709-445b-aac2-ad81466263f5, an issue of this epic. Does this issue wait for it?
+
+**Rejected.** Waiting: nothing is lost on the server, nobody sees what they may not, and the next read online brings the task back.
+
+**Decision.** The controller decided that it does not wait and names the issue as open. sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d waits for it. The places of this record that ask for every issue of the epic or every finding to be closed name the exception.
+
+**Exact changes**
+
+- Context: `````**Start:** when every other issue of the epic is closed.````` became
+  `````**Start:** when every issue it is blocked by is closed. sp-71dc7fe4-e709-445b-aac2-ad81466263f5 is not one of them: it may still be open, and the handover names it.`````
+- Task, step 6: `````When no issue of step 5 is open, write the handover: the result per point with its evidence, the reviews, the limits.````` became
+  `````When no issue of step 5 is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5, which this issue does not wait for, write the handover: the result per point with its evidence, the reviews, the limits, and sp-71dc7fe4-e709-445b-aac2-ad81466263f5 by name with its state.`````
+- Acceptance criteria: `````- Every finding is an approved issue that blocks this one, or a limit with its reason in the handover.````` became
+  `````- Every finding is an approved issue that blocks this one, or a limit with its reason in the handover. The one exception is sp-71dc7fe4-e709-445b-aac2-ad81466263f5, which blocks sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d instead.`````
+- Acceptance criteria: `````- With this issue closed, no issue of the epic is open and````` became
+  `````- With this issue closed, no issue of the epic is open but sp-71dc7fe4-e709-445b-aac2-ad81466263f5, if it is not closed by then, and`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26.
@@ -116,3 +135,5 @@ Actor of *The hand trial and what could not be tried*: the same, 2026-12-28.
 Actor of *Limits the controller decided, and rows proved by a test*: the same, 2026-12-29.
 
 Actor of *Fifteen more limits*: the same, 2026-12-29.
+
+Actor of *An issue this one does not wait for*: the same, 2026-12-30.
