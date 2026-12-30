@@ -663,7 +663,9 @@ An item the server says is gone from a space leaves everything the device keeps 
 (`OfflineStore.removeItem`, under one hold of the store's lock), on a frame that says the item was deleted and on a `404` of
 `GET /api/items/:id` of a listed space, whoever sent it. The kept answers to requests about the item go; every other
 kept answer of the space is corrected in place (`leftWithout`): the array elements that are the item and the fields
-whose value is the item are taken out
+whose value is the item are taken out. A `seriesId` names an item only beside `kind: "event"`, the repeating Event: the
+series of a task is no item. The fields directly in `properties` name none, whatever their key, so the `properties` of
+an item are never taken for the gone one, and the `arguments` of an approval request are not looked into
 (the `outcome` of a trace stays and loses only its `id` and `title`), in a list an element with no
 item id of its own that names it as a task or a person goes too, while one with its own id stays and loses only that
 reference and the name, and an answer that
@@ -681,7 +683,9 @@ named is asked about after each connect and after a `spaces` frame, behind the s
 catch-up names, or all the device keeps of a space whose changes it could not tell. The stale kept lists that show one
 of them are read again together, the one kept last first, and each item no answer read since shows is then read once by
 `GET /api/items/:id`; a read without a connection, a `5xx` or a `429` decides nothing and the item is asked about at the
-next connect. Items of a lost project and mail the device keeps as mail are not asked about; an item that only a
+next connect. An id counts as an item where `leftWithout` counts it: not the series of a task, not a value directly in
+`properties`, not one in the `arguments` of an approval request. Items of a lost project and mail the device keeps as
+mail are not asked about; an item that only a
 relation names is asked about whatever its database; health records, mail and a lost or returned project
 are removed or moved by their own paths.
 Reads made inside `AuthenticatedApi.batched` (the warm-up's task lists, calendar windows and agenda page, and a shared

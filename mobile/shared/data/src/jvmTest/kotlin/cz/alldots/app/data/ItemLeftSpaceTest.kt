@@ -56,6 +56,7 @@ private enum class LeavingFate { DELETED, MOVED_OUT, MOVED_TO_PROJECT, MOVED_HOM
 private enum class LeavingDelivery { LIVE_FRAME, MISSED_FRAME, APP_NOT_RUNNING }
 
 private const val NAMING = "11111111-0000-4000-8000-0000000000dd"
+private const val SERIES = "11111111-0000-4000-8000-0000000000ee"
 
 /** An id a kept mail answer carries in [field], and whether it is still asked about as an item of its own. */
 private class MailAnswerId(val field: String, val asked: Boolean, number: Int) {
@@ -694,6 +695,25 @@ internal class ItemLeftSpaceTest {
             }
         }
 
+    @Test fun `an id in the arguments of a kept approval is not asked about`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val approval = "/api/approval-requests/$NAMING"
+        server.answers = mapOf(
+            approval to """{"id":"$NAMING","arguments":{"itemId":"$OTHER"},"breaksLinks":[{"itemId":"$ITEM"}]}""",
+        )
+        val (device, session) = connectedDevice(server) { it.at(SPACE_A).send(HttpMethod.Get, approval) }
+        try {
+            server.requests.clear()
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            server.settled()
+
+            assertEquals(1, server.reads(), "${server.requests}")
+            assertEquals(0, server.reads(OTHER), "${server.requests}")
+        } finally {
+            device.end()
+        }
+    }
+
     @Test fun `an id the device made up is not asked about, before and after its item is created`() =
         runBlocking<Unit> {
             for (created in listOf(false, true)) {
@@ -760,6 +780,87 @@ internal class ItemLeftSpaceTest {
                 device.end()
             }
         }
+
+    private fun repeatingTask(id: String, assignee: String) =
+        """{"id":"$id","databaseId":"db-tasks","properties":{"name":"Water the plants","state":"open",""" +
+            """"seriesId":"$SERIES","assignee":"$assignee"},"relations":{},"links":{}}"""
+
+    @Test fun `a repeating task stays in the offline lists after another item left the project`() =
+        runBlocking<Unit> {
+            val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+            val mine = repeatingTask(CHILD, "me")
+            val others = repeatingTask(NAMING, "somebody-else")
+            val query = listsOf(LeavingKind.TASK).first()
+            server.answers = mapOf(
+                query.path to """{"items":[$mine,$others],"nextCursor":null}""",
+                "/api/items/$CHILD" to mine,
+                "/api/items/$NAMING" to others,
+            )
+            val (device, session) = connectedDevice(server) { kept ->
+                kept.at(SPACE_A).send(query)
+                listOf(CHILD, NAMING).forEach { kept.at(SPACE_A).send(HttpMethod.Get, "/api/items/$it") }
+                kept.at(SPACE_A).send(ownRead)
+            }
+            try {
+                server.fate = LeavingFate.MOVED_OUT
+                server.reset = true
+                server.reconnect(session)
+                device.dropped()
+                server.settled()
+                device.socket.stopAndJoin()
+                server.down = true
+
+                assertEquals(0, server.reads(SERIES), "${server.requests}")
+                val space = device.at(SPACE_A)
+                assertEquals(server.answers.getValue(query.path), space.send(query).text())
+                assertEquals(mine, space.send(HttpMethod.Get, "/api/items/$CHILD").text())
+                assertEquals(others, space.send(HttpMethod.Get, "/api/items/$NAMING").text())
+            } finally {
+                device.end()
+            }
+        }
+
+    @Test fun `a deleted repeating event leaves with its days and its changed day stays`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.EVENT).also(servers::add)
+        val changed = """{"id":"$CHILD","databaseId":"db-events","properties":{"name":"Moved standup",""" +
+            """"seriesId":"$ITEM"},"relations":{},"links":{}}"""
+        val repeating = """{"id":"$ITEM","databaseId":"db-events","properties":{"name":"Standup"},""" +
+            """"relations":{},"links":{}}"""
+        val query = listsOf(LeavingKind.EVENT).first()
+        val timeline = listsOf(LeavingKind.EVENT).last()
+        val entry = { id: String, title: String ->
+            """{"kind":"event","id":"$id","seriesId":"$ITEM","title":"$title"}"""
+        }
+        server.answers = mapOf(
+            query.path to """{"items":[$repeating,$changed],"nextCursor":null}""",
+            timeline.path to
+                """{"items":[${entry("$ITEM@2026-12-01", "Standup")},${entry(CHILD, "Moved standup")}]}""",
+            "/api/items/$CHILD" to changed,
+        )
+        val (device, session) = connectedDevice(server) { kept ->
+            val space = kept.at(SPACE_A)
+            space.send(query)
+            space.send(timeline)
+            space.send(ownRead)
+            space.send(HttpMethod.Get, "/api/items/$CHILD")
+        }
+        try {
+            server.fate = LeavingFate.DELETED
+            session.send(Frame.Text(frameOf(LeavingKind.EVENT, LeavingFate.DELETED)))
+            device.dropped()
+            server.settled()
+            device.socket.stopAndJoin()
+            server.down = true
+
+            val space = device.at(SPACE_A)
+            assertEquals("""{"items":[$changed],"nextCursor":null}""", space.send(query).text())
+            assertEquals("""{"items":[]}""", space.send(timeline).text())
+            assertTrue(space.send(ownRead).unavailable())
+            assertEquals(changed, space.send(HttpMethod.Get, "/api/items/$CHILD").text())
+        } finally {
+            device.end()
+        }
+    }
 
     private fun frameOf(kind: LeavingKind, fate: LeavingFate): String = if (fate == LeavingFate.DELETED) {
         """{"spaceId":"$SPACE_A","type":"invalidate","scope":"item","databaseId":"db-${kind.database}",""" +
