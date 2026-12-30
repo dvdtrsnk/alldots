@@ -35,6 +35,31 @@ refused ones never. Decided by the controller; the case of the `outcome` is the 
 - An acknowledged write of a deleted item is not laid over a kept answer any more, and an unsent one still waits.
 - A `404` for an item the device made and has not sent`````
 
+## Names with no id beside them (2026-12-30, request 186)
+
+**Question.** The Task says that a gone item leaves everything the device keeps of the space. The server sends some names
+with no id beside them: `eventName` and `lastEventName` of a task state (`EventTaskState`), and the name of a speaker
+rendered into the summary of a recording (`renderMeetingNotes`). The client corrects a kept answer by the id, so it
+cannot find them.
+
+**Rejected.** An id beside each name in the server's answer: the server is out of scope.
+
+**Decision.** Such a name stays until its answer is read again, and the removal marks that answer stale. A limit accepted
+by the controller, on the implementer's request.
+
+**Exact changes**
+
+- Task, first paragraph: `````It holds for every item of a space the server can name, whatever its database.````` became
+  `````It holds for every item of a space the server can name, whatever its database. The one exception is a name the server sends with no id beside it (*Out of scope*): it stays in the answer, and the removal marks that answer stale.`````
+- Out of scope: `````- A link or mention inside the text of another page.````` became
+  `````- A link or mention inside the text of another page.
+- A name the server sends with no id beside it (`eventName` and `lastEventName` of a task state, a speaker name rendered into the summary of a recording): it stays until that answer is read again. The answer is marked stale by the removal, so that opening the list online reads it again.`````
+- Acceptance criteria: `````holds its title or text; both lists still answer````` became
+  `````holds its title or text, but for a name with no id beside it (*Out of scope*); both lists still answer`````
+- Acceptance criteria: `````keep all their rows without that name, and no kept answer holds it.````` became
+  `````keep all their rows without that name, and no kept answer holds it, but for a name with no id beside it (*Out of scope*). An answer that still holds such a name is stale after the removal: opening its list online reads it again, and the name is gone.`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-30.
+Actor of *Names with no id beside them*: the same, 2026-12-30.
