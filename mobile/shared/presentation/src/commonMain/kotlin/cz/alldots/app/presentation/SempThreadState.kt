@@ -229,6 +229,9 @@ sealed interface SempThreadEffect {
 
     data class OpenItem(val itemId: String, val databaseKey: String?, val spaceId: String? = null) : SempThreadEffect
 
+    /** The item's own page, where the changes a reply made to it are marked. */
+    data class ShowChanges(val itemId: String, val databaseKey: String?, val spaceId: String? = null) : SempThreadEffect
+
     data object OpenApprovals : SempThreadEffect
 
     data object OpenStatus : SempThreadEffect

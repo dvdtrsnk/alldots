@@ -116,7 +116,7 @@ class SempThreadViewModel internal constructor(
             is SempThreadAction.Open.Change -> openItem(action.itemId, action.databaseKey)
             is SempThreadAction.Open.Review -> {
                 changeMarks.show(action.messageId, action.itemId)
-                SempThreadEffect.OpenItem(action.itemId, action.databaseKey, action.spaceId)
+                SempThreadEffect.ShowChanges(action.itemId, action.databaseKey, action.spaceId)
             }
             SempThreadAction.Open.Approvals -> SempThreadEffect.OpenApprovals
             SempThreadAction.Open.Status -> SempThreadEffect.OpenStatus

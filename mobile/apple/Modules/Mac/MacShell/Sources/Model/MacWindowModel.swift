@@ -121,6 +121,14 @@ extension MacWindowModel {
         }
     }
 
+    public func showPage(_ destination: MacDestination) {
+        closePeek()
+        if showsOnePanel, isPanelOpen { closePanel() }
+        // The same item's page stays, however it was opened.
+        if let itemId = destination.itemId, activeTab.pages.current.destination.itemId == itemId { return }
+        open(destination, .current)
+    }
+
     public func goBack() { change(activeTabId) { $0.pages.goBack() } }
 
     public func goForward() { change(activeTabId) { $0.pages.goForward() } }

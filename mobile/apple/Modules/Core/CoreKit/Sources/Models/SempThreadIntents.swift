@@ -53,6 +53,8 @@ public enum SempThreadEffect: Equatable, Sendable {
     /// A run of the space `spaceId`, or one of the person's own.
     case openRun(runId: String, messageId: String?, spaceId: String?)
     case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
+    /// The item's own page, where the changes a reply made to it are marked.
+    case showChanges(itemId: String, databaseKey: String?, spaceId: String? = nil)
     case openApprovals
     case openStatus
     case openHistory

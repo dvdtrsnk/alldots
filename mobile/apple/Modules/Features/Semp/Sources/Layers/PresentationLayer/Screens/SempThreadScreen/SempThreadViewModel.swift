@@ -51,7 +51,8 @@ private extension SempThreadViewModel {
         switch effect {
         case .openRun(let runId, let messageId, let spaceId):
             router.showRun(runId: runId, messageId: messageId, spaceId: spaceId)
-        case .openItem(let itemId, let databaseKey, let spaceId):
+        case .openItem(let itemId, let databaseKey, let spaceId),
+             .showChanges(let itemId, let databaseKey, let spaceId):
             router.showItem(itemId: itemId, databaseKey: databaseKey, spaceId: spaceId)
         case .openApprovals: router.showApprovals()
         case .openStatus: router.showStatus()

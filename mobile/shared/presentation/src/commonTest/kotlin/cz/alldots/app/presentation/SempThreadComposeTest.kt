@@ -165,7 +165,7 @@ class SempThreadComposeTest : MainDispatcherTest() {
         vm.onAction(SempThreadAction.Revert("a1"))
         runCurrent()
 
-        assertEquals(listOf<SempThreadEffect>(SempThreadEffect.OpenItem("i1", "tasks", null)), effects)
+        assertEquals(listOf<SempThreadEffect>(SempThreadEffect.ShowChanges("i1", "tasks", null)), effects)
         assertEquals(listOf("a1"), chats.reverts)
         assertEquals(SempUndo(SempUndoPhase.UNDONE, 1), vm.state.value.entries.first { it.id == "a1" }.undo)
         assertTrue(vm.state.value.entries.first { it.id == "a1" }.changes.single().reverted)

@@ -258,6 +258,7 @@ final class SempEffectsTests: XCTestCase {
         await page.check(model, [
             (.openRun(runId: "r", messageId: nil, spaceId: nil), .open(.semp(.run(id: "r", messageId: nil)), .current)),
             (.openItem(itemId: "i", databaseKey: "tasks"), .open(.item(id: "i", databaseKey: "tasks"), .peek)),
+            (.showChanges(itemId: "i", databaseKey: "tasks"), .showPage(.item(id: "i", databaseKey: "tasks"))),
             (.openApprovals, .open(.semp(.approvals), .current)), (.openStatus, .open(.semp(.status), .current)),
             (.openHistory, .open(.semp(.chats), .current))
         ])

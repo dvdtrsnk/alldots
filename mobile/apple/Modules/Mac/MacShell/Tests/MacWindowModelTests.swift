@@ -20,6 +20,17 @@ final class MacWindowModelTests: XCTestCase {
         XCTAssertFalse(window.canGoForward)
     }
 
+    func testShowingAPageClosesThePeekAndKeepsThePageOfTheSameItem() {
+        let window = window(.inbox)
+        window.open(.collectionItem(id: "n", databaseKey: nil))
+        window.open(.item(kind: .task, id: "t"), .peek)
+        window.showPage(.collectionItem(id: "n", databaseKey: "notes", spaceId: "s"))
+        XCTAssertNil(window.activeTab.peek)
+        XCTAssertEqual(history(window), [.inbox, .collectionItem(id: "n", databaseKey: nil)])
+        window.showPage(.item(kind: .task, id: "t"))
+        XCTAssertEqual(history(window), [.inbox, .collectionItem(id: "n", databaseKey: nil), .item(kind: .task, id: "t")])
+    }
+
     func testAPageThatLeavesIsNotGoneBackToAndTheFirstOneLeavesTheStartPage() {
         let window = window(.inbox)
         window.open(.project(id: "p"))
