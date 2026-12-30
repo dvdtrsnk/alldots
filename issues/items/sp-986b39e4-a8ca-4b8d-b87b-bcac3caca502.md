@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-986b39e4-a8ca-4b8d-b87b-bcac3caca502"
 title: "[shared-spaces-13 23/23] The owner of a shown health record sees its files once"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-30T09:14:49.135Z"
-updatedAt: "2026-12-30T09:22:01.660Z"
-closedAt: null
+updatedAt: "2026-12-30T10:05:59.278Z"
+closedAt: "2026-12-30T10:05:59.278Z"
 source: null
 approval: {"specSha256":"f88cf335d7b964b54e6f205a23878d8817404a18130ee90299e47d2af72369ff","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-30T09:22:01.660Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"01ce366026965098df15b9590cae04f4c298255d","at":"2026-12-30T10:05:59.278Z"}
 ---
 **Blocked by:** none
 
