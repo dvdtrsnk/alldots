@@ -6,6 +6,7 @@ import cz.alldots.app.domain.LoadSempReview
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RevertSempChanges
 import cz.alldots.app.domain.SempChangeKind
+import cz.alldots.app.domain.SempReverts
 import cz.alldots.app.domain.SempReview
 import cz.alldots.app.domain.SempReviewMark
 import cz.alldots.app.domain.note.NoteDocument
@@ -71,12 +72,16 @@ class SempReviewViewModel internal constructor(
     private val itemId: String,
     private val loadReview: LoadSempReview,
     private val revertChanges: RevertSempChanges,
+    reverts: SempReverts,
 ) : ScreenViewModel<SempReviewState, SempReviewAction, SempReviewEffect>(SempReviewState()) {
     private var loadJob: Job? = null
     private var review: SempReview? = null
 
     init {
         load()
+        viewModelScope.launch {
+            reverts.notices.collect { if (it.messageId == messageId) revertedElsewhere(it.conflicts) }
+        }
     }
 
     override fun onAction(action: SempReviewAction) {
@@ -123,6 +128,13 @@ class SempReviewViewModel internal constructor(
             // The page shows the outcome; marks of changes that are gone would mislead.
             if (reverted.conflicts.isEmpty()) leave()
         }
+    }
+
+    /** The chat beside this page took the reply back; a revert asked for here ends by itself. */
+    private fun revertedElsewhere(conflicts: Int) {
+        if (state.value.reverting || state.value.reverted) return
+        update { it.copy(reverted = true, canRevert = false, conflicts = conflicts) }
+        if (conflicts == 0) leave()
     }
 
     private fun leave() {

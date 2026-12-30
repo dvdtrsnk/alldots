@@ -23,6 +23,7 @@ import cz.alldots.app.domain.RevertSempChanges
 import cz.alldots.app.domain.SempApprovalTenants
 import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempRepository
+import cz.alldots.app.domain.SempReverts
 import cz.alldots.app.domain.SempRunRepository
 import cz.alldots.app.domain.SempStatusRepository
 import cz.alldots.app.domain.SendSempMessage
@@ -58,6 +59,8 @@ class SempViewModelFactory(
     private val now: () -> Instant = { Clock.System.now() },
     private val tenants: ItemTenants = ItemTenants(),
 ) {
+    private val reverts = SempReverts()
+
     private fun approvalFlow() = SempApprovalFlow(DecideSempApproval(approvals), GetSempApproval(approvals))
 
     /**
@@ -84,7 +87,7 @@ class SempViewModelFactory(
                 SendSempMessage(chats),
                 RetrySempReply(chats),
                 RegenerateSempReply(chats),
-                RevertSempChanges(chats),
+                RevertSempChanges(chats, reverts),
                 tasks,
             )
         val origin = SempThreadOrigin(
@@ -106,7 +109,7 @@ class SempViewModelFactory(
     }
 
     fun reviewViewModel(messageId: String, itemId: String): SempReviewViewModel =
-        SempReviewViewModel(messageId, itemId, LoadSempReview(chats), RevertSempChanges(chats))
+        SempReviewViewModel(messageId, itemId, LoadSempReview(chats), RevertSempChanges(chats, reverts), reverts)
 
     fun chatsViewModel(): SempChatsViewModel = SempChatsViewModel(
         SempChatsReads(ListSempThreads(chats), ListSempApprovals(approvals), CountSempApprovals(approvals)),

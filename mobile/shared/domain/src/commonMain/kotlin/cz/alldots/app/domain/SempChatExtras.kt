@@ -1,6 +1,9 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.FailureKind
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 /** The largest file a message takes, which is what the server takes. */
 const val SEMP_MAX_FILE_BYTES: Long = 100L * 1024 * 1024
@@ -167,7 +170,26 @@ class LoadSempReview(private val repository: SempRepository) {
         repository.review(messageId, itemId)
 }
 
+/** The reply [messageId] was taken back; [conflicts] counts the items left as they are. */
+data class SempRevertNotice(val messageId: String, val conflicts: Int)
+
+/** Tells every screen that shows a reply's changes when they are taken back on another one. */
+class SempReverts {
+    private val flow = MutableSharedFlow<SempRevertNotice>(extraBufferCapacity = 8)
+    val notices: SharedFlow<SempRevertNotice> = flow.asSharedFlow()
+
+    internal fun tell(notice: SempRevertNotice) {
+        flow.tryEmit(notice)
+    }
+}
+
 /** Takes back every change of the reply [messageId]. */
-class RevertSempChanges(private val repository: SempRepository) {
-    suspend operator fun invoke(messageId: String): RepositoryResult<SempRevertResult> = repository.revert(messageId)
+class RevertSempChanges(private val repository: SempRepository, private val reverts: SempReverts) {
+    suspend operator fun invoke(messageId: String): RepositoryResult<SempRevertResult> {
+        val result = repository.revert(messageId)
+        if (result is RepositoryResult.Content) {
+            reverts.tell(SempRevertNotice(messageId, result.value.conflicts.size))
+        }
+        return result
+    }
 }

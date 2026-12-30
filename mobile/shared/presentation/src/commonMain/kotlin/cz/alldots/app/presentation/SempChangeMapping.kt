@@ -25,7 +25,8 @@ internal fun SempChange.toCard(reverted: Boolean) = SempChangeCard(
     label = label,
     active = active,
     spaceId = tenant?.spaceId,
-    reviewable = reviewable,
+    // Taken back, there is nothing left to mark on the page.
+    reviewable = reviewable && !reverted,
     reverted = reverted,
 )
 

@@ -113,6 +113,24 @@ class SempReviewViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a revert made in the chat closes the review of that reply only`() = runTest(dispatcher) {
+        val chats = FakeSempRepository().apply { reviewAnswer = RepositoryResult.Content(review()) }
+        val factory = sempFactory(chats)
+        val same = factory.reviewViewModel("a1", "i1")
+        val other = factory.reviewViewModel("a2", "i1")
+        val closed = effectsOf(same)
+        val untouched = effectsOf(other)
+        runCurrent()
+
+        factory.reviewViewModel("a1", "i1").also { runCurrent() }.onAction(SempReviewAction.Revert)
+        runCurrent()
+
+        assertEquals(1, closed.size)
+        assertTrue(untouched.isEmpty())
+        same.close()
+        other.close()
+    }
+
     @Test fun `a revert with conflicts stays and counts them`() = runTest(dispatcher) {
         val chats = FakeSempRepository().apply {
             reviewAnswer = RepositoryResult.Content(review())
