@@ -180,4 +180,6 @@ data class ItemState(
     val refusal: LockRefusal? = null,
     /** The pages ended sharings left at a person or company of the person's own. */
     val returnedPages: List<ReturnedPage> = emptyList(),
+    /** The page shows what a reply changed in its text, so it is drawn where the changes can be marked. */
+    val changesMarked: Boolean = false,
 )

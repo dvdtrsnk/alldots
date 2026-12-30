@@ -4741,6 +4741,22 @@
         }
       }
     },
+    "semp.review.undo" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vrátit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Undo"
+          }
+        }
+      }
+    },
     "semp.run.approvals.done" : {
       "localizations" : {
         "cs" : {

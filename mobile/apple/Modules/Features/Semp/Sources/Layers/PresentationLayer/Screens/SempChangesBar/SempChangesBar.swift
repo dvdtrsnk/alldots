@@ -77,8 +77,9 @@ private extension SempChangesBar {
         } else if state.isReverted {
             Text("semp.change.reverted", bundle: .module).font(.subheadline).foregroundStyle(.secondary)
         } else if state.canRevert {
-            Button { viewModel.send(.revert) } label: { Text("semp.undo.action", bundle: .module) }
+            Button { viewModel.send(.revert) } label: { Text("semp.review.undo", bundle: .module) }
                 .buttonStyle(.bordered)
+                .fixedSize()
                 .accessibilityIdentifier(SempIdentifiers.reviewUndo)
         }
     }

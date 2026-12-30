@@ -208,6 +208,7 @@ class SpaceContentSDK internal constructor(
             own = Tenant.Space(spaceId),
             personalLinks = shared.personalLinks,
             choices = projectChoices,
+            changeMarks = changeMarks,
         ),
     )
 

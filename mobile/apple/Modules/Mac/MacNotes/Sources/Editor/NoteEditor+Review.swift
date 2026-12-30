@@ -75,10 +75,10 @@ extension NoteEditor {
                 ),
                 .removed
             )
+            // The marker stands left of the text, where the markers of the other rows do.
+            let x = left - marker(ofRemoved: block).size().width
             removedText(block).draw(
-                with: NSRect(
-                    x: left, y: y + removedGap, width: textView.bounds.width - left, height: height - removedGap
-                ),
+                with: NSRect(x: x, y: y + removedGap, width: textView.bounds.width - x, height: height - removedGap),
                 options: [.usesLineFragmentOrigin]
             )
             y += height
@@ -97,15 +97,19 @@ extension NoteEditor {
         return (bounds.height + removedGap * 2).rounded(.up)
     }
 
-    private func removedText(_ block: NoteEditorBlock) -> NSAttributedString {
+    private func marker(ofRemoved block: NoteEditorBlock) -> NSAttributedString {
         let marker = switch block.type {
         case .bullet: "\u{2022}  "
         case .todo: block.done ? "\u{2611}  " : "\u{2610}  "
         case .text, .heading1, .heading2, .heading3, .number, .quote, .page, .toggle: ""
         }
-        let text = NSMutableAttributedString(string: marker, attributes: [
+        return NSAttributedString(string: marker, attributes: [
             .font: style.font(block.type), .foregroundColor: MacColors.secondaryText
         ])
+    }
+
+    private func removedText(_ block: NoteEditorBlock) -> NSAttributedString {
+        let text = NSMutableAttributedString(attributedString: marker(ofRemoved: block))
         text.append(NSAttributedString(string: block.runs.map(\.text).joined(), attributes: [
             .font: style.font(block.type), .foregroundColor: MacColors.secondaryText,
             .strikethroughStyle: NSUnderlineStyle.single.rawValue

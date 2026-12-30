@@ -370,6 +370,7 @@ class HomeSDK(
                 personalLinks = shared.personalLinks,
                 returnedPages = shared.returnedPages,
                 choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves, shared.sharedCopies),
+                changeMarks = changeMarks,
             ),
         )
 

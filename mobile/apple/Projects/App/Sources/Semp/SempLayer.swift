@@ -40,6 +40,8 @@ struct SempLayer: View {
     @State private var bubbleFrame = CGRect.zero
     /// Set from the chat's opening until its closing animation ended.
     @State private var isChatOnScreen = false
+    /// The frame of the bar of changes in global coordinates, empty while no page shows changes.
+    @State private var changesBarFrame = CGRect.zero
 
     // MARK: - Body
     var body: some View {
@@ -97,12 +99,12 @@ private extension SempLayer {
 
     func changesBar(hidden: Bool) -> some View {
         SempScreenFactory.changesBar(makeModel: { composition.models.makeSempReview() })
-            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { frame in
-                hitRegion.changesBar = hidden || frame.height == 0 ? .null : frame
-            })
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { changesBarFrame = $0 })
             .padding(.bottom, Self.tabBarRoom)
             .opacity(hidden ? 0 : 1)
-            .onChange(of: hidden) { _, hidden in if hidden { hitRegion.changesBar = .null } }
+            .onChange(of: hidden || changesBarFrame.height == 0 ? .null : changesBarFrame, initial: true) { _, frame in
+                hitRegion.changesBar = frame
+            }
     }
 
     /// The source of the chat's zoom: the bubble's face, exactly where the bubble is, drawn while the chat is on
