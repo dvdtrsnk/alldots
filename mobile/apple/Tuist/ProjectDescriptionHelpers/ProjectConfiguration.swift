@@ -37,8 +37,8 @@ public enum AppVariant {
     public var key: String { self == .dev ? "dev" : "prod" }
     public var bundleId: String { self == .dev ? "\(ProjectConfiguration.appleBundleId).dev" : ProjectConfiguration.appleBundleId }
     public var displayName: String { self == .dev ? "\(ProjectConfiguration.appName) Dev" : ProjectConfiguration.appName }
-    /// The app icon: `AppIcon.icon` for production, and `AppIconDev` (the light mark) for the dev build, to tell the two
-    /// apart: a set of the iPhone app's `Assets.xcassets` and the Mac app's `AppIconDev.icon`.
+    /// The app icon: `AppIcon.icon` for production, and for the dev build `AppIconDev.icon`, the same icon under a
+    /// DEV badge.
     public var iconName: String { self == .dev ? "AppIconDev" : "AppIcon" }
     /// The `ServerEnvironment.key` the app signs in to until another one is chosen; empty means production.
     public var defaultServerEnvironment: String { self == .dev ? "development" : "" }

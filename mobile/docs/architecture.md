@@ -135,7 +135,7 @@ XCUITest bundle of the iPhone app on an iOS simulator.
 
 `apple/Projects/MacApp` and `apple/Modules/Mac/*` are the Mac app, with the same
 names, bundle ids and variants as the iPhone app
-(`docs/adr/2026-12-28-mobile-the-iphone-and-mac-apps-have-a-production-and-a-dev-variant.md`,
+(`docs/adr/2026-12-30-mobile-the-dev-variant-wears-the-production-icon-with-a-dev-badge.md`,
 `docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`).
 What this document says of Apple screens, routers, NavigatorUI and scenes is the
 iPhone and iPad app; the Mac app differs in this:

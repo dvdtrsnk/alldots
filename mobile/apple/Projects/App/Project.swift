@@ -127,7 +127,7 @@ let project = Project(
                 base: AlldotsProject.kotlinFrameworkScriptSettings
                     .merging([
                         // `variant.iconName`: `Resources/AppIcon.icon`, an Icon Composer file, for production and
-                        // the `AppIconDev` set of `Resources/Assets.xcassets` for the dev build.
+                        // `Resources/AppIconDev.icon` for the dev build.
                         "ASSETCATALOG_COMPILER_APPICON_NAME": .string(variant.iconName),
                         "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": "Entitlements/\(app)-iOS.entitlements",
                     ]) { _, new in new },

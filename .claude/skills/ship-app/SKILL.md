@@ -12,12 +12,12 @@ the production build reaches TestFlight, and `ship-app mac` does the same for th
 
 The iPhone app and the Mac app are each built in two variants from the same sources. The variant is chosen when the project is generated
 (`TUIST_ALLDOTS_VARIANT=dev tuist generate` in `mobile/apple/`; anything else is production). The decision is
-`docs/adr/2026-12-28-mobile-the-iphone-and-mac-apps-have-a-production-and-a-dev-variant.md`:
+`docs/adr/2026-12-30-mobile-the-dev-variant-wears-the-production-icon-with-a-dev-badge.md`:
 
 | | prod | dev |
 |---|---|---|
 | bundle id | `app.alldots` | `app.alldots.dev` |
-| name, icon | Alldots, `AppIcon.icon` (Icon Composer) | Alldots Dev, `AppIconDev` (light mark; a set of `Assets.xcassets`, on the Mac an `.icon`) |
+| name, icon | Alldots, `AppIcon.icon` (Icon Composer) | Alldots Dev, `AppIconDev.icon` (the production icon under a DEV badge) |
 | backend a fresh install signs in to | `api.alldots.app` | `api-dev.alldots.app` |
 | debug menu | hidden until the version label at the bottom of the profile sheet is tapped 7 times (on the Mac: the version in Settings, About), then kept shown (a preview build shows it too) | always shown |
 | distribution | TestFlight (App Store Connect) | iPhone: RoamRun OTA, Ad Hoc profile; Mac: a signed zip |
@@ -86,8 +86,8 @@ A mismatch stops the run. The iOS archive's `aps-environment` is development; th
   rejects; the script puts `/usr/bin` first for the export, so keep that.
 - Validation errors about the icon: the production icon is the Icon Composer file
   `mobile/apple/Projects/App/Resources/AppIcon.icon`;
-  the dev icon is `AppIconDev` in `mobile/apple/Projects/App/Resources/Assets.xcassets` (1024 px, opaque, no alpha), on the Mac
-  `mobile/apple/Projects/MacApp/Resources/AppIconDev.icon` with the same picture.
+  the dev icon is `AppIconDev.icon` beside it: a copy of the production icon with the layer `Assets/dev-badge.svg` on
+  top, so a change of the production icon is made in both.
 - `publish to RoamRun` with "OTA page answers ...": the script does not restart RoamRun, because that app is shared
   with the other threads' previews. Tell the user the OTA page is down and ask before you restart it.
 - An anchor not found in `version and signing`: the project files changed shape; update the regex in the script,
