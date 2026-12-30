@@ -214,7 +214,11 @@ class AuthenticatedApi(
     internal val moves: KeptMoves get() = offline?.store?.moves ?: personal.ownMoves
     private val ownMoves = KeptMoves()
 
-    /** Each item the device learns to be in another tenant, and again each time a read is told so. */
+    /**
+     * Each item the device learns to be in another tenant, and again each time a read that went out after that is told
+     * so. A read that goes after the item itself, as those of a page's text and of a note's editor do, tells no known
+     * move again; an editor opened later at the address the item left tells it once ([MovedItemReads]).
+     */
     val movedItems: Flow<MovedItem> get() = moves.items
 
     /**
@@ -372,6 +376,7 @@ class AuthenticatedApi(
         val request = ApiRequest(
             method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId, shown, readsOnly,
             awaitsAnswer,
+            followsItem = currentCoroutineContext()[AsksWhereMovedKey] != null,
         )
         val queued = QueuedRoute.of(method, path)?.takeIf { it.accepts(body) }
         val layer = offline
@@ -398,6 +403,7 @@ class AuthenticatedApi(
         val layer = offline
         return when {
             layer == null -> transmit(session, request)
+            currentCoroutineContext()[FromTheDeviceKey] != null -> layer.kept(session, request)
             OfflineRoutes.keeps(request.method, request.path, request.space) ->
                 layer.read(session, request) { transmit(session, it) }
             else -> layer.passOn(session, request) { transmit(session, it) }
@@ -487,6 +493,7 @@ class AuthenticatedApi(
      * before it is returned, so what the device kept of a space the person lost is gone by the time the caller sees it.
      */
     private suspend fun transmit(session: StoredSession, request: ApiRequest): ApiResponse {
+        val known = moves.known()
         val response = currentCoroutineContext()[ReadCarrier]?.carry(request) ?: client.send(
             session.serverUrl,
             request.method,
@@ -498,22 +505,31 @@ class AuthenticatedApi(
             request.bodyContentType,
             request.requestTimeoutMillis,
         )
-        heed(session, request, response)
+        heed(session, request, response, known)
         return response
     }
 
     /**
      * Acts on what [response] to [request], sent in [session], tells of moved items and refused spaces. An answer whose
-     * session has ended tells the one that followed nothing.
+     * session has ended tells the one that followed nothing. [known] are the moves known as the request went out.
      */
-    private suspend fun heed(session: StoredSession, request: ApiRequest, response: ApiResponse) {
+    private suspend fun heed(
+        session: StoredSession,
+        request: ApiRequest,
+        response: ApiResponse,
+        known: KnownMoves,
+    ) {
         if (session != storage.load()) return
-        noteMoves(request, response)
+        noteMoves(request, response, known)
         if (response is ApiResponse.Failure) refusedOrGone(response, request)
     }
 
-    /** Records what [response] to [request] tells of an item that is in another tenant than the one asked. */
-    private suspend fun noteMoves(request: ApiRequest, response: ApiResponse) {
+    /**
+     * Records what [response] to [request] tells of an item that is in another tenant than the one asked. A read sent
+     * before the move was [known] tells only the news of it, which reached whoever asked, as does one whose reader
+     * follows the item ([ApiRequest.followsItem]).
+     */
+    private suspend fun noteMoves(request: ApiRequest, response: ApiResponse, known: KnownMoves) {
         val to = when (response) {
             is ApiResponse.Success -> response.movedTo
             is ApiResponse.Failure -> response.movedTo
@@ -522,7 +538,10 @@ class AuthenticatedApi(
             val made = (response as? ApiResponse.Success)?.let { createdId(request, it.body) }
             (pathItemId(request.path) ?: made)?.let { moved(it, request.space, to) }
         }
-        (response as? ApiResponse.Failure)?.itemMoved()?.let { moved(it.itemId, request.space, it.to, told = true) }
+        (response as? ApiResponse.Failure)?.itemMoved()?.let {
+            val wasKnown = known.tenantOf(it.itemId, request.space) != request.space
+            moved(it.itemId, request.space, it.to, told = wasKnown && !request.followsItem)
+        }
     }
 
     /** A refusal of a write that followed its item is one of the space that answered it. */
@@ -544,8 +563,9 @@ class AuthenticatedApi(
         val session = stored.servedFor(spaceId, HttpMethod.Post, path) ?: return refusalOf(stored)
         val request = ApiRequest(HttpMethod.Post, path, extraHeaders = extraHeaders, space = spaceId)
             .let { offline?.outgoing(session, it) ?: it }
+        val known = moves.known()
         val response = client.upload(session.serverUrl, request.wirePath, session.token, body, request.extraHeaders)
-        heed(session, request, response)
+        heed(session, request, response, known)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         if (response is ApiResponse.Success) {
             if (OfflineRoutes.changesKept(HttpMethod.Post, path)) offline?.wrote()

@@ -248,9 +248,10 @@ internal class OfflineStore(
 
     /**
      * The shared project of the space [space] came back to the tenant [to]: every write shown in the space is shown
-     * there, each page with a text the server does not hold moves there, and the rest of what is kept of the space is
-     * removed, but for its kept schema, which translates the ids of its databases. No write is dropped. The space stays
-     * among [spaces] while a page could not be moved, for the next read of the list to try again.
+     * there, each page with a text the server does not hold, or of which [to] keeps a copy too, moves there
+     * ([KeptPages.returned]), and the rest of what is kept of the space is removed, but for its kept schema, which
+     * translates the ids of its databases. No write is dropped. The space stays among [spaces] while a page could
+     * not be moved, for the next read of the list to try again.
      */
     suspend fun moveSpace(account: String, space: String, to: String?, projectId: String): QueueState? =
         using(account, keeping = true) {

@@ -244,9 +244,13 @@ describe("the preview of a share", () => {
       databases: await spaceCount("databases row WHERE row.owner_module_id IS NULL"),
       lockedEvents: await spaceCount("event_calendar_facts row WHERE row.lock IS NOT NULL"),
       mailThreads: await inSpace("mail_threads"),
-      heartbeats: await inSpace("project_heartbeats", "row.project_item_id = ANY($2::uuid[])", [[root, sub]]),
+      heartbeats: await inSpace("project_heartbeats", "row.origin = 'user' AND row.project_item_id = ANY($2::uuid[])", [
+        [root, sub],
+      ]),
     });
-    expect(contents!.shared).toMatchObject({ mailThreads: 1, heartbeats: 3, hasAgentInstructions: true });
+    expect(contents!.shared).toMatchObject({ mailThreads: 1, heartbeats: 2, hasAgentInstructions: true });
+    // The row the system made with the instructions is not listed, and moves all the same.
+    expect(await inSpace("project_heartbeats", "row.project_item_id = ANY($2::uuid[])", [[root, sub]])).toBe(3);
     expect(contents!.shared).toMatchObject({ subprojects: 1, tasks: 2, pages: 1, files: 1, events: 2 });
     expect(contents!.shared).toMatchObject({ recordings: 1, databases: 1, lockedEvents: 1 });
     expect(contents!.connectedCalendarEvents).toBe(

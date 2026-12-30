@@ -247,21 +247,25 @@ internal class OfflineWrites(
 
     /**
      * The person lost the space [space]: what the device keeps of it is removed ([OfflineStore.forgetSpace]), the writes
-     * that wait for it included, and a caller that waits for one of those is answered not found.
+     * that wait for it included, and a caller that waits for one of those is answered not found. Once the session
+     * ended this removes nothing and refuses nobody: a waiting caller takes the answer made up for it.
      */
     suspend fun forgetSpace(account: String, space: String) {
         val refusal = ApiResponse.Failure(FailureKind.NOT_FOUND, NOT_FOUND_STATUS)
         val doomed = store.queue.state(account)?.writes.orEmpty().filter { it.shownIn == space }
         // The callers that still wait get the refusal, so their writes are not listed.
         val claimed = mutableMapOf<String, CompletableDeferred<ApiResponse?>>()
+        var lost = emptySet<String>()
         try {
             doomed.forEach { write -> waiters.claim(write.id)?.let { claimed[write.id] = it } }
             val (next, removed) =
                 store.forgetSpace(account, space, FailureKind.NOT_FOUND, clock.now(), claimed.keys) ?: return
+            lost = removed.toSet()
             mutableStatus.value = next.status()
             removed.forEach { waiters.complete(it, refusal) }
         } finally {
-            claimed.values.forEach { it.complete(refusal) }
+            // A write that was not removed is refused to nobody: its caller takes the answer made up for it.
+            claimed.forEach { (id, answer) -> answer.complete(refusal.takeIf { id in lost }) }
         }
     }
 
@@ -652,10 +656,14 @@ internal class QueueReplayer(
         // Whether a caller still waits for this refusal is decided here, once.
         val claimed = waiters.claim(write.id)
         val answer = ApiResponse.Failure(reason, (response as? ApiResponse.Failure)?.status)
+        var told: ApiResponse? = null
         try {
-            store.queue.drop(replaying.account, write, adding(failure), record = claimed == null)?.let(publish)
+            store.queue.drop(replaying.account, write, adding(failure), record = claimed == null)?.let {
+                publish(it)
+                told = answer
+            }
         } finally {
-            claimed?.complete(answer)
+            claimed?.complete(told)
         }
         if (claimed == null) waiters.complete(write.id, response ?: ApiResponse.Failure(kind, null))
         state.settledOrChanged(write)

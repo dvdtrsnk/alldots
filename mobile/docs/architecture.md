@@ -466,8 +466,11 @@ open sheet of the screen) or a write of it is on its way (`tellsScreenWrites(_:)
 which Podrobnosti, the item page and the meeting page answer from their state). It
 exchanges it one turn after neither holds, and waits for a write two seconds at
 most; until then the old screen goes on working, its writes follow the item
-and its reads answer `UNAVAILABLE` over what it shows. A first read of an old
-address answers `410`, on which the client emits the move again. The pages of a
+and its reads answer `UNAVAILABLE` over what it shows. A note's editor alone
+reads at the new address: the text, the summary and the check for a shared
+record. A first read of an old address answers `410`, on which the client emits
+the move again; an editor opened there after the move was learned emits it once
+without such a read. The pages of a
 project's tasks and of an event's details keep their screen when only the tenant
 changes. The sheet of a habit's task is made by the habits and on no stack, so
 `AppComposition.habitsRouter(in:)` wraps it in a `MovedDestination` itself.
@@ -1259,8 +1262,8 @@ The space list (`SpaceMembership`) is read on each socket connect and whenever a
 list read becomes the kept answer of `GET /api/spaces` first, so the calendars and the reminder plan stop asking a space
 it does not have. What the list told is answered in the session it was read in only. For each space that the list does not have, and the device knew or kept something of, the space is
 asked for its root project, or for an item the device shows in it; one for which the device knows neither is lost. `410 item_moved` says the project came back:
-`OfflineLayer.moveSpace` moves what waits and every page with an unsent text to the tenant it names, forgets the rest of
-what is kept of the space but its schema, and refuses nothing. `404` says the space is lost: `OfflineLayer.forgetSpaces`
+`OfflineLayer.moveSpace` moves what waits, every page with an unsent text and every page the tenant it names has a copy
+of too to that tenant, forgets the rest of what is kept of the space but its schema, and refuses nothing. `404` says the space is lost: `OfflineLayer.forgetSpaces`
 deletes its answers, its members list, its pages and its acknowledged writes, drops its queued writes as refused, lists
 the unsent and the refused texts of its pages, and `SpaceMembership.gone` emits its id. Any other answer decides nothing.
 `SpaceMembership.lost` emits the id of a space that ended either way, once for each read that found it. The deletion is
@@ -1284,10 +1287,48 @@ An item can move between the person's tenant and a space while the device holds 
 (`docs/adr/2026-12-26-mobile-a-waiting-change-keeps-its-address-and-its-text-is-listed.md`). A queued write is never
 rewritten for that: it goes out to the address it was made with, and the header `X-Alldots-Space` of the answer tells
 where the item is now. A read of a moved item answers `410 item_moved`: the kept answer is forgotten, the move is told
-on `AuthenticatedApi.movedItems` and the read fails as `UNAVAILABLE`. Four reads go after the item instead: a page's,
-whose kept page moves with it, the queue's read of the item of a stale change, those of a step of undo or redo and the
-read of a task just created, which the server may have made in the space of its project (`FollowsMovedItems`). `KeptMoves` holds the moves the process learned; what must outlive it is on the queued write
+on `AuthenticatedApi.movedItems` and the read fails as `UNAVAILABLE`. Five reads go after the item instead: a page's,
+whose kept page moves with it, the other reads of a note's editor (below), the queue's read of the item of a stale
+change, those of a step of undo or redo and the read of a task just created, which the server may have made in the space of its project (`FollowsMovedItems`). `KeptMoves` holds the moves the process learned; what must outlive it is on the queued write
 (`movedTo`, `shownIn`) and in the tenant of the page file.
+
+The device keeps a page once for each tenant it was read in, so a move can bring two copies of one page together.
+`KeptPage.order` says which has the newer base: a base that comes from the server (a read, a save, a merge with the
+server's page, the first keeping) comes after every copy of the item, and typing, a merge of two copies and a move to
+another tenant or id leave it. A file without an order is the oldest; of two such copies the one the item left counts as
+newer. A copy without a base of the server is older than every copy with one, whatever its order says, and its base is a
+blank page. Two copies meet by one rule (`KeptPage.joined`), wherever they do: the newer one gives the base, its version and its
+text, and a text of the older one that the server does not have is merged into it over the base it was written on. An
+older copy without such a text is dropped, and two texts without a base are one text without a base.
+
+The page of an item the device made is kept under the id the device made until the queue knows the server's id. From then
+on every read, write and send of the page, and every question for its unsent text, first carries each copy of it to the
+server's id in the tenant the item is in (`KeptPages.gathered`): the copies under every id the device made for the item,
+as two windows can start the same day of the diary, and those under the server's id, in every tenant. That tenant is
+where the server answered the newest base of the page, else where it answered the creation, or where a move known since led. Whoever comes with one of the
+ids reads and writes that one page. A write that names a version of the server over a kept text without a base meets it
+as a copy with that base. The file of a copy with an unsent text is deleted only after the joined one was written. When
+that cannot be written both copies stay, and the page is shown with its text but not written until there is room. Without
+room, copies that hold only what the server has are deleted.
+
+A text is always merged over the base it is kept with, also when a move brings it
+into a page that is being saved (`took`) or merged (`rebase`), and an answer to a read of a page's text that went out
+before the device learned of the move is neither kept nor shown: the page is read again where it is. What an editor
+writes is kept only over the page it was merged with (`keepWritten`): when the item moved, its server's id became known or
+a text was brought into the page after the page was read for the write, it is read once more and the text is merged with
+what is there. `SentText` holds the text of the page as it was kept, so
+one that a move brings later is told apart, whether the save is taken or refused as stale.
+
+`NoteMerge` puts a block that the device added behind the nearest block of the base before it. Where both sides added
+blocks in one place, the device's go first and the others after them, each once; a page that was blank for both is one
+such place. No text is left out. A move alone never makes such a place.
+
+A note's editor stays bound to the address it was opened at while somebody types in it. Its summary and its check for a
+shared record are read through `MovedItemReads` with the api of the tenant the item is in, and a first `410` is followed
+in the same read (`docs/adr/2026-12-30-mobile-a-notes-editor-reads-where-its-page-is.md`). Without a connection and with nothing kept there, the answer kept under the old address is given from
+the device, while it is still kept. Each editor has a reader of its own, which tells a move that was known before the
+editor opened once on `movedItems`. A check that fails shows a problem, which the next check that succeeds takes away,
+and no other problem; the page stays read-only until the first check succeeds.
 
 A space's recordings, recorder and transcripts are served from the space
 (`docs/adr/2026-12-20-mobile-a-spaces-recordings-and-transcripts-are-served-from-the-space.md`): `SpaceContentSDK` builds

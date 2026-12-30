@@ -92,7 +92,7 @@ class MovedItemsLiveSDKTest {
         val event = withTimeout(10_000) { moved.receive() }
         assertEquals(MovedItemEvent(ITEM, from = null, to = SPACE, everything = false), event)
         following.cancel()
-        editor.close()
+        editor.closeAndJoin()
     }
 
     @Test fun `the name of a lost project is known when the loss is told`() = runBlocking<Unit> {
@@ -116,7 +116,7 @@ class MovedItemsLiveSDKTest {
 
         assertEquals(SPACE to "Home", withTimeout(10_000) { gone.receive() })
         following.cancel()
-        first.close()
-        second.close()
+        first.closeAndJoin()
+        second.closeAndJoin()
     }
 }

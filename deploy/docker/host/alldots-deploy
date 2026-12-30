@@ -186,9 +186,10 @@ deploy() {
   compose up -d --wait postgres
   compose run --rm --no-deps migrate
   compose run --rm --no-deps db-roles
-  # These share the api container's network namespace: stopped first, while it still exists,
-  # they shut down gracefully instead of losing their network when api is recreated.
-  compose --profile ai stop agents transcribe ai-gateway
+  # These share the netns container's network: stopped first, while it still exists, they shut
+  # down gracefully instead of losing their network when it is recreated. api is among them: an api
+  # container that still publishes the host port releases it before netns binds it.
+  compose --profile ai stop agents transcribe ai-gateway api
   compose up -d --remove-orphans --wait --wait-timeout 240
   wait_healthy || die "http://127.0.0.1:$HOST_PORT/healthz did not answer 200"
 
