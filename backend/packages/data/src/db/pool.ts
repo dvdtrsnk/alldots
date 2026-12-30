@@ -16,6 +16,7 @@ import {
 } from "@alldots/queue";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import { assertOwnerRole, lockActiveMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
+import { markRetryableTimeout } from "./connectionTimeout.js";
 import { logger } from "./logger.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -92,6 +93,10 @@ export function assertManagedTransactionCommittable(client: PoolClient): void {
 export const CONNECTION_TIMEOUT_MS = 10_000;
 
 export const STATEMENT_TIMEOUT_MS = 60_000;
+
+// JIT off: the visibility conditions make statements the planner prices as expensive while they read few rows, so
+// compiling one takes tens of seconds and running it milliseconds.
+const SESSION_OPTIONS = "-c TimeZone=UTC -c jit=off";
 
 export interface CreatePoolOptions {
   /** Per-connection `statement_timeout`; `0` disables it (the migrations CLI). */
@@ -225,7 +230,7 @@ export function createPool(connectionString: string, options: CreatePoolOptions 
     connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
     Client: DetachedScopeClient,
     // Fixed UTC so a `timestamptz` cast of an offset-less string never depends on the server zone.
-    options: options.role ? `-c TimeZone=UTC -c role=${options.role}` : "-c TimeZone=UTC",
+    options: options.role ? `${SESSION_OPTIONS} -c role=${options.role}` : SESSION_OPTIONS,
     ...(statementTimeoutMs > 0 ? { statement_timeout: statementTimeoutMs } : {}),
     ...(options.max === undefined ? {} : { max: options.max }),
   });
@@ -250,15 +255,25 @@ function installTenantScope(pool: Pool): void {
   };
   const protoConnect = proto.connect;
   const protoQuery = proto.query;
-  const rawConnect = (cb?: ConnectCallback): Promise<PoolClient> | void => protoConnect.call(pool, cb);
-  rawConnectors.set(pool, () => protoConnect.call(pool) as Promise<PoolClient>);
+  // Every checkout of the pool goes through here, so a timeout carries its code on every path.
+  function rawConnect(): Promise<PoolClient>;
+  function rawConnect(cb: ConnectCallback | undefined): Promise<PoolClient> | void;
+  function rawConnect(cb?: ConnectCallback): Promise<PoolClient> | void {
+    if (cb) {
+      return protoConnect.call(pool, (err, client, done) => cb(err && markRetryableTimeout(err), client, done));
+    }
+    return (protoConnect.call(pool) as Promise<PoolClient>).catch((error: unknown) => {
+      throw markRetryableTimeout(toError(error));
+    });
+  }
+  rawConnectors.set(pool, () => rawConnect());
 
   // pg-pool's `query` acquires through the overridden `this.connect`; this flag stops that inner call
   // from enforcing the scope a second time.
   let skipNextConnectEnforcement = false;
 
   async function checkoutWithSession(scope: TenantScope): Promise<PoolClient> {
-    const client = (await rawConnect()) as PoolClient;
+    const client = await rawConnect();
     try {
       await client.query(SET_TENANT_SQL, [scopeGucValue(scope), false]);
       // Outside a transaction the lock lasts one statement; the check still refuses a session for a gone membership.
