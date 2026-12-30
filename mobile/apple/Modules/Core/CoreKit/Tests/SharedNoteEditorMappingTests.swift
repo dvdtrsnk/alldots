@@ -50,6 +50,7 @@ final class SharedNoteEditorMappingTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testTheMarksOfAReviewReachTheState() {
         let review = SharedSDK.NoteEditorReview(added: ["a"], changed: ["c"], removed: [])
         let shown = SharedNoteEditorScreenModel.state(noteState(readOnly: false, review: review)).review
