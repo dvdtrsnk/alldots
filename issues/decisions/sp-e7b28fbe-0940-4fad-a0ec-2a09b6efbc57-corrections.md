@@ -18,7 +18,10 @@ Exact changes: point 8 of the *Task*, `ProjectMailLiveSDKTest.kt` in *Touches*, 
 
 **Decision.** The projects read by then say it. A space none of them shows is taken as editable. The server refuses a viewer; a new task always goes through the queue of the device, so its title stays in the refused changes.
 
-Exact changes: the paragraph after the list in point 2 of the *Task*, and the criterion of `TasksSharedProjectsTest`.
+Exact changes:
+
+- *Task*, point 2, the paragraph after the list: ````` and also when 3 names a space the person only reads. ````` became ````` and also when 3 names a space that the projects read by then show as read-only; a space none of them shows is taken as editable, and the server refuses a viewer, whose title stays in the refused changes. The registry keeps no role. `````
+- *Acceptance criteria*, `TasksSharedProjectsTest`: ````` and so is one the registry has in a space the person only reads. ````` became ````` and so is one the registry has in a space that the projects read by then show as read-only. One the registry has in a space none of them shows is sent there. `````
 
 ## Actor and model
 
