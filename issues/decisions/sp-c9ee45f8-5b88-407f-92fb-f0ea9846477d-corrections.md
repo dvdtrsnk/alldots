@@ -48,6 +48,16 @@ Exact changes: `Blocked by` gains sp-095561a8-d166-45f0-9e7a-efaaaf0d4ebd.
 
 Exact changes: `Blocked by` gains sp-cb270702-5e12-4c3a-a68b-ae245c01c00e and sp-986b39e4-a8ca-4b8d-b87b-bcac3caca502.
 
+## The numbers of the sheet before sharing (2026-12-30, request 199)
+
+**Question.** The trial found that the sheet before sharing counts an automation of the system that no screen lists. Does this issue wait for the repair (sp-8b503ceb-c8c6-4339-94db-d88fb3c5b2c8)?
+
+**Rejected.** To go on without it: the scenario compares the numbers of the sheet with the page of the project.
+
+**Decision.** It waits.
+
+Exact changes: `Blocked by` gains sp-8b503ceb-c8c6-4339-94db-d88fb3c5b2c8.
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -55,3 +65,4 @@ Actor of *The repeating task that leaves the offline lists*: the same, 2026-12-3
 Actor of *The task an editor makes from their own conversation*: the same, 2026-12-30.
 Actor of *The order that is taken back in the task list*: the same, 2026-12-30.
 Actor of *The findings of the first trial*: the same, 2026-12-30.
+Actor of *The numbers of the sheet before sharing*: the same, 2026-12-30.
