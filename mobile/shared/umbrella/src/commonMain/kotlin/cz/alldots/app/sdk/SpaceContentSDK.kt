@@ -173,6 +173,7 @@ class SpaceContentSDK internal constructor(
         bindings = HttpEventBindingRepository(api),
         foreignZone = { zones.foreignZoneOf(spaceId) },
         choices = projectChoices,
+        changeMarks = changeMarks,
     )
 
     /**

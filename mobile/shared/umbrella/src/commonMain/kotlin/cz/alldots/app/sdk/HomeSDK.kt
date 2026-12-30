@@ -447,6 +447,7 @@ class HomeSDK(
             sharing = eventSharing,
             merges = eventMerges,
             choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves, shared.sharedCopies),
+            changeMarks = changeMarks,
         )
     }
 

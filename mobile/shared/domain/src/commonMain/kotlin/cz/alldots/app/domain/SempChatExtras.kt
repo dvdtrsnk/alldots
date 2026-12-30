@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /** The largest file a message takes, which is what the server takes. */
 const val SEMP_MAX_FILE_BYTES: Long = 100L * 1024 * 1024
@@ -178,6 +179,11 @@ class SempChangeMarks {
 
     fun end() {
         flow.value = null
+    }
+
+    /** Ends the marks if they are those of [itemId], whose screen was left. */
+    fun left(itemId: String) {
+        flow.update { if (it?.itemId == itemId) null else it }
     }
 }
 

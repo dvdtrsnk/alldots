@@ -28,6 +28,7 @@ import cz.alldots.app.domain.ProjectNode
 import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
@@ -290,6 +291,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         merges: EventMergeRepository? = null,
         foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
         choices: ProjectChoices? = null,
+        changeMarks: SempChangeMarks? = null,
     ) = WorkViewModelFactory(
         taskRepository,
         itemRepository,
@@ -314,6 +316,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         foreignZone,
         today = { WORK_TODAY },
         choices = choices,
+        changeMarks = changeMarks,
     )
 }
 
