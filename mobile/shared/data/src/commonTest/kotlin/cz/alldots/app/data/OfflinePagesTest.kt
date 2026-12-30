@@ -53,6 +53,9 @@ private class PageServer : QueueSender {
     var alwaysStale = false
     var gate: CompletableDeferred<Unit>? = null
 
+    /** A save of a page and the creation of a diary page wait for this while one is set. */
+    var putGate: CompletableDeferred<Unit>? = null
+
     /** Every request that is not about a page's text or a diary page waits for this while one is set. */
     var queueGate: CompletableDeferred<Unit>? = null
 
@@ -75,12 +78,26 @@ private class PageServer : QueueSender {
         val script = scripted[sent.size]
         val refused = refusing
         if (request.method == HttpMethod.Get) gate?.await()
-        if (!request.path.endsWith("/page.md") && !request.path.endsWith("/doc")) queueGate?.await()
-        return when {
+        if (request.method == HttpMethod.Put) putGate?.await()
+        return if (request.path.endsWith("/page.md")) page(request, itemId, script, refused) else other(request, script)
+    }
+
+    private suspend fun other(request: ApiRequest, script: ApiResponse?): ApiResponse {
+        val isDiary = request.path.endsWith("/doc")
+        if (!isDiary) queueGate?.await()
+        val done = if (isDiary) """{"itemId":"server-day"}""" else "{}"
+        return if (down) NO_PAGE_ANSWER else script ?: ApiResponse.Success(200, done)
+    }
+
+    private suspend fun page(
+        request: ApiRequest,
+        itemId: String,
+        script: ApiResponse?,
+        refused: ApiResponse.Failure?,
+    ): ApiResponse =
+        when {
             down -> NO_PAGE_ANSWER
             script != null -> script
-            request.path.endsWith("/doc") -> ApiResponse.Success(200, """{"itemId":"server-day"}""")
-            !request.path.endsWith("/page.md") -> ApiResponse.Success(204, "")
             itemId in gone -> ApiResponse.Failure(FailureKind.NOT_FOUND, 404)
             request.method == HttpMethod.Get -> ApiResponse.Success(200, pages[itemId].orEmpty(), etag(itemId))
             refused != null -> refused
@@ -91,9 +108,9 @@ private class PageServer : QueueSender {
                 ApiResponse.Success(200, "{}", etag(itemId)).also { afterPut() }
             }
         }
-    }
 }
 
+@Suppress("LargeClass") // The rows of the kept pages share its server and helpers.
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfflinePagesTest {
     private val directory = newTestDirectory()
@@ -754,29 +771,28 @@ class OfflinePagesTest {
         val gate = creationAnswered(layer)
 
         val shown = copy.local ?: copy.base.orEmpty()
+        val typed = if (shown.isEmpty()) "Typed" else "$shown and typed"
         when (next) {
             Next.READ_SERVERS -> layer.pages.read("server-day", null).content()
             Next.READ_MADE -> layer.pages.read(made, null).content()
             Next.WRITE_MADE -> layer.pages.write(made, "$offline and more", "", offline, null).content()
-            Next.WRITE_SERVERS -> {
-                val typed = if (shown.isEmpty()) "Typed" else "$shown and typed"
-                layer.pages.write("server-day", typed, etag, shown, null).content()
-            }
+            Next.WRITE_SERVERS -> layer.pages.write("server-day", typed, etag, shown, null).content()
             Next.QUEUE_ENDS -> Unit
         }
         queueEnds(layer, gate)
 
+        assertOnePage(layer, expected(copy, next, offline, shown, typed), listOf(made), row)
+    }
+
+    /** The page of one row: the lines of the made id's copy and those of the server's id, each as left last. */
+    private fun expected(copy: ServersCopy, next: Next, offline: String, shown: String, typed: String): String {
         val page = when (next) {
             Next.WRITE_MADE -> listOf("$offline and more", shown)
             // On a page that was blank for both, the text that is written goes before the one that is there.
-            Next.WRITE_SERVERS -> when (copy) {
-                ServersCopy.ABSENT -> listOf(offline, "Typed")
-                ServersCopy.BLANK -> listOf("Typed", offline)
-                ServersCopy.THEIRS, ServersCopy.UNSENT -> listOf(offline, "$shown and typed")
-            }
+            Next.WRITE_SERVERS -> if (copy == ServersCopy.BLANK) listOf(typed, offline) else listOf(offline, typed)
             Next.READ_SERVERS, Next.READ_MADE, Next.QUEUE_ENDS -> listOf(offline, shown)
         }
-        assertOnePage(layer, page.filter { it.isNotEmpty() }.joinToString("\n\n"), listOf(made), row)
+        return page.filter { it.isNotEmpty() }.joinToString("\n\n")
     }
 
     @Test fun `a page made on the device is one with the copy under the server's id whatever comes next`() = runTest {
@@ -930,6 +946,89 @@ class OfflinePagesTest {
         layer.pages.write(made, "Diary offline and more", "", "Diary offline", null).content()
         queueEnds(layer, gate)
         assertOnePage(layer, "Diary offline and more", listOf(made), "")
+    }
+
+    /** The answers that leave a save on the device, and what the writer is told then. */
+    private enum class Unsaved(val answer: ApiResponse.Failure) {
+        UNANSWERED(ApiResponse.Failure(FailureKind.UNAVAILABLE, 503)),
+        REFUSED(ApiResponse.Failure(FailureKind.REJECTED, 400)),
+    }
+
+    @Test fun `a page made offline that is carried while a save is on its way doubles nothing`() = runTest {
+        for (unsaved in Unsaved.entries) {
+            with(OfflinePagesTest()) {
+                val layer = layer()
+                val made = madeOffline(layer)
+                queueAnotherChange(layer)
+                layer.pages.write(made, "Diary offline", "", "", null).content()
+                server.put("server-day", "Theirs")
+                layer.store.pages.keep(account, KeptPage("server-day", "Theirs", "\"v1\"", null))
+                server.down = false
+                val answered = CompletableDeferred<Unit>().also { server.putGate = it }
+                server.refusing = unsaved.answer
+                val write = async { layer.pages.write("server-day", "Theirs one", "\"v1\"", "Theirs", null) }
+                runCurrent()
+                server.putGate = null
+                val gate = creationAnswered(layer)
+                layer.pages.localText(made, null)
+                answered.complete(Unit)
+
+                val written = write.await().content()
+                val held = lines("Diary offline", "Theirs one")
+                val document = if (unsaved == Unsaved.UNANSWERED) {
+                    assertEquals(PageWrite.Merged("\"v1\"", held), written)
+                    PageDocument(held, "\"v1\"")
+                } else {
+                    assertEquals(PageWrite.Refused(FailureKind.REJECTED), written)
+                    PageDocument("Theirs one", "\"v1\"")
+                }
+                server.refusing = null
+                val next = "${document.markdown} two"
+                layer.pages.write("server-day", next, document.etag, document.markdown, null).content()
+                queueEnds(layer, gate)
+                assertOnePage(layer, lines("Diary offline", "Theirs one two"), listOf(made), "$unsaved")
+            }
+        }
+    }
+
+    @Test fun `a text written over a page that took in another text since it was read is not kept over it`() = runTest {
+        val store = layer().store
+        store.pages.keep(account, KeptPage("p1", "base", "e1", null, SPACE_A))
+        store.pages.keep(account, KeptPage("p1", "base", "e1", "base\n\nbrought"))
+        val read = checkNotNull(store.pages.page(account, "p1", SPACE_A))
+        store.move(account, "p1", null, SPACE_A)
+
+        val place = PagePlace(null, "p1", null, SPACE_A, read)
+        assertNull(store.pages.keepWritten(account, read.copy(local = "typed"), "typed", place))
+
+        assertEquals("base\n\nbrought", store.pages.page(account, "p1", SPACE_A)?.local)
+    }
+
+    @Test fun `a text written under an id the device made is not kept there once the server's id is known`() = runTest {
+        val store = layer().store
+        val create = ApiRequest(HttpMethod.Post, "/api/databases/d1/items", body = """{"properties":{"name":"T"}}""")
+        val write = QueuedWrite.of("w1", create, "made", "2026-11-23T10:00:00Z")
+        store.queue.append(account, write)
+        store.pages.keep(account, KeptPage("made", null, null, "one"))
+        val read = store.pages.gathered(account, "made", null)
+        store.queue.complete(account, write, "p1")
+
+        val page = checkNotNull(read.page)
+        assertNull(store.pages.keepWritten(account, page.copy(local = "one two"), "one two", read))
+
+        assertEquals("one", store.pages.gathered(account, "made", null).page?.local)
+        assertNull(store.pages.page(account, "made", null))
+    }
+
+    @Test fun `a sent text the file could not take is merged and not replaced by the older one there`() = runTest {
+        val store = layer().store
+        store.pages.keep(account, KeptPage("p1", null, null, "Made"))
+        val page = KeptPage("p1", "Theirs", "e1", "Made\n\nTheirs and mine")
+        val sent = SentText(page.text, held = "Made", over = null)
+
+        val rebased = store.pages.rebase(account, page, sent, PageDocument("Theirs\n\nLater", "e2"))
+
+        assertEquals("Made\n\nTheirs and mine\n\nLater", rebased?.second?.text?.trim())
     }
 
     @Test fun `page files the app wrote before are read as one page with both unsent texts`() = runTest {

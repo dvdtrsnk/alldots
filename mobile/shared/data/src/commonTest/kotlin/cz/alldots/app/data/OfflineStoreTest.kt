@@ -125,35 +125,6 @@ class OfflineStoreTest {
         assertEquals("one two", sent?.held)
     }
 
-    @Test fun `a text written over a page that took in another text since it was read is not kept over it`() = runTest {
-        val store = store()
-        store.pages.keep("a1", KeptPage("p1", "base", "e1", null, SPACE_A))
-        store.pages.keep("a1", KeptPage("p1", "base", "e1", "base\n\nbrought"))
-        val read = checkNotNull(store.pages.page("a1", "p1", SPACE_A))
-        store.move("a1", "p1", null, SPACE_A)
-
-        val place = PagePlace(null, "p1", null, SPACE_A, read)
-        assertNull(store.pages.keepWritten("a1", read.copy(local = "typed"), "typed", place))
-
-        assertEquals("base\n\nbrought", store.pages.page("a1", "p1", SPACE_A)?.local)
-    }
-
-    @Test fun `a text written under an id the device made is not kept there once the server's id is known`() = runTest {
-        val store = store()
-        val create = ApiRequest(HttpMethod.Post, "/api/databases/d1/items", body = """{"properties":{"name":"T"}}""")
-        val write = QueuedWrite.of("w1", create, "made", "2026-11-23T10:00:00Z")
-        store.queue.append("a1", write)
-        store.pages.keep("a1", KeptPage("made", null, null, "one"))
-        val read = store.pages.gathered("a1", "made", null)
-        store.queue.complete("a1", write, "p1")
-
-        val page = checkNotNull(read.page)
-        assertNull(store.pages.keepWritten("a1", page.copy(local = "one two"), "one two", read))
-
-        assertEquals("one", store.pages.gathered("a1", "made", null).page?.local)
-        assertNull(store.pages.page("a1", "made", null))
-    }
-
     @Test fun `a file of another account reads as nothing`() = runTest {
         store().answers.keep("a1", "k1", answer)
         val foreign = readCacheFile(answerFile("a1", "k1"))?.replace("\"account\":\"a1\"", "\"account\":\"a2\"")

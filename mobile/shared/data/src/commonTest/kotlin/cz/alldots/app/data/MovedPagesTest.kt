@@ -19,6 +19,7 @@ import kotlin.test.assertTrue
 
 private const val TYPED = "Base\nMine\n"
 
+@Suppress("LargeClass") // The rows of the moved pages share its typist and helpers.
 @OptIn(ExperimentalCoroutinesApi::class)
 class MovedPagesTest : MovedItemsFixture() {
     /** When the project moves, seen from the person typing. */
@@ -714,7 +715,8 @@ class MovedPagesTest : MovedItemsFixture() {
         runCurrent()
         device.layer.store.pages.keep(account, KeptPage(firstMade, "", "\"0\"", local, space))
         if (space != null) server.share(space)
-        val gate = CompletableDeferred<Unit>().also { server.heldPatch = it }
+        val gate = CompletableDeferred<Unit>()
+        server.afterWrite = { server.held = gate }
         server.reachable = true
         device.layer.observed(success())
         device.layer.writes.replaySoon()

@@ -117,9 +117,6 @@ internal class MovedServer {
     /** The next write waits for this before it is answered. */
     var held: CompletableDeferred<Unit>? = null
 
-    /** The next change of an item waits for this before it is answered. */
-    var heldPatch: CompletableDeferred<Unit>? = null
-
     /** Runs once, right after the next write is done. */
     var afterWrite: (() -> Unit)? = null
 
@@ -162,7 +159,6 @@ internal class MovedServer {
         val path = match?.groupValues?.get(2) ?: fullPath
         requests += Recorded(asked, method.value, path, headers["Idempotency-Key"])
         if (method != HttpMethod.Get) held?.also { held = null }?.await()
-        if (method == HttpMethod.Patch) heldPatch?.also { heldPatch = null }?.await()
         val probes = asked != null && method == HttpMethod.Get && path == "/api/items/$ROOT_PROJECT"
         if (probes) heldProbe?.also { heldProbe = null }?.await()
         val probed = probeAnswer?.takeIf { probes }

@@ -1287,7 +1287,7 @@ The device keeps a page once for each tenant it was read in, so a move can bring
 server's page, the first keeping) comes after every copy of the item, and typing, a merge of two copies and a move to
 another tenant or id leave it. A file without an order is the oldest; of two such copies the one the item left counts as
 newer. A copy without a base of the server is older than every copy with one, whatever its order says, and its base is a
-blank page. Two copies meet by one rule (`joined`), wherever they do: the newer one gives the base, its version and its
+blank page. Two copies meet by one rule (`KeptPage.joined`), wherever they do: the newer one gives the base, its version and its
 text, and a text of the older one that the server does not have is merged into it over the base it was written on. An
 older copy without such a text is dropped, and two texts without a base are one text without a base.
 
