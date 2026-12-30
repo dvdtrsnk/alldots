@@ -47,7 +47,9 @@ public struct MacShellView: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) { MacChangesBar { pages.models.makeSempReview() } }
+        .overlay(alignment: .bottom) {
+            MacChangesBar(shownItems: window.shownItems) { pages.models.makeSempReview() }
+        }
         .overlay { floating }
         // The sheet belongs to the window: the row and the page it was asked from go away when the project moves.
         .sheet(item: $window.sharing) { sharing(of: $0.id) }
@@ -73,6 +75,7 @@ public struct MacShellView: View {
 
 // MARK: - Layout
 private extension MacShellView {
+
 
     /// How the space beside the sidebar is shared.
     struct Layout {

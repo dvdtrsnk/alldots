@@ -138,5 +138,8 @@ final class SharedSempChatExtrasMappingTests: XCTestCase {
         XCTAssertTrue(SharedSempReviewScreenModel.action(.retry) is SharedSDK.SempReviewActionRetry)
         XCTAssertTrue(SharedSempReviewScreenModel.action(.revert) is SharedSDK.SempReviewActionRevert)
         XCTAssertTrue(SharedSempReviewScreenModel.action(.done) is SharedSDK.SempReviewActionDone)
+        XCTAssertEqual(
+            (SharedSempReviewScreenModel.action(.left(itemId: "i1")) as? SharedSDK.SempReviewActionLeft)?.itemId, "i1"
+        )
     }
 }

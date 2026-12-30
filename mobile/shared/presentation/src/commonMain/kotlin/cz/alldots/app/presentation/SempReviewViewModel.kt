@@ -44,6 +44,9 @@ sealed interface SempReviewAction {
 
     /** Takes the marks off the page. */
     data object Done : SempReviewAction
+
+    /** The page of [itemId] is no longer shown, which ends the marks if they are its. */
+    data class Left(val itemId: String) : SempReviewAction
 }
 
 class SempReviewViewModel internal constructor(
@@ -68,6 +71,7 @@ class SempReviewViewModel internal constructor(
             SempReviewAction.Retry -> viewModelScope.launch { load(marks.current.value) }
             SempReviewAction.Revert -> revert()
             SempReviewAction.Done -> marks.end()
+            is SempReviewAction.Left -> marks.left(action.itemId)
         }
     }
 

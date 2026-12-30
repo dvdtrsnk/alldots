@@ -63,6 +63,7 @@ extension SharedSempReviewScreenModel {
         case .retry: SharedSDK.SempReviewActionRetry.shared
         case .revert: SharedSDK.SempReviewActionRevert.shared
         case .done: SharedSDK.SempReviewActionDone.shared
+        case .left(let itemId): SharedSDK.SempReviewActionLeft(itemId: itemId)
         }
     }
 }

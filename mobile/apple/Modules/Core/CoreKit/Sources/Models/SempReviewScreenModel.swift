@@ -69,6 +69,8 @@ public enum SempReviewAction: Equatable, Sendable {
     case revert
     /// Takes the marks off the page.
     case done
+    /// The page of an item is no longer shown, which ends the marks if they are its.
+    case left(itemId: String)
 }
 
 public typealias SempReviewScreenModel = ScreenModel<SempReviewState, SempReviewAction, Never>

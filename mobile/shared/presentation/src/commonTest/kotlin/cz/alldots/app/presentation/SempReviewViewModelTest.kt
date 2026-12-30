@@ -80,6 +80,20 @@ class SempReviewViewModelTest : MainDispatcherTest() {
         }
     }
 
+    @Test fun `leaving the marked page takes the marks off and leaving another does not`() = runTest(dispatcher) {
+        for ((left, stays) in listOf("i1" to false, "other" to true)) {
+            val bar = bar(answering())
+            bar.marks.show("a1", "i1")
+            runCurrent()
+
+            bar.vm.onAction(SempReviewAction.Left(left))
+            runCurrent()
+
+            assertEquals(stays, bar.marks.current.value != null, left)
+            bar.vm.close()
+        }
+    }
+
     @Test fun `a revert with conflicts stays and counts them`() = runTest(dispatcher) {
         val chats = answering().apply {
             revertAnswer = RepositoryResult.Content(

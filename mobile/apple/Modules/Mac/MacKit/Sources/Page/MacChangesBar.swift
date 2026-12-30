@@ -9,8 +9,13 @@ public struct MacChangesBar: View {
     // MARK: - Dependencies
     @StateObject private var store: ScreenStore<SempReviewState, SempReviewAction, Never>
 
+    private let shownItems: Set<String>
+
     // MARK: - Init
-    public init(model: @escaping @MainActor () -> any SempReviewScreenModel) {
+    /// `shownItems` are the items whose pages the window shows. The window keeps a page's screen alive after it is
+    /// left, so the bar ends the marks of an item that drops out of them.
+    public init(shownItems: Set<String>, model: @escaping @MainActor () -> any SempReviewScreenModel) {
+        self.shownItems = shownItems
         _store = StateObject(wrappedValue: ScreenStore(model()))
     }
 
@@ -20,6 +25,9 @@ public struct MacChangesBar: View {
             if state.phase != .hidden { bar }
         }
         .animation(.snappy(duration: 0.25), value: state.phase)
+        .onChange(of: shownItems) { before, after in
+            for itemId in before.subtracting(after) { store.send(.left(itemId: itemId)) }
+        }
         .observing(store, onEffect: { _ in })
     }
 }
