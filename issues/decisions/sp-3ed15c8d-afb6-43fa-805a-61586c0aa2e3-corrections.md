@@ -40,6 +40,24 @@ final pull request, names it as open, so that the owner sees it before the merge
 - Acceptance criteria: `````and each known limit in it is true of the code at that commit.````` became
   `````and each known limit in it is true of the code at that commit. It names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open while it is, not as a limit.`````
 
+## Blocked by the two findings of the last pass (2026-12-30, request 207)
+
+**Question.** The last pass found three defects a person can reach: a recording that can never be uploaded, mail that stays
+readable on a device after it left, and a sharing that cannot be ended. Which issues repair them, and what waits for them?
+
+**Rejected.** Listing them among the known limits: each loses or keeps something against what the epic promises, and each
+has a small repair. Blocking sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d too: its trial meets none of the three.
+
+**Decision.** sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b (28/29, both repairs on the device) and
+sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb (29/29, the server) are new issues of the epic, and this one waits for both, as step 3
+of its Task says of a finding that becomes an issue.
+
+**Exact changes**
+
+- *Blocked by*: `````sp-67069851-d27d-47bf-bc7d-8823a0b392a8````` became
+  `````sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb`````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
+Actor of *Blocked by the two findings of the last pass*: the same, 2026-12-30.
