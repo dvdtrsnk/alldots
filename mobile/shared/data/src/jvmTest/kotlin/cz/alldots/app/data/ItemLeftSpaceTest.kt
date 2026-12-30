@@ -695,6 +695,25 @@ internal class ItemLeftSpaceTest {
             }
         }
 
+    @Test fun `an id in the arguments of a kept approval is not asked about`() = runBlocking<Unit> {
+        val server = LeavingServer(LeavingKind.TASK).also(servers::add)
+        val approval = "/api/approval-requests/$NAMING"
+        server.answers = mapOf(
+            approval to """{"id":"$NAMING","arguments":{"itemId":"$OTHER"},"breaksLinks":[{"itemId":"$ITEM"}]}""",
+        )
+        val (device, session) = connectedDevice(server) { it.at(SPACE_A).send(HttpMethod.Get, approval) }
+        try {
+            server.requests.clear()
+            session.send(Frame.Text("""{"type":"spaces"}"""))
+            server.settled()
+
+            assertEquals(1, server.reads(), "${server.requests}")
+            assertEquals(0, server.reads(OTHER), "${server.requests}")
+        } finally {
+            device.end()
+        }
+    }
+
     @Test fun `an id the device made up is not asked about, before and after its item is created`() =
         runBlocking<Unit> {
             for (created in listOf(false, true)) {

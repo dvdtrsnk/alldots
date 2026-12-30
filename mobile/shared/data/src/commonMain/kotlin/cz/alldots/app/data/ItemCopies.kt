@@ -40,8 +40,9 @@ internal sealed interface Left {
  * Any other answer loses the array elements that are the item and the fields whose value is the item. In a list, an
  * element that names it as a task or a person and has no item id of its own is a row about it and goes too; one with
  * such an id is a thing of its own, which stays without the reference and the name. An answer in which the id still
- * stands as the value of a field goes, but for the lists, the schema and the catalog of databases. The trash list is
- * left as it is.
+ * stands as the value of a field that can name an item goes, but for the lists, the schema and the catalog of databases.
+ * The fields directly in `properties`, the arguments of an approval request, a `seriesId` beside no event and a facet's
+ * choice without a name cannot. The trash list is left as it is.
  */
 internal fun leftWithout(path: String, body: String, id: String): Left {
     if (itemOfPath(path) == id) return Left.Removed
