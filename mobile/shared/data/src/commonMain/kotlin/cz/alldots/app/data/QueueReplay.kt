@@ -247,7 +247,8 @@ internal class OfflineWrites(
 
     /**
      * The person lost the space [space]: what the device keeps of it is removed ([OfflineStore.forgetSpace]), the writes
-     * that wait for it included, and a caller that waits for one of those is answered not found.
+     * that wait for it included, and a caller that waits for one of those is answered not found. Once the session
+     * ended this removes nothing and refuses nobody: a waiting caller takes the answer made up for it.
      */
     suspend fun forgetSpace(account: String, space: String) {
         val refusal = ApiResponse.Failure(FailureKind.NOT_FOUND, NOT_FOUND_STATUS)
