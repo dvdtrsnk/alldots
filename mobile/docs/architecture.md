@@ -666,7 +666,10 @@ kept answer of the space is corrected in place (`leftWithout`): the array elemen
 whose value is the item are taken out, in a list an element with no
 item id of its own that names it as a task or a person goes too, while one with its own id stays and loses only that
 reference and the name, and an answer that
-still holds its id as a value is removed, but for the lists, the schema and the catalog; the trash list is not touched.
+still holds its id as a value is removed, but for the lists, the schema and the catalog; the trash list is not touched. A recording of a gone event loses its `displayName` and `suggestedName`
+where they are the event's title, and an entry of a task's `sinceTime.log` in a list loses the event it names
+(`withoutNamesOf`). The kept answers of the space turn stale as after a frame that names the item, so a name sent with
+no id beside it is read again the next time its list is opened online.
 The page goes by `losePage`, so a text the server never took is listed among the refused changes, the writes of the
 item that wait stay queued and are refused by the replay, an answer of the space on its way is not kept, and the windows
 and `keptMayHaveChanged` are told. An id the device made and the server does not have yet loses nothing. An item that
