@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 
 private val INTERNAL_KEYS =
     listOf("seriesId", "icalUid", "timeZone", "recurrenceRule", "recurrenceId", "subscribedEventKey")
@@ -136,7 +137,7 @@ class NewThingsFromListTest : MainDispatcherTest() {
         val shown = list.state.value.sections.flatMap { it.rows }.single().subtitle
         list.onAction(CollectionAction.Table.Show)
         runCurrent()
-        val columns = list.state.value.table!!.columns.map { it.propertyKey }
+        val columns = assertNotNull(list.state.value.table).columns.map { it.propertyKey }
         val page = factory.itemViewModel("e1", "events")
         runCurrent()
         val fields = page.state.value.fields.map { it.propertyKey }

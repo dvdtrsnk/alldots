@@ -51,9 +51,13 @@ private const val CREATED = """{"id":"$SERVER_ID","databaseId":"$PROJECTS_ID","p
 private class Watched(private val inner: CoroutineDispatcher) : CoroutineDispatcher() {
     var onDispatch: () -> Unit = {}
 
+    /** Whether the next piece of work is kept in [held] instead of being passed on. */
+    var holds: () -> Boolean = { false }
+    var held: (() -> Unit)? = null
+
     override fun dispatch(context: CoroutineContext, block: Runnable) {
         onDispatch()
-        inner.dispatch(context, block)
+        if (holds()) held = { inner.dispatch(context, block) } else inner.dispatch(context, block)
     }
 }
 
@@ -215,6 +219,31 @@ class CreationWaitsTest {
         assertEquals(FailureKind.NOT_FOUND, assertIs<RepositoryResult.Failure>(caller.await()).kind)
         assertEquals(0, window.waiting())
         assertEquals(emptyList(), window.refused())
+    }
+
+    @Test fun `a space lost as the session ends refuses nobody`() = runTest {
+        creation = {
+            delay(3.seconds)
+            respond(CREATED, HttpStatusCode.Created)
+        }
+        val store = Watched(StandardTestDispatcher(testScheduler))
+        val window = window(store)
+        val database = window.projects()
+        val space = window.api.inSpace("s1")
+        val writes = HttpCollectionWrites(space, HttpCollectionReads(space))
+        val caller = async { writes.create(database, "Garden", null) }
+        advanceTimeBy(1.seconds)
+        // The second piece of work of the store is the removal, which the end of the session goes ahead of.
+        var dispatched = 0
+        store.holds = { ++dispatched == 2 }
+        val account = accountKey(StoredSession("https://s.example", "tok"))
+        val lost = async { window.layer.forgetSpaces(account, setOf("s1")) }
+        runCurrent()
+        window.layer.store.clear()
+        assertNotNull(store.held).invoke()
+        lost.await()
+
+        assertIs<RepositoryResult.Content<CollectionItem>>(caller.await())
     }
 
     @Test fun `a creation whose answer is lost is sent again with the same key and made once`() = runTest {
