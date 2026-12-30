@@ -76,7 +76,6 @@ public struct MacShellView: View {
 // MARK: - Layout
 private extension MacShellView {
 
-
     /// How the space beside the sidebar is shared.
     struct Layout {
 
