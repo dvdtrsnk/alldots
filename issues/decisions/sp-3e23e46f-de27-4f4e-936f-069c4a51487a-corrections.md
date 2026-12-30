@@ -145,6 +145,18 @@ the thread of this issue: it is a line in the handover with its reason.
 - Acceptance criteria: `````no cell is without an issue or a named exclusion.````` became
   `````no cell is without an issue or a named exclusion. Each cell was walked by hand or names the test that proves it, unless a letter or "–" excludes it, the case cannot occur (with its reason), or a finding covers it; the table test of the Semp column has a row for every object whose Semp cell names 13/04 and one for the refused health record.`````
 
+## Semp cannot read a recording of the person's own (2026-12-30, request 192)
+
+**Question.** The table test of the Semp column found that `transcript.get` and `transcript.segment.get` fail in every run in the tenant of the recording. Does this issue wait for the repair?
+
+**Rejected.** A limit in the handover, or an issue this one does not wait for: Semp cannot read any recording of the person's own, and the test of this issue would have to leave the row out.
+
+**Decision.** The finding is sp-25c0e6fd-5310-4c4a-8d36-abd4fb55f0cd, a small issue of the backend, and this issue waits for it. The row of the recording stays in the table and passes when that issue is closed.
+
+**Exact changes**
+
+- `**Blocked by:**`: sp-25c0e6fd-5310-4c4a-8d36-abd4fb55f0cd was added at the end of the line.
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26.
@@ -158,3 +170,5 @@ Actor of *Fifteen more limits*: the same, 2026-12-29.
 Actor of *An issue this one does not wait for*: the same, 2026-12-30.
 
 Actor of *Cells that no test proves*: the same, 2026-12-30.
+
+Actor of *Semp cannot read a recording of the person's own*: the same, 2026-12-30.

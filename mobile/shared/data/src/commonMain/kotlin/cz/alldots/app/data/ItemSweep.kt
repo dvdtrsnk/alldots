@@ -191,7 +191,7 @@ internal class ItemSweep(
             others.forEach { (request, body) ->
                 mailItems += mailItemsIn(body, mailDatabases)
                 itemOfPath(request.path)?.takeIf(::isServerId)?.let(items::add)
-                items += itemsNamedIn(body)
+                items += itemsNamedIn(body, request.path)
                 if (isItemList(request.path)) lists += KeptList(request, rowsOf(body))
             }
             items += store.pages.items(account, space).filter(::isServerId)
