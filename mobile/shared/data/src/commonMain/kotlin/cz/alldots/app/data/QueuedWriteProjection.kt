@@ -5,7 +5,6 @@ import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.isForOthersOnly
 import io.ktor.http.HttpMethod
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -358,13 +357,7 @@ internal fun JsonObject.objectAt(key: String): JsonObject? = this[key] as? JsonO
 internal fun JsonElement.idOf(): String? = (this as? JsonObject)?.text("id")
 
 /** [text] as a JSON object, or `null` when it is none or not JSON. */
-internal fun parseJsonObject(text: String?): JsonObject? = text?.let {
-    try {
-        ApiJson.parseToJsonElement(it) as? JsonObject
-    } catch (_: SerializationException) {
-        null
-    }
-}
+internal fun parseJsonObject(text: String?): JsonObject? = parseJson(text) as? JsonObject
 
 /**
  * Applies the queue of an account to the answers its reads get ([QueuedWriteProjection]), gathering what that needs

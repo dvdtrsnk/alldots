@@ -31,6 +31,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -104,11 +105,14 @@ private const val SPACE_KEY_ELEMENT = 4
 /** The personal reads about one space, such as its members, by the space they are about. */
 private val ABOUT_ONE_SPACE = Regex("$SPACES_PATH/([^/]+)/.+")
 
-private fun keyElement(key: String, index: Int): String? = try {
-    ((ApiJson.parseToJsonElement(key) as? JsonArray)?.getOrNull(index) as? JsonPrimitive)?.contentOrNull
+internal fun keyParts(key: String): List<JsonElement> = try {
+    (ApiJson.parseToJsonElement(key) as? JsonArray).orEmpty()
 } catch (_: SerializationException) {
-    null
+    emptyList()
 }
+
+internal fun keyElement(key: String, index: Int): String? =
+    (keyParts(key).getOrNull(index) as? JsonPrimitive)?.contentOrNull
 
 /** The space a request key ([ApiRequest.key]) is of, or `null` for a key of the personal tenant. */
 internal fun requestSpaceOf(key: String): String? = keyElement(key, SPACE_KEY_ELEMENT)
@@ -140,6 +144,9 @@ internal fun keptSpaceOf(key: String): String? =
  * that got no answer, a `5xx` or a `429` returns the kept answer when there is one; an item's own read
  * (`GET /api/items/:id`) without one returns the newest copy of the item that another kept answer holds, when one
  * holds it with its `databaseId`.
+ *
+ * An item the server says is gone from a space leaves everything kept of that space ([removeItem]); [AuthenticatedApi]
+ * calls it for a frame that deleted the item and for a `404` of its own read.
  *
  * A request that got no answer makes the process offline until a request gets one, the socket connects or the socket
  * receives a frame. Offline, a read with a kept answer returns it at once, and at most once every
@@ -273,6 +280,38 @@ class OfflineLayer internal constructor(
                 }
             }
         }
+
+    /**
+     * The item [itemId] is gone from the tenant [space]: everything the device keeps of it there is removed
+     * ([OfflineStore.removeItem]), a health record with what hangs on it ([purgeRecords]), and the windows are told
+     * once that is done.
+     */
+    internal suspend fun removeItem(account: String, itemId: String, space: String?): Unit =
+        // A caller that goes away meanwhile must not leave a part of the item on the device.
+        withContext(NonCancellable) {
+            // As after a frame that names the item, so an answer that still shows a name of it with no id beside it
+            // is not given as fresh.
+            state.stale(KeptChange.Naming(setOf(itemId)).inSpace(space), store.answers)
+            val record = space != null && store.purgeRecords(account, space, MailGone.Named(setOf(itemId)))
+            if (writes.removeItem(account, itemId, space) || record) state.tellWindows()
+        }
+
+    /**
+     * Reads [request] from the server with [transmit] whatever is kept of it, and keeps or forgets what it answers as
+     * any read does.
+     */
+    internal suspend fun readKept(
+        session: StoredSession,
+        request: ApiRequest,
+        transmit: suspend (ApiRequest) -> ApiResponse,
+    ): ApiResponse = reads.refresh(accountKey(session), request, transmit)
+
+    /** Where the change signals stand now, to tell what was read since ([readSince]). */
+    internal suspend fun mark(): FreshnessStamp = state.locked { state.freshness.signal }
+
+    /** Whether the answer kept for [key] was asked for after [mark]. */
+    internal suspend fun readSince(account: String, key: String, mark: FreshnessStamp): Boolean =
+        state.locked { state.freshness.sentSince(account, key, mark) }
 
     /**
      * The item [itemId] of [account] is in the tenant [to] now and was in [from]: what waits for the server and the
@@ -531,6 +570,17 @@ private class KeptReads(
     /** The app modules are the personal tenant's: what a space keeps is never held back for them. */
     private suspend fun gateOf(account: String, request: ApiRequest): ClosedDatabases? =
         if (request.space == null) unloaded.gate(account) else null
+
+    /** Sends [request] and settles its answer ([settle]), without answering from what is kept. */
+    suspend fun refresh(
+        account: String,
+        request: ApiRequest,
+        transmit: suspend (ApiRequest) -> ApiResponse,
+    ): ApiResponse {
+        val key = request.key()
+        val sent = sending(account, key)
+        return transmit(request).also { settle(account, key, it, null, sent) }
+    }
 
     /** What is known now, to be stored with the answer of the request of [key] that goes out. */
     private suspend fun sending(account: String, key: String) =
@@ -878,6 +928,7 @@ private class KeptAt(val account: String, val key: String, val sentAt: Freshness
  * server ([wrote]), which is a change too. A change on the server that names what it changed makes stale only the
  * answers it affects ([namedChange], [staled]).
  */
+@Suppress("TooManyFunctions") // The one record of what is fresh: each signal and each question about it is one.
 internal class Freshness(private val timeSource: TimeSource) {
     var signal = FreshnessStamp(changes = 0, writes = 0)
         private set
@@ -928,6 +979,10 @@ internal class Freshness(private val timeSource: TimeSource) {
         staledByName.remove(freshnessKey(account, key))
         unkept.add(freshnessKey(account, key))
     }
+
+    /** Whether the answer of [key] this process kept was asked for after the change signals of [mark]. */
+    fun sentSince(account: String, key: String, mark: FreshnessStamp): Boolean =
+        kept[freshnessKey(account, key)]?.sentAt?.let { it.changes >= mark.changes && it.named >= mark.named } == true
 
     fun forgot(account: String, key: String) {
         kept.remove(freshnessKey(account, key))

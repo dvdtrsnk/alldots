@@ -14,6 +14,9 @@ import kotlinx.serialization.json.JsonPrimitive
 /** A path whose `DELETE` removes the item itself, not something of it. */
 private val DELETES_ITEM = Regex("^/api/(?:items|tasks/series|events/series|tasks|events)/[^/?]+$")
 
+/** The writes about one recording or one event's attendance, which [pathItemId] does not read. */
+private val RECORDING_OR_ATTENDANCE = Regex("^/api/(?:transcripts|calendar/events)/([^/?]+)")
+
 private const val QUEUE = "queue.json"
 private val PAGE_TEXT_PATH = Regex("/api/items/[^/]+/page\\.md")
 
@@ -313,6 +316,15 @@ internal class KeptQueue(private val store: OfflineStore) {
     /** The ids the device made up for items the server has not created yet. Called with the store's lock held. */
     fun unmade(account: String): Set<String> = unmadeIn(load(account))
 
+    /**
+     * Every id the device made up: of an item not created yet, of a created one and of one whose create was dropped,
+     * under each of which a page may still be kept. The server knows none of them. Called with the store's lock held.
+     */
+    fun madeUp(account: String): Set<String> =
+        load(account).let { state ->
+            state.writes.mapNotNullTo(HashSet()) { it.newId } + state.ids.keys + state.dropped.keys
+        }
+
     private fun unmadeIn(state: QueueState): Set<String> =
         state.writes.mapNotNull { it.newId }.filterNot { it in state.ids }.toSet()
 
@@ -322,6 +334,22 @@ internal class KeptQueue(private val store: OfflineStore) {
         return (state.writes + state.settled.map { it.write }).any {
             it.method == HttpMethod.Delete.value && DELETES_ITEM.matches(it.path) && itemId in it.subjects(state.ids)
         }
+    }
+
+    /**
+     * Forgets the acknowledged writes made to the item [itemId] shown in [space], and answers whether there was one:
+     * what they and their answers hold of it must not stay. Called with the store's lock held.
+     */
+    fun forgetSettled(account: String, itemId: String, space: String?): Boolean {
+        val state = load(account)
+        val (gone, kept) = state.settled.partition { settled ->
+            val write = settled.write
+            val subject = pathItemId(write.path) ?: RECORDING_OR_ATTENDANCE.find(write.path)?.groupValues?.get(1)
+                ?: write.newId
+            write.shownIn == space && (state.ids[subject] ?: subject) == itemId
+        }
+        if (gone.isNotEmpty()) edited(account) { it.copy(settled = kept) }
+        return gone.isNotEmpty()
     }
 
     /** Records [failure]; called with the store's lock held. */
