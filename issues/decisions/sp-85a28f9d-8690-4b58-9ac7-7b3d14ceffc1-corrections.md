@@ -74,18 +74,20 @@ without a name of its own is called by its event (`resolveTranscriptDisplayName`
 
 **Decision.** Both are repaired here. The names of a recording are compared with the event's `name` in the same answer,
 so a name the person gave stays. An entry of the log without an event is one the server writes too
-(`taskHostEventState.ts`). This is the last extension of the issue: any other place where only a name stays until the
-next read online is a line in the handover, and an item that can still be opened offline stays a defect. Decided by the
+(`taskHostEventState.ts`). This is the last extension of the issue: apart from what point 1 names, any other place where only a name
+stays until the next read online, with or without an id beside it, is a line in the handover, and an item that can still be opened offline stays a defect. Decided by the
 controller.
 
 **Exact changes**
 
 - Task, first paragraph: `````The one exception is a name the server sends with no id beside it (*Out of scope*): it stays````` became
   `````The one exception is a name that *Out of scope* lets stay, such as one the server sends with no id beside it: it stays`````
+- Task, step 1: `````Anything else that only refers to the item is a thing of its own and stays, without the reference and the name it shows for it; so a `trace`````` became
+  `````Any other element that names it by one of these two fields is a thing of its own and stays, without the reference and the name it shows for it. In the same way a `trace``````
 - Task, step 1: `````without the event's `id` and `title`. The trash list````` became
   `````without the event's `id` and `title`. Two names of a gone event stand beside its id and go with it. In the recordings and in one recording whose `event` it is, `displayName` and `suggestedName` become an empty text where they equal the event's `name`; a name that differs stays, and the recording stays in the list and opens. In a list, an entry of a task's `sinceTime.log` that names the event loses `eventId` and `eventName`, and the entry stays. The trash list`````
 - Out of scope: `````opening the list or the recording online reads it again.````` became
-  `````opening the list or the recording online reads it again. Any other place found where only a name stays until the next read online is named in the handover and not repaired here. An item that can still be opened offline is a defect of this issue.`````
+  `````opening the list or the recording online reads it again. Apart from what point 1 names, any other place found where only a name stays until the next read online, with or without an id beside it, is named in the handover and not repaired here. An item that can still be opened offline is a defect of this issue.`````
 - Acceptance criteria: `````holds its title or text, but for a name with no id beside it (*Out of scope*);````` became
   `````holds its title or text, but for a name that *Out of scope* lets stay;`````
 - Acceptance criteria: `````no kept answer holds it, but for a name with no id beside it (*Out of scope*).````` became
