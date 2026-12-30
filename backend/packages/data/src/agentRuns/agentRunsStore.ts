@@ -587,6 +587,59 @@ function mapAnswer(row: ProjectAgentRunListDbRow): ProjectAgentRunAnswer | null 
 }
 
 /**
+ * The rows of the list of runs are the runs of `listedRunsSql` and the answers of `listedAnswersSql`. `ofProject` is
+ * the condition on `project_item_id` with `$1`, written by this module; `$2` is the actor.
+ *
+ * The CTEs `chat_runs` and `answers`: of the answers to one message of a project's runs, those of the highest
+ * `attempt`.
+ */
+function listedAnswersSql(ofProject: string): string {
+  return `chat_runs AS (
+       SELECT id, thread_id, project_item_id FROM agent_runs
+       WHERE project_item_id ${ofProject} AND actor_user_id = $2 AND triggered_by = 'user' AND unit = 'session'
+     ),
+     answers AS (
+       SELECT m.id AS message_id, c.id AS run_id, COALESCE(first_event.at, m.created_at) AS started_at
+       FROM chat_runs c
+       JOIN semp_messages m ON m.thread_id = c.thread_id AND m.agent_run_id = c.id AND m.role = 'assistant'
+       LEFT JOIN agent_run_events first_event ON first_event.id = m.event_from_id AND first_event.agent_run_id = c.id
+       WHERE m.reply_to_message_id IS NULL OR NOT EXISTS (
+         SELECT 1 FROM semp_messages later
+         JOIN chat_runs later_run ON later_run.id = later.agent_run_id
+         WHERE later_run.project_item_id = c.project_item_id AND later.thread_id = m.thread_id
+           AND later.role = 'assistant' AND later.reply_to_message_id = m.reply_to_message_id
+           AND later.attempt > m.attempt)
+     )`;
+}
+
+/** The `FROM` and `WHERE` of the runs `r` that are a row of their own; see `listedAnswersSql` for the parameters. */
+function listedRunsSql(ofProject: string): string {
+  return `FROM agent_runs r
+          WHERE r.project_item_id ${ofProject} AND r.actor_user_id = $2 AND r.triggered_by <> 'supervisor'
+            AND (r.heartbeat_occurrence_id IS NULL OR NOT EXISTS (
+              SELECT 1 FROM agent_runs later
+              WHERE later.heartbeat_occurrence_id = r.heartbeat_occurrence_id
+                AND (later.attempt, later.started_at, later.id) > (r.attempt, r.started_at, r.id)))
+            AND NOT (r.unit = 'session' AND r.triggered_by = 'user' AND EXISTS (
+              SELECT 1 FROM semp_messages own
+              WHERE own.thread_id = r.thread_id AND own.agent_run_id = r.id AND own.role = 'assistant'))`;
+}
+
+/** How many rows the lists of the projects hold together, without their limit. */
+export async function countListedProjectAgentRuns(
+  client: Pool | PoolClient,
+  input: { projectItemIds: readonly string[]; actorUserId: string | null },
+): Promise<number> {
+  const ofProject = "= ANY($1::uuid[])";
+  const { rows } = await client.query<{ total: number }>(
+    `WITH ${listedAnswersSql(ofProject)}
+     SELECT ((SELECT count(*) ${listedRunsSql(ofProject)}) + (SELECT count(*) FROM answers))::int AS total`,
+    [input.projectItemIds, input.actorUserId],
+  );
+  return requireSingleRow(rows, "listed agent runs count").total;
+}
+
+/**
  * Newest first (row start, then run id, then message id). Other actors' runs and `supervisor` sub-runs are
  * excluded.
  *
@@ -608,33 +661,11 @@ export async function listProjectAgentRuns(
   input: { projectItemId: string; actorUserId: string; limit: number },
 ): Promise<ProjectAgentRunListEntry[]> {
   const { rows } = await client.query<ProjectAgentRunListDbRow>(
-    `WITH chat_runs AS (
-       SELECT id, thread_id FROM agent_runs
-       WHERE project_item_id = $1 AND actor_user_id = $2 AND triggered_by = 'user' AND unit = 'session'
-     ),
-     answers AS (
-       SELECT m.id AS message_id, c.id AS run_id, COALESCE(first_event.at, m.created_at) AS started_at
-       FROM chat_runs c
-       JOIN semp_messages m ON m.thread_id = c.thread_id AND m.agent_run_id = c.id AND m.role = 'assistant'
-       LEFT JOIN agent_run_events first_event ON first_event.id = m.event_from_id AND first_event.agent_run_id = c.id
-       WHERE m.reply_to_message_id IS NULL OR NOT EXISTS (
-         SELECT 1 FROM semp_messages later
-         JOIN chat_runs later_run ON later_run.id = later.agent_run_id
-         WHERE later.thread_id = m.thread_id AND later.role = 'assistant'
-           AND later.reply_to_message_id = m.reply_to_message_id AND later.attempt > m.attempt)
-     ),
+    `WITH ${listedAnswersSql("= $1")},
      page AS (
        SELECT * FROM (
          (SELECT ${runColumnsOf("r")}, NULL::uuid AS message_id, r.started_at AS row_started_at
-          FROM agent_runs r
-          WHERE r.project_item_id = $1 AND r.actor_user_id = $2 AND r.triggered_by <> 'supervisor'
-            AND (r.heartbeat_occurrence_id IS NULL OR NOT EXISTS (
-              SELECT 1 FROM agent_runs later
-              WHERE later.heartbeat_occurrence_id = r.heartbeat_occurrence_id
-                AND (later.attempt, later.started_at, later.id) > (r.attempt, r.started_at, r.id)))
-            AND NOT (r.unit = 'session' AND r.triggered_by = 'user' AND EXISTS (
-              SELECT 1 FROM semp_messages own
-              WHERE own.thread_id = r.thread_id AND own.agent_run_id = r.id AND own.role = 'assistant'))
+          ${listedRunsSql("= $1")}
           ORDER BY r.started_at DESC, r.id DESC
           LIMIT $3)
          UNION ALL

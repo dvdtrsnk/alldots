@@ -29,6 +29,9 @@ import kotlinx.coroutines.launch
  * and the ViewModel closes. A page has no app module of its own to name, so the switch is the evidence: a page that is
  * not found with no such app module switched off since it opened was deleted, and stays as it was. Only a page does: a
  * Journal period or a text its owner keeps is not an item an app module can close.
+ *
+ * A page of a shared space is checked for a shared record ([sharedRecord]) when it opens and with each read: it is
+ * read-only until a check succeeds, and a check that fails shows a problem, which the next that succeeds takes away.
  */
 class NoteEditorViewModel internal constructor(
     source: NoteEditorSource,
@@ -51,12 +54,15 @@ class NoteEditorViewModel internal constructor(
     private var recordReadOnly = pageId != null && sharedRecord != null
     private val readOnly get() = roleReadOnly || recordReadOnly
     private var recordJob: Job? = null
+
+    /** What the last check for a shared record raised when it failed; `null` when nothing of it is shown. */
+    private var checkProblem: CheckProblem? = null
     private var lastId = 0
     private val newId: () -> String = { "note-${++lastId}" }
     private val host = FlowHost<NoteEditorState, NoteEditorEffect>(
         viewModelScope,
         { state.value },
-        { update(it) },
+        ::updatePage,
         { emit(it) },
     )
     private val repositories = NoteRepositories(pages, journal)
@@ -119,7 +125,10 @@ class NoteEditorViewModel internal constructor(
                 checkRecord()
                 store.reread()
             }
-            NoteEditorAction.DismissProblem -> update { it.copy(problem = null, problemFailure = null) }
+            NoteEditorAction.DismissProblem -> {
+                checkProblem = null
+                update { it.copy(problem = null, problemFailure = null) }
+            }
             NoteEditorAction.Flush -> store.flush()
             is NoteEditorAction.ShowText -> store.reread(action.markdown)
             is NoteEditorAction.MakeSubpage -> subpages.makeSubpage(action.blockId)
@@ -142,12 +151,38 @@ class NoteEditorViewModel internal constructor(
             when (result) {
                 is Answer.Done -> {
                     recordReadOnly = result.value
-                    update { it }
+                    val solved = checkProblem
+                    checkProblem = null
+                    update { shown ->
+                        solved?.let { shown.copy(problem = it.over, problemFailure = it.overKind) } ?: shown
+                    }
                 }
-                is Answer.Rejected -> update {
-                    it.copy(problem = NoteEditorProblem.FAILED, problemFailure = result.kind)
+                is Answer.Rejected -> {
+                    val (over, overKind) = checkProblem?.let { it.over to it.overKind }
+                        ?: with(state.value) { problem to problemFailure }
+                    checkProblem = CheckProblem(result.kind, over, overKind)
+                    update { it.copy(problem = NoteEditorProblem.FAILED, problemFailure = result.kind) }
                 }
             }
+        }
+    }
+
+    /**
+     * Applies [change], which the page and its writes make, as if a failed check for a shared record had raised
+     * nothing: a problem of their own takes the place of the check's, also one that looks the same, and without one
+     * the check's stays shown.
+     */
+    private fun updatePage(change: (NoteEditorState) -> NoteEditorState) {
+        val check = checkProblem ?: return update(change)
+        // Applied over no problem, a change shows whether it raises one, whatever was shown before the check.
+        val raising = change(state.value.copy(problem = null, problemFailure = null))
+        if (raising.problem != null) {
+            checkProblem = null
+            update { raising }
+        } else {
+            val changed = change(state.value.copy(problem = check.over, problemFailure = check.overKind))
+            checkProblem = CheckProblem(check.kind, changed.problem, changed.problemFailure)
+            update { changed.copy(problem = NoteEditorProblem.FAILED, problemFailure = check.kind) }
         }
     }
 
@@ -194,6 +229,9 @@ class NoteEditorViewModel internal constructor(
 
     private fun isEditable(): Boolean = state.value.phase == NoteEditorPhase.CONTENT && !state.value.working
 }
+
+/** The failure [kind] of a check for a shared record, and the problem that was shown before it, with its kind. */
+private class CheckProblem(val kind: FailureKind?, val over: NoteEditorProblem?, val overKind: FailureKind?)
 
 /** What a member who can only read may still do with the page: look at it, read it again and open a subpage. */
 private fun NoteEditorAction.reads(): Boolean =

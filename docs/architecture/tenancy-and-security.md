@@ -500,7 +500,12 @@ hides.
   for, another owner is told none of them. A return that is `settling` or `done` answers `none`.
 - `GET /api/projects/:id/sharing/preview` answers what a share would move, copy and leave behind, or why the project
   cannot be shared now, counted from the set the move forms. It is for the owner, and changes nothing. It counts nothing
-  that a disabled app module hides, and names a subproject shared on its own only to a member of its space.
+  that a disabled app module hides, and names a subproject shared on its own only to a member of its space. A number
+  counts the rows its screen lists, by the same condition: the automations a person made, the tools a project's page
+  shows switched on, the rows of its list of runs, what of the trash hangs on the project, and the links a related list
+  has. Three are meant otherwise, because they say what moves or what the others will see: tasks include subtasks and
+  the stored days of a series, people and companies are those the space gets a copy of, and conversations are those with
+  a message that may be shared. The dry run of a move counts by the same rules.
 - `POST /api/projects/:id/sharing` takes 1 to 20 invitations and `calendarWriteThrough` (default `true`) and starts the
   share. A share that is running or finished is answered as it is, whatever the body says. A project with an Event that
   stands in the way is 409 `project_not_shareable` before anything is written.

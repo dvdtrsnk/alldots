@@ -63,7 +63,8 @@ private const val NOT_FOUND_STATUS = 404
 /**
  * One request as [AuthenticatedApi.send] got it, without the session it goes out with. [path] is always the personal
  * `/api/...` form, which every routing decision is made on; with a [space] the request goes to that space's form of it
- * ([wirePath]). [shown] is what the screen shows where a write of a space writes; it is not sent.
+ * ([wirePath]). [shown] is what the screen shows where a write of a space writes; it is not sent. With [followsItem] the
+ * reader asks again where the item is, so a move it is told of that the device knows already is not told to the app.
  */
 internal data class ApiRequest(
     val method: HttpMethod,
@@ -78,6 +79,7 @@ internal data class ApiRequest(
     val readsOnly: Boolean = false,
     /** A write whose caller waits for the server's answer although its route is shown from the queue. */
     val awaitsAnswer: Boolean = false,
+    val followsItem: Boolean = false,
 ) {
     /** The path the request goes out with: [path] for the personal tenant, else the form `/api/spaces/<id>` + [path]. */
     val wirePath: String get() = space?.let { "$SPACES_PATH/$it$path" } ?: path
@@ -297,6 +299,18 @@ class OfflineLayer internal constructor(
             val record = space != null && store.purgeRecords(account, space, MailGone.Named(setOf(itemId)))
             if (writes.removeItem(account, itemId, space) || record) state.tellWindows()
         }
+
+    /** What the device keeps for [request], as [read] answers it, without sending it. */
+    internal suspend fun kept(session: StoredSession, request: ApiRequest): ApiResponse {
+        val account = accountKey(session)
+        val queued = store.queue.state(account)
+        val resolved = queued?.let { request.resolved(it.ids) } ?: request
+        val kept = reads.kept(account, resolved)
+        return views.project(account, resolved, kept.response, kept.acknowledged, queued)
+    }
+
+    /** Whether the process counts itself without a connection. */
+    internal suspend fun isOffline(): Boolean = state.locked { state.connectivity.offline }
 
     /**
      * Reads [request] from the server with [transmit] whatever is kept of it, and keeps or forgets what it answers as
@@ -572,6 +586,14 @@ private class KeptReads(
     /** The app modules are the personal tenant's: what a space keeps is never held back for them. */
     private suspend fun gateOf(account: String, request: ApiRequest): ClosedDatabases? =
         if (request.space == null) unloaded.gate(account) else null
+
+    /** The answer kept for [request], else a copy of the item it reads, else what a read without an answer is. */
+    suspend fun kept(account: String, request: ApiRequest): ReadAnswer {
+        val gate = gateOf(account, request)
+        val kept = store.answers.answer(account, request.key())
+            ?.let { answer -> if (gate == null) answer else gate.filter(request, answer) }
+        return fallback(ApiResponse.Failure(FailureKind.UNAVAILABLE, null), kept) { itemCopy(account, request) }
+    }
 
     /** Sends [request] and settles its answer ([settle]), without answering from what is kept. */
     suspend fun refresh(

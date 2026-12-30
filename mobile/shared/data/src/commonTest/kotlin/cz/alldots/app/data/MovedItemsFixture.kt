@@ -356,9 +356,12 @@ open class MovedItemsFixture : QueueReplayFixture() {
         private val scope: TestScope,
         val layer: OfflineLayer = scope.layer(),
     ) {
+        /** The path of every request as it went out, answered or not. */
+        val sent = mutableListOf<String>()
         private val config = MockEngineConfig().apply {
             dispatcher = StandardTestDispatcher(scope.testScheduler)
             addHandler { request ->
+                sent += request.url.encodedPath
                 check(server.reachable) { "no network" }
                 val headers = request.headers.entries().associate { it.key to it.value.first() }
                 val (status, body, extra) = server.answer(
