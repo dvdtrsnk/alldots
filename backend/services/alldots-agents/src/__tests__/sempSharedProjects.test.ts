@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import {
   createChokePoint,
   createMailDraftCreateRouteHandler,
+  createTaskRecurrenceSetRouteHandler,
   getApprovalRequest,
   isGenericOperationApprovalRequestPayload,
   listSempThreadMessages,
@@ -14,8 +18,11 @@ import {
   withTransaction,
 } from "@alldots/data";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import { enableAppModulesForTest } from "@alldots/data/testSupport/appModuleFixtures";
 import { saveKeptAttachment, seedKeptMail, type KeptMailFixture } from "@alldots/data/testSupport/keptMail";
-import type { ShareOwner } from "@alldots/data/testSupport/projectTransferFixtures";
+import { addMailAccount, copyConversations, receiveMail } from "@alldots/data/testSupport/projectMailFixtures";
+import { drainSyncJobs } from "@alldots/data/testSupport/returnedContentFixtures";
+import { runTransferStrictly, startShare, type ShareOwner } from "@alldots/data/testSupport/projectTransferFixtures";
 import { replayApprovedGenericOperation } from "@alldots/application";
 import { createMoveFixtureMailbox } from "@alldots/data/testSupport/mailThreadMoveFixtures";
 import { createTranscriptRecord } from "@alldots/data/testSupport/transcriptFixtures";
@@ -279,6 +286,276 @@ describe("a chat on a project, personal and shared", () => {
 
     expect(turn.systemPrompt).toContain("Projects the user shares with other people");
     expect(`${turn.systemPrompt}\n${turn.toolCatalog}`).not.toMatch(/\bspaces?\b/i);
+  });
+});
+
+describe("every kind of object a project holds, read by a chat", () => {
+  /** What a chat finds: the calls that read the object, given what the calls before them answered. */
+  type Look = "before the share" | "the owner after it" | "an invited member";
+  const LOOKS: Look[] = ["before the share", "the owner after it", "an invited member"];
+
+  interface Kind {
+    kind: string;
+    /** The system database that lists it, and its relation to the project or to `under`. */
+    from?: [databaseKey: string, relationKey: string, under?: string];
+    /** The call that reads one, given the id the list found, or the stored one of an object without a list. */
+    read: (id: string) => Call;
+    /** The name it is listed under. */
+    name: string;
+    shows: string[];
+  }
+
+  const item = (itemId: string): Call => ({ name: "item_get", args: { itemId } });
+  const page = (itemId: string): Call => ({ name: "page_get", args: { itemId } });
+
+  const KINDS: Kind[] = [
+    { kind: "the project", from: ["projects", ""], read: item, name: "Homestead", shows: ["inProgress"] },
+    { kind: "its subproject", from: ["projects", "parent"], read: item, name: "Hothouse", shows: ["inProgress"] },
+    { kind: "a task", from: ["tasks", "project"], read: item, name: "Dig the beds", shows: ["notDone"] },
+    { kind: "a subtask", from: ["tasks", "parent", "task"], read: item, name: "Buy a spade", shows: ["notDone"] },
+    {
+      kind: "a repeating task and its day",
+      from: ["tasks", "project"],
+      read: item,
+      name: "Water the beds",
+      shows: ['"preset":"daily"', `"occurrenceDate":"${DAY}"`],
+    },
+    {
+      kind: "a task that is a habit",
+      from: ["tasks", "project"],
+      read: item,
+      name: "Stretch",
+      shows: ['"preset":"daily"'],
+    },
+    { kind: "an event", from: ["events", "project"], read: item, name: "Seed fair", shows: ["10:00"] },
+    {
+      kind: "a series of events and its next day",
+      from: ["events", "project"],
+      read: item,
+      name: "Weekly walk",
+      shows: ['"days":["wed"]', `"nextOccurrenceDate":"${DAY}"`],
+    },
+    {
+      kind: "an event whose calendar decides",
+      from: ["events", "project"],
+      read: item,
+      name: "Office visit",
+      shows: ["2027-03-11"],
+    },
+    { kind: "the page of the project", read: () => page(ids.project!), name: "", shows: ["Sow in May", "Budget"] },
+    { kind: "a subpage", read: () => page(ids.subpage!), name: "", shows: ["Two hundred for seeds"] },
+    { kind: "a file", from: ["files", "projects"], read: item, name: "plan.pdf", shows: ["plan.pdf"] },
+    {
+      kind: "a recording and its transcript",
+      from: ["transcripts", "project"],
+      read: (transcriptId) => ({ name: "transcript_segment_get", args: { transcriptId, fromIndex: 0, toIndex: 0 } }),
+      name: "Talk with the builder",
+      shows: ["Start with the shed"],
+    },
+    { kind: "a person", from: ["people", "projects"], read: item, name: "Boris Builder", shows: ["Boris"] },
+    { kind: "a company", from: ["companies", "projects"], read: item, name: "Tiles Ltd", shows: ["Tiles"] },
+    {
+      kind: "a collection of the project",
+      read: () => ({ name: "database_get", args: { databaseId: ids.collection! } }),
+      name: "",
+      shows: ["Materials"],
+    },
+    {
+      kind: "a row of the collection",
+      read: () => ({ name: "database_query", args: { databaseId: ids.collection! } }),
+      name: "",
+      shows: ["White paint", "30"],
+    },
+    {
+      kind: "a mail conversation",
+      from: ["threads", "project"],
+      read: item,
+      name: "Garden plan",
+      shows: ["Garden plan"],
+    },
+    {
+      kind: "a message of the conversation",
+      read: () => ({ name: "search", args: { q: "Garden" } }),
+      name: "",
+      shows: ["Garden plan", "plan@example.test"],
+    },
+    { kind: "a task from mail", from: ["tasks", "project"], read: item, name: "Answer the seller", shows: ["notDone"] },
+  ];
+
+  const ids: Record<string, string> = {};
+  /** The answer that read each kind in each look; the list's own answer where the list did not name it. */
+  const seen = new Map<string, string>();
+  const healthSeen = new Map<Look, string[]>();
+  let storage: string;
+  let keeper: ShareOwner;
+  let member: ShareOwner;
+  let spaceId: string;
+
+  const key = (look: Look, kind: string) => `${look}: ${kind}`;
+
+  async function lookAs(look: Look, person: ShareOwner, healthRecordId: string): Promise<void> {
+    const lists = new Map<string, Call>();
+    for (const { from } of KINDS) {
+      if (!from) continue;
+      const [databaseKey, relationKey, under] = from;
+      const databaseId = await databaseIdOf(pool, person.tenantId, databaseKey);
+      const value = ids[under ?? "project"]!;
+      const args: Call["args"] = { databaseId, limit: 100 };
+      if (relationKey !== "") args.filter = { type: "relation_contains", property: relationKey, value };
+      lists.set(String(from), { name: "database_query", args });
+    }
+    const listed = await say(person, [...lists.values()]);
+    const answers = new Map([...lists.keys()].map((from, index) => [from, listed.results[index]!]));
+
+    const reads: { kind: string; call: Call }[] = [];
+    for (const { kind, from, read, name } of KINDS) {
+      const answer = from && answers.get(String(from));
+      const row = answer === undefined ? undefined : rowsOf(answer).find((candidate) => nameOf(candidate) === name);
+      if (answer !== undefined && row === undefined) seen.set(key(look, kind), `Not listed: ${answer}`);
+      else reads.push({ kind, call: read(String(row?.id)) });
+    }
+    const turn = await say(
+      person,
+      reads.map(({ call }) => call),
+    );
+    reads.forEach(({ kind }, index) => seen.set(key(look, kind), turn.results[index]!));
+
+    const health = await databaseIdOf(pool, person.tenantId, "healthRecords");
+    const refused = await say(person, [
+      { name: "database_query", args: { databaseId: health } },
+      item(healthRecordId),
+      { name: "search", args: { q: "Dust allergy" } },
+      { name: "relation_related", args: { itemId: ids.project! } },
+    ]);
+    healthSeen.set(look, refused.results);
+  }
+
+  /** Locks the event as its calendar would; the facts a bound event has are written by the calendar sync alone. */
+  const lockEvent = (tenantId: string) =>
+    admin.query(
+      `INSERT INTO event_calendar_facts (tenant_id, event_id, lock, organizer, attendees)
+        VALUES ($1, $2, 'organizedByOthers', '{"name":"Office"}', '[]')`,
+      [tenantId, ids.locked],
+    );
+
+  beforeAll(async () => {
+    storage = await mkdtemp(joinPath(tmpdir(), "alldots-semp-kinds-"));
+    vi.stubEnv("FILES_STORAGE_DIR", joinPath(storage, "files"));
+    vi.stubEnv("MAIL_ATTACHMENTS_DIR", joinPath(storage, "mail"));
+    keeper = await newPerson(admin, pool);
+    member = await newPerson(admin, pool);
+    for (const { tenantId } of [keeper, member]) {
+      await runInTenant(tenantId, () => enableAppModulesForTest(pool, "transcripts", "habits"));
+    }
+    const { world, tenantId, userId } = keeper;
+    ids.project = await world.newProject({ name: "Homestead", status: "inProgress" });
+    const linked = (databaseKey: string, relationKey: string, properties: Record<string, unknown>, to = ids.project!) =>
+      world.newLinkedItem(databaseKey, relationKey, to, properties);
+
+    await world.addSubproject(ids.project, await world.newProject({ name: "Hothouse", status: "inProgress" }));
+    ids.task = await linked("tasks", "project", { name: "Dig the beds" });
+    await linked("tasks", "parent", { name: "Buy a spade" }, ids.task);
+    for (const name of ["Water the beds", "Stretch"]) {
+      const id = await linked("tasks", "project", { name, date: DAY });
+      const body = { preset: "daily", date: DAY };
+      await runInTenant(
+        tenantId,
+        () => createTaskRecurrenceSetRouteHandler(pool)({ params: { id }, body, identity: { user: { id: userId } } }),
+        userId,
+      );
+    }
+    // Raw SQL: only the habit routes of the API write a habit, and this service does not serve them.
+    const habit = await admin.query(
+      `INSERT INTO task_habits (tenant_id, user_id, series_id, enabled_on, schedule_epochs)
+        SELECT tenant_id, $2, (properties ->> 'seriesId')::uuid, $3::date,
+               jsonb_build_array(jsonb_build_object('from', $3::text, 'mode', 'fixed', 'anchorDate', $3::text,
+                 'rule', properties -> 'recurrence' -> 'rule'))
+          FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Stretch'`,
+      [tenantId, userId, DAY],
+    );
+    expect(habit.rowCount).toBe(1);
+
+    await linked("events", "project", { name: "Seed fair", date: DAY, timeFrom: "10:00", timeTo: "11:00" });
+    const recurrence = { kind: "weekdays", days: ["wed"] };
+    await linked("events", "project", { name: "Weekly walk", date: DAY, recurrence });
+    ids.locked = await linked("events", "project", { name: "Office visit", date: "2027-03-11" });
+    await linked("files", "projects", { name: "plan.pdf" });
+    await linked("people", "projects", { name: "Boris Builder" });
+    await linked("companies", "projects", { name: "Tiles Ltd" });
+    const healthRecordId = await linked("healthRecords", "projects", { name: "Dust allergy" });
+
+    ids.collection = await world.run(async () => {
+      const { id } = await world.cp.createDatabase({ name: "Materials", parentItemId: ids.project! });
+      await world.cp.createProperty({ databaseId: id, key: "name", name: "Name", type: "title" });
+      await world.cp.createProperty({ databaseId: id, key: "price", name: "Price", type: "number" });
+      await world.cp.createItem({ databaseId: id, properties: { name: "White paint", price: 30 } });
+      return id;
+    });
+    const recording = await world.run(() =>
+      createTranscriptRecord(pool, world.databaseId("transcripts"), {
+        name: "Talk with the builder",
+        segments: [{ speaker: "A", text: "Start with the shed", startsAt: 0, endsAt: 2 }],
+      }),
+    );
+    await world.link("projects", "transcripts", ids.project, recording.id);
+
+    const account = await addMailAccount(pool, keeper);
+    const mail = await receiveMail(pool, account, { id: "plan@example.test", day: 5 });
+    await world.link("threads", "project", mail.threadItemId, ids.project);
+    const answer = await linked("tasks", "project", { name: "Answer the seller" });
+    await world.link("threads", "tasks", mail.threadItemId, answer);
+
+    const made = await say(keeper, [
+      { name: "page_insert", args: { itemId: ids.project, markdown: "Sow in May", placement: "end" } },
+      { name: "page_createSubpage", args: { parent: { itemId: ids.project }, title: "Budget" } },
+    ]);
+    const { pages } = answerOf(made.results[1]!) as { pages: { pageItemId: string }[] };
+    ids.subpage = pages[0]!.pageItemId;
+    await say(keeper, [
+      { name: "page_insert", args: { itemId: ids.subpage, markdown: "Two hundred for seeds", placement: "end" } },
+    ]);
+
+    await lockEvent(tenantId);
+    await lookAs("before the share", keeper, healthRecordId);
+    // A move refuses calendar facts without the binding of their event, which only a synced calendar makes.
+    await admin.query("DELETE FROM event_calendar_facts WHERE tenant_id = $1", [tenantId]);
+
+    const transfer = await startShare(pool, keeper, ids.project);
+    await runTransferStrictly(pool, transfer.id);
+    spaceId = transfer.spaceTenantId;
+    await copyConversations(admin, pool);
+    await drainSyncJobs(admin, pool);
+    await join(admin, spaceId, member.userId, "editor");
+    await lockEvent(spaceId);
+    const { rows: copies } = await admin.query<{ id: string }>(
+      "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Dust allergy'",
+      [spaceId],
+    );
+    expect(copies).toHaveLength(1);
+    await lookAs("the owner after it", keeper, copies[0]!.id);
+    await lookAs("an invited member", member, copies[0]!.id);
+  }, 300_000);
+
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await rm(storage, { recursive: true, force: true });
+  });
+
+  it.each(KINDS)("shows $kind before the share, to the owner after it and to an invited member", ({ kind, shows }) => {
+    for (const look of LOOKS) {
+      const result = seen.get(key(look, kind));
+      for (const text of shows) expect(result, look).toContain(text);
+      expect(isMarked(result!), look).toBe(look !== "before the share");
+    }
+  });
+
+  it.each(LOOKS)("refuses a health record of the project: %s", (look) => {
+    const [listed, read, found, related] = healthSeen.get(look)!;
+
+    expect(listed).toContain("forbidden");
+    expect(read).toMatch(/^(## Shared content[^]*\n)?forbidden/);
+    expect(found).not.toContain("Dust allergy");
+    expect(related).not.toContain("Dust allergy");
   });
 });
 
