@@ -57,6 +57,9 @@ final class AppComposition: ObservableObject {
         overviewRouter = AppOverviewRouter(context: navigation)
         calendarRouter = AppCalendarRouter(context: navigation)
         journalRouter = AppJournalRouter(context: navigation)
+        navigation.pagePath = { [weak self] itemId, space in
+            await self?.models(in: space).pagePath(itemId: itemId) ?? []
+        }
     }
 
     // MARK: - Spaces

@@ -73,7 +73,17 @@ struct NoteBody: View {
                 if !editor.hasOptions { editor.apply(options, navigator: navigator) }
                 editor.handle(effect)
             }
-            .onAppear { focus?.editor = editor }
+            .onAppear {
+                focus?.editor = editor
+                // A link to an item opens its page in the window; any other one is the system's.
+                editor.openURL = { [navigator] url in
+                    if let itemId = ItemLink.itemId(of: url) {
+                        navigator.visit(.item(id: itemId, databaseKey: nil))
+                    } else {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
             .onDisappear { finish() }
             .onChange(of: text) { _, text in
                 if let text { editor.send(.showText(text)) }

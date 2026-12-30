@@ -18,10 +18,11 @@ final class InboxRoutingTests: XCTestCase {
     }
 
     @MainActor
-    func testAnyOtherItemOpensAsTheGenericItemOnTheStackOfTheInbox() {
+    func testAnyOtherItemOpensAsTheGenericItemOnTheStackOfTheInbox() async throws {
         let (router, stack) = makeRouter()
         router.showItem(databaseKey: "projects", itemId: "p1", spaceId: nil)
         router.showItem(databaseKey: nil, itemId: "x1", spaceId: nil)
+        try await eventually { stack.pushed.count == 2 }
         XCTAssertEqual(
             stack.pushed,
             [
@@ -59,12 +60,12 @@ final class InboxRoutingTests: XCTestCase {
             router.showItem(databaseKey: "files", itemId: "f1", spaceId: space)
             XCTAssertEqual(
                 stack.pushed,
-                [.collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: space)]
+                [
+                    .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: space),
+                    .collectionItem(itemId: "f1", databaseKey: "files", tab: .overview, space: space)
+                ]
             )
-            XCTAssertEqual(
-                stack.sheets,
-                [.itemSheet(itemId: "f1", databaseKey: "files", tab: .overview, space: space)]
-            )
+            XCTAssertTrue(stack.sheets.isEmpty)
         }
     }
 

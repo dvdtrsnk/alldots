@@ -26,11 +26,11 @@ final class SempItemRoutingTests: XCTestCase {
             presenter: SempChatPresenter(), context: context, tab: { .calendar }, insideChat: true
         )
 
-        router.showChanges(itemId: "n1", databaseKey: "pages", spaceId: "s1", above: [])
-        router.showChanges(itemId: "p1", databaseKey: "projects", spaceId: nil, above: [])
-        router.showChanges(itemId: "c1", databaseKey: "companies", spaceId: nil, above: [])
-        router.showChanges(itemId: "t1", databaseKey: "tasks", spaceId: nil, above: [])
-        router.showChanges(itemId: "e1", databaseKey: "events", spaceId: nil, above: [])
+        router.showChanges(itemId: "n1", databaseKey: "pages", spaceId: "s1")
+        router.showChanges(itemId: "p1", databaseKey: "projects", spaceId: nil)
+        router.showChanges(itemId: "c1", databaseKey: "companies", spaceId: nil)
+        router.showChanges(itemId: "t1", databaseKey: "tasks", spaceId: nil)
+        router.showChanges(itemId: "e1", databaseKey: "events", spaceId: nil)
 
         try await eventually { stack.pushed.count == 3 && stack.sheets.count == 2 }
         XCTAssertEqual(
@@ -52,18 +52,13 @@ final class SempItemRoutingTests: XCTestCase {
 
     @MainActor
     func testASubpageOpensAfterThePagesAboveItUnderTheirTitles() async throws {
-        let context = NavigationContext()
-        let stack = SempItemStackSpy()
-        context.register(stack, for: .calendar)
-        let router = AppSempRouter(
-            presenter: SempChatPresenter(), context: context, tab: { .calendar }, insideChat: true
-        )
-        let above = [
+        let (context, stack) = navigation(over: [
             NoteEditorPathStep(itemId: "p1", title: "Trip", databaseKey: "projects"),
-            NoteEditorPathStep(itemId: "n1", title: "Packing", databaseKey: "pages")
-        ]
+            NoteEditorPathStep(itemId: "n1", title: "Packing", databaseKey: "pages"),
+            NoteEditorPathStep(itemId: "n2", title: "Shoes", databaseKey: "pages")
+        ])
 
-        router.showChanges(itemId: "n2", databaseKey: "pages", spaceId: nil, above: above)
+        context.showItem(itemId: "n2", databaseKey: "pages", from: .calendar)
 
         try await eventually { stack.pushed.count == 3 }
         XCTAssertEqual(
@@ -76,7 +71,42 @@ final class SempItemRoutingTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testOnlyWhatIsNotInFrontAlreadyIsPushed() async throws {
+        let path = [
+            NoteEditorPathStep(itemId: "p1", title: "Trip", databaseKey: "projects"),
+            NoteEditorPathStep(itemId: "n1", title: "Packing", databaseKey: "pages")
+        ]
+        for databaseKey in ["pages", nil] {
+            let (context, stack) = navigation(over: path)
+            context.push(.collectionItem(itemId: "p1", databaseKey: "projects", tab: .calendar), in: .calendar)
+
+            context.showItem(itemId: "n1", databaseKey: databaseKey, from: .calendar)
+
+            try await eventually { stack.pushed.count == 2 }
+            context.showItem(itemId: "n1", databaseKey: databaseKey, from: .calendar)
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(
+                stack.pushed,
+                [
+                    .collectionItem(itemId: "p1", databaseKey: "projects", tab: .calendar),
+                    .notes(itemId: "n1", tab: .calendar, trail: ["Trip"])
+                ]
+            )
+        }
+    }
+
     // MARK: - Helpers
+    /// A navigation whose pages are led to by `path`, with the stack it pushes onto.
+    @MainActor
+    private func navigation(over path: [NoteEditorPathStep]) -> (NavigationContext, SempItemStackSpy) {
+        let context = NavigationContext()
+        context.pagePath = { _, _ in path }
+        let stack = SempItemStackSpy()
+        context.register(stack, for: .calendar)
+        return (context, stack)
+    }
+
     @MainActor
     private func assertOpens(in space: String?) async throws {
         let presenter = SempChatPresenter()
@@ -92,17 +122,19 @@ final class SempItemRoutingTests: XCTestCase {
         router.showItem(itemId: "c1", databaseKey: "companies", spaceId: space)
         XCTAssertFalse(presenter.isPresented)
 
-        try await eventually { stack.pushed.count == 1 && stack.sheets.count == 3 }
+        try await eventually { stack.pushed.count == 2 && stack.sheets.count == 2 }
         XCTAssertEqual(
-            stack.pushed,
-            [.collectionItem(itemId: "p1", databaseKey: "projects", tab: .calendar, space: space)]
+            Set(stack.pushed),
+            [
+                .collectionItem(itemId: "p1", databaseKey: "projects", tab: .calendar, space: space),
+                .collectionItem(itemId: "c1", databaseKey: "companies", tab: .calendar, space: space)
+            ]
         )
         XCTAssertEqual(
             Set(stack.sheets),
             [
                 .details(ItemDetailsTarget(kind: .task, id: "t1", space: space)),
-                .details(ItemDetailsTarget(kind: .event, id: "e1", space: space)),
-                .itemSheet(itemId: "c1", databaseKey: "companies", tab: .calendar, space: space)
+                .details(ItemDetailsTarget(kind: .event, id: "e1", space: space))
             ]
         )
     }

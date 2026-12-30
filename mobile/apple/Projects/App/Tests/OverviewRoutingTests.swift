@@ -125,7 +125,7 @@ final class OverviewRoutingTests: XCTestCase {
     }
 
     @MainActor
-    func testProjectContactFileAndMailResultsOpenTheirScreens() {
+    func testProjectContactFileAndMailResultsOpenTheirScreens() async throws {
         let context = NavigationContext()
         let overview = OverviewStackSpy()
         context.register(overview, for: .overview)
@@ -138,8 +138,10 @@ final class OverviewRoutingTests: XCTestCase {
                 type: .mail, itemId: nil, threadId: "t1", databaseKey: nil
             )
         )
+        // The results of an unknown database follow once they are known not to be subpages.
+        try await eventually { overview.pushed.count == 4 }
         XCTAssertEqual(
-            overview.pushed,
+            Set(overview.pushed),
             [
                 .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview),
                 .collectionItem(itemId: "c1", databaseKey: nil, tab: .overview),

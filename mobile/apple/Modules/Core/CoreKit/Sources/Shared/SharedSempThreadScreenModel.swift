@@ -127,12 +127,7 @@ extension SharedSempThreadScreenModel {
         case .openItem(let item):
             .openItem(itemId: item.itemId, databaseKey: item.databaseKey, spaceId: item.spaceId)
         case .showChanges(let item):
-            .showChanges(
-                itemId: item.itemId,
-                databaseKey: item.databaseKey,
-                spaceId: item.spaceId,
-                above: item.above.map(NoteEditorPathStep.init)
-            )
+            .showChanges(itemId: item.itemId, databaseKey: item.databaseKey, spaceId: item.spaceId)
         case .openApprovals: .openApprovals
         case .openStatus: .openStatus
         case .openHistory: .openHistory

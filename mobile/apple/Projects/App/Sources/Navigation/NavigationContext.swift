@@ -1,4 +1,5 @@
 import Combine
+import CoreKit
 import Foundation
 import SharingFeature
 
@@ -8,6 +9,8 @@ import SharingFeature
 final class NavigationContext {
 
     // MARK: - Properties
+    /// Reads what leads to a subpage (`ContentScreenModelFactory.pagePath`) in `space`, nil for the person's own.
+    var pagePath: @MainActor (_ itemId: String, _ space: String?) async -> [NoteEditorPathStep] = { _, _ in [] }
     private var stacks: [AppTab: any StackNavigating] = [:]
     /// The stacks a sheet's own stack covers, per tab, the one right under the sheet last.
     private var covered: [AppTab: [(any StackNavigating)?]] = [:]

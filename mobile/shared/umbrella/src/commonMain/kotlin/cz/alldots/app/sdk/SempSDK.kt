@@ -2,8 +2,6 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.data.AuthenticatedApi
 import cz.alldots.app.data.BatchedSempApprovalReads
-import cz.alldots.app.data.HttpJournalRepository
-import cz.alldots.app.data.HttpNotePageRepository
 import cz.alldots.app.data.HttpSempApprovalRepository
 import cz.alldots.app.data.HttpSempProjectAgentRepository
 import cz.alldots.app.data.HttpSempProjectTaskRepository
@@ -83,10 +81,6 @@ class SempSDK internal constructor(
         },
         tenants = shared.tenants,
         changeMarks = changeMarks,
-        pageInfo = { itemId, spaceId ->
-            val tenant = spaceId?.let(inSpace) ?: api
-            HttpNotePageRepository(tenant, HttpJournalRepository(tenant)).info(itemId)
-        },
     )
     private val agents = SempProjectAgentViewModelFactory(HttpSempProjectAgentRepository(api), tasks, runs)
 

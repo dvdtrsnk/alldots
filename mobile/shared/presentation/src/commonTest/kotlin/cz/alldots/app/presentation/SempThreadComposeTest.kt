@@ -8,7 +8,6 @@ import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
 import cz.alldots.app.domain.SempRevertConflict
 import cz.alldots.app.domain.SempRevertResult
-import cz.alldots.app.domain.note.NotePathStep
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
@@ -36,23 +35,6 @@ class SempThreadComposeTest : MainDispatcherTest() {
     private fun thread(chats: FakeSempRepository, start: SempThreadStart = SempThreadStart.NEW) =
         sempFactory(chats, session = SempSession(), now = { Instant.parse(AT) })
             .threadViewModel(start, "t1".takeIf { start == SempThreadStart.EXISTING }, null, null, null)
-
-    @Test fun `the changes of a subpage are shown under the pages above it`() = runTest(dispatcher) {
-        val pages = FakeNotePages().apply {
-            paths["n1"] = listOf(NotePathStep("p1", "Trip", "projects"), NotePathStep("n1", "Packing", "pages"))
-        }
-        val vm = sempFactory(chats(), session = SempSession(), now = { Instant.parse(AT) }, pages = pages)
-            .threadViewModel(SempThreadStart.NEW, null, null, null, null)
-        val effects = effectsOf(vm)
-        runCurrent()
-
-        vm.onAction(SempThreadAction.Open.Review("a1", "n1", "pages", null))
-        runCurrent()
-
-        val above = listOf(NoteEditorPathStep("p1", "Trip", "projects"))
-        assertEquals(listOf<SempThreadEffect>(SempThreadEffect.ShowChanges("n1", "pages", null, above)), effects)
-        vm.close()
-    }
 
     private fun chats() = FakeSempRepository(
         messageAnswers = mutableListOf(sempConversationPage(sempUser("u1", "Hi", AT))),

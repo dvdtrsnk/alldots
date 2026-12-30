@@ -65,8 +65,8 @@ final class SempDraftTests: XCTestCase {
         ])
         let link = try XCTUnwrap(text.runs.compactMap(\.link).first)
 
-        XCTAssertEqual(SempItemLink.itemId(of: link), "item")
-        XCTAssertNil(SempItemLink.itemId(of: try XCTUnwrap(URL(string: "https://example.com/items/1"))))
+        XCTAssertEqual(ItemLink.itemId(of: link), "item")
+        XCTAssertNil(ItemLink.itemId(of: try XCTUnwrap(URL(string: "https://example.com/items/1"))))
     }
 
     func testAFileKeepsItsBytesAndTakesItsTypeFromItsName() {

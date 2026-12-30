@@ -38,7 +38,7 @@ final class SempRouterSpy: SempRouting {
     func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
         calls.append(.item(itemId, databaseKey, spaceId))
     }
-    func showChanges(itemId: String, databaseKey: String?, spaceId: String?, above: [NoteEditorPathStep]) {
+    func showChanges(itemId: String, databaseKey: String?, spaceId: String?) {
         calls.append(.changes(itemId, databaseKey, spaceId))
     }
     func showProject(projectId: String, spaceId: String?) { calls.append(.project(projectId, spaceId)) }

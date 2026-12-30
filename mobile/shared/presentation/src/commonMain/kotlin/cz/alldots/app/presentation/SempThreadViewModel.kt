@@ -5,10 +5,8 @@ import cz.alldots.app.domain.FindSempMentions
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadOlderSempMessages
 import cz.alldots.app.domain.LoadSempRunSteps
-import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.UploadSempFile
-import cz.alldots.app.domain.note.NotePageInfo
 import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -41,10 +39,7 @@ internal class SempThreadServices(
     val approvals: SempApprovalFlow,
     val compose: SempComposeCases,
     val now: () -> Instant,
-    val pageInfo: suspend (itemId: String, spaceId: String?) -> RepositoryResult<NotePageInfo>,
 )
-
-private const val PAGES_DATABASE = "pages"
 
 private fun initialData(origin: SempThreadOrigin) = SempThreadData(
     type = if (origin.start == SempThreadStart.ITEM) SempThreadType.ITEM else SempThreadType.CHAT,
@@ -119,26 +114,16 @@ class SempThreadViewModel internal constructor(
             is SempThreadAction.Open.Run -> SempThreadEffect.OpenRun(action.runId, action.messageId)
             is SempThreadAction.Open.HandoffRun -> handoffRun(action.messageId)
             is SempThreadAction.Open.Change -> openItem(action.itemId, action.databaseKey)
-            is SempThreadAction.Open.Review -> review(action)
+            is SempThreadAction.Open.Review -> {
+                changeMarks.show(action.messageId, action.itemId)
+                SempThreadEffect.ShowChanges(action.itemId, action.databaseKey, action.spaceId)
+            }
             SempThreadAction.Open.Approvals -> SempThreadEffect.OpenApprovals
             SempThreadAction.Open.Status -> SempThreadEffect.OpenStatus
             SempThreadAction.Open.History -> SempThreadEffect.OpenHistory
             SempThreadAction.Open.NewChat -> SempThreadEffect.OpenNewChat
         }
         effect?.let(::emit)
-    }
-
-    /** The effect of a subpage waits for the pages above it, so the app can open them on the way. */
-    private fun review(action: SempThreadAction.Open.Review): SempThreadEffect? {
-        changeMarks.show(action.messageId, action.itemId)
-        val show = SempThreadEffect.ShowChanges(action.itemId, action.databaseKey, action.spaceId)
-        if (action.databaseKey != PAGES_DATABASE) return show
-        viewModelScope.launch {
-            val info = services.pageInfo(action.itemId, action.spaceId)
-            val path = (info as? RepositoryResult.Content)?.value?.path.orEmpty()
-            emit(show.copy(above = path.toPath().dropLast(1)))
-        }
-        return null
     }
 
     /** The item in the space its change names, else in the one the window knows it to be in. */

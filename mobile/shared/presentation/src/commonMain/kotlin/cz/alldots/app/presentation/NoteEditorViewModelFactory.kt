@@ -37,6 +37,13 @@ class NoteEditorViewModelFactory(
     private val itemChanges: Flow<Unit> =
         undo?.let { merge(itemChanges, it.replays.drop(1).map {}) } ?: itemChanges
 
+    /**
+     * Leads to the subpage [itemId] from its outermost item, the subpage itself last; empty for any other item, and
+     * when the page could not be read.
+     */
+    suspend fun pagePath(itemId: String): List<NoteEditorPathStep> =
+        (pages.info(itemId) as? RepositoryResult.Content)?.value?.path.orEmpty().toPath()
+
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel =
         NoteEditorViewModel(

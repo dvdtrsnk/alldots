@@ -71,37 +71,25 @@ extension AppSempRouter: SempRouting {
 
     func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
         afterClosing { [context, tab] in
+            let tab = tab()
             switch databaseKey {
-            case "tasks": context.showDetails(kind: .task, id: itemId, from: tab(), space: spaceId)
-            case "events": context.showDetails(kind: .event, id: itemId, from: tab(), space: spaceId)
-            default: context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab(), space: spaceId)
+            case "tasks": context.showDetails(kind: .task, id: itemId, from: tab, space: spaceId)
+            case "events": context.showDetails(kind: .event, id: itemId, from: tab, space: spaceId)
+            default:
+                // A page pushed under a sheet left open over the tab would not be seen.
+                if databaseKey != "threads" { context.leaveSheets(in: tab) }
+                context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab, space: spaceId)
             }
         }
     }
 
-    /// The page is pushed onto the tab's stack, also for an item that otherwise opens in a sheet, a subpage after the
-    /// pages above it, so that going back leads to them. A task and an event have their page in their sheet.
-    func showChanges(itemId: String, databaseKey: String?, spaceId: String?, above: [NoteEditorPathStep]) {
+    /// The changes are marked on the item's own page, an event's on the page of its sheet.
+    func showChanges(itemId: String, databaseKey: String?, spaceId: String?) {
+        guard databaseKey == "events" else {
+            return showItem(itemId: itemId, databaseKey: databaseKey, spaceId: spaceId)
+        }
         afterClosing { [context, tab] in
-            let tab = tab()
-            switch databaseKey {
-            case "tasks": context.showDetails(kind: .task, id: itemId, from: tab, space: spaceId)
-            case "events": context.showDetails(kind: .event, id: itemId, from: tab, opening: .page, space: spaceId)
-            case "threads": context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab, space: spaceId)
-            default:
-                context.leaveSheets(in: tab)
-                let steps = above.map { ($0.itemId, $0.databaseKey) } + [(itemId, databaseKey)]
-                let pages: [AppDestination] = steps.enumerated().map { index, step in
-                    step.1 == "pages"
-                        ? .notes(
-                            itemId: step.0, tab: tab, trail: above.prefix(index).map(\.title), space: spaceId
-                        )
-                        : .collectionItem(itemId: step.0, databaseKey: step.1, tab: tab, space: spaceId)
-                }
-                // Already in front, the page is not pushed again over the pages above it.
-                guard context.stack(for: tab)?.top != pages.last else { return }
-                for page in pages { context.push(page, in: tab) }
-            }
+            context.showDetails(kind: .event, id: itemId, from: tab(), opening: .page, space: spaceId)
         }
     }
 

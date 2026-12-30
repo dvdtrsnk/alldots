@@ -8,6 +8,7 @@ import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.note.PageChanges
+import cz.alldots.app.presentation.NoteEditorPathStep
 import cz.alldots.app.presentation.NoteEditorSource
 import cz.alldots.app.presentation.NoteEditorViewModel
 import cz.alldots.app.presentation.NoteEditorViewModelFactory
@@ -40,6 +41,9 @@ class NoteEditorSDK internal constructor(
             changeMarks,
         )
     }
+
+    /** What leads to the subpage [itemId] (`NoteEditorViewModelFactory.pagePath`). */
+    suspend fun pagePath(itemId: String): List<NoteEditorPathStep> = viewModels.pagePath(itemId)
 
     fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel = viewModels.noteEditorViewModel(source)
 }

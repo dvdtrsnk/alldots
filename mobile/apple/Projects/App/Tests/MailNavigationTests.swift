@@ -44,7 +44,7 @@ final class MailNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testTheEditorTheTaskAndAFileOfAThreadArePresentedAsSheetsOverTheStack() {
+    func testTheEditorAndTheTaskOfAThreadArePresentedAsSheetsAndItsFileIsPushed() {
         let context = NavigationContext()
         let overview = MailStackSpy()
         context.register(overview, for: .overview)
@@ -59,11 +59,10 @@ final class MailNavigationTests: XCTestCase {
             [
                 .mailCompose(.new),
                 .mailCompose(reply),
-                .details(ItemDetailsTarget(kind: .task, id: "k1")),
-                .itemSheet(itemId: "f1", databaseKey: "files", tab: .overview)
+                .details(ItemDetailsTarget(kind: .task, id: "k1"))
             ]
         )
-        XCTAssertTrue(overview.pushed.isEmpty)
+        XCTAssertEqual(overview.pushed, [.collectionItem(itemId: "f1", databaseKey: "files", tab: .overview)])
     }
 
     @MainActor
@@ -77,14 +76,14 @@ final class MailNavigationTests: XCTestCase {
         router.showInSpace(MailSpaceItem(kind: .file, spaceId: "s1", itemId: "f1"))
         XCTAssertEqual(
             overview.pushed,
-            [.collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: "s1")]
+            [
+                .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: "s1"),
+                .collectionItem(itemId: "f1", databaseKey: "files", tab: .overview, space: "s1")
+            ]
         )
         XCTAssertEqual(
             overview.sheets,
-            [
-                .details(ItemDetailsTarget(kind: .task, id: "k1", tab: .overview, space: "s1")),
-                .itemSheet(itemId: "f1", databaseKey: "files", tab: .overview, space: "s1")
-            ]
+            [.details(ItemDetailsTarget(kind: .task, id: "k1", tab: .overview, space: "s1"))]
         )
     }
 

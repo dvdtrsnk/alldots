@@ -69,12 +69,12 @@ databases, stays what it was before the switch.
   switched, so a read the server answered before the window knew of the switch is made again.
 - **Apple: the screen leaves the stack by itself.** The collection screen dismisses itself when the effect reaches it,
   the note editor of a page likewise, the item screen when its state says it is deleted, as it does for an item deleted
-  here, and one that is created already deleted leaves too; the items of an app module open in a sheet, which that
-  closes. NavigatorUI removes entries only from the end of a stack's path, so nothing removes an entry in the middle: a
-  screen that another covers does not observe, its effect waits for the next observer, and it leaves when it is
-  revealed. The screens above it are never touched. A covered screen is therefore the one exception to leaving at once,
-  against the issue's wording that every such screen leaves the stack on its own: removing it from the middle is not
-  possible, and dismissing it from above would take the screens above it with it.
+  here, and one that is created already deleted leaves too, which covers the items of an app module. NavigatorUI
+  removes entries only from the end of a stack's path, so nothing removes an entry in the middle: a screen that another
+  covers does not observe, its effect waits for the next observer, and it leaves when it is revealed. The screens above
+  it are never touched. A covered screen is therefore the one exception to leaving at once, against the issue's wording
+  that every such screen leaves the stack on its own: removing it from the middle is not possible, and dismissing it
+  from above would take the screens above it with it.
 - **Apple: the depth of the stack says that a screen is covered.** The screen's own disappearance does not: macOS
   reports no disappearance for a screen another one covers and no appearance when it is revealed, and iOS reports the
   disappearance only once the push has finished. The navigation stack of a tab (`TabStack`) therefore tells the screens

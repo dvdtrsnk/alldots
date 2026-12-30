@@ -30,7 +30,6 @@ import cz.alldots.app.domain.SempStatusRepository
 import cz.alldots.app.domain.SendSempMessage
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.UploadSempFile
-import cz.alldots.app.domain.note.NotePageInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.datetime.Clock
@@ -61,9 +60,6 @@ class SempViewModelFactory(
     private val now: () -> Instant = { Clock.System.now() },
     private val tenants: ItemTenants = ItemTenants(),
     private val changeMarks: SempChangeMarks = SempChangeMarks(),
-    private val pageInfo: suspend (itemId: String, spaceId: String?) -> RepositoryResult<NotePageInfo> = { _, _ ->
-        RepositoryResult.Content(NotePageInfo(title = "", blocks = emptyList(), lastEditedAt = null))
-    },
 ) {
     private val reverts = SempReverts()
 
@@ -111,7 +107,6 @@ class SempViewModelFactory(
             approvalFlow(),
             SempComposeCases(UploadSempFile(chats), FindSempMentions(chats)),
             now,
-            pageInfo,
         )
         return SempThreadViewModel(origin, session, services, lostSpaces, tenants, changeMarks)
     }

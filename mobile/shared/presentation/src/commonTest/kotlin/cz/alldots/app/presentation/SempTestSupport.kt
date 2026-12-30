@@ -659,7 +659,6 @@ fun sempFactory(
     now: () -> Instant = { Clock.System.now() },
     tenants: ItemTenants = ItemTenants(),
     changeMarks: SempChangeMarks = SempChangeMarks(),
-    pages: FakeNotePages = FakeNotePages(),
 ) = SempViewModelFactory(
     chats,
     status,
@@ -675,7 +674,6 @@ fun sempFactory(
     now,
     tenants,
     changeMarks = changeMarks,
-    pageInfo = { itemId, _ -> pages.info(itemId) },
 )
 
 /** Makes the page of a project's agent and of a run; [space] for the agent of a space's project. */

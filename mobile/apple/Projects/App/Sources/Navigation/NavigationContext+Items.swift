@@ -1,13 +1,14 @@
+import CoreKit
 import Foundation
 
 // MARK: - Items of any database
 extension NavigationContext {
 
-    /// Opens the item `itemId` of the database `databaseKey` from the stack of `tab` the way the design opens items of
-    /// that database: a task in its Podrobnosti sheet, an event in its sheet on its page, a project, a person and an
-    /// item of a database the caller does not know as a page pushed onto the stack, and the items of the other
-    /// databases (companies, files, books, films, recipes, health records) in a sheet over it. `space` is the shared
-    /// space the item belongs to, nil for the person's own.
+    /// Opens the item `itemId` of the database `databaseKey` from the stack of `tab`: a task in its Podrobnosti sheet,
+    /// an event in its sheet on its page, a Threads item of one's own in its item sheet, and every other item pushed
+    /// onto the stack. A subpage is its page of notes, pushed after the items above it, and so is an item of a database
+    /// the caller does not know that turns out to be one. `space` is the shared space the item belongs to, nil for the
+    /// person's own.
     func showItem(itemId: String, databaseKey: String?, from tab: AppTab, space: String? = nil) {
         switch databaseKey {
         case "tasks":
@@ -16,11 +17,28 @@ extension NavigationContext {
             showDetails(kind: .event, id: itemId, from: tab, opening: .page, space: space)
         case "threads":
             showThread(itemId: itemId, from: tab, space: space)
-        case nil, "projects", "people", "journal":
-            push(.collectionItem(itemId: itemId, databaseKey: databaseKey, tab: tab, space: space), in: tab)
+        case nil, "pages":
+            Task { await showPage(itemId: itemId, databaseKey: databaseKey, from: tab, space: space) }
         default:
-            presentSheet(.itemSheet(itemId: itemId, databaseKey: databaseKey, tab: tab, space: space), from: tab)
+            push(.collectionItem(itemId: itemId, databaseKey: databaseKey, tab: tab, space: space), in: tab)
         }
+    }
+
+    /// Pushes the pages that lead to the item, itself last, leaving out those already in front.
+    private func showPage(itemId: String, databaseKey: String?, from tab: AppTab, space: String?) async {
+        let path = await pagePath(itemId, space)
+        let above = Array(path.dropLast())
+        let isSubpage = databaseKey == "pages" || path.last?.databaseKey == "pages"
+        var steps = [(itemId, isSubpage ? "pages" : databaseKey)]
+        if isSubpage { steps.insert(contentsOf: above.map { ($0.itemId, $0.databaseKey) }, at: 0) }
+        let pages: [AppDestination] = steps.enumerated().map { index, step in
+            // A page of the diary is a page of notes too: its item has no screen of its own.
+            step.1 == "pages" || step.1 == "journal" && index < steps.count - 1
+                ? .notes(itemId: step.0, tab: tab, trail: above.prefix(index).map(\.title), space: space)
+                : .collectionItem(itemId: step.0, databaseKey: step.1, tab: tab, space: space)
+        }
+        let front = stack(for: tab)?.top.flatMap { pages.lastIndex(of: $0) }
+        for page in pages.dropFirst(front.map { $0 + 1 } ?? 0) { push(page, in: tab) }
     }
 
     /// A conversation of a shared project opens as one; a Threads item of one's own opens in its item sheet.

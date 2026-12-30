@@ -84,6 +84,7 @@ final class SpaceScreensNavigationTests: XCTestCase {
             overview.pushed,
             [
                 .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: "s1"),
+                .collectionItem(itemId: "b1", databaseKey: "books", tab: .overview, space: "s1"),
                 .collection(.whole(databaseKey: "projects", databaseId: nil), tab: .overview, space: "s1"),
                 .tasks(TasksStart(tab: .all, projectId: "p1", includeSubprojects: true), tab: .overview, space: "s1"),
                 .notes(itemId: "n2", tab: .overview, trail: ["Garden"], focusTitle: false, space: "s1"),
@@ -95,7 +96,6 @@ final class SpaceScreensNavigationTests: XCTestCase {
             overview.sheets,
             [
                 .details(ItemDetailsTarget(kind: .task, id: "t1", tab: .overview, space: "s1")),
-                .itemSheet(itemId: "b1", databaseKey: "books", tab: .overview, space: "s1"),
                 .details(ItemDetailsTarget(kind: .task, id: "t2", tab: .overview, space: "s1"))
             ]
         )

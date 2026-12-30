@@ -99,6 +99,16 @@ public struct MacNavigator {
         open(destination, MacDisposition.requested ?? plain ?? destination.naturalDisposition)
     }
 
+    /// Follows a link in a text or a chat to `destination`: without a modifier key of the click that asks otherwise,
+    /// it is the page of the tab in front.
+    public func visit(_ destination: MacDestination) {
+        if let asked = MacDisposition.requested {
+            open(destination, asked)
+        } else {
+            showPage(destination)
+        }
+    }
+
     /// See `MacNavigating.showPage(_:)`.
     public func showPage(_ destination: MacDestination) { target?.showPage(destination) }
 
