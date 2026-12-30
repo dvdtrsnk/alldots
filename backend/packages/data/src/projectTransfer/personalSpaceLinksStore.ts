@@ -146,6 +146,26 @@ export async function lockPersonalSpaceLinks(client: PoolClient, spaceTenantId: 
   return rows;
 }
 
+/**
+ * The pointer other than `link` that says what `link` says with these items, locked to the end of the transaction, or
+ * `null`. The person has at most one.
+ */
+export async function lockSamePersonalSpaceLink(
+  client: PoolClient,
+  link: Pick<PersonalSpaceLink, "id" | "database_key" | "relation_key" | "item_a" | "item_b">,
+): Promise<Pick<PersonalSpaceLink, "id" | "item_a_tenant_id" | "item_b_tenant_id" | "metadata"> | null> {
+  const { rows } = await client.query<
+    Pick<PersonalSpaceLink, "id" | "item_a_tenant_id" | "item_b_tenant_id" | "metadata">
+  >(
+    `SELECT id, item_a_tenant_id, item_b_tenant_id, metadata::text AS metadata FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND item_a = $2 AND item_b = $3 AND database_key = $4
+        AND relation_key = $5 AND id <> $1
+      FOR UPDATE`,
+    [link.id, link.item_a, link.item_b, link.database_key, link.relation_key],
+  );
+  return rows[0] ?? null;
+}
+
 /** Writes both ends of a pointer the caller holds locked. */
 export async function setPersonalSpaceLinkEnds(
   client: PoolClient,

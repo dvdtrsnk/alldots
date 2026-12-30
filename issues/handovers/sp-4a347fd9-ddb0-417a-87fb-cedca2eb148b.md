@@ -5,6 +5,7 @@ Repository-Issue: sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b
 ## Delivered behavior
 
 - **`RecorderViewModel`**: a page question answered "not found" no longer stops the upload. An item id goes with the file; when that upload is "not found" or refused, or the event is a day of a repeating event, the recording becomes the person's own (handed over in a space, uploaded once without the event in the own tenant). A page had before is asked about again only when its upload is refused.
+- The rule of what is sent where is `RecordingUpload` in `:shared:domain`.
 - A screen of a space closed with the microphone open stops, keeps and hands over the take.
 - **`KeptTake.handOver`** answers whether the note was written; `handOverLater` makes `RecordingOutbox` remember the take in the process and try again each round, whatever the role.
 - **`SyncTenants.followSpaces`** reads the changes of each listed space that keeps mail, all at once, and drops the mail a connect would drop.
