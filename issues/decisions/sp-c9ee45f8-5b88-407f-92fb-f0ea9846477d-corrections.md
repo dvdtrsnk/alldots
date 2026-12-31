@@ -157,6 +157,27 @@ Exact changes:
 - *Step 3, its last sentence before the list*: ````` The record names each place where one of them was prepared so; what a step does with it is done on the screens. ````` became ````` The record names each place where one of them was prepared so; what a step does with it is done on the screens. For a repeat of a point that was already walked once with content made by hand on the screens, a request may also prepare the ordinary content the project has before that repeat's first step; the sharing, the invitation, every change, removal and end of the repeat are done on the screens, and the record says so. Ordinary content is what A can make on the screens and has before the project is shared: all that point 1 lists, the health record, the area, the pin, the diary entry and the habit among it, and A's own objects for the rows of point 9. `````
 - *The first acceptance criterion*: ````` with the commit, the build and the names of the pictures of both sides. ````` became ````` with the commit, the build and the names of the pictures of both sides, and for a repeat whose ordinary content was prepared by requests, that it was and that the rest was done on the screens. `````
 
+## Things of B's own, and wording that differs from what was walked (2026-12-31, request 214)
+
+**Question.** For a repeat on a new database four private things of B were prepared by a request. May they be? And where does the text say something else than what a preview and the product can show?
+
+**Rejected.** Making them again on the screens: they stay out of the project, and no result of the repeat rests on them. Leaving the other places to be read by their sense: the criteria are checked by the letter.
+
+**Decision.** They may; whatever B puts into the project is made on the screens. The other changes are of wording and ask for nothing less:
+a page has no content that holds a picture, so the picture of point 1 is a file; the collection, the transcript and the event with a prepared lock exist once, as step 3 already says of them; health records are found in the search of their list alone, shared or not; what step 4 shows by requests are two things that stand in four cells; the refusal of a health record to Semp needs a model, and its test is now named; a step without a screen has no picture.
+
+Exact changes:
+
+- *Step 3, its last sentence before the list*: ````` and A's own objects for the rows of point 9. ````` became ````` and A's own objects for the rows of point 9. For such a repeat a request may also prepare things of B's own that stay out of the project during the repeat; whatever B puts into the project is made on the screens. `````
+- *Step 3, its second sentence*: ````` but for the two cells of the table of step 3.9 that step 4 shows by requests. ````` became ````` but for the two things in the table of step 3.9 that step 4 shows by requests. `````
+- *Step 3.1*: ````` a page with a subpage and a picture, a file and an event, ````` became ````` a page with a subpage, a picture and another file, an event, `````
+- *Step 3.9*: ````` One object of each row, made once by A and once by B, is looked for in every column. ````` became ````` One object of each row, made once by A and once by B, is looked for in every column; of the collection, the transcript and the event whose calendar decides it is the one a request prepared. `````
+- *Step 3.10*: ````` finds it in the search, and can change nothing of it; ````` became ````` finds it in the search of the list of health records, for the search of everything finds nobody's, and can change nothing of it; `````
+- *Step 4, before "Beside these"*: ````` the same test runs once for each kind. Beside these, ````` became ````` the same test runs once for each kind. That Semp reads nothing of a health record of the project (step 3.10 and that row of the table) needs a model too and rests on the same file, "refuses a health record of the project: %s". Beside these, `````
+- *Step 4, the paragraph after its list*: ````` Two cells are shown by requests over HTTP against the preview, as A and as B, because no test asserts them for two members of one project. ````` became ````` Two things are shown by requests over HTTP against the preview, as A and as B, because no test asserts them for two members of one project: the chats, in the cells Server, Search and Semp of their row, and a run given to a chat, in the cell Semp of the row of the runs. `````
+- *The first acceptance criterion*: ````` with the commit, the build and the names of the pictures of both sides, and for a repeat whose ordinary content was prepared by requests, that it was and that the rest was done on the screens. ````` became ````` with the commit and the build it was walked on, in the line or in the record's list of builds, and with the names of the pictures of both sides where the step has a screen. For a repeat whose content was prepared by requests, it says what was prepared and that the rest was done on the screens. `````
+- *The third acceptance criterion*: ````` and the two cells it shows by requests, ````` became ````` and the two things it shows by requests, `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -172,3 +193,4 @@ Actor of *What no preview can show, and the last repeat*: the same, 2026-12-30.
 Actor of *The locked event, the chats and a run given to a chat*: the same, 2026-12-31.
 Actor of *The health record that stays on a device after a take-out*: the same, 2026-12-31.
 Actor of *The ordinary content of a repeat*: the same, 2026-12-31.
+Actor of *Things of B's own, and wording that differs from what was walked*: the same, 2026-12-31.
