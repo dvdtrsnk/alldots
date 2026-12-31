@@ -1360,7 +1360,7 @@ that cannot be read is left out and named in `RecordingsState.unavailableProject
 a row names its space. The list is polled only in the tenants that have a recording in process. A recording of an event
 and an upload stay the person's. `TranscriptViewModel` can give a transcript, the person's own or a space's, a project
 (`TranscriptProjectFlow` over `SharedContent.catalog` and `SharedContent.moves`), offered to a member who writes, among
-the projects they may write to, and a move that changes who sees it asks first; the Mac offers no choice.
+the projects they may write to, and a move that changes who sees it asks first, on the Mac too.
 
 An event of a space opens in the event sheet as a personal one does, with its Podrobnosti and its page, both over the
 space's models. `SpaceRoutes` serves the three routes of the page (`POST /api/events/pages/:ref`, the event's tasks and
@@ -1582,11 +1582,9 @@ lost, and a server with one link per thread replaces the other one. A task or a 
 the server refuses when the thread has no such link (`LINK_CHANGED`), so after a failed write of a link neither is sent
 until a read of the thread confirmed that the link is there. A task keeps its `Idempotency-Key` until it is made or its
 name, day or project changes, so a retry after a lost answer makes no second one. What is kept on the device is the
-linked threads' rows, by view as above; a thread's detail, its links and the state of a copy are not kept. A project of a
-space has the row "Linked mail" only for the space's owner (`ItemState.ownsSpace`, which follows the role of
-`SpaceAccess`): it opens the personal thread list with `MailListStart.spaceProject`, which names the project it shows
-(`MailThreadsState.spaceProject`) and is one of the space's screens when the space is lost (*Apple routing*), while a
-thread opened from it and a reply are the person's own. Only the Apple app has these screens.
+linked threads' rows, by view as above; a thread's detail, its links and the state of a copy are not kept. The row
+"Mail" of a shared project opens the conversations of the project in its own tenant for every member (*Sharing a
+project*); no screen opens the personal thread list for a shared project. Only the Apple app has these screens.
 
 A person who owns a shared project can confirm an Inbox card into one of its open projects
 (`docs/architecture/domain-mail-and-inbox.md`, *Confirming a card into a space*). `InboxCard.space` is what the server
@@ -1770,8 +1768,10 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   (`GET /api/shared-projects/places`): the areas, which are keys of the personal `Projects.tags`, and the personal project
   the shared one stands below. A project without areas of its own has those of the nearest project above it in the same
   shared project. When the places cannot be read the projects come without them.
-- `ItemTenants` holds which tenant an item is in, one per `HomeSDK`: the merged catalog and a finished move tell it,
-  the latest word wins, a lost space is forgotten, and nothing told in one session is answered in another. `TenantItemRepository` sends each call to the tenant of the item.
+- `ItemTenants` holds which tenant an item is in, one per `HomeSDK`: the merged reads (catalog, lists, tasks, calendar,
+  recordings, diary, habits, copies), a confirmed Inbox card and a finished move tell it, the latest word wins, a lost
+  space is forgotten, and nothing told in one session is answered in another. `TenantItemRepository` sends each call to
+  the tenant of the item.
 - `TenantReads` sends the requests of the merged catalog and reads the database ids they need, and it is the only place
   that knows how many requests go to the server for those. Each goes through the api of its tenant, so its answer is kept
   under that tenant, and the answer of a space lost meanwhile is a failure.
