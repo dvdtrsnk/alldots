@@ -686,8 +686,8 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
 - **Revert** (`POST /api/semp/messages/:messageId/revert`) is the person's own write through the choke point and the
   document writer, for every entry of the message, with the message row locked, so a second call answers as the first.
   A property or block that holds something else than the reply left is kept and reported (`changedSince`). What the
-  reply created goes to the trash, unless its values or blocks are no longer what the reply left, which is reported the
-  same way. What it deleted is restored first and the rest of its writes to that item are then taken back; what it
+  reply created goes to the trash, unless its values or blocks are no longer what the reply left, or it has a link that
+  was neither there at creation nor added by the reply, which is reported the same way. What it deleted is restored first and the rest of its writes to that item are then taken back; what it
   restored goes to the trash after they are taken back. A page rename, a conversion to a block, a journal merge and the deletion of what
   the reply itself created or restored have no inverse (`notRevertible`). The rules of a person's write apply, so a
   past day put back on an open task moves to today.

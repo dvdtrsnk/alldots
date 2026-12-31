@@ -421,6 +421,7 @@ describe("reviewing and reverting what a chat reply changed", () => {
     const turn = await reply([await patch(first, { date: "2027-11-05" }), await patch(second, { date: "2027-11-05" })]);
     await getTestPool().query(`CREATE FUNCTION fail_first_revert() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'controlled failure'; END $$`);
+    // DDL takes no bind parameters; `first.id` is a UUID the database generated, so it cannot carry SQL.
     await getTestPool().query(`CREATE TRIGGER fail_first_revert BEFORE UPDATE ON items
       FOR EACH ROW WHEN (OLD.id = '${first.id}') EXECUTE FUNCTION fail_first_revert()`);
     try {

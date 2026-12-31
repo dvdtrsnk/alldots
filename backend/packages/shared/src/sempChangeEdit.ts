@@ -51,7 +51,7 @@ export const sempChangeEditSchema = z.strictObject({
       properties: z.record(z.string(), z.unknown()),
       blocks: z.array(z.strictObject({ id: z.string(), state: sempBlockStateSchema })),
       /** The items it was linked with when it was created. */
-      links: z.array(z.string()),
+      links: z.array(z.string()).default([]),
     })
     .optional(),
   /** Set when part of the write has no inverse, so the entry is shown but not reverted. */

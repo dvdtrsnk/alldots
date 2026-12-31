@@ -39,6 +39,17 @@ final class MacSubpageLinkTests: MacFollowTestCase {
         XCTAssertEqual(window.current.destination, .trash)
     }
 
+    func testALinkOpenedInANewTabStillOpensAfterItsTabMovedOn() async {
+        models.pagePath = { id in [NoteEditorPathStep(itemId: id, title: "Item", databaseKey: "pages")] }
+        let window = makeWindow(.inbox)
+
+        window.open(.item(id: "a", databaseKey: nil), .newTab)
+        window.open(.trash)
+        for _ in 0..<20 where window.tabs.count == 1 { await Task.yield() }
+
+        XCTAssertEqual(window.tabs.map { $0.pages.current.destination }, [.trash, .note(itemId: "a")])
+    }
+
     func testTheLaterOfTwoWaitingLinksIsTheOneOpened() async {
         models.pagePath = { id in [NoteEditorPathStep(itemId: id, title: "Item", databaseKey: "pages")] }
         let window = makeWindow(.inbox)
