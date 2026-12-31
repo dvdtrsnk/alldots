@@ -62,4 +62,12 @@ extension MacVimEngineTests {
             Case("dd", "x\n|a\n", "x\n|")
         ])
     }
+
+    func testChangingDownToAnEmptyLastLineLeavesOneLineToWriteInto() {
+        check([
+            Case("Vjc", "x\n|a\n", "x\n|"),
+            Case("cj", "x\n|a\n", "x\n|"),
+            Case("cc", "x\n|a\n", "x\n|\n")
+        ])
+    }
 }

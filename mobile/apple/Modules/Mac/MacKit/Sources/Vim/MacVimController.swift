@@ -170,8 +170,9 @@ public final class MacVimController {
             Self.post(arrow, [], to: window)
             return true
         }
-        // A field of one line has no lines to move over, and Return there is the field's.
-        if !engine.mode.isTyping, view.isFieldEditor, key.code == .return { return false }
+        // A field of one line has no lines to move over, and Return there is the field's, unless it ends a search or a
+        // command being written.
+        if !engine.mode.isTyping, engine.commandLine == nil, view.isFieldEditor, key.code == .return { return false }
         switch engine.handle(key) {
         case .handled: return true
         case .passThrough: return false

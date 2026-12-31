@@ -48,6 +48,20 @@ final class MacVimControllerTests: XCTestCase {
         XCTAssertFalse(try press("d", keyCode: 2), "the second field is typed into")
     }
 
+    func testReturnEndsASearchInAFieldOfOneLineAndIsTheFieldsOtherwise() throws {
+        let field = add(NSTextField(string: "one two"))
+        window.makeFirstResponder(field)
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        XCTAssertTrue(try press("\u{1B}", keyCode: 53))
+        XCTAssertFalse(try press("\r", keyCode: 36), "the field is confirmed with it")
+        for (character, keyCode) in [("0", 29), ("/", 44), ("t", 17), ("w", 13)] as [(String, UInt16)] {
+            XCTAssertTrue(try press(character, keyCode: keyCode))
+        }
+        XCTAssertTrue(try press("\r", keyCode: 36), "the search is run with it")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 4, length: 0))
+        XCTAssertFalse(try press("\r", keyCode: 36), "the search is over")
+    }
+
     private func add<Field: NSTextField>(_ field: Field) -> Field {
         let row = window.contentView?.subviews.count ?? 0
         field.frame = NSRect(x: 10, y: row * 40 + 10, width: 200, height: 24)

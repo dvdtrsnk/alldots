@@ -96,9 +96,9 @@ extension MacVimEngine {
         case .change:
             var range = range
             if range.length > 0 {
-                store(buffer.vimRegister(of: range, linewise: linewise), command.register, isDelete: true)
-                // Changing whole lines keeps one, with its format, to write into.
-                if linewise, !buffer.vimString.isEmpty, text.isLineFeed(range.upperBound - 1) {
+                store(buffer.vimRegister(of: covering, linewise: linewise), command.register, isDelete: true)
+                // Changing whole lines keeps one, with its format, to write into: a covered empty last line, if any.
+                if linewise, covering == range, !buffer.vimString.isEmpty, text.isLineFeed(range.upperBound - 1) {
                     range.length -= 1
                 }
                 buffer.vimReplace(range, with: "")
