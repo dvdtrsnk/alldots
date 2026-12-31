@@ -118,6 +118,21 @@ final class SempFileIntakeTests: XCTestCase {
         XCTAssertTrue(read.hasUnreadable)
     }
 
+    func testACancelledPickLoadsNoFurtherPhoto() async {
+        var loaded = 0
+        let load = { (_: Int) async throws -> Data? in
+            loaded += 1
+            return Data()
+        }
+        let task = Task { await SempAttachButton.sources(of: [1, 2], type: { _ in .png }, load: load) }
+        task.cancel()
+
+        let sources = await task.value
+
+        XCTAssertTrue(sources.isEmpty)
+        XCTAssertEqual(loaded, 0)
+    }
+
     func testTheBarShowsForAnUnreadableFileAndGoesWithTheNextReadableOnes() async throws {
         let (first, gone, third) = try three()
         let models = ScriptedScreenModelFactory()

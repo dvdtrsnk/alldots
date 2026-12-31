@@ -12,6 +12,7 @@ public final class PendingReads: ObservableObject {
 
     // MARK: - Properties
     private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var last: Task<Void, Never>?
 
     // MARK: - Init
     public init() {}
@@ -21,17 +22,23 @@ public final class PendingReads: ObservableObject {
     }
 
     // MARK: - Methods
+    /// Runs `read` once those started before it are done, so their files and failures arrive in the order asked for.
     public func start(_ read: @escaping @MainActor () async -> Void) {
         let id = UUID()
         isReading = true
-        tasks[id] = Task { [weak self] in
+        let previous = last
+        let task = Task { [weak self] in
+            await previous?.value
             await read()
             self?.finish(id)
         }
+        tasks[id] = task
+        last = task
     }
 
     private func finish(_ id: UUID) {
         tasks[id] = nil
         isReading = !tasks.isEmpty
+        if tasks.isEmpty { last = nil }
     }
 }

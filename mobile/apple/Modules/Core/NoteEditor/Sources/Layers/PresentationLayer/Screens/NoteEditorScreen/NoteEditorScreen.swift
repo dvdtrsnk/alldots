@@ -78,6 +78,7 @@ struct NoteEditorScreen: View {
                 // Selecting blocks ends typing: the note is either written in or worked on as blocks.
                 if selecting { viewModel.endEditing() }
             }
+            .onChange(of: state.review, initial: true) { folding.hold(review: $1, outline: NoteOutline(state.blocks)) }
             .onChange(of: state.review == nil) { _, gone in if gone { folding.endReview(); endEditingWhatIsHidden() } }
             .onChange(of: viewModel.canEdit) { _, canEdit in if !canEdit { stopWorking() } }
             .onChange(of: selectionKey, initial: true) { focus.selection = selectionActions }

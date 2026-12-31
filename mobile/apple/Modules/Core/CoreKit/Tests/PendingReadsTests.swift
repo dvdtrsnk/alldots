@@ -22,6 +22,23 @@ final class PendingReadsTests: XCTestCase {
         XCTAssertFalse(reads.isReading)
     }
 
+    func testAReadWaitsForTheOnesAskedForBeforeIt() async throws {
+        let reads = PendingReads()
+        let first = AsyncStream<Void>.makeStream()
+        var done: [Int] = []
+        reads.start {
+            for await _ in first.stream {}
+            done.append(1)
+        }
+        reads.start { done.append(2) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(done, [])
+
+        first.continuation.finish()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(done, [1, 2])
+    }
+
     func testAReadIsCancelledWithTheChatThatAskedForIt() async throws {
         var reads: PendingReads? = PendingReads()
         var wasCancelled: Bool?

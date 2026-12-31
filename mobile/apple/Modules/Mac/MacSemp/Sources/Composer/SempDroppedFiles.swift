@@ -9,6 +9,7 @@ enum SempDroppedFiles {
     static func read(_ providers: [NSItemProvider]) async -> SempReadFiles {
         var sources: [SempFileSource] = []
         for provider in providers {
+            guard !Task.isCancelled else { break }
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 do {
                     let url = try await url(of: provider)

@@ -10,6 +10,7 @@ extension NoteEditor {
         let endsReview = isReviewShown && state.review == nil
         isReviewShown = state.review != nil
         if state.review == nil { folds.endReview() }
+        folds.hold(review: state.review, outline: outline)
         var next = folds.closed(review: state.review, outline: outline)
         if let caret, !next.isEmpty {
             folds.reveal(caret.blockId, outline: outline, closed: next)
@@ -21,6 +22,8 @@ extension NoteEditor {
 
     /// Opens or closes the toggles `ids`.
     func setFolded(_ ids: Set<String>, closed: Bool) {
+        // The page is not shown again over a composition, so a click on a toggle ends it first.
+        if textView.hasMarkedText() { textView.unmarkText() }
         var next = folds
         next.set(ids, closed: closed, reviewing: isReviewShown)
         guard next != folds else { return }

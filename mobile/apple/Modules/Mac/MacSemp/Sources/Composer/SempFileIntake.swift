@@ -25,9 +25,10 @@ enum SempFileIntake {
 
     /// Reads and converts each of `sources` on its own, off the main actor.
     static func read(_ sources: [SempFileSource]) async -> SempReadFiles {
-        await Task.detached {
+        let reading = Task.detached {
             var result = SempReadFiles()
             for source in sources {
+                guard !Task.isCancelled else { break }
                 do {
                     switch source {
                     case .file(let url): result.files.append(try SempPickedFile.read(url))
@@ -40,7 +41,13 @@ enum SempFileIntake {
                 }
             }
             return result
-        }.value
+        }
+        // A detached task is not cancelled with the one waiting for it.
+        return await withTaskCancellationHandler {
+            await reading.value
+        } onCancel: {
+            reading.cancel()
+        }
     }
 
     /// The name of a picture without one of its own, different for each moment it was taken.

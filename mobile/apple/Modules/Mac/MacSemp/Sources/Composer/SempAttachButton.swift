@@ -76,6 +76,7 @@ struct SempAttachButton: View {
     ) async -> [SempFileSource] {
         var sources: [SempFileSource] = []
         for (index, item) in items.enumerated() {
+            guard !Task.isCancelled else { break }
             do {
                 guard let data = try await load(item) else {
                     sources.append(.unreadable)

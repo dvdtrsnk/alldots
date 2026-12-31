@@ -124,6 +124,25 @@ final class NoteReviewTests: XCTestCase {
         }
     }
 
+    func testAToggleClickedOverACompositionClosesAtOnce() async {
+        let blocks = [
+            NoteEditorBlock(id: "t", type: .toggle, runs: [NoteEditorRun("t")]),
+            NoteEditorBlock(id: "deep", type: .text, indent: 1, runs: [NoteEditorRun("deep")]),
+            NoteEditorBlock(id: "after", type: .text, runs: [NoteEditorRun("after")])
+        ]
+        let model = ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .content, blocks: blocks, maxIndent: 5))
+        let note = NoteEditorFixture(model: model)
+        await until { note.editor.rows.rows.count == 3 }
+        note.place(2, 0)
+        note.view.setMarkedText("ˇ", selectedRange: NSRange(location: 1, length: 0), replacementRange: .none)
+
+        note.editor.toggleFold("t")
+
+        XCTAssertFalse(note.view.hasMarkedText())
+        XCTAssertTrue(note.editor.isFolded("t"))
+        XCTAssertFalse(shown(note).contains("deep"))
+    }
+
     private func shown(_ note: NoteEditorFixture) -> [String] {
         note.editor.rows.rows.map(\.block.id)
     }

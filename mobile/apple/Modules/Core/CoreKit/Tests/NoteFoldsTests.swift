@@ -80,6 +80,19 @@ final class NoteFoldsTests: XCTestCase {
         XCTAssertEqual(folds.closed(review: review, outline: outline), ["outer", "inner"])
     }
 
+    func testAToggleAReviewOpenedStaysOpenWhenItsMarksMove() {
+        let gone = NoteEditorBlock(id: "gone", type: .text)
+        let before = { (id: String) in NoteEditorReview(removed: [NoteEditorGhost(beforeBlockId: id, block: gone)]) }
+        var folds = folds()
+        folds.hold(review: before("child"), outline: outline)
+
+        folds.hold(review: before("after"), outline: outline)
+
+        XCTAssertEqual(folds.closed(review: before("after"), outline: outline), ["outer", "inner"])
+        folds.endReview()
+        XCTAssertEqual(folds.closed(review: nil, outline: outline), all)
+    }
+
     private func folds() -> NoteFolds {
         var folds = NoteFolds()
         folds.set(all, closed: true, reviewing: false)
