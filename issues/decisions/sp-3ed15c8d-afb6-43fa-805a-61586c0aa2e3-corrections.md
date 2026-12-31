@@ -69,8 +69,21 @@ Exact changes:
 
 - *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883 `````
 
+## Two leaks of v0.2.0 that are a gate of the release (2026-12-31, request 216)
+
+**Question.** The last pass found two leaks in mail rows that v0.2.0 may have left on production. G1-3: a conversation v0.2.0 linked because somebody answered in it goes on being shared, and private mail that arrives later is shown to the members. G1-4: mail of a member's second conversation, taken out on v0.2.0, can still be in the project, and a later move shows it to new people. The rule for findings of step 3 would make each an issue that blocks this one. What becomes of them?
+
+**Rejected.** An issue for each: the code of this program makes no such rows, so only a change of stored data could repair them, and stored data of production is frozen without the owner's word. Naming them among the known limits alone: a leak of private mail would then be released with nobody having looked whether it is there.
+
+**Decision and reason.** They are a gate of the release. The summary and the final pull request name both with their count queries, which only read. Both are counted before the deploy of production, and a count above 0 stops the release until the owner has decided what happens to these rows. Until both counts are 0 or the owner has decided, nobody else is invited on production. Nobody has looked at production yet, so whether it has such rows is not known. This is the controller's decision, not a consent of the owner. The proofs stand in the record of the last pass under this issue's id.
+
+**Exact changes**
+
+- Task, step 3: ````` it is no new finding and does not stop this issue. A finding the rule makes an issue is written, ````` became ````` it is no new finding and does not stop this issue. Two findings about mail rows that v0.2.0 may have left on production do not become issues either, though they are leaks: G1-3, a conversation v0.2.0 linked to a shared project because somebody answered in it goes on being shared, so private mail that arrives later is shown to the members; and G1-4, mail of a member's second conversation that was taken out on v0.2.0 can still be in the project, and a later move shows it to new people. The code of this program makes no such rows, and stored data of production is changed only on the owner's word. They are a gate of the release and not only a limit: the summary and the final pull request name both, each with its count query, which only reads. Before the deploy of production both are counted. A count above 0 stops the release until the owner has decided what happens to these rows. Until both counts are 0 or the owner has decided, nobody else is invited on production. A finding the rule makes an issue is written, `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
 Actor of *Blocked by the two findings of the last pass*: the same, 2026-12-30.
 Actor of *Blocked by the leak the trial found*: the same, 2026-12-31.
+Actor of *Two leaks of v0.2.0 that are a gate of the release*: the same, 2026-12-31.
