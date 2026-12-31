@@ -690,7 +690,8 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
   was neither there at creation nor added by the reply, which is reported the same way. What it deleted is restored first and the rest of its writes to that item are then taken back; what it
   restored goes to the trash after they are taken back. A page rename, a conversion to a block, a journal merge and the deletion of what
   the reply itself created or restored have no inverse (`notRevertible`). The rules of a person's write apply, so a
-  past day put back on an open task moves to today.
+  past day put back on an open task moves to today. An entry the person may not write, in their own tenant or in a
+  shared project, is left unmarked and reported (`refused`).
 
 ### A chat and shared projects
 

@@ -116,7 +116,7 @@ export interface SempChangeReview {
 export interface SempRevertResult {
   revertedAt: string;
   reverted: string[];
-  conflicts: { itemId: string; reason: "changedSince" | "notRevertible" }[];
+  conflicts: { itemId: string; reason: "changedSince" | "notRevertible" | "refused" }[];
 }
 
 /** One entry of `GET /api/mentions`. */

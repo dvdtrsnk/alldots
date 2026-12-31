@@ -254,7 +254,7 @@ export async function readSempChangeReview(
   return review;
 }
 
-type Outcome = "reverted" | "changedSince" | "notRevertible";
+type Outcome = "reverted" | "changedSince" | "notRevertible" | "refused";
 
 /** A refused write rolls back its own entry only, so the other entries of the reply are still undone. */
 async function revertInSavepoint(
@@ -276,6 +276,7 @@ async function revertInSavepoint(
     return complete ? "reverted" : "changedSince";
   } catch (error) {
     if (!(error instanceof ChokePointError)) throw error;
+    if (error instanceof ForbiddenError) return "refused";
     // What the person changed since stays so; any other refusal leaves the entry to be undone later.
     return isChangedSince(error) ? "changedSince" : "notRevertible";
   }
@@ -297,7 +298,8 @@ async function revertEntry(
   const outcome = await inEntryTenant(pool, userId, entry.spaceId, true, () =>
     withTransaction(pool, (client) => revertInSavepoint(client, entry, userId, linkedByReply)),
   );
-  return outcome ?? "notRevertible";
+  // No outcome means the person may not write in the entry's project.
+  return outcome ?? "refused";
 }
 
 function resultOf(entries: readonly SempReplyChange[], fallback: string): SempRevertResult {
@@ -323,7 +325,7 @@ export async function revertSempReply(pool: Pool, userId: string, messageId: str
     const entries = parseStoredChanges(message.changes);
     if (entries.length === 0) throw new NotFoundError("The message changed nothing");
     const revertedAt = new Date().toISOString();
-    const skipped: SempReplyChange[] = [];
+    const skipped: SempRevertResult["conflicts"] = [];
     let wrote = false;
     for (const entry of [...entries].reverse()) {
       if (entry.revertedAt !== undefined) continue;
@@ -334,8 +336,8 @@ export async function revertSempReply(pool: Pool, userId: string, messageId: str
         failure = { error };
         break;
       }
-      if (outcome === "notRevertible") {
-        skipped.push(entry);
+      if (outcome === "notRevertible" || outcome === "refused") {
+        skipped.push({ itemId: entry.itemId, reason: outcome });
         continue;
       }
       wrote = true;
@@ -353,10 +355,7 @@ export async function revertSempReply(pool: Pool, userId: string, messageId: str
     const result = resultOf(entries, revertedAt);
     return {
       ...result,
-      conflicts: [
-        ...result.conflicts,
-        ...skipped.map((entry) => ({ itemId: entry.itemId, reason: "notRevertible" as const })),
-      ],
+      conflicts: [...result.conflicts, ...skipped],
     };
   });
   if (failure) throw failure.error;

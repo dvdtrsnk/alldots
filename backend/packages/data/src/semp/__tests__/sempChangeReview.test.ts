@@ -500,7 +500,7 @@ describe("reviewing and reverting what a chat reply changed", () => {
     await setAppModulesForTest(setup.runtime, setup.tenant, { books: false });
 
     expect((await review(turn, task.id)).properties).toEqual([]);
-    expect((await revert(turn)).conflicts).toContainEqual({ itemId: book.id, reason: "notRevertible" });
+    expect((await revert(turn)).conflicts).toContainEqual({ itemId: book.id, reason: "refused" });
     await setAppModulesForTest(setup.runtime, setup.tenant, { books: true });
     expect(await pageTexts(book.id)).toEqual(["Note"]);
   });

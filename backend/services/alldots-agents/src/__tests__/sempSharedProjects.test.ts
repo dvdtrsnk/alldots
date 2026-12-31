@@ -463,7 +463,7 @@ describe("a reference to what a shared project holds", () => {
     const result = await asEditor(() => revertSempReply(pool, editor.userId, messageId));
 
     expect(result.reverted).toEqual(expected.reverted ? [itemId] : []);
-    expect(result.conflicts).toEqual(expected.reverted ? [] : [{ itemId, reason: "notRevertible" }]);
+    expect(result.conflicts).toEqual(expected.reverted ? [] : [{ itemId, reason: "refused" }]);
     const status = await admin.query<{ status: unknown }>(
       "SELECT properties ->> 'status' AS status FROM items WHERE id = $1",
       [itemId],
