@@ -25,8 +25,8 @@ What the controller cannot find out by itself, a view says by conforming to a Ma
 - `MacVimGuardedText` — a text view that takes the keyboard only when asked;
 - `MacVimTextHost` — an editor of a document, which is entered in normal mode and brings its own blocks and undo.
 
-A password field is never Vim's: its keys stay with AppKit, so nothing of it reaches a register, the clipboard or a
-repeat. Each window has a cursor and a text session of its own.
+A password field is never Vim's text: its keys stay with AppKit, so nothing of it reaches a register, the clipboard or
+a repeat. Escape alone is taken, outside a sheet or a modal panel, to put the cursor back on the elements around it. Each window has a cursor and a text session of its own.
 
 ## Consequences
 

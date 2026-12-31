@@ -126,7 +126,9 @@ extension NoteVimBuffer: MacVimBuffer {
 
     func vimIndent(_ range: NSRange, by delta: Int) {
         guard let editor, !editor.rows.isEmpty else { return }
-        let length = max(range.length - 1, 0)
+        // The last line has no line feed of its own, so there is none to leave out of the selection.
+        let endsWithFeed = (vimString as NSString).substring(with: range).hasSuffix("\n")
+        let length = endsWithFeed ? range.length - 1 : range.length
         editor.select(NSRange(location: range.location, length: length))
         editor.indent(by: delta)
         editor.select(NSRange(location: range.location, length: 0))

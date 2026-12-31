@@ -14,7 +14,8 @@ final class NoteVimTests: XCTestCase {
             ("yyjP", ["heading1: one", "heading1: one", "bullet: two", "text: three"], #line),
             ("jox", ["heading1: one", "bullet: two", "bullet: x", "text: three"], #line),
             ("jOx", ["heading1: one", "bullet: x", "bullet: two", "text: three"], #line),
-            ("j>>", ["heading1: one", ">bullet: two", "text: three"], #line)
+            ("j>>", ["heading1: one", ">bullet: two", "text: three"], #line),
+            ("jVj>", ["heading1: one", ">bullet: two", ">text: three"], #line)
         ]
         for test in cases {
             let fixture = NoteEditorFixture("# one\n- two\n\nthree")
@@ -22,6 +23,13 @@ final class NoteVimTests: XCTestCase {
             press(test.keys, in: fixture)
             XCTAssertEqual(fixture.lines, test.lines, test.keys, line: test.line)
         }
+    }
+
+    func testAnIndentReachesAOneCharacterLastBlock() {
+        let fixture = NoteEditorFixture("- x\n- a\n- b")
+        fixture.place(1, 0)
+        press("Vj>", in: fixture)
+        XCTAssertEqual(fixture.lines, ["bullet: x", ">bullet: a", ">bullet: b"])
     }
 
     func testAClosedToggleTakesWhatItHidesAlong() {
