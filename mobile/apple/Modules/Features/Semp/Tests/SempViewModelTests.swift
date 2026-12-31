@@ -360,4 +360,19 @@ final class SempChangesBarViewModelTests: XCTestCase {
         viewModel.left("i1")
         XCTAssertEqual(model.actions, [.left(itemId: "i1")])
     }
+
+    @MainActor
+    func testTheBarOfChangesFollowsTheMarksOfTheSharedModel() async throws {
+        let model = ScriptedSempReviewScreenModel(state: SempReviewState(phase: .hidden, itemId: nil))
+        let viewModel = SempChangesBarViewModel(model: model)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        let deadline = Date().addingTimeInterval(5)
+        while model.observations == 0 && Date() < deadline { await Task.yield() }
+
+        model.publish(SempReviewState(phase: .ready, itemId: "i1"))
+
+        while !viewModel.isOver("i1") && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(viewModel.isOver("i1"))
+    }
 }
