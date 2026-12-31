@@ -16,7 +16,7 @@ import {
 } from "@alldots/block-model";
 import { canonicalizeJson, type SempBlockEdit, type SempBlockState, type SempChangeEdit } from "@alldots/shared";
 import { assertDatabaseAppModuleOpen, assertItemAppModuleOpen } from "../chokePoint/databaseGuards.js";
-import { getItemsByIdsIncludingDeleted, lockItemById } from "../chokePoint/itemsStore.js";
+import { getItemsByIds, getItemsByIdsIncludingDeleted, lockItemById } from "../chokePoint/itemsStore.js";
 import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
@@ -197,19 +197,22 @@ async function trashedCreatedPages(
   return trashed;
 }
 
-/** The trash of a task takes its subtasks, so one the reply created that stays keeps the task above it. */
-async function keepsCreatedSubtask(client: PoolClient, taskId: string, context: SempRevertContext): Promise<boolean> {
+/**
+ * Whether trashing the task would take a subtask that is not going anyway, as the trash of a task takes its live
+ * subtasks: one the reply did not create, or one it created that stays.
+ */
+async function keepsSubtask(client: PoolClient, taskId: string, context: SempRevertContext): Promise<boolean> {
   const definitionId = await getTaskTreeDefinitionId(client);
   if (definitionId === null) return false;
-  for (const subtaskId of await listSubtaskIds(client, definitionId, taskId)) {
-    if (await createdItemStays(client, subtaskId, context)) return true;
+  for (const { id } of await getItemsByIds(client, await listSubtaskIds(client, definitionId, taskId))) {
+    if (!context.createdByReply.has(id) || (await createdItemStays(client, id, context))) return true;
   }
   return false;
 }
 
 /**
- * Whether an item the reply created or restored still holds what the reply left in it, the subpages and subtasks the
- * reply created in it included, so that trashing it takes nothing of anybody's. The values of system-owned properties follow from
+ * Whether an item the reply created or restored still holds what the reply left in it, the subpages and subtasks in it
+ * included, so that trashing it takes nothing of anybody's. The values of system-owned properties follow from
  * other writes and are not compared.
  */
 async function isAsLeft(
@@ -233,7 +236,7 @@ async function isAsLeft(
   const left = new Set(created.links);
   const linked = await listLinkedItemIds(client, itemId);
   if (linked.some((other) => !left.has(other) && !linkedByReply.has(other))) return false;
-  if (await keepsCreatedSubtask(client, itemId, context)) return false;
+  if (await keepsSubtask(client, itemId, context)) return false;
   for (const { state } of created.blocks) {
     if (state.pageId !== undefined && (await createdItemStays(client, state.pageId, context))) return false;
   }

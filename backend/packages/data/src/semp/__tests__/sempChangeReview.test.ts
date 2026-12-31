@@ -1073,6 +1073,31 @@ describe("reviewing and reverting what a chat reply changed", () => {
   });
 
   it.each([
+    ["the person added under it", "added"],
+    ["was there before and the reply moved under it", "moved"],
+  ] as const)("keeps a created task above a subtask that %s", async (_case, how) => {
+    const own = await createFixtureItem(setup, "tasks", { name: "Own", date: "2027-11-02" });
+    // The change of the own task first, so that the task the reply created is undone before it.
+    const writes: Recorded[] = how === "moved" ? [await patch(own, { date: "2027-11-05" })] : [];
+    const parent = await createdByReply({ name: "Parent" });
+    writes.push(parent.recorded);
+    const edge = {
+      relationPropertyId: await propertyId(own, "parent"),
+      callerItemId: own.id,
+      targetItemId: parent.item.id,
+    };
+    if (how === "moved") writes.push(await agentWrite("relation.put", edge, () => cp.createRelation(edge)));
+    const turn = await reply(writes);
+    if (how === "added") await runInTenant(setup.tenant, () => cp.createRelation(edge));
+
+    const { conflicts } = await revert(turn);
+
+    expect(conflicts).toEqual([{ itemId: parent.item.id, reason: "changedSince" }]);
+    expect((await readItem(parent.item))?.deletedAt).toBeNull();
+    expect((await readItem(own))?.deletedAt).toBeNull();
+  });
+
+  it.each([
     ["a subpage that stays", true],
     ["a subpage the reply did not create", false],
   ])("reports the missing block of %s", async (_case, made) => {
