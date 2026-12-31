@@ -12,7 +12,8 @@ public final class PendingReads: ObservableObject {
 
     // MARK: - Properties
     private var tasks: [UUID: Task<Void, Never>] = [:]
-    private var last: Task<Void, Never>?
+    /// Whether one of the reads that overlap now has reported a failure.
+    private var hasFailure = false
 
     // MARK: - Init
     public init() {}
@@ -22,23 +23,26 @@ public final class PendingReads: ObservableObject {
     }
 
     // MARK: - Methods
-    /// Runs `read` once those started before it are done, so their files and failures arrive in the order asked for.
     public func start(_ read: @escaping @MainActor () async -> Void) {
         let id = UUID()
         isReading = true
-        let previous = last
-        let task = Task { [weak self] in
-            await previous?.value
+        tasks[id] = Task { [weak self] in
             await read()
             self?.finish(id)
         }
-        tasks[id] = task
-        last = task
+    }
+
+    /// Whether a failure is to be shown after a read that `failed` or not: reads that overlap may finish in any
+    /// order, so none of them takes away the failure of another.
+    public func report(failure failed: Bool) -> Bool {
+        guard !tasks.isEmpty else { return failed }
+        hasFailure = hasFailure || failed
+        return hasFailure
     }
 
     private func finish(_ id: UUID) {
         tasks[id] = nil
         isReading = !tasks.isEmpty
-        if tasks.isEmpty { last = nil }
+        if tasks.isEmpty { hasFailure = false }
     }
 }

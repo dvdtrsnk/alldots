@@ -172,8 +172,9 @@ private extension SempConversation {
     var takeFiles: @MainActor (SempReadFiles) -> Void {
         let store = store
         let isUnreadable = $isFileUnreadable
-        return { read in
-            isUnreadable.wrappedValue = read.hasUnreadable
+        let reads = reads
+        return { [weak reads] read in
+            isUnreadable.wrappedValue = reads?.report(failure: read.hasUnreadable) ?? read.hasUnreadable
             for file in read.files {
                 store.send(.attachFile(name: file.name, mimeType: file.mimeType, data: file.data))
             }

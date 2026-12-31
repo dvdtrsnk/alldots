@@ -22,21 +22,23 @@ final class PendingReadsTests: XCTestCase {
         XCTAssertFalse(reads.isReading)
     }
 
-    func testAReadWaitsForTheOnesAskedForBeforeIt() async throws {
+    func testAFailureStaysWhileTheReadsThatOverlappedItRun() async throws {
         let reads = PendingReads()
-        let first = AsyncStream<Void>.makeStream()
-        var done: [Int] = []
+        let older = AsyncStream<Void>.makeStream()
+        var shown: [Bool] = []
         reads.start {
-            for await _ in first.stream {}
-            done.append(1)
+            for await _ in older.stream {}
+            shown.append(reads.report(failure: false))
         }
-        reads.start { done.append(2) }
+        reads.start { shown.append(reads.report(failure: true)) }
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(done, [])
+        older.continuation.finish()
+        try await Task.sleep(for: .milliseconds(50))
 
-        first.continuation.finish()
+        reads.start { shown.append(reads.report(failure: false)) }
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(done, [1, 2])
+
+        XCTAssertEqual(shown, [true, true, false])
     }
 
     func testAReadIsCancelledWithTheChatThatAskedForIt() async throws {
