@@ -42,7 +42,8 @@ private suspend fun OfflineStore.linkedFrom(account: String, itemId: String, spa
     return found
 }
 
-private fun recordIdsIn(body: String): Set<String> {
+/** The `id` and `itemId` of every object of the kept answer [body] that carries the mark `sharedRecord`. */
+internal fun recordIdsIn(body: String): Set<String> {
     val found = mutableSetOf<String>()
     fun walk(element: JsonElement) {
         when (element) {

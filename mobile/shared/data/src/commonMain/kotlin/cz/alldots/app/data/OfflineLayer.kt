@@ -447,8 +447,9 @@ class OfflineLayer internal constructor(
         store.purgeMail(account, space, gone)
     }
 
-    /** Whether the device keeps mail of the space [space] ([OfflineStore.keepsMail]). */
-    internal suspend fun keepsMail(account: String, space: String): Boolean = store.keepsMail(account, space)
+    /** Whether the device keeps mail or a health record of the space [space] ([OfflineStore.keepsMailOrRecords]). */
+    internal suspend fun keepsMailOrRecords(account: String, space: String): Boolean =
+        store.keepsMailOrRecords(account, space)
 
     /**
      * The sync socket of a window received a frame: [change] is what the server changed, and the server is reached, so
