@@ -1233,6 +1233,7 @@ async function exportedDocRows(tenantId: string, person: ShareOwner, inSpace: bo
 }
 
 async function docIdOf(tenantId: string, column: "item_id" | "detached_item_id", itemId: string): Promise<string> {
+  // `column` is one of the two literals of its type.
   const { rows } = await adminPool.query<{ id: string }>(
     `SELECT id FROM docs WHERE tenant_id = $1 AND ${column} = $2`,
     [tenantId, itemId],

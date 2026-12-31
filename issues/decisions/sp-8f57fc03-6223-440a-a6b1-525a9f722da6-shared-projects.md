@@ -33,7 +33,7 @@ and the creation of a space by hand are removed, in the Apple apps and on the we
 Reason: the owner's points 1, 4 and 5. The Mac is part of the program from now on, because otherwise a project would vanish from its
 owner's Mac by being shared.
 
-The place in the list belongs to each person: the area (an option of `Projects.tags`, whose names never leave the personal tenant), and the
+The place in the list belongs to each person: the area (an option of `Projects.tags`, whose names never leave the personal tenant) and the
 parent are kept in a row of the person's own personal tenant that names the shared project. The order is each member's
 own value of the project, kept with the project.
 
