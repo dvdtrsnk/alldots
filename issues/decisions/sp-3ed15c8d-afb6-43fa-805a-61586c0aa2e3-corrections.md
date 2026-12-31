@@ -57,7 +57,20 @@ of its Task says of a finding that becomes an issue.
 - *Blocked by*: `````sp-67069851-d27d-47bf-bc7d-8823a0b392a8````` became
   `````sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb`````
 
+## Blocked by the leak the trial found (2026-12-31, request 212)
+
+**Question.** The trial of sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d found a health record that stays readable on a member's device after it was taken out of the project. What waits for its repair?
+
+**Rejected.** Listing it among the known limits: the epic promises that what is taken out is not readable for the others.
+
+**Decision.** sp-187a0565-650a-40b2-8609-6a6476b14883 (30/30) repairs it, and this issue waits for it.
+
+Exact changes:
+
+- *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883 `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
 Actor of *Blocked by the two findings of the last pass*: the same, 2026-12-30.
+Actor of *Blocked by the leak the trial found*: the same, 2026-12-31.
