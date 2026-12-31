@@ -787,6 +787,9 @@ On Apple both observe with `observing(leavingWhen:)` and take the state of their
 screen leaves only while its recorder holds no take, no file on its way and no file that failed to upload
 (`RecordingsViewModel.leaves(recorder:)`, `RecorderState.holdsATake`); until then it shows an empty list and the recorder
 (`docs/adr/2026-12-13-mobile-the-recordings-and-transcript-screens-leave-when-transcripts-is-switched-off.md`).
+While a recorder holds a take on the iPhone and iPad, the sheet of an event cannot be pulled down, and its buttons, an
+attendee's name in it and the Back of the Recordings screen ask first. What the app closes by itself, also after the
+person deleted the event, does not ask.
 A screen that stays open and only hides what belongs to an app module follows the other direction
 (`docs/adr/2026-12-12-mobile-a-screen-that-hides-the-entry-points-of-an-app-module-follows-the-enabled-list.md`):
 `AuthenticatedApi.enabledAppModules` emits the app modules the loaded list has on, and the empty set until a list is

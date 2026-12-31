@@ -14,6 +14,8 @@ struct MeetingScreen: View {
     // MARK: - Dependencies
     @StateObject var viewModel: MeetingViewModel
     @StateObject var recorder: RecorderViewModel
+    /// The question of the sheet the page is in, which follows the page's recorder.
+    let leaving: RecordingLeaveQuestion
 
     // MARK: - State
     @State var draft = MeetingTaskDraft()
@@ -27,10 +29,12 @@ struct MeetingScreen: View {
     /// Both view models run once per screen, when SwiftUI creates the state objects.
     init(
         viewModel: @autoclosure @escaping () -> MeetingViewModel,
-        recorder: @autoclosure @escaping () -> RecorderViewModel
+        recorder: @autoclosure @escaping () -> RecorderViewModel,
+        leaving: RecordingLeaveQuestion
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         _recorder = StateObject(wrappedValue: recorder())
+        self.leaving = leaving
     }
 
     // MARK: - Body
@@ -64,6 +68,8 @@ struct MeetingScreen: View {
                 Text(FailureKind.message(for: viewModel.state.writeFailure?.kind))
             }
             .tellsOwnPlace(recorder)
+            // Also on each change, as a sheet may have forgotten the page before this one made anew told it of itself.
+            .onChange(of: recorder.state.holdsATake, initial: true) { leaving.follow(recorder) }
             .task(id: sentTasks) {
                 guard sentTasks > settledTasks else { return }
                 let refused = await viewModel.refusedTask()
@@ -169,7 +175,8 @@ extension MeetingScreen {
                 router: PreviewRecordingsRouter(),
                 pageRefused: {}
             ),
-            recorder: RecorderViewModel(model: ScriptedRecorderScreenModel(state: RecorderState()))
+            recorder: RecorderViewModel(model: ScriptedRecorderScreenModel(state: RecorderState())),
+            leaving: RecordingLeaveQuestion()
         )
     }
 }

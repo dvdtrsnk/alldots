@@ -27,6 +27,8 @@ struct ItemDetailsScreen<Principal: View>: View {
     let makeInvitees: @MainActor (Bool) -> any InviteePickerScreenModel
     /// Makes the model of the member picker of a task of a space; the argument is the user ids assigned now.
     let makeMembers: @MainActor ([String]) -> any MemberPickerScreenModel
+    /// Asked before the ✕, the check or an attendee's person closes the sheet.
+    let askingBeforeClosing: TasksScreenFactory.ClosingCheck
 
     // MARK: - State
     @Environment(\.dismiss)
@@ -57,13 +59,15 @@ struct ItemDetailsScreen<Principal: View>: View {
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
         makeInvitees: @escaping @MainActor (Bool) -> any InviteePickerScreenModel,
         makeMembers: @escaping @MainActor ([String]) -> any MemberPickerScreenModel,
-        principal: Principal
+        principal: Principal,
+        askingBeforeClosing: @escaping TasksScreenFactory.ClosingCheck
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeNote = makeNote
         self.makeInvitees = makeInvitees
         self.makeMembers = makeMembers
         self.principal = principal
+        self.askingBeforeClosing = askingBeforeClosing
     }
 
     // MARK: - Body
@@ -340,6 +344,7 @@ extension ItemDetailsScreen where Principal == EmptyView {
         self.makeInvitees = makeInvitees
         self.makeMembers = makeMembers
         principal = nil
+        askingBeforeClosing = { close in close() }
     }
 }
 
@@ -382,8 +387,10 @@ private extension ItemDetailsScreen {
     /// Closes the sheet with the text still being typed sent first, as leaving its field would. A change of a
     /// repeating event asks first whom it is for and the sheet closes once that is answered.
     func close() {
-        focus = nil
-        if viewModel.finish() { dismiss() }
+        askingBeforeClosing {
+            focus = nil
+            if viewModel.finish() { dismiss() }
+        }
     }
 
     func answerScope(_ scope: CalendarChangeScope?) {
@@ -399,7 +406,7 @@ private extension ItemDetailsScreen {
         case .customRepeat:
             RepeatRuleEditorPage(state: state, send: viewModel.send, done: { path.removeLast(min(2, path.count)) })
         case .invited:
-            InvitedPage(attendance: state.attendance, opensPeople: viewModel.opensPeople, send: viewModel.send)
+            InvitedPage(attendance: state.attendance, opensPeople: viewModel.opensPeople, send: sendFromInvited)
         }
     }
 }
