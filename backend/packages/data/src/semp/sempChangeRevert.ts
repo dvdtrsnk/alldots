@@ -30,6 +30,7 @@ import { lockLiveItem } from "../docs/lockLiveItem.js";
 import { blockStateOf, pageBlockStates, sameBlockState } from "../docs/pageEditRecorder.js";
 import { CardinalityViolationError, ConflictError, NotFoundError } from "../errors.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
+import { getTaskTreeDefinitionId, listSubtaskIds } from "../tasks/taskTree.js";
 import type { SempReplyChange } from "./sempReplyChanges.js";
 
 function blockInput(id: string, state: SempBlockState): BlockInput | null {
@@ -164,11 +165,11 @@ async function revertProperties(
   return complete;
 }
 
-/** Whether a page the reply created is live and will stay so, as somebody has worked in it since. */
-async function createdPageStays(client: PoolClient, pageId: string, context: SempRevertContext): Promise<boolean> {
-  const entry = context.createdByReply.get(pageId);
+/** Whether an item the reply created is live and will stay so, as somebody has worked in it since. */
+async function createdItemStays(client: PoolClient, itemId: string, context: SempRevertContext): Promise<boolean> {
+  const entry = context.createdByReply.get(itemId);
   if (!entry) return false;
-  const item = await lockItemById(client, entry.databaseId, pageId);
+  const item = await lockItemById(client, entry.databaseId, itemId);
   if (!item || item.deletedAt !== null) return false;
   const { edit } = entry;
   if (!edit || edit.irreversible) return true;
@@ -196,9 +197,19 @@ async function trashedCreatedPages(
   return trashed;
 }
 
+/** The trash of a task takes its subtasks, so one the reply created that stays keeps the task above it. */
+async function keepsCreatedSubtask(client: PoolClient, taskId: string, context: SempRevertContext): Promise<boolean> {
+  const definitionId = await getTaskTreeDefinitionId(client);
+  if (definitionId === null) return false;
+  for (const subtaskId of await listSubtaskIds(client, definitionId, taskId)) {
+    if (await createdItemStays(client, subtaskId, context)) return true;
+  }
+  return false;
+}
+
 /**
- * Whether an item the reply created or restored still holds what the reply left in it, the subpages the reply created
- * in it included, so that trashing it takes nothing of anybody's. The values of system-owned properties follow from
+ * Whether an item the reply created or restored still holds what the reply left in it, the subpages and subtasks the
+ * reply created in it included, so that trashing it takes nothing of anybody's. The values of system-owned properties follow from
  * other writes and are not compared.
  */
 async function isAsLeft(
@@ -222,8 +233,9 @@ async function isAsLeft(
   const left = new Set(created.links);
   const linked = await listLinkedItemIds(client, itemId);
   if (linked.some((other) => !left.has(other) && !linkedByReply.has(other))) return false;
+  if (await keepsCreatedSubtask(client, itemId, context)) return false;
   for (const { state } of created.blocks) {
-    if (state.pageId !== undefined && (await createdPageStays(client, state.pageId, context))) return false;
+    if (state.pageId !== undefined && (await createdItemStays(client, state.pageId, context))) return false;
   }
   const doc = await getDocByItemId(client, itemId);
   if (doc?.kind !== "page") return created.blocks.length === 0;
@@ -347,7 +359,7 @@ async function revertContent(
       // The restore of an item puts the blocks of its subpages back, which go to the trash and stay with it.
       if (entry.change === "restored" && edit.before === null && pageId !== undefined) continue;
       const stays =
-        pageId !== undefined && edit.before?.pageId !== pageId && (await createdPageStays(client, pageId, context));
+        pageId !== undefined && edit.before?.pageId !== pageId && (await createdItemStays(client, pageId, context));
       if (stays) complete = false;
       else undone.push(edit);
     }

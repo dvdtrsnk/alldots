@@ -1032,6 +1032,47 @@ describe("reviewing and reverting what a chat reply changed", () => {
   });
 
   it.each([
+    ["created as its subtask and edited since", "atCreation", true],
+    ["linked as its subtask afterwards and edited since", "afterwards", true],
+    ["created as its subtask and untouched", "atCreation", false],
+  ] as const)("trashes a created task only without a kept subtask: one %s", async (_case, linked, edited) => {
+    let parent: Awaited<ReturnType<typeof createdByReply>>;
+    let child: Awaited<ReturnType<typeof createdByReply>>;
+    const writes: Recorded[] = [];
+    if (linked === "atCreation") {
+      parent = await createdByReply({ name: "Parent" });
+      child = await createdByReply({ name: "Child" }, [{ propertyKey: "parent", targetItemIds: [parent.item.id] }]);
+      writes.push(parent.recorded, child.recorded);
+    } else {
+      // The subtask first, so that the task above it is undone before it.
+      child = await createdByReply({ name: "Child" });
+      parent = await createdByReply({ name: "Parent" });
+      const edge = {
+        relationPropertyId: await propertyId(child.item, "parent"),
+        callerItemId: child.item.id,
+        targetItemId: parent.item.id,
+      };
+      writes.push(child.recorded, parent.recorded);
+      writes.push(await agentWrite("relation.put", edge, () => cp.createRelation(edge)));
+    }
+    const turn = await reply(writes);
+    if (edited) {
+      await runInTenant(setup.tenant, () =>
+        cp.updateItem({
+          databaseId: child.item.databaseId,
+          itemId: child.item.id,
+          propertiesPatch: { name: "Mine now" },
+        }),
+      );
+    }
+
+    const { conflicts } = await revert(turn);
+
+    expect(conflicts.map(({ itemId }) => itemId).sort()).toEqual(edited ? [parent.item.id, child.item.id].sort() : []);
+    for (const made of [parent, child]) expect((await readItem(made.item))?.deletedAt === null).toBe(edited);
+  });
+
+  it.each([
     ["a subpage that stays", true],
     ["a subpage the reply did not create", false],
   ])("reports the missing block of %s", async (_case, made) => {
