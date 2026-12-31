@@ -47,13 +47,16 @@ internal suspend fun OfflineStore.purgeMail(account: String, space: String, gone
 }
 
 /**
- * Whether the device keeps an answer of the mail of the space [space]. When it keeps none, what a request of the space
- * that already went out answers is not kept either, for it may be the first mail of the space.
+ * Whether the device keeps mail or a health record of the space [space]: an answer of its mail, or one that shows a
+ * record ([recordIdsIn]). When it keeps neither, what a request of the space that already went out answers is not kept
+ * either, for it may be the first of either.
  */
-internal suspend fun OfflineStore.keepsMail(account: String, space: String): Boolean {
+internal suspend fun OfflineStore.keepsMailOrRecords(account: String, space: String): Boolean {
     suspend fun holds(): Boolean {
         val databases = mailDatabases(account, space)
-        return answersOf(account, space).any { (key, body) -> isKeptMail(key, body, databases) }
+        return answersOf(account, space).any { (key, body) ->
+            isKeptMail(key, body, databases) || recordIdsIn(body).isNotEmpty()
+        }
     }
     if (holds()) return true
     dropAnswersOnTheWay(account, space)

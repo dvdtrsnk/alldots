@@ -42,7 +42,8 @@ private suspend fun OfflineStore.linkedFrom(account: String, itemId: String, spa
     return found
 }
 
-private fun recordIdsIn(body: String): Set<String> {
+/** The ids of the health records the kept answer [body] shows, and of what names them as the record itself. */
+internal fun recordIdsIn(body: String): Set<String> {
     val found = mutableSetOf<String>()
     fun walk(element: JsonElement) {
         when (element) {

@@ -654,14 +654,15 @@ readable answer, as from a server that has no such route, the connect reads the 
 `GET /api/sync/changes` (`/api/spaces/<id>/api/sync/changes` for a space) and `GET /api/schema` of each tenant.
 A `spaces` frame (the list, a role in it or the invitations changed) reads the list of the spaces first, so what came
 back or is lost is settled. It then reads, at the same time for all, what changed since its cursor in each listed space
-of which the device keeps mail (`SyncPositions.catchUp`), and drops of that space's mail what the answer says, as a
-connect does (`dropMail`): all of it for a space that answers `reset` or has no cursor yet, else the named
-conversations. A listed space that keeps no mail is not read, and an answer of it on its way is not kept. A read that
-fails drops nothing and keeps the cursor. The cursor is kept once the mail was dropped, the kept answers were made stale
-and the sweep was told. The frame then makes every kept answer stale, replays the queue, makes the warm-up due and raises every
-topic of the personal tenant and of each listed space; a list that cannot be read is read again with the backoff of a
-reconnect. A `doc:moved` frame records the move (`AuthenticatedApi.moved`), makes the answers of the tenant it left that
-name the item stale, raises the open note and `ITEMS` in both tenants. `SyncSDK` offers three flows: `movedItems` (each
+of which the device keeps mail or a health record (`SyncPositions.catchUp`), and drops of that space's mail and health
+records what the answer says, as a connect does (`dropMail`): all of both for a space that answers `reset` or has no
+cursor yet, else what the changes name. A space keeps a health record when any kept answer of it has an object whose
+mark `sharedRecord` is not `null`, the rule `purgeRecords` finds the records by. A listed space that keeps neither is
+not read, and an answer of it on its way is not kept. A read that fails drops nothing and keeps the cursor. The cursor
+is kept once the mail and records were dropped, the kept answers were made stale and the sweep was told. The frame then
+makes every kept answer stale, replays the queue, makes the warm-up due and raises every topic of the personal tenant
+and of each listed space; a list that cannot be read is read again with the backoff of a reconnect. A `doc:moved` frame
+records the move (`AuthenticatedApi.moved`), makes the answers of the tenant it left that name the item stale, raises the open note and `ITEMS` in both tenants. `SyncSDK` offers three flows: `movedItems` (each
 item learned to be in another tenant, with `everything` for a whole shared project that came back), `goneSpaces` (the
 projects the person lost, not one that came back) and `goneItems` (each item of a space the server says is gone: a frame
 names it as deleted, or a read of the item answers `404`, never `410`). After a connect the items given to
@@ -694,8 +695,8 @@ of them are read again together, the one kept last first, and each item no answe
 next connect. An id counts as an item where `leftWithout` counts it: not the series of a task, not a value directly in
 `properties`, not one in the `arguments` of an approval request. Items of a lost project and mail the device keeps as
 mail are not asked about; an item that only a
-relation names is asked about whatever its database; health records, mail and a lost or returned project
-are removed or moved by their own paths, mail by the changes a connect or a `spaces` frame reads of its space.
+relation names is asked about whatever its database. Health records are asked about as other items are, and are dropped
+at once by the changes a connect or a `spaces` frame reads of their space, as mail is.
 Reads made inside `AuthenticatedApi.batched` (the warm-up's task lists, calendar windows and agenda page, and a shared
 project's projects) go out together as `POST /api/batch-read` (`BatchedReads`), which takes a database query or facet
 count, the timeline, agenda, reminders, search, habits, recordings and open approvals: they wait 20 ms or for 60 of them, and each answer comes back to its read, is kept under that read's own key and is handled as the

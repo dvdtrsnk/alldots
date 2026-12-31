@@ -25,7 +25,7 @@ data class SpaceItem(val space: String, val itemId: String)
  * they are gone: the items the device keeps of a space and those the app keeps a name of ([name]). The answers tell the
  * rest ([AuthenticatedApi.goneItems], [AuthenticatedApi.movedItems]). A read with no answer is made again after the next
  * connect. Mail is not asked about: what may have left a space of it is dropped by the changes the connect or the frame
- * reads of the space.
+ * reads of the space. Health records are asked about as other items are; those changes drop them at once.
  */
 internal class ItemSweep(
     private val api: AuthenticatedApi,
@@ -151,14 +151,18 @@ internal class ItemSweep(
     }
 
     /**
-     * Drops from [due] what a list of [lists] read since [since] shows, and reads again the others that show an item
-     * still due, the one kept last first.
+     * Drops from [due] what a list of [lists] read since [since] shows now, by the answer kept for it, and reads again
+     * the others that show an item still due, the one kept last first.
      */
     private suspend fun readLists(account: String, space: String, lists: List<KeptList>, since: FreshnessStamp?) {
         val (fresh, stale) = lists.partition { list ->
             since != null && offline?.readSince(account, list.request.key(), since) == true
         }
-        fresh.forEach { list -> list.rows.forEach { due -= SpaceItem(space, it) } }
+        fresh.forEach { list ->
+            // Its [KeptList.rows] are of the answer that was replaced meanwhile.
+            val now = offline?.store?.answers?.answer(account, list.request.key())
+            now?.let { rowsOf(it.body) }.orEmpty().forEach { due -= SpaceItem(space, it) }
+        }
         val open = due.filter { it.space == space }.mapTo(HashSet()) { it.itemId }
         val chosen = stale.filter { list -> open.removeAll(list.rows) }
         if (chosen.isEmpty()) return

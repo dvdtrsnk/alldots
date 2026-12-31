@@ -26,7 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
-private const val QUIET_MILLIS = 500L
+private const val OWED_QUIET_MILLIS = 500L
 
 private const val SPACES = """{"spaces":[{"id":"$SPACE_A","role":"editor","timezone":"UTC","locale":"en",""" +
     """"project":{"id":"p","name":"S"}}]}"""
@@ -82,14 +82,14 @@ internal class RecordingOwedTest {
                 outbox.sendSoon()
                 // The second refusal is the round's: the first was the take's own hand-over.
                 withTimeout(WAIT_MILLIS) { while (refused.get() < 2) delay(20) }
-                delay(QUIET_MILLIS)
+                delay(OWED_QUIET_MILLIS)
                 assertEquals(2, kept())
                 assertEquals(0, sent.get())
 
                 refuses = false
                 outbox.sendSoon()
                 withTimeout(WAIT_MILLIS) { while (kept() > 0) delay(20) }
-                delay(QUIET_MILLIS)
+                delay(OWED_QUIET_MILLIS)
                 assertEquals(1, sent.get())
             } finally {
                 scope.cancel()

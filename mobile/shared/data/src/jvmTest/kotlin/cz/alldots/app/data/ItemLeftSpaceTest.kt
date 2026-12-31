@@ -53,6 +53,11 @@ private const val OTHER = "11111111-0000-4000-8000-0000000000bb"
 private const val CHILD = "11111111-0000-4000-8000-0000000000cc"
 private const val UNSENT = "Unsent words"
 private const val SETTLED_MILLIS = 500L
+private const val RECORD_FILE = "11111111-0000-4000-8000-00000000f11e"
+private const val ELSEWHERE = "11111111-0000-4000-8000-00000000e15e"
+private const val RECORDS_QUERY = "/api/databases/db-records/query"
+private const val ELSEWHERE_QUERY = "/api/databases/db-elsewhere/query"
+private const val SPACES_FRAME = """{"type":"spaces"}"""
 
 private enum class LeavingFate { DELETED, MOVED_OUT, MOVED_TO_PROJECT, MOVED_HOME }
 
@@ -65,6 +70,21 @@ private const val SERIES = "11111111-0000-4000-8000-0000000000ee"
 private class MailAnswerId(val field: String, val asked: Boolean, number: Int) {
     val id = "11111111-0000-4000-8000-000000f000" + number.toString().padStart(2, '0')
 }
+
+/** What a list that a screen reads again during a round of the sweep shows of the item. */
+private enum class Listed(val kind: LeavingKind, val database: String) {
+    HEALTH_RECORD(LeavingKind.TASK, "records"),
+    TASK(LeavingKind.TASK, "tasks"),
+    FILE(LeavingKind.FILE, "files"),
+}
+
+private enum class CaughtUpBy { FRAME, CONNECT }
+
+private fun record(id: String, name: String = "Secret record") =
+    """{"id":"$id","databaseId":"db-records","properties":{"name":"$name"},"relations":{},"links":{},""" +
+        """"sharedRecord":{"userId":"u1"}}"""
+
+private fun recordList(vararg rows: String) = """{"items":[${rows.joinToString(",")}],"nextCursor":null}"""
 
 private enum class LeavingKind(val database: String) {
     TASK("tasks"),
@@ -87,7 +107,7 @@ private class LeavingServer(val kind: LeavingKind) {
 
     @Volatile var fate: LeavingFate? = null
 
-    /** What the server answers for these paths, instead of its own answers. */
+    /** What the server answers for these paths, instead of its own answers; with a space id before one, in that space. */
     @Volatile var answers: Map<String, String> = emptyMap()
 
     @Volatile var writesDown = false
@@ -131,6 +151,18 @@ private class LeavingServer(val kind: LeavingKind) {
 
     /** Holds the answer to the list of conversations. */
     @Volatile var mailGate: CompletableDeferred<Unit>? = null
+
+    /** What the changes of each of these spaces name, as the entries of the list. */
+    @Volatile var spaceChanges = emptyMap<String, String>()
+
+    /** Each read of a space's changes: the space and the `since` it was asked for. */
+    val changesSince = CopyOnWriteArrayList<String>()
+
+    /** Holds every request of each of these paths, in whatever tenant. */
+    @Volatile var gates = emptyMap<String, CompletableDeferred<Unit>>()
+
+    /** Has no one request of a connect. */
+    @Volatile var noConnect = false
 
     /** The spaces a connect answers for. */
     @Volatile var connectedSpaces = listOf(SPACE_A, SPACE_B)
@@ -190,11 +222,12 @@ private class LeavingServer(val kind: LeavingKind) {
 
     @Suppress("CyclomaticComplexMethod", "ReturnCount") // A fake server's routes.
     private fun answer(method: HttpMethod, path: String, space: String): Triple<HttpStatusCode, String, String?> {
-        answers[path]?.let { return Triple(HttpStatusCode.OK, it, null) }
+        (answers["$space$path"] ?: answers[path])?.let { return Triple(HttpStatusCode.OK, it, null) }
         if (path == "/api/sync/changes") {
             val reset = space in resetSpaces
             val status = if (changesDown) HttpStatusCode.ServiceUnavailable else HttpStatusCode.OK
-            return Triple(status, """{"cursor":"7","reset":$reset,"changes":[]}""", null)
+            val changes = spaceChanges[space].orEmpty()
+            return Triple(status, """{"cursor":"7","reset":$reset,"changes":[$changes]}""", null)
         }
         val segments = path.split('/')
         val id = segments.getOrNull(3).orEmpty()
@@ -242,7 +275,8 @@ private class LeavingServer(val kind: LeavingKind) {
         val change = """{"scope":"item","databaseId":"db-${kind.database}","itemId":"$ITEM"}"""
         val changes = if (first && named) change else ""
         val listed = if (id == "personal") "null" else space(id)
-        return """{"tenant":"$id","space":$listed,"cursor":"5","reset":${first && reset},"changes":[$changes],""" +
+        val unknown = (first && reset) || id in resetSpaces
+        return """{"tenant":"$id","space":$listed,"cursor":"5","reset":$unknown,"changes":[$changes],""" +
             """"schema":{"version":"v1","databases":[]},"error":null}"""
     }
 
@@ -258,11 +292,14 @@ private class LeavingServer(val kind: LeavingKind) {
             if (full == "/api/items/$ITEM") homeGate?.await()
             if (path == "/api/sync/changes") changesGate?.await()
             if (path == "/api/mail/threads") mailGate?.await()
+            gates[path]?.await()
+            if (path == "/api/sync/changes") changesSince += "$space ${call.request.queryParameters["since"]}"
             if (full == "/api/sync/connect") since += call.request.queryParameters["since"].orEmpty()
             val (status, body, etag) = when {
                 down -> Triple(HttpStatusCode.ServiceUnavailable, "{}", null)
                 full == "/api/spaces" ->
                     Triple(HttpStatusCode.OK, """{"spaces":[${space(SPACE_A)},${space(SPACE_B)}]}""", null)
+                full == "/api/sync/connect" && noConnect -> Triple(HttpStatusCode.NotFound, "{}", null)
                 full == "/api/sync/connect" -> {
                     val tenants = (listOf("personal") + connectedSpaces).joinToString(",", transform = ::tenant)
                     Triple(HttpStatusCode.OK, """{"tenants":[$tenants]}""", null)
@@ -658,12 +695,12 @@ internal class ItemLeftSpaceTest {
         ApiRequest(HttpMethod.Get, "/api/mail/messages/$MAIL_ITEM/content"),
     )
 
-    private fun mailServer() = LeavingServer(LeavingKind.TASK).also(servers::add).apply {
-        answers = mapOf(
-            "/api/mail/threads/$THREAD" to """{"threadId":"$THREAD","itemId":"$MAIL_ITEM","subject":"Mail"}""",
-            "/api/mail/messages/$MAIL_ITEM/content" to """{"emailId":"$MAIL_ITEM","body":"Mail text"}""",
-        )
-    }
+    private val mailBodies = mapOf(
+        "/api/mail/threads/$THREAD" to """{"threadId":"$THREAD","itemId":"$MAIL_ITEM","subject":"Mail"}""",
+        "/api/mail/messages/$MAIL_ITEM/content" to """{"emailId":"$MAIL_ITEM","body":"Mail text"}""",
+    )
+
+    private fun mailServer() = LeavingServer(LeavingKind.TASK).also(servers::add).apply { answers = mailBodies }
 
     /** A list of the space that is not mail and names none of it. */
     private val otherList = ApiRequest(HttpMethod.Post, "/api/databases/db-task/query", body = "{}")
@@ -823,6 +860,311 @@ internal class ItemLeftSpaceTest {
             device.end()
         }
     }
+
+    private val recordsList = ApiRequest(HttpMethod.Post, RECORDS_QUERY, body = "{}")
+    /** A search of a list is a query of its database. */
+    private val search = ApiRequest(HttpMethod.Post, RECORDS_QUERY, body = """{"search":"Secret"}""")
+    private val recordFile = ApiRequest(HttpMethod.Get, "/api/items/$RECORD_FILE")
+
+    /** A server that shows the health record [ITEM] with one file in both spaces, until [takeOut]. */
+    private fun recordServer() = LeavingServer(LeavingKind.TASK).also(servers::add).apply {
+        answers = listOf(SPACE_A, SPACE_B).flatMap { space -> recordAnswers.map { "$space${it.key}" to it.value } }
+            .toMap()
+    }
+
+    private val recordAnswers = mapOf(
+        RECORDS_QUERY to recordList(record(ITEM)),
+        "/api/items/$ITEM" to record(ITEM),
+        "/api/items/$RECORD_FILE" to
+            """{"id":"$RECORD_FILE","databaseId":"db-files","relations":{"record":[{"id":"$ITEM"}]}}""",
+    )
+
+    /** Nothing shows the record in [SPACE_A] any more, and no read of an item there says so either. */
+    private fun LeavingServer.takeOut() {
+        answers = answers.filterKeys { !it.startsWith(SPACE_A) } +
+            ("$SPACE_A$RECORDS_QUERY" to recordList())
+        fate = LeavingFate.MOVED_OUT
+        itemsDown = true
+    }
+
+    private suspend fun LeavingDevice.keepRecord(vararg spaces: String) {
+        for (space in spaces) {
+            listOf(recordsList, search, ownRead, recordFile).forEach { at(space).send(it) }
+        }
+        layer.pages.read(ITEM, SPACE_A)
+    }
+
+    private fun LeavingDevice.account() = accountKey(checkNotNull(api.session()))
+
+    private suspend fun LeavingDevice.namingAnswers(space: String, id: String = ITEM) =
+        layer.store.answersOf(account(), space).filter { (key, body) -> id in key || id in body }.map { it.first }
+
+    private suspend fun LeavingDevice.assertRecordGone() {
+        assertEquals(emptyList(), namingAnswers(SPACE_A), "kept answers that show the record")
+        assertEquals(null, layer.store.pages.page(account(), ITEM, SPACE_A), "the page of the record")
+        val texts = File(directory).walkTopDown()
+            .filter { it.isFile && "Secret text" in it.readText() }.map { it.name }.toList()
+        assertEquals(emptyList(), texts, "files with the page text")
+    }
+
+    private suspend fun LeavingDevice.assertRecordKept(space: String = SPACE_A) {
+        assertEquals(4, namingAnswers(space).size, "kept answers of $space: ${namingAnswers(space)}")
+        if (space == SPACE_A) assertTrue(layer.store.pages.page(account(), ITEM, SPACE_A) != null, "the page")
+    }
+
+    private fun LeavingServer.changesReads(space: String) =
+        requests.count { it == "GET /api/spaces/$space/api/sync/changes" }
+
+    @Test fun `a spaces frame drops the health records and the mail of a space that was reset`() =
+        runBlocking<Unit> {
+            val failed = mutableListOf<String>()
+            for ((keepsRecord, keepsMail) in listOf(true to false, false to true, true to true, false to false)) {
+                val row = "record=$keepsRecord mail=$keepsMail"
+                val server = recordServer()
+                server.answers += mailBodies
+                val (device, session) = connectedDevice(server) {
+                    if (keepsRecord) it.keepRecord(SPACE_A)
+                    listOf(recordsList, search, ownRead, recordFile).forEach { read -> it.at(SPACE_B).send(read) }
+                    if (keepsMail) it.keepMail(SPACE_A)
+                    it.keepMail(SPACE_B)
+                }
+                try {
+                    server.takeOut()
+                    server.resetSpaces = setOf(SPACE_A)
+                    server.requests.clear()
+                    session.spaces(server)
+                    device.socket.stopAndJoin()
+
+                    if (keepsRecord) device.assertRecordGone()
+                    if (!keepsRecord && !keepsMail) assertEquals(0, server.changesReads(SPACE_A), row)
+                    device.assertRecordKept(SPACE_B)
+                    if (keepsMail) assertEquals(dropped, device.answered(server, SPACE_A), row)
+                    assertEquals(kept, device.answered(server, SPACE_B), row)
+                } catch (error: AssertionError) {
+                    failed += "$row: ${error.message}"
+                } finally {
+                    device.end()
+                }
+            }
+            assertTrue(failed.isEmpty(), failed.joinToString("\n"))
+        }
+
+    @Test fun `each answer that alone keeps a health record has the changes of its space read`() =
+        runBlocking<Unit> {
+            val relation = """{"id":"$NAMING","databaseId":"db-children",""" +
+                """"relations":{"parent":[{"id":"$ITEM","title":"t","sharedRecord":{"userId":"u1"}}]},"links":{}}"""
+            val alone = mapOf(
+                "a list" to recordsList,
+                "the item" to ownRead,
+                "a relation" to ApiRequest(HttpMethod.Get, "/api/items/$NAMING"),
+            )
+            val failed = mutableListOf<String>()
+            for ((row, read) in alone) {
+                val server = recordServer()
+                server.answers += "$SPACE_A/api/items/$NAMING" to relation
+                val (device, session) = connectedDevice(server) {
+                    it.at(SPACE_A).send(read)
+                    it.layer.pages.read(ITEM, SPACE_A)
+                }
+                try {
+                    server.takeOut()
+                    server.resetSpaces = setOf(SPACE_A)
+                    session.spaces(server)
+                    device.socket.stopAndJoin()
+
+                    device.assertRecordGone()
+                } catch (error: AssertionError) {
+                    failed += "$row: ${error.message}"
+                } finally {
+                    device.end()
+                }
+            }
+            assertTrue(failed.isEmpty(), failed.joinToString("\n"))
+        }
+
+    @Test fun `changes that name a health record drop it`() = namedChanges(ITEM) { it.assertRecordGone() }
+
+    @Test fun `changes that name another item leave a health record`() =
+        namedChanges(OTHER) { it.assertRecordKept() }
+
+    private fun namedChanges(named: String, expected: suspend (LeavingDevice) -> Unit) = runBlocking<Unit> {
+        val server = recordServer()
+        val (device, session) = connectedDevice(server) { it.keepRecord(SPACE_A) }
+        try {
+            // The lists keep what they answered: only the read of the changes can take the record off.
+            server.answers = server.answers.filterKeys { "/api/items/" !in it }
+            server.itemsDown = true
+            server.spaceChanges =
+                mapOf(SPACE_A to """{"scope":"item","databaseId":"db-records","itemId":"$named"}""")
+            session.spaces(server)
+            device.socket.stopAndJoin()
+
+            expected(device)
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `a health record taken out without a connection is gone after the connect`() = runBlocking<Unit> {
+        for (noConnect in listOf(false, true)) {
+            val server = recordServer().apply { this.noConnect = noConnect }
+            val (device, session) = connectedDevice(server) { it.keepRecord(SPACE_A) }
+            try {
+                server.takeOut()
+                server.resetSpaces = setOf(SPACE_A)
+                server.reconnect(session)
+                device.socket.stopAndJoin()
+
+                device.assertRecordGone()
+            } finally {
+                device.end()
+            }
+        }
+    }
+
+    @Test fun `a first read of a health record under way when the frame comes is not kept`() = runBlocking<Unit> {
+        val server = recordServer()
+        val (device, session) = connectedDevice(server) {}
+        try {
+            val gate = CompletableDeferred<Unit>()
+            server.gates = mapOf(RECORDS_QUERY to gate)
+            val read = device.scope.async { device.at(SPACE_A).send(recordsList) }
+            eventually { server.requests.any { RECORDS_QUERY in it } }
+            session.send(Frame.Text(SPACES_FRAME))
+            eventually { server.requests.count { it == "GET /api/spaces" } > 0 }
+            server.settled()
+            gate.complete(Unit)
+            assertTrue(!read.await().unavailable())
+            device.socket.stopAndJoin()
+
+            assertEquals(emptyList(), device.namingAnswers(SPACE_A))
+        } finally {
+            device.end()
+        }
+    }
+
+    @Test fun `a frame whose read of the changes fails keeps a health record for the next one`() =
+        runBlocking<Unit> {
+            val failed = mutableListOf<String>()
+            for (next in CaughtUpBy.entries) {
+                val server = recordServer()
+                val (device, session) = connectedDevice(server) { it.keepRecord(SPACE_A) }
+                try {
+                    server.takeOut()
+                    server.resetSpaces = setOf(SPACE_A)
+                    server.changesDown = true
+                    session.spaces(server)
+                    assertEquals(listOf("$SPACE_A 5"), server.changesSince.toList(), "the failed read")
+                    device.assertRecordKeptButLists()
+
+                    server.changesDown = false
+                    server.changesSince.clear()
+                    server.since.clear()
+                    val current = when (next) {
+                        CaughtUpBy.FRAME -> session.also { it.spaces(server) }
+                        CaughtUpBy.CONNECT -> server.reconnect(session)
+                    }
+                    if (next == CaughtUpBy.FRAME) {
+                        assertEquals(listOf("$SPACE_A 5"), server.changesSince.toList(), "the next read")
+                    } else {
+                        assertTrue("$SPACE_A:5" in server.since.single(), "${server.since}")
+                    }
+                    device.socket.stopAndJoin()
+                    device.assertRecordGone()
+                    current.close()
+                } catch (error: AssertionError) {
+                    failed += "$next: ${error.message}"
+                } finally {
+                    device.end()
+                }
+            }
+            assertTrue(failed.isEmpty(), failed.joinToString("\n"))
+        }
+
+    /** The list is read again behind the frame and shows nothing; what no list is stays. */
+    private suspend fun LeavingDevice.assertRecordKeptButLists() {
+        val naming = namingAnswers(SPACE_A)
+        assertTrue(listOf(ownRead, recordFile).all { read -> naming.any { read.path in it } }, "$naming")
+        assertTrue(layer.store.pages.page(account(), ITEM, SPACE_A) != null, "the page")
+    }
+
+    private fun LeavingServer.keptList(listed: Listed, limit: Boolean) = ApiRequest(
+        HttpMethod.Post,
+        "/api/databases/db-${listed.database}/query",
+        body = if (limit) """{"limit":5}""" else "{}",
+    )
+
+    /**
+     * A round of the sweep that waits for the list of [SPACE_B] while a screen reads one of two kept lists of
+     * [SPACE_A] again. With [gone] the item left the project before [by] told so.
+     */
+    private suspend fun listReadMidRound(listed: Listed, by: CaughtUpBy, gone: Boolean) {
+        val server = LeavingServer(listed.kind).also(servers::add)
+        val elsewhere = """{"items":[{"id":"$ELSEWHERE","databaseId":"db-elsewhere","properties":{},""" +
+            """"relations":{},"links":{}}],"nextCursor":null}"""
+        val record = listed == Listed.HEALTH_RECORD
+        server.answers = mapOf(ELSEWHERE_QUERY to elsewhere) + if (record) {
+            mapOf(RECORDS_QUERY to recordList(record(ITEM)))
+        } else {
+            emptyMap()
+        }
+        val lists = listOf(server.keptList(listed, false), server.keptList(listed, true))
+        val (device, session) = connectedDevice(server) { kept ->
+            lists.forEach { kept.at(SPACE_A).send(it) }
+            kept.at(SPACE_B).send(HttpMethod.Post, ELSEWHERE_QUERY, body = "{}")
+        }
+        val gate = CompletableDeferred<Unit>()
+        try {
+            if (gone) {
+                server.fate = LeavingFate.MOVED_OUT
+                server.answers = mapOf(ELSEWHERE_QUERY to elsewhere) +
+                    if (record) mapOf(RECORDS_QUERY to recordList()) else emptyMap()
+            }
+            server.resetSpaces = setOf(SPACE_A, SPACE_B)
+            server.gates = mapOf(ELSEWHERE_QUERY to gate)
+            server.requests.clear()
+            when (by) {
+                CaughtUpBy.FRAME -> session.send(Frame.Text(SPACES_FRAME))
+                CaughtUpBy.CONNECT -> session.close().also { server.connected() }
+            }
+            eventually { "POST /api/spaces/$SPACE_B$ELSEWHERE_QUERY" in server.requests }
+            val mine = "POST /api/spaces/$SPACE_A${lists.first().path}"
+            assertTrue(mine !in server.requests, "the sweep asked about this space first: ${server.requests}")
+            val screen = lists.last()
+            device.at(SPACE_A).readKept(screen.path, screen.method, screen.query, screen.body)
+            gate.complete(Unit)
+            server.settled()
+            device.socket.stopAndJoin()
+
+            if (gone) {
+                assertEquals(emptyList(), device.namingAnswers(SPACE_A), "${server.requests}")
+            } else {
+                assertEquals(0, server.reads(), "${server.requests}")
+            }
+        } finally {
+            gate.complete(Unit)
+            device.end()
+        }
+    }
+
+    @Test fun `an item that no list read during a round shows leaves every kept answer`() = runBlocking<Unit> {
+        val failed = mutableListOf<String>()
+        for (listed in Listed.entries) {
+            for (by in CaughtUpBy.entries) {
+                try {
+                    withTimeout(2 * WAIT_MILLIS) { listReadMidRound(listed, by, gone = true) }
+                } catch (error: AssertionError) {
+                    failed += "$listed x $by: ${error.message}"
+                } catch (error: TimeoutCancellationException) {
+                    failed += "$listed x $by: ${error.message}"
+                }
+            }
+        }
+        assertTrue(failed.isEmpty(), failed.joinToString("\n"))
+    }
+
+    @Test fun `an item that a list read during a round still shows is not asked about on its own`() =
+        runBlocking<Unit> { listReadMidRound(Listed.TASK, CaughtUpBy.FRAME, gone = false) }
 
     /** The kept mail answers carrying [fields], and one item answer that names every one of them. */
     private fun mailAnswers(fields: List<MailAnswerId>): Map<String, String> {

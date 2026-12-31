@@ -99,7 +99,7 @@ internal class SyncPositions(
      * connect once the change is applied ([Caught.applied]). [KeptChange.Everything] without an offline layer, on the
      * first connect of an account, when the server answers `reset` and when the read fails, which keeps the cursor as
      * it was. The read starts once the socket is open, so a change the socket was not there for is either answered or
-     * arrives as a frame. A `spaces` frame reads it for the spaces the device keeps mail of.
+     * arrives as a frame. A `spaces` frame reads it for the spaces the device keeps mail or a health record of.
      */
     suspend fun catchUp(space: String?): Caught {
         if (!keepsCursors()) return Caught(KeptChange.Everything.inSpace(space))
