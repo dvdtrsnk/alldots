@@ -124,8 +124,8 @@ sealed interface ItemAction {
     }
 
     sealed interface Page : ItemAction {
-        /** Replaces the item's page with this Markdown. */
-        data class Save(val markdown: String) : Page
+        /** Writes [markdown] to the item's page, made from the Markdown [base] shown at [version]. */
+        data class Save(val markdown: String, val version: String, val base: String) : Page
         data object Reload : Page
     }
 

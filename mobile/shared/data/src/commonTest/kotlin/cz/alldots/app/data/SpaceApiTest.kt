@@ -349,7 +349,8 @@ class SpaceApiTest {
             suspend fun pages() = tenants.map { space ->
                 HttpCollectionReads(space?.let(api::inSpace) ?: api).page("i1")
             }
-            val expected = tenants.map { RepositoryResult.Content(PageContent("Page of ${it ?: "personal"}", "v1")) }
+            val expected =
+                tenants.map { RepositoryResult.Content(PageContent("Page of ${it ?: "personal"}", "\"v1\"")) }
 
             assertEquals(expected, pages())
             val forms = listOf("/api/spaces/$SPACE_A", "", "/api/spaces/$SPACE_B")

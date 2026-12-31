@@ -101,7 +101,10 @@ final class SharedItemActionMappingTests: XCTestCase {
             SharedSDK.ItemActionPickerChoose(targetId: "a")
         )
         XCTAssertEqual(action(.picker(.close)) as? NSObject, SharedSDK.ItemActionPickerClose.shared)
-        XCTAssertEqual(action(.page(.save("# New"))) as? NSObject, SharedSDK.ItemActionPageSave(markdown: "# New"))
+        XCTAssertEqual(
+            action(.page(.save(markdown: "# New", version: "\"v1\"", base: "# Old"))) as? NSObject,
+            SharedSDK.ItemActionPageSave(markdown: "# New", version: "\"v1\"", base: "# Old")
+        )
         XCTAssertEqual(action(.page(.reload)) as? NSObject, SharedSDK.ItemActionPageReload.shared)
     }
 

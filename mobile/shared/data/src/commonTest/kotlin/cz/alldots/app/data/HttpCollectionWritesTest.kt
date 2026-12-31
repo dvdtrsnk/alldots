@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.client.engine.mock.respond
@@ -16,6 +17,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -191,29 +193,27 @@ class HttpCollectionWritesTest {
     }
 
     @Test
-    fun aPageIsReplacedOnlyWhileItsEtagIsCurrent() = runTest {
-        val f =
-            fixture { respond("""{"trashedPages":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"new\"")) }
-        val page = f.writes.replacePage(PROJECT_ITEM, "# Nové", "old").content()
-        val request = f.recorder.requests.single()
-        assertEquals(HttpMethod.Put, request.method)
-        assertEquals("/api/items/$PROJECT_ITEM/page.md", request.url.encodedPath)
-        assertEquals("\"old\"", request.headers[HttpHeaders.IfMatch])
-        // The server refuses a page body that is not declared Markdown.
-        assertEquals("text/markdown; charset=utf-8", request.body.contentType.toString())
-        assertEquals("# Nové", f.recorder.bodies.single().decodeToString())
-        assertEquals("new", page.etag)
-        assertEquals("# Nové", page.markdown)
+    fun aPageIsSentWithTheVersionAsItWasRead() = runTest {
+        // The version as it was read, and what If-Match carries: a page the server does not have yet has none.
+        listOf("\"old\"" to "\"old\"", "" to "").forEach { (version, header) ->
+            val f = fixture { respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"new\"")) }
+            val written = f.writes.replacePage(PROJECT_ITEM, "# Nové", version, "# Staré").content()
+            val request = f.recorder.requests.single()
+            assertEquals(HttpMethod.Put, request.method)
+            assertEquals("/api/items/$PROJECT_ITEM/page.md", request.url.encodedPath)
+            assertEquals(header, request.headers[HttpHeaders.IfMatch])
+            // The server refuses a page body that is not declared Markdown.
+            assertEquals("text/markdown; charset=utf-8", request.body.contentType.toString())
+            assertEquals("# Nové", f.recorder.bodies.single().decodeToString())
+            assertEquals(PageWrite.Saved("\"new\""), written)
+        }
     }
 
     @Test
-    fun aStalePageIsRejectedAndAnAnswerWithoutAnEtagIsInvalid() = runTest {
+    fun aStalePageAnswersAConflictWithoutAKeptSet() = runTest {
         val stale = fixture { respond("", HttpStatusCode.Conflict) }
-        val refused = stale.writes.replacePage("i", "x", "e")
-        assertEquals(FailureKind.REJECTED, assertIs<RepositoryResult.Failure>(refused).kind)
-        val odd = fixture { respond("{}", HttpStatusCode.OK) }
-        val unreadable = odd.writes.replacePage("i", "x", "e")
-        assertEquals(FailureKind.INVALID_DATA, assertIs<RepositoryResult.Failure>(unreadable).kind)
+        assertFalse(stale.writes.keepsPages)
+        assertEquals(PageWrite.Conflict, stale.writes.replacePage("i", "x", "e", "").content())
     }
 
     @Test

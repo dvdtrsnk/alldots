@@ -108,8 +108,14 @@ interface CollectionWrites : PropertyWrites, ProjectTreeWrites {
 
     suspend fun delete(itemId: String): RepositoryResult<Unit>
 
-    /** Replaces the item's page when [etag] is still the page's current version. */
-    suspend fun replacePage(itemId: String, markdown: String, etag: String): RepositoryResult<PageContent>
+    /** Whether a written page is kept on the device until the server holds it, merged with what changed elsewhere. */
+    val keepsPages: Boolean get() = false
+
+    /**
+     * Writes the item's page [markdown], made from the Markdown [base] read at the version [etag], which goes to the
+     * server as it was read. Without [keepsPages] a page that is at another version answers [PageWrite.Conflict].
+     */
+    suspend fun replacePage(itemId: String, markdown: String, etag: String, base: String): RepositoryResult<PageWrite>
 
     /** Uploads a file into the Files collection, optionally attached to an item through one of its relations. */
     suspend fun upload(
