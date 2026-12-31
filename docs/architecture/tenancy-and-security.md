@@ -1696,7 +1696,9 @@ decides what is pushed is always their own, read in their personal tenant.
   spaces the way the account deletion does. An owner's membership is left to the space's own ledger entry: the
   personal tenant is `refused` as `spaceOwned` while the user still owns an `active` or `provisioning` space, and
   replaying the space first lets the rerun mark it. A refused tenant is left unchanged, its user's memberships
-  included. The purge of the personal tenant waits for the space.
+  included. The purge of the personal tenant waits for the space. The ledger of the Docker host names no space
+  that ended by a return while the account that got the project back exists: ending a sharing deletes nothing a person asked to have deleted, while a snapshot
+  made before it holds the project in that space alone, so replaying the space would erase the project.
 
 ### Backup restore
 
@@ -1709,7 +1711,10 @@ scheduled. `deploy/README.md` and its restore scripts are not used in production
   has none, and the deploy's `db-roles` sets them through `\getenv`, never through argv.
 - Services, workers and the backup timer stay offline throughout the restore, key import and deletion
   replay. The operator starts them as the runbook's last step, only after every step before it has
-  succeeded; any refusal (`lastAdmin`, `unexpectedStatus`) keeps them offline.
+  succeeded; any refusal (`lastAdmin`, `unexpectedStatus`, `spaceOwned`) keeps them offline.
+- Before the replay the operator checks the ledger against the restored database (step 4 of the runbook),
+  because it can name a space whose project is alive. The operator stops and asks the owner of the product
+  where a listed space has no active owner or a handover after the snapshot cannot be ruled out.
 - Key import takes only the newest key dump, which the operator selects explicitly. It never searches
   older snapshots, decrypts or rewraps.
   - The checksums of both artifacts are verified first. The cluster's superuser, which restores the
