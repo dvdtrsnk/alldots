@@ -149,11 +149,12 @@ Exact changes:
 
 **Rejected.** Preparing it for the first walk too: making it on the screens is part of what the trial shows.
 
-**Decision.** No, when the point was already walked once with content made by hand. What the repeat tests, from the sharing to its end, is done on the screens, and the record says so.
+**Decision.** No, when the point was already walked once with content made by hand. What the repeat tests, from the sharing to its end, is done on the screens, and the record says so. Ordinary content is all that A can make on the
+screens before the sharing, the health record and what is linked to the project included.
 
 Exact changes:
 
-- *Step 3, after the sentence on the sixth thing*: ````` that gives it to a chat, and for nothing else. ````` became ````` that gives it to a chat, and for nothing else. For a repeat of a point that was already walked once with content made by hand on the screens, a request may also prepare the ordinary content the project has before that repeat's first step; the sharing, the invitation, every change, removal and end of the repeat are done on the screens, and the record says so. `````
+- *Step 3, its last sentence before the list*: ````` The record names each place where one of them was prepared so; what a step does with it is done on the screens. ````` became ````` The record names each place where one of them was prepared so; what a step does with it is done on the screens. For a repeat of a point that was already walked once with content made by hand on the screens, a request may also prepare the ordinary content the project has before that repeat's first step; the sharing, the invitation, every change, removal and end of the repeat are done on the screens, and the record says so. Ordinary content is what A can make on the screens and has before the project is shared: all that point 1 lists, the health record, the area, the pin, the diary entry and the habit among it, and A's own objects for the rows of point 9. `````
 - *The first acceptance criterion*: ````` with the commit, the build and the names of the pictures of both sides. ````` became ````` with the commit, the build and the names of the pictures of both sides, and for a repeat whose ordinary content was prepared by requests, that it was and that the rest was done on the screens. `````
 
 ## Actor and model
