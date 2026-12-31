@@ -39,7 +39,7 @@ struct SempAttachButton: View {
         ) { result in
             switch result {
             case .success(let urls): readFiles(urls)
-            case .failure: take(SempReadFiles(hasUnreadable: true))
+            case .failure: read { [.unreadable] }
             }
         }
     }
@@ -61,11 +61,12 @@ struct SempAttachButton: View {
 
     // A read holds nothing that holds `reads`, so that closing the conversation cancels it.
     private func read(_ sources: @escaping @MainActor () async -> [SempFileSource]) {
-        reads.start { [take] in
+        reads.startFileRead { [take] in
             let files = await SempFileIntake.read(await sources())
             // A conversation closed meanwhile takes no file.
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
             take(files)
+            return files.hasUnreadable
         }
     }
 

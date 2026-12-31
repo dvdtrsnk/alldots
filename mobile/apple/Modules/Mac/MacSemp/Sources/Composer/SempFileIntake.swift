@@ -91,9 +91,9 @@ extension SempFileIntake {
     static func sources(_ pasteboard: NSPasteboard) -> [SempFileSource] {
         let urls = fileURLs(pasteboard)
         if !urls.isEmpty { return urls.filter { !$0.hasDirectoryPath }.map(SempFileSource.file) }
-        guard let type = pictureType(pasteboard), let data = pasteboard.data(forType: type.pasteboard) else {
-            return []
-        }
+        guard let type = pictureType(pasteboard) else { return [] }
+        // A picture the pasteboard names and cannot hand over is one that could not be read.
+        guard let data = pasteboard.data(forType: type.pasteboard) else { return [.unreadable] }
         return [.picture(data, name: pictureName(), type: type.uniform)]
     }
 

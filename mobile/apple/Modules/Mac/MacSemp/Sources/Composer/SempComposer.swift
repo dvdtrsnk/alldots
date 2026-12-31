@@ -89,10 +89,11 @@ private extension SempComposer {
         return { pasteboard in
             let sources = SempFileIntake.sources(pasteboard)
             // A read holds nothing that holds `reads`, so that closing the conversation cancels it.
-            reads.start {
+            reads.startFileRead {
                 let files = await SempFileIntake.read(sources)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else { return false }
                 addFiles(files)
+                return files.hasUnreadable
             }
         }
     }
