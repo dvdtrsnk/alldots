@@ -75,11 +75,49 @@ Exact changes:
 
 **Rejected.** An issue for each: the code of this program makes no such rows, so only a change of stored data could repair them, and stored data of production is frozen without the owner's word. Naming them among the known limits alone: a leak of private mail would then be released with nobody having looked whether it is there.
 
-**Decision and reason.** They are a gate of the release. The summary and the final pull request name both with their count queries, which only read. Both are counted before the deploy of production, and a count above 0 stops the release until the owner has decided what happens to these rows. Until both counts are 0 or the owner has decided, nobody else is invited on production. Nobody has looked at production yet, so whether it has such rows is not known. This is the controller's decision, not a consent of the owner. The proofs stand in the record of the last pass under this issue's id.
+**Decision and reason.** They are a gate of the release. The summary and the final pull request name both with their count queries, which only read. Whoever carries out the release on the owner's word counts both before the deploy of production, and a count above 0 stops the release until the owner has decided what happens to these rows. Until both counts are 0 or the owner has decided, nobody else is invited on production. Nobody has looked at production yet, so whether it has such rows is not known. This is the controller's decision, not a consent of the owner. The proofs come with the record of the last pass, `issues/decisions/sp-3ed15c8d-afb6-43fa-805a-61586c0aa2e3.md`, which this issue's thread lands.
+
+**The counts.** They need a role that bypasses row-level security; an ordinary role answers 0 without a warning. Neither was run on production or on a copy of it. On a new database of the baseline both ran and answered 0, and with prepared rows each counted the row it is for and not its counterpart (an earlier or removed source; a conversation that is still added).
+
+G1-3, the conversations that go on being shared and the people who answered. It counts too many: a conversation added on purpose after an answer looks the same. It misses those of a project that was moved into another shared project since.
+
+```sql
+SELECT count(DISTINCT (s.tenant_id, s.thread_id, s.user_id, s.source_thread_id, s.project_item_id)) AS sources, count(DISTINCT s.user_id) AS senders
+FROM mail_drafts d
+JOIN mail_message_meta m ON m.tenant_id = d.tenant_id AND m.item_id = d.email_item_id
+JOIN mail_threads pt ON pt.tenant_id = m.tenant_id AND pt.id = m.thread_id
+JOIN personal_space_links l ON l.tenant_id = d.tenant_id AND l.item_a = pt.item_id AND l.database_key = 'threads'
+  AND l.relation_key = 'project' AND l.item_b_tenant_id = d.reply_to_space_id
+JOIN shared_mail_sources s ON s.tenant_id = l.item_b_tenant_id AND s.project_item_id = l.item_b AND s.removed_at IS NULL
+  AND s.source_thread_id <> s.thread_id AND s.added_at >= d.sent_at
+LEFT JOIN mail_thread_aliases a ON a.tenant_id = d.tenant_id AND a.from_thread_id = s.source_thread_id
+WHERE d.sent_at IS NOT NULL AND d.mode <> 'forward' AND COALESCE(a.to_thread_id, s.source_thread_id) = m.thread_id;
+```
+
+G1-4, the messages that were taken out and are still in a project. It misses a message whose original was deleted for good in the member's own mailbox.
+
+```sql
+WITH c AS (
+  SELECT x.tenant_id, x.email_id,
+         x.source_email_id <> x.email_id AND pm.thread_id IS NOT NULL
+         AND EXISTS (SELECT 1 FROM shared_mail_sources o WHERE o.tenant_id = x.tenant_id AND o.thread_id = k.thread_id
+               AND o.user_id = x.user_id AND o.removed_at IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM shared_mail_sources s
+               LEFT JOIN mail_thread_aliases a ON a.tenant_id = pm.tenant_id AND a.from_thread_id = s.source_thread_id
+               WHERE s.tenant_id = x.tenant_id AND s.thread_id = k.thread_id AND s.user_id = x.user_id
+                 AND COALESCE(a.to_thread_id, s.source_thread_id) = pm.thread_id) AS orphan
+  FROM shared_mail_messages x
+  JOIN mail_message_meta k ON k.tenant_id = x.tenant_id AND k.item_id = x.email_id
+  LEFT JOIN mail_message_meta pm ON pm.item_id = x.source_email_id AND pm.tenant_id <> x.tenant_id)
+SELECT count(*) AS messages
+FROM (SELECT tenant_id, email_id FROM c GROUP BY tenant_id, email_id HAVING bool_and(orphan)) q;
+```
 
 **Exact changes**
 
-- Task, step 3: ````` it is no new finding and does not stop this issue. A finding the rule makes an issue is written, ````` became ````` it is no new finding and does not stop this issue. Two findings about mail rows that v0.2.0 may have left on production do not become issues either, though they are leaks: G1-3, a conversation v0.2.0 linked to a shared project because somebody answered in it goes on being shared, so private mail that arrives later is shown to the members; and G1-4, mail of a member's second conversation that was taken out on v0.2.0 can still be in the project, and a later move shows it to new people. The code of this program makes no such rows, and stored data of production is changed only on the owner's word. They are a gate of the release and not only a limit: the summary and the final pull request name both, each with its count query, which only reads. Before the deploy of production both are counted. A count above 0 stops the release until the owner has decided what happens to these rows. Until both counts are 0 or the owner has decided, nobody else is invited on production. A finding the rule makes an issue is written, `````
+- Task, step 3: ````` it is no new finding and does not stop this issue. A finding the rule makes an issue is written, ````` became ````` it is no new finding and does not stop this issue. Two findings about mail rows that v0.2.0 may have left on production do not become issues either, though they are leaks: G1-3, a conversation v0.2.0 linked to a shared project because somebody answered in it goes on being shared, so private mail that arrives later is shown to the members; and G1-4, mail of a member's second conversation that was taken out on v0.2.0 can still be in the project, and a later move shows it to new people. The code of this program makes no such rows, and stored data of production is changed only on the owner's word. They are a gate of the release and not only a limit: the summary and the final pull request name both, each with its count query from `issues/decisions/sp-3ed15c8d-afb6-43fa-805a-61586c0aa2e3-corrections.md`, which only reads. This thread does not look at production; it writes the gate into the summary as a condition of the deploy. Whoever carries out the release on the owner's word counts both before the deploy of production. A count above 0 stops the release until the owner has decided what happens to these rows. Until both counts are 0 or the owner has decided, nobody else is invited on production; the summary says this to the owner. A finding the rule makes an issue is written, `````
+- Acceptance criteria, the second: ````` which names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open beside it while it is. ````` became ````` which names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open beside it while it is, and G1-3 and G1-4 as a gate of the release. `````
+- Acceptance criteria, the third: ````` It names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open while it is, not as a limit. ````` became ````` It names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open while it is, not as a limit, and G1-3 and G1-4 as a gate of the release, each with its count query. `````
 
 ## Actor and model
 
