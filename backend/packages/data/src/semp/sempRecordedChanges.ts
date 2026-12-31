@@ -397,11 +397,23 @@ export function mergeRecordedChanges<T extends SempRecordedChange>(changes: read
         : {}),
     } as T);
   }
-  return [...merged.values()].map((change) => {
-    if (!change.edit || JSON.stringify(change.edit).length <= SEMP_EDIT_MAX_CHARS) return change;
-    const { edit: _edit, ...rest } = change;
-    return rest as T;
-  });
+  return [...merged.values()].map(capEdit);
+}
+
+function overCap(edit: Edit): boolean {
+  return JSON.stringify(edit).length > SEMP_EDIT_MAX_CHARS;
+}
+
+/** What came along with the item goes first, which leaves an undo that takes the item back only alone. */
+function capEdit<T extends SempRecordedChange>(change: T): T {
+  if (!change.edit || !overCap(change.edit)) return change;
+  if (change.edit.created?.brought !== undefined) {
+    const { brought: _brought, ...created } = change.edit.created;
+    const edit = { ...change.edit, created };
+    if (!overCap(edit)) return { ...change, edit };
+  }
+  const { edit: _edit, ...rest } = change;
+  return rest as T;
 }
 
 /** Everything one operation wrote: its item-level entries and the pages it wrote to. */

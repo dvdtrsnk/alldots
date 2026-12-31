@@ -32,7 +32,12 @@ import { createSeededSpace, setSeededSpaceProfile } from "../../testSupport/spac
 import { getSystemSettingsDatabaseId, getSystemSettingsItemId } from "../../systemSettings.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import { readSempChangeReview, revertSempReply } from "../sempChangeReview.js";
-import { buildRecordedItemChanges, recordedOperationChanges } from "../sempRecordedChanges.js";
+import {
+  buildRecordedItemChanges,
+  mergeRecordedChanges,
+  recordedOperationChanges,
+  SEMP_EDIT_MAX_CHARS,
+} from "../sempRecordedChanges.js";
 import {
   createFixtureItem,
   finishPlayedTurn,
@@ -1337,6 +1342,31 @@ describe("reviewing and reverting what a chat reply changed", () => {
     expect(conflicts).toEqual(below ? [{ itemId: root.id, reason: "changedSince" }] : []);
     expect((await readItem(root))?.deletedAt === null).toBe(below);
   });
+
+  it.each([
+    ["with a large task below it", true],
+    ["alone", false],
+  ])(
+    "keeps a restore reviewable past the size cap and takes the task back only alone: one %s",
+    async (_case, below) => {
+      const root = await createFixtureItem(setup, "tasks", { name: "Root" });
+      if (below) await ownTaskUnder(root);
+      await runInTenant(setup.tenant, () => cp.softDeleteItem(root.databaseId, root.id));
+      const restored = await agentWrite("item.restore", { itemId: root.id }, () =>
+        cp.restoreItem(root.databaseId, root.id),
+      );
+      for (const { state } of restored.changes[0]!.edit!.created!.brought!) {
+        state!.properties.name = "x".repeat(SEMP_EDIT_MAX_CHARS);
+      }
+      const turn = await reply([{ ...restored, changes: mergeRecordedChanges(restored.changes) }]);
+
+      expect((await cards(turn))[0]).toMatchObject({ reviewable: true, revertible: true });
+      const { conflicts } = await revert(turn);
+
+      expect(conflicts).toEqual(below ? [{ itemId: root.id, reason: "changedSince" }] : []);
+      expect((await readItem(root))?.deletedAt === null).toBe(below);
+    },
+  );
 
   it("keeps a task a reply made in a shared project above one another member put under it", async () => {
     // Another member of the project: the other fixture user.
