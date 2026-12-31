@@ -45,6 +45,13 @@ export const sempChangeEditSchema = z.strictObject({
     )
     .optional(),
   blocks: z.array(sempBlockEditSchema).optional(),
+  /** For an item the reply created: what it held after the reply's last write, so a later edit is noticed. */
+  created: z
+    .strictObject({
+      properties: z.record(z.string(), z.unknown()),
+      blocks: z.array(z.strictObject({ id: z.string(), state: sempBlockStateSchema })),
+    })
+    .optional(),
   /** Set when part of the write has no inverse, so the entry is shown but not reverted. */
   irreversible: z.boolean().optional(),
 });

@@ -316,6 +316,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "buildItemSearchQuery",
   "buildMcpInvokeApprovalDescription",
   "buildRecordedItemChanges",
+  "buildSavepointedOperationChanges",
   "buildSempReplySummary",
   "buildSpeakerSuggestionCheckpoint",
   "buildTargetCatalog",

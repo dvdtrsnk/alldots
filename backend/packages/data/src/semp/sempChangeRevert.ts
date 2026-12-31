@@ -19,12 +19,13 @@ import { assertDatabaseAppModuleOpen, assertItemAppModuleOpen } from "../chokePo
 import { getItemsByIdsIncludingDeleted, lockItemById } from "../chokePoint/itemsStore.js";
 import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { createRelationIfAbsentWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
-import { mutateDocWithClient } from "../docs/docPersistence.js";
+import { loadDocWithClient, mutateDocWithClient } from "../docs/docPersistence.js";
 import { getDocByItemId } from "../docs/docsStore.js";
 import { lockLiveItem } from "../docs/lockLiveItem.js";
-import { blockStateOf, sameBlockState } from "../docs/pageEditRecorder.js";
+import { blockStateOf, pageBlockStates, sameBlockState } from "../docs/pageEditRecorder.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import type { SempReplyChange } from "./sempReplyChanges.js";
 
@@ -135,6 +136,44 @@ async function revertProperties(
 }
 
 /**
+ * Whether a created item still holds what the reply left in it, so that trashing it takes nothing of the person's. The
+ * values of system-owned properties follow from other writes and are not compared.
+ */
+async function isAsCreated(
+  client: PoolClient,
+  { databaseId, itemId }: { databaseId: string; itemId: string },
+  properties: Record<string, unknown>,
+  created: NonNullable<SempChangeEdit["created"]>,
+): Promise<boolean> {
+  const empty = (value: unknown) => value === null || value === undefined || value === "";
+  const schema = await listPropertiesByDatabase(client, databaseId);
+  const derived = new Set(schema.filter((property) => property.owner === "system").map((property) => property.key));
+  const keys = new Set([...Object.keys(properties), ...Object.keys(created.properties)]);
+  for (const key of keys) {
+    const now = properties[key];
+    const then = created.properties[key];
+    if (derived.has(key) || (empty(now) && empty(then))) continue;
+    if (canonicalizeJson(now ?? null) !== canonicalizeJson(then ?? null)) return false;
+  }
+  const doc = await getDocByItemId(client, itemId);
+  if (doc?.kind !== "page") return created.blocks.length === 0;
+  const loaded = await loadDocWithClient(client, doc.id);
+  try {
+    const left = new Map(created.blocks.map((block) => [block.id, block.state]));
+    const blocks = pageBlockStates(readPageBlocks(loaded));
+    return (
+      blocks.length === left.size &&
+      blocks.every(({ id, state }) => {
+        const was = left.get(id);
+        return was !== undefined && sameBlockState(was, state);
+      })
+    );
+  } finally {
+    loaded.destroy();
+  }
+}
+
+/**
  * Undoes one entry on the caller's transaction, in the tenant that holds the item. `false` when part of it was left in
  * place; a refused write throws.
  */
@@ -154,7 +193,11 @@ export async function revertSempChange(
     });
   };
   if (entry.change === "created") {
-    if (item.deletedAt === null) await trash();
+    if (item.deletedAt !== null) return true;
+    const locked = await lockItemById(client, entry.databaseId, entry.itemId);
+    const { created } = entry.edit;
+    if (locked && created && !(await isAsCreated(client, entry, locked.properties, created))) return false;
+    await trash();
     return true;
   }
   if (item.deletedAt !== null) {

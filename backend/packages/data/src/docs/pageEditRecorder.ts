@@ -7,6 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { PoolClient } from "pg";
 import type { PageBlock } from "@alldots/block-model";
 import { canonicalizeJson, type SempBlockEdit, type SempBlockState } from "@alldots/shared";
+import { listeningToRelationSets, type ReplacedRelation } from "../chokePoint/recordRelationSet.js";
 import { isSensitiveItemContent } from "./sensitiveItemContent.js";
 
 /** The block edits one write made to the page of an item. */
@@ -18,21 +19,13 @@ export interface RecordedPageEdit {
   blocks: SempBlockEdit[];
 }
 
-/** What one `relation.set` took off a single-valued relation of an item and what it put there. */
-export interface RecordedRelationSet {
-  itemId: string;
-  databaseId: string;
+export interface RecordedRelationSet extends ReplacedRelation {
   /** No content may be kept for it. */
   sensitive: boolean;
-  relationPropertyId: string;
-  propertyKey: string;
-  removed: { targetItemId: string; metadata: Record<string, unknown> } | null;
-  addedTargetItemId: string | null;
 }
 
 export interface PageEditRecorder {
   record(client: PoolClient, docId: string, before: PageBlock[], after: PageBlock[]): Promise<void>;
-  relationSet(client: PoolClient, set: Omit<RecordedRelationSet, "sensitive">): Promise<void>;
 }
 
 const storage = new AsyncLocalStorage<PageEditRecorder>();
@@ -53,6 +46,13 @@ export function blockStateOf(block: PageBlock): SempBlockState {
     })),
     ...(block.pageId === null ? {} : { pageId: block.pageId }),
   };
+}
+
+/** The stored blocks of a page, each with its state. */
+export function pageBlockStates(blocks: PageBlock[]): { id: string; state: SempBlockState }[] {
+  return blocks.flatMap((block) =>
+    block.synthetic || block.id === null ? [] : [{ id: block.id, state: blockStateOf(block) }],
+  );
 }
 
 export function sameBlockState(left: SempBlockState, right: SempBlockState): boolean {
@@ -99,10 +99,10 @@ export async function recordPageEdits<T>(
 ): Promise<{ result: T; pages: RecordedPageEdit[]; relationSets: RecordedRelationSet[] }> {
   const pages: RecordedPageEdit[] = [];
   const relationSets: RecordedRelationSet[] = [];
+  const recordSet = async (client: PoolClient, set: ReplacedRelation) => {
+    relationSets.push({ ...set, sensitive: await isSensitiveItemContent(client, set.itemId) });
+  };
   const recorder: PageEditRecorder = {
-    async relationSet(client, set) {
-      relationSets.push({ ...set, sensitive: await isSensitiveItemContent(client, set.itemId) });
-    },
     async record(client, docId, before, after) {
       const blocks = diffBlocks(before, after);
       if (blocks.length === 0) return;
@@ -121,5 +121,5 @@ export async function recordPageEdits<T>(
       });
     },
   };
-  return { result: await storage.run(recorder, run), pages, relationSets };
+  return { result: await storage.run(recorder, () => listeningToRelationSets(recordSet, run)), pages, relationSets };
 }

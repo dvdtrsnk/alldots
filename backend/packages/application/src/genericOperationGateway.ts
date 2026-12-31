@@ -45,9 +45,10 @@ import {
   mergeApprovedJournalDuplicates,
   propertyDeleteWithClient,
   postApprovalOutcomeMessage,
-  buildRecordedItemChanges,
   recordPageEdits,
-  recordedOperationChanges,
+  type RecordedPageEdit,
+  type RecordedRelationSet,
+  buildSavepointedOperationChanges,
   replacePageMarkdown,
   restorePageVersionWithClient,
   setRelationWithClient,
@@ -69,6 +70,7 @@ import {
   type PageRestoreCheck,
 } from "@alldots/data";
 import {
+  createLogger,
   GENERIC_OPERATION_BINDINGS,
   GENERIC_OPERATION_NAMES,
   OPERATION_METADATA,
@@ -84,6 +86,8 @@ import {
   type SempRecordedChange,
 } from "@alldots/shared";
 import { createGenericApplicationService, toActor } from "./genericApplicationService.js";
+
+const logger = createLogger("generic-operations");
 
 /** Operations whose approval snapshots and transactional replay are supported. */
 type DestructiveOperationName =
@@ -639,6 +643,29 @@ function revalidationConflict(err: unknown): ReplayResult {
 }
 
 /**
+ * What the replay wrote, for the reply to show and revert. A failed read of it costs the reply its revert and not the
+ * approved write its execution.
+ */
+async function replayedChanges(
+  client: PoolClient,
+  locked: ApprovalRequest,
+  operation: DestructiveOperationName,
+  input: unknown,
+  result: unknown,
+  recorded: { pages: readonly RecordedPageEdit[]; relationSets: readonly RecordedRelationSet[] },
+): Promise<SempRecordedChange[]> {
+  try {
+    return await buildSavepointedOperationChanges(client, operation, input, result, recorded);
+  } catch (err) {
+    logger.error(
+      { operation, approvalRequestId: locked.id, errorName: err instanceof Error ? err.name : typeof err },
+      "What an approved operation changed could not be recorded",
+    );
+    return [];
+  }
+}
+
+/**
  * Revalidates the resource against the stored snapshot and mutates it, both on `client`, in whose tenant the operation
  * acts. A conflict is found before anything is written.
  */
@@ -680,7 +707,7 @@ async function replayOn(client: PoolClient, locked: ApprovalRequest, request: Re
   }
   if (checked.kind !== "ready") return checked;
   const { currentResource } = checked;
-  const { result, pages } = await recordPageEdits(() =>
+  const { result, pages, relationSets } = await recordPageEdits(() =>
     executeDestructiveWithClient(client, operation, input, dataActor, actor.userId, currentResource, {
       writerKind: "agent",
       agentRunId: locked.agentRunId,
@@ -690,9 +717,7 @@ async function replayOn(client: PoolClient, locked: ApprovalRequest, request: Re
       ...(LINK_DEFERRAL_OPERATIONS.includes(operation) ? { approvedRequestId: locked.id } : {}),
     }),
   );
-  // The delete answers `null` for a row that left the database after the check, which changed nothing.
-  const itemChanges = result === null ? [] : await buildRecordedItemChanges(client, operation, input, result);
-  const changes = recordedOperationChanges(operation, itemChanges, pages);
+  const changes = await replayedChanges(client, locked, operation, input, result, { pages, relationSets });
   // The result is what the project that asked would have been given without the approval.
   // The delete returns `null` when the row left the database after the check.
   const shown =

@@ -416,6 +416,49 @@ describe("reviewing and reverting what a chat reply changed", () => {
     expect(await pageTexts(book.id)).toEqual(["Note"]);
   });
 
+  it.each([
+    ["nothing was touched since", async () => {}, true],
+    [
+      "the person filled in a value",
+      (task: Fixture) =>
+        cp.updateItem({ databaseId: task.databaseId, itemId: task.id, propertiesPatch: { date: "2027-11-09" } }),
+      false,
+    ],
+    [
+      "the person wrote on its page",
+      (task: Fixture) =>
+        editPage(task.id, (doc) =>
+          insertBlocks(doc, null, [{ id: randomUUID(), type: "text", indent: 0, text: [{ insert: "My note" }] }]),
+        ),
+      false,
+    ],
+  ])("trashes a created item only while it holds what the reply left: %s", async (_case, change, trashed) => {
+    const database = await createFixtureItem(setup, "tasks", { name: "Seed" });
+    const args = { databaseId: database.databaseId, properties: { name: "Made by the reply" } };
+    let made: Fixture | undefined;
+    const create = await agentWrite("item.create", args, async () => {
+      const item = await cp.createItem(args);
+      made = { id: item.id, databaseId: item.databaseId };
+      return item;
+    });
+    const task = made!;
+    const turn = await reply([
+      create,
+      await patch(task, { date: "2027-11-05" }),
+      await editPage(task.id, (doc) =>
+        insertBlocks(doc, null, [{ id: randomUUID(), type: "text", indent: 0, text: [{ insert: "Written by AI" }] }]),
+      ),
+    ]);
+    await runInTenant(setup.tenant, async () => {
+      await change(task);
+    });
+
+    const result = await revert(turn);
+
+    expect(result.conflicts).toEqual(trashed ? [] : [{ itemId: task.id, reason: "changedSince" }]);
+    expect((await readItem(task))?.deletedAt !== null).toBe(trashed);
+  });
+
   it("brings back the subpages a replaced page trashed", async () => {
     const host = await createFixtureItem(setup, "tasks", { name: "Host" });
     const subpage = await createFixtureItem(setup, "tasks", { name: "Subpage" });

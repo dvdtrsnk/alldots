@@ -1,12 +1,22 @@
+import { withSavepoint } from "../db/pool.js";
 import type { PoolClient } from "pg";
+import { readPageBlocks } from "@alldots/block-model";
 import type { GenericOperationName, SempBlockEdit, SempRecordedChange } from "@alldots/shared";
 import { boundValue } from "../agentRuns/agentRunStepPages.js";
 import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
 import { readItemPatchChangeMetadata } from "../chokePoint/itemPatchChangeMetadata.js";
 import { listPropertiesByIds } from "../chokePoint/propertiesStore.js";
 import { isRepeatedRelationPut } from "../chokePoint/repeatedRelationPuts.js";
-import { sameBlockState, type RecordedPageEdit, type RecordedRelationSet } from "../docs/pageEditRecorder.js";
+import { loadDocWithClient } from "../docs/docPersistence.js";
+import { getDocByItemId } from "../docs/docsStore.js";
+import {
+  pageBlockStates,
+  sameBlockState,
+  type RecordedPageEdit,
+  type RecordedRelationSet,
+} from "../docs/pageEditRecorder.js";
 import { isSensitiveItemContent } from "../docs/sensitiveItemContent.js";
+import type { ItemRow } from "../types.js";
 
 /**
  * Turns what one operation wrote into the change entries a reply keeps: the item-level part from the operation's
@@ -137,6 +147,18 @@ async function itemWrites(
   return [];
 }
 
+async function createdState(client: PoolClient, itemId: string, items: readonly ItemRow[]): Promise<CreatedState> {
+  const properties = items.find((item) => item.id === itemId)?.properties ?? {};
+  const doc = await getDocByItemId(client, itemId);
+  if (doc?.kind !== "page") return { properties, blocks: [] };
+  const loaded = await loadDocWithClient(client, doc.id);
+  try {
+    return { properties, blocks: pageBlockStates(readPageBlocks(loaded)) };
+  } finally {
+    loaded.destroy();
+  }
+}
+
 /** Must run in the tenant the operation wrote in. */
 export async function buildRecordedItemChanges(
   client: PoolClient,
@@ -153,6 +175,7 @@ export async function buildRecordedItemChanges(
     const databaseId = databaseOf.get(write.itemId);
     if (databaseId === undefined) continue;
     const sensitive = await isSensitiveItemContent(client, write.itemId);
+    if (!sensitive && write.change === "created") edit.created = await createdState(client, write.itemId, items);
     changes.push({
       ...write,
       databaseId,
@@ -207,6 +230,19 @@ function mergeBlockEdits(first: readonly SempBlockEdit[], next: readonly SempBlo
 }
 
 type Edit = NonNullable<SempRecordedChange["edit"]>;
+type CreatedState = NonNullable<Edit["created"]>;
+
+/** What a created item holds once a later write of the reply is applied to it. */
+function createdAfter(created: CreatedState, next: Edit): CreatedState {
+  const properties = { ...created.properties };
+  for (const [key, value] of Object.entries(next.properties ?? {})) properties[key] = value.after;
+  const blocks = new Map(created.blocks.map((block) => [block.id, block.state]));
+  for (const edit of next.blocks ?? []) {
+    if (edit.after === null) blocks.delete(edit.id);
+    else blocks.set(edit.id, edit.after);
+  }
+  return { properties, blocks: [...blocks].map(([id, state]) => ({ id, state })) };
+}
 
 function mergeEdits(first: Edit, next: Edit): Edit {
   const properties = { ...first.properties };
@@ -230,6 +266,7 @@ function mergeEdits(first: Edit, next: Edit): Edit {
     ...(Object.keys(properties).length > 0 ? { properties } : {}),
     ...(relations.length > 0 ? { relations } : {}),
     ...(blocks.length > 0 ? { blocks } : {}),
+    ...(first.created ? { created: createdAfter(first.created, next) } : {}),
     ...(first.irreversible || next.irreversible ? { irreversible: true } : {}),
   };
 }
@@ -299,4 +336,22 @@ export function recordedOperationChanges(
   // A hook of another write can move an edge too; only what a `relation.set` was asked for is its reply's doing.
   const sets = operation === "relation.set" ? relationSets.map(relationSetChange) : [];
   return mergeRecordedChanges([...itemChanges, ...sets, ...pages.map((page) => pageChange(operation, page))]);
+}
+
+/**
+ * What an approved operation changed, read on the transaction that executed it. It runs in a savepoint, so a failure
+ * leaves that transaction, and the write on it, able to commit.
+ */
+export async function buildSavepointedOperationChanges(
+  client: PoolClient,
+  operation: GenericOperationName,
+  args: unknown,
+  output: unknown,
+  recorded: { pages: readonly RecordedPageEdit[]; relationSets: readonly RecordedRelationSet[] },
+): Promise<SempRecordedChange[]> {
+  return withSavepoint(client, async () => {
+    // The delete answers `null` for a row that left the database after the check, which changed nothing.
+    const items = output === null ? [] : await buildRecordedItemChanges(client, operation, args, output);
+    return recordedOperationChanges(operation, items, recorded.pages, recorded.relationSets);
+  });
 }

@@ -411,9 +411,11 @@ An approval of a chat's write in a shared project is a row of the person's own t
   item of a page) is sensitive or inherits sensitivity. Lookup failures count as sensitive. `runAgentTurn` stores
   such a `tool_result` via `redactSensitiveToolResult`
   (`backend/packages/agent-runtime/src/sensitiveToolResult.ts`): content `[redacted: sensitive]`, `toolCallId` and
-  ids kept, `details.changes` values dropped, `details.createdItemId` kept. The live turn sees the real result.
+  ids kept, `details.changes` values and the content of `details.edits` dropped, `details.createdItemId` kept. The live
+  turn sees the real result.
 - After a marked result in one `runAgentTurn` call, later `tool_use` arguments and assistant text are stored as the
-  marker (`sensitiveTurnRedaction.ts`); `item.create`/`item.patch` arguments targeting a sensitive database are
+  marker and later results lose the content of `details.edits` (`sensitiveTurnRedaction.ts`), so those writes can be
+  neither drawn nor reverted; `item.create`/`item.patch` arguments targeting a sensitive database are
   redacted from the start, as are the arguments of every call of a sensitive module write (`SENSITIVE_MODULE_WRITES`,
   matched by tool name, no database lookup: `sleepNightSet`), including the preceding assistant `toolCall` blocks. Replay redacts remaining blocks
   (`conversationReconstruction.ts`); compaction runs only on reconstructed history; `agent_runs.result` stores the
@@ -673,7 +675,7 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
 
 - **Recorded as it is written.** The operation tool records the writes of each call: item values, relations and
   creations from the call's arguments and answer, page blocks from the document writer itself
-  and the edges a `relation.set` replaced from the relation writer (`docs/pageEditRecorder.ts`). The entries travel in the tool result's details and the turn's projector merges them,
+  and the edges a `relation.set` replaced from the relation writer (`chokePoint/recordRelationSet.ts`). The entries travel in the tool result's details and the turn's projector merges them,
   one per item, into `semp_messages.changes`. An approved operation runs after its turn ended, so its entries are stored
   on the `approval.outcome` system message of the chat.
 - **What is kept.** The values and blocks before and after. Nothing for content of a sensitive database or one that
@@ -684,8 +686,9 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
 - **Revert** (`POST /api/semp/messages/:messageId/revert`) is the person's own write through the choke point and the
   document writer, for every entry of the message, with the message row locked, so a second call answers as the first.
   A property or block that holds something else than the reply left is kept and reported (`changedSince`). What the
-  reply created goes to the trash, edited since or not; what it deleted or restored goes back after the rest of its
-  writes to that item are taken back. A page rename, a conversion to a block, a journal merge and the deletion of what
+  reply created goes to the trash, unless its values or blocks are no longer what the reply left, which is reported the
+  same way. What it deleted is restored first and the rest of its writes to that item are then taken back; what it
+  restored goes to the trash after they are taken back. A page rename, a conversion to a block, a journal merge and the deletion of what
   the reply itself created or restored have no inverse (`notRevertible`). The rules of a person's write apply, so a
   past day put back on an open task moves to today.
 
