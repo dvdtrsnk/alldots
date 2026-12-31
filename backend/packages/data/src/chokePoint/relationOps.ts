@@ -407,7 +407,7 @@ export async function createRelationWithClient(
   );
   return runRelationMutation(client, edgeContext, context, input, true, hooks, async () => {
     await assertNoPointerHoldsValue(client, edgeContext, itemA, itemB);
-    const { edge, inserted } = await relationsStore.createItemRelationReportingInsert(client, {
+    const { edge, inserted, replacedMetadata } = await relationsStore.createItemRelationReportingInsert(client, {
       relationDefinitionId: edgeContext.reldef.id,
       itemA,
       itemB,
@@ -441,7 +441,7 @@ export async function createRelationWithClient(
       writer,
     });
     await announceRelation(client, edgeContext, input, "put", input.actingUserId ?? actingUserId);
-    if (!inserted) markRepeatedRelationPut(edge);
+    if (!inserted) markRepeatedRelationPut(edge, replacedMetadata);
     return edge;
   });
 }

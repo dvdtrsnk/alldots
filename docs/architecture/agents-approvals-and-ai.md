@@ -649,7 +649,8 @@ An approval of a chat's write in a shared project is a row of the person's own t
   `max(clock_timestamp(), latest + 1µs)` (`semp/sempMessageOrder.ts`). A cached session is reused only when the thread's
   latest stored message is the reply it completed; otherwise the history is reconstructed.
 - Wakes replay complete history within 2000 event rows, 2000 entries and 256 KiB payload; overflow fails the turn
-  before the provider call, never truncating.
+  before the provider call, never truncating. The recorded edits of a tool result (`details.edits`) are neither counted
+  nor replayed.
 - Refs on Semp messages are validated against observed tenant state in the send transaction (≤20, no new locks) and
   confer no access; expansion and history labels read through `readSempRefContext` under the turn's tenant scope. An
   `item`, `block` or `transcriptSegment` ref to an item a disabled app module hides is refused as a ref to an id that
@@ -682,23 +683,33 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
   creations from the call's arguments and answer, page blocks from the document writer itself
   and the edges a `relation.set` replaced from the relation writer (`chokePoint/recordRelationSet.ts`). The entries travel in the tool result's details and the turn's projector merges them,
   one per item, into `semp_messages.changes`. An approved operation runs after its turn ended, so its entries are stored
-  on the `approval.outcome` system message of the chat.
+  on the `approval.outcome` system message of the chat. The entry of a created item names the keys of its properties
+  and of the relations it was created with, and holds those links. A `relation.put` that replaces the metadata of an
+  existing link by different metadata is an `updated` entry with no inverse; the metadata from before is read under the
+  locks of the write. One that leaves the metadata equal, the order of its keys aside, records nothing.
 - **What is kept.** The values and blocks before and after. Nothing for content of a sensitive database or one that
-  inherits sensitivity, and nothing for an entry over 200,000 characters: such an entry is listed but can be neither
-  drawn nor reverted. Writes of module tools and of outside MCP tools are not recorded.
+  inherits sensitivity. An entry over 200,000 characters first loses the record of what came back with its item; if it
+  is still over, nothing is kept for it: it is listed but can be neither drawn nor reverted. Writes of module tools and of outside MCP tools are not recorded.
 - **Review** (`GET /api/semp/messages/:messageId/changes/:itemId`) draws the current page with the added, changed and
   removed blocks marked, from the stored edits.
 - **Revert** (`POST /api/semp/messages/:messageId/revert`) is the person's own write through the choke point and the
   document writer, for every entry of the message, with the message row locked, so a second call answers as the first.
   A property or block that holds something else than the reply left is kept and reported (`changedSince`), and so
-  is a block the reply added that the page no longer holds, as saving a rewritten line makes a new block. What the
+  is a block the reply added that the page no longer holds, as saving a rewritten line makes a new block. The `page`
+  block of a subpage that the reply created and that is in the trash is not missed, as the trash of a page takes its
+  block out of the page above; a line the reply turned into such a subpage is put back. What the
   reply created goes to the trash, unless its values or blocks are no longer what the reply left, or it has a link that
   was neither there at creation nor added by the reply, which is reported the same way. What it deleted is restored first and the rest of its writes to that item are then taken back; what it
   restored goes to the trash after they are taken back, unless its values, blocks or links are no longer what the reply
   left; in a shared project a restored item with subpages always stays, as nothing tells what others wrote in them. A
   subpage the reply created and somebody worked in since stays, and with it its block in the page above and an item the
-  reply created around it. A page rename, a conversion to a block, a journal merge and the deletion of what
-  the reply itself created or restored have no inverse (`notRevertible`). The rules of a person's write apply, so a
+  reply created around it. An item the reply created or restored goes back to the trash only when everything the trash
+  would take now (its nested databases' rows, its subtasks and series, its subpages, a calendar's events) was created
+  or brought back by the reply and still holds what the reply left; what came back is recorded with the write, and an
+  entry without that record only takes an item alone. A replayed create and a restore of a live item wrote nothing, so
+  their item stays (`changedSince`). A page rename, a conversion to a block, a journal merge, a change of a link's metadata and
+  the deletion of what the reply itself created or restored have no inverse (`notRevertible`, for the whole entry of
+  the item). The rules of a person's write apply, so a
   past day put back on an open task moves to today. An entry the person may not write, in their own tenant or in a
   shared project, is left unmarked and reported (`refused`), and so is one of an item that is not in the tenant and
   database the reply wrote to any more, as a revert does not follow an item that moved. The same holds for an entry one of

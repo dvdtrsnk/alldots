@@ -1,13 +1,13 @@
 import { withSavepoint } from "../db/pool.js";
 import type { PoolClient } from "pg";
 import { readPageBlocks } from "@alldots/block-model";
-import type { GenericOperationName, SempBlockEdit, SempRecordedChange } from "@alldots/shared";
+import type { GenericOperationName, SempBlockEdit, SempCreatedState, SempRecordedChange } from "@alldots/shared";
 import { boundValue } from "../agentRuns/agentRunStepPages.js";
-import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
+import { getItemsByIds, getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
 import { readItemPatchChangeMetadata } from "../chokePoint/itemPatchChangeMetadata.js";
-import { listPropertiesByIds } from "../chokePoint/propertiesStore.js";
+import { listPropertiesByDatabase, listPropertiesByIds } from "../chokePoint/propertiesStore.js";
 import { listLinkedItemIds } from "../chokePoint/relationsStore.js";
-import { isRepeatedRelationPut } from "../chokePoint/repeatedRelationPuts.js";
+import { isRepeatedRelationPut, readReplacedRelationMetadata } from "../chokePoint/repeatedRelationPuts.js";
 import { loadDocWithClient } from "../docs/docPersistence.js";
 import { getDocByItemId } from "../docs/docsStore.js";
 import {
@@ -51,6 +51,50 @@ function createdItemIds(operation: GenericOperationName, output: unknown): strin
   return output.pages.flatMap((page: unknown) => (isRecord(page) ? (stringOf(page.pageItemId) ?? []) : []));
 }
 
+interface InitialLinks {
+  propertyKey: string;
+  targetItemIds: string[];
+}
+
+/** The relations of an `item.create` call that name at least one target. */
+function initialLinks(args: Record<string, unknown>): InitialLinks[] {
+  if (!Array.isArray(args.relations)) return [];
+  return args.relations.flatMap((relation: unknown) => {
+    if (!isRecord(relation) || typeof relation.propertyKey !== "string" || !Array.isArray(relation.targetItemIds)) {
+      return [];
+    }
+    const targetItemIds = relation.targetItemIds.flatMap((target: unknown) => stringOf(target) ?? []);
+    return targetItemIds.length === 0 ? [] : [{ propertyKey: relation.propertyKey, targetItemIds }];
+  });
+}
+
+/** The keys a creating call gave the item: its properties and the relations it linked. */
+export function createdKeys(args: Record<string, unknown>): string[] {
+  const properties = isRecord(args.properties) ? Object.keys(args.properties) : [];
+  return [...new Set([...properties, ...initialLinks(args).map((link) => link.propertyKey)])];
+}
+
+/** The links an `item.create` call made, as the puts a review lists. */
+async function createdLinks(
+  client: PoolClient,
+  args: Record<string, unknown>,
+  output: unknown,
+): Promise<NonNullable<ItemWrite["edit"]["relations"]>> {
+  const links = initialLinks(args);
+  const databaseId = isRecord(output) ? stringOf(output.databaseId) : undefined;
+  if (links.length === 0 || databaseId === undefined) return [];
+  const definitions = await listPropertiesByDatabase(client, databaseId);
+  return links.flatMap(({ propertyKey, targetItemIds }) => {
+    const property = definitions.find((entry) => entry.key === propertyKey && entry.type === "relation");
+    if (!property) return [];
+    return [...new Set(targetItemIds)].map((targetItemId) => ({
+      relationPropertyId: property.id,
+      targetItemId,
+      op: "put" as const,
+    }));
+  });
+}
+
 interface ItemWrite {
   itemId: string;
   change: SempRecordedChange["change"];
@@ -87,18 +131,22 @@ async function relationWrite(
   args: Record<string, unknown>,
   output: unknown,
 ): Promise<ItemWrite[]> {
-  // A put of an edge that was there already added nothing to take back.
-  if (op === "put" && isRepeatedRelationPut(output)) return [];
+  const repeated = op === "put" && isRepeatedRelationPut(output);
+  // A put of an edge that was there already, which left its metadata as it was, wrote nothing to tell.
+  if (repeated && !readReplacedRelationMetadata(output)) return [];
   const itemId = stringOf(args.callerItemId);
   const relationPropertyId = stringOf(args.relationPropertyId);
   const targetItemId = stringOf(args.targetItemId);
   if (itemId === undefined || relationPropertyId === undefined || targetItemId === undefined) return [];
   const [property] = await listPropertiesByIds(client, [relationPropertyId]);
+  const changedKeys = property ? [property.key] : [];
+  // The metadata from before is not kept, so nothing can put it back.
+  if (repeated) return [{ itemId, change: "updated", changedKeys, edit: { irreversible: true } }];
   return [
     {
       itemId,
       change: "updated",
-      changedKeys: property ? [property.key] : [],
+      changedKeys,
       edit: {
         relations: [
           {
@@ -129,11 +177,12 @@ async function itemWrites(
   output: unknown,
 ): Promise<ItemWrite[]> {
   if (!isRecord(args)) return [];
+  const links = operation === "item.create" ? await createdLinks(client, args, output) : [];
   const created = createdItemIds(operation, output).map((itemId): ItemWrite => ({
     itemId,
     change: "created",
-    changedKeys: isRecord(args.properties) ? Object.keys(args.properties) : [],
-    edit: {},
+    changedKeys: createdKeys(args),
+    edit: links.length > 0 ? { relations: links } : {},
   }));
   if (created.length > 0) return created;
   if (operation === "item.patch") return patchWrite(args, output);
@@ -148,7 +197,7 @@ async function itemWrites(
   return [];
 }
 
-async function createdState(client: PoolClient, itemId: string, items: readonly ItemRow[]): Promise<CreatedState> {
+async function createdState(client: PoolClient, itemId: string, items: readonly ItemRow[]): Promise<SempCreatedState> {
   const properties = items.find((item) => item.id === itemId)?.properties ?? {};
   const links = await listLinkedItemIds(client, itemId);
   const doc = await getDocByItemId(client, itemId);
@@ -161,24 +210,47 @@ async function createdState(client: PoolClient, itemId: string, items: readonly 
   }
 }
 
+/** What each live item the write created or restored holds, for those of this tenant. */
+async function broughtStates(
+  client: PoolClient,
+  itemIds: readonly string[],
+): Promise<NonNullable<CreatedState["brought"]>> {
+  const items = await getItemsByIds(client, [...itemIds]);
+  const states: NonNullable<CreatedState["brought"]> = [];
+  for (const { id } of items) {
+    const sensitive = await isSensitiveItemContent(client, id);
+    states.push({ itemId: id, ...(sensitive ? {} : { state: await createdState(client, id, items) }) });
+  }
+  return states;
+}
+
 /** Must run in the tenant the operation wrote in. */
 export async function buildRecordedItemChanges(
   client: PoolClient,
   operation: GenericOperationName,
   args: unknown,
   output: unknown,
+  /** The items the operation created or restored. */
+  brought: readonly string[] = [],
 ): Promise<SempRecordedChange[]> {
   const writes = await itemWrites(client, operation, args, output);
   if (writes.length === 0) return [];
   const items = await getItemsByIdsIncludingDeleted(client, [...new Set(writes.map((write) => write.itemId))]);
   const databaseOf = new Map(items.map((item) => [item.id, item.databaseId]));
+  const states = writes.some((write) => write.change === "created" || write.change === "restored")
+    ? await broughtStates(client, brought)
+    : [];
   const changes: SempRecordedChange[] = [];
   for (const { before, edit, ...write } of writes) {
     const databaseId = databaseOf.get(write.itemId);
     if (databaseId === undefined) continue;
     const sensitive = await isSensitiveItemContent(client, write.itemId);
-    if (!sensitive && (write.change === "created" || write.change === "restored")) {
-      edit.created = await createdState(client, write.itemId, items);
+    // A replayed create and a restore of a live item made nothing, so there is nothing of theirs to take back.
+    if (!sensitive && (write.change === "created" || write.change === "restored") && brought.includes(write.itemId)) {
+      edit.created = {
+        ...(await createdState(client, write.itemId, items)),
+        brought: states.filter((state) => state.itemId !== write.itemId),
+      };
     }
     changes.push({
       ...write,
@@ -247,7 +319,7 @@ function createdAfter(created: CreatedState, next: Edit): CreatedState {
   }
   const links = new Set(created.links);
   for (const relation of next.relations ?? []) if (relation.op === "put") links.add(relation.targetItemId);
-  return { properties, blocks: [...blocks].map(([id, state]) => ({ id, state })), links: [...links] };
+  return { ...created, properties, blocks: [...blocks].map(([id, state]) => ({ id, state })), links: [...links] };
 }
 
 function mergeEdits(first: Edit, next: Edit): Edit {
@@ -325,11 +397,23 @@ export function mergeRecordedChanges<T extends SempRecordedChange>(changes: read
         : {}),
     } as T);
   }
-  return [...merged.values()].map((change) => {
-    if (!change.edit || JSON.stringify(change.edit).length <= SEMP_EDIT_MAX_CHARS) return change;
-    const { edit: _edit, ...rest } = change;
-    return rest as T;
-  });
+  return [...merged.values()].map(capEdit);
+}
+
+function overCap(edit: Edit): boolean {
+  return JSON.stringify(edit).length > SEMP_EDIT_MAX_CHARS;
+}
+
+/** What came along with the item goes first, which leaves an undo that takes the item back only alone. */
+function capEdit<T extends SempRecordedChange>(change: T): T {
+  if (!change.edit || !overCap(change.edit)) return change;
+  if (change.edit.created?.brought !== undefined) {
+    const { brought: _brought, ...created } = change.edit.created;
+    const edit = { ...change.edit, created };
+    if (!overCap(edit)) return { ...change, edit };
+  }
+  const { edit: _edit, ...rest } = change;
+  return rest as T;
 }
 
 /** Everything one operation wrote: its item-level entries and the pages it wrote to. */
@@ -353,11 +437,16 @@ export async function buildSavepointedOperationChanges(
   operation: GenericOperationName,
   args: unknown,
   output: unknown,
-  recorded: { pages: readonly RecordedPageEdit[]; relationSets: readonly RecordedRelationSet[] },
+  recorded: {
+    pages: readonly RecordedPageEdit[];
+    relationSets: readonly RecordedRelationSet[];
+    brought: readonly string[];
+  },
 ): Promise<SempRecordedChange[]> {
   return withSavepoint(client, async () => {
     // The delete answers `null` for a row that left the database after the check, which changed nothing.
-    const items = output === null ? [] : await buildRecordedItemChanges(client, operation, args, output);
+    const items =
+      output === null ? [] : await buildRecordedItemChanges(client, operation, args, output, recorded.brought);
     return recordedOperationChanges(operation, items, recorded.pages, recorded.relationSets);
   });
 }
