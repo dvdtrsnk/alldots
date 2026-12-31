@@ -351,8 +351,8 @@ class ItemDetailsViewModel internal constructor(
     private val ownsValues = kind == ItemKind.EVENT && dependencies.access != null
 
     init {
-        // Closing the sheet ends the marks of its item.
-        viewModelScope.coroutineContext.job.invokeOnCompletion { dependencies.changeMarks?.left(itemId) }
+        // Closing the sheet ends the marks of its item, unless an editor still shows the page.
+        viewModelScope.coroutineContext.job.invokeOnCompletion { dependencies.changeMarks?.closed(itemId) }
         followReadOnly(dependencies.access) { only ->
             readOnly = only
             update { it }

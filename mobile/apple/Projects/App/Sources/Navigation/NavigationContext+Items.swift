@@ -8,9 +8,21 @@ extension NavigationContext {
     /// an event in its sheet on its page, a Threads item of one's own in its item sheet, and every other item pushed
     /// onto the stack. A subpage is its page of notes, pushed after the items above it, and so is an item of a database
     /// the caller does not know that turns out to be one. `space` is the shared space the item belongs to, nil for the
-    /// person's own.
-    func showItem(itemId: String, databaseKey: String?, from tab: AppTab, space: String? = nil) {
+    /// person's own. `leavingSheets` closes the sheets over the tab, so that the item is not left under them; a page
+    /// whose way has to be read closes them only once it can open.
+    func showItem(
+        itemId: String, databaseKey: String?, from tab: AppTab, space: String? = nil, leavingSheets: Bool = false
+    ) {
         waitingPages.removeValue(forKey: tab)?.cancel()
+        if databaseKey == nil || databaseKey == "pages" {
+            waitingPages[tab] = Task {
+                await showPage(
+                    itemId: itemId, databaseKey: databaseKey, from: tab, space: space, leavingSheets: leavingSheets
+                )
+            }
+            return
+        }
+        if leavingSheets { leaveSheets(in: tab) }
         switch databaseKey {
         case "tasks":
             showDetails(kind: .task, id: itemId, from: tab, space: space)
@@ -18,10 +30,6 @@ extension NavigationContext {
             showDetails(kind: .event, id: itemId, from: tab, opening: .page, space: space)
         case "threads":
             showThread(itemId: itemId, from: tab, space: space)
-        case nil, "pages":
-            waitingPages[tab] = Task {
-                await showPage(itemId: itemId, databaseKey: databaseKey, from: tab, space: space)
-            }
         default:
             push(.collectionItem(itemId: itemId, databaseKey: databaseKey, tab: tab, space: space), in: tab)
         }
@@ -30,7 +38,9 @@ extension NavigationContext {
     /// Pushes the pages that lead to the item, itself last, leaving out those already in front. Nothing is pushed when
     /// the way cannot be read, or once the person has gone elsewhere meanwhile: to another screen of the stack, or to
     /// a sheet over it.
-    private func showPage(itemId: String, databaseKey: String?, from tab: AppTab, space: String?) async {
+    private func showPage(
+        itemId: String, databaseKey: String?, from tab: AppTab, space: String?, leavingSheets: Bool
+    ) async {
         let asked = stack(for: tab)
         let top = asked?.top
         let presented = asked?.presented
@@ -39,6 +49,7 @@ extension NavigationContext {
         // A sheet that was closing when the item was asked for has gone meanwhile.
         guard current === asked, current?.top == top, current?.presented == nil || current?.presented == presented
         else { return }
+        if leavingSheets { leaveSheets(in: tab) }
         let above = Array(path.dropLast())
         let isSubpage = databaseKey == "pages" || path.last?.databaseKey == "pages"
         var steps = [(itemId, isSubpage ? "pages" : databaseKey)]
@@ -49,7 +60,7 @@ extension NavigationContext {
                 ? .notes(itemId: step.0, tab: tab, trail: above.prefix(index).map(\.title), space: space)
                 : .collectionItem(itemId: step.0, databaseKey: step.1, tab: tab, space: space)
         }
-        let front = stack(for: tab)?.top.flatMap { pages.lastIndex(of: $0) }
+        let front = stack(for: tab)?.top.flatMap { top in pages.lastIndex { $0.showsPage(of: top) } }
         for page in pages.dropFirst(front.map { $0 + 1 } ?? 0) { push(page, in: tab) }
     }
 
@@ -59,6 +70,22 @@ extension NavigationContext {
             push(.projectMailThread(threadId: itemId, tab: tab, space: space), in: tab)
         } else {
             presentSheet(.itemSheet(itemId: itemId, databaseKey: "threads", tab: tab), from: tab)
+        }
+    }
+}
+
+// MARK: - Pages
+private extension AppDestination {
+
+    /// Whether both are the screen of one page, whatever trail led to it and whether its title is to be edited.
+    func showsPage(of other: AppDestination) -> Bool {
+        switch (self, other) {
+        case let (.notes(itemId, _, _, _, space), .notes(otherId, _, _, _, otherSpace)):
+            itemId == otherId && space == otherSpace
+        case let (.collectionItem(itemId, _, _, space), .collectionItem(otherId, _, _, otherSpace)):
+            itemId == otherId && space == otherSpace
+        default:
+            false
         }
     }
 }

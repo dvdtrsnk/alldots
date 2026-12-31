@@ -60,6 +60,9 @@ final class SignedInModels: ScreenModelFactory {
     var scriptedOverview: ScriptedOverviewScreenModel?
     /// The factories of the shared spaces a test scripts by their id; the other spaces are real.
     var spaceModels: [String: any SpaceScreenModelFactory] = [:]
+    /// The way to each subpage the app reads; any other item has none.
+    var pagePaths: [String: [NoteEditorPathStep]] = [:]
+    func pagePath(itemId: String) async -> [NoteEditorPathStep]? { pagePaths[itemId] ?? [] }
     /// When set, the scene's lost spaces are these scripted ones, so that a test decides when a space is lost.
     var scriptedLostSpaces: ScriptedLostSpaces?
     /// When set, the sharing of a project and the waiting invitations are these scripted models, so that a test decides

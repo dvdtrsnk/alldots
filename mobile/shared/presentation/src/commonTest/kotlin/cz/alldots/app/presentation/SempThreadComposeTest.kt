@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SEMP_MAX_CONTEXT
+import cz.alldots.app.domain.SEMP_MAX_FILE_BYTES
 import cz.alldots.app.domain.SempMentionHit
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
@@ -87,6 +88,39 @@ class SempThreadComposeTest : MainDispatcherTest() {
         assertEquals(SempFilePhase.READY, vm.state.value.files.single().phase)
 
         vm.onAction(SempThreadAction.Dismiss.File(failed.key))
+        assertTrue(vm.state.value.files.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `a file that cannot go is refused without an upload`() = runTest(dispatcher) {
+        val oversized = Base64.encode(ByteArray(SEMP_MAX_FILE_BYTES.toInt() + 1))
+        val refused = listOf("not base64!" to SempFileProblem.UPLOAD, oversized to SempFileProblem.TOO_LARGE)
+        for ((encoded, problem) in refused) {
+            val chats = chats()
+            val vm = thread(chats)
+            runCurrent()
+
+            vm.onAction(SempThreadAction.AttachFile("a.bin", "application/octet-stream", encoded))
+            runCurrent()
+
+            val file = vm.state.value.files.single()
+            assertEquals(SempFilePhase.FAILED to problem, file.phase to file.problem)
+            assertTrue(chats.uploads.isEmpty(), problem.name)
+            vm.close()
+        }
+    }
+
+    @Test fun `a file removed while it is uploaded does not come back`() = runTest(dispatcher) {
+        val chats = chats().apply { uploadGate = CompletableDeferred() }
+        val vm = thread(chats)
+        runCurrent()
+        vm.onAction(attach())
+        runCurrent()
+
+        vm.onAction(SempThreadAction.Dismiss.File(vm.state.value.files.single().key))
+        chats.uploadGate?.complete(Unit)
+        runCurrent()
+
         assertTrue(vm.state.value.files.isEmpty())
         vm.close()
     }

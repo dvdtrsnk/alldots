@@ -307,15 +307,16 @@ class NoteEditorReviewTest : NoteEditorTest() {
         segments = listOf(SempReviewSegment(SempReviewMark.ADDED, added)),
     )
 
+    private fun TestScope.editor() = NoteEditorViewModel(
+        NoteEditorSource.Page("p1", titleEditable = true),
+        pages,
+        journal,
+        NoteEditorSettings(saveDelayMillis = 700, now = { "NOW" }),
+        changeMarks = marks,
+    ).also { runCurrent() }
+
     private fun TestScope.marked(added: String = "new line"): NoteEditorViewModel {
-        val vm = NoteEditorViewModel(
-            NoteEditorSource.Page("p1", titleEditable = true),
-            pages,
-            journal,
-            NoteEditorSettings(saveDelayMillis = 700, now = { "NOW" }),
-            changeMarks = marks,
-        )
-        runCurrent()
+        val vm = editor()
         marks.show("a1", "p1")
         marks.loaded(marks.current.value!!, review(added))
         runCurrent()
@@ -368,6 +369,33 @@ class NoteEditorReviewTest : NoteEditorTest() {
         vm.close()
         runCurrent()
 
+        assertNull(marks.current.value)
+    }
+
+    @Test fun `marks asked for after those the closed editor drew stay`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val vm = marked()
+
+        marks.show("a2", "p1")
+        runCurrent()
+        vm.close()
+        runCurrent()
+
+        assertEquals("a2", marks.current.value?.messageId)
+    }
+
+    @Test fun `marks end with the last editor that shows them`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val first = marked()
+        val second = editor()
+
+        first.close()
+        marks.closed("p1")
+        runCurrent()
+        assertEquals("a1", marks.current.value?.messageId)
+
+        second.close()
+        runCurrent()
         assertNull(marks.current.value)
     }
 

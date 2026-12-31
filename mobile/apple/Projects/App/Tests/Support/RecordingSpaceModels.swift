@@ -8,6 +8,9 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     // MARK: - Properties
     /// The overview of the space; a test scripts the rows it raises.
     let overview: ScriptedOverviewScreenModel
+    /// The way to each subpage of the space; any other item has none.
+    var pagePaths: [String: [NoteEditorPathStep]] = [:]
+    func pagePath(itemId: String) async -> [NoteEditorPathStep]? { pagePaths[itemId] ?? [] }
     private(set) var overviews = 0
     private(set) var tasks: [TasksStart] = []
     private(set) var itemDetails: [String] = []

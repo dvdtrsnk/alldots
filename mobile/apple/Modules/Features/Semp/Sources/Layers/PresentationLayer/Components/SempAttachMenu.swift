@@ -57,6 +57,27 @@ struct SempAttachMenu: View {
     }
 }
 
+// MARK: - Reading
+extension SempAttachMenu {
+
+    // A read holds only the two callbacks, never this menu and its `reads`, so that closing the chat cancels it.
+    func pickFiles(_ result: Result<[URL], Error>) {
+        // A cancelled picker does not call this, so a failure is a file the system could not hand over.
+        guard case .success(let urls) = result else { return onUnreadable() }
+        reads.start { [onPick, onUnreadable] in
+            for url in urls {
+                guard !Task.isCancelled else { return }
+                let read = await Task.detached { Result { try SempPickedFile.read(url) } }.value
+                guard !Task.isCancelled else { return }
+                switch read {
+                case .success(let file): onPick(file)
+                case .failure: onUnreadable()
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Private
 private extension SempAttachMenu {
 
@@ -75,7 +96,7 @@ private extension SempAttachMenu {
         guard !items.isEmpty else { return }
         photos = []
         let name = photoName()
-        reads.start {
+        reads.start { [onPick, onUnreadable] in
             for (index, item) in items.enumerated() {
                 do {
                     let loaded = try await item.loadTransferable(type: Data.self)
@@ -93,22 +114,6 @@ private extension SempAttachMenu {
                 } catch {
                     guard !Task.isCancelled else { return }
                     onUnreadable()
-                }
-            }
-        }
-    }
-
-    func pickFiles(_ result: Result<[URL], Error>) {
-        // A cancelled picker does not call this, so a failure is a file the system could not hand over.
-        guard case .success(let urls) = result else { return onUnreadable() }
-        reads.start {
-            for url in urls {
-                guard !Task.isCancelled else { return }
-                let read = await Task.detached { Result { try SempPickedFile.read(url) } }.value
-                guard !Task.isCancelled else { return }
-                switch read {
-                case .success(let file): onPick(file)
-                case .failure: onUnreadable()
                 }
             }
         }

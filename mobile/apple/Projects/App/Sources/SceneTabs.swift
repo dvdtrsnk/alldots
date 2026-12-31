@@ -47,9 +47,7 @@ extension SceneTabs {
         OpenURLAction { [weak composition] url in
             guard let composition, let itemId = ItemLink.itemId(of: url) else { return .systemAction }
             let tab = composition.currentTab
-            // A page pushed under a sheet left open over the tab would not be seen.
-            composition.navigation.leaveSheets(in: tab)
-            composition.navigation.showItem(itemId: itemId, databaseKey: nil, from: tab)
+            composition.navigation.showItem(itemId: itemId, databaseKey: nil, from: tab, leavingSheets: true)
             return .handled
         }
     }

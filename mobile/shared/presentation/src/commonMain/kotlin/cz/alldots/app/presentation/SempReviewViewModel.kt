@@ -139,8 +139,8 @@ class SempReviewViewModel internal constructor(
     private fun took(notice: SempRevertNotice, marked: SempMarkedChanges) {
         if (notice.messageId != marked.messageId) return
         when {
+            notice.wroteNothing -> update { it.copy(reverting = false, revertFailed = true) }
             marked.itemId !in notice.conflicted -> marks.end()
-            notice.undone.isEmpty() -> update { it.copy(reverting = false, revertFailed = true) }
             else -> update {
                 it.copy(reverting = false, reverted = true, canRevert = false, conflicts = notice.conflicted.size)
             }

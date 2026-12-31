@@ -160,8 +160,18 @@ final class SempItemRoutingTests: XCTestCase {
     }
 
     @MainActor
-    func testAPageTheChatOpensClosesTheSheetsOverItAndAConversationDoesNot() async throws {
-        for (databaseKey, dismissals) in [("companies", 1), ("threads", 0)] {
+    func testWhatTheChatOpensClosesTheSheetsOverTheTab() async throws {
+        let cases: [(String, @MainActor (AppSempRouter) -> Void)] = [
+            ("a page", { $0.showItem(itemId: "n1", databaseKey: "pages", spaceId: nil) }),
+            ("a company", { $0.showItem(itemId: "c1", databaseKey: "companies", spaceId: nil) }),
+            ("a task", { $0.showItem(itemId: "t1", databaseKey: "tasks", spaceId: nil) }),
+            ("an event", { $0.showItem(itemId: "e1", databaseKey: "events", spaceId: nil) }),
+            ("a conversation", { $0.showItem(itemId: "m1", databaseKey: "threads", spaceId: nil) }),
+            ("the changes of an event", { $0.showChanges(itemId: "e1", databaseKey: "events", spaceId: nil) }),
+            ("a project", { $0.showProject(projectId: "p1", spaceId: nil) }),
+            ("a mailbox", { $0.showMailbox(mailboxId: "a1") })
+        ]
+        for (name, open) in cases {
             let context = NavigationContext()
             let stack = SempItemStackSpy()
             context.register(stack, for: .calendar)
@@ -169,10 +179,10 @@ final class SempItemRoutingTests: XCTestCase {
                 presenter: SempChatPresenter(), context: context, tab: { .calendar }, insideChat: true
             )
 
-            router.showItem(itemId: "c1", databaseKey: databaseKey, spaceId: nil)
+            open(router)
             try await eventually { !stack.pushed.isEmpty || !stack.sheets.isEmpty }
 
-            XCTAssertEqual(stack.dismissals, dismissals, databaseKey)
+            XCTAssertEqual(stack.dismissals, 1, name)
         }
     }
 
@@ -251,6 +261,74 @@ final class SempItemRoutingTests: XCTestCase {
                 .details(ItemDetailsTarget(kind: .event, id: "e1", space: space))
             ]
         )
+    }
+}
+
+// MARK: - Pages and the scene
+extension SempItemRoutingTests {
+
+    @MainActor
+    func testAPageWhoseWayCannotBeReadLeavesTheSheetOpen() async throws {
+        let (context, stack) = navigation(over: [])
+        context.pagePath = { _, _ in nil }
+        context.presentSheet(.calendars, from: .calendar)
+
+        context.showItem(itemId: "n1", databaseKey: nil, from: .calendar, leavingSheets: true)
+        try await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertEqual(stack.dismissals, 0)
+        XCTAssertEqual(stack.pushed, [])
+    }
+
+    @MainActor
+    func testThePageInFrontIsNotPushedAgainUnderAnotherTrailOrTitleFocus() async throws {
+        let cases: [(String, AppDestination, [NoteEditorPathStep])] = [
+            (
+                "another trail",
+                .notes(itemId: "n1", tab: .calendar, trail: ["Elsewhere"], focusTitle: true),
+                [NoteEditorPathStep(itemId: "n1", title: "Packing", databaseKey: "pages")]
+            ),
+            (
+                "a database the link does not name",
+                .collectionItem(itemId: "n1", databaseKey: "companies", tab: .calendar),
+                []
+            )
+        ]
+        for (name, inFront, path) in cases {
+            let (context, stack) = navigation(over: path)
+            context.push(inFront, in: .calendar)
+
+            context.showItem(itemId: "n1", databaseKey: nil, from: .calendar)
+            try await Task.sleep(for: .milliseconds(100))
+
+            XCTAssertEqual(stack.pushed, [inFront], name)
+        }
+    }
+
+    @MainActor
+    func testTheScenesNavigationReadsTheWayOfItsSpaceAndFollowsItsTab() async throws {
+        let models = SignedInModels()
+        models.pagePaths["i1"] = [NoteEditorPathStep(itemId: "i1", title: "Mine", databaseKey: "pages")]
+        let shared = RecordingSpaceModels()
+        shared.pagePaths["i2"] = [NoteEditorPathStep(itemId: "i2", title: "Ours", databaseKey: "pages")]
+        models.spaceModels["s1"] = shared
+        let scene = AppComposition(models: models)
+        let stack = SempItemStackSpy()
+        scene.navigation.register(stack, for: .calendar)
+
+        scene.navigation.showItem(itemId: "i1", databaseKey: nil, from: .calendar)
+        try await eventually { stack.pushed.count == 1 }
+        scene.navigation.showItem(itemId: "i2", databaseKey: nil, from: .calendar, space: "s1")
+        try await eventually { stack.pushed.count == 2 }
+
+        XCTAssertEqual(
+            stack.pushed,
+            [.notes(itemId: "i1", tab: .calendar), .notes(itemId: "i2", tab: .calendar, space: "s1")]
+        )
+        for (tab, front) in [(AppTab.calendar, "i2"), (.overview, nil)] {
+            scene.currentTab = tab
+            XCTAssertEqual(scene.navigation.frontItem.value, front, "\(tab)")
+        }
     }
 }
 

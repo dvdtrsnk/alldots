@@ -12,6 +12,9 @@ import kotlinx.coroutines.launch
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
+/** One byte past what a chat takes: a picked file is read no further and still refused as too large. */
+val SEMP_FILE_READ_LIMIT: Int = (SEMP_MAX_FILE_BYTES + 1).toInt()
+
 /** A file of the next message; [bytes] are kept until it is uploaded, for a retry. */
 internal class SempLocalFile(
     val key: String,

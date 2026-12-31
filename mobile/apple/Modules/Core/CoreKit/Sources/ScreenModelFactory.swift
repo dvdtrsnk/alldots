@@ -11,7 +11,7 @@ public protocol ContentScreenModelFactory: AnyObject, Sendable {
     func makeCollection(target: CollectionTarget) -> any CollectionScreenModel
     func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel
     func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel
-    /// Leads to the subpage `itemId` from its outermost item, the subpage itself last; empty for any other item, and
+    /// Leads to the subpage `itemId` from its outermost item, the subpage itself last; empty for any other item, nil
     /// when the page could not be read.
     func pagePath(itemId: String) async -> [NoteEditorPathStep]?
     /// The agent of a project and one run of it; `messageId` narrows the run to one answer of a chat.

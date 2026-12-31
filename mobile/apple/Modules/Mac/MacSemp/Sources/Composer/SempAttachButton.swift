@@ -32,25 +32,34 @@ struct SempAttachButton: View {
         .onChange(of: photos) { _, picked in
             guard !picked.isEmpty else { return }
             photos = []
-            reads.start {
-                let files = await Self.read(picked)
-                // A conversation closed meanwhile takes no file.
-                guard !Task.isCancelled else { return }
-                take(files)
-            }
+            readPhotos(picked)
         }
         .fileImporter(
             isPresented: $isPickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true
         ) { result in
             switch result {
-            case .success(let urls):
-                reads.start {
-                    let files = await Task.detached { Result { try urls.map(SempFileIntake.read) } }.value
-                    guard !Task.isCancelled else { return }
-                    take(files)
-                }
+            case .success(let urls): readFiles(urls)
             case .failure(let error): take(.failure(error))
             }
+        }
+    }
+
+    // MARK: - Reading
+    // A read holds nothing that holds `reads`, so that closing the conversation cancels it.
+    func readFiles(_ urls: [URL]) {
+        reads.start { [take] in
+            let files = await Task.detached { Result { try urls.map(SempFileIntake.read) } }.value
+            guard !Task.isCancelled else { return }
+            take(files)
+        }
+    }
+
+    private func readPhotos(_ picked: [PhotosPickerItem]) {
+        reads.start { [take] in
+            let files = await Self.read(picked)
+            // A conversation closed meanwhile takes no file.
+            guard !Task.isCancelled else { return }
+            take(files)
         }
     }
 

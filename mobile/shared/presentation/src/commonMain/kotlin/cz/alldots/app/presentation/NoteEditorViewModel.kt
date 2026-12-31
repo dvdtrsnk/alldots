@@ -117,10 +117,13 @@ class NoteEditorViewModel internal constructor(
      * rewrites it, though its text no longer matches the review.
      */
     private fun marksIn(blocks: List<NoteEditorBlock>): NoteEditorReview? {
-        val marked = changeMarks?.current?.value
-        val review = marked?.review?.takeIf { it.itemId == store?.itemId && blocks.isNotEmpty() } ?: return null
-        val held = found?.takeIf { it.review === review }
-        return held?.takeIf { it.blocks == blocks }?.marks ?: findMarks(review, blocks, held)
+        val itemId = store?.itemId ?: return null
+        val review = changeMarks?.current?.value?.review?.takeIf { it.itemId == itemId && blocks.isNotEmpty() }
+        changeMarks?.shows(this, itemId, review)
+        return review?.let {
+            val held = found?.takeIf { found -> found.review === it }
+            held?.takeIf { found -> found.blocks == blocks }?.marks ?: findMarks(it, blocks, held)
+        }
     }
 
     private fun findMarks(review: SempReview, blocks: List<NoteEditorBlock>, held: FoundMarks?): NoteEditorReview {
@@ -146,10 +149,8 @@ class NoteEditorViewModel internal constructor(
                 update { it }
             }
         }
-        // Leaving a page that shows marks ends them.
-        viewModelScope.coroutineContext.job.invokeOnCompletion {
-            store?.itemId?.let(marks::left)
-        }
+        // Leaving a page that shows marks ends them, unless another editor still shows it.
+        viewModelScope.coroutineContext.job.invokeOnCompletion { marks.gone(this) }
     }
 
     @Suppress("CyclomaticComplexMethod") // One branch per action.

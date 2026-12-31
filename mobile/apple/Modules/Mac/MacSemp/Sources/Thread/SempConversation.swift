@@ -92,10 +92,11 @@ struct SempConversation: View {
                 if isActive { store.send(.refresh) }
             }
             .onDrop(of: state.type == .chat ? [.fileURL, .image] : [], isTargeted: $isTargeted) { providers in
+                let take = takeFiles
                 reads.start {
                     let files = await SempDroppedFiles.read(providers)
                     guard !Task.isCancelled else { return }
-                    addFiles(files)
+                    take(files)
                 }
                 return true
             }
@@ -133,8 +134,7 @@ private extension SempConversation {
         switch action {
         case .decide(let approvalId, _):
             store.write(action) { $0.entries.flatMap(\.approvals).isSendingDecision(on: approvalId) }
-        case .revert(let messageId):
-            store.write(action) { state in state.entries.first { $0.id == messageId }?.undo?.phase == .undoing }
+        case .revert(let messageId): store.revert(messageId)
         // Nothing in the state tells when these two requests end.
         case .askAgain, .runAgain: store.write(action)
         // Closing the page does not call back a message that is on its way.
@@ -167,13 +167,21 @@ private extension SempConversation {
         }
     }
 
-    func addFiles(_ files: Result<[SempPickedFile], Error>) {
-        switch files {
-        case .success(let files):
-            isFileUnreadable = false
-            for file in files { store.send(.attachFile(name: file.name, mimeType: file.mimeType, data: file.data)) }
-        case .failure:
-            isFileUnreadable = true
+    /// Gives the files read to the message. It holds neither this view nor `reads`, so that a read which keeps it is
+    /// still cancelled with the conversation.
+    var takeFiles: @MainActor (Result<[SempPickedFile], Error>) -> Void {
+        let store = store
+        let isUnreadable = $isFileUnreadable
+        return { files in
+            switch files {
+            case .success(let files):
+                isUnreadable.wrappedValue = false
+                for file in files {
+                    store.send(.attachFile(name: file.name, mimeType: file.mimeType, data: file.data))
+                }
+            case .failure:
+                isUnreadable.wrappedValue = true
+            }
         }
     }
 
@@ -212,7 +220,7 @@ private extension SempConversation {
                 if let failure = state.actionFailure { actionFailure(failure) }
                 if isFileUnreadable { unreadableFile }
                 SempComposer(
-                    state: state, draft: $draft, focus: composerFocus, send: send, attach: attach, addFiles: addFiles,
+                    state: state, draft: $draft, focus: composerFocus, send: send, attach: attach, addFiles: takeFiles,
                     reads: reads, mentions: $mentions
                 )
                     .overlay(alignment: .top) {

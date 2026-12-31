@@ -228,6 +228,59 @@ class SempReviewViewModelTest : MainDispatcherTest() {
         bar.vm.close()
     }
 
+    @Test fun `a revert that wrote nothing keeps the marks of an item it does not name`() = runTest(dispatcher) {
+        val chats = answering().apply {
+            revertAnswer = RepositoryResult.Content(
+                SempRevertResult("now", emptyList(), listOf(SempRevertConflict("i2", changedSince = false))),
+            )
+        }
+        val bar = bar(chats)
+        bar.marks.show("a1", "i1")
+        runCurrent()
+        bar.vm.onAction(SempReviewAction.Revert)
+        runCurrent()
+
+        assertTrue(bar.vm.state.value.revertFailed)
+        assertEquals("i1", bar.marks.current.value?.itemId)
+        bar.vm.close()
+    }
+
+    @Test fun `a revert from the page reaches the chat of its thread and no other`() = runTest(dispatcher) {
+        val change = sempChange().copy(reviewable = true, revertible = true)
+        fun conversation(replyId: String) = sempConversationPage(
+            sempReply(replyId, "u1", "2026-12-21T10:00:00Z", changes = listOf(change)),
+            sempUser("u1", "Do", "2026-12-21T10:00:00Z"),
+        )
+        val chats = FakeSempRepository(
+            // The first read of each chat, then the reread of the one whose reply is taken back.
+            messageAnswers = mutableListOf(conversation("a1"), conversation("b1"), conversation("a1")),
+        ).apply {
+            reviewAnswer = RepositoryResult.Content(review(SempReviewMark.ADDED to "new"))
+            revertAnswer = RepositoryResult.Content(SempRevertResult("now", listOf("i1"), emptyList()))
+        }
+        val marks = SempChangeMarks()
+        val factory = sempFactory(chats, changeMarks = marks)
+        val own = factory.threadViewModel(SempThreadStart.EXISTING, "t1", null, null, null)
+        runCurrent()
+        val other = factory.threadViewModel(SempThreadStart.EXISTING, "t2", null, null, null)
+        runCurrent()
+        val bar = factory.reviewViewModel()
+        marks.show("a1", "i1")
+        runCurrent()
+        fun SempThreadViewModel.reply(id: String) = state.value.entries.first { it.id == id }
+        val untouched = other.state.value
+
+        bar.onAction(SempReviewAction.Revert)
+        runCurrent()
+
+        assertEquals(SempUndo(SempUndoPhase.UNDONE, 0), own.reply("a1").undo)
+        assertTrue(own.reply("a1").changes.single().reverted)
+        assertEquals(untouched, other.state.value)
+        own.close()
+        other.close()
+        bar.close()
+    }
+
     @Test fun `the changes are found among the blocks of the page`() {
         val marks = reviewMarks(
             review(

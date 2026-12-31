@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -11,16 +12,13 @@ struct SempPickedFile: Equatable, Sendable {
 
     static let jpegType = "image/jpeg"
 
-    /// One byte past what a chat takes: a larger file is read no further and still refused as too large.
-    static let readLimit = 100 * 1024 * 1024 + 1
-
     /// Reads a file picked in the system's file picker, whose access is granted for the read only.
     static func read(_ url: URL) throws -> SempPickedFile {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        let data = try handle.read(upToCount: readLimit) ?? Data()
+        let data = try handle.read(upToCount: SempFileLimits.readLimit) ?? Data()
         let type = UTType(filenameExtension: url.pathExtension)
         return converting(data, type: type, name: url.lastPathComponent)
     }

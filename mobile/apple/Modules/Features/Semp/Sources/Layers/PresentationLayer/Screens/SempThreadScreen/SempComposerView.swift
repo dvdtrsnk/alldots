@@ -31,7 +31,14 @@ struct SempComposerView: View {
             if !state.attachments.isEmpty || !state.files.isEmpty { attachments }
             HStack(alignment: .bottom, spacing: 4) {
                 if state.type == .chat {
-                    SempAttachMenu(onPick: attach, onUnreadable: { unreadable = true }, reads: reads)
+                    // Neither callback holds this view, whose `reads` a read would then keep alive.
+                    SempAttachMenu(
+                        onPick: { [send] file in
+                            send(.attachFile(name: file.name, mimeType: file.mimeType, data: file.data))
+                        },
+                        onUnreadable: { [isUnreadable = $unreadable] in isUnreadable.wrappedValue = true },
+                        reads: reads
+                    )
                 }
                 field
                 sendButton
@@ -151,10 +158,6 @@ private extension SempComposerView {
         send(.send(draft.text, mentions: draft.mentions))
         show(SempDraft())
         send(.compose(text: "", caret: 0, mentions: []))
-    }
-
-    func attach(_ file: SempPickedFile) {
-        send(.attachFile(name: file.name, mimeType: file.mimeType, data: file.data))
     }
 
     /// Takes the editor's change into the draft, draws the mentions and tells the shared layer.

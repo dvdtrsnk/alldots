@@ -170,6 +170,11 @@ class SempChangeMarks {
     private val flow = MutableStateFlow<SempMarkedChanges?>(null)
     val current: StateFlow<SempMarkedChanges?> = flow.asStateFlow()
 
+    /** The editors that show the marked item, each with the review it drew last. Used on the main thread only. */
+    private val editors = mutableMapOf<Any, Editor>()
+
+    private class Editor(val itemId: String, val drawn: SempReview?)
+
     /** Asking again for what is already marked keeps the review that was read. */
     fun show(messageId: String, itemId: String) {
         flow.update {
@@ -189,6 +194,30 @@ class SempChangeMarks {
     /** Ends the marks if they are those of [itemId], whose screen was left. */
     fun left(itemId: String) {
         flow.update { if (it?.itemId == itemId) null else it }
+    }
+
+    /** [editor] shows the page of [itemId] and has drawn [review] on it now, null when it has nothing to draw. */
+    fun shows(editor: Any, itemId: String, review: SempReview?) {
+        if (flow.value?.itemId == itemId) {
+            editors[editor] = Editor(itemId, review ?: editors[editor]?.drawn)
+        } else {
+            editors.remove(editor)
+        }
+    }
+
+    /**
+     * [editor] is gone. With the last editor of its item go the marks it drew, or marks not read yet when it never drew
+     * any; newer ones stay.
+     */
+    fun gone(editor: Any) {
+        val gone = editors.remove(editor) ?: return
+        if (editors.values.any { it.itemId == gone.itemId }) return
+        flow.update { if (it?.itemId == gone.itemId && it.review === gone.drawn) null else it }
+    }
+
+    /** A screen around the page of [itemId] closed; an editor that still shows the page keeps the marks. */
+    fun closed(itemId: String) {
+        if (editors.values.none { it.itemId == itemId }) left(itemId)
     }
 }
 
@@ -212,7 +241,10 @@ class LoadSempReview(private val repository: SempRepository) {
 }
 
 /** A revert of the reply [messageId] wrote to the [undone] items; [conflicted] were not taken back whole. */
-data class SempRevertNotice(val messageId: String, val undone: Set<String>, val conflicted: Set<String>)
+data class SempRevertNotice(val messageId: String, val undone: Set<String>, val conflicted: Set<String>) {
+    /** Every item was left alone, so the reply stands as it did. */
+    val wroteNothing: Boolean get() = undone.isEmpty() && conflicted.isNotEmpty()
+}
 
 /** Tells every screen that shows a reply's changes when they are taken back on another one. */
 class SempReverts {

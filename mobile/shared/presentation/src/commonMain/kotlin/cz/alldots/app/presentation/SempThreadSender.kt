@@ -92,7 +92,9 @@ internal class SempThreadSender(
     /** A reply of this thread was taken back outside the chat, over the page that showed its changes. */
     fun reverted(notice: SempRevertNotice) {
         val threadId = store.data.threadId ?: return
-        if (notice.messageId in store.data.reverting || notice.messageId in store.data.reverted) return
+        // Every chat hears of every revert; only the one that holds the reply takes it.
+        val others = store.data.messages.none { it.id == notice.messageId }
+        if (others || notice.messageId in store.data.reverting || notice.messageId in store.data.reverted) return
         store.change { took(notice) }
         store.scope.launch { loader.reload(threadId) }
     }
@@ -194,7 +196,7 @@ internal class SempSendCases(
 
 /** A revert that wrote nothing is a failed action, and the reply can still be taken back. */
 private fun SempThreadData.took(notice: SempRevertNotice): SempThreadData =
-    if (notice.undone.isEmpty() && notice.conflicted.isNotEmpty()) {
+    if (notice.wroteNothing) {
         failedAction(null)
     } else {
         copy(reverted = reverted + (notice.messageId to notice))

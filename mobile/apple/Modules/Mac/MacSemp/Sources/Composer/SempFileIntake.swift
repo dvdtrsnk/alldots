@@ -16,16 +16,13 @@ enum SempFileIntake {
 
     static let fallbackType = "application/octet-stream"
 
-    /// One byte past what a chat takes: a larger file is read no further and still refused as too large.
-    static let readLimit = 100 * 1024 * 1024 + 1
-
     /// The file at `url`; a folder is not a file.
     static func read(_ url: URL) throws -> SempPickedFile {
         let isScoped = url.startAccessingSecurityScopedResource()
         defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        let data = try handle.read(upToCount: readLimit) ?? Data()
+        let data = try handle.read(upToCount: SempFileLimits.readLimit) ?? Data()
         let type = UTType(filenameExtension: url.pathExtension)
         return try file(data, name: url.lastPathComponent, type: type)
     }
