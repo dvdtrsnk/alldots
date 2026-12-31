@@ -95,17 +95,19 @@ public enum PageStatus: Equatable, Sendable {
     case loading, ready, saving, conflict, error
 }
 
-/// The item's own document as Markdown; `failure` explains `.error` (nil there is unexpected).
+/// The item's own document as Markdown at `version`; `failure` explains `.error` (nil there is unexpected).
 public struct PageView: Equatable, Sendable {
 
     public let status: PageStatus
     public let markdown: String
     public let failure: FailureKind?
+    public let version: String
 
-    public init(status: PageStatus, markdown: String, failure: FailureKind?) {
+    public init(status: PageStatus, markdown: String, failure: FailureKind?, version: String = "") {
         self.status = status
         self.markdown = markdown
         self.failure = failure
+        self.version = version
     }
 }
 
@@ -382,7 +384,8 @@ public enum ItemAction: Equatable, Sendable {
 
     public enum Page: Equatable, Sendable {
 
-        case save(String)
+        /// Writes `markdown`, made from the Markdown `base` shown at `version`.
+        case save(markdown: String, version: String, base: String)
         case reload
     }
 

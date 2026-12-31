@@ -133,16 +133,16 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
             return when (val read = pages.read(itemId, api.spaceId)) {
                 is RepositoryResult.Failure -> read
                 is RepositoryResult.Content -> RepositoryResult.Content(
-                    PageContent(read.value.markdown, read.value.etag.trim('"')),
+                    PageContent(read.value.markdown, read.value.etag),
                 )
             }
         }
         val path = "/api/items/${itemId.encodeURLPathPart()}/page.md"
         return when (val response = api.send(HttpMethod.Get, path)) {
             is ApiResponse.Failure -> RepositoryResult.Failure(response.kind)
-            is ApiResponse.Success -> response.etag?.trim('"')
-                ?.let { RepositoryResult.Content(PageContent(response.body, it)) }
-                ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
+            is ApiResponse.Success ->
+                response.etag?.let { RepositoryResult.Content(PageContent(response.body, it)) }
+                    ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
         }
     }
 

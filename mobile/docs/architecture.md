@@ -1223,6 +1223,11 @@ change (`ReadingAgain` in `OfflineLayer`)
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
 `docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 
+The page of an item screen is saved as a note is (`OfflinePages`), with the version and the Markdown its draft was
+opened with, whatever the screen shows by then: a page changed elsewhere meanwhile is merged with the draft, and a save
+without a connection waits on the device. Where no offline set is kept, a stale version refuses the save and the screen
+offers the same draft again (`ItemPageFlow`).
+
 One creation is queued and still waited for: the one a collection makes (`HttpCollectionWrites.create`, marked
 `ApiRequest.awaitsAnswer`), whose caller opens the page of what was made. It waits for its own answer up to 10 s, gets
 the server's id, or the refusal, which is then not listed among the refused changes; without an answer it gets the one

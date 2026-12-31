@@ -451,7 +451,7 @@ class HttpCollectionReadsTest {
         assertEquals(1, impact.hostEvents)
         val page = reads.page(PROJECT_ITEM).content()
         assertEquals("# Poznámky", page.markdown)
-        assertEquals("abc", page.etag)
+        assertEquals("\"abc\"", page.etag)
     }
 
     @Test

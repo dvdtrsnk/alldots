@@ -63,7 +63,7 @@ class SharedRecordTest : MainDispatcherTest() {
                 ItemAction.Edit.SetText("note", "Other"),
                 ItemAction.Edit.AddTarget("projects", "p-other"),
                 ItemAction.Picker.Open("projects"),
-                ItemAction.Page.Save("Other"),
+                ItemAction.Page.Save("Other", "e0", ""),
                 ItemAction.Deletion.Request,
                 ItemAction.Deletion.Confirm,
             ).forEach(vm::onAction)
