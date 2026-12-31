@@ -793,7 +793,7 @@ describe("a reference to what a shared project holds", () => {
     expect(status.rows[0]?.status === "done").toBe(!expected.reverted);
   });
 
-  it.each(["made", "restored"] as const)(
+  it.each(["made", "restored", "itself restored"] as const)(
     "leaves a subpage another member wrote in where it is when the reply that %s it is undone",
     async (change) => {
       const { spaceId, projectId } = await sharedWithMembers(`Pergola ${change}`);
@@ -815,12 +815,13 @@ describe("a reference to what a shared project holds", () => {
         subpageId = subpageOf((await say(owner, [createSubpage(hostId)])).results[0]!);
         const { rows } = await admin.query<{ database: string }>(
           "SELECT database_id AS database FROM items WHERE id = $1",
-          [hostId],
+          [change === "restored" ? hostId : subpageId],
         );
+        const trashed = change === "restored" ? hostId : subpageId;
         await runInSpace(spaceId, { userId: owner.userId, role: "owner" }, () =>
-          createChokePoint(pool).softDeleteItem(rows[0]!.database, hostId),
+          createChokePoint(pool).softDeleteItem(rows[0]!.database, trashed),
         );
-        turn = await say(editor, [{ name: "item_restore", args: { itemId: hostId } }]);
+        turn = await say(editor, [{ name: "item_restore", args: { itemId: trashed } }]);
       }
       await say(owner, [
         { name: "page_insert", args: { itemId: subpageId, markdown: "Two hundred for beams", placement: "end" } },
@@ -833,7 +834,7 @@ describe("a reference to what a shared project holds", () => {
       const undo = () => revertSempReply(pool, editor.userId, rows[0]!.id);
       const { conflicts } = await runInTenant(editor.tenantId, undo, editor.userId);
 
-      expect(conflicts).toContainEqual({ itemId: change === "made" ? subpageId : hostId, reason: "changedSince" });
+      expect(conflicts).toContainEqual({ itemId: change === "restored" ? hostId : subpageId, reason: "changedSince" });
       const read = await say(owner, [
         { name: "page_get", args: { itemId: hostId } },
         { name: "page_get", args: { itemId: subpageId } },
