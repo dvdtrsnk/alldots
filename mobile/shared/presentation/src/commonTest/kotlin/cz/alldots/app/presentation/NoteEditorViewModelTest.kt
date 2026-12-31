@@ -399,6 +399,25 @@ class NoteEditorReviewTest : NoteEditorTest() {
         assertNull(marks.current.value)
     }
 
+    @Test fun `a change written after its editor closed does not keep the marks`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val first = marked()
+        val second = editor()
+        val hold = CompletableDeferred<Unit>()
+        pages.replaceHold = hold
+        first.onAction(NoteEditorAction.SetRuns(first.block(0).id, listOf(NoteEditorRun("mine"))))
+
+        first.close()
+        runCurrent()
+        hold.complete(Unit)
+        runCurrent()
+        assertEquals("mine", pages.markdown["p1"])
+        second.close()
+        runCurrent()
+
+        assertNull(marks.current.value)
+    }
+
     @Test fun `the path of a page that could not be read is unknown`() = runTest(dispatcher) {
         val factory = NoteEditorViewModelFactory(pages, journal)
         assertEquals(emptyList(), factory.pagePath("p1"))

@@ -22,10 +22,11 @@ import {
   listAgentRunEventsAfter,
   listAgentRunEventsForStepPage,
   listSessionAgentRunEventsFromLastCompaction,
+  type AgentRunEventKind,
 } from "../agentRuns/agentRunEventsStore.js";
 import { agentRunStepPageRowLimit } from "../agentRuns/agentRunStepPages.js";
 import { setAgentRunEventHook } from "../realtimeHook.js";
-import { sendSempMessage } from "../sempThreads/sempThreadsStore.js";
+import { createSempChatThread, sendSempMessage } from "../sempThreads/sempThreadsStore.js";
 import { claimSempMessage, finishSempMessageTurn, startSempMessageTurn } from "../semp/sempMessagesStore.js";
 
 let pool: Pool;
@@ -298,6 +299,53 @@ describe("agentRunEventsStore", () => {
     ).rejects.toThrow("rollback");
 
     expect(announced).toEqual([]);
+  });
+
+  describe("recorded edits in a bounded thread history", () => {
+    const bounds = { maxRows: 10, maxBytes: 1_000 };
+    const edits = [{ before: "x".repeat(2_000) }];
+
+    async function threadWith(kind: AgentRunEventKind, payload: unknown) {
+      return withTransaction(pool, async (client) => {
+        const threadId = await createSempChatThread(client);
+        const run = await createAgentRun(client, { threadId, triggeredBy: "user", unit: "session", task: "edit" });
+        await insertAgentRunEvent(client, run.id, kind, payload);
+        return { filter: { threadId, triggeredBy: "user" as const, parentRunId: null }, runId: run.id };
+      });
+    }
+
+    it("counts and returns a tool_result without details.edits and keeps the stored one", async () => {
+      const payload = { kind: "tool_result", result: { details: { createdItemId: "made", edits } } };
+      const chat = await threadWith("tool_result", payload);
+
+      const history = await listSessionAgentRunEventsFromLastCompaction(pool, chat.filter, bounds);
+
+      expect(history.map((event) => event.payload)).toEqual([
+        { kind: "tool_result", result: { details: { createdItemId: "made" } } },
+      ]);
+      expect((await listAgentRunEvents(pool, chat.runId))[0]?.payload).toEqual(payload);
+    });
+
+    it.each<[string, AgentRunEventKind, unknown]>([
+      ["a result that is a string", "tool_result", { kind: "tool_result", result: "ok" }],
+      ["details that are an array", "tool_result", { kind: "tool_result", result: { details: ["edits"] } }],
+      ["another kind of event", "message", { kind: "message", result: { details: { edits: [] } } }],
+      ["a compaction checkpoint", "compaction", [{ id: "one" }]],
+    ])("returns %s as stored", async (_name, kind, payload) => {
+      const chat = await threadWith(kind, payload);
+
+      const history = await listSessionAgentRunEventsFromLastCompaction(pool, chat.filter, bounds);
+
+      expect(history.map((event) => event.payload)).toEqual([payload]);
+    });
+
+    it("counts details.edits of another kind of event", async () => {
+      const chat = await threadWith("message", { kind: "message", result: { details: { edits } } });
+
+      await expect(listSessionAgentRunEventsFromLastCompaction(pool, chat.filter, bounds)).rejects.toThrow(
+        "Semp conversation history exceeds replay limits",
+      );
+    });
   });
 
   describe("listSessionAgentRunEventsFromLastCompaction", () => {

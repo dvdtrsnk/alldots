@@ -120,12 +120,13 @@ class NoteEditorViewModel internal constructor(
 
     /**
      * Found again whenever the blocks change, so a reread is followed. A block keeps the mark it had while the person
-     * rewrites it, though its text no longer matches the review.
+     * rewrites it, though its text no longer matches the review. A closed editor shows no page, so it says nothing of
+     * itself to the marks, though a write it left behind still publishes its state.
      */
     private fun marksIn(blocks: List<NoteEditorBlock>): NoteEditorReview? {
         val itemId = store?.itemId ?: return null
         val review = changeMarks?.current?.value?.review?.takeIf { it.itemId == itemId && blocks.isNotEmpty() }
-        changeMarks?.shows(this, itemId, review)
+        if (!isClosed) changeMarks?.shows(this, itemId, review)
         return review?.let {
             val held = found?.takeIf { found -> found.review === it }
             held?.takeIf { found -> found.blocks == blocks }?.marks ?: findMarks(it, blocks, held)
