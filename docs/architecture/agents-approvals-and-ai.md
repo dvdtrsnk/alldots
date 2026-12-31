@@ -647,7 +647,7 @@ An approval of a chat's write in a shared project is a row of the person's own t
   confer no access; expansion and history labels read through `readSempRefContext` under the turn's tenant scope. An
   `item`, `block` or `transcriptSegment` ref to an item a disabled app module hides is refused as a ref to an id that
   names nothing is (`validateSempMessageRefs`; the switches are read without a lock, so the send takes none)
-  (data-model-and-writes.md, _App modules_). A message with refs may have blank text. An upload of no recognised type
+  (data-model-and-writes.md, _App modules_). A message with refs may have empty text. An upload of no recognised type
   (`application/octet-stream`) is read into the prompt as text when its name has a text extension and its bytes are
   UTF-8 without NUL (`alldots-agents/src/refTextFile.ts`), within the size cap of other attachments.
 - A mention in a message's text is the Markdown link `[@Title](alldots://items/<itemId>)`; it grants nothing, the client
@@ -673,7 +673,7 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
 
 - **Recorded as it is written.** The operation tool records the writes of each call: item values, relations and
   creations from the call's arguments and answer, page blocks from the document writer itself
-  (`docs/pageEditRecorder.ts`). The entries travel in the tool result's details and the turn's projector merges them,
+  and the edges a `relation.set` replaced from the relation writer (`docs/pageEditRecorder.ts`). The entries travel in the tool result's details and the turn's projector merges them,
   one per item, into `semp_messages.changes`. An approved operation runs after its turn ended, so its entries are stored
   on the `approval.outcome` system message of the chat.
 - **What is kept.** The values and blocks before and after. Nothing for content of a sensitive database or one that
@@ -684,8 +684,9 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
 - **Revert** (`POST /api/semp/messages/:messageId/revert`) is the person's own write through the choke point and the
   document writer, for every entry of the message, with the message row locked, so a second call answers as the first.
   A property or block that holds something else than the reply left is kept and reported (`changedSince`). What the
-  reply created goes to the trash, edited since or not. A page rename, a conversion to a block, a journal merge and the
-  deletion of what the reply itself created have no inverse (`notRevertible`). The rules of a person's write apply, so a
+  reply created goes to the trash, edited since or not; what it deleted or restored goes back after the rest of its
+  writes to that item are taken back. A page rename, a conversion to a block, a journal merge and the deletion of what
+  the reply itself created or restored have no inverse (`notRevertible`). The rules of a person's write apply, so a
   past day put back on an open task moves to today.
 
 ### A chat and shared projects

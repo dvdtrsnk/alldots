@@ -581,7 +581,7 @@ function mapAnswer(row: ProjectAgentRunListDbRow): ProjectAgentRunAnswer | null 
         : assertKnownValue(AGENT_RUN_ERROR_CODES, row.answer_error_code, "Semp message error_code"),
     steps: row.answer_steps,
     attempt: row.answer_attempt,
-    userText: row.answer_user_text === null ? null : plainMentions(row.answer_user_text),
+    userText: row.answer_user_text === null ? null : plainMentions(row.answer_user_text).trim() || null,
     systemKey: row.answer_system_key,
     threadKind: assertKnownValue(SEMP_THREAD_KINDS, row.answer_thread_kind ?? "null", "thread kind"),
   };

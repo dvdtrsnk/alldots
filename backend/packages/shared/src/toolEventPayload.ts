@@ -82,7 +82,8 @@ function parseResultDetails(result: unknown): ToolResultDetails | undefined {
     ...(typeof failureKind === "string" ? { failureKind } : {}),
     ...(typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0 ? { timeoutMs } : {}),
     ...(typeof createdItemId === "string" ? { createdItemId } : {}),
-    ...(parsedEdits.length > 0 ? { edits: parsedEdits } : {}),
+    // An empty list says the call changed nothing; a list of malformed entries says nothing.
+    ...(Array.isArray(edits) && (parsedEdits.length > 0 || edits.length === 0) ? { edits: parsedEdits } : {}),
   };
   return Object.keys(details).length > 0 ? details : undefined;
 }

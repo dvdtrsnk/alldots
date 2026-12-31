@@ -141,12 +141,16 @@ const CHANGE_MAPPINGS: Readonly<Record<string, ChangeMapping>> = {
   "item.delete": wholeItem("deleted"),
   "item.restore": wholeItem("restored"),
   "relation.put": relationChange,
+  "relation.set": relationChange,
   "relation.delete": relationChange,
 };
 
-/** A call that recorded its writes is taken from them; the mappings below cover the calls that recorded nothing. */
-function recordedChanges(call: SempToolCall, targets: SempReplyTargets): SempReplyChange[] {
-  return (call.result?.details?.edits ?? []).map((change) => {
+/**
+ * A call that recorded its writes is taken from them, one that changed nothing included; the mappings above cover the
+ * calls that could not be recorded.
+ */
+function recordedChanges(call: SempToolCall, targets: SempReplyTargets): SempReplyChange[] | undefined {
+  return call.result?.details?.edits?.map((change) => {
     const spaceId = targets.items.get(change.itemId)?.spaceId;
     return { ...change, ...(spaceId === undefined ? {} : { spaceId }) };
   });
@@ -162,7 +166,7 @@ export function projectSempReplyChanges(input: {
     if (call.operation === undefined || call.result === null || call.failed) continue;
     if (sempToolCallApprovalRequestId(call) !== undefined) continue;
     const recorded = recordedChanges(call, input.targets);
-    if (recorded.length > 0) {
+    if (recorded !== undefined) {
       changes.push(...recorded);
       continue;
     }

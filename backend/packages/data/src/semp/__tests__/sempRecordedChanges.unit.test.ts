@@ -29,6 +29,12 @@ describe("merging what one reply wrote to an item", () => {
     expect(mergeRecordedChanges([change("created"), change("deleted")])[0]?.edit?.irreversible).toBe(true);
   });
 
+  it("cannot revert deleting what the reply itself restored from the trash", () => {
+    const [merged] = mergeRecordedChanges([change("restored", { edit: {} }), change("deleted", { edit: {} })]);
+
+    expect(merged?.edit?.irreversible).toBe(true);
+  });
+
   it("keeps the first value of a property and the last, and drops a pair that cancels out", () => {
     const edge = { relationPropertyId: DATABASE, targetItemId: ITEM };
     const [merged] = mergeRecordedChanges([

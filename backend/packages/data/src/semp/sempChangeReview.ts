@@ -4,6 +4,7 @@
  */
 import type { Pool, PoolClient } from "pg";
 import { readPageBlocks } from "@alldots/block-model";
+import { resolveCatalogLabel } from "@alldots/module-registry";
 import type { SempChangeReview, SempRevertResult } from "@alldots/shared";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { getDatabase } from "../chokePoint/databasesStore.js";
@@ -27,6 +28,7 @@ import { inProjectTenant, listProjectTenants } from "./chatReach.js";
 import { parseStoredChanges } from "./sempChangeHistory.js";
 import { revertSempChange } from "./sempChangeRevert.js";
 import type { SempReplyChange } from "./sempReplyChanges.js";
+import { getSempCatalogs } from "./sempReplyErrors.js";
 import { buildReviewSegments, type SempReviewSegment } from "./sempReviewSegments.js";
 
 interface StoredMessage {
@@ -80,12 +82,26 @@ function displayDate(value: string, locale: string): string {
   );
 }
 
-function displayValue(value: unknown, property: ResolvedProperty | undefined, locale: string): string | null {
+interface BooleanLabels {
+  yes: string;
+  no: string;
+}
+
+async function booleanLabels(locale: string): Promise<BooleanLabels> {
+  const catalogs = await getSempCatalogs();
+  const own = catalogs[toManifestLocale(locale)];
+  const label = (key: string) => resolveCatalogLabel(null, own, catalogs.en, key);
+  return { yes: label("review.yes"), no: label("review.no") };
+}
+
+function displayValue(
+  value: unknown,
+  property: ResolvedProperty | undefined,
+  locale: string,
+  labelsOfBoolean: BooleanLabels,
+): string | null {
   if (value === null || value === undefined || value === "") return null;
-  if (typeof value === "boolean") {
-    const czech = locale.startsWith("cs");
-    return value ? (czech ? "Ano" : "Yes") : czech ? "Ne" : "No";
-  }
+  if (typeof value === "boolean") return value ? labelsOfBoolean.yes : labelsOfBoolean.no;
   const labels = new Map(property?.options?.map((option) => [option.key, option.label]));
   const text = (entry: unknown): string => {
     if (typeof entry !== "string") return JSON.stringify(entry);
@@ -128,8 +144,15 @@ async function relationRows(
 ): Promise<SempChangeReview["properties"]> {
   const relations = entry.edit?.relations ?? [];
   if (relations.length === 0) return [];
-  const definitions = await listPropertiesByIds(client, [...new Set(relations.map((r) => r.relationPropertyId))]);
-  const targets = await getItemsByIdsIncludingDeleted(client, [...new Set(relations.map((r) => r.targetItemId))]);
+  const targetIds = [...new Set(relations.map((r) => r.targetItemId))];
+  // A link to what a switched-off app module holds is not told at all.
+  const hidden = await listAppModuleHiddenItemIds(client, targetIds, { lock: "" });
+  const shown = relations.filter((relation) => !hidden.has(relation.targetItemId));
+  const definitions = await listPropertiesByIds(client, [...new Set(shown.map((r) => r.relationPropertyId))]);
+  const targets = await getItemsByIdsIncludingDeleted(
+    client,
+    targetIds.filter((id) => !hidden.has(id)),
+  );
   const titles = new Map<string, string>();
   for (const target of targets) {
     if (await isSensitiveItemContent(client, target.id)) continue;
@@ -142,7 +165,7 @@ async function relationRows(
       names.set(property.id, property.name);
     }
   }
-  return relations.map((relation) => {
+  return shown.map((relation) => {
     const property = definitions.find((definition) => definition.id === relation.relationPropertyId);
     const title = titles.get(relation.targetItemId) ?? null;
     return {
@@ -183,6 +206,7 @@ async function readReview(
   const byKey = await resolvedProperties(client, resolver, item.databaseId, locale);
   const title = titleOf(item.properties, definitions);
   const titleKey = definitions.find((property) => property.type === "title")?.key;
+  const booleans = await booleanLabels(locale);
   const values =
     entry.change === "created"
       ? entry.changedKeys.map((key) => [key, { before: null, after: item.properties[key] }] as const)
@@ -194,8 +218,8 @@ async function readReview(
     const row = {
       key,
       label: property?.name ?? key,
-      before: displayValue(before, property, locale),
-      after: displayValue(after, property, locale),
+      before: displayValue(before, property, locale, booleans),
+      after: displayValue(after, property, locale, booleans),
     };
     return row.before === null && row.after === null ? [] : [row];
   });

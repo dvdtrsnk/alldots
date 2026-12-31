@@ -1,6 +1,7 @@
 /**
- * Collects which blocks the page writes of one operation added, changed and removed, so a Semp reply can show and revert
- * them. Only writes made inside `recordPageEdits` are collected.
+ * Collects what one operation wrote that its arguments and answer do not tell: the blocks its page writes added, changed
+ * and removed, and the edges a `relation.set` replaced, so a Semp reply can show and revert them. Only writes made inside
+ * `recordPageEdits` are collected.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { PoolClient } from "pg";
@@ -17,8 +18,21 @@ export interface RecordedPageEdit {
   blocks: SempBlockEdit[];
 }
 
+/** What one `relation.set` took off a single-valued relation of an item and what it put there. */
+export interface RecordedRelationSet {
+  itemId: string;
+  databaseId: string;
+  /** No content may be kept for it. */
+  sensitive: boolean;
+  relationPropertyId: string;
+  propertyKey: string;
+  removed: { targetItemId: string; metadata: Record<string, unknown> } | null;
+  addedTargetItemId: string | null;
+}
+
 export interface PageEditRecorder {
   record(client: PoolClient, docId: string, before: PageBlock[], after: PageBlock[]): Promise<void>;
+  relationSet(client: PoolClient, set: Omit<RecordedRelationSet, "sensitive">): Promise<void>;
 }
 
 const storage = new AsyncLocalStorage<PageEditRecorder>();
@@ -80,9 +94,15 @@ export function diffBlocks(before: PageBlock[], after: PageBlock[]): SempBlockEd
   return edits;
 }
 
-export async function recordPageEdits<T>(run: () => Promise<T>): Promise<{ result: T; pages: RecordedPageEdit[] }> {
+export async function recordPageEdits<T>(
+  run: () => Promise<T>,
+): Promise<{ result: T; pages: RecordedPageEdit[]; relationSets: RecordedRelationSet[] }> {
   const pages: RecordedPageEdit[] = [];
+  const relationSets: RecordedRelationSet[] = [];
   const recorder: PageEditRecorder = {
+    async relationSet(client, set) {
+      relationSets.push({ ...set, sensitive: await isSensitiveItemContent(client, set.itemId) });
+    },
     async record(client, docId, before, after) {
       const blocks = diffBlocks(before, after);
       if (blocks.length === 0) return;
@@ -101,5 +121,5 @@ export async function recordPageEdits<T>(run: () => Promise<T>): Promise<{ resul
       });
     },
   };
-  return { result: await storage.run(recorder, run), pages };
+  return { result: await storage.run(recorder, run), pages, relationSets };
 }

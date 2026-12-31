@@ -5,6 +5,7 @@
  */
 import type { Pool, PoolClient } from "pg";
 import type { MentionResult } from "@alldots/shared";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
 import { withTransaction } from "../db/pool.js";
 import { PAGES_MODULE_ID } from "../seed/pagesModuleKey.js";
@@ -113,13 +114,26 @@ export async function searchMentions(pool: Pool, input: { q: string; limit: numb
       client,
       rows.filter((row) => row.module_id === PAGES_MODULE_ID).map((row) => row.id),
     );
+    // A visible item can be linked to the system project of a switched-off app module, whose name is not told.
+    const hiddenProjects = await listAppModuleHiddenItemIds(
+      client,
+      [...subtitles.values()].flatMap((parts) =>
+        parts.flatMap((part) => (part.kind === "project" && part.itemId !== undefined ? [part.itemId] : [])),
+      ),
+      { lock: "" },
+    );
     return rows.map((row) => ({
       itemId: row.id,
       databaseId: row.database_id,
       databaseKey: row.database_key,
       title: row.title,
       projectTitle:
-        pageProjects.get(row.id) ?? subtitles.get(row.id)?.find((part) => part.kind === "project")?.value ?? null,
+        pageProjects.get(row.id) ??
+        subtitles
+          .get(row.id)
+          ?.find((part) => part.kind === "project" && !(part.itemId !== undefined && hiddenProjects.has(part.itemId)))
+          ?.value ??
+        null,
     }));
   });
 }

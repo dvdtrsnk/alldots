@@ -14,6 +14,7 @@ import { recordPageEdits } from "../../docs/pageEditRecorder.js";
 import { NotFoundError } from "../../errors.js";
 import { listSempThreadMessages } from "../../sempThreads/sempThreadsStore.js";
 import { seedSystem } from "../../seed/seedSystem.js";
+import { setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import { readSempChangeReview, revertSempReply } from "../sempChangeReview.js";
 import { buildRecordedItemChanges, recordedOperationChanges } from "../sempRecordedChanges.js";
@@ -52,11 +53,11 @@ interface Recorded {
 /** One agent write, recorded the way the operation tool records it. */
 function agentWrite(operation: GenericOperationName, args: unknown, write: () => Promise<unknown>): Promise<Recorded> {
   return runInTenant(setup.tenant, async () => {
-    const { result, pages } = await recordPageEdits(write);
+    const { result, pages, relationSets } = await recordPageEdits(write);
     const items = await withTransaction(setup.runtime, (client) =>
       buildRecordedItemChanges(client, operation, args, result),
     );
-    return { operation, changes: recordedOperationChanges(operation, items, pages) };
+    return { operation, changes: recordedOperationChanges(operation, items, pages, relationSets) };
   });
 }
 
@@ -311,6 +312,108 @@ describe("reviewing and reverting what a chat reply changed", () => {
     expect((await revert(turn)).conflicts).toEqual([]);
 
     expect(await pageTexts(item.id)).toEqual(texts);
+  });
+
+  async function projectRelation(task: Fixture): Promise<string> {
+    const properties = await runInTenant(setup.tenant, () =>
+      withTransaction(setup.runtime, (client) => listPropertiesByDatabase(client, task.databaseId)),
+    );
+    return properties.find((property) => property.key === "project")!.id;
+  }
+
+  const targetsOf = async (task: Fixture, relationPropertyId: string) =>
+    ((await runInTenant(setup.tenant, () => cp.listItemRelations(task.id, relationPropertyId))) ?? []).map(
+      (entry) => entry.targetItemId,
+    );
+
+  it.each([
+    ["moves the task to another project", true],
+    ["clears the project of the task", false],
+  ])("puts the old link back after a relation.set that %s", async (_case, moves) => {
+    const task = await createFixtureItem(setup, "tasks", { name: "Plan" });
+    const house = await createFixtureItem(setup, "projects", { name: "House" });
+    const garden = await createFixtureItem(setup, "projects", { name: "Garden" });
+    const relationPropertyId = await projectRelation(task);
+    await runInTenant(setup.tenant, () =>
+      cp.createRelation({ relationPropertyId, callerItemId: task.id, targetItemId: house.id }),
+    );
+    const input = { relationPropertyId, callerItemId: task.id, targetItemId: moves ? garden.id : null };
+    const turn = await reply([await agentWrite("relation.set", input, () => cp.setRelation(input))]);
+
+    expect((await review(turn, task.id)).properties.map((row) => [row.before, row.after])).toEqual(
+      moves
+        ? [
+            ["House", null],
+            [null, "Garden"],
+          ]
+        : [["House", null]],
+    );
+    expect((await revert(turn)).reverted).toEqual([task.id]);
+    expect(await targetsOf(task, relationPropertyId)).toEqual([house.id]);
+  });
+
+  it("brings an item the reply updated and then deleted back with its old values", async () => {
+    const task = await createFixtureItem(setup, "tasks", { name: "Plan", date: "2027-11-02" });
+    const turn = await reply([
+      await patch(task, { date: "2027-11-05" }),
+      await agentWrite("item.delete", { itemId: task.id }, () =>
+        cp.softDeleteItem(task.databaseId, task.id).then(() => ({ id: task.id })),
+      ),
+    ]);
+
+    expect((await revert(turn)).conflicts).toEqual([]);
+
+    const item = await readItem(task);
+    expect(item?.deletedAt ?? null).toBeNull();
+    expect(item?.properties.date).toBe("2027-11-02");
+  });
+
+  it("takes back the values of an item the reply restored and then changed, and trashes it again", async () => {
+    const task = await createFixtureItem(setup, "tasks", { name: "Plan", date: "2027-11-02" });
+    await runInTenant(setup.tenant, () => cp.softDeleteItem(task.databaseId, task.id));
+    const turn = await reply([
+      await agentWrite("item.restore", { itemId: task.id }, () =>
+        cp.restoreItem(task.databaseId, task.id).then(() => ({ id: task.id })),
+      ),
+      await patch(task, { date: "2027-11-05" }),
+    ]);
+
+    expect((await revert(turn)).conflicts).toEqual([]);
+
+    const item = await readItem(task);
+    expect(item?.deletedAt ?? null).not.toBeNull();
+    expect(item?.properties.date).toBe("2027-11-02");
+  });
+
+  it("neither names a link into a switched-off app module nor rewrites a page it holds", async () => {
+    await setAppModulesForTest(setup.runtime, setup.tenant, { books: true });
+    const book = await createFixtureItem(setup, "books", { name: "Hidden title" });
+    const task = await runInTenant(setup.tenant, async () => {
+      const database = await cp.createDatabase({ name: "Reading list" });
+      return cp.createItem({ databaseId: database.id, properties: {} });
+    });
+    const { property } = await runInTenant(setup.tenant, () =>
+      cp.createRelationProperty({
+        sourceDatabaseId: task.databaseId,
+        key: "reading",
+        name: "Reading",
+        targetDatabaseId: book.databaseId,
+      }),
+    );
+    const relationPropertyId = property.id;
+    const edge = { relationPropertyId, callerItemId: task.id, targetItemId: book.id };
+    const turn = await reply([
+      await agentWrite("relation.put", edge, () => cp.createRelation(edge)),
+      await editPage(book.id, (doc) =>
+        insertBlocks(doc, null, [{ id: randomUUID(), type: "text", indent: 0, text: [{ insert: "Note" }] }]),
+      ),
+    ]);
+    await setAppModulesForTest(setup.runtime, setup.tenant, { books: false });
+
+    expect((await review(turn, task.id)).properties).toEqual([]);
+    expect((await revert(turn)).conflicts).toContainEqual({ itemId: book.id, reason: "notRevertible" });
+    await setAppModulesForTest(setup.runtime, setup.tenant, { books: true });
+    expect(await pageTexts(book.id)).toEqual(["Note"]);
   });
 
   it("brings back the subpages a replaced page trashed", async () => {

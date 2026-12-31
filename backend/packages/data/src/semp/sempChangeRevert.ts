@@ -15,6 +15,7 @@ import {
   type PageBlock,
 } from "@alldots/block-model";
 import { canonicalizeJson, type SempBlockEdit, type SempBlockState, type SempChangeEdit } from "@alldots/shared";
+import { assertDatabaseAppModuleOpen, assertItemAppModuleOpen } from "../chokePoint/databaseGuards.js";
 import { getItemsByIdsIncludingDeleted, lockItemById } from "../chokePoint/itemsStore.js";
 import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
@@ -145,31 +146,47 @@ export async function revertSempChange(
   const [item] = await getItemsByIdsIncludingDeleted(client, [entry.itemId]);
   if (!item || item.databaseId !== entry.databaseId) return false;
   const { writer, userId } = context;
-  if (entry.change === "created" || entry.change === "restored") {
-    if (item.deletedAt === null) {
-      await itemDeleteWithClient(client, entry.databaseId, entry.itemId, {
-        writer,
-        actingUserId: userId,
-        queueAffinity: createActionQueueAffinity(),
-      });
-    }
+  const trash = async () => {
+    await itemDeleteWithClient(client, entry.databaseId, entry.itemId, {
+      writer,
+      actingUserId: userId,
+      queueAffinity: createActionQueueAffinity(),
+    });
+  };
+  if (entry.change === "created") {
+    if (item.deletedAt === null) await trash();
     return true;
   }
-  if (entry.change === "deleted") {
-    if (item.deletedAt === null) return true;
+  if (item.deletedAt !== null) {
+    // What the reply restored is back in the trash already; what it only updated is left as it is there.
+    if (entry.change !== "deleted") return entry.change === "restored";
     await restoreItemWithClient(client, entry.databaseId, entry.itemId, createActionQueueAffinity(), userId, writer);
-    return true;
   }
-  if (item.deletedAt !== null) return false;
+  const complete = await revertContent(client, entry, context);
+  if (entry.change === "restored") await trash();
+  return complete;
+}
+
+/** The values, links and blocks the reply wrote to a live item. */
+async function revertContent(
+  client: PoolClient,
+  entry: SempReplyChange & { edit: SempChangeEdit },
+  context: SempRevertContext,
+): Promise<boolean> {
+  const { writer, userId } = context;
   const { properties, relations, blocks } = entry.edit;
   let complete = true;
   if (properties) complete = await revertProperties(client, entry, properties, context);
-  for (const { relationPropertyId, targetItemId, op, metadata } of relations ?? []) {
+  // Backwards, so a single-valued relation is emptied before what it held returns.
+  for (const { relationPropertyId, targetItemId, op, metadata } of [...(relations ?? [])].reverse()) {
     const edge = { relationPropertyId, callerItemId: entry.itemId, targetItemId };
     if (op === "put") await deleteRelationWithClient(client, edge, undefined, writer, userId);
     else await createRelationIfAbsentWithClient(client, { ...edge, metadata }, undefined, writer, userId);
   }
   if (blocks) {
+    // The document writer does not check the app module switches, unlike the choke point writes above.
+    await assertDatabaseAppModuleOpen(client, entry.databaseId);
+    await assertItemAppModuleOpen(client, entry.itemId);
     await lockLiveItem(client, entry.itemId);
     const doc = await getDocByItemId(client, entry.itemId);
     if (doc?.kind !== "page") return false;

@@ -5,7 +5,7 @@ import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
 import { readItemPatchChangeMetadata } from "../chokePoint/itemPatchChangeMetadata.js";
 import { listPropertiesByIds } from "../chokePoint/propertiesStore.js";
 import { isRepeatedRelationPut } from "../chokePoint/repeatedRelationPuts.js";
-import { sameBlockState, type RecordedPageEdit } from "../docs/pageEditRecorder.js";
+import { sameBlockState, type RecordedPageEdit, type RecordedRelationSet } from "../docs/pageEditRecorder.js";
 import { isSensitiveItemContent } from "../docs/sensitiveItemContent.js";
 
 /**
@@ -177,6 +177,24 @@ function pageChange(operation: GenericOperationName, page: RecordedPageEdit): Se
   };
 }
 
+/** The removed edge comes first: a revert goes backwards, and the old one cannot return while the new one stands. */
+function relationSetChange(set: RecordedRelationSet): SempRecordedChange {
+  const { itemId, databaseId, relationPropertyId, removed, addedTargetItemId } = set;
+  const relations: NonNullable<NonNullable<SempRecordedChange["edit"]>["relations"]> = [
+    ...(removed ? [{ relationPropertyId, ...removed, op: "delete" as const }] : []),
+    ...(addedTargetItemId === null
+      ? []
+      : [{ relationPropertyId, targetItemId: addedTargetItemId, op: "put" as const }]),
+  ];
+  return {
+    itemId,
+    databaseId,
+    change: "updated",
+    changedKeys: [set.propertyKey],
+    ...(set.sensitive ? {} : { edit: { relations } }),
+  };
+}
+
 function mergeBlockEdits(first: readonly SempBlockEdit[], next: readonly SempBlockEdit[]): SempBlockEdit[] {
   const byId = new Map(first.map((edit) => [edit.id, edit]));
   for (const edit of next) {
@@ -255,7 +273,10 @@ export function mergeRecordedChanges<T extends SempRecordedChange>(changes: read
         ? {
             edit: {
               ...mergeEdits(firstEdit, next.edit),
-              ...(first.change === "created" && next.change === "deleted" ? { irreversible: true } : {}),
+              // An item that was in the trash before the reply restored it has nothing to bring back either.
+              ...((first.change === "created" || first.change === "restored") && next.change === "deleted"
+                ? { irreversible: true }
+                : {}),
             },
           }
         : {}),
@@ -273,6 +294,9 @@ export function recordedOperationChanges(
   operation: GenericOperationName,
   itemChanges: readonly SempRecordedChange[],
   pages: readonly RecordedPageEdit[],
+  relationSets: readonly RecordedRelationSet[] = [],
 ): SempRecordedChange[] {
-  return mergeRecordedChanges([...itemChanges, ...pages.map((page) => pageChange(operation, page))]);
+  // A hook of another write can move an edge too; only what a `relation.set` was asked for is its reply's doing.
+  const sets = operation === "relation.set" ? relationSets.map(relationSetChange) : [];
+  return mergeRecordedChanges([...itemChanges, ...sets, ...pages.map((page) => pageChange(operation, page))]);
 }

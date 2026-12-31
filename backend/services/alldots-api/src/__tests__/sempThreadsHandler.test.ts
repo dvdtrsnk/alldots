@@ -53,6 +53,8 @@ import {
   listSempThreadMessages,
   updateItemWithClient,
   withTransaction,
+  ensurePagesDatabase,
+  PAGES_MODULE_ID,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
 
@@ -1435,6 +1437,43 @@ describe("durable Semp thread history", () => {
     expect((await mentions(token, "q=zprava&limit=1")).body.results).toHaveLength(1);
     expect((await mentions(token, "q=%25")).body.results).toEqual([]);
     expect((await mentions(foreign.token, "q=zprava")).body.results).toEqual([]);
+    await runInTenant(tenant, async () => {
+      const pages = (await withTransaction(pool, ensurePagesDatabase)).id;
+      const create = (title: string, parentItemId: string) =>
+        withTransaction(pool, (client) =>
+          createItemWithClient(
+            client,
+            { databaseId: pages, properties: { title, parentItemId } },
+            { allowedSystemKeys: ["title", "parentItemId"], systemOwnerProcess: PAGES_MODULE_ID },
+          ),
+        );
+      const outer = await create("Poznámky", project);
+      await create("Poznámky hlouběji", outer.id);
+    });
+    expect((await mentions(token, "q=poznamky")).body.results?.map((result) => result.projectTitle)).toEqual([
+      "Zpráva o stavu",
+      "Zpráva o stavu",
+    ]);
+    // A task can stay linked to the system project of an app module that is off, whose name is then not told.
+    await runInTenant(tenant, async () => {
+      const chokePoint = createChokePoint(pool);
+      const recipes = (await chokePoint.listDatabases()).find((database) => database.key === "recipes");
+      const systemProjectId = recipes?.ownerProjectItemId;
+      if (!systemProjectId) throw new Error("The recipes database has no system project");
+      const task = await chokePoint.createItem({ databaseId: tasks, properties: { name: "Nákup" } });
+      await setAppModulesForTest(pool, tenant, { recipes: true });
+      const relation = (await chokePoint.listProperties(tasks)).find((property) => property.key === "project");
+      if (!relation) throw new Error("The tasks database has no project relation");
+      await chokePoint.setRelation({
+        callerItemId: task.id,
+        relationPropertyId: relation.id,
+        targetItemId: systemProjectId,
+      });
+    });
+    const projectOfTask = async () => (await mentions(token, "q=nakup")).body.results?.[0]?.projectTitle;
+    expect(await projectOfTask()).toEqual(expect.any(String));
+    await setAppModulesForTest(pool, tenant, { recipes: false });
+    expect(await projectOfTask()).toBeNull();
     for (const query of ["limit=0", "limit=31", `q=${"a".repeat(101)}`, "q=%00"]) {
       expect((await mentions(token, query)).status, query).toBe(400);
     }

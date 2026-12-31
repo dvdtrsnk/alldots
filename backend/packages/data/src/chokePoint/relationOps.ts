@@ -5,6 +5,7 @@
 // docs/adr/2026-09-23-speaker-mappings-are-edges-proposed-on-transcript-cards.md) run through
 // `runRelationEdgeWriteHooks`, never a direct domain import.
 import { markRepeatedRelationPut } from "./repeatedRelationPuts.js";
+import { recordRelationSet } from "./recordRelationSet.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
@@ -796,14 +797,11 @@ export async function setRelationWithClient(
       callerItemId: input.callerItemId,
     });
   }
-  if (input.targetItemId === null) return null;
-  return createRelationWithClient(
-    client,
-    { ...input, targetItemId: input.targetItemId },
-    undefined,
-    writer,
-    actingUserId,
-    { linkApprovalDecided: true },
+  const replaced = { targetItemId: oldTarget, metadata: existing?.metadata };
+  return recordRelationSet(client, edgeContext.property, input, replaced, (targetItemId) =>
+    createRelationWithClient(client, { ...input, targetItemId }, undefined, writer, actingUserId, {
+      linkApprovalDecided: true,
+    }),
   );
 }
 
