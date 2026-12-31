@@ -72,7 +72,7 @@ struct ShortcutsPage: View {
         switch recorder.note {
         case .reserved(action): Text("shortcuts.reserved", bundle: .module)
         case .took(action, let other): Text("shortcuts.took \(Self.title(of: other))", bundle: .module)
-        default: nil
+        case .reserved, .took, nil: nil
         }
     }
 
