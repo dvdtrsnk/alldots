@@ -232,7 +232,7 @@ extension NoteEditor {
         textView.caretRect(at: location).midY < textView.caretRect(at: 0).maxY
     }
 
-    private func enter() {
+    func enter() {
         let range = textView.selectedRange()
         let caret = rows.caret(at: range.location)
         let enter = NoteEditorAction.typing(

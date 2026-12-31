@@ -8,7 +8,10 @@ extension MacVimEngine {
         var range: NSRange
         var linewise = false
         var command = command
+        /// A position on the last line the range covers.
+        let last: Int
         if mode.isVisual {
+            last = max(anchor, head)
             linewise = mode == .visualLine || target == .motion(.currentLine)
             range = linewise ? text.lines(from: anchor, to: head) : visualRange
             memory.lastVisual = (anchor, head, mode == .visualLine)
@@ -20,38 +23,45 @@ extension MacVimEngine {
             command.action = .operate(operation, .extent(size, linewise: linewise))
         } else {
             guard let found = self.range(of: operation, target, command) else { return }
-            (range, linewise) = found
+            (range, linewise, last) = found
         }
-        apply(operation, to: range, linewise: linewise, command)
+        let covering = linewise ? lines(range, through: last) : range
+        apply(operation, to: range, linewise: linewise, covering: covering, command)
     }
 
     func range(
         of operation: MacVimOperator, _ target: MacVimTarget, _ command: MacVimCommand
-    ) -> (NSRange, Bool)? {
+    ) -> (NSRange, Bool, Int)? {
         let from = cursor
         let text = text
         switch target {
         case .extent(let size, let linewise):
-            if linewise { return (text.lines(from: from, to: text.line(from, offsetBy: size - 1)), true) }
+            if linewise {
+                let last = text.line(from, offsetBy: size - 1)
+                return (text.lines(from: from, to: last), true, last)
+            }
             let end = repeated(size, from) { text.next($0) }
-            return (NSRange(location: from, length: end - from), false)
+            return (NSRange(location: from, length: end - from), false, end)
         case .lines:
-            return (text.lines(from: from, to: text.line(from, offsetBy: command.times - 1)), true)
+            let last = text.line(from, offsetBy: command.times - 1)
+            return (text.lines(from: from, to: last), true, last)
         case .object(let object, let around):
             guard let range = text.textObject(object, around: around, at: from) else { return nil }
-            return (range, object == "p")
+            return (range, object == "p", max(range.upperBound - 1, range.location))
         case .motion(var motion):
             // `cw` changes up to the end of the word and leaves the space behind it.
             if operation == .change, case .wordNext(let big) = motion, from < text.length,
                !text.character(from).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let word = text.textObject(big ? "W" : "w", around: false, at: from)
                 if command.times == 1, let word {
-                    return (NSRange(location: from, length: word.upperBound - from), false)
+                    return (NSRange(location: from, length: word.upperBound - from), false, from)
                 }
                 motion = .wordEnd(big: big)
             }
             guard let move = self.target(of: motion, from: from, count: command.count) else { return nil }
-            if move.kind == .linewise { return (text.lines(from: from, to: move.index), true) }
+            if move.kind == .linewise {
+                return (text.lines(from: from, to: move.index), true, max(from, move.index))
+            }
             var low = min(from, move.index)
             var high = max(from, move.index)
             if move.kind == .inclusive { high = text.next(high) }
@@ -61,16 +71,26 @@ extension MacVimEngine {
                 high = text.lineEnd(low)
             }
             low = min(low, high)
-            return (NSRange(location: low, length: high - low), false)
+            return (NSRange(location: low, length: high - low), false, high)
         }
     }
 
-    func apply(_ operation: MacVimOperator, to range: NSRange, linewise: Bool, _ command: MacVimCommand) {
+    /// The range of whole lines as the buffer is told it. An empty last line has no character of its own, so a range
+    /// that covers it reaches one past the text; without that it would be the same as the range of the lines above.
+    func lines(_ range: NSRange, through last: Int) -> NSRange {
+        let text = text
+        let isEmptyLast = last >= text.length && text.length > 0 && text.isLineFeed(text.length - 1)
+        return isEmptyLast ? NSRange(location: range.location, length: range.length + 1) : range
+    }
+
+    func apply(
+        _ operation: MacVimOperator, to range: NSRange, linewise: Bool, covering: NSRange, _ command: MacVimCommand
+    ) {
         switch operation {
         case .delete:
             guard range.length > 0 || linewise else { return }
-            store(buffer.vimRegister(of: range, linewise: linewise), command.register, isDelete: true)
-            buffer.vimDelete(range, linewise: linewise)
+            store(buffer.vimRegister(of: covering, linewise: linewise), command.register, isDelete: true)
+            buffer.vimDelete(covering, linewise: linewise)
             place(linewise ? text.firstNonBlank(min(range.location, text.length)) : range.location)
             memory.lastChange = (command, "")
         case .change:
@@ -87,7 +107,7 @@ extension MacVimEngine {
             buffer.vimSelection = NSRange(location: range.location, length: 0)
             startTyping(command)
         case .yank:
-            store(buffer.vimRegister(of: range, linewise: linewise), command.register, isDelete: false)
+            store(buffer.vimRegister(of: covering, linewise: linewise), command.register, isDelete: false)
             placeAfterYank(range, linewise: linewise)
         case .indent, .outdent:
             let delta = operation == .indent ? 1 : -1
@@ -95,7 +115,7 @@ extension MacVimEngine {
             var levels = 1
             if case .operate(_, .extent) = command.action { levels = command.times }
             for _ in 0..<levels {
-                buffer.vimIndent(range, by: delta)
+                buffer.vimIndent(covering, by: delta)
             }
             place(text.firstNonBlank(min(range.location, text.length)))
             memory.lastChange = (command, "")

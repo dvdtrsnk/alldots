@@ -15,7 +15,8 @@ public struct MacVimRegister: Equatable {
     }
 }
 
-/// The text the Vim mode edits. Lines are divided by line feeds, the last one has none.
+/// The text the Vim mode edits. Lines are divided by line feeds, the last one has none. A range of whole lines that
+/// reaches one past the text covers its empty last line.
 @MainActor
 public protocol MacVimBuffer: AnyObject {
 
@@ -53,17 +54,19 @@ public protocol MacVimBuffer: AnyObject {
 public extension MacVimBuffer {
 
     func vimRegister(of range: NSRange, linewise: Bool) -> MacVimRegister {
-        var text = (vimString as NSString).substring(with: range)
+        let string = vimString as NSString
+        var text = string.substring(with: NSIntersectionRange(range, NSRange(location: 0, length: string.length)))
         if linewise, !text.hasSuffix("\n") { text += "\n" }
         return MacVimRegister(text: text, isLinewise: linewise)
     }
 
     func vimDelete(_ range: NSRange, linewise: Bool) {
-        var range = range
         let string = vimString as NSString
+        let reachesPast = range.upperBound > string.length
+        var range = NSRange(location: range.location, length: min(range.upperBound, string.length) - range.location)
         // The last line has no line feed after it, so the one before it goes.
         if linewise, range.upperBound == string.length, range.location > 0,
-           range.length == 0 || string.character(at: range.upperBound - 1) != 10 {
+           reachesPast || range.length == 0 || string.character(at: range.upperBound - 1) != 10 {
             range = NSRange(location: range.location - 1, length: range.length + 1)
         }
         vimReplace(range, with: "")

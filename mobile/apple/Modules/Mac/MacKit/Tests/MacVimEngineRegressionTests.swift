@@ -54,4 +54,12 @@ extension MacVimEngineTests {
             Case("yk", "abcd\nef|gh", "ab|cd\nefgh")
         ])
     }
+
+    func testAnEmptyLastLineGoesWithTheLinesSelectedDownToIt() {
+        check([
+            Case("Vjd", "x\n|a\n", "|x"),
+            Case("dj", "x\n|a\n", "|x"),
+            Case("dd", "x\n|a\n", "x\n|")
+        ])
+    }
 }

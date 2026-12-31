@@ -56,7 +56,8 @@ extension NoteVimBuffer: MacVimBuffer {
     }
 
     func vimRegister(of range: NSRange, linewise: Bool) -> MacVimRegister {
-        let plain = (vimString as NSString).substring(with: range)
+        let string = vimString as NSString
+        let plain = string.substring(with: NSIntersectionRange(range, NSRange(location: 0, length: string.length)))
         guard let editor, !editor.rows.isEmpty else { return MacVimRegister(text: plain, isLinewise: linewise) }
         let kept = NSPasteboard.general.copiedItems
         defer { NSPasteboard.general.restore(kept) }
@@ -119,18 +120,15 @@ extension NoteVimBuffer: MacVimBuffer {
         }
         let range = editor.rows.textRange(row)
         editor.select(NSRange(location: below ? range.upperBound : range.location, length: 0))
-        editor.textView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        // Not the Return command, which reads the Shift of `O` as ⇧Return.
+        editor.enter()
         if !below { editor.select(NSRange(location: range.location, length: 0)) }
         editor.revealCaret()
     }
 
     func vimIndent(_ range: NSRange, by delta: Int) {
         guard let editor, !editor.rows.isEmpty else { return }
-        // The last line has no line feed of its own, so there is none to leave out of the selection.
-        let endsWithFeed = (vimString as NSString).substring(with: range).hasSuffix("\n")
-        let length = endsWithFeed ? range.length - 1 : range.length
-        editor.select(NSRange(location: range.location, length: length))
-        editor.indent(by: delta)
+        editor.indent(blockIds(in: range), by: delta)
         editor.select(NSRange(location: range.location, length: 0))
     }
 
