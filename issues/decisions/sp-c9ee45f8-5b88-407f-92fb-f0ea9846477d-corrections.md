@@ -184,11 +184,11 @@ Exact changes:
 
 **Rejected.** Another walk of the cells seen on the iPhones only: the Mac draws them through the same shared layer.
 
-**Decision.** Every row is walked on the iPhone, and on the Mac what both see. A cell seen on one device only is a limit the record names. The search has no group for pages, so a subpage is found for nobody, and no screen of the apps opens a project's own collection, shared or not; the cells say so.
+**Decision.** Every row is walked on the iPhones as A and as B, and on the Mac, as A and then as B, the screens that show the project's objects to both people. A cell seen on the iPhone only or on the Mac only is met and is a limit the record names. The search has no group for pages, so a subpage is found for nobody, and no screen of the apps opens a project's own collection, shared or not; the cells say so.
 
 Exact changes:
 
-- *Step 3.9, its first sentence*: ````` is walked by hand by both people while the project is shared, on the iPhone and on the Mac. ````` became ````` is walked by hand by both people while the project is shared: every row on the iPhone, and on the Mac what both see. A cell seen on one of the two only is named as such in the record. `````
+- *Step 3.9, its first sentence*: ````` is walked by hand by both people while the project is shared, on the iPhone and on the Mac. ````` became ````` is walked by hand by both people while the project is shared: every row on the iPhones, as A and as B, and on the Mac, signed in as A and then as B, the screens that show the project's objects to both people. A cell seen on one of the two only is named as such in the record. It is met so, without another walk on the other device. `````
 - *Step 3.9, after the sentence on where an object is*: ````` It is where one of the person's own is, or the cell names why not. ````` became ````` It is where one of the person's own is, or the cell names why not. Two reasons hold for unshared objects too: the search finds a subpage for nobody, and no screen of the apps opens a project's own collection. `````
 - *The second acceptance criterion*: ````` with the result of A and of B in every cell. ````` became ````` with the result of A and of B in every cell, and names each cell that was seen on the iPhone only or on the Mac only. `````
 
