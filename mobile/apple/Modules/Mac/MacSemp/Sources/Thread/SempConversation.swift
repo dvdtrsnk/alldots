@@ -169,18 +169,13 @@ private extension SempConversation {
 
     /// Gives the files read to the message. It holds neither this view nor `reads`, so that a read which keeps it is
     /// still cancelled with the conversation.
-    var takeFiles: @MainActor (Result<[SempPickedFile], Error>) -> Void {
+    var takeFiles: @MainActor (SempReadFiles) -> Void {
         let store = store
         let isUnreadable = $isFileUnreadable
-        return { files in
-            switch files {
-            case .success(let files):
-                isUnreadable.wrappedValue = false
-                for file in files {
-                    store.send(.attachFile(name: file.name, mimeType: file.mimeType, data: file.data))
-                }
-            case .failure:
-                isUnreadable.wrappedValue = true
+        return { read in
+            isUnreadable.wrappedValue = read.hasUnreadable
+            for file in read.files {
+                store.send(.attachFile(name: file.name, mimeType: file.mimeType, data: file.data))
             }
         }
     }

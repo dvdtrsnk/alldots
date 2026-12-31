@@ -16,7 +16,7 @@ struct SempComposer: View {
     /// Gives an object to the message.
     let attach: (SempTarget) -> Void
     /// Gives files to the message.
-    let addFiles: @MainActor (Result<[SempPickedFile], Error>) -> Void
+    let addFiles: @MainActor (SempReadFiles) -> Void
     /// The files picked for the message and still being read, which the message waits for.
     @ObservedObject var reads: PendingReads
     /// The objects mentioned in the draft.
@@ -85,7 +85,16 @@ private extension SempComposer {
     var pasteFiles: (@MainActor (NSPasteboard) -> Void)? {
         guard takesFiles else { return nil }
         let addFiles = addFiles
-        return { pasteboard in addFiles(Result { try SempFileIntake.read(pasteboard) }) }
+        let reads = reads
+        return { pasteboard in
+            let sources = SempFileIntake.sources(pasteboard)
+            // A read holds nothing that holds `reads`, so that closing the conversation cancels it.
+            reads.start {
+                let files = await SempFileIntake.read(sources)
+                guard !Task.isCancelled else { return }
+                addFiles(files)
+            }
+        }
     }
 
     var attachments: some View {

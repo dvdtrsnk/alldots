@@ -9,8 +9,8 @@ import UniformTypeIdentifiers
 struct SempAttachButton: View {
 
     // MARK: - Dependencies
-    /// Takes the files read; a failure to read one is reported instead.
-    let take: @MainActor (Result<[SempPickedFile], Error>) -> Void
+    /// Takes the files read, and whether one could not be read.
+    let take: @MainActor (SempReadFiles) -> Void
     /// Holds the files still being read.
     let reads: PendingReads
 
@@ -24,7 +24,7 @@ struct SempAttachButton: View {
         SempAttachMenuButton(
             pickPhotos: { isPickingPhotos = true },
             pickFiles: { isPickingFiles = true },
-            take: take
+            read: { sources in read { sources } }
         )
         .frame(width: 26, height: 24)
         .help(Text("semp.attach.menu", bundle: .module))
@@ -39,46 +39,55 @@ struct SempAttachButton: View {
         ) { result in
             switch result {
             case .success(let urls): readFiles(urls)
-            case .failure(let error): take(.failure(error))
+            case .failure: take(SempReadFiles(hasUnreadable: true))
             }
         }
     }
 
     // MARK: - Reading
-    // A read holds nothing that holds `reads`, so that closing the conversation cancels it.
     func readFiles(_ urls: [URL]) {
-        reads.start { [take] in
-            let files = await Task.detached { Result { try urls.map(SempFileIntake.read) } }.value
-            guard !Task.isCancelled else { return }
-            take(files)
-        }
+        read { urls.map(SempFileSource.file) }
     }
 
     private func readPhotos(_ picked: [PhotosPickerItem]) {
+        read {
+            await Self.sources(
+                of: picked,
+                type: { $0.supportedContentTypes.first ?? .jpeg },
+                load: { try await $0.loadTransferable(type: Data.self) }
+            )
+        }
+    }
+
+    // A read holds nothing that holds `reads`, so that closing the conversation cancels it.
+    private func read(_ sources: @escaping @MainActor () async -> [SempFileSource]) {
         reads.start { [take] in
-            let files = await Self.read(picked)
+            let files = await SempFileIntake.read(await sources())
             // A conversation closed meanwhile takes no file.
             guard !Task.isCancelled else { return }
             take(files)
         }
     }
 
-    // MARK: - Private
-    private static func read(_ items: [PhotosPickerItem]) async -> Result<[SempPickedFile], Error> {
-        do {
-            var files: [SempPickedFile] = []
-            for (index, item) in items.enumerated() {
-                let type = item.supportedContentTypes.first ?? .jpeg
-                guard let data = try await item.loadTransferable(type: Data.self) else {
-                    throw CocoaError(.fileReadUnknown)
+    /// The pictures of the photos picked, each named for the moment it was loaded; one that cannot be loaded stands as
+    /// unreadable in its place.
+    static func sources<Item>(
+        of items: [Item], type: (Item) -> UTType, load: (Item) async throws -> Data?
+    ) async -> [SempFileSource] {
+        var sources: [SempFileSource] = []
+        for (index, item) in items.enumerated() {
+            do {
+                guard let data = try await load(item) else {
+                    sources.append(.unreadable)
+                    continue
                 }
                 let name = SempFileIntake.pictureName() + (index == 0 ? "" : "-\(index + 1)")
-                files.append(try SempFileIntake.image(data, name: name, type: type))
+                sources.append(.picture(data, name: name, type: type(item)))
+            } catch {
+                sources.append(.unreadable)
             }
-            return .success(files)
-        } catch {
-            return .failure(error)
         }
+        return sources
     }
 }
 
@@ -88,14 +97,14 @@ private struct SempAttachMenuButton: NSViewRepresentable {
 
     let pickPhotos: @MainActor () -> Void
     let pickFiles: @MainActor () -> Void
-    let take: @MainActor (Result<[SempPickedFile], Error>) -> Void
+    let read: @MainActor ([SempFileSource]) -> Void
 
     func makeNSView(context: Context) -> SempAttachControl { SempAttachControl() }
 
     func updateNSView(_ view: SempAttachControl, context: Context) {
         view.pickPhotos = pickPhotos
         view.pickFiles = pickFiles
-        view.take = take
+        view.read = read
     }
 }
 
@@ -104,7 +113,7 @@ final class SempAttachControl: NSButton, @MainActor NSServicesMenuRequestor {
     // MARK: - Properties
     var pickPhotos: @MainActor () -> Void = {}
     var pickFiles: @MainActor () -> Void = {}
-    var take: @MainActor (Result<[SempPickedFile], Error>) -> Void = { _ in }
+    var read: @MainActor ([SempFileSource]) -> Void = { _ in }
 
     // MARK: - Init
     init() {
@@ -171,13 +180,9 @@ final class SempAttachControl: NSButton, @MainActor NSServicesMenuRequestor {
     func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool { false }
 
     func readSelection(from pboard: NSPasteboard) -> Bool {
-        do {
-            let files = try SempFileIntake.read(pboard)
-            guard !files.isEmpty else { return false }
-            take(.success(files))
-        } catch {
-            take(.failure(error))
-        }
+        let sources = SempFileIntake.sources(pboard)
+        guard !sources.isEmpty else { return false }
+        read(sources)
         return true
     }
 }

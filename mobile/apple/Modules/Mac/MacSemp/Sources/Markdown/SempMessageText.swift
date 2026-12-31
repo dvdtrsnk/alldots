@@ -42,15 +42,15 @@ struct SempMessageText: View {
     }
 
     /// The page a link to an item opens, in the tenant of the card that knows it.
-    func destination(of link: SempLink) -> MacDestination {
-        .item(id: link.itemId, databaseKey: databaseKeys[link.itemId], spaceId: spaceIds[link.itemId])
+    func destination(of itemId: String) -> MacDestination {
+        .item(id: itemId, databaseKey: databaseKeys[itemId], spaceId: spaceIds[itemId])
     }
 
     private func open(_ url: URL) {
         if opensOnlyWeb {
             if url.scheme?.lowercased() == "https" { openURL(url) }
-        } else if let link = SempLink(url) {
-            navigator.visit(destination(of: link))
+        } else if let itemId = ItemLink.itemId(of: url) {
+            navigator.visit(destination(of: itemId))
         } else if url.isOpenableInAnswer {
             // An answer can quote a mail or a page of anybody, so no other scheme opens an app or a file.
             openURL(url)

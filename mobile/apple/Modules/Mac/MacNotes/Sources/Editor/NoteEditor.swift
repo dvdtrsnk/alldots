@@ -51,7 +51,10 @@ final class NoteEditor: NSObject, ObservableObject {
     private(set) var rows = NoteRows()
     private(set) var style = NoteStyle(bodySize: 15, scale: 1)
     /// The toggles closed in this editor.
-    private(set) var folded: Set<String> = []
+    var folds = NoteFolds()
+    /// The toggles drawn closed in the rows shown.
+    var closed: Set<String> = []
+    var isReviewShown = false
     /// The blocks selected as blocks, instead of text.
     var blockSelection: NoteBlockSelection? {
         didSet { if blockSelection != oldValue { blockSelectionChanged() } }
@@ -195,8 +198,8 @@ extension NoteEditor {
         caretRequest = state.caretRequest
         keepPlaces(in: state.blocks)
         shape.take(state.blocks)
-        if let caret, !folded.isEmpty { folded = shape.outline.revealing(caret.blockId, folded: folded) }
-        render(reviewed(shape.rows(folded: folded), state.review))
+        takeFolds(of: state, caret: caret, outline: shape.outline)
+        render(reviewed(shape.rows(folded: closed), state.review))
         revealFirstChange(state.review)
         if let caret { place(caret) } else { keepCaretOffSubpages() }
         // An edit of its own that leaves no caret keeps the keyboard; the editor then chooses the place itself.
@@ -223,14 +226,14 @@ extension NoteEditor {
         let ids = Set(blocks.map(\.id))
         let isSelected = blockSelection.map { ids.isSuperset(of: [$0.anchor, $0.head]) } ?? true
         let isMakingFound = typedAhead.map { ids.contains($0.blockId) } ?? true
-        guard !isSelected || !isMakingFound || !folded.isSubset(of: ids) else { return }
+        guard !isSelected || !isMakingFound || !folds.folded.isSubset(of: ids) else { return }
         let renamed = NoteBlockMatch.renamed(from: old, to: blocks)
         // A block the note already had is another line, not this one with a new id.
         if !isMakingFound, let line = typedAhead.flatMap({ renamed[$0.blockId] }),
            !old.contains(where: { $0.id == line }) {
             typedAhead?.blockId = line
         }
-        folded = Set(folded.compactMap { renamed[$0] })
+        folds.rename(renamed)
         if let selection = blockSelection {
             let anchor = renamed[selection.anchor]
             let head = renamed[selection.head]
@@ -255,13 +258,6 @@ extension NoteEditor {
         var state = state
         state.readOnly = true
         return state
-    }
-
-    func setFolded(_ folded: Set<String>) {
-        guard folded != self.folded else { return }
-        sendTyped()
-        self.folded = folded
-        showAgain()
     }
 
     /// The last typed text is written before the app ends. The owner of a note kept as text gets it as an effect, for

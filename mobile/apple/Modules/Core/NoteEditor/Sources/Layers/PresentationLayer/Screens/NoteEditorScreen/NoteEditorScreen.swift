@@ -22,7 +22,7 @@ struct NoteEditorScreen: View {
     @State private var link: NoteLinkDraft?
     @State private var confirmations = 0
     @State private var hasAppeared = false
-    @State private var folded: Set<String> = []
+    @State private var folding = NoteFolds()
     /// Counts the folds and unfolds the person makes, for their haptic.
     @State private var folds = 0
     @State private var keyboardHold = NoteKeyboardHold()
@@ -78,6 +78,7 @@ struct NoteEditorScreen: View {
                 // Selecting blocks ends typing: the note is either written in or worked on as blocks.
                 if selecting { viewModel.endEditing() }
             }
+            .onChange(of: state.review == nil) { _, gone in if gone { folding.endReview(); endEditingWhatIsHidden() } }
             .onChange(of: viewModel.canEdit) { _, canEdit in if !canEdit { stopWorking() } }
             .onChange(of: selectionKey, initial: true) { focus.selection = selectionActions }
             .onDisappear { focus.selection = nil; focus.formatting = nil }
@@ -145,8 +146,13 @@ private extension NoteEditorScreen {
         }
     }
 
+    var closedToggles: Set<String> {
+        folding.closed(review: state.review, outline: NoteOutline(state.blocks))
+    }
+
     var page: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let closed = closedToggles
+        return VStack(alignment: .leading, spacing: 0) {
             if viewModel.variant == .full {
                 NoteEditorHeader(
                     state: state,
@@ -160,16 +166,19 @@ private extension NoteEditorScreen {
             }
             if state.readOnly && viewModel.variant == .full { NoteReadOnlyNotice() }
             if let problem = state.problem { NoteProblemBanner(problem: problem) { viewModel.send(.dismissProblem) } }
-            ForEach(NoteFolding.visible(state.blocks, folded: folded)) { block in
-                slot(block).noteReviewMark(of: block.id, review: state.review, blocks: state.blocks)
-                if showsEmptyToggle(block) {
+            ForEach(NoteFolding.visible(state.blocks, folded: closed)) { block in
+                slot(block, closed: closed).noteReviewMark(of: block.id, review: state.review, blocks: state.blocks)
+                if !interaction.selecting,
+                   NoteFolding.showsEmptyRow(under: block, in: state.blocks, closed: closed) {
                     NoteEmptyToggleRow(block: block) { viewModel.typing(.addChild(blockId: block.id)) }
                 }
             }
                 .animation(.snappy(duration: 0.3), value: state.blocks.map(\.id))
-                .animation(.snappy(duration: 0.25), value: folded)
+                .animation(.snappy(duration: 0.25), value: closed)
             NoteReviewGhosts(review: state.review, blocks: state.blocks, before: nil)
-            if !interaction.selecting && viewModel.canEdit { tapBelow }
+            if !interaction.selecting && viewModel.canEdit {
+                NoteTapBelow(variant: viewModel.variant) { viewModel.send(.tapBelow) }
+            }
         }
         .padding(.horizontal, viewModel.variant == .full ? Theme.Spacing.medium : 0)
     }
@@ -179,13 +188,7 @@ private extension NoteEditorScreen {
         return viewModel.editingBlockId == nil ? nil : "noteEditor.hint.editing"
     }
 
-    func showsEmptyToggle(_ block: NoteEditorBlock) -> Bool {
-        guard NoteFolding.folds(block), !folded.contains(block.id), !interaction.selecting,
-              let index = state.blocks.firstIndex(where: { $0.id == block.id }) else { return false }
-        return NoteFolding.isEmpty(at: index, in: state.blocks)
-    }
-
-    func slot(_ block: NoteEditorBlock) -> some View {
+    func slot(_ block: NoteEditorBlock, closed: Set<String>) -> some View {
         NoteBlockSlot(
             block: block,
             presentation: presentation(of: block),
@@ -208,7 +211,7 @@ private extension NoteEditorScreen {
             onHoldEnded: { perform(interaction.holdEnded(in: state.blocks)) },
             onCancelled: { interaction.cancelled() },
             onToggle: { interaction.toggle(block.id) },
-            row: { row(block) }
+            row: { row(block, isFolded: closed.contains(block.id)) }
         )
         .transition(.identity)
     }
@@ -223,12 +226,12 @@ private extension NoteEditorScreen {
         )
     }
 
-    func row(_ block: NoteEditorBlock) -> some View {
+    func row(_ block: NoteEditorBlock, isFolded: Bool) -> some View {
         NoteBlockRow(
             block: block,
             isEditing: viewModel.editingBlockId == block.id,
             isOnlyBlock: state.blocks.count == 1,
-            isFolded: folded.contains(block.id),
+            isFolded: isFolded,
             caretTarget: viewModel.caretTarget,
             pendingMark: viewModel.pendingMark?.mark,
             onBeginEditing: { viewModel.beginEditing(block.id, at: $0) },
@@ -264,16 +267,6 @@ private extension NoteEditorScreen {
             NoteDragPreview(block: first, count: drag.blockIds.count, width: interaction.visible.width)
                 .offset(y: drag.location.y - (interaction.rowFrames[first.id]?.height ?? 44) / 2)
         }
-    }
-
-    var tapBelow: some View {
-        Color.clear
-            .frame(maxWidth: .infinity, minHeight: viewModel.variant == .full ? 160 : 44)
-            .contentShape(Rectangle())
-            .onTapGesture { viewModel.send(.tapBelow) }
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(Text("noteEditor.tapBelow", bundle: .module))
-            .accessibilityIdentifier(NoteEditorIdentifiers.tapBelow)
     }
 
     /// What the selection panel shows changes with these.
@@ -358,7 +351,7 @@ private extension NoteEditorScreen {
     /// Typing, with Enter told whether its block is a closed toggle.
     func typing(_ typing: NoteEditorTyping) {
         if case .enter(let blockId, let offset, _) = typing {
-            viewModel.typing(.enter(blockId: blockId, offset: offset, folded: folded.contains(blockId)))
+            viewModel.typing(.enter(blockId: blockId, offset: offset, folded: closedToggles.contains(blockId)))
         } else {
             viewModel.typing(typing)
         }
@@ -367,18 +360,22 @@ private extension NoteEditorScreen {
     /// Opens or closes a toggle; closing it ends the editing of a block it hides.
     func fold(_ blockId: String) {
         folds += 1
-        if folded.remove(blockId) != nil { return }
-        folded.insert(blockId)
+        let closes = !closedToggles.contains(blockId)
+        folding.set([blockId], closed: closes, reviewing: state.review != nil)
+        if closes { endEditingWhatIsHidden() }
+    }
+
+    func endEditingWhatIsHidden() {
         if let editing = viewModel.editingBlockId,
-           !NoteFolding.visible(state.blocks, folded: folded).contains(where: { $0.id == editing }) {
+           !NoteFolding.visible(state.blocks, folded: closedToggles).contains(where: { $0.id == editing }) {
             viewModel.endEditing()
         }
     }
 
     /// A block that gets edited is never hidden: the toggles over it open.
     func reveal(_ blockId: String?) {
-        guard let blockId, !folded.isEmpty else { return }
-        folded = NoteFolding.revealing(blockId, in: state.blocks, folded: folded)
+        guard let blockId, !folding.folded.isEmpty else { return }
+        folding.reveal(blockId, outline: NoteOutline(state.blocks), closed: closedToggles)
     }
 
     func openLink() {

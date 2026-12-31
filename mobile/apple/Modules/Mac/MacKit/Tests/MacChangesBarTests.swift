@@ -45,6 +45,16 @@ final class MacChangesBarTests: XCTestCase {
         }
     }
 
+    func testTheListSaysHowManyPropertiesItLeavesOutInBothLanguages() throws {
+        for (language, more) in [("en", "and 2 more"), ("cs", "a další: 2")] {
+            let path = try XCTUnwrap(Bundle.module.path(forResource: language, ofType: "lproj"), language)
+            let bundle = try XCTUnwrap(Bundle(path: path))
+
+            XCTAssertNil(MacChangesBar.moreFields(6, bundle: bundle), language)
+            XCTAssertEqual(MacChangesBar.moreFields(8, bundle: bundle), more, language)
+        }
+    }
+
     func testTheBarStandsOnlyOverTheMarkedPage() async throws {
         for (shown, stands) in [("i", true), ("other", false)] {
             let state = SempReviewState(phase: .ready, itemId: "i", canRevert: true)
