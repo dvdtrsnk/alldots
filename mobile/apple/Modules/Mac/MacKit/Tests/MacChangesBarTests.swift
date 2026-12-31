@@ -32,10 +32,8 @@ final class MacChangesBarTests: XCTestCase {
 
         private(set) var state = SempReviewState(phase: .ready, itemId: "i", canRevert: true)
         private(set) var actions: [SempReviewAction] = []
-        private(set) var observations = 0
 
         func states() -> AsyncStream<SempReviewState> {
-            observations += 1
             let state = state
             return AsyncStream { $0.yield(state) }
         }
