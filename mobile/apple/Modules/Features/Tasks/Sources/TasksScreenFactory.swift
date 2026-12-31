@@ -7,6 +7,9 @@ import SwiftUI
 @MainActor
 public enum TasksScreenFactory {
 
+    /// Asked before a sheet closes on the person's word: it runs `close` at once or once the person agreed, or never.
+    public typealias ClosingCheck = @MainActor (_ close: @escaping @MainActor () -> Void) -> Void
+
     // MARK: - Screens
     /// The Tasks screen. Every start of it (today, the tasks of a project) is the same screen over a model that was
     /// made for that start. `makeMembers` makes the model of the member picker of a shared project's tenant.
@@ -58,7 +61,8 @@ public enum TasksScreenFactory {
     }
 
     /// The Podrobnosti sheet of an event that the app shows beside another page of the event: `principal`, the switch
-    /// between the two, stands in the middle of the bar in place of the title.
+    /// between the two, stands in the middle of the bar in place of the title. `askingBeforeClosing` is asked before the
+    /// sheet's buttons save or close anything, and before an attendee's person closes it.
     public static func details<Principal: View>(
         kind: ItemKind,
         itemId: String,
@@ -66,14 +70,16 @@ public enum TasksScreenFactory {
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
         pickers: ItemDetailsPickers,
         router: any ItemDetailsRouting,
-        principal: Principal
+        principal: Principal,
+        askingBeforeClosing: @escaping ClosingCheck
     ) -> some View {
         ItemDetailsScreen(
             viewModel: ItemDetailsViewModel(model: makeModel(), router: router, kind: kind, sheetId: itemId),
             makeNote: makeNote,
             makeInvitees: pickers.invitees,
             makeMembers: pickers.members,
-            principal: principal
+            principal: principal,
+            askingBeforeClosing: askingBeforeClosing
         )
     }
 }

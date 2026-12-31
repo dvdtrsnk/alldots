@@ -658,7 +658,8 @@ async function foldReturnedCopies(
     pageCopies: new Set(pageCopies.values()),
   });
 
-  // A subpage copy that stays behind is its original to whoever names it; a copied file folds only as it was copied.
+  // A subpage copy that stays behind is its original to whoever names it; a copied file folds only as it was copied and
+  // with nothing recorded about it.
   const originalsOfPages = await originalsStillThere(
     client,
     new Map([...pageCopies].filter(([, copy]) => dropped.has(copy))),
@@ -669,7 +670,7 @@ async function foldReturnedCopies(
   const written = new Map(content.items.map((item) => [item.id, item.properties]));
   for (const item of items) {
     const file = files.get(item.id);
-    if (file === undefined) continue;
+    if (file === undefined || content.recordedIds.has(item.id)) continue;
     const properties = written.get(item.id) ?? item.properties;
     if (isAsCopied(properties, item.removed, made.get(item.id))) folded.originals.set(item.id, file);
   }
