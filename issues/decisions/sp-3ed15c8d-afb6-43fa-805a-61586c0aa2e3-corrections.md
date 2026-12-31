@@ -69,8 +69,85 @@ Exact changes:
 
 - *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883 `````
 
+## Two leaks of v0.2.0 that are a gate of the release (2026-12-31, request 216)
+
+**Question.** The last pass found two leaks in mail rows that v0.2.0 may have left on production. G1-3: a conversation v0.2.0 linked because somebody answered in it goes on being shared, and private mail that arrives later is shown to the members. G1-4: mail of a member's second conversation, taken out on v0.2.0, can still be in the project, and a later move shows it to new people. The rule for findings of step 3 would make each an issue that blocks this one. What becomes of them?
+
+**Rejected.** An issue for each: the code of this program makes no such rows, so only a change of stored data could repair them, and stored data of production is frozen without the owner's word. Naming them among the known limits alone: a leak of private mail would then be released with nobody having looked whether it is there.
+
+**Decision and reason.** They are a gate of the release. The summary and the final pull request name both with their count queries, which only read. Whoever carries out the release on the owner's word counts both before the deploy of production, and a count above 0 stops the release until the owner has decided what happens to these rows. Until both counts are 0 or the owner has decided, nobody else is invited on production. Nobody has looked at production yet, so whether it has such rows is not known. This is the controller's decision, not a consent of the owner. The proofs come with the record of the last pass, `issues/decisions/sp-3ed15c8d-afb6-43fa-805a-61586c0aa2e3.md`, which this issue's thread lands.
+
+**The counts.** They need a role that bypasses row-level security; an ordinary role answers 0 without a warning. Neither was run on production or on a copy of it. On a new database of the baseline both ran and answered 0, and with prepared rows each counted the row it is for and not its counterpart (an earlier or removed source; a conversation that is still added).
+
+G1-3, the conversations that go on being shared and the people who answered. It counts too many: a conversation added on purpose after an answer looks the same. It misses those of a project that was moved into another shared project since.
+
+```sql
+SELECT count(DISTINCT (s.tenant_id, s.thread_id, s.user_id, s.source_thread_id, s.project_item_id)) AS sources, count(DISTINCT s.user_id) AS senders
+FROM mail_drafts d
+JOIN mail_message_meta m ON m.tenant_id = d.tenant_id AND m.item_id = d.email_item_id
+JOIN mail_threads pt ON pt.tenant_id = m.tenant_id AND pt.id = m.thread_id
+JOIN personal_space_links l ON l.tenant_id = d.tenant_id AND l.item_a = pt.item_id AND l.database_key = 'threads'
+  AND l.relation_key = 'project' AND l.item_b_tenant_id = d.reply_to_space_id
+JOIN shared_mail_sources s ON s.tenant_id = l.item_b_tenant_id AND s.project_item_id = l.item_b AND s.removed_at IS NULL
+  AND s.source_thread_id <> s.thread_id AND s.added_at >= d.sent_at
+LEFT JOIN mail_thread_aliases a ON a.tenant_id = d.tenant_id AND a.from_thread_id = s.source_thread_id
+WHERE d.sent_at IS NOT NULL AND d.mode <> 'forward' AND COALESCE(a.to_thread_id, s.source_thread_id) = m.thread_id;
+```
+
+G1-4, the messages that were taken out and are still in a project. It misses a message whose original was deleted for good in the member's own mailbox.
+
+```sql
+WITH c AS (
+  SELECT x.tenant_id, x.email_id,
+         x.source_email_id <> x.email_id AND pm.thread_id IS NOT NULL
+         AND EXISTS (SELECT 1 FROM shared_mail_sources o WHERE o.tenant_id = x.tenant_id AND o.thread_id = k.thread_id
+               AND o.user_id = x.user_id AND o.removed_at IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM shared_mail_sources s
+               LEFT JOIN mail_thread_aliases a ON a.tenant_id = pm.tenant_id AND a.from_thread_id = s.source_thread_id
+               WHERE s.tenant_id = x.tenant_id AND s.thread_id = k.thread_id AND s.user_id = x.user_id
+                 AND COALESCE(a.to_thread_id, s.source_thread_id) = pm.thread_id) AS orphan
+  FROM shared_mail_messages x
+  JOIN mail_message_meta k ON k.tenant_id = x.tenant_id AND k.item_id = x.email_id
+  LEFT JOIN mail_message_meta pm ON pm.item_id = x.source_email_id AND pm.tenant_id <> x.tenant_id)
+SELECT count(*) AS messages
+FROM (SELECT tenant_id, email_id FROM c GROUP BY tenant_id, email_id HAVING bool_and(orphan)) q;
+```
+
+**Exact changes**
+
+- Task, step 3: ````` it is no new finding and does not stop this issue. A finding the rule makes an issue is written, ````` became ````` it is no new finding and does not stop this issue. Two findings about mail rows that v0.2.0 may have left on production do not become issues either, though they are leaks: G1-3, a conversation v0.2.0 linked to a shared project because somebody answered in it goes on being shared, so private mail that arrives later is shown to the members; and G1-4, mail of a member's second conversation that was taken out on v0.2.0 can still be in the project, and a later move shows it to new people. The code of this program makes no such rows, and stored data of production is changed only on the owner's word. They are a gate of the release and not only a limit: the summary and the final pull request name both, each with its count query from `issues/decisions/sp-3ed15c8d-afb6-43fa-805a-61586c0aa2e3-corrections.md`, which only reads. This thread does not look at production; it writes the gate into the summary as a condition of the deploy. Whoever carries out the release on the owner's word counts both before the deploy of production. A count above 0 stops the release until the owner has decided what happens to these rows. Until both counts are 0 or the owner has decided, nobody else is invited on production; the summary says this to the owner. A finding the rule makes an issue is written, `````
+- Acceptance criteria, the second: ````` which names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open beside it while it is. ````` became ````` which names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open beside it while it is, and G1-3 and G1-4 as a gate of the release. `````
+- Acceptance criteria, the third: ````` It names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open while it is, not as a limit. ````` became ````` It names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open while it is, not as a limit, and G1-3 and G1-4 as a gate of the release, each with its count query. `````
+
+## Blocked by two more findings of the last pass (2026-12-31, request 217)
+
+**Question.** The second reading of the last pass found that the export of a shared project holds the pages that moved to another one, and that a restored backup can erase a project whose sharing ended after it. What waits for their repair?
+
+**Rejected.** Listing them among the known limits: the first shows a person what they may not open, the second loses a project without telling anybody.
+
+**Decision.** sp-d4cf0194-a2c9-4dbf-8855-082856a7db95 (31/32) and sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c (32/32) repair them, and this issue waits for both. Neither waits for the other.
+
+Exact changes:
+
+- *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883 ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c `````
+
+## Blocked by the last two findings of the last pass (2026-12-31, requests 218 and 219)
+
+**Question.** The last pass also found a sharing its owner can never end, because a copied recording was imported again, and a recording that is lost when its screen is closed before it is saved. What waits for their repair?
+
+**Rejected.** Listing them among the known limits: the first keeps an owner from what only they may do and does not say why, the second loses the only copy of a recording without a question.
+
+**Decision.** sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0 (33/33) and sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407 (34/34) repair them, and this issue waits for both. Neither waits for the other, nor for 31/32 or 32/32.
+
+Exact changes:
+
+- *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407 `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
 Actor of *Blocked by the two findings of the last pass*: the same, 2026-12-30.
 Actor of *Blocked by the leak the trial found*: the same, 2026-12-31.
+Actor of *Two leaks of v0.2.0 that are a gate of the release*: the same, 2026-12-31.
+Actor of *Blocked by two more findings of the last pass*: the same, 2026-12-31.
+Actor of *Blocked by the last two findings of the last pass*: the same, 2026-12-31.

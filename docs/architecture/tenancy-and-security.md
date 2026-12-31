@@ -419,8 +419,8 @@ a project is (`projectTransfer/itemSet.ts`), loses its former projects and gets 
 are assigned to the person who moves it, and a copy the space already has of a person, a company or a file of the same
 original is used and keeps its `base`. On the way out what moves is taken and brought as a return does for a whole space, restricted to the set, and the space
 lives on (`projectTransfer/moveItemOut.ts`): the tasks lose their assignees, the copies of people and companies stay and
-the items are linked to their originals, a copied file or page folds into the one the person has, an edge to something
-that stays becomes a pointer of theirs, and a page leaves a detached document and a `document` row of `moved_ids` behind.
+the items are linked to their originals, a copied page folds into the one the person has, and so does a copied file
+nobody changed or used as a recording, an edge to something that stays becomes a pointer of theirs, and a page leaves a detached document and a `document` row of `moved_ids` behind.
 Between two shared projects (`projectTransfer/moveItemBetween.ts`) the source gives the set as on the way out, what the
 person keeps about it is re-keyed to the target in their personal tenant, and the target takes it with the person's own
 values and habits; what other members keep for themselves does not cross. The target gets only the present content of
@@ -460,7 +460,9 @@ The move makes the space `deleting`, which answers them as a space that does not
 - **What comes back.** A copy of a person or a company folds into its original with what a member changed in it, told
   by the value the copy last took, or was being given by a run that has not confirmed: an empty field is filled, and a value that differs is written to a returned page
   under the original, named after the project, except a last contact, of which the later date holds. That page also gets
-  what was written on the copy's page and subpages; the original's own document is not written. A pointer becomes an edge again, or stays when its other end is in
+  what was written on the copy's page and subpages; the original's own document is not written. A copied file folds into
+  its original while its values are the ones it was made with and it has no recording request, checkpoint or open job
+  of a transcription; any other is a file of its own. A pointer becomes an edge again, or stays when its other end is in
   another space, its relation has no room or the guard of the task or project tree refuses the edge. Where the pointer
   set another place for an item the space keeps under its root, the pointer's edge takes the place of the root's. The areas of
   returned projects come from the owner's places, deleted in the same commit. The shared project's parent comes back
@@ -495,9 +497,10 @@ hides.
 
 - `GET /api/projects/:id/sharing` answers the state: `none`, `preparing`, `shared`, `ending` or `failed`, read from the
   last transfer of the project or of its space. A subproject of a shared project answers the state of its root. A member
-  who is not the owner is answered `shared` until the project is gone. The reason and the Events of a `failed` state are
-  read anew for each answer; the Events of a failed return and their accounts are told only to the member the return is
-  for, another owner is told none of them. A return that is `settling` or `done` answers `none`.
+  who is not the owner is answered `shared` until the project is gone. The Events of a `failed` state and the reason
+  they give are read anew for each answer, and only a full disk (`storageFull`) is told from the code the transfer ended
+  with; the Events of a failed return and their accounts are told only to the member the return is for, another owner is
+  told none of them. A return that is `settling` or `done` answers `none`.
 - `GET /api/projects/:id/sharing/preview` answers what a share would move, copy and leave behind, or why the project
   cannot be shared now, counted from the set the move forms. It is for the owner, and changes nothing. It counts nothing
   that a disabled app module hides, and names a subproject shared on its own only to a member of its space. A number
@@ -882,8 +885,11 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   (`write`), `GET /api/blobs/:id` and `GET /api/schema` (`read`), notification visits (`read`), the approval request
   and run paths above, the four MCP tool routes of the project's AGENT page and the download of an export (`owner`). The
   export routes (`POST` and `GET /api/account/exports` and `GET /api/account/exports/:id/download`) are `owner`; the rest
-  of `/api/account` is personal only. Every other path in the space
-  form, the remaining bespoke listeners and personal-only routes included, answers 404 `not_found`, also for a member. A segment that is no canonical UUID answers the same 404.
+  of `/api/account` is personal only. The move of a single item (`POST /api/items/:id/move-to-project`, `write`), the
+  changes since a cursor (`GET /api/sync/changes`), the bindings of an Event (`GET /api/events/:id/bindings`) and the
+  reminders (`GET /api/calendar/reminders`, all three `read`) serve the space form too. Every other path in the space
+  form, the remaining bespoke listeners and personal-only routes included, answers 404 `not_found`, also for a member. A
+  segment that is no canonical UUID answers the same 404.
 - **Session only.** A space-scoped path accepts a session. An MCP run credential presented as the bearer token, which
   the page Markdown insert and replace listeners accept in the personal form, answers the same 404 on every space-scoped
   path.
@@ -1516,8 +1522,10 @@ decides what is pushed is always their own, read in their personal tenant.
 - Of a space it exports the tables `SPACE_EXPORT_TABLES` (`tenancy/spaceExportTables.ts`) names as exported. Every tenant
   table is in exactly one class there, and `tenantExport.test.ts` fails for one without a class. The shared content of
   the space is exported whole, but for the health record copies of everybody except the requester, which are left out
-  with their documents, blobs, edges and the options only they use. Of `member_property_values` the archive holds the
-  rows of the member who requested it, without `copied_from`, and of `task_habits` the requester's rows.
+  with their documents, blobs, edges and the options only they use. Documents without an item are left out with their
+  content: the page of an item that moved to another shared project, and the pages a transfer prepares. Of
+  `member_property_values` the archive holds the rows of the member who requested it, without `copied_from`, and of
+  `task_habits` the requester's rows.
   Left out are what is addressed to one member (notifications, preferences, problems), the owner's agent work (run
   steps, Semp threads, approval requests, grants, AI calls), secrets, technical state and the tables only a personal
   tenant writes. The properties a module withholds from the other members (`registerSpaceOwnerOnlyProperties`) are
@@ -1688,7 +1696,9 @@ decides what is pushed is always their own, read in their personal tenant.
   spaces the way the account deletion does. An owner's membership is left to the space's own ledger entry: the
   personal tenant is `refused` as `spaceOwned` while the user still owns an `active` or `provisioning` space, and
   replaying the space first lets the rerun mark it. A refused tenant is left unchanged, its user's memberships
-  included. The purge of the personal tenant waits for the space.
+  included. The purge of the personal tenant waits for the space. The ledger of the Docker host names no space
+  that ended by a return while the account that got the project back exists: ending a sharing deletes nothing a person asked to have deleted, while a snapshot
+  made before it holds the project in that space alone, so replaying the space would erase the project.
 
 ### Backup restore
 
@@ -1701,7 +1711,10 @@ scheduled. `deploy/README.md` and its restore scripts are not used in production
   has none, and the deploy's `db-roles` sets them through `\getenv`, never through argv.
 - Services, workers and the backup timer stay offline throughout the restore, key import and deletion
   replay. The operator starts them as the runbook's last step, only after every step before it has
-  succeeded; any refusal (`lastAdmin`, `unexpectedStatus`) keeps them offline.
+  succeeded; any refusal (`lastAdmin`, `unexpectedStatus`, `spaceOwned`) keeps them offline.
+- Before the replay the operator checks the ledger against the restored database (step 4 of the runbook),
+  because it can name a space whose project is alive. The operator stops and asks the owner of the product
+  where a listed space has no active owner or a handover after the snapshot cannot be ruled out.
 - Key import takes only the newest key dump, which the operator selects explicitly. It never searches
   older snapshots, decrypts or rewraps.
   - The checksums of both artifacts are verified first. The cluster's superuser, which restores the

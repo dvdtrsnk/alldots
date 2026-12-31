@@ -11,6 +11,12 @@
 # The wrapped tenant keys have their own short retention because deleting a key is what makes a
 # deleted account's secrets unreadable. Any failure exits non-zero, leaves last-success as it was
 # and removes nothing that is complete.
+#
+# tenant-deletions.ledger names the tenants a restore deletes again. It leaves out a space whose
+# project went back to its owner: ending a sharing deletes nothing a person asked to have deleted,
+# and replaying such a space on an older snapshot, where the project still lives in it, would erase
+# the project. The row of the return goes only with the account of its owner, and the space is
+# named again from then on.
 set -euo pipefail
 umask 077
 
@@ -80,7 +86,10 @@ in_postgres pg_dumpall --roles-only --no-role-passwords >"$partial/snapshot/role
 # After the main dump: keys are only created or deleted, so every credential in it has its key here.
 in_postgres pg_dump --format=custom --data-only --table=public.tenant_keys >"$partial/keys/tenant-keys.dump"
 in_postgres psql --no-psqlrc --tuples-only --no-align --set=ON_ERROR_STOP=1 \
-  --command='SELECT tenant_id FROM public.tenant_deletions ORDER BY completed_at, tenant_id' \
+  --command="SELECT d.tenant_id FROM public.tenant_deletions d
+    WHERE NOT EXISTS (SELECT 1 FROM public.project_transfers t
+      WHERE t.space_tenant_id = d.tenant_id AND t.direction = 'return' AND t.state IN ('settling', 'done'))
+    ORDER BY d.completed_at, d.tenant_id" \
   </dev/null >"$partial/keys/tenant-deletions.ledger"
 copy_blobs files
 copy_blobs mail-attachments

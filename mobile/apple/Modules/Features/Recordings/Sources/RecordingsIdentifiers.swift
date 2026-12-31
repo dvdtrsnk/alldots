@@ -3,6 +3,7 @@ enum RecordingsIdentifiers {
 
     static let recordingsScreen = "recordings.screen"
     static let unavailable = "recordings.unavailable"
+    static let back = "recordings.back"
     static let recordingRowPrefix = "recordings.row."
     static let importButton = "recordings.import"
     static let record = "recorder.record"

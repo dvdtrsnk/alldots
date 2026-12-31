@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,7 +77,14 @@ import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { projectAgentGuidanceVersionStore } from "../projectAgentGuidanceVersionStore.js";
 import { createSeededSpace, endSpace } from "../testSupport/spaceFixtures.js";
 import { createProjectTreeWorld } from "../testSupport/projectTreeFixtures.js";
-import { runTransferStrictly } from "../testSupport/projectTransferFixtures.js";
+import {
+  runTransfer,
+  runTransferStrictly,
+  startShare,
+  STEPS_WITH_WAITING_MOVE,
+  type ShareOwner,
+} from "../testSupport/projectTransferFixtures.js";
+import { endShare, shareWithEditor } from "../testSupport/projectReturnFixtures.js";
 
 const PASSWORD = "s3cret-password";
 const IP = "10.1.2.3";
@@ -1686,6 +1693,197 @@ describe("deleting spaces and the accounts of their members", () => {
   });
 
   describe("replaying deletions", () => {
+    const deployFile = (path: string): string =>
+      readFileSync(new URL(`../../../../../deploy/docker/${path}`, import.meta.url), "utf8");
+
+    /** The ledger as the backup of the Docker host writes it. */
+    async function ledgerOfBackup(): Promise<string[]> {
+      const query = /--command=(['"])(SELECT[\s\S]*?)\1/.exec(deployFile("host/alldots-backup"))?.[2];
+      if (!query?.includes("tenant_deletions")) throw new Error("the backup script has no ledger query");
+      // The backup runs it as the cluster's superuser, which row-level security does not reach.
+      const { rows } = await adminPool.query<{ tenant_id: string }>(query);
+      return rows.map((row) => row.tenant_id);
+    }
+
+    /** Every tombstone, as a ledger written by the script without the exception names them. */
+    async function everyTombstone(): Promise<string[]> {
+      const { rows } = await adminPool.query<{ tenant_id: string }>(
+        "SELECT tenant_id FROM tenant_deletions ORDER BY completed_at, tenant_id",
+      );
+      return rows.map((row) => row.tenant_id);
+    }
+
+    async function newProjectOwner(): Promise<Member & ShareOwner> {
+      const member = await newMember();
+      return { ...member, world: await createProjectTreeWorld(pool, member.tenantId) };
+    }
+
+    /** A project that was shared and has an editor; `owner` owns its space. */
+    async function sharedProject() {
+      const owner = await newProjectOwner();
+      const editor = await newProjectOwner();
+      const projectId = await owner.world.newProject({ name: "Garden" });
+      const { spaceId } = await shareWithEditor(adminPool, pool, owner, projectId, editor);
+      return { owner, editor, projectId, spaceId };
+    }
+
+    /** The sharing ends: the project goes home to `owner` and its space is purged. */
+    async function endSharing(owner: ShareOwner, projectId: string): Promise<void> {
+      const transfer = await endShare(pool, owner, projectId);
+      await runTransferStrictly(pool, transfer.id);
+      await purge();
+    }
+
+    const handOver = (spaceId: string, from: Member, to: Member): Promise<void> =>
+      asSystem(() => transferSpaceOwnership(pool, { spaceId, actorUserId: from.userId, newOwnerUserId: to.userId }));
+
+    const projectRows = (projectId: string): Promise<number> =>
+      scalar("SELECT count(*) AS n FROM items WHERE id = $1", [projectId]);
+
+    it("leaves the space of a project that went back to its owner out of the ledger", async () => {
+      const { owner, projectId, spaceId } = await sharedProject();
+
+      await endSharing(owner, projectId);
+
+      expect(await tombstoned(spaceId)).toBe(true);
+      expect(await ledgerOfBackup()).toEqual([]);
+    });
+
+    it("keeps an account that owned a shared project alone, and its space, in the ledger", async () => {
+      const { owner, editor, spaceId } = await sharedProject();
+      await asSystem(() => leaveSpace(pool, spaceId, editor.userId));
+
+      await deleteWithPassword(owner);
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([spaceId, owner.tenantId]);
+    });
+
+    it("keeps an account without a space in the ledger", async () => {
+      const member = await newMember();
+
+      await deleteWithPassword(member);
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([member.tenantId]);
+    });
+
+    it("keeps a space whose sharing failed before the project moved in the ledger", async () => {
+      const owner = await newProjectOwner();
+      const projectId = await owner.world.newProject({ name: "Garden" });
+      const transfer = await startShare(pool, owner, projectId);
+      await owner.world.run(() => owner.world.cp.softDeleteItem(owner.world.projectsDatabaseId, projectId));
+      await runTransfer(pool, transfer.id, STEPS_WITH_WAITING_MOVE);
+
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([transfer.spaceTenantId]);
+    });
+
+    it("names the space again once the account that got its project back is deleted", async () => {
+      const { owner, projectId, spaceId } = await sharedProject();
+      await endSharing(owner, projectId);
+
+      await deleteWithPassword(owner);
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([spaceId, owner.tenantId]);
+    });
+
+    it("erases a shared project when an older backup replays the id of its space", async () => {
+      const { projectId, spaceId } = await sharedProject();
+      expect(await projectRows(projectId)).toBe(1);
+
+      await replayTenantDeletions(pool, [spaceId]);
+      await purge();
+
+      expect(await projectRows(projectId)).toBe(0);
+    });
+
+    it("names the space and the new owner of a handed over project that was returned and deleted", async () => {
+      const { owner, editor, projectId, spaceId } = await sharedProject();
+      await handOver(spaceId, owner, editor);
+      await endSharing(editor, projectId);
+
+      await deleteWithPassword(editor);
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([spaceId, editor.tenantId]);
+    });
+
+    it("names a returned space again when its project lives in a later space another person owns", async () => {
+      const { owner, editor, projectId, spaceId } = await sharedProject();
+      await endSharing(owner, projectId);
+      const later = await shareWithEditor(adminPool, pool, owner, projectId, editor);
+      await handOver(later.spaceId, owner, editor);
+
+      await deleteWithPassword(owner);
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([spaceId, owner.tenantId]);
+      expect(await projectRows(projectId)).toBe(1);
+    });
+
+    it("leaves out the space of a handed over project whose former owner was deleted before the return", async () => {
+      const { owner, editor, projectId, spaceId } = await sharedProject();
+      await handOver(spaceId, owner, editor);
+      await deleteWithPassword(owner);
+      await purge();
+      await endSharing(editor, projectId);
+
+      expect(await ledgerOfBackup()).toEqual([owner.tenantId]);
+      expect(await everyTombstone()).toEqual([owner.tenantId, spaceId]);
+
+      // The same ledger, written without the exception, replayed where the project is not handed over yet.
+      const snapshot = await sharedProject();
+      const result = await replayTenantDeletions(pool, [snapshot.owner.tenantId, snapshot.spaceId]);
+
+      expect(result.refused).toEqual([{ tenantId: snapshot.owner.tenantId, reason: "spaceOwned" }]);
+      expect(result.marked).toEqual([snapshot.spaceId]);
+    });
+
+    it("lets the runbook tell a returned project from a deleted one before the replay", async () => {
+      const restoring = deployFile("README.md").split("\n## Restoring\n")[1];
+      const statement = /<<'SQL'\n([\s\S]*?)\n *SQL\n/.exec(restoring ?? "")?.[1];
+      if (!statement?.includes(":'ledger'")) throw new Error("the runbook has no statement");
+      const returned = await sharedProject();
+      const deleted = await sharedProject();
+      const bare = await createSeededSpace(pool, { ownerUserId: returned.owner.userId, name: "No project" });
+      const unknown = randomUUID();
+      const ledger = [returned.spaceId, deleted.spaceId, deleted.owner.tenantId, bare, unknown];
+
+      const { rows } = await adminPool.query<{ space: string; owner_tenant: string; owner: string }>(
+        statement.replace(":'ledger'", "$1"),
+        [ledger.join("\n")],
+      );
+
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          { space: returned.spaceId, owner_tenant: returned.owner.tenantId, owner: "not in the ledger" },
+          { space: deleted.spaceId, owner_tenant: deleted.owner.tenantId, owner: "in the ledger" },
+        ]),
+      );
+
+      const takenOut = rows.filter((row) => row.owner === "not in the ledger").map((row) => row.space);
+      const result = await replayTenantDeletions(
+        pool,
+        ledger.filter((id) => !takenOut.includes(id)),
+      );
+      await purge();
+
+      expect(result).toEqual({
+        marked: [deleted.spaceId, deleted.owner.tenantId, bare],
+        alreadyDeleting: [],
+        absent: [unknown],
+        refused: [],
+      });
+      expect(await projectRows(returned.projectId)).toBe(1);
+      expect(await statusOf(returned.spaceId)).toBe("active");
+      expect(await projectRows(deleted.projectId)).toBe(0);
+      expect(await userExists(deleted.owner)).toBe(false);
+    });
+
     it("marks a space and ends the memberships of a replayed account", async () => {
       const owner = await newMember();
       const member = await newMember();

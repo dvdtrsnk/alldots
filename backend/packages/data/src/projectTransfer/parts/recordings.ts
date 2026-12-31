@@ -49,6 +49,8 @@ const CROSSING_KEYS = [
 /** The keys that quote other events and people of the owner. */
 const PARKED_KEYS = [TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY, TRANSCRIPTION_EVENT_RECOMMENDATION_COMPUTED_KEY];
 
+const ids = (rows: readonly { id: string }[]): string[] => rows.map((row) => row.id);
+
 /**
  * The transcripts that belong to the project because one of `itemIds` does, a project's own and those of an event that
  * have no project, with their recordings; and the recordings not transcribed yet that were uploaded to them.
@@ -87,7 +89,7 @@ async function relatedRecordings(
                                 AND transcript.properties->>'link' = 'alldots://items/' || file.id::text))`,
     [itemIds, requireDatabaseId(schema, FILES_MODULE_ID), sources, transcriptsDatabaseId],
   );
-  return [...transcripts, ...files].map((row) => row.id);
+  return ids([...transcripts, ...files]);
 }
 
 interface Computed {
@@ -131,6 +133,19 @@ async function isYoungerThanTheWait(client: PoolClient, transferId: string): Pro
     [transferId, RUNNING_WAIT_MINUTES],
   );
   return rows[0]?.young === true;
+}
+
+/** Of the items, those something was recorded about: a request, a checkpoint that crosses or an open job. */
+export async function listRecordedItemIds(client: PoolClient, itemIds: readonly string[]): Promise<Set<string>> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND computed ?| $2::text[]
+     UNION
+     SELECT file_item_id FROM recording_requests
+      WHERE tenant_id = app_tenant_default() AND file_item_id = ANY($1::uuid[])`,
+    [itemIds, CROSSING_KEYS],
+  );
+  const jobs = await listOpenTranscriptionJobs(client, itemIds);
+  return new Set([...ids(rows), ...jobs.map((job) => job.fileItemId)]);
 }
 
 const pick = (computed: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> =>
