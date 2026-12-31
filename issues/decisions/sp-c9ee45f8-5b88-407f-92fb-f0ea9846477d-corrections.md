@@ -178,6 +178,20 @@ Exact changes:
 - *The first acceptance criterion*: ````` with the commit, the build and the names of the pictures of both sides, and for a repeat whose ordinary content was prepared by requests, that it was and that the rest was done on the screens. ````` became ````` with the commit and the build it was walked on, in the line or in the record's list of builds, and with the names of the pictures of both sides where the step has a screen. For a repeat whose content was prepared by requests, it says what was prepared and that the rest was done on the screens. `````
 - *The third acceptance criterion*: ````` and the two cells it shows by requests, ````` became ````` and the two things it shows by requests, `````
 
+## The table on the iPhone and on the Mac (2026-12-31, request 215)
+
+**Question.** Must every cell of the table be walked on both devices, and does the text fit what the walk found of a subpage and of a project's own collection?
+
+**Rejected.** Another walk of the cells seen on the iPhones only: the Mac draws them through the same shared layer.
+
+**Decision.** Every row is walked on the iPhones as A and as B, and on the Mac, as A and then as B, the screens that show the project's objects to both people. A cell seen on the iPhone only or on the Mac only is met and is a limit the record names. The search has no group for pages, so a subpage is found for nobody, and no screen of the apps opens a project's own collection, shared or not; the cells say so.
+
+Exact changes:
+
+- *Step 3.9, its first sentence*: ````` is walked by hand by both people while the project is shared, on the iPhone and on the Mac. ````` became ````` is walked by hand by both people while the project is shared: every row on the iPhones, as A and as B, and on the Mac, signed in as A and then as B, the screens that show the project's objects to both people. A cell seen on one of the two only is named as such in the record. It is met so, without another walk on the other device. `````
+- *Step 3.9, after the sentence on where an object is*: ````` It is where one of the person's own is, or the cell names why not. ````` became ````` It is where one of the person's own is, or the cell names why not. Two reasons hold for unshared objects too: the search finds a subpage for nobody, and no screen of the apps opens a project's own collection. `````
+- *The second acceptance criterion*: ````` with the result of A and of B in every cell. ````` became ````` with the result of A and of B in every cell, and names each cell that was seen on the iPhone only or on the Mac only. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -194,3 +208,4 @@ Actor of *The locked event, the chats and a run given to a chat*: the same, 2026
 Actor of *The health record that stays on a device after a take-out*: the same, 2026-12-31.
 Actor of *The ordinary content of a repeat*: the same, 2026-12-31.
 Actor of *Things of B's own, and wording that differs from what was walked*: the same, 2026-12-31.
+Actor of *The table on the iPhone and on the Mac*: the same, 2026-12-31.
