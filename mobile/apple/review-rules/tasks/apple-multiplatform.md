@@ -59,7 +59,10 @@ finding of this task.
    every week out again in every frame of a pinch), DesignSystem's `View+RowGestures.swift` (a sideways drag that holds the scroll view around the row, and a long press that reports where the finger goes, which SwiftUI has no gesture for), DesignSystem's `Theme.swift` (a colour that follows the appearance and the system grouped backgrounds, which SwiftUI has no code-defined API for), DesignSystem's `PresentationLayer.swift` (which presentation
    a drop target is on and which one is on top at a point, which SwiftUI does
    not say), DesignSystem's `DocumentScanner.swift` (the system document
-   scanner, a view controller SwiftUI has no view for), DesignSystem's
+   scanner, a view controller SwiftUI has no view for), DesignSystem's `CameraPicker.swift` (the system camera,
+   a view controller SwiftUI has no view for), the NoteEditor's
+   `NoteReviewReveal.swift` (scrolls the scroll view around an embedded note,
+   which SwiftUI cannot), DesignSystem's
    `MessageComposer.swift` (the system message composer, a view controller
    SwiftUI has no view for), DesignSystem's `TrailingBarItemsBridge.swift` (the
    trailing items of a pushed screen's navigation bar, written to its

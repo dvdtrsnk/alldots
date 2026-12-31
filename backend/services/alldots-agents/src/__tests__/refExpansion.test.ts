@@ -22,6 +22,7 @@ import {
   finishSempMessageTurn,
   getDatabaseByModuleId,
   ingestUploadedBlob,
+  ingestUploadedFile,
   insertAgentRunEvent,
   listPropertiesByDatabase,
   LocalFsBlobStorageWriter,
@@ -1162,6 +1163,30 @@ describe("tenant-scoped reference blob expansion", () => {
       runtime.query<{ count: number }>("SELECT count(*)::int AS count FROM blobs"),
     );
     expect(after.rows).toEqual(before.rows);
+  });
+
+  it("reads an uploaded text file by its name's extension", async () => {
+    // As `POST /api/files` stores bytes of no known type, under the filename.
+    const upload = (filename: string, bytes: Buffer) =>
+      runInTenant(tenant, async () => {
+        const db = await withTransaction(runtime, (client) => getDatabaseByModuleId(client, "files"));
+        if (!db) throw new Error("Missing Files database");
+        const { item } = await ingestUploadedFile(runtime, {
+          filesDatabaseId: db.id,
+          filename,
+          source: Readable.from([bytes]),
+          maxBytes: bytes.length,
+          storage: files,
+          storageKeyPrefix: "files",
+          contentType: "text/markdown",
+        });
+        return { kind: "item" as const, databaseId: db.id, itemId: item.id };
+      });
+    const note = await upload("notes.md", Buffer.from("Uploaded note sentinel"));
+    const binary = await upload("binary.txt", Buffer.from([0x61, 0x00, 0x62]));
+    const result = await runInTenant(tenant, () => expandSempRefs(runtime, [note, binary], { files, mailAttachments }));
+    expect(result.text).toContain("Uploaded note sentinel");
+    expect(result.text).toContain("Attachment type cannot be extracted.");
   });
 
   it("renders a reference as unavailable and logs only the error name when reading it fails for another reason", async () => {

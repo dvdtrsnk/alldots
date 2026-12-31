@@ -69,6 +69,12 @@ extension SharedSpaceScreenModelFactory: SpaceScreenModelFactory {
         ))
     }
 
+    public func pagePath(itemId: String) async -> [NoteEditorPathStep]? {
+        // Only a cancelled read throws.
+        let path = try? await space.noteEditor.pagePath(itemId: itemId)
+        return path?.map(NoteEditorPathStep.init)
+    }
+
     public func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {
         SharedNoteEditorScreenModel(
             space.noteEditor.noteEditorViewModel(source: SharedNoteEditorScreenModel.source(source))

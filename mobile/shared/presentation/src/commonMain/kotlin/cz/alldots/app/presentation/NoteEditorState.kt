@@ -97,6 +97,8 @@ data class NoteEditorState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val path: List<NoteEditorPathStep> = emptyList(),
+    /** What a reply of Semp changed in the page, while the person looks through it. */
+    val review: NoteEditorReview? = null,
 )
 
 sealed interface NoteEditorAction {

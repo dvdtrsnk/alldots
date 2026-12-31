@@ -1,6 +1,8 @@
+import type { SempChangeEdit, SempRecordedChange } from "@alldots/shared";
 import type { AgentRunEventRow } from "../agentRuns/agentRunEventsStore.js";
 import { boundValue } from "../agentRuns/agentRunStepPages.js";
 import type { SempReplyTargets } from "./sempReplyTargets.js";
+import { createdKeys, mergeRecordedChanges } from "./sempRecordedChanges.js";
 import {
   pairSempToolCalls,
   sempToolCallApprovalRequestId,
@@ -28,10 +30,12 @@ export interface SempReplyChange {
   before?: Record<string, unknown>;
   /** The card a `revised` change belongs to; no mapping sets it yet. */
   proposalId?: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  /** What to draw and undo, absent for content that may not be kept. */
+  edit?: SempChangeEdit;
+  /** When the person undid this entry. */
+  revertedAt?: string;
+  /** Why the undo left part of it in place. */
+  revertConflict?: "changedSince" | "notRevertible";
 }
 
 /**
@@ -63,23 +67,6 @@ function placed(itemId: string | null, targets: SempReplyTargets): ChangedItem |
 function isSensitive(call: SempToolCall, databaseId: string, targets: SempReplyTargets): boolean {
   const database = targets.databases.get(databaseId);
   return call.redacted || database === undefined || database.sensitive;
-}
-
-/** Keys of `properties` and linked `relations`; none when the arguments were stored redacted. */
-function createdKeys(args: SempToolCall["args"]): string[] {
-  const keys = new Set(isRecord(args.properties) ? Object.keys(args.properties) : []);
-  if (Array.isArray(args.relations)) {
-    for (const relation of args.relations as unknown[]) {
-      if (isRecord(relation) && typeof relation.propertyKey === "string" && hasEntries(relation.targetItemIds)) {
-        keys.add(relation.propertyKey);
-      }
-    }
-  }
-  return [...keys];
-}
-
-function hasEntries(value: unknown): boolean {
-  return Array.isArray(value) && value.length > 0;
 }
 
 /**
@@ -133,29 +120,21 @@ const CHANGE_MAPPINGS: Readonly<Record<string, ChangeMapping>> = {
   "item.delete": wholeItem("deleted"),
   "item.restore": wholeItem("restored"),
   "relation.put": relationChange,
+  "relation.set": relationChange,
   "relation.delete": relationChange,
 };
 
 /**
- * Keys are united and each keeps the `before` of its first change. A created item stays `created` with no
- * `before`; any other takes the kind of its last change.
+ * A call that recorded its writes is taken from them, one that changed nothing included; the mappings above cover the
+ * calls that could not be recorded. As there, an item that is not found makes no entry: nothing would say whose
+ * earlier values it holds.
  */
-function mergeChanges(first: SempReplyChange, next: SempReplyChange): SempReplyChange {
-  const created = first.change === "created";
-  const keys = new Set(first.changedKeys);
-  const before: Record<string, unknown> = { ...first.before };
-  for (const key of next.changedKeys) {
-    if (!keys.has(key) && next.before !== undefined && Object.hasOwn(next.before, key)) before[key] = next.before[key];
-    keys.add(key);
-  }
-  return {
-    itemId: first.itemId,
-    databaseId: first.databaseId,
-    ...(first.spaceId === undefined ? {} : { spaceId: first.spaceId }),
-    change: created && next.change !== "deleted" ? "created" : next.change,
-    changedKeys: [...keys],
-    ...(!created && Object.keys(before).length > 0 ? { before } : {}),
-  };
+function recordedChanges(call: SempToolCall, targets: SempReplyTargets): SempReplyChange[] | undefined {
+  return call.result?.details?.edits?.flatMap((change) => {
+    const item = targets.items.get(change.itemId);
+    if (item === undefined) return [];
+    return { ...change, ...(item.spaceId === undefined ? {} : { spaceId: item.spaceId }) };
+  });
 }
 
 /** One entry per item in order of first change; `[]` when nothing changed. */
@@ -163,14 +142,17 @@ export function projectSempReplyChanges(input: {
   events: readonly AgentRunEventRow[];
   targets: SempReplyTargets;
 }): SempReplyChange[] {
-  const merged = new Map<string, SempReplyChange>();
+  const changes: SempReplyChange[] = [];
   for (const call of pairSempToolCalls(input.events)) {
-    const mapping = call.operation === undefined ? undefined : CHANGE_MAPPINGS[call.operation];
-    if (!mapping || call.result === null || call.failed || sempToolCallApprovalRequestId(call) !== undefined) continue;
-    const change = mapping(call, input.targets);
-    if (!change) continue;
-    const earlier = merged.get(change.itemId);
-    merged.set(change.itemId, earlier ? mergeChanges(earlier, change) : change);
+    if (call.operation === undefined || call.result === null || call.failed) continue;
+    if (sempToolCallApprovalRequestId(call) !== undefined) continue;
+    const recorded = recordedChanges(call, input.targets);
+    if (recorded !== undefined) {
+      changes.push(...recorded);
+      continue;
+    }
+    const change = CHANGE_MAPPINGS[call.operation]?.(call, input.targets);
+    if (change) changes.push(change);
   }
-  return [...merged.values()];
+  return mergeRecordedChanges(changes as (SempReplyChange & SempRecordedChange)[]);
 }

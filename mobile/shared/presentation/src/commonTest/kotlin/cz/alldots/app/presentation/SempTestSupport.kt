@@ -17,6 +17,7 @@ import cz.alldots.app.domain.SempApprovalTenants
 import cz.alldots.app.domain.SempApprovalsPage
 import cz.alldots.app.domain.SempChange
 import cz.alldots.app.domain.SempChangeKind
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SempContextRef
 import cz.alldots.app.domain.SempDrift
 import cz.alldots.app.domain.SempDriftChoice
@@ -25,6 +26,7 @@ import cz.alldots.app.domain.SempGuidanceDocument
 import cz.alldots.app.domain.SempGuidanceSave
 import cz.alldots.app.domain.SempHandoff
 import cz.alldots.app.domain.SempHandoffOutcome
+import cz.alldots.app.domain.SempMentionHit
 import cz.alldots.app.domain.SempMessage
 import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempMessagesPage
@@ -35,6 +37,8 @@ import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
 import cz.alldots.app.domain.SempRepository
+import cz.alldots.app.domain.SempRevertResult
+import cz.alldots.app.domain.SempReview
 import cz.alldots.app.domain.SempRole
 import cz.alldots.app.domain.SempRun
 import cz.alldots.app.domain.SempRunRepository
@@ -63,6 +67,7 @@ import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempThreadsQuery
 import cz.alldots.app.domain.SempTickHeader
 import cz.alldots.app.domain.SempToolGrant
+import cz.alldots.app.domain.SempUpload
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
@@ -199,6 +204,28 @@ class FakeSempRepository(
     var retryAnswer: RepositoryResult<Unit> = sempContent()
     var sendGate: CompletableDeferred<Unit>? = null
 
+    val uploads = mutableListOf<Triple<String, String, Int>>()
+    val uploadAnswers = mutableListOf<RepositoryResult<SempUpload>>()
+    var uploadGate: CompletableDeferred<Unit>? = null
+    val mentionQueries = mutableListOf<String>()
+    var mentionAnswer: RepositoryResult<List<SempMentionHit>> = RepositoryResult.Content(emptyList())
+    var reviewAnswer: RepositoryResult<SempReview>? = null
+
+    /** The next review, or the next revert, waits for it and then answers what the server held when it was asked. */
+    var holdNextReview: CompletableDeferred<Unit>? = null
+    var holdNextRevert: CompletableDeferred<Unit>? = null
+
+    /** Makes a held review or revert answer also after its caller was cancelled. */
+    var answersLate = false
+
+    /** Thrown instead of an answer by a review or a revert. */
+    var reviewThrows: Exception? = null
+    var revertThrows: Exception? = null
+    var reviewCalls = 0
+    val reverts = mutableListOf<String>()
+    var revertAnswer: RepositoryResult<SempRevertResult> =
+        RepositoryResult.Content(SempRevertResult("2026-10-21T14:00:00.000Z", listOf("i1"), emptyList()))
+
     /** While set, a thread read waits for it even after the caller was cancelled, like a late data layer. */
     var threadGate: CompletableDeferred<Unit>? = null
     private var messageIndex = 0
@@ -241,6 +268,44 @@ class FakeSempRepository(
     override suspend fun retry(threadId: String, messageId: String): RepositoryResult<Unit> {
         retries += threadId to messageId
         return retryAnswer
+    }
+
+    override suspend fun uploadFile(name: String, mimeType: String, bytes: ByteArray): RepositoryResult<SempUpload> {
+        uploads += Triple(name, mimeType, bytes.size)
+        uploadGate?.await()
+        return uploadAnswers.removeFirstOrNull()
+            ?: RepositoryResult.Content(SempUpload("file-item-${uploads.size}", "files-db"))
+    }
+
+    override suspend fun mentions(query: String): RepositoryResult<List<SempMentionHit>> {
+        mentionQueries += query
+        return mentionAnswer
+    }
+
+    override suspend fun review(messageId: String, itemId: String): RepositoryResult<SempReview> {
+        reviewCalls += 1
+        reviewThrows?.let { throw it }
+        val asked = reviewAnswer ?: RepositoryResult.Failure(FailureKind.NOT_FOUND)
+        holdNextReview?.let { gate ->
+            holdNextReview = null
+            held(gate)
+        }
+        return asked
+    }
+
+    override suspend fun revert(messageId: String): RepositoryResult<SempRevertResult> {
+        reverts += messageId
+        revertThrows?.let { throw it }
+        val asked = revertAnswer
+        holdNextRevert?.let { gate ->
+            holdNextRevert = null
+            held(gate)
+        }
+        return asked
+    }
+
+    private suspend fun held(gate: CompletableDeferred<Unit>) {
+        if (answersLate) withContext(NonCancellable) { gate.await() } else gate.await()
     }
 
     override suspend fun regenerate(threadId: String, messageId: String): RepositoryResult<Unit> {
@@ -623,6 +688,7 @@ fun sempFactory(
     approvalChanges: Flow<Unit> = emptyFlow(),
     now: () -> Instant = { Clock.System.now() },
     tenants: ItemTenants = ItemTenants(),
+    changeMarks: SempChangeMarks = SempChangeMarks(),
 ) = SempViewModelFactory(
     chats,
     status,
@@ -637,6 +703,7 @@ fun sempFactory(
     approvalChanges,
     now,
     tenants,
+    changeMarks = changeMarks,
 )
 
 /** Makes the page of a project's agent and of a run; [space] for the agent of a space's project. */

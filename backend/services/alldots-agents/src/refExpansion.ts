@@ -27,6 +27,7 @@ import {
 import { logger } from "./logger.js";
 import { boundRefSections } from "./refExpansionLimits.js";
 import { decodeRefImage, MAX_IMAGE_INPUT_BYTES } from "./refImage.js";
+import { decodeTextFile, isTextFileUpload } from "./refTextFile.js";
 
 const MAX_TEXT_BLOB_BYTES = 10 * 1024 * 1024;
 
@@ -169,11 +170,12 @@ export async function expandSempRefs(
           const image = blob.mimeType.startsWith("image/");
           const plain = blob.mimeType.toLowerCase().split(";")[0]?.trim() === "text/plain";
           const extractable = isTextExtractableContentType(blob.mimeType);
+          const textFile = isTextFileUpload(blob.mimeType, resolved.label);
           const cap = image ? MAX_IMAGE_INPUT_BYTES : MAX_TEXT_BLOB_BYTES;
           if (!roots || !primary) section += "\nAttachment unavailable.";
           else if (!/^\d+$/.test(blob.byteSize) || BigInt(blob.byteSize) > BigInt(cap))
             section += "\nAttachment exceeds the size limit.";
-          else if (!image && !plain && !extractable) section += "\nAttachment type cannot be extracted.";
+          else if (!image && !plain && !extractable && !textFile) section += "\nAttachment type cannot be extracted.";
           else {
             try {
               const stream = await openBlobFromRoots({
@@ -193,7 +195,9 @@ export async function expandSempRefs(
                 } else {
                   const text = plain
                     ? new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-                    : await extractAttachmentText(blob.mimeType, bytes);
+                    : textFile
+                      ? decodeTextFile(bytes)
+                      : await extractAttachmentText(blob.mimeType, bytes);
                   signal?.throwIfAborted();
                   section += text === null ? "\nAttachment type cannot be extracted." : `\n${text}`;
                 }

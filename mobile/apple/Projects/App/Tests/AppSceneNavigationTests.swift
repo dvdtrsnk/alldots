@@ -345,3 +345,41 @@ private extension AppSceneNavigationTests {
         try XCTUnwrap(URL(string: "https://alldots.app/?page=password-reset#token=\(token)"))
     }
 }
+
+// MARK: - Item links
+extension AppSceneNavigationTests {
+
+    @MainActor
+    func testAnItemLinkOpenedInsideATabReachesTheStackOfThatTab() async throws {
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: SignedInModels())
+        try await window.show(AppScene(composition: scene))
+        let overview = try await registeredStack(.overview, of: scene)
+        scene.navigation.pagePath = { _, _ in [] }
+
+        overview.navigator.push(ItemLinkOpener())
+
+        // The screen that opens the link, and the item over it.
+        try await eventually { overview.navigator.count == 2 }
+        XCTAssertEqual(overview.navigator.count, 2)
+        window.close()
+    }
+}
+
+/// A screen of a tab that opens an item link as soon as it shows, with the action its tab gives it.
+private struct ItemLinkOpener: NavigationDestination {
+
+    var body: some View { Content() }
+
+    private struct Content: View {
+
+        @Environment(\.openURL)
+        private var openURL
+
+        var body: some View {
+            Color.clear.onAppear {
+                if let url = URL(string: "alldots://items/i1") { openURL(url) }
+            }
+        }
+    }
+}

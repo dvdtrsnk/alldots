@@ -18,6 +18,15 @@ public enum SempScreenFactory {
         SempThreadScreen(viewModel: SempThreadViewModel(model: makeModel(), router: router))
     }
 
+    /// The bar over a page that shows what a reply changed in it; empty unless the page of the changed item is in
+    /// front. `itemId` is the item whose page is; the marks end once their page is no longer it.
+    public static func changesBar(
+        itemId: String?,
+        makeModel: @escaping @MainActor () -> any SempReviewScreenModel
+    ) -> some View {
+        SempChangesBarScreen(viewModel: SempChangesBarViewModel(model: makeModel()), itemId: itemId)
+    }
+
     /// The history of chats and automatic tasks.
     public static func chats(
         makeModel: @escaping @MainActor () -> any SempChatsScreenModel,

@@ -6,6 +6,15 @@ export const MAX_IMAGE_INPUT_PIXELS = 32_000_000;
 export const MAX_IMAGE_SIDE = 1600;
 export const MAX_IMAGE_OUTPUT_BYTES = 256 * 1024;
 
+/** Tried in order until the encoded image fits the output cap; a detailed photo does not fit at the first step. */
+const ENCODINGS = [
+  { side: MAX_IMAGE_SIDE, quality: 75 },
+  { side: MAX_IMAGE_SIDE, quality: 55 },
+  { side: 1200, quality: 55 },
+  { side: 900, quality: 50 },
+  { side: 640, quality: 40 },
+];
+
 function supportedSignature(bytes: Buffer): boolean {
   return (
     bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ||
@@ -20,15 +29,18 @@ export async function decodeRefImage(input: Buffer, signal?: AbortSignal): Promi
   try {
     if (input.length > MAX_IMAGE_INPUT_BYTES || signal?.aborted) return null;
     if (!supportedSignature(input) || signal?.aborted) return null;
-    const image = sharp(input, { failOn: "warning", limitInputPixels: MAX_IMAGE_INPUT_PIXELS, pages: 1 });
-    const output = await image
-      .rotate()
-      .resize({ width: MAX_IMAGE_SIDE, height: MAX_IMAGE_SIDE, fit: "inside", withoutEnlargement: true })
-      .jpeg({ quality: 75 })
-      .timeout({ seconds: 5 })
-      .toBuffer();
-    if (signal?.aborted || output.length > MAX_IMAGE_OUTPUT_BYTES) return null;
-    return { type: "image", data: output.toString("base64"), mimeType: "image/jpeg" };
+    for (const { side, quality } of ENCODINGS) {
+      const output = await sharp(input, { failOn: "warning", limitInputPixels: MAX_IMAGE_INPUT_PIXELS, pages: 1 })
+        .rotate()
+        .resize({ width: side, height: side, fit: "inside", withoutEnlargement: true })
+        .jpeg({ quality })
+        .timeout({ seconds: 5 })
+        .toBuffer();
+      if (signal?.aborted) return null;
+      if (output.length <= MAX_IMAGE_OUTPUT_BYTES)
+        return { type: "image", data: output.toString("base64"), mimeType: "image/jpeg" };
+    }
+    return null;
   } catch {
     return null;
   }

@@ -1,13 +1,14 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.domain.SempChange
-import cz.alldots.app.domain.SempChangeKind
+import cz.alldots.app.domain.SEMP_MAX_CONTEXT
 import cz.alldots.app.domain.SempContextRef
+import cz.alldots.app.domain.SempMentionText
 import cz.alldots.app.domain.SempMessage
 import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
+import cz.alldots.app.domain.SempRevertNotice
 import cz.alldots.app.domain.SempRole
 import cz.alldots.app.domain.SempRunStep
 import cz.alldots.app.domain.SempRunStepState
@@ -16,7 +17,6 @@ import cz.alldots.app.domain.SempStepStatus
 import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempTimeline
-import cz.alldots.app.domain.spaceId
 import kotlinx.datetime.Instant
 import kotlin.time.Duration.Companion.seconds
 
@@ -31,6 +31,7 @@ internal data class SempLocalMessage(
     val refs: List<SempRefInput>,
     val delivery: SempDelivery,
     val failure: FailureKind?,
+    val files: List<SempChip> = emptyList(),
 )
 
 /** The steps of one run as the person opened them. */
@@ -71,7 +72,25 @@ internal data class SempThreadData(
     val askedAt: Instant? = null,
     /** When each reply that waits for its turn was first read, on the same clock as [askedAt]; the server's may differ. */
     val queuedSince: Map<String, Instant> = emptyMap(),
+    val files: List<SempLocalFile> = emptyList(),
+    val mention: SempMentionState? = null,
+    /** The replies whose changes are being taken back. */
+    val reverting: Set<String> = emptySet(),
+    /** What the reverts answered while this chat is open, by reply. */
+    val reverted: Map<String, SempRevertNotice> = emptyMap(),
 ) {
+    /** How many objects the next message already takes. */
+    val attached: Int get() = attachments.size + files.count { it.phase != SempFilePhase.FAILED }
+
+    /** Whether something besides text would go out with the next message. */
+    val hasSendables: Boolean
+        get() = type == SempThreadType.CHAT && (attachments.isNotEmpty() || files.any { it.upload != null })
+
+    /** Whether the next message cannot go yet, whatever it says: a file the person attached would be left behind. */
+    val sendBlocked: Boolean
+        get() = locals.any { it.delivery == SempDelivery.SENDING } || type == SempThreadType.CHAT &&
+            (files.any { it.phase != SempFilePhase.READY } || attached > SEMP_MAX_CONTEXT)
+
     /** The messages a person sees: the newest page over the older pages already read. */
     val messages: List<SempMessage>
         get() = SempTimeline.visible((older + newest).distinctBy { it.id })
@@ -111,6 +130,14 @@ internal fun SempThreadData.render(): SempThreadState {
         actionFailed = actionFailed,
         actionFailure = actionFailure,
         asking = asking,
+        files = if (type == SempThreadType.CHAT) {
+            files.map { SempFile(it.key, it.name, it.mimeType, it.phase, it.problem) }
+        } else {
+            emptyList()
+        },
+        mention = mention,
+        hasSendables = hasSendables,
+        sendBlocked = sendBlocked,
     )
 }
 
@@ -119,24 +146,44 @@ private fun SempStatusSummary.toNotice(closed: Set<String>): SempNotice? {
     return if (id in closed) null else SempNotice(id, bannerTitle.orEmpty(), bannerText.orEmpty())
 }
 
-private fun SempLocalMessage.toEntry() = SempEntry(
-    id = id,
-    role = SempEntryRole.USER,
-    text = text,
-    systemKey = null,
-    chips = attachments.map { SempChip(it.kind, it.title, true) },
-    delivery = delivery,
-    deliveryFailure = failure,
-    replyPhase = SempReplyPhase.DONE,
-    run = null,
-    changes = emptyList(),
-    approvals = emptyList(),
-    failure = null,
-    incomplete = false,
-    canRegenerate = false,
-)
+private fun SempLocalMessage.toEntry(): SempEntry {
+    val read = SempMentionText.read(text)
+    return SempEntry(
+        id = id,
+        role = SempEntryRole.USER,
+        text = read.text,
+        mentions = read.mentions.map { SempEntryMention(it.start, it.length, it.itemId, null) },
+        systemKey = null,
+        chips = attachments.map { SempChip(it.kind, it.title, true) } + files,
+        delivery = delivery,
+        deliveryFailure = failure,
+        replyPhase = SempReplyPhase.DONE,
+        run = null,
+        changes = emptyList(),
+        approvals = emptyList(),
+        failure = null,
+        incomplete = false,
+        canRegenerate = false,
+    )
+}
 
-private fun SempMessage.toEntry(data: SempThreadData, isLastAssistant: Boolean): SempEntry = SempEntry(
+private fun SempMessage.toEntry(data: SempThreadData, isLastAssistant: Boolean): SempEntry {
+    val entry = baseEntry(data, isLastAssistant)
+    if (role != SempRole.USER) return entry.copy(chips = context.map { it.toChip() })
+    val read = SempMentionText.read(text.orEmpty())
+    val mentioned = read.mentions.map { it.itemId }.toSet()
+    return entry.copy(
+        text = text?.let { read.text },
+        mentions = read.mentions.map { mention ->
+            val key = context.firstOrNull { it.id == mention.itemId }?.databaseKey
+            SempEntryMention(mention.start, mention.length, mention.itemId, key)
+        },
+        // A mentioned object is shown where it was mentioned, not a second time beside the text.
+        chips = context.filterNot { it.kind == SempRefKind.ITEM && it.id in mentioned }.map { it.toChip() },
+    )
+}
+
+private fun SempMessage.baseEntry(data: SempThreadData, isLastAssistant: Boolean): SempEntry = SempEntry(
     id = id,
     role = when (role) {
         SempRole.USER -> SempEntryRole.USER
@@ -145,7 +192,7 @@ private fun SempMessage.toEntry(data: SempThreadData, isLastAssistant: Boolean):
     },
     text = text,
     systemKey = systemKey,
-    chips = context.map { it.toChip() },
+    chips = emptyList(),
     delivery = null,
     deliveryFailure = null,
     replyPhase = when (status) {
@@ -155,7 +202,10 @@ private fun SempMessage.toEntry(data: SempThreadData, isLastAssistant: Boolean):
         SempMessageStatus.ERROR -> SempReplyPhase.FAILED
     },
     run = toRunChip(data),
-    changes = changes.map { it.toCard() },
+    changes = changes.map {
+        it.toCard(reverted = it.revertedAt != null || it.itemId in data.reverted[id]?.undone.orEmpty())
+    },
+    undo = toUndo(data),
     approvals = steps.mapNotNull { step -> step.approvalRequestId?.let { data.approvals[it] } },
     failure = error?.let { SempReplyFailure(it.code, it.message) },
     incomplete = incomplete,
@@ -202,23 +252,6 @@ private fun SempRunStep.toLine() = SempStepLine(
     durationMs = durationMs,
 )
 
-private fun SempChange.toCard() = SempChangeCard(
-    itemId = itemId,
-    databaseId = databaseId,
-    databaseKey = databaseKey,
-    kind = targetKindOf(databaseKey),
-    change = when (kind) {
-        SempChangeKind.CREATED -> SempChangeType.CREATED
-        SempChangeKind.UPDATED -> SempChangeType.UPDATED
-        SempChangeKind.DELETED -> SempChangeType.DELETED
-        SempChangeKind.RESTORED -> SempChangeType.RESTORED
-        SempChangeKind.REVISED -> SempChangeType.REVISED
-    },
-    label = label,
-    active = active,
-    spaceId = tenant?.spaceId,
-)
-
 private fun SempContextRef.toChip() = SempChip(
     kind = when (kind) {
         SempRefKind.MAIL_THREAD, SempRefKind.MAIL_ATTACHMENT -> SempTargetKind.MAIL
@@ -230,6 +263,8 @@ private fun SempContextRef.toChip() = SempChip(
     },
     label = label,
     exists = exists,
+    itemId = id.takeIf { kind == SempRefKind.ITEM },
+    databaseKey = databaseKey,
 )
 
 /** The kind of object the items of a database are, from the canonical key of that database. */
@@ -249,6 +284,7 @@ private val TARGET_KINDS: Map<String?, SempTargetKind> = mapOf(
     "recipes" to SempTargetKind.RECIPE,
     "books" to SempTargetKind.BOOK,
     "movies" to SempTargetKind.MOVIE,
+    "pages" to SempTargetKind.PAGE,
 )
 
 internal fun SempThreadKind.toType(): SempThreadType = when (this) {

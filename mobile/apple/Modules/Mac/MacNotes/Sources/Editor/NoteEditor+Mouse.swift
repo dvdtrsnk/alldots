@@ -1,4 +1,5 @@
 import AppKit
+import CoreKit
 import MacKit
 
 /// What is under the pointer in a note.
@@ -159,7 +160,7 @@ extension NoteEditor {
     func openLink(_ address: String?) {
         guard let address, let url = URL(string: address) else { return }
         if let destination = NoteLink.destination(url, in: options.spaceId) {
-            navigator.follow(destination)
+            navigator.visit(destination)
         } else if url.isOpenable {
             openURL(url)
         }

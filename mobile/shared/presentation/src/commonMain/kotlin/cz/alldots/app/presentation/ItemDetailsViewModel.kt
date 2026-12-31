@@ -28,6 +28,7 @@ import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.ScheduleRules
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SharedEvent
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
@@ -45,6 +46,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -76,6 +78,7 @@ internal class ItemDetailsDependencies(
     val choices: ProjectChoices? = null,
     /** Which tenant holds an item the sheet shows from another one. */
     val tenants: ItemTenants = ItemTenants(),
+    val changeMarks: SempChangeMarks? = null,
 ) {
     val changes: ItemChanges get() = work.changes
     val undo: ItemUndo get() = work.undo
@@ -322,6 +325,8 @@ class ItemDetailsViewModel internal constructor(
     private val ownsValues = kind == ItemKind.EVENT && dependencies.access != null
 
     init {
+        // Closing the sheet ends the marks of its item, unless an editor still shows the page.
+        viewModelScope.coroutineContext.job.invokeOnCompletion { dependencies.changeMarks?.closed(itemId) }
         followReadOnly(dependencies.access) { only ->
             readOnly = only
             update { it }

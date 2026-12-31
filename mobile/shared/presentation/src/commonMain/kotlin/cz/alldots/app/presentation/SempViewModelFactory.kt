@@ -4,12 +4,14 @@ import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.CountSempApprovals
 import cz.alldots.app.domain.DecideSempApproval
 import cz.alldots.app.domain.FindSempApproval
+import cz.alldots.app.domain.FindSempMentions
 import cz.alldots.app.domain.GetSempApproval
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.ListSempApprovals
 import cz.alldots.app.domain.ListSempThreads
 import cz.alldots.app.domain.LoadOlderSempMessages
 import cz.alldots.app.domain.LoadSempConversation
+import cz.alldots.app.domain.LoadSempReview
 import cz.alldots.app.domain.LoadSempRunSteps
 import cz.alldots.app.domain.LoadSempStatus
 import cz.alldots.app.domain.LoadSempStatusSummary
@@ -17,13 +19,17 @@ import cz.alldots.app.domain.RegenerateSempReply
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RetrySempReply
 import cz.alldots.app.domain.RetrySempRun
+import cz.alldots.app.domain.RevertSempChanges
 import cz.alldots.app.domain.SempApprovalTenants
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempRepository
+import cz.alldots.app.domain.SempReverts
 import cz.alldots.app.domain.SempRunRepository
 import cz.alldots.app.domain.SempStatusRepository
 import cz.alldots.app.domain.SendSempMessage
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.UploadSempFile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.datetime.Clock
@@ -53,6 +59,8 @@ class SempViewModelFactory(
     private val approvalChanges: Flow<Unit> = emptyFlow(),
     private val now: () -> Instant = { Clock.System.now() },
     private val tenants: ItemTenants = ItemTenants(),
+    private val changeMarks: SempChangeMarks = SempChangeMarks(),
+    private val reverts: SempReverts = SempReverts(),
 ) {
     private fun approvalFlow() = SempApprovalFlow(DecideSempApproval(approvals), GetSempApproval(approvals))
 
@@ -80,7 +88,9 @@ class SempViewModelFactory(
                 SendSempMessage(chats),
                 RetrySempReply(chats),
                 RegenerateSempReply(chats),
+                RevertSempChanges(chats, reverts),
                 tasks,
+                reverts,
             )
         val origin = SempThreadOrigin(
             start, threadId, inboxItemId,
@@ -94,10 +104,14 @@ class SempViewModelFactory(
             LoadOlderSempMessages(chats),
             LoadSempRunSteps(runs),
             approvalFlow(),
+            SempComposeCases(UploadSempFile(chats), FindSempMentions(chats)),
             now,
         )
-        return SempThreadViewModel(origin, session, services, lostSpaces)
+        return SempThreadViewModel(origin, session, services, lostSpaces, tenants, changeMarks)
     }
+
+    fun reviewViewModel(): SempReviewViewModel =
+        SempReviewViewModel(changeMarks, LoadSempReview(chats), RevertSempChanges(chats, reverts), reverts)
 
     fun chatsViewModel(): SempChatsViewModel = SempChatsViewModel(
         SempChatsReads(ListSempThreads(chats), ListSempApprovals(approvals), CountSempApprovals(approvals)),

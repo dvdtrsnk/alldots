@@ -4,6 +4,8 @@
 // rules (e.g. Transcripts speakers, see
 // docs/adr/2026-09-23-speaker-mappings-are-edges-proposed-on-transcript-cards.md) run through
 // `runRelationEdgeWriteHooks`, never a direct domain import.
+import { markRepeatedRelationPut } from "./repeatedRelationPuts.js";
+import { recordRelationSet } from "./recordRelationSet.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
@@ -405,7 +407,7 @@ export async function createRelationWithClient(
   );
   return runRelationMutation(client, edgeContext, context, input, true, hooks, async () => {
     await assertNoPointerHoldsValue(client, edgeContext, itemA, itemB);
-    const { edge, inserted } = await relationsStore.createItemRelationReportingInsert(client, {
+    const { edge, inserted, replacedMetadata } = await relationsStore.createItemRelationReportingInsert(client, {
       relationDefinitionId: edgeContext.reldef.id,
       itemA,
       itemB,
@@ -439,6 +441,7 @@ export async function createRelationWithClient(
       writer,
     });
     await announceRelation(client, edgeContext, input, "put", input.actingUserId ?? actingUserId);
+    if (!inserted) markRepeatedRelationPut(edge, replacedMetadata);
     return edge;
   });
 }
@@ -794,14 +797,11 @@ export async function setRelationWithClient(
       callerItemId: input.callerItemId,
     });
   }
-  if (input.targetItemId === null) return null;
-  return createRelationWithClient(
-    client,
-    { ...input, targetItemId: input.targetItemId },
-    undefined,
-    writer,
-    actingUserId,
-    { linkApprovalDecided: true },
+  const replaced = { targetItemId: oldTarget, metadata: existing?.metadata };
+  return recordRelationSet(client, edgeContext.property, input, replaced, (targetItemId) =>
+    createRelationWithClient(client, { ...input, targetItemId }, undefined, writer, actingUserId, {
+      linkApprovalDecided: true,
+    }),
   );
 }
 

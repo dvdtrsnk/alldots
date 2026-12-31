@@ -1,4 +1,5 @@
 import { assertCreateKeyNotMoved } from "../projectTransfer/movedCreateKeysStore.js";
+import { noteBroughtItem } from "./broughtItems.js";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -230,7 +231,9 @@ export async function insertItemWithReplay(
      RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
     [itemId, input.databaseId, JSON.stringify(properties), currentActingUserId()],
   );
-  return { item: mapItemRow(requireSingleRow(rows, "items row")), created: true };
+  const item = mapItemRow(requireSingleRow(rows, "items row"));
+  noteBroughtItem(item.id);
+  return { item, created: true };
 }
 
 /**
@@ -426,7 +429,9 @@ export async function restoreItem(client: Queryable, databaseId: string, itemId:
      RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
     [databaseId, itemId],
   );
-  return rows[0] ? mapItemRow(rows[0]) : null;
+  if (!rows[0]) return null;
+  noteBroughtItem(itemId);
+  return mapItemRow(rows[0]);
 }
 
 /**

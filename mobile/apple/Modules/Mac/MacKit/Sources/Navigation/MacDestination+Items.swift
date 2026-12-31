@@ -11,6 +11,16 @@ extension MacDestination {
         }
     }
 
+    /// The item whose page this is, nil for a page of no single item.
+    public var itemId: String? {
+        switch self {
+        case .item(_, let id, _), .collectionItem(let id, _, _), .note(let id, _, _, _): id
+        case .start, .inbox, .journal, .calendar, .invitations, .tasks, .meeting, .habit, .collection, .mail,
+             .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits, .sleep,
+             .recordings, .transcript, .trash, .settings, .pending: nil
+        }
+    }
+
     /// The project `id`.
     public static func project(id: String, spaceId: String? = nil) -> MacDestination {
         .collectionItem(id: id, databaseKey: "projects", spaceId: spaceId)

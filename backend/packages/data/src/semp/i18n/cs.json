@@ -74,5 +74,7 @@
   "reply.failure.toolTimeout": "Spojení s nástrojem {connector} vypršelo po {seconds} s, proto je odpověď neúplná.",
   "reply.failure.toolUnavailable": "Nástroj {connector} není dostupný, proto je odpověď neúplná.",
   "reply.failure.toolError": "Nástroj {connector} vrátil chybu, proto je odpověď neúplná.",
-  "reply.failure.unnamedConnector": "(bez názvu)"
+  "reply.failure.unnamedConnector": "(bez názvu)",
+  "review.yes": "Ano",
+  "review.no": "Ne"
 }

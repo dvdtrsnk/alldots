@@ -1,6 +1,12 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { AiGatewayFailedError, createLogger, currentTenantScope, type AiGatewayClientPort } from "@alldots/shared";
+import {
+  AiGatewayFailedError,
+  createLogger,
+  currentTenantScope,
+  plainMentions,
+  type AiGatewayClientPort,
+} from "@alldots/shared";
 import { getTenantUserLocale } from "../auth/usersStore.js";
 import { requireManagedTransaction, withTransaction } from "../db/pool.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
@@ -60,7 +66,10 @@ export async function handleSempThreadTitle(pool: Pool, threadId: string, gatewa
     const row = result.rows[0];
     if (!row) return null;
     return {
-      user: Array.from(row.user_text).slice(0, 1000).join(""),
+      // A message of attachments alone has no text to name the conversation by.
+      user: Array.from(plainMentions(row.user_text).trim() || "(attached files)")
+        .slice(0, 1000)
+        .join(""),
       assistant: Array.from(row.assistant_text).slice(0, 1000).join(""),
       locale: await getTenantUserLocale(client),
     };

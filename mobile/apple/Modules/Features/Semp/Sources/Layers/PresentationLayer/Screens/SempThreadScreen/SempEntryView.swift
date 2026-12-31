@@ -29,10 +29,14 @@ private extension SempEntryView {
     var userMessage: some View {
         VStack(alignment: .trailing, spacing: 6) {
             if !entry.chips.isEmpty {
-                HStack { ForEach(Array(entry.chips.enumerated()), id: \.offset) { _, chip in chipView(chip) } }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack { ForEach(Array(entry.chips.enumerated()), id: \.offset) { _, chip in chipView(chip) } }
+                }
+                .defaultScrollAnchor(.trailing)
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             }
-            if let text = entry.text {
-                Text(text)
+            if let text = entry.text, !text.isEmpty {
+                Text(SempItemLink.text(text, mentions: entry.mentions))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
@@ -43,8 +47,17 @@ private extension SempEntryView {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
+    /// A chip that names an item opens it.
+    @ViewBuilder
     func chipView(_ chip: SempChip) -> some View {
-        SempChipView(kind: chip.kind, label: chip.label, exists: chip.exists)
+        if let itemId = chip.itemId, chip.exists {
+            Button { send(.open(.change(itemId: itemId, databaseKey: chip.databaseKey))) } label: {
+                SempChipView(kind: chip.kind, label: chip.label, exists: chip.exists)
+            }
+            .buttonStyle(.plain)
+        } else {
+            SempChipView(kind: chip.kind, label: chip.label, exists: chip.exists)
+        }
     }
 
     var failedDelivery: some View {
@@ -85,6 +98,7 @@ private extension SempEntryView {
             }
             if let text = entry.text, !text.isEmpty { SempMarkdownText(text: text) }
             ForEach(entry.changes) { change in changeCard(change) }
+            if let undo = entry.undo { undoRow(undo) }
             ForEach(entry.approvals) { item in
                 SempApprovalCard(item: item) { approve in
                     send(.decide(approvalId: item.id, approve: approve))
@@ -158,26 +172,97 @@ private extension SempEntryView {
     }
 
     func changeCard(_ change: SempChangeCard) -> some View {
-        Button { send(.open(.change(itemId: change.itemId, databaseKey: change.databaseKey))) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: change.kind.symbol).foregroundStyle(change.kind.color)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(change.label ?? String(localized: "semp.chip.gone", bundle: .module))
-                        .font(.subheadline.weight(.medium))
-                    Text(changeText(change)).font(.caption).foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            Button { send(.open(.change(itemId: change.itemId, databaseKey: change.databaseKey))) } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: change.kind.symbol).foregroundStyle(change.kind.color)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(change.label ?? String(localized: "semp.chip.gone", bundle: .module))
+                            .font(.subheadline.weight(.medium))
+                        Text(changeText(change)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if change.active {
+                        Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(.tertiary)
+                    }
                 }
-                Spacer(minLength: 0)
-                if change.active { Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(.tertiary) }
+                .padding(12)
+                .contentShape(Rectangle())
             }
-            .padding(12)
-            .background(Theme.Colors.card, in: RoundedRectangle(cornerRadius: 16))
+            .buttonStyle(.plain)
+            .disabled(!change.active)
+            if change.reviewable { showChanges(change) }
         }
-        .buttonStyle(.plain)
-        .disabled(!change.active)
+        .background(Theme.Colors.card, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    func showChanges(_ change: SempChangeCard) -> some View {
+        let review = SempThreadOpening.review(
+            messageId: entry.id, itemId: change.itemId, databaseKey: change.databaseKey, spaceId: change.spaceId
+        )
+        return VStack(spacing: 0) {
+            Divider().padding(.horizontal, 12)
+            Button { send(.open(review)) } label: {
+                Label {
+                    Text("semp.change.show", bundle: .module)
+                } icon: {
+                    Image(systemName: "text.viewfinder")
+                }
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.Colors.accent)
+            .accessibilityIdentifier(SempIdentifiers.showChangesPrefix + change.itemId)
+        }
+    }
+
+    @ViewBuilder
+    func undoRow(_ undo: SempUndo) -> some View {
+        switch undo.phase {
+        case .available:
+            Button { send(.revert(messageId: entry.id)) } label: {
+                Label {
+                    Text("semp.undo.action", bundle: .module)
+                } icon: {
+                    Image(systemName: "arrow.uturn.backward")
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityIdentifier(SempIdentifiers.undoPrefix + entry.id)
+        case .undoing:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("semp.undo.undoing", bundle: .module).font(.footnote).foregroundStyle(.secondary)
+            }
+        case .undone:
+            VStack(alignment: .leading, spacing: 2) {
+                Label {
+                    Text("semp.undo.done", bundle: .module)
+                } icon: {
+                    Image(systemName: "checkmark")
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                if undo.conflicts > 0 {
+                    Text(String(
+                        format: String(localized: "semp.undo.conflicts", bundle: .module),
+                        locale: .current,
+                        undo.conflicts
+                    ))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Colors.sempWaiting)
+                }
+            }
+        }
     }
 
     func changeText(_ change: SempChangeCard) -> String {
-        switch change.change {
+        if change.reverted { return String(localized: "semp.change.reverted", bundle: .module) }
+        return switch change.change {
         case .created: String(localized: "semp.change.created", bundle: .module)
         case .updated: String(localized: "semp.change.updated", bundle: .module)
         case .deleted: String(localized: "semp.change.deleted", bundle: .module)
@@ -190,11 +275,16 @@ private extension SempEntryView {
         if let handoff = entry.handoff {
             SempHandoffView(card: handoff) { send(.open(.handoffRun(messageId: entry.id))) }
         } else {
-            Text(systemText)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .multilineTextAlignment(.center)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(systemText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .multilineTextAlignment(.center)
+                // What an approved request wrote is listed on the message that says it ran.
+                ForEach(entry.changes) { change in changeCard(change) }
+                if let undo = entry.undo { undoRow(undo) }
+            }
         }
     }
 

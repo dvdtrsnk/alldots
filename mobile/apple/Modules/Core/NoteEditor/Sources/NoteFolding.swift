@@ -21,6 +21,13 @@ enum NoteFolding {
         return blocks[index + 1].indent <= blocks[index].indent
     }
 
+    /// Whether `block` is a toggle drawn open over nothing.
+    static func showsEmptyRow(under block: NoteEditorBlock, in blocks: [NoteEditorBlock], closed: Set<String>) -> Bool {
+        guard folds(block), !closed.contains(block.id),
+              let index = blocks.firstIndex(where: { $0.id == block.id }) else { return false }
+        return isEmpty(at: index, in: blocks)
+    }
+
     /// `ids` with the children of every toggle among them, in the order of the note: a toggle moves, indents,
     /// duplicates and goes away with what it holds.
     static func withChildren(_ ids: [String], in blocks: [NoteEditorBlock]) -> [String] {
@@ -87,13 +94,6 @@ enum NoteFolding {
         case .delete(let ids): return .delete(blockIds: withChildren(ids, in: blocks))
         case .setType, .toggleType, .toggleDone, .makeSubpage, .openPage: return edit
         }
-    }
-
-    /// `folded` with every toggle that hides `blockId` opened.
-    static func revealing(_ blockId: String, in blocks: [NoteEditorBlock], folded: Set<String>) -> Set<String> {
-        var open = folded
-        while let hider = hiders(blocks, folded: open)[blockId] { open.remove(hider) }
-        return open
     }
 
     /// Each hidden block's id with the id of the closed toggle that hides it.

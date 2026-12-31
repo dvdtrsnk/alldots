@@ -125,21 +125,24 @@ final class OverviewRoutingTests: XCTestCase {
     }
 
     @MainActor
-    func testProjectContactFileAndMailResultsOpenTheirScreens() {
+    func testProjectContactFileAndMailResultsOpenTheirScreens() async throws {
         let context = NavigationContext()
         let overview = OverviewStackSpy()
         context.register(overview, for: .overview)
         let router = AppOverviewRouter(context: context)
         router.showSearchResult(link(.project, "p1"))
+        // A result of an unknown database follows once it is known not to be a subpage.
         router.showSearchResult(link(.contact, "c1"))
+        try await eventually { overview.pushed.count == 2 }
         router.showSearchResult(link(.file, "f1"))
+        try await eventually { overview.pushed.count == 3 }
         router.showSearchResult(
             SearchResultLink(
                 type: .mail, itemId: nil, threadId: "t1", databaseKey: nil
             )
         )
         XCTAssertEqual(
-            overview.pushed,
+            Set(overview.pushed),
             [
                 .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview),
                 .collectionItem(itemId: "c1", databaseKey: nil, tab: .overview),

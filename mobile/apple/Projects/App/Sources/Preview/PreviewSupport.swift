@@ -1,16 +1,17 @@
 import CoreKit
 import Foundation
 
-/// What a preview build does around its thread's preview backend: it checks that the backend answers, goes back to the
-/// normal deployment when it does not, signs the preview user in whenever the sign-in form shows while the preview is
-/// the chosen deployment. A normal build has no `PreviewConfiguration`, and every method returns at once.
+/// What a preview build does around its thread's preview backend: it checks that the backend answers, goes back to
+/// the development deployment when it does not, signs the preview user in whenever the sign-in form shows while the
+/// preview is the chosen deployment. A normal build has no `PreviewConfiguration`, and every method returns at
+/// once.
 @MainActor
 final class PreviewSupport: ObservableObject {
 
     // MARK: - Published Properties
     /// The deployment the app signs in to, as last read; `nil` until the first read.
     @Published private(set) var selected: ServerEnvironment?
-    /// Whether the person was told that the app went back to production; the alert sets it to false when closed.
+    /// Whether the person was told that the app left the preview; the alert sets it to false when closed.
     @Published var showsFallbackNotice = false
 
     // MARK: - Properties
@@ -52,7 +53,7 @@ final class PreviewSupport: ObservableObject {
 
     // MARK: - Start
     /// Once per scene: when the preview is the chosen deployment and does not answer twice in a row, goes back to
-    /// production. A short outage of the phone's network is no reason to give up, so the second try waits a moment.
+    /// development. A short outage of the phone's network is no reason to give up, so the second try waits a moment.
     func start(models: any ScreenModelFactory) async {
         guard configuration != nil else { return }
         if starting == nil {
@@ -83,10 +84,10 @@ final class PreviewSupport: ObservableObject {
             await endSessionOfAnotherBackend(models: models, configuration: configuration)
             return
         }
-        log.record("preview backend did not answer twice; going back to production")
-        environment.send(.select(.production))
-        for await state in environment.states() where state.selected == .production && !state.isSwitching { break }
-        selected = .production
+        log.record("preview backend did not answer twice; going back to development")
+        environment.send(.select(.development))
+        for await state in environment.states() where state.selected == .development && !state.isSwitching { break }
+        selected = .development
         showsFallbackNotice = true
     }
 

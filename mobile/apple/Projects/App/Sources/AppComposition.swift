@@ -26,7 +26,9 @@ final class AppComposition: ObservableObject {
     /// Whether the bubble is docked in Semp's button of the tab bar or floats.
     let sempDock = SempDock()
     /// The tab the person is on, which the pages the chat opens appear in.
-    var currentTab = AppTab.overview
+    var currentTab = AppTab.overview {
+        didSet { navigation.shownTab = currentTab }
+    }
     /// The models of the tabs not opened yet, made ahead so that they open on their content.
     let preparedTabs: PreparedTabModels
     /// The pause before opening another app, which the process shares: one scene shows its strip.
@@ -57,6 +59,9 @@ final class AppComposition: ObservableObject {
         overviewRouter = AppOverviewRouter(context: navigation)
         calendarRouter = AppCalendarRouter(context: navigation)
         journalRouter = AppJournalRouter(context: navigation)
+        navigation.pagePath = { [weak self] itemId, space in
+            await self?.models(in: space).pagePath(itemId: itemId)
+        }
     }
 
     // MARK: - Spaces

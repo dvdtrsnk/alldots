@@ -6,12 +6,15 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempChangeMarks
+import cz.alldots.app.domain.SempReview
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.note.NotePageRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /**
@@ -44,6 +47,7 @@ class NoteEditorViewModel internal constructor(
     undo: NoteUndo? = null,
     access: SpaceAccess? = null,
     private val sharedRecord: (suspend (String) -> RepositoryResult<Boolean>)? = null,
+    private val changeMarks: SempChangeMarks? = null,
 ) : ScreenViewModel<NoteEditorState, NoteEditorAction, NoteEditorEffect>(
     NoteEditorState(
         readOnly = access?.readOnly?.value == true || (source is NoteEditorSource.Page && sharedRecord != null),
@@ -57,6 +61,7 @@ class NoteEditorViewModel internal constructor(
 
     /** What the last check for a shared record raised when it failed; `null` when nothing of it is shown. */
     private var checkProblem: CheckProblem? = null
+    private var found: FoundMarks? = null
     private var lastId = 0
     private val newId: () -> String = { "note-${++lastId}" }
     private val host = FlowHost<NoteEditorState, NoteEditorEffect>(
@@ -83,6 +88,7 @@ class NoteEditorViewModel internal constructor(
     private val subpages = NoteSubpageFlow(host, store, pages, newId, undo)
 
     init {
+        followChangeMarks()
         followReadOnly(access) { only ->
             roleReadOnly = only
             update { it }
@@ -110,7 +116,49 @@ class NoteEditorViewModel internal constructor(
     }
 
     override val lifelong: (NoteEditorState) -> NoteEditorState
-        get() = { state -> state.copy(readOnly = readOnly) }
+        get() = { state -> state.copy(readOnly = readOnly, review = marksIn(state.blocks)) }
+
+    /**
+     * Found again whenever the blocks change, so a reread is followed. A block keeps the mark it had while the person
+     * rewrites it, though its text no longer matches the review. A closed editor shows no page, so it says nothing of
+     * itself to the marks, though a write it left behind still publishes its state.
+     */
+    private fun marksIn(blocks: List<NoteEditorBlock>): NoteEditorReview? {
+        val itemId = store?.itemId ?: return null
+        val review = changeMarks?.current?.value?.review?.takeIf { it.itemId == itemId && blocks.isNotEmpty() }
+        if (!isClosed) changeMarks?.shows(this, itemId, review)
+        return review?.let {
+            val held = found?.takeIf { found -> found.review === it }
+            held?.takeIf { found -> found.blocks == blocks }?.marks ?: findMarks(it, blocks, held)
+        }
+    }
+
+    private fun findMarks(review: SempReview, blocks: List<NoteEditorBlock>, held: FoundMarks?): NoteEditorReview {
+        val fresh = reviewMarks(review, blocks)
+        val ids = blocks.mapTo(mutableSetOf()) { it.id }
+        val marks = fresh.copy(
+            added = fresh.added + held?.marks?.added.orEmpty().filter { it in ids },
+            changed = fresh.changed + held?.marks?.changed.orEmpty().filter { it in ids },
+        )
+        found = FoundMarks(review, blocks, marks)
+        return marks
+    }
+
+    /** Draws the marks as they come and go; a page that showed them is read again when they end. */
+    private fun followChangeMarks() {
+        val marks = changeMarks ?: return
+        viewModelScope.launch {
+            var shown = false
+            marks.current.collect { marked ->
+                val here = marked != null && marked.itemId == store?.itemId
+                if (shown && !here) store?.reread()
+                shown = here && marked?.review != null
+                update { it }
+            }
+        }
+        // Leaving a page that shows marks ends them, unless another editor still shows it.
+        viewModelScope.coroutineContext.job.invokeOnCompletion { marks.gone(this) }
+    }
 
     @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: NoteEditorAction) {
@@ -232,6 +280,9 @@ class NoteEditorViewModel internal constructor(
 
 /** The failure [kind] of a check for a shared record, and the problem that was shown before it, with its kind. */
 private class CheckProblem(val kind: FailureKind?, val over: NoteEditorProblem?, val overKind: FailureKind?)
+
+/** The marks [review] gave the [blocks] they were last looked for in. */
+private class FoundMarks(val review: SempReview, val blocks: List<NoteEditorBlock>, val marks: NoteEditorReview)
 
 /** What a member who can only read may still do with the page: look at it, read it again and open a subpage. */
 private fun NoteEditorAction.reads(): Boolean =

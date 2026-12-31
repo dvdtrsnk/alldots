@@ -59,9 +59,15 @@ final class SharedSempSpaceMappingTests: XCTestCase {
             ),
             .openItem(itemId: "i1", databaseKey: "tasks", spaceId: "s1")
         )
+        XCTAssertEqual(
+            SharedSempThreadScreenModel.effect(
+                SharedSDK.SempThreadEffectShowChanges(itemId: "i1", databaseKey: "tasks", spaceId: "s1")
+            ),
+            .showChanges(itemId: "i1", databaseKey: "tasks", spaceId: "s1")
+        )
         let card = SharedSDK.SempChangeCard(
             itemId: "i1", databaseId: "d1", databaseKey: nil, kind: .task, change: .created, label: nil,
-            active: true, spaceId: "s1"
+            active: true, spaceId: "s1", reviewable: false, reverted: false
         )
         XCTAssertEqual(CoreKit.SempChangeCard(card).spaceId, "s1")
         let target = CoreKit.SempTarget(kind: .task, title: "Call", itemId: "i1", spaceId: "s1")
@@ -142,7 +148,9 @@ final class SharedSempSpaceMappingTests: XCTestCase {
                     canOpenRun: true
                 ),
                 createdAt: nil,
-                notTaken: false
+                notTaken: false,
+                mentions: [],
+                undo: nil
             )
         )
         XCTAssertEqual(

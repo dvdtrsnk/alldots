@@ -120,6 +120,17 @@ final class SharedSempScreenModelTests: XCTestCase {
         XCTAssertEqual(received, [.openHistory, .openRun(runId: "r", messageId: "m", spaceId: nil), .openNewChat])
     }
 
+    func testTheBarOfChangesStartsHiddenAndItsBridgeClosesWhenReleased() throws {
+        var bridge = isolatedFactory().makeSempReview() as? SharedSempReviewScreenModel
+        let lease = try XCTUnwrap(bridge?.lease)
+        XCTAssertEqual(bridge?.state, SempReviewState())
+        XCTAssertFalse(lease.isClosed)
+
+        bridge = nil
+
+        XCTAssertTrue(lease.isClosed)
+    }
+
     func testReleasingABridgeClosesItsKotlinViewModel() throws {
         var model: SharedSempThreadScreenModel? = try XCTUnwrap(
             isolatedFactory()

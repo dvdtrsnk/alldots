@@ -36,4 +36,16 @@ export const SEMP_ROUTES: RouteMatrixEntry[] = [
   { name: "semp message retry", method: "POST", path: `/api/semp/threads/${EXAMPLE_ID}/messages/${EXAMPLE_ID}/retry`, surface: "api", public: false, tenancy: "tenant" },
   // prettier-ignore
   { name: "semp message regenerate", method: "POST", path: `/api/semp/threads/${EXAMPLE_ID}/messages/${EXAMPLE_ID}/regenerate`, surface: "api", public: false, tenancy: "tenant" },
+  // prettier-ignore
+  { name: "semp reply change review", method: "GET", path: `/api/semp/messages/${EXAMPLE_ID}/changes/${EXAMPLE_ID}`, surface: "api", public: false, tenancy: "tenant" },
+  // prettier-ignore
+  { name: "semp reply revert", method: "POST", path: `/api/semp/messages/${EXAMPLE_ID}/revert`, surface: "api", public: false, tenancy: "tenant" },
+  {
+    name: "chat mentions",
+    method: "GET",
+    path: "/api/mentions?q=invoice",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
 ];

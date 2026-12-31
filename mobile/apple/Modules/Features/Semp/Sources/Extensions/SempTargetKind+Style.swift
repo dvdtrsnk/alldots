@@ -18,6 +18,7 @@ extension SempTargetKind {
         case .company: "building.2"
         case .file: "doc"
         case .note: "doc.text"
+        case .page: "doc.richtext"
         case .recording: "mic"
         case .finance: "creditcard"
         case .health: "heart"
@@ -41,6 +42,7 @@ extension SempTargetKind {
         case .company: Theme.Colors.SempKind.company
         case .file: Theme.Colors.SempKind.file
         case .note: Theme.Colors.SempKind.note
+        case .page: Theme.Colors.SempKind.note
         case .recording: Theme.Colors.SempKind.recording
         case .finance: Theme.Colors.SempKind.finance
         case .health: Theme.Colors.SempKind.health
@@ -65,6 +67,7 @@ extension SempTargetKind {
         case .company: String(localized: "semp.kind.company", bundle: .module)
         case .file: String(localized: "semp.kind.file", bundle: .module)
         case .note: String(localized: "semp.kind.note", bundle: .module)
+        case .page: String(localized: "semp.kind.page", bundle: .module)
         case .recording: String(localized: "semp.kind.recording", bundle: .module)
         case .finance: String(localized: "semp.kind.finance", bundle: .module)
         case .health: String(localized: "semp.kind.health", bundle: .module)
@@ -89,6 +92,7 @@ extension SempTargetKind {
         case .company: String(localized: "semp.kind.company.with", bundle: .module)
         case .file: String(localized: "semp.kind.file.with", bundle: .module)
         case .note: String(localized: "semp.kind.note.with", bundle: .module)
+        case .page: String(localized: "semp.kind.page.with", bundle: .module)
         case .recording: String(localized: "semp.kind.recording.with", bundle: .module)
         case .finance: String(localized: "semp.kind.finance.with", bundle: .module)
         case .health: String(localized: "semp.kind.health.with", bundle: .module)
