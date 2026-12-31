@@ -355,6 +355,8 @@ type ChangeKind = SempRecordedChange["change"];
 function mergedKind(first: ChangeKind, next: ChangeKind): ChangeKind {
   if (first === "created" && next !== "deleted") return "created";
   if (first === "deleted" && next === "restored") return "updated";
+  // The trash of an item takes the blocks of its subpages out of its page.
+  if (first === "deleted" && next === "updated") return "deleted";
   if (first === "restored" && next === "updated") return "restored";
   return next;
 }

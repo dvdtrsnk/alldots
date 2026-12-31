@@ -694,29 +694,33 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
   removed blocks marked, from the stored edits.
 - **Revert** (`POST /api/semp/messages/:messageId/revert`) is the person's own write through the choke point and the
   document writer, for every entry of the message, with the message row locked, so a second call answers as the first.
-  A property or block that holds something else than the reply left is kept and reported (`changedSince`), and so
-  is a block the reply added that the page no longer holds, as saving a rewritten line makes a new block. The `page`
-  block of a subpage that the reply created and that is in the trash is not missed, as the trash of a page takes its
-  block out of the page above; a line the reply turned into such a subpage is put back. What the
-  reply created goes to the trash, unless its values or blocks are no longer what the reply left, or it has a link that
-  was neither there at creation nor added by the reply, which is reported the same way. What it deleted is restored first and the rest of its writes to that item are then taken back; what it
-  restored goes to the trash after they are taken back, unless its values, blocks or links are no longer what the reply
-  left; in a shared project a restored item with subpages always stays, as nothing tells what others wrote in them. A
-  subpage the reply created and somebody worked in since stays, and with it its block in the page above and an item the
-  reply created around it. An item the reply created or restored goes back to the trash only when everything the trash
-  would take now (its nested databases' rows, its subtasks and series, its subpages, a calendar's events) was created
-  or brought back by the reply and still holds what the reply left; what came back is recorded with the write, and an
-  entry without that record only takes an item alone. A replayed create and a restore of a live item wrote nothing, so
-  their item stays (`changedSince`). A page rename, a conversion to a block, a journal merge, a change of a link's metadata and
-  the deletion of what the reply itself created or restored have no inverse (`notRevertible`, for the whole entry of
-  the item). The rules of a person's write apply, so a
-  past day put back on an open task moves to today. An entry the person may not write, in their own tenant or in a
-  shared project, is left unmarked and reported (`refused`), and so is one of an item that is not in the tenant and
-  database the reply wrote to any more, as a revert does not follow an item that moved. The same holds for an entry one of
-  whose writes fails with a domain error, such as the restore of a journal entry whose day has a new one: its writes are
-  rolled back whole. A link that no longer fits is the exception. It is left as it is by itself, and the entry is marked
-  and reported (`changedSince`). A later call tries the unmarked entries again; one with no inverse stays
-  `notRevertible`.
+  A property or block that holds something else than the reply left is kept and reported (`changedSince`), and so is a
+  block the reply added that the page no longer holds, as saving a rewritten line makes a new block. The `page` block
+  of a subpage that the reply created or restored and that is in the trash is not missed, as the trash of a page takes
+  its block out of the page above; a line the reply turned into such a subpage is put back. What the reply created
+  goes to the trash, unless its values or blocks are no longer what the reply left, or it has a link that was neither
+  there at creation nor added by the reply, which is reported the same way. What it deleted is restored first and the
+  rest of its writes to that item are then taken back; what it restored goes to the trash after they are taken back,
+  unless its values, blocks or links are no longer what the reply left; in a shared project a restored item with
+  subpages always stays, as nothing tells what others wrote in them. A subpage the reply created or restored is undone
+  in the transaction that writes the page above. A block the reply added is not taken out while it is the only one
+  that names a live subpage of the page: one that stays, for example because somebody worked in it since, keeps its
+  block, and both are reported. The blocks of an item that came along with a restored or copied one are left to the
+  undo of that one: they go to the trash with it, or stay with it and are reported (`changedSince`). An item found in
+  the trash that the reply did not delete is undone last, as the undo of a deletion can bring it back. An item the
+  reply created or restored goes back to the trash only when everything the trash would take now (its nested
+  databases' rows, its subtasks and series, its subpages, a calendar's events) was created or brought back by the
+  reply and still holds what the reply left; what came back is recorded with the write, and an entry without that
+  record only takes an item alone. A replayed create and a restore of a live item wrote nothing, so their item stays
+  (`changedSince`). A page rename, a conversion to a block, a journal merge, a change of a link's metadata and the
+  deletion of what the reply itself created or restored have no inverse (`notRevertible`, for the whole entry of the
+  item). The rules of a person's write apply, so a past day put back on an open task moves to today. An entry the
+  person may not write, in their own tenant or in a shared project, is left unmarked and reported (`refused`), and so
+  is one of an item that is not in the tenant and database the reply wrote to any more, as a revert does not follow an
+  item that moved. The same holds for an entry one of whose writes fails with a domain error, such as the restore of a
+  journal entry whose day has a new one: its writes are rolled back whole. A link that no longer fits is the
+  exception. It is left as it is by itself, and the entry is marked and reported (`changedSince`). A later call tries
+  the unmarked entries again; one with no inverse stays `notRevertible`.
 
 ### A chat and shared projects
 

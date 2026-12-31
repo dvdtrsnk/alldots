@@ -49,7 +49,7 @@ function storedBlocks(doc: Y.Doc) {
 }
 
 /** No row locks; the delete hooks use `lockLiveChildPageIds`. */
-async function listLiveChildPageIds(
+export async function listLiveChildPageIds(
   client: PoolClient,
   pagesDatabaseId: string,
   parentItemIds: readonly string[],
