@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApprovalExecution
 import cz.alldots.app.domain.SempApprovalStatus
@@ -600,6 +601,27 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             assertEquals(listOf<SempThreadEffect>(SempThreadEffect.OpenItem("i1", "tasks", expected)), effects)
             vm.close()
         }
+    }
+
+    @Test fun `an item a text links to opens in the space the window knows it in`() = runTest(dispatcher) {
+        val tenants = ItemTenants().apply { learn(listOf("i9"), Tenant.Space("s2")) }
+        val vm = sempFactory(chatWith(sempUser("u1", "Hi", T1)), tenants = tenants)
+            .threadViewModel(SempThreadStart.EXISTING, "t1", null, null, null)
+        val effects = effectsOf(vm)
+        runCurrent()
+
+        vm.onAction(SempThreadAction.Open.Change("i9", null))
+        vm.onAction(SempThreadAction.Open.Change("unknown", null))
+        runCurrent()
+
+        assertEquals(
+            listOf<SempThreadEffect>(
+                SempThreadEffect.OpenItem("i9", null, "s2"),
+                SempThreadEffect.OpenItem("unknown", null, null),
+            ),
+            effects,
+        )
+        vm.close()
     }
 
     @Test fun `what the person opens is reported as an effect for the app to carry out`() = runTest(dispatcher) {
