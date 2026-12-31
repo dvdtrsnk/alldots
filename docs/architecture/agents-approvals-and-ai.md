@@ -688,8 +688,8 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
   existing link by different metadata is an `updated` entry with no inverse; the metadata from before is read under the
   locks of the write. One that leaves the metadata equal, the order of its keys aside, records nothing.
 - **What is kept.** The values and blocks before and after. Nothing for content of a sensitive database or one that
-  inherits sensitivity, and nothing for an entry over 200,000 characters: such an entry is listed but can be neither
-  drawn nor reverted. Writes of module tools and of outside MCP tools are not recorded.
+  inherits sensitivity. An entry over 200,000 characters first loses the record of what came back with its item; if it
+  is still over, nothing is kept for it: it is listed but can be neither drawn nor reverted. Writes of module tools and of outside MCP tools are not recorded.
 - **Review** (`GET /api/semp/messages/:messageId/changes/:itemId`) draws the current page with the added, changed and
   removed blocks marked, from the stored edits.
 - **Revert** (`POST /api/semp/messages/:messageId/revert`) is the person's own write through the choke point and the
@@ -706,7 +706,8 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
   reply created around it. An item the reply created or restored goes back to the trash only when everything the trash
   would take now (its nested databases' rows, its subtasks and series, its subpages, a calendar's events) was created
   or brought back by the reply and still holds what the reply left; what came back is recorded with the write, and an
-  entry without that record only takes an item alone, and an entry past the size cap loses that record first. A page rename, a conversion to a block, a journal merge, a change of a link's metadata and
+  entry without that record only takes an item alone. A replayed create and a restore of a live item wrote nothing, so
+  their item stays (`changedSince`). A page rename, a conversion to a block, a journal merge, a change of a link's metadata and
   the deletion of what the reply itself created or restored have no inverse (`notRevertible`, for the whole entry of
   the item). The rules of a person's write apply, so a
   past day put back on an open task moves to today. An entry the person may not write, in their own tenant or in a
