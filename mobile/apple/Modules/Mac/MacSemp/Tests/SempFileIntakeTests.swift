@@ -133,6 +133,16 @@ final class SempFileIntakeTests: XCTestCase {
         XCTAssertEqual(loaded, 0)
     }
 
+    func testAPictureThePasteboardCannotHandOverIsUnreadable() async {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.declareTypes([.png], owner: nil)
+
+        let read = await SempFileIntake.read(SempFileIntake.sources(pasteboard))
+
+        XCTAssertEqual(read, SempReadFiles(hasUnreadable: true))
+    }
+
     func testTheBarShowsForAnUnreadableFileAndGoesWithTheNextReadableOnes() async throws {
         let (first, gone, third) = try three()
         let models = ScriptedScreenModelFactory()
