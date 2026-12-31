@@ -1480,6 +1480,30 @@ describe("durable Semp thread history", () => {
     expect((await fetch(`${baseUrl}/api/mentions`)).status).toBe(401);
   });
 
+  it("lists the items changed last for a mention without a query, the newest first and none from the trash", async () => {
+    const tenant = await createTestTenant(admin);
+    const { token } = await signIn(tenant);
+    const { tasks } = await databaseIds(tenant, "tasks");
+    const items = await runInTenant(tenant, async () => {
+      const chokePoint = createChokePoint(pool);
+      const create = (name: string) => chokePoint.createItem({ databaseId: tasks, properties: { name } });
+      const first = await create("First");
+      const second = await create("Second");
+      const third = await create("Third");
+      const trashed = await create("Trashed");
+      await chokePoint.softDeleteItem(tasks, trashed.id);
+      await chokePoint.updateItem({ databaseId: tasks, itemId: first.id, propertiesPatch: { name: "First again" } });
+      return { first: first.id, second: second.id, third: third.id, trashed: trashed.id };
+    });
+
+    const response = await fetch(`${baseUrl}/api/mentions`, { headers: headersFor(token) });
+    const found = z.object({ results: z.array(z.object({ itemId: z.string() })) }).parse(await response.json());
+
+    const ids = found.results.map((result) => result.itemId);
+    expect(ids.slice(0, 3)).toEqual([items.first, items.third, items.second]);
+    expect(ids).not.toContain(items.trashed);
+  });
+
   it("draws and reverts a reply's change for its owner only", async () => {
     const tenant = await createTestTenant(admin);
     const { userId, token } = await signIn(tenant);

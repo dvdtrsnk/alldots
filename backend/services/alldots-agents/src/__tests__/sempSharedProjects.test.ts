@@ -645,6 +645,27 @@ describe("an approval of a chat's write in a shared project", () => {
 
     expect(await deleted(itemId)).toBe(false);
   });
+
+  it("keeps its change with the project, where it is then reviewed and reverted", async () => {
+    const { spaceId, projectId } = await sharedWithMembers("Cellar");
+    const { itemId, execute } = await askedToDelete(editor, projectId);
+    await execute();
+
+    const { rows } = await admin.query<{ id: string; changes: unknown }>(
+      "SELECT id, changes FROM semp_messages WHERE tenant_id = $1 AND changes -> 0 ->> 'change' = 'deleted' AND changes -> 0 ->> 'itemId' = $2",
+      [editor.tenantId, itemId],
+    );
+    expect(rows).toMatchObject([{ changes: [{ itemId, spaceId, change: "deleted" }] }]);
+    const messageId = rows[0]!.id;
+    const asEditor = <T>(work: () => Promise<T>) => runInTenant(editor.tenantId, work, editor.userId);
+
+    const drawn = await asEditor(() => readSempChangeReview(pool, editor.userId, messageId, itemId));
+    expect(drawn).toMatchObject({ itemId, spaceId, change: "deleted" });
+    const result = await asEditor(() => revertSempReply(pool, editor.userId, messageId));
+
+    expect(result).toMatchObject({ reverted: [itemId], conflicts: [] });
+    expect(await deleted(itemId)).toBe(false);
+  });
 });
 
 describe("a reference to what a shared project holds", () => {
