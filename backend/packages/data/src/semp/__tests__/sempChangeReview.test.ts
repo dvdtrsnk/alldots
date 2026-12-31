@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { deleteBlocks, insertBlocks, readPageBlocks, writeBlock } from "@alldots/block-model";
-import { runInTenant, type GenericOperationName, type SempRecordedChange } from "@alldots/shared";
+import { runInSpace, runInTenant, type GenericOperationName, type SempRecordedChange } from "@alldots/shared";
 import { createUser } from "../../auth/usersStore.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { listPropertiesByDatabase } from "../../chokePoint/propertiesStore.js";
 import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
+import { isRepeatedRelationPut, readReplacedRelationMetadata } from "../../chokePoint/repeatedRelationPuts.js";
+import { createRelationWithClient } from "../../chokePoint/relationOps.js";
+import type { CreateRelationInput } from "../../chokePoint/relationOps.js";
 import { withTransaction } from "../../db/pool.js";
 import { loadDocWithClient, mutateDocWithClient } from "../../docs/docPersistence.js";
 import { getOrCreateDoc } from "../../docs/docsStore.js";
@@ -18,6 +21,8 @@ import { getOrCreateJournalItem } from "../../journal/journalStore.js";
 import { listSempThreadMessages } from "../../sempThreads/sempThreadsStore.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
+import { createSeededSpace, setSeededSpaceProfile } from "../../testSupport/spaceFixtures.js";
+import { getSystemSettingsDatabaseId, getSystemSettingsItemId } from "../../systemSettings.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import { readSempChangeReview, revertSempReply } from "../sempChangeReview.js";
 import { buildRecordedItemChanges, recordedOperationChanges } from "../sempRecordedChanges.js";
@@ -154,6 +159,95 @@ async function page(texts: readonly string[]): Promise<{ item: Fixture; blockIds
     ),
   );
   return { item: created, blockIds };
+}
+
+/** A subpage made by the reply, as `page.createSubpage` records it. */
+async function recordedSubpage(
+  parentItemId: string,
+  input: { title?: string; fromBlockIds?: string[] },
+): Promise<{ recorded: Recorded; subpage: Fixture }> {
+  let subpage: Fixture | undefined;
+  const args = { parent: { itemId: parentItemId }, ...input };
+  const recorded = await agentWrite("page.createSubpage", args, () =>
+    withTransaction(setup.runtime, async (client) => {
+      const output = await createSubpageWithClient(client, args, "user");
+      const { rows } = await client.query<Fixture>('SELECT id, database_id AS "databaseId" FROM items WHERE id = $1', [
+        output.pages[0]!.pageItemId,
+      ]);
+      subpage = rows[0];
+      return output;
+    }),
+  );
+  if (!subpage) throw new Error("No subpage was made");
+  return { recorded, subpage };
+}
+
+function addLine(itemId: string, id: string, text: string): Promise<Recorded> {
+  return editPage(itemId, (doc) =>
+    insertBlocks(doc, null, [{ id, type: "text", indent: 0, text: [{ insert: text }] }]),
+  );
+}
+
+/** An item the reply made, with the call that made it. */
+async function createdByReply(
+  properties: Record<string, unknown>,
+  relations: { propertyKey: string; targetItemIds: string[] }[] = [],
+): Promise<{ recorded: Recorded; item: Fixture }> {
+  const { databaseId } = await createFixtureItem(setup, "tasks", { name: "Seed" });
+  const args = { databaseId, properties, relations };
+  const definitions = await runInTenant(setup.tenant, () =>
+    withTransaction(setup.runtime, (client) => listPropertiesByDatabase(client, databaseId)),
+  );
+  let item: Fixture | undefined;
+  const recorded = await agentWrite("item.create", args, async () => {
+    const made = await cp.createItemWithRelations(
+      {
+        databaseId,
+        properties,
+        relations: relations.map(({ propertyKey, targetItemIds }) => ({
+          kind: "resolved" as const,
+          relationPropertyId: definitions.find((property) => property.key === propertyKey)!.id,
+          targetItemIds,
+        })),
+      },
+      userId,
+    );
+    item = { id: made.id, databaseId };
+    return made;
+  });
+  if (!item) throw new Error("No item was made");
+  return { recorded, item };
+}
+
+async function propertyId(item: Fixture, key: string): Promise<string> {
+  const definitions = await runInTenant(setup.tenant, () =>
+    withTransaction(setup.runtime, (client) => listPropertiesByDatabase(client, item.databaseId)),
+  );
+  return definitions.find((property) => property.key === key)!.id;
+}
+
+async function setPersonZone(timezone: string): Promise<void> {
+  await runInTenant(setup.tenant, async () => {
+    const settings = await withTransaction(setup.runtime, async (client) => ({
+      databaseId: await getSystemSettingsDatabaseId(client),
+      itemId: await getSystemSettingsItemId(client),
+    }));
+    await cp.updateItem({ ...settings, propertiesPatch: { timezone } });
+  });
+}
+
+/** A database with a date property that may hold a time, and one record with `value` in it. */
+async function datedRecord(value: string): Promise<Fixture> {
+  const database = await cp.createDatabase({ name: `Meetings ${randomUUID()}` });
+  await cp.createProperty({
+    databaseId: database.id,
+    key: "startsAt",
+    name: "Starts",
+    type: "date",
+    config: { includeTime: true },
+  });
+  const item = await cp.createItem({ databaseId: database.id, properties: { startsAt: value } });
+  return { id: item.id, databaseId: database.id };
 }
 
 describe("reviewing and reverting what a chat reply changed", () => {
@@ -581,34 +675,19 @@ describe("reviewing and reverting what a chat reply changed", () => {
     let parent: Fixture | undefined;
     const createHost = await agentWrite("item.create", { ...args, properties }, async () => (parent = await host()));
     const pageItemId = parent!.id;
-    let subpage: Fixture | undefined;
-    const createSubpage = await agentWrite("page.createSubpage", { parent: { itemId: pageItemId } }, () =>
-      withTransaction(setup.runtime, async (client) => {
-        const output = await createSubpageWithClient(
-          client,
-          { parent: { itemId: pageItemId }, title: "Budget" },
-          "user",
-        );
-        const { rows } = await client.query<Fixture>(
-          'SELECT id, database_id AS "databaseId" FROM items WHERE id = $1',
-          [output.pages[0]!.pageItemId],
-        );
-        subpage = rows[0];
-        return output;
-      }),
-    );
+    const { recorded: createSubpage, subpage } = await recordedSubpage(pageItemId, { title: "Budget" });
     const turn = await reply(hostIsNew ? [createHost, createSubpage] : [createSubpage]);
-    await editPage(subpage!.id, (doc) =>
+    await editPage(subpage.id, (doc) =>
       insertBlocks(doc, null, [{ id: randomUUID(), type: "text", indent: 0, text: [{ insert: "Written since" }] }]),
     );
 
     const { conflicts } = await revert(turn);
 
-    expect(conflicts.map(({ itemId }) => itemId).sort()).toEqual([pageItemId, subpage!.id].sort());
+    expect(conflicts.map(({ itemId }) => itemId).sort()).toEqual([pageItemId, subpage.id].sort());
     expect((await readItem(parent!))?.deletedAt).toBeNull();
-    expect((await readItem(subpage!))?.deletedAt).toBeNull();
-    expect(await pageTexts(subpage!.id)).toContain("Written since");
-    expect(await linkedPages(pageItemId)).toEqual([subpage!.id]);
+    expect((await readItem(subpage))?.deletedAt).toBeNull();
+    expect(await pageTexts(subpage.id)).toContain("Written since");
+    expect(await linkedPages(pageItemId)).toEqual([subpage.id]);
   });
 
   it("keeps an item it restored that somebody changed since, and takes its own values back", async () => {
@@ -731,6 +810,241 @@ describe("reviewing and reverting what a chat reply changed", () => {
     expect((await revert(turn)).reverted).toEqual([subpage.id]);
 
     expect((await readItem(subpage))?.deletedAt ?? null).toBeNull();
+  });
+
+  it("names the links of a created item in its card and review, and takes the item back", async () => {
+    const project = await createFixtureItem(setup, "projects", { name: "House" });
+    const { recorded, item } = await createdByReply({ name: "Paint" }, [
+      { propertyKey: "project", targetItemIds: [project.id] },
+      { propertyKey: "people", targetItemIds: [] },
+    ]);
+    const turn = await reply([recorded]);
+
+    expect((await cards(turn)).map((card) => [card.itemId, [...card.changedKeys].sort()])).toEqual([
+      [item.id, ["name", "project"]],
+    ]);
+    expect((await review(turn, item.id)).properties).toEqual([
+      { key: "project", label: expect.any(String), before: null, after: "House" },
+    ]);
+    expect((await revert(turn)).conflicts).toEqual([]);
+    expect((await readItem(item))?.deletedAt ?? null).not.toBeNull();
+  });
+
+  it("shows a changed detail of a link as a change that cannot be undone, and undoes the rest", async () => {
+    const project = await createFixtureItem(setup, "projects", { name: "House" });
+    const task = await createFixtureItem(setup, "tasks", { name: "Linked" });
+    const other = await createFixtureItem(setup, "tasks", { name: "Other", date: "2027-11-02" });
+    const relationPropertyId = await propertyId(task, "project");
+    const edge = { relationPropertyId, callerItemId: task.id, targetItemId: project.id };
+    await runInTenant(setup.tenant, () => cp.createRelation({ ...edge, metadata: { role: "owner", order: 1 } }));
+    const changed = { ...edge, metadata: { role: "lead", order: 1 } };
+    const turn = await reply([
+      await agentWrite("relation.put", changed, () => cp.createRelation(changed)),
+      await patch(other, { date: "2027-11-05" }),
+    ]);
+
+    expect((await cards(turn)).map((card) => [card.itemId, card.change, card.changedKeys, card.revertible])).toEqual([
+      [task.id, "updated", ["project"], false],
+      [other.id, "updated", ["date"], true],
+    ]);
+    const result = await revert(turn);
+    expect(result.reverted).toEqual([other.id]);
+    expect(result.conflicts).toEqual([{ itemId: task.id, reason: "notRevertible" }]);
+    expect((await readItem(other))?.properties.date).toBe("2027-11-02");
+  });
+
+  it("records nothing for a put that leaves the details equal in another order of keys", async () => {
+    const project = await createFixtureItem(setup, "projects", { name: "House" });
+    const task = await createFixtureItem(setup, "tasks", { name: "Linked" });
+    const edge = {
+      relationPropertyId: await propertyId(task, "project"),
+      callerItemId: task.id,
+      targetItemId: project.id,
+    };
+    await runInTenant(setup.tenant, () => cp.createRelation({ ...edge, metadata: { role: "owner", order: 1 } }));
+    const same = { ...edge, metadata: { order: 1, role: "owner" } };
+    const turn = await reply([await agentWrite("relation.put", same, () => cp.createRelation(same))]);
+
+    expect(await cards(turn)).toEqual([]);
+  });
+
+  it("compares a put with the details a concurrent write committed", async () => {
+    const project = await createFixtureItem(setup, "projects", { name: "House" });
+    const task = await createFixtureItem(setup, "tasks", { name: "Linked" });
+    const edge: CreateRelationInput = {
+      relationPropertyId: await propertyId(task, "project"),
+      callerItemId: task.id,
+      targetItemId: project.id,
+      metadata: { role: "owner" },
+    };
+    await runInTenant(setup.tenant, () => cp.createRelation(edge));
+    const changed = { ...edge, metadata: { role: "lead" } };
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let written = () => {};
+    const firstWritten = new Promise<void>((resolve) => (written = resolve));
+    const first = runInTenant(setup.tenant, () =>
+      withTransaction(setup.runtime, async (client) => {
+        await createRelationWithClient(client, changed);
+        written();
+        await held;
+      }),
+    );
+    await Promise.race([firstWritten, first]);
+    const second = runInTenant(setup.tenant, () =>
+      withTransaction(setup.runtime, (client) => createRelationWithClient(client, changed)),
+    );
+    try {
+      await expect
+        .poll(
+          async () =>
+            (await setup.admin.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")).rowCount,
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+    } finally {
+      release();
+    }
+    await first;
+    const answer = await second;
+
+    expect([isRepeatedRelationPut(answer), readReplacedRelationMetadata(answer)]).toEqual([true, false]);
+  });
+
+  it.each([
+    ["an instant whose day differs from the day in UTC", "2027-11-02T22:00:00.000Z", "3. 11. 2027 11:00"],
+    ["an instant with an offset", "2027-11-02T23:30:00+01:00", "3. 11. 2027 11:30"],
+    ["a plain day", "2027-11-02", "2. 11. 2027"],
+    ["a text that is no date", "next week", "next week"],
+    ["a day that is none", "2027-13-45", "2027-13-45"],
+  ])("shows %s in the person's time zone", async (_case, value, shown) => {
+    await setPersonZone("Pacific/Auckland");
+    const record = await runInTenant(setup.tenant, () => datedRecord("2027-01-01"));
+    const turn = await reply([await patch(record, { startsAt: value })]);
+
+    const rows = (await review(turn, record.id)).properties;
+
+    expect(rows.map((row) => row.after)).toEqual([shown]);
+    await setPersonZone("Europe/Prague");
+  });
+
+  it("shows a time of a shared project in the person's zone, not in the project's", async () => {
+    await setPersonZone("Pacific/Auckland");
+    const { spaceId } = await createSeededSpace(setup.runtime, { ownerUserId: userId, name: "Flat", project: true });
+    await setSeededSpaceProfile(setup.runtime, spaceId, { timezone: "America/Los_Angeles" });
+    const inSpace = <T>(work: () => Promise<T>) => runInSpace(spaceId, { userId, role: "owner" }, work);
+    const record = await inSpace(() => datedRecord("2027-01-01"));
+    const write = await inSpace(async () => {
+      const args = { itemId: record.id, properties: { startsAt: "2027-11-02T22:00:00.000Z" } };
+      const { result } = await recordPageEdits(() =>
+        cp.updateItem({ databaseId: record.databaseId, itemId: record.id, propertiesPatch: args.properties }),
+      );
+      const changes = await withTransaction(setup.runtime, (client) =>
+        buildRecordedItemChanges(client, "item.patch", args, result),
+      );
+      return changes;
+    });
+    const turn = await reply([
+      await patch(await createFixtureItem(setup, "tasks", { name: "Own" }), { name: "Own 2" }),
+    ]);
+    // A chat stores what it wrote in a project with the project's id.
+    await setup.admin.query("UPDATE semp_messages SET changes = $2::jsonb WHERE id = $1", [
+      turn.messageId,
+      JSON.stringify(write.map((change) => ({ ...change, spaceId }))),
+    ]);
+
+    const rows = (await review(turn, record.id)).properties;
+
+    expect(rows.map((row) => row.after)).toEqual(["3. 11. 2027 11:00"]);
+    await setPersonZone("Europe/Prague");
+  });
+
+  it.each([
+    ["a page the reply made", "created", false],
+    ["a page the reply made, whose line the person rewrote", "created", true],
+    ["a page the reply restored", "restored", false],
+  ])("takes back a subpage with %s", async (_case, kind, rewritten) => {
+    const added = randomUUID();
+    const { recorded: createHost, item: host } = await createdByReply({ name: "Host" });
+    const writes: Recorded[] = [];
+    if (kind === "restored") {
+      await runInTenant(setup.tenant, () => cp.softDeleteItem(host.databaseId, host.id));
+      writes.push(
+        await agentWrite("item.restore", { itemId: host.id }, () =>
+          cp.restoreItem(host.databaseId, host.id).then(() => ({ id: host.id })),
+        ),
+      );
+    } else writes.push(createHost);
+    writes.push(await addLine(host.id, added, "Added by AI"));
+    const { recorded, subpage } = await recordedSubpage(host.id, { title: "Budget" });
+    const turn = await reply([...writes, recorded]);
+    if (rewritten) {
+      await editPage(host.id, (doc) => {
+        deleteBlocks(doc, [added]);
+        insertBlocks(doc, null, [{ id: randomUUID(), type: "text", indent: 0, text: [{ insert: "Rewritten" }] }]);
+      });
+    }
+
+    const { conflicts } = await revert(turn);
+
+    expect(conflicts).toEqual(rewritten ? [{ itemId: host.id, reason: "changedSince" }] : []);
+    expect((await readItem(host))?.deletedAt !== null).toBe(!rewritten);
+    expect((await readItem(subpage))?.deletedAt ?? null).not.toBeNull();
+  });
+
+  it.each([
+    ["added a line and a subpage", false, false],
+    ["added a line the person rewrote, and a subpage", false, true],
+    ["turned a line into a subpage", true, false],
+  ])("leaves an existing page as it was when the reply %s", async (_case, converted, rewritten) => {
+    const { item, blockIds } = await page(["First line", "Second line"]);
+    const added = randomUUID();
+    const line = await addLine(item.id, added, "Added by AI");
+    const { recorded, subpage } = await recordedSubpage(
+      item.id,
+      converted ? { fromBlockIds: [blockIds[1]!] } : { title: "Budget" },
+    );
+    const turn = await reply([line, recorded]);
+    if (rewritten) {
+      await editPage(item.id, (doc) => {
+        deleteBlocks(doc, [added]);
+        insertBlocks(doc, null, [{ id: randomUUID(), type: "text", indent: 0, text: [{ insert: "Rewritten" }] }]);
+      });
+    }
+
+    const { conflicts } = await revert(turn);
+
+    expect(conflicts).toEqual(rewritten ? [{ itemId: item.id, reason: "changedSince" }] : []);
+    expect((await pageTexts(item.id)).sort()).toEqual(
+      ["First line", ...(rewritten ? ["Rewritten"] : []), "Second line"].sort(),
+    );
+    expect((await readItem(subpage))?.deletedAt ?? null).not.toBeNull();
+  });
+
+  it.each([
+    ["a subpage that stays", true],
+    ["a subpage the reply did not create", false],
+  ])("reports the missing block of %s", async (_case, made) => {
+    const { item } = await page(["First line"]);
+    const { recorded, subpage } = await recordedSubpage(item.id, { title: "Budget" });
+    // The reply's own write is the block: made with the subpage, or an indent of one that was there.
+    const write = made
+      ? recorded
+      : await editPage(item.id, (doc) => {
+          const block = readPageBlocks(doc).find((entry) => entry.pageId === subpage.id)!;
+          writeBlock(doc, { id: block.id!, type: "page", pageId: subpage.id, indent: 1, text: block.text });
+        });
+    const turn = await reply([write]);
+    if (made) {
+      await addLine(subpage.id, randomUUID(), "Written since");
+      await editPage(item.id, (doc) => {
+        deleteBlocks(doc, [readPageBlocks(doc).find((entry) => entry.pageId === subpage.id)!.id!]);
+      });
+    } else await runInTenant(setup.tenant, () => cp.softDeleteItem(subpage.databaseId, subpage.id));
+
+    const { conflicts } = await revert(turn);
+
+    expect(conflicts).toContainEqual({ itemId: item.id, reason: "changedSince" });
   });
 
   it("neither shows nor reverts a reply of another tenant", async () => {

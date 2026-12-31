@@ -112,6 +112,23 @@ export function revertBlockEdits(doc: Y.Doc, edits: readonly SempBlockEdit[]): b
   return complete;
 }
 
+/**
+ * A block that left with its trashed subpage is not missed: one the reply added has nothing left to undo, and one it
+ * made of an earlier block is undone as a removal, which puts the earlier block back.
+ */
+function withoutTrashedPages(
+  doc: Y.Doc,
+  edits: readonly SempBlockEdit[],
+  trashed: ReadonlySet<string>,
+): SempBlockEdit[] {
+  const present = presentBlocks(doc);
+  return edits.flatMap((edit) => {
+    const pageId = edit.after?.pageId;
+    if (present.has(edit.id) || pageId === undefined || !trashed.has(pageId)) return [edit];
+    return edit.before === null ? [] : [{ ...edit, after: null }];
+  });
+}
+
 export interface SempRevertContext {
   writer: WriterIdentity;
   userId: string;
@@ -152,10 +169,31 @@ async function createdPageStays(client: PoolClient, pageId: string, context: Sem
   const entry = context.createdByReply.get(pageId);
   if (!entry) return false;
   const item = await lockItemById(client, entry.databaseId, pageId);
-  if (!item) return false;
+  if (!item || item.deletedAt !== null) return false;
   const { edit } = entry;
   if (!edit || edit.irreversible) return true;
   return edit.created !== undefined && !(await isAsLeft(client, entry, item.properties, edit.created, context));
+}
+
+/**
+ * Of `blocks`, the subpages the reply created that are in the trash, by the id of the page. The trash of a page takes
+ * its block out of the page above, so such a block is not missed where it is gone. The rows stay locked, so no restore
+ * brings one back before the caller's transaction ends.
+ */
+async function trashedCreatedPages(
+  client: PoolClient,
+  blocks: readonly (SempBlockState | null)[],
+  context: SempRevertContext,
+): Promise<Set<string>> {
+  const trashed = new Set<string>();
+  for (const block of blocks) {
+    if (block?.type !== "page" || block.pageId === undefined) continue;
+    const entry = context.createdByReply.get(block.pageId);
+    if (!entry) continue;
+    const item = await lockItemById(client, entry.databaseId, block.pageId);
+    if (item && item.deletedAt !== null) trashed.add(block.pageId);
+  }
+  return trashed;
 }
 
 /**
@@ -189,10 +227,20 @@ async function isAsLeft(
   }
   const doc = await getDocByItemId(client, itemId);
   if (doc?.kind !== "page") return created.blocks.length === 0;
+  const gone = await trashedCreatedPages(
+    client,
+    created.blocks.map((block) => block.state),
+    context,
+  );
   const loaded = await loadDocWithClient(client, doc.id);
   try {
-    const written = new Map(created.blocks.map((block) => [block.id, block.state]));
     const blocks = pageBlockStates(readPageBlocks(loaded));
+    const present = new Set(blocks.map((block) => block.id));
+    const written = new Map(
+      created.blocks
+        .filter(({ id, state }) => present.has(id) || state.pageId === undefined || !gone.has(state.pageId))
+        .map((block) => [block.id, block.state]),
+    );
     return (
       blocks.length === written.size &&
       blocks.every(({ id, state }) => {
@@ -303,7 +351,14 @@ async function revertContent(
       if (stays) complete = false;
       else undone.push(edit);
     }
-    const reverted = await mutateDocWithClient(client, doc.id, "user", (live) => revertBlockEdits(live, undone));
+    const gone = await trashedCreatedPages(
+      client,
+      undone.map((edit) => edit.after),
+      context,
+    );
+    const reverted = await mutateDocWithClient(client, doc.id, "user", (live) =>
+      revertBlockEdits(live, withoutTrashedPages(live, undone, gone)),
+    );
     complete = complete && reverted;
   }
   return complete;

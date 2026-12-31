@@ -2,7 +2,7 @@ import type { SempChangeEdit, SempRecordedChange } from "@alldots/shared";
 import type { AgentRunEventRow } from "../agentRuns/agentRunEventsStore.js";
 import { boundValue } from "../agentRuns/agentRunStepPages.js";
 import type { SempReplyTargets } from "./sempReplyTargets.js";
-import { mergeRecordedChanges } from "./sempRecordedChanges.js";
+import { createdKeys, mergeRecordedChanges } from "./sempRecordedChanges.js";
 import {
   pairSempToolCalls,
   sempToolCallApprovalRequestId,
@@ -38,10 +38,6 @@ export interface SempReplyChange {
   revertConflict?: "changedSince" | "notRevertible";
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
  * Receives only calls that ran and did not fail (approval-request calls and unmapped tools are filtered out).
  * Returns `null` only when the item or database cannot be placed. Keys hidden by redacted arguments are left
@@ -71,23 +67,6 @@ function placed(itemId: string | null, targets: SempReplyTargets): ChangedItem |
 function isSensitive(call: SempToolCall, databaseId: string, targets: SempReplyTargets): boolean {
   const database = targets.databases.get(databaseId);
   return call.redacted || database === undefined || database.sensitive;
-}
-
-/** Keys of `properties` and linked `relations`; none when the arguments were stored redacted. */
-function createdKeys(args: SempToolCall["args"]): string[] {
-  const keys = new Set(isRecord(args.properties) ? Object.keys(args.properties) : []);
-  if (Array.isArray(args.relations)) {
-    for (const relation of args.relations as unknown[]) {
-      if (isRecord(relation) && typeof relation.propertyKey === "string" && hasEntries(relation.targetItemIds)) {
-        keys.add(relation.propertyKey);
-      }
-    }
-  }
-  return [...keys];
-}
-
-function hasEntries(value: unknown): boolean {
-  return Array.isArray(value) && value.length > 0;
 }
 
 /**

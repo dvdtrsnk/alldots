@@ -2,6 +2,7 @@
  * What one reply changed in one item, drawn on demand, and the undo of everything a reply changed. Both read the
  * entries stored on the message and reach a shared project as the member the person is now.
  */
+import { DateTime } from "luxon";
 import type { Pool, PoolClient } from "pg";
 import { readPageBlocks } from "@alldots/block-model";
 import { resolveCatalogLabel } from "@alldots/module-registry";
@@ -23,6 +24,7 @@ import {
   type ResolvedProperty,
 } from "../manifest/catalogResolution.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
+import { getSystemTimezone } from "../systemSettings.js";
 import type { PropertyRow } from "../types.js";
 import { inProjectTenant, listProjectTenants } from "./chatReach.js";
 import { parseStoredChanges } from "./sempChangeHistory.js";
@@ -75,11 +77,25 @@ async function inEntryTenant<T>(
   }
 }
 
-function displayDate(value: string, locale: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
-  return new Intl.DateTimeFormat(toManifestLocale(locale), { dateStyle: "medium", timeZone: "UTC" }).format(
-    new Date(value),
-  );
+/** A day, or a day and time with an offset, which names one instant. */
+const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const INSTANT = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
+
+/** How the person reads a date: their language and time zone. */
+interface Reader {
+  locale: string;
+  timezone: string;
+}
+
+function displayDate(value: string, { locale, timezone }: Reader): string {
+  const day = PLAIN_DAY.test(value);
+  if (!day && !INSTANT.test(value)) return value;
+  const date = DateTime.fromISO(value.replace(" ", "T"), { zone: "utc" });
+  if (!date.isValid) return value;
+  return new Intl.DateTimeFormat(toManifestLocale(locale), {
+    dateStyle: "medium",
+    ...(day ? { timeZone: "UTC" } : { timeStyle: "short", timeZone: timezone }),
+  }).format(date.toJSDate());
 }
 
 interface BooleanLabels {
@@ -97,7 +113,7 @@ async function booleanLabels(locale: string): Promise<BooleanLabels> {
 function displayValue(
   value: unknown,
   property: ResolvedProperty | undefined,
-  locale: string,
+  reader: Reader,
   labelsOfBoolean: BooleanLabels,
 ): string | null {
   if (value === null || value === undefined || value === "") return null;
@@ -105,7 +121,7 @@ function displayValue(
   const labels = new Map(property?.options?.map((option) => [option.key, option.label]));
   const text = (entry: unknown): string => {
     if (typeof entry !== "string") return JSON.stringify(entry);
-    return property?.type === "date" ? displayDate(entry, locale) : (labels.get(entry) ?? entry);
+    return property?.type === "date" ? displayDate(entry, reader) : (labels.get(entry) ?? entry);
   };
   if (Array.isArray(value)) return value.length === 0 ? null : value.map(text).join(", ");
   return text(value);
@@ -193,7 +209,7 @@ async function readReview(
   client: PoolClient,
   resolver: CatalogResolver,
   entry: SempReplyChange,
-  locale: string,
+  reader: Reader,
 ): Promise<SempChangeReview> {
   const notFound = () => new NotFoundError("Change not found");
   const hidden = await listAppModuleHiddenItemIds(client, [entry.itemId], { lock: "" });
@@ -203,10 +219,10 @@ async function readReview(
   if (await isSensitiveItemContent(client, item.id)) throw notFound();
   const database = await getDatabase(client, item.databaseId);
   const definitions = await listPropertiesByDatabase(client, item.databaseId);
-  const byKey = await resolvedProperties(client, resolver, item.databaseId, locale);
+  const byKey = await resolvedProperties(client, resolver, item.databaseId, reader.locale);
   const title = titleOf(item.properties, definitions);
   const titleKey = definitions.find((property) => property.type === "title")?.key;
-  const booleans = await booleanLabels(locale);
+  const booleans = await booleanLabels(reader.locale);
   const values =
     entry.change === "created"
       ? entry.changedKeys.map((key) => [key, { before: null, after: item.properties[key] }] as const)
@@ -218,8 +234,8 @@ async function readReview(
     const row = {
       key,
       label: property?.name ?? key,
-      before: displayValue(before, property, locale, booleans),
-      after: displayValue(after, property, locale, booleans),
+      before: displayValue(before, property, reader, booleans),
+      after: displayValue(after, property, reader, booleans),
     };
     return row.before === null && row.after === null ? [] : [row];
   });
@@ -232,7 +248,7 @@ async function readReview(
     change: entry.change === "revised" ? "updated" : entry.change,
     revertible: entry.revertedAt === undefined && entry.edit?.irreversible !== true,
     revertedAt: entry.revertedAt ?? null,
-    properties: [...properties, ...(await relationRows(client, resolver, entry, locale))],
+    properties: [...properties, ...(await relationRows(client, resolver, entry, reader.locale))],
     segments: await readSegments(client, entry),
   };
 }
@@ -243,12 +259,16 @@ export async function readSempChangeReview(
   messageId: string,
   itemId: string,
 ): Promise<SempChangeReview> {
-  const message = await withTransaction(pool, (client) => readMessage(client, messageId, false));
+  // Read in the person's own tenant: a change in a shared project is still shown in their language and time zone.
+  const { message, timezone } = await withTransaction(pool, async (client) => ({
+    message: await readMessage(client, messageId, false),
+    timezone: await getSystemTimezone(client),
+  }));
   const entry = parseStoredChanges(message.changes).find((change) => change.itemId === itemId);
   if (!entry?.edit) throw new NotFoundError("Change not found");
   const resolver = await getCatalogResolver();
   const review = await inEntryTenant(pool, userId, entry.spaceId, false, () =>
-    withTransaction(pool, (client) => readReview(client, resolver, entry, message.locale)),
+    withTransaction(pool, (client) => readReview(client, resolver, entry, { locale: message.locale, timezone })),
   );
   if (!review) throw new NotFoundError("Change not found");
   return review;

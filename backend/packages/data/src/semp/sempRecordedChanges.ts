@@ -5,9 +5,9 @@ import type { GenericOperationName, SempBlockEdit, SempRecordedChange } from "@a
 import { boundValue } from "../agentRuns/agentRunStepPages.js";
 import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
 import { readItemPatchChangeMetadata } from "../chokePoint/itemPatchChangeMetadata.js";
-import { listPropertiesByIds } from "../chokePoint/propertiesStore.js";
+import { listPropertiesByDatabase, listPropertiesByIds } from "../chokePoint/propertiesStore.js";
 import { listLinkedItemIds } from "../chokePoint/relationsStore.js";
-import { isRepeatedRelationPut } from "../chokePoint/repeatedRelationPuts.js";
+import { isRepeatedRelationPut, readReplacedRelationMetadata } from "../chokePoint/repeatedRelationPuts.js";
 import { loadDocWithClient } from "../docs/docPersistence.js";
 import { getDocByItemId } from "../docs/docsStore.js";
 import {
@@ -51,6 +51,50 @@ function createdItemIds(operation: GenericOperationName, output: unknown): strin
   return output.pages.flatMap((page: unknown) => (isRecord(page) ? (stringOf(page.pageItemId) ?? []) : []));
 }
 
+interface InitialLinks {
+  propertyKey: string;
+  targetItemIds: string[];
+}
+
+/** The relations of an `item.create` call that name at least one target. */
+function initialLinks(args: Record<string, unknown>): InitialLinks[] {
+  if (!Array.isArray(args.relations)) return [];
+  return args.relations.flatMap((relation: unknown) => {
+    if (!isRecord(relation) || typeof relation.propertyKey !== "string" || !Array.isArray(relation.targetItemIds)) {
+      return [];
+    }
+    const targetItemIds = relation.targetItemIds.flatMap((target: unknown) => stringOf(target) ?? []);
+    return targetItemIds.length === 0 ? [] : [{ propertyKey: relation.propertyKey, targetItemIds }];
+  });
+}
+
+/** The keys a creating call gave the item: its properties and the relations it linked. */
+export function createdKeys(args: Record<string, unknown>): string[] {
+  const properties = isRecord(args.properties) ? Object.keys(args.properties) : [];
+  return [...new Set([...properties, ...initialLinks(args).map((link) => link.propertyKey)])];
+}
+
+/** The links an `item.create` call made, as the puts a review lists. */
+async function createdLinks(
+  client: PoolClient,
+  args: Record<string, unknown>,
+  output: unknown,
+): Promise<NonNullable<ItemWrite["edit"]["relations"]>> {
+  const links = initialLinks(args);
+  const databaseId = isRecord(output) ? stringOf(output.databaseId) : undefined;
+  if (links.length === 0 || databaseId === undefined) return [];
+  const definitions = await listPropertiesByDatabase(client, databaseId);
+  return links.flatMap(({ propertyKey, targetItemIds }) => {
+    const property = definitions.find((entry) => entry.key === propertyKey && entry.type === "relation");
+    if (!property) return [];
+    return [...new Set(targetItemIds)].map((targetItemId) => ({
+      relationPropertyId: property.id,
+      targetItemId,
+      op: "put" as const,
+    }));
+  });
+}
+
 interface ItemWrite {
   itemId: string;
   change: SempRecordedChange["change"];
@@ -87,18 +131,22 @@ async function relationWrite(
   args: Record<string, unknown>,
   output: unknown,
 ): Promise<ItemWrite[]> {
-  // A put of an edge that was there already added nothing to take back.
-  if (op === "put" && isRepeatedRelationPut(output)) return [];
+  const repeated = op === "put" && isRepeatedRelationPut(output);
+  // A put of an edge that was there already, which left its metadata as it was, wrote nothing to tell.
+  if (repeated && !readReplacedRelationMetadata(output)) return [];
   const itemId = stringOf(args.callerItemId);
   const relationPropertyId = stringOf(args.relationPropertyId);
   const targetItemId = stringOf(args.targetItemId);
   if (itemId === undefined || relationPropertyId === undefined || targetItemId === undefined) return [];
   const [property] = await listPropertiesByIds(client, [relationPropertyId]);
+  const changedKeys = property ? [property.key] : [];
+  // The metadata from before is not kept, so nothing can put it back.
+  if (repeated) return [{ itemId, change: "updated", changedKeys, edit: { irreversible: true } }];
   return [
     {
       itemId,
       change: "updated",
-      changedKeys: property ? [property.key] : [],
+      changedKeys,
       edit: {
         relations: [
           {
@@ -129,11 +177,12 @@ async function itemWrites(
   output: unknown,
 ): Promise<ItemWrite[]> {
   if (!isRecord(args)) return [];
+  const links = operation === "item.create" ? await createdLinks(client, args, output) : [];
   const created = createdItemIds(operation, output).map((itemId): ItemWrite => ({
     itemId,
     change: "created",
-    changedKeys: isRecord(args.properties) ? Object.keys(args.properties) : [],
-    edit: {},
+    changedKeys: createdKeys(args),
+    edit: links.length > 0 ? { relations: links } : {},
   }));
   if (created.length > 0) return created;
   if (operation === "item.patch") return patchWrite(args, output);
