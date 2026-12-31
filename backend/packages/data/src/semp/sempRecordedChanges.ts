@@ -406,12 +406,12 @@ function overCap(edit: Edit): boolean {
   return JSON.stringify(edit).length > SEMP_EDIT_MAX_CHARS;
 }
 
-/** What came along with the item goes first, which leaves an undo that takes the item back only alone. */
+/** What the items that came along held goes first, which leaves an undo that takes the item back only alone. */
 function capEdit<T extends SempRecordedChange>(change: T): T {
   if (!change.edit || !overCap(change.edit)) return change;
   if (change.edit.created?.brought !== undefined) {
-    const { brought: _brought, ...created } = change.edit.created;
-    const edit = { ...change.edit, created };
+    const brought = change.edit.created.brought.map(({ itemId }) => ({ itemId }));
+    const edit = { ...change.edit, created: { ...change.edit.created, brought } };
     if (!overCap(edit)) return { ...change, edit };
   }
   const { edit: _edit, ...rest } = change;

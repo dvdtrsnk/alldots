@@ -315,6 +315,7 @@ describe("undoing a reply that made or restored a subpage", () => {
     const { rootId, changes } = await scope.as(person, async () => {
       const top = brought === "a restored task" ? hostId : (await addSubpage(hostId, "Plan")).pages[0]!.pageItemId;
       const page = (await addSubpage(top, "Costs")).pages[0]!.pageItemId;
+      await write(page, "Costs of the beams");
       await addSubpage(page, "Beams");
       if (brought === "a copied page") {
         let copyId = "";
@@ -340,7 +341,7 @@ describe("undoing a reply that made or restored a subpage", () => {
     }
     if (since === "recorded without what came along") {
       // What an entry over the size limit loses first.
-      for (const { edit } of all) delete edit?.created?.brought;
+      for (const { edit } of all) for (const item of edit?.created?.brought ?? []) delete item.state;
     }
     const operation = brought === "a copied page" ? "page.duplicate" : "item.restore";
     const messageId = await reply(operation, mergeRecordedChanges(all), scope);
@@ -371,6 +372,7 @@ describe("undoing a reply that made or restored a subpage", () => {
       if (brought !== "a restored task") expect(await namedPages(hostId)).toContain(rootId);
       expect(await namedPages(rootId)).toEqual([pageId]);
       expect(await namedPages(pageId)).toEqual([belowId]);
+      expect(await textsOf(pageId)).toContain("Costs of the beams");
     });
   });
 
@@ -525,6 +527,50 @@ describe("undoing a reply that made or restored a subpage", () => {
       expect((await cp.findItemIncludingDeleted(pageId))?.deletedAt).not.toBeNull();
       expect(await namedPages(hostId)).toEqual([]);
       expect(await textsOf(hostId)).toEqual([]);
+    });
+  });
+
+  it("clears the conflict of what came along when a later call takes the item it came with to the trash", async () => {
+    const hostId = await newItem(personal(), "tasks", "Roof");
+    const { topId, pageId, changes } = await personal().as(person, async () => {
+      const top = (await addSubpage(hostId, "Plan")).pages[0]!.pageItemId;
+      const page = (await addSubpage(top, "Costs")).pages[0]!.pageItemId;
+      await addSubpage(page, "Beams");
+      const databaseId = await pagesDatabaseId();
+      await cp.softDeleteItem(databaseId, top);
+      const restored = await recorded("item.restore", { itemId: top }, () => cp.restoreItem(databaseId, top));
+      const written = await recorded("page.insert", {}, () => write(page, "Beams are extra"));
+      return { topId: top, pageId: page, changes: [...restored, ...written] };
+    });
+    const messageId = await reply("item.restore", mergeRecordedChanges(changes), personal());
+    const revert = () =>
+      runInTenant(person.tenantId, () => revertSempReply(pool, person.userId, messageId), person.userId);
+    const conflictOfPage = async () => {
+      const { rows } = await admin.query<{ conflict: string | null }>(
+        `SELECT change->>'revertConflict' AS conflict FROM semp_messages, jsonb_array_elements(changes) AS change
+          WHERE id = $1 AND change->>'itemId' = $2 AND change ? 'revertedAt'`,
+        [messageId, pageId],
+      );
+      return rows.map((row) => row.conflict);
+    };
+
+    await admin.query(`CREATE FUNCTION refuse_trash() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'trash refused'; END $$`);
+    try {
+      await admin.query(`CREATE TRIGGER refuse_trash BEFORE UPDATE OF deleted_at ON items FOR EACH ROW
+        WHEN (NEW.deleted_at IS NOT NULL AND NEW.id = '${topId}') EXECUTE FUNCTION refuse_trash()`);
+      await expect(revert()).rejects.toThrow("trash refused");
+    } finally {
+      await admin.query("DROP FUNCTION refuse_trash CASCADE");
+    }
+    expect(await conflictOfPage()).toEqual(["changedSince"]);
+
+    expect((await revert()).conflicts).toEqual([]);
+    expect(await conflictOfPage()).toEqual([null]);
+    await personal().as(person, async () => {
+      for (const itemId of [topId, pageId]) {
+        expect((await cp.findItemIncludingDeleted(itemId))?.deletedAt).not.toBeNull();
+      }
     });
   });
 });

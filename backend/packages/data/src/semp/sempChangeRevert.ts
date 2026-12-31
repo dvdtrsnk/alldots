@@ -36,7 +36,7 @@ import { getDocByItemId } from "../docs/docsStore.js";
 import { lockLiveItem } from "../docs/lockLiveItem.js";
 import { blockStateOf, pageBlockStates, sameBlockState } from "../docs/pageEditRecorder.js";
 import { PAGES_MODULE_ID } from "../docs/pagesDatabase.js";
-import { listLiveChildPageIds } from "../docs/pageTrash.js";
+import { listLiveChildPageIds, lockLiveChildAndNamedPages } from "../docs/pageTrash.js";
 import { CardinalityViolationError, ChokePointError, ConflictError, NotFoundError } from "../errors.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import type { ItemRow } from "../types.js";
@@ -173,7 +173,8 @@ export interface SempRevertContext {
 }
 
 export interface SempCameAlong {
-  state: SempCreatedState;
+  /** `null` where that is not known. */
+  state: SempCreatedState | null;
   /** Whether it is part of a copy, so that the reply's own edits wrote all its blocks. */
   copied: boolean;
 }
@@ -339,7 +340,7 @@ async function isAsRestored(
  * The block edits of an item that came along with another one, without the blocks that came with it: those stay in the
  * item, which goes to the trash with the other one or stays whole. What the reply wrote in them later is undone.
  */
-function withoutCameAlong(edits: readonly SempBlockEdit[], { state, copied }: SempCameAlong): SempBlockEdit[] {
+function withoutCameAlong(edits: readonly SempBlockEdit[], state: SempCreatedState, copied: boolean): SempBlockEdit[] {
   const came = new Map(state.blocks.map((block) => [block.id, block.state]));
   const own = edits.flatMap((edit) => {
     const was = came.get(edit.id);
@@ -397,7 +398,10 @@ export async function revertSempChange(
   const cameAlong = entry.change === "restored" ? undefined : context.cameAlong.get(entry.itemId);
   const { blocks } = entry.edit;
   if (cameAlong && blocks) {
-    const own = withoutCameAlong(blocks, cameAlong);
+    const { state, copied } = cameAlong;
+    // Nothing tells the blocks of the copy from what the reply wrote in it later, so none is taken out.
+    if (state === null && copied) return false;
+    const own = state === null ? blocks : withoutCameAlong(blocks, state, copied);
     const complete = await revertContent(client, { ...entry, edit: { ...entry.edit, blocks: own } }, context);
     const leavesBlocks = blocks.some((edit) => edit.before === null && !own.includes(edit));
     return complete && (leavesBlocks || entry.change === "deleted") ? "cameAlong" : complete;
@@ -406,26 +410,6 @@ export async function revertSempChange(
   const complete = await revertContent(client, entry, context);
   if (trashes) await trash();
   return complete && (trashes || entry.change !== "restored");
-}
-
-/**
- * Locks the live subpages of an item and the pages of `named`, live or in the trash, in id order. The trash and the
- * restore of a subpage end in the document of the item, so every row comes before the first of them is trashed.
- */
-async function lockSubpages(
-  client: PoolClient,
-  pagesDatabaseId: string,
-  itemId: string,
-  named: readonly string[],
-): Promise<void> {
-  await client.query(
-    `SELECT id FROM items
-      WHERE database_id = $1
-        AND (id = ANY($3::uuid[]) OR (properties->>'parentItemId' = $2 AND deleted_at IS NULL))
-      ORDER BY id
-      FOR NO KEY UPDATE`,
-    [pagesDatabaseId, itemId, named],
-  );
 }
 
 /** The values, links and blocks the reply wrote to a live item. */
@@ -468,7 +452,7 @@ async function revertContent(
       after?.pageId === undefined || after.pageId === before?.pageId ? [] : [after.pageId],
     );
     const pages = await getDatabaseByModuleId(client, PAGES_MODULE_ID);
-    if (pages) await lockSubpages(client, pages.id, entry.itemId, named);
+    if (pages) await lockLiveChildAndNamedPages(client, pages.id, entry.itemId, named);
     const staying = new Set<string>();
     for (const pageId of named) {
       const made = context.madeByReply.get(pageId);

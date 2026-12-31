@@ -315,8 +315,8 @@ function broughtByReply(entries: readonly SempReplyChange[]): Map<string, SempCr
 function cameAlong(entries: readonly SempReplyChange[]): Map<string, SempCameAlong> {
   return new Map(
     entries.flatMap(({ change, edit }) =>
-      (edit?.created?.brought ?? []).flatMap(({ itemId, state }) =>
-        state ? [[itemId, { state, copied: change === "created" }] as const] : [],
+      (edit?.created?.brought ?? []).map(
+        ({ itemId, state }) => [itemId, { state: state ?? null, copied: change === "created" }] as const,
       ),
     ),
   );
@@ -399,7 +399,8 @@ function resultOf(entries: readonly SempReplyChange[], fallback: string): SempRe
 }
 
 /**
- * Undoes everything the reply changed, in reverse order. The message row lock makes a repeated or concurrent call find
+ * Undoes everything the reply changed: backwards, but for what `undoOrder` puts first and for what is found in the trash,
+ * which is tried again at the end. The message row lock makes a repeated or concurrent call find
  * the entries already marked and answer what the first one did. An entry with no inverse is reported and left unmarked.
  * A failure part way keeps the marks of what was undone before it, some of it committed in a shared project, and then
  * fails the call.
