@@ -16,7 +16,7 @@ extension MacWindowModel {
 
     /// The place of `page`; nil once it is closed or was replaced in the history.
     private func place(of page: MacPageEntry) -> Place? {
-        for tab in tabs {
+        for tab in allTabs {
             if tab.pages.contains(page) { return .tab(tab) }
             if let host = tab.pages.entries.first(where: { $0.peek?.contains(page) == true }) {
                 return .peek(tab, host: host)
@@ -44,7 +44,13 @@ extension MacWindowModel {
 
     /// `showPage(_:)` asked by `page`.
     func showPage(_ destination: MacDestination, from page: MacPageEntry) {
-        if placeShowing(page) != nil { showPage(destination) }
+        switch placeShowing(page) {
+        case .tab(let tab), .peek(let tab, _):
+            select(tab.id)
+            showPage(destination)
+        case .panel: showPage(destination)
+        case nil: break
+        }
     }
 
     /// The shell of `page` in this window; a page that came from another window gets one of its own here.
@@ -212,6 +218,7 @@ extension MacWindowModel {
 
     /// What Escape does when nothing on the page used it: it closes what is on top. False when nothing is.
     public func escape() -> Bool {
+        if finding != nil { endFind(); return true }
         if sharing != nil { sharing = nil; return true }
         if isSearching { endSearch(); return true }
         if creating != nil { endCreate(); return true }

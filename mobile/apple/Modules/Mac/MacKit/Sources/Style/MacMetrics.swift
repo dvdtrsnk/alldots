@@ -5,6 +5,8 @@ public enum MacMetrics {
 
     // MARK: - Window
     public static let tabStripHeight: CGFloat = 42
+    /// The strip of the tabs of one pane, under that of the workspaces.
+    public static let paneBarHeight: CGFloat = 36
     public static let pageHeaderHeight: CGFloat = 40
 
     // MARK: - Rows

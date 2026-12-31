@@ -23,15 +23,27 @@ struct MacPagesHost<Page: View>: NSViewRepresentable {
     var bars: MacBarInsets
     /// What two fingers moved to the side do; nil for a direction with nothing there.
     let swipe: (MacSwipe.Direction) -> (() -> Void)?
+    /// Whether the pages may hold the keyboard: not those of a pane the person does not work in.
+    var holdsKeyboard = true
+    /// Told when the person clicks into the pages.
+    var clicked: (@MainActor () -> Void)?
+    /// Gives the view of the pages once it is made.
+    var made: (@MainActor (NSView) -> Void)?
     @ViewBuilder let page: (MacPageEntry) -> Page
 
     // MARK: - NSViewRepresentable
-    func makeNSView(context: Context) -> MacPagesView { MacPagesView() }
+    func makeNSView(context: Context) -> MacPagesView {
+        let view = MacPagesView()
+        made?(view)
+        return view
+    }
 
     func updateNSView(_ view: MacPagesView, context: Context) {
         view.swipeAction = swipe
         view.bars = bars
         view.show(entry, keep: keep) { NSHostingView(rootView: page($0)) }
+        view.clicked = clicked
+        view.holdsKeyboard = holdsKeyboard
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: MacPagesView, context: Context) -> CGSize? {
@@ -70,6 +82,11 @@ final class MacPagesView: NSView {
     private var swipe: MacSwipe?
     private var arrow: MacSwipeArrow?
     private var monitor: Any?
+    private var clicks: Any?
+    var clicked: (@MainActor () -> Void)? { didSet { followClicks() } }
+    /// The text that had the keyboard when the pages lost it to another pane.
+    private weak var keyboardBefore: NSResponder?
+    var holdsKeyboard = true { didSet { if holdsKeyboard != oldValue { passKeyboard() } } }
 
     // MARK: - Methods
     func show(_ entry: MacPageEntry?, keep: Set<UUID>, make: (MacPageEntry) -> NSView) {
@@ -116,7 +133,51 @@ final class MacPagesView: NSView {
 
     override func viewWillMove(toWindow window: NSWindow?) {
         super.viewWillMove(toWindow: window)
-        if window == nil { endSwipe(goes: false) }
+        if window == nil {
+            endSwipe(goes: false)
+            stopFollowingClicks()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { followClicks() }
+    }
+
+    // MARK: - Focus
+    private func followClicks() {
+        guard clicked != nil, window != nil else { return stopFollowingClicks() }
+        guard clicks == nil else { return }
+        clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated { self?.follow(click: event) }
+            return event
+        }
+    }
+
+    private func stopFollowingClicks() {
+        clicks.map(NSEvent.removeMonitor)
+        clicks = nil
+    }
+
+    /// What floats over the pages, such as the sidebar, takes its clicks itself.
+    private func follow(click event: NSEvent) {
+        guard let window, event.window === window, !isHiddenOrHasHiddenAncestor, let content = window.contentView,
+              let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil)
+                  ?? event.locationInWindow),
+              hit.isDescendant(of: self)
+        else { return }
+        clicked?()
+    }
+
+    private func passKeyboard() {
+        guard let window else { return }
+        if holdsKeyboard {
+            // A click that brought the pane to the front has put the keyboard where it was aimed.
+            if window.firstResponder === window, let keyboardBefore { window.makeFirstResponder(keyboardBefore) }
+        } else if let owner = window.keyboardOwner, owner.isDescendant(of: self) {
+            keyboardBefore = owner
+            window.makeFirstResponder(nil)
+        }
     }
 
     // MARK: - Swipe

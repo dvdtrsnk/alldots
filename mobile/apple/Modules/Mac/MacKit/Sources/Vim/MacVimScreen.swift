@@ -93,7 +93,7 @@ final class MacVimScreen {
         case "H": return send(Self.leftBracket, .command, to: window)
         case "L": return send(Self.rightBracket, .command, to: window)
         case "u": return press(MacShortcut("z"), in: window)
-        case "/", ":": return press(MacShortcut("k"), in: window)
+        case "/", ":": return MacShortcutStore.shared.shortcut(.search).map { press($0, in: window) } ?? false
         default: return false
         }
     }

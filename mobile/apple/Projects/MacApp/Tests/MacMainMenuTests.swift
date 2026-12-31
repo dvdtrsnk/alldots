@@ -43,6 +43,12 @@ final class MacMainMenuTests: XCTestCase {
         XCTAssertFalse(menu.takes(try key(33, "ú", .command), in: model), "A panel covers the page")
     }
 
+    func testEveryCommandWhoseKeysCanBeChosenDoesSomething() async throws {
+        let (menu, model) = try await open()
+        let done = Set(MacMainMenu.windowCommands.keys).union(menu.appCommands(model).keys)
+        XCTAssertEqual(MacAppAction.all.filter { !$0.isNumbered && !done.contains($0) }, [])
+    }
+
     // MARK: - Commands of the page
     func testACommandOfThePageTakesTheKeysFromTheItemOfTheApp() async throws {
         let (menu, model) = try await open()
