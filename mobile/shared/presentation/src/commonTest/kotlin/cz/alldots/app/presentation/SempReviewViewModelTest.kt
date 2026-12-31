@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempChangeKind
@@ -13,10 +14,12 @@ import cz.alldots.app.domain.SempReviewSegment
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -245,6 +248,114 @@ class SempReviewViewModelTest : MainDispatcherTest() {
         bar.vm.close()
     }
 
+    /** A bar over `i1` whose review is held while it is read, and the chat that can take the reply `a1` back. */
+    private class HeldRead(
+        val chats: FakeSempRepository,
+        val gate: CompletableDeferred<Unit>,
+        val bar: SempReviewViewModel,
+        val chat: SempThreadViewModel,
+        val marks: SempChangeMarks,
+    )
+
+    private fun TestScope.heldRead(undone: List<String>, vararg conflicts: SempRevertConflict): HeldRead {
+        val gate = CompletableDeferred<Unit>()
+        val chats = FakeSempRepository(
+            // The first read of the chat, and the reread after the undo.
+            messageAnswers = MutableList(2) { sempConversationPage(sempUser("u1", "Do", "2026-12-21T10:00:00Z")) },
+        ).apply {
+            reviewAnswer = RepositoryResult.Content(review(SempReviewMark.ADDED to "new"))
+            holdNextReview = gate
+            revertAnswer = RepositoryResult.Content(SempRevertResult("now", undone, conflicts.toList()))
+        }
+        val marks = SempChangeMarks()
+        val factory = sempFactory(chats, changeMarks = marks)
+        val chat = factory.threadViewModel(SempThreadStart.EXISTING, "t1", null, null, null)
+        val bar = factory.reviewViewModel()
+        marks.show("a1", "i1")
+        runCurrent()
+        return HeldRead(chats, gate, bar, chat, marks)
+    }
+
+    private fun TestScope.takenBack(held: HeldRead) {
+        held.chat.onAction(SempThreadAction.Revert("a1"))
+        runCurrent()
+        held.gate.complete(Unit)
+        runCurrent()
+    }
+
+    private fun HeldRead.close() {
+        bar.close()
+        chat.close()
+    }
+
+    private val partlyUndone = arrayOf(
+        SempRevertConflict("i1", changedSince = true),
+        SempRevertConflict("i2", changedSince = false),
+    )
+
+    @Test fun `an undo from the chat stops the read before it and reads the review again`() = runTest(dispatcher) {
+        val held = heldRead(listOf("i2"), *partlyUndone)
+
+        takenBack(held)
+
+        val state = held.bar.state.value
+        assertEquals(SempReviewPhase.READY, state.phase)
+        assertTrue(state.reverted)
+        assertFalse(state.canRevert)
+        assertEquals(2, state.conflicts)
+        assertEquals(2, held.chats.reviewCalls)
+        assertNotNull(held.marks.current.value?.review)
+        held.close()
+    }
+
+    @Test fun `a failed read after an undo offers no undo and a retry keeps the count`() = runTest(dispatcher) {
+        val held = heldRead(listOf("i2"), *partlyUndone)
+        held.chats.reviewAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+
+        takenBack(held)
+
+        assertEquals(SempReviewPhase.ERROR, held.bar.state.value.phase)
+        assertFalse(held.bar.state.value.canRevert)
+        assertTrue(held.bar.state.value.reverted)
+        held.chats.reviewAnswer = RepositoryResult.Content(review(SempReviewMark.ADDED to "new"))
+        held.bar.onAction(SempReviewAction.Retry)
+        runCurrent()
+
+        val state = held.bar.state.value
+        assertEquals(SempReviewPhase.READY, state.phase)
+        assertTrue(state.reverted)
+        assertFalse(state.canRevert)
+        assertEquals(2, state.conflicts)
+        held.close()
+    }
+
+    @Test fun `an undo that wrote nothing changes no read`() = runTest(dispatcher) {
+        val held = heldRead(emptyList(), SempRevertConflict("i1", changedSince = false))
+
+        takenBack(held)
+
+        assertEquals(SempReviewPhase.READY, held.bar.state.value.phase)
+        assertTrue(held.bar.state.value.canRevert)
+        assertFalse(held.bar.state.value.reverted)
+        assertEquals(1, held.chats.reviewCalls)
+        held.close()
+    }
+
+    @Test fun `marks asked for again after those of the undone reply end are read as new`() = runTest(dispatcher) {
+        val held = heldRead(listOf("i2"), *partlyUndone)
+        takenBack(held)
+
+        held.marks.end()
+        runCurrent()
+        held.marks.show("a2", "i1")
+        runCurrent()
+
+        assertFalse(held.bar.state.value.reverted)
+        assertEquals(0, held.bar.state.value.conflicts)
+        assertTrue(held.bar.state.value.canRevert)
+        held.close()
+    }
+
     @Test fun `a revert from the page reaches the chat of its thread and no other`() = runTest(dispatcher) {
         val change = sempChange().copy(reviewable = true, revertible = true)
         fun conversation(replyId: String) = sempConversationPage(
@@ -279,6 +390,68 @@ class SempReviewViewModelTest : MainDispatcherTest() {
         own.close()
         other.close()
         bar.close()
+    }
+
+    @Test fun `a read or a revert that throws is a failure without a reason`() = runTest(dispatcher) {
+        val chats = answering().apply { reviewThrows = IllegalStateException("no review") }
+        val bar = bar(chats)
+        bar.marks.show("a1", "i1")
+        runCurrent()
+        assertEquals(SempReviewPhase.ERROR, bar.vm.state.value.phase)
+        assertNull(bar.vm.state.value.failure)
+
+        chats.reviewThrows = null
+        chats.revertThrows = IllegalStateException("no revert")
+        bar.vm.onAction(SempReviewAction.Retry)
+        runCurrent()
+        bar.vm.onAction(SempReviewAction.Revert)
+        runCurrent()
+
+        assertTrue(bar.vm.state.value.revertFailed)
+        assertTrue(bar.vm.state.value.canRevert)
+        assertFalse(bar.vm.state.value.reverting)
+        bar.vm.close()
+    }
+
+    @Test fun `an ended bar takes no late answer and no action`() = runTest(dispatcher) {
+        val ends = listOf<Pair<String, (SempReviewViewModel, ViewModelStore) -> Unit>>(
+            "close" to { vm, _ -> vm.close() },
+            "cleared store" to { _, store -> store.clear() },
+        )
+        for ((end, ending) in ends) {
+            for (held in listOf("read", "undo")) {
+                val gate = CompletableDeferred<Unit>()
+                val chats = answering().apply {
+                    answersLate = true
+                    revertAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                    if (held == "read") holdNextReview = gate else holdNextRevert = gate
+                }
+                val marks = SempChangeMarks()
+                val store = ViewModelStore()
+                val vm = store.provide { sempFactory(chats, changeMarks = marks).reviewViewModel() }
+                marks.show("a1", "i1")
+                runCurrent()
+                if (held == "undo") vm.onAction(SempReviewAction.Revert)
+                runCurrent()
+
+                ending(vm, store)
+                val ended = vm.state.value
+                gate.complete(Unit)
+                runCurrent()
+                listOf(
+                    SempReviewAction.Retry,
+                    SempReviewAction.Revert,
+                    SempReviewAction.Done,
+                    SempReviewAction.Left("i1"),
+                ).forEach(vm::onAction)
+                runCurrent()
+
+                assertEquals(ended, vm.state.value, "$end, held $held")
+                assertEquals("i1", marks.current.value?.itemId, "$end, held $held")
+                assertEquals(1, chats.reviewCalls, "$end, held $held")
+                assertEquals(if (held == "undo") 1 else 0, chats.reverts.size, "$end, held $held")
+            }
+        }
     }
 
     @Test fun `the changes are found among the blocks of the page`() {

@@ -15,11 +15,11 @@ extension NavigationContext {
     ) {
         waitingPages.removeValue(forKey: tab)?.cancel()
         if databaseKey == nil || databaseKey == "pages" {
-            waitingPages[tab] = Task {
-                await showPage(
-                    itemId: itemId, databaseKey: databaseKey, from: tab, space: space, leavingSheets: leavingSheets
-                )
-            }
+            let asked = AskedPage(
+                itemId: itemId, databaseKey: databaseKey, tab: tab, space: space, leavingSheets: leavingSheets,
+                inFront: shownTab
+            )
+            waitingPages[tab] = Task { await showPage(asked) }
             return
         }
         if leavingSheets { leaveSheets(in: tab) }
@@ -36,20 +36,20 @@ extension NavigationContext {
     }
 
     /// Pushes the pages that lead to the item, itself last, leaving out those already in front. Nothing is pushed when
-    /// the way cannot be read, or once the person has gone elsewhere meanwhile: to another screen of the stack, or to
-    /// a sheet over it.
-    private func showPage(
-        itemId: String, databaseKey: String?, from tab: AppTab, space: String?, leavingSheets: Bool
-    ) async {
+    /// the way cannot be read, or once the person has gone elsewhere meanwhile: to another tab, to another screen of
+    /// the stack, or to a sheet over it.
+    private func showPage(_ page: AskedPage) async {
+        let (itemId, databaseKey, tab, space) = (page.itemId, page.databaseKey, page.tab, page.space)
         let asked = stack(for: tab)
         let top = asked?.top
         let presented = asked?.presented
         guard let path = await pagePath(itemId, space), !Task.isCancelled else { return }
         let current = stack(for: tab)
         // A sheet that was closing when the item was asked for has gone meanwhile.
-        guard current === asked, current?.top == top, current?.presented == nil || current?.presented == presented
+        guard shownTab == page.inFront,
+              current === asked, current?.top == top, current?.presented == nil || current?.presented == presented
         else { return }
-        if leavingSheets { leaveSheets(in: tab) }
+        if page.leavingSheets { leaveSheets(in: tab) }
         let above = Array(path.dropLast())
         let isSubpage = databaseKey == "pages" || path.last?.databaseKey == "pages"
         var steps = [(itemId, isSubpage ? "pages" : databaseKey)]
@@ -74,17 +74,39 @@ extension NavigationContext {
     }
 }
 
+/// A page whose way is being read, and the tab that was in front when it was asked for.
+private struct AskedPage {
+
+    let itemId: String
+    let databaseKey: String?
+    let tab: AppTab
+    let space: String?
+    let leavingSheets: Bool
+    let inFront: AppTab
+}
+
 // MARK: - Pages
 private extension AppDestination {
 
     /// Whether both are the screen of one page, whatever trail led to it and whether its title is to be edited.
     func showsPage(of other: AppDestination) -> Bool {
-        switch (self, other) {
-        case let (.notes(itemId, _, _, _, space), .notes(otherId, _, _, _, otherSpace)):
-            itemId == otherId && space == otherSpace
-        case let (.collectionItem(itemId, _, _, space), .collectionItem(otherId, _, _, otherSpace)):
-            itemId == otherId && space == otherSpace
-        default:
+        switch self {
+        case .notes(let itemId, _, _, _, let space):
+            if case .notes(let otherId, _, _, _, let otherSpace) = other {
+                itemId == otherId && space == otherSpace
+            } else {
+                false
+            }
+        case .collectionItem(let itemId, _, _, let space):
+            if case .collectionItem(let otherId, _, _, let otherSpace) = other {
+                itemId == otherId && space == otherSpace
+            } else {
+                false
+            }
+        case .pending, .profile, .tasks, .details, .collection, .itemSheet, .sleepPlan, .sleepNight, .calendars,
+             .invitations, .projectSharing, .newItem, .inbox, .mailList, .mailThread, .mailFolders, .projectMail,
+             .projectMailThread, .mailCompose, .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus,
+             .appBlockingSettings, .habits, .recordings, .transcript, .calendarAgenda:
             false
         }
     }

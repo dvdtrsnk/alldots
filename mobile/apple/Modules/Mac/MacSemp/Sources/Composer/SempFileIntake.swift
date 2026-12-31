@@ -3,38 +3,51 @@ import CoreKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// A file on its way into a message.
-struct SempPickedFile: Sendable, Equatable {
+/// Where a file of a message comes from: the Finder, or a picture without a file, of the pasteboard, the photo library
+/// or a camera. `name` is without an extension. `unreadable` stands for one the system could not hand over.
+enum SempFileSource: Sendable {
 
-    let name: String
-    let mimeType: String
-    let data: Data
+    case file(URL)
+    case picture(Data, name: String, type: UTType)
+    case unreadable
 }
 
-/// Reads what the person picked, dropped or pasted. A HEIC photo leaves as a JPEG, which the server can show.
+/// The files of one drop, paste or pick that could be read, in their order.
+struct SempReadFiles: Equatable, Sendable {
+
+    var files: [SempPickedFile] = []
+    /// Whether at least one could not be read.
+    var hasUnreadable = false
+}
+
+/// Reads what the person picked, dropped or pasted.
 enum SempFileIntake {
 
-    static let fallbackType = "application/octet-stream"
-
-    /// The file at `url`; a folder is not a file.
-    static func read(_ url: URL) throws -> SempPickedFile {
-        let isScoped = url.startAccessingSecurityScopedResource()
-        defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let data = try handle.read(upToCount: SempFileLimits.readLimit) ?? Data()
-        let type = UTType(filenameExtension: url.pathExtension)
-        return try file(data, name: url.lastPathComponent, type: type)
-    }
-
-    /// A picture that has no file: of the pasteboard, the photo library or a camera. `name` is without an extension.
-    static func image(_ data: Data, name: String, type: UTType) throws -> SempPickedFile {
-        // A TIFF of the pasteboard is as large as the screen; a PNG keeps all of it in a fraction.
-        if type.conforms(to: .tiff) {
-            return try file(convert(data, to: .png), name: "\(name).png", type: .png)
+    /// Reads and converts each of `sources` on its own, off the main actor.
+    static func read(_ sources: [SempFileSource]) async -> SempReadFiles {
+        let reading = Task.detached {
+            var result = SempReadFiles()
+            for source in sources {
+                guard !Task.isCancelled else { break }
+                do {
+                    switch source {
+                    case .file(let url): result.files.append(try SempPickedFile.read(url))
+                    case .picture(let data, let name, let type):
+                        result.files.append(try image(data, name: name, type: type))
+                    case .unreadable: result.hasUnreadable = true
+                    }
+                } catch {
+                    result.hasUnreadable = true
+                }
+            }
+            return result
         }
-        let suffix = type.preferredFilenameExtension.map { ".\($0)" } ?? ""
-        return try file(data, name: name + suffix, type: type)
+        // A detached task is not cancelled with the one waiting for it.
+        return await withTaskCancellationHandler {
+            await reading.value
+        } onCancel: {
+            reading.cancel()
+        }
     }
 
     /// The name of a picture without one of its own, different for each moment it was taken.
@@ -44,19 +57,20 @@ enum SempFileIntake {
     }
 
     // MARK: - Private
-    private static func file(_ data: Data, name: String, type: UTType?) throws -> SempPickedFile {
-        guard let type, type.conforms(to: .heic) || type.conforms(to: .heif) else {
-            return SempPickedFile(name: name, mimeType: type?.preferredMIMEType ?? fallbackType, data: data)
+    private static func image(_ data: Data, name: String, type: UTType) throws -> SempPickedFile {
+        // A TIFF of the pasteboard is as large as the screen; a PNG keeps all of it in a fraction.
+        if type.conforms(to: .tiff) {
+            return SempPickedFile.converting(try png(data), type: .png, name: "\(name).png")
         }
-        let base = (name as NSString).deletingPathExtension
-        return SempPickedFile(name: "\(base).jpg", mimeType: "image/jpeg", data: try convert(data, to: .jpeg))
+        let suffix = type.preferredFilenameExtension.map { ".\($0)" } ?? ""
+        return SempPickedFile.converting(data, type: type, name: name + suffix)
     }
 
-    private static func convert(_ data: Data, to type: UTType) throws -> Data {
+    private static func png(_ data: Data) throws -> Data {
         let result = NSMutableData()
         guard
             let source = CGImageSourceCreateWithData(data as CFData, nil),
-            let destination = CGImageDestinationCreateWithData(result, type.identifier as CFString, 1, nil)
+            let destination = CGImageDestinationCreateWithData(result, UTType.png.identifier as CFString, 1, nil)
         else { throw CocoaError(.fileReadCorruptFile) }
         CGImageDestinationAddImageFromSource(destination, source, 0, nil)
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileReadCorruptFile) }
@@ -73,14 +87,14 @@ extension SempFileIntake {
         return pasteboard.string(forType: .string) == nil && pictureType(pasteboard) != nil
     }
 
-    /// The files of `pasteboard`, or its picture.
-    static func read(_ pasteboard: NSPasteboard) throws -> [SempPickedFile] {
+    /// The files of `pasteboard`, or its picture, taken from it while it holds them; a folder is left out.
+    static func sources(_ pasteboard: NSPasteboard) -> [SempFileSource] {
         let urls = fileURLs(pasteboard)
-        if !urls.isEmpty { return try urls.filter { !$0.hasDirectoryPath }.map(read) }
-        guard let type = pictureType(pasteboard), let data = pasteboard.data(forType: type.pasteboard) else {
-            return []
-        }
-        return [try image(data, name: pictureName(), type: type.uniform)]
+        if !urls.isEmpty { return urls.filter { !$0.hasDirectoryPath }.map(SempFileSource.file) }
+        guard let type = pictureType(pasteboard) else { return [] }
+        // A picture the pasteboard names and cannot hand over is one that could not be read.
+        guard let data = pasteboard.data(forType: type.pasteboard) else { return [.unreadable] }
+        return [.picture(data, name: pictureName(), type: type.uniform)]
     }
 
     private static func fileURLs(_ pasteboard: NSPasteboard) -> [URL] {

@@ -199,8 +199,9 @@ function addLine(itemId: string, id: string, text: string): Promise<Recorded> {
 async function createdByReply(
   properties: Record<string, unknown>,
   relations: { propertyKey: string; targetItemIds: string[] }[] = [],
+  database?: string,
 ): Promise<{ recorded: Recorded; item: Fixture }> {
-  const { databaseId } = await createFixtureItem(setup, "tasks", { name: "Seed" });
+  const databaseId = database ?? (await createFixtureItem(setup, "tasks", { name: "Seed" })).databaseId;
   const args = { databaseId, properties, relations };
   const definitions = await runInTenant(setup.tenant, () =>
     withTransaction(setup.runtime, (client) => listPropertiesByDatabase(client, databaseId)),
@@ -1235,6 +1236,71 @@ describe("reviewing and reverting what a chat reply changed", () => {
       for (const item of others) expect((await readItem(item))?.deletedAt).toBeNull();
     },
   );
+
+  it.each([
+    ["that stayed empty", false],
+    ["the person added an event to", true],
+  ])("trashes a calendar the reply created only alone: one %s", async (_case, added) => {
+    const seed = await createFixtureItem(setup, "calendars", { name: "Seed" });
+    const calendar = await createdByReply({ name: "Trips" }, [], seed.databaseId);
+    const turn = await reply([calendar.recorded]);
+    let event: Fixture | undefined;
+    if (added) {
+      event = await createFixtureItem(setup, "events", { name: "Mine", date: "2027-11-02" });
+      // An event starts in the default calendar, so the person moves it.
+      const move = {
+        relationPropertyId: await propertyId(calendar.item, "events"),
+        callerItemId: calendar.item.id,
+        targetItemId: event.id,
+      };
+      const { id: eventId, databaseId } = event;
+      await runInTenant(setup.tenant, async () => {
+        const current = await withTransaction(setup.runtime, async (client) => {
+          const definitions = await listPropertiesByDatabase(client, databaseId);
+          return definitions.find((property) => property.key === "calendar")!.id;
+        });
+        const edge = { relationPropertyId: current, callerItemId: eventId };
+        await cp.setRelation({ ...edge, targetItemId: move.callerItemId });
+      });
+    }
+
+    const { conflicts } = await revert(turn);
+
+    expect(conflicts).toEqual(added ? [{ itemId: calendar.item.id, reason: "changedSince" }] : []);
+    expect((await readItem(calendar.item))?.deletedAt === null).toBe(added);
+    if (event) expect((await readItem(event))?.deletedAt).toBeNull();
+  });
+
+  it.each([
+    ["untouched", false],
+    ["edited by the person", true],
+  ])("trashes a page the reply created with a row nested under it only when the row is %s", async (_case, edited) => {
+    const parent = await createFixtureItem(setup, "tasks", { name: "Above" });
+    const { recorded, subpage } = await recordedSubpage(parent.id, { title: "Host" });
+    const host = { recorded, item: subpage };
+    const inline = await runInTenant(setup.tenant, () =>
+      cp.createInlineDatabase({ name: "Inside", parentItemId: host.item.id }),
+    );
+    await runInTenant(setup.tenant, () =>
+      cp.createProperty({ databaseId: inline.id, key: "label", name: "Label", type: "text" }),
+    );
+    const row = await createdByReply({ label: "Row" }, [], inline.id);
+    // The row first, so that the page is undone before it.
+    const turn = await reply([row.recorded, host.recorded]);
+    if (edited) {
+      await runInTenant(setup.tenant, () =>
+        cp.updateItem({ databaseId: inline.id, itemId: row.item.id, propertiesPatch: { label: "Mine now" } }),
+      );
+    }
+
+    const { conflicts } = await revert(turn);
+
+    // The task above keeps the block of a page that stays, so it is reported with it.
+    expect(conflicts.map(({ itemId }) => itemId).sort()).toEqual(
+      edited ? [parent.id, host.item.id, row.item.id].sort() : [],
+    );
+    for (const made of [host.item, row.item]) expect((await readItem(made))?.deletedAt === null).toBe(edited);
+  });
 
   it.each(["item.create", "item.restore"] as const)(
     "leaves a task that the reply's %s found there already",

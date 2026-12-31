@@ -1,3 +1,4 @@
+import CoreKit
 @testable import MacSemp
 import XCTest
 
@@ -52,13 +53,31 @@ final class SempMarkdownTests: XCTestCase {
         let text = SempMarkdownText(size: 14).render("**Bold** [Alma](alldots://items/a1)\n\n- `code`")
         XCTAssertEqual(text.string, "Bold Alma\n\u{2022}\tcode")
         let link = text.attribute(.link, at: 5, effectiveRange: nil) as? URL
-        XCTAssertEqual(link.flatMap(SempLink.init)?.itemId, "a1")
+        XCTAssertEqual(link.flatMap(ItemLink.itemId), "a1")
     }
 
     func testOnlyAnAddressOfAnItemIsALinkIntoTheApp() throws {
-        for address in ["https://web.dev/items/a1", "alldots://page/a1", "alldots://items", "alldots://items/a1/b"] {
-            XCTAssertNil(SempLink(try XCTUnwrap(URL(string: address))), address)
+        for address in [
+            "https://web.dev/items/a1", "alldots://page/a1", "alldots://items", "alldots://items/a1/b",
+            "alldots://items/x%3Fa=b"
+        ] {
+            XCTAssertNil(ItemLink.itemId(of: try XCTUnwrap(URL(string: address))), address)
         }
+    }
+
+    @MainActor
+    func testAMentionOfASentMessageIsALinkWhereItStandsAndOnePastTheTextStaysText() {
+        let text = SempMarkdownText.plain("👍 @Plan", size: 14, mentions: [
+            SempEntryMention(start: 3, length: 5, itemId: "a1", databaseKey: "tasks"),
+            SempEntryMention(start: 6, length: 5, itemId: "b2", databaseKey: "tasks")
+        ])
+        var links: [(NSRange, URL)] = []
+        text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if let url = value as? URL { links.append((range, url)) }
+        }
+
+        XCTAssertEqual(links.map(\.0), [NSRange(location: 3, length: 5)])
+        XCTAssertEqual(links.map(\.1), [URL(string: "alldots://items/a1")])
     }
 
     func testAPreviewIsOnePlainLine() {

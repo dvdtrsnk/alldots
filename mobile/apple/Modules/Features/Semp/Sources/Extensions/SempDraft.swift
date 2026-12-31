@@ -27,59 +27,28 @@ struct SempDraft: Equatable {
         if suffix > 0, UTF16.isTrailSurrogate(before[before.count - suffix]) { suffix -= 1 }
         let oldEnd = before.count - suffix
         let inserted = after.count - suffix - prefix
-        var start = prefix
-        var end = oldEnd
-        var kept: [SempDraftMention] = []
-        for mention in mentions {
-            let mentionEnd = mention.start + mention.length
-            if oldEnd > prefix, mention.start < oldEnd, mentionEnd > prefix {
-                start = min(start, mention.start)
-                end = max(end, mentionEnd)
-            } else if !(oldEnd == prefix && prefix > mention.start && prefix < mentionEnd) {
-                kept.append(mention)
-            }
-        }
         // A deletion takes the whole mention it reaches into. Text typed over part of one keeps what stands around it.
+        let replaced = SempDraftMentions.deletion(
+            of: NSRange(location: prefix, length: oldEnd - prefix), mentions: mentions
+        )
+        let start = replaced.location
+        let end = NSMaxRange(replaced)
         let insertion = inserted > 0 ? after[start..<(after.count - (before.count - end))] : after[prefix..<prefix]
-        var result = replacing(start..<end, with: String(decoding: insertion, as: UTF16.self), keeping: kept)
-        if inserted > 0 || start == prefix && end == oldEnd { result.caret = newCaret }
-        return result
+        var units = before
+        units.replaceSubrange(start..<end, with: insertion)
+        return SempDraft(
+            text: String(decoding: units, as: UTF16.self),
+            mentions: SempDraftMentions.adjusted(mentions, replacing: replaced, length: insertion.count),
+            caret: inserted > 0 || start == prefix && end == oldEnd ? newCaret : start + insertion.count
+        )
     }
 
     /// The draft with the text from `start` to the cursor replaced by a mention of `suggestion`, the cursor after the
     /// space that follows it.
     func choosing(_ suggestion: SempMentionSuggestion, from start: Int) -> SempDraft {
-        guard start >= 0, start <= caret else { return self }
-        let token = "@\(suggestion.title)"
-        let kept = mentions.filter { $0.start + $0.length <= start || $0.start >= caret }
-        // A space follows, unless one is already there.
-        let units = Array(text.utf16)
-        let follows = caret < units.count && units[caret] == 32
-        var result = replacing(start..<caret, with: follows ? token : token + " ", keeping: kept)
-        if follows { result.caret += 1 }
-        result.mentions.append(SempDraftMention(
-            start: start,
-            length: token.utf16.count,
-            itemId: suggestion.itemId,
-            databaseId: suggestion.databaseId,
-            title: suggestion.title
-        ))
-        result.mentions.sort { $0.start < $1.start }
-        return result
-    }
-
-    private func replacing(_ range: Range<Int>, with insertion: String, keeping: [SempDraftMention]) -> SempDraft {
-        var units = Array(text.utf16)
-        units.replaceSubrange(range, with: insertion.utf16)
-        let shift = insertion.utf16.count - range.count
-        return SempDraft(
-            text: String(decoding: units, as: UTF16.self),
-            mentions: keeping.map { mention in
-                var moved = mention
-                if mention.start >= range.upperBound { moved.start += shift }
-                return moved
-            },
-            caret: range.lowerBound + insertion.utf16.count
-        )
+        guard let next = SempDraftMentions.choosing(
+            suggestion, in: text, from: start, caret: caret, mentions: mentions
+        ) else { return self }
+        return SempDraft(text: next.text, mentions: next.mentions, caret: next.caret)
     }
 }

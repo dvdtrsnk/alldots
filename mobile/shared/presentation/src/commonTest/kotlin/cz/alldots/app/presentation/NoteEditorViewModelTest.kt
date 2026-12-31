@@ -353,6 +353,18 @@ class NoteEditorReviewTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `a page changed while it was marked shows its new text once the marks end`() = runTest(dispatcher) {
+        pages.put("p1", "kept\n\nnew line")
+        val vm = marked()
+        pages.put("p1", "kept")
+
+        marks.end()
+        runCurrent()
+
+        assertEquals(listOf("kept"), vm.texts())
+        vm.close()
+    }
+
     @Test fun `closing the marked page ends the marks even before they were read`() = runTest(dispatcher) {
         pages.put("p1", "kept")
         val vm = NoteEditorViewModel(
@@ -396,6 +408,25 @@ class NoteEditorReviewTest : NoteEditorTest() {
 
         second.close()
         runCurrent()
+        assertNull(marks.current.value)
+    }
+
+    @Test fun `a change written after its editor closed does not keep the marks`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val first = marked()
+        val second = editor()
+        val hold = CompletableDeferred<Unit>()
+        pages.replaceHold = hold
+        first.onAction(NoteEditorAction.SetRuns(first.block(0).id, listOf(NoteEditorRun("mine"))))
+
+        first.close()
+        runCurrent()
+        hold.complete(Unit)
+        runCurrent()
+        assertEquals("mine", pages.markdown["p1"])
+        second.close()
+        runCurrent()
+
         assertNull(marks.current.value)
     }
 

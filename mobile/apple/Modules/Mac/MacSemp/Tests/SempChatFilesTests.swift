@@ -131,19 +131,19 @@ final class SempChatFilesTests: XCTestCase {
     }
 
     // MARK: - Files
-    func testAHEICPhotoLeavesAsAJPEG() throws {
-        let file = try SempFileIntake.image(picture(.heic), name: "photo", type: .heic)
+    func testAHEICPhotoLeavesAsAJPEG() async throws {
+        let file = try await read(.heic)
         XCTAssertEqual(file.name, "photo.jpg")
         XCTAssertEqual(file.mimeType, "image/jpeg")
         XCTAssertEqual(Array(file.data.prefix(2)), [0xFF, 0xD8])
     }
 
-    func testAPictureOfThePasteboardIsNamedByItsType() throws {
+    func testAPictureOfThePasteboardIsNamedByItsType() async throws {
         let cases: [(UTType, String, String)] = [
             (.png, "photo.png", "image/png"), (.jpeg, "photo.jpeg", "image/jpeg"), (.tiff, "photo.png", "image/png")
         ]
         for (type, name, mimeType) in cases {
-            let file = try SempFileIntake.image(picture(type), name: "photo", type: type)
+            let file = try await read(type)
             XCTAssertEqual(file.name, name)
             XCTAssertEqual(file.mimeType, mimeType)
         }
@@ -156,13 +156,19 @@ final class SempChatFilesTests: XCTestCase {
         let url = folder.appendingPathComponent("plan.txt")
         try Data("plan".utf8).write(to: url)
         XCTAssertEqual(
-            try SempFileIntake.read(url),
+            try SempPickedFile.read(url),
             SempPickedFile(name: "plan.txt", mimeType: "text/plain", data: Data("plan".utf8))
         )
-        XCTAssertThrowsError(try SempFileIntake.read(folder))
+        XCTAssertThrowsError(try SempPickedFile.read(folder))
     }
 
     // MARK: - Private
+    private func read(_ type: UTType) async throws -> SempPickedFile {
+        let source = SempFileSource.picture(try picture(type), name: "photo", type: type)
+        let result = await SempFileIntake.read([source])
+        return try XCTUnwrap(result.files.first)
+    }
+
     /// One pixel encoded as `type`.
     private func picture(_ type: UTType) throws -> Data {
         let context = try XCTUnwrap(CGContext(

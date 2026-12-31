@@ -2409,6 +2409,7 @@
         "semp.review.banner",
         "semp.review.done",
         "semp.review.empty",
+        "semp.review.more",
         "semp.review.revertFailed",
         "semp.review.retry",
         "semp.review.undo",

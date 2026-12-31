@@ -41,6 +41,20 @@ public struct MacChangesBar: View {
     }
 }
 
+// MARK: - Properties listed
+extension MacChangesBar {
+
+    static let shownFields = 6
+
+    /// The line under the list that says how many of `count` changed properties it leaves out; nil when it shows all.
+    static func moreFields(_ count: Int, bundle: Bundle) -> String? {
+        guard count > shownFields else { return nil }
+        return String(
+            format: String(localized: "changes.more", bundle: bundle), locale: .current, count - shownFields
+        )
+    }
+}
+
 // MARK: - Subviews
 private extension MacChangesBar {
 
@@ -104,7 +118,7 @@ private extension MacChangesBar {
     @ViewBuilder var fields: some View {
         if !state.fields.isEmpty {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 4) {
-                ForEach(state.fields.prefix(6)) { field in
+                ForEach(state.fields.prefix(Self.shownFields)) { field in
                     GridRow {
                         Text(verbatim: field.label)
                             .foregroundStyle(.secondary)
@@ -113,6 +127,9 @@ private extension MacChangesBar {
                 }
             }
             .font(MacTypography.body)
+        }
+        if let more = Self.moreFields(state.fields.count, bundle: .module) {
+            Text(verbatim: more).font(MacTypography.body).foregroundStyle(.secondary)
         }
     }
 
