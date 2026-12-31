@@ -868,37 +868,47 @@ describe("reviewing and reverting what a chat reply changed", () => {
     expect(await cards(turn)).toEqual([]);
   });
 
-  it("compares a put with the details a concurrent write committed", async () => {
-    const project = await createFixtureItem(setup, "projects", { name: "House" });
+  it.each([
+    ["created the link", false, true],
+    ["changed them to what this one puts", true, false],
+  ])("compares a put with the details of a concurrent write that %s", async (_case, linked, replaced) => {
+    const person = await createFixtureItem(setup, "people", { name: "Ann" });
     const task = await createFixtureItem(setup, "tasks", { name: "Linked" });
     const edge: CreateRelationInput = {
-      relationPropertyId: await propertyId(task, "project"),
+      relationPropertyId: await propertyId(task, "people"),
       callerItemId: task.id,
-      targetItemId: project.id,
+      targetItemId: person.id,
       metadata: { role: "owner" },
     };
-    await runInTenant(setup.tenant, () => cp.createRelation(edge));
-    const changed = { ...edge, metadata: { role: "lead" } };
+    if (linked) await runInTenant(setup.tenant, () => cp.createRelation(edge));
+    const put = { ...edge, metadata: { role: "lead" } };
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     let written = () => {};
     const firstWritten = new Promise<void>((resolve) => (written = resolve));
     const first = runInTenant(setup.tenant, () =>
       withTransaction(setup.runtime, async (client) => {
-        await createRelationWithClient(client, changed);
+        await createRelationWithClient(client, linked ? put : edge);
         written();
         await held;
       }),
     );
     await Promise.race([firstWritten, first]);
+    let started = (_pid: number) => {};
+    const secondPid = new Promise<number>((resolve) => (started = resolve));
     const second = runInTenant(setup.tenant, () =>
-      withTransaction(setup.runtime, (client) => createRelationWithClient(client, changed)),
+      withTransaction(setup.runtime, async (client) => {
+        const { rows } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+        started(rows[0]!.pid);
+        return createRelationWithClient(client, put);
+      }),
     );
     try {
+      const pid = await secondPid;
       await expect
         .poll(
           async () =>
-            (await setup.admin.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")).rowCount,
+            (await setup.admin.query("SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted", [pid])).rowCount,
           { timeout: 10_000 },
         )
         .toBeGreaterThan(0);
@@ -908,7 +918,7 @@ describe("reviewing and reverting what a chat reply changed", () => {
     await first;
     const answer = await second;
 
-    expect([isRepeatedRelationPut(answer), readReplacedRelationMetadata(answer)]).toEqual([true, false]);
+    expect([isRepeatedRelationPut(answer), readReplacedRelationMetadata(answer)]).toEqual([true, replaced]);
   });
 
   it.each([

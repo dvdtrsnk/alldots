@@ -1486,21 +1486,25 @@ describe("durable Semp thread history", () => {
     const { tasks } = await databaseIds(tenant, "tasks");
     const items = await runInTenant(tenant, async () => {
       const chokePoint = createChokePoint(pool);
-      const create = (name: string) => chokePoint.createItem({ databaseId: tasks, properties: { name } });
-      const first = await create("First");
-      const second = await create("Second");
-      const third = await create("Third");
+      const create = async (name: string) =>
+        (await chokePoint.createItem({ databaseId: tasks, properties: { name } })).id;
+      const created: string[] = [];
+      for (const name of ["One", "Two", "Three", "Four", "Five"]) created.push(await create(name));
       const trashed = await create("Trashed");
-      await chokePoint.softDeleteItem(tasks, trashed.id);
-      await chokePoint.updateItem({ databaseId: tasks, itemId: first.id, propertiesPatch: { name: "First again" } });
-      return { first: first.id, second: second.id, third: third.id, trashed: trashed.id };
+      await chokePoint.softDeleteItem(tasks, trashed);
+      // Neither the order of creation nor its reverse.
+      const changed = [1, 3, 0, 4, 2].map((index) => created[index]!);
+      for (const itemId of changed) {
+        await chokePoint.updateItem({ databaseId: tasks, itemId, propertiesPatch: { name: "Changed" } });
+      }
+      return { newestFirst: changed.reverse(), trashed };
     });
 
     const response = await fetch(`${baseUrl}/api/mentions`, { headers: headersFor(token) });
     const found = z.object({ results: z.array(z.object({ itemId: z.string() })) }).parse(await response.json());
 
     const ids = found.results.map((result) => result.itemId);
-    expect(ids.slice(0, 3)).toEqual([items.first, items.third, items.second]);
+    expect(ids.slice(0, 5)).toEqual(items.newestFirst);
     expect(ids).not.toContain(items.trashed);
   });
 
