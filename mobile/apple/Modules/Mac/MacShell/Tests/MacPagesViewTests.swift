@@ -68,6 +68,11 @@ final class MacPagesViewTests: XCTestCase {
         XCTAssertFalse(field.isHidden)
         XCTAssertEqual(made.count, 2)
         XCTAssertEqual(field.stringValue, "draft")
+        // Back again, after which the place it leaves is told its old page once more.
+        left.show(first, keep: [first.id, second.id], make: make)
+        right.show(first, keep: [first.id, second.id], make: make)
+        XCTAssertIdentical(field.superview, left)
+        XCTAssertFalse(field.isHidden)
     }
 
     func testAPaneThatTakesTheKeyboardBackGivesItOnlyToThePageInFront() throws {

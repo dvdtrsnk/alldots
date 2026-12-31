@@ -126,7 +126,9 @@ final class MacPagesView: NSView {
 
     // MARK: - Methods
     func show(_ entry: MacPageEntry?, keep: Set<UUID>, make: (MacPageEntry) -> NSView) {
-        if entry?.id != front || (front != nil && view(of: front) == nil) {
+        // Only a change of its page makes a place take a view: a pane on its way out is still told its old page, and
+        // must not take it back from the one it has moved to.
+        if entry?.id != front {
             hideFront()
             front = entry?.id
             if let entry { bringForward(entry, make: make) }
