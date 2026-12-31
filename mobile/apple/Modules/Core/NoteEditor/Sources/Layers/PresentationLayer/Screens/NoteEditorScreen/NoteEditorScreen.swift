@@ -366,10 +366,11 @@ private extension NoteEditorScreen {
     }
 
     func endEditingWhatIsHidden() {
-        if let editing = viewModel.editingBlockId,
-           !NoteFolding.visible(state.blocks, folded: closedToggles).contains(where: { $0.id == editing }) {
-            viewModel.endEditing()
-        }
+        let shown = Set(NoteFolding.visible(state.blocks, folded: closedToggles).map(\.id))
+        if let editing = viewModel.editingBlockId, !shown.contains(editing) { viewModel.endEditing() }
+        // A selection or a style list left over a hidden block would change what the person cannot see.
+        if !interaction.selected.isSubset(of: shown) { interaction.stopSelecting() }
+        if styledIds?.allSatisfy(shown.contains) == false { styledIds = nil }
     }
 
     /// A block that gets edited is never hidden: the toggles over it open.

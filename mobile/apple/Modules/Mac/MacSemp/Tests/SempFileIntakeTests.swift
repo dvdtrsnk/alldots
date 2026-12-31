@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import MacKit
 @testable import MacSemp
 import UniformTypeIdentifiers
 import XCTest

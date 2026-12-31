@@ -3,6 +3,7 @@ import XCTest
 @testable import CoreKit
 
 /// Which toggles are drawn closed, before, while and after a page shows a review.
+@MainActor
 final class NoteFoldsTests: XCTestCase {
 
     private let outline = NoteOutline([

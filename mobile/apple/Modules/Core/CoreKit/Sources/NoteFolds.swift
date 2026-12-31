@@ -11,6 +11,7 @@ public struct NoteFolds: Equatable, Sendable {
 
     /// The toggles to draw closed: under `review`, those that hide a marked block, or one with a removed block before
     /// it, are drawn open.
+    @MainActor
     public func closed(review: NoteEditorReview?, outline: @autoclosure () -> NoteOutline) -> Set<String> {
         guard let review, !folded.isEmpty else { return folded }
         let outline = outline()
@@ -26,6 +27,7 @@ public struct NoteFolds: Equatable, Sendable {
     }
 
     /// Opens the toggles among `closed`, those drawn closed, that hide `blockId`.
+    @MainActor
     public mutating func reveal(_ blockId: String, outline: NoteOutline, closed: Set<String>) {
         folded.subtract(closed.subtracting(outline.revealing(blockId, folded: closed)))
     }

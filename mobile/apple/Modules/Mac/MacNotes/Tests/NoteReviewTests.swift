@@ -97,6 +97,33 @@ final class NoteReviewTests: XCTestCase {
         }
     }
 
+    func testTheCaretAndASelectionLeaveWhatClosesWithTheMarks() async {
+        let blocks = [
+            NoteEditorBlock(id: "t", type: .toggle, runs: [NoteEditorRun("t")]),
+            NoteEditorBlock(id: "deep", type: .text, indent: 1, runs: [NoteEditorRun("deep")]),
+            NoteEditorBlock(id: "after", type: .text, runs: [NoteEditorRun("after")])
+        ]
+        let review = NoteEditorReview(changed: ["deep"])
+        for selectsBlocks in [false, true] {
+            let page = { NoteEditorState(phase: .content, blocks: blocks, maxIndent: 5, review: $0) }
+            let model = ScriptedNoteEditorScreenModel(state: page(nil))
+            let note = NoteEditorFixture(model: model)
+            await until { note.editor.rows.rows.count == 3 }
+            note.editor.toggleFold("t")
+            model.publish(page(review))
+            await until { note.editor.state.review == review }
+            note.place(1, 2)
+            if selectsBlocks { note.editor.blockSelection = NoteBlockSelection("deep") }
+
+            model.publish(page(nil))
+            await until { note.editor.state.review == nil }
+
+            XCTAssertEqual(shown(note), ["t", "after"])
+            XCTAssertNil(note.editor.blockSelection)
+            XCTAssertEqual(note.caret, [0, 1])
+        }
+    }
+
     private func shown(_ note: NoteEditorFixture) -> [String] {
         note.editor.rows.rows.map(\.block.id)
     }

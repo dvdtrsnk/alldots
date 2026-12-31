@@ -72,7 +72,7 @@ struct SempAttachButton: View {
     /// The pictures of the photos picked, each named for the moment it was loaded; one that cannot be loaded stands as
     /// unreadable in its place.
     static func sources<Item>(
-        of items: [Item], type: (Item) -> UTType, load: (Item) async throws -> Data?
+        of items: [Item], type: (Item) -> UTType, load: @MainActor (Item) async throws -> Data?
     ) async -> [SempFileSource] {
         var sources: [SempFileSource] = []
         for (index, item) in items.enumerated() {
