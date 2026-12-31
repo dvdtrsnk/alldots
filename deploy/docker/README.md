@@ -207,7 +207,7 @@ prod() { docker compose -f /usr/local/lib/alldots/compose.yml -p alldots-prod --
    label. When its baseline differs from the running one, the deploy is refused: stop and
    ask the owner, because going on means deleting the current database and files.
 3. Stop the nightly backup and the services, restore the database and the files. A backup taken before
-   step 4 would lack the later deletions and become the newest keys directory:
+   step 5 would lack the later deletions and become the newest keys directory:
 
    ```sh
    systemctl stop alldots-backup.timer alldots-backup.service
@@ -218,17 +218,70 @@ prod() { docker compose -f /usr/local/lib/alldots/compose.yml -p alldots-prod --
    done
    ```
 
-4. Repeat the account deletions completed after the snapshot. A refused tenant stops here
-   ([deploy/README.md](../README.md#re-applying-account-deletions-after-a-restore-issue-1078)):
+4. Check the ledger of deletions before it is replayed. The step works on a copy and leaves the one
+   of the backup as it is:
 
    ```sh
    install -m 0644 "$KEYS/tenant-deletions.ledger" /tmp/alldots-deletions.ledger
+   ```
+
+   First ask which script wrote the ledger. The changed `alldots-backup` leaves out every space whose
+   project went back to its owner; an older one names them, and replaying such a space on a snapshot
+   in which it is still shared erases the project.
+   - `$KEYS` was made after `provision.sh` brought the changed `alldots-backup` to the host that wrote
+     it: this step ends here, and step 5 replays the copy unchanged. Take no id out of such a ledger:
+     it names only spaces that were deleted for good. A project can be handed over after the
+     snapshot, come home to its new owner and be deleted with that person's account. The restored
+     database still names the former owner, who is not in the ledger, and the project must be deleted
+     all the same.
+   - `$KEYS` was made before that: the ledger is an old one, and the rest of this step applies.
+   - You cannot tell: stop and ask the owner of the product.
+
+   For an old ledger, list its ids that are a shared project in the restored database. The statement
+   only reads:
+
+   ```sh
+   docker exec -i alldots-prod-postgres-1 sh -c \
+     'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-psqlrc --set=ON_ERROR_STOP=1 --set=ledger="$1"' \
+     sh "$(cat /tmp/alldots-deletions.ledger)" <<'SQL'
+   SELECT s.id AS space, u.tenant_id AS owner_tenant,
+          CASE WHEN u.tenant_id IS NULL THEN 'no active owner'
+               WHEN u.tenant_id = ANY (l.ids) THEN 'in the ledger'
+               ELSE 'not in the ledger' END AS owner
+     FROM (SELECT string_to_array(:'ledger', E'\n')::uuid[] AS ids) AS l
+     JOIN tenants s ON s.id = ANY (l.ids) AND s.kind = 'space' AND s.status IN ('active', 'suspended')
+     JOIN space_profiles p ON p.tenant_id = s.id AND p.project_item_id IS NOT NULL
+     LEFT JOIN tenant_memberships m ON m.tenant_id = s.id AND m.role = 'owner' AND m.state = 'active'
+     LEFT JOIN users u ON u.id = m.user_id
+    ORDER BY s.id;
+   SQL
+   ```
+
+   For each listed `space` apply the first of these rules that fits:
+   1. There is no active owner, or you cannot rule out that the project was handed over to another
+      owner after the snapshot: stop and ask the owner of the product. This holds whether or not the
+      ledger names the owner of the restored database, because the ids alone do not tell whose the
+      project was in the end.
+   2. `not in the ledger`: the owner's account was not deleted, so the project went home by a return.
+      Take the id of the space out of the copy (`sed -i '/<space id>/d' /tmp/alldots-deletions.ledger`).
+   3. `in the ledger`: the owner's account was deleted, and the space it still owned with it, or the
+      project that had come home to it. The id stays.
+
+5. Repeat the account deletions completed after the snapshot with the copy of step 4. A refused tenant
+   stops here ([deploy/README.md](../README.md#re-applying-account-deletions-after-a-restore-issue-1078)):
+
+   ```sh
    prod run --rm --no-deps -v /tmp/alldots-deletions.ledger:/ledger:ro api \
      sh -c 'DATABASE_URL="$ALLDOTS_API_DATABASE_URL" node packages/data/dist/tenancy/replayTenantDeletionsCli.js /ledger'
    ```
 
-5. `prod up -d --wait` and `systemctl start alldots-backup.timer`, then `alldots-deploy prod status` and
+6. `prod up -d --wait` and `systemctl start alldots-backup.timer`, then `alldots-deploy prod status` and
    a sign-in.
+
+A project whose sharing ended after the snapshot is shared again after the restore, as it was in the
+snapshot and with the members of that time; its owner ends the sharing again. When it had been handed
+over since the snapshot and the former owner's account was deleted, step 5 refuses that account as
+`spaceOwned` and stops.
 
 To prove a backup without touching prod, start a container of the same Postgres image without a
 network or a published port, restore into it, compare, and remove it with its volume:
