@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { deleteBlocks, insertBlocks, readPageBlocks, writeBlock } from "@alldots/block-model";
-import { runInSpace, runInTenant, type GenericOperationName, type SempRecordedChange } from "@alldots/shared";
+import {
+  runAsSystem,
+  runInSpace,
+  runInTenant,
+  type GenericOperationName,
+  type SempRecordedChange,
+} from "@alldots/shared";
 import { createUser } from "../../auth/usersStore.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
@@ -18,6 +24,7 @@ import { recordPageEdits } from "../../docs/pageEditRecorder.js";
 import { createSubpageWithClient } from "../../docs/pageOperations.js";
 import { NotFoundError } from "../../errors.js";
 import { getOrCreateJournalItem } from "../../journal/journalStore.js";
+import { activateMembership } from "../../tenancy/membershipsStore.js";
 import { listSempThreadMessages } from "../../sempThreads/sempThreadsStore.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
@@ -61,9 +68,9 @@ interface Recorded {
 /** One agent write, recorded the way the operation tool records it. */
 function agentWrite(operation: GenericOperationName, args: unknown, write: () => Promise<unknown>): Promise<Recorded> {
   return runInTenant(setup.tenant, async () => {
-    const { result, pages, relationSets } = await recordPageEdits(write);
+    const { result, pages, relationSets, brought } = await recordPageEdits(write);
     const items = await withTransaction(setup.runtime, (client) =>
-      buildRecordedItemChanges(client, operation, args, result),
+      buildRecordedItemChanges(client, operation, args, result, brought),
     );
     return { operation, changes: recordedOperationChanges(operation, items, pages, relationSets) };
   });
@@ -1097,47 +1104,209 @@ describe("reviewing and reverting what a chat reply changed", () => {
     expect((await readItem(own))?.deletedAt).toBeNull();
   });
 
-  it.each([
-    ["had them when it was trashed", null],
-    ["got an own task moved under it by the reply", "parent"],
-    ["got an own task moved under its subtask by the reply", "subtask"],
-  ])("trashes a restored task again with the tasks it came with: one that %s", async (_case, under) => {
-    const moved = under !== null;
-    const parent = await createFixtureItem(setup, "tasks", { name: "Parent" });
-    const subtask = await createFixtureItem(setup, "tasks", { name: "Subtask" });
-    const nested = await createFixtureItem(setup, "tasks", { name: "Nested" });
-    const link = async (child: Fixture, above: Fixture) => ({
+  type Kind = "create" | "restore";
+  type Tree = Record<"root" | "sub" | "nested", Fixture>;
+
+  async function putUnder(child: Fixture, above: Fixture): Promise<void> {
+    const edge = {
       relationPropertyId: await propertyId(child, "parent"),
       callerItemId: child.id,
       targetItemId: above.id,
-    });
-    for (const [child, above] of [
-      [subtask, parent],
-      [nested, subtask],
-    ] as const) {
-      const edge = await link(child, above);
-      await runInTenant(setup.tenant, () => cp.createRelation(edge));
-    }
-    await runInTenant(setup.tenant, () => cp.softDeleteItem(parent.databaseId, parent.id));
-    const own = await createFixtureItem(setup, "tasks", { name: "Own", date: "2027-11-02" });
-    // The change of the own task first, so that the restored task is undone before it.
-    const writes: Recorded[] = moved ? [await patch(own, { date: "2027-11-05" })] : [];
-    writes.push(
-      await agentWrite("item.restore", { itemId: parent.id }, () =>
-        cp.restoreItem(parent.databaseId, parent.id).then(() => ({ id: parent.id })),
-      ),
+    };
+    await runInTenant(setup.tenant, () => cp.createRelation(edge));
+  }
+
+  const rename = (item: Fixture) =>
+    runInTenant(setup.tenant, () =>
+      cp.updateItem({ databaseId: item.databaseId, itemId: item.id, propertiesPatch: { name: "Mine now" } }),
     );
-    if (moved) {
-      const edge = await link(own, under === "parent" ? parent : subtask);
-      writes.push(await agentWrite("relation.put", edge, () => cp.createRelation(edge)));
+  const ownTaskUnder = async (above: Fixture) => {
+    const own = await createFixtureItem(setup, "tasks", { name: "Own" });
+    await putUnder(own, above);
+    return own;
+  };
+
+  /** A task with a subtask and one below that, which the reply either made or brought back from the trash. */
+  async function replyTree(kind: Kind, trashedBefore = false): Promise<{ tree: Tree; turn: PlayedTurn }> {
+    if (kind === "create") {
+      const root = await createdByReply({ name: "Root" });
+      const sub = await createdByReply({ name: "Sub" }, [{ propertyKey: "parent", targetItemIds: [root.item.id] }]);
+      const nested = await createdByReply({ name: "Nested" }, [
+        { propertyKey: "parent", targetItemIds: [sub.item.id] },
+      ]);
+      const turn = await reply([root.recorded, sub.recorded, nested.recorded]);
+      return { tree: { root: root.item, sub: sub.item, nested: nested.item }, turn };
     }
-    const turn = await reply(writes);
+    const root = await createFixtureItem(setup, "tasks", { name: "Root" });
+    const sub = await createFixtureItem(setup, "tasks", { name: "Sub" });
+    const nested = await createFixtureItem(setup, "tasks", { name: "Nested" });
+    await putUnder(sub, root);
+    await putUnder(nested, sub);
+    if (trashedBefore) await runInTenant(setup.tenant, () => cp.softDeleteItem(sub.databaseId, sub.id));
+    await runInTenant(setup.tenant, () => cp.softDeleteItem(root.databaseId, root.id));
+    const restored = await agentWrite("item.restore", { itemId: root.id }, () =>
+      cp.restoreItem(root.databaseId, root.id),
+    );
+    return { tree: { root, sub, nested }, turn: await reply([restored]) };
+  }
+
+  interface TreeCase {
+    name: string;
+    kind: Kind;
+    /** What happens after the reply; the items it answers have to stay live. */
+    change: (tree: Tree) => Promise<Fixture[]>;
+    /** The tasks of the tree that stay live. */
+    stay: (keyof Tree)[];
+    trashedBefore?: boolean;
+  }
+
+  const untouched = () => Promise.resolve([]);
+  const all: (keyof Tree)[] = ["root", "sub", "nested"];
+  const treeCases: TreeCase[] = [
+    ...(["create", "restore"] as const).flatMap((kind): TreeCase[] => [
+      { name: "was left untouched", kind, change: untouched, stay: [] },
+      {
+        name: "had its subtask edited",
+        kind,
+        change: async ({ sub }) => [await rename(sub).then(() => sub)],
+        // A made task has its own entry, so an untouched one below the kept subtask still goes.
+        stay: kind === "create" ? ["root", "sub"] : all,
+      },
+      {
+        name: "had the task two levels down edited",
+        kind,
+        change: async ({ nested }) => [await rename(nested).then(() => nested)],
+        stay: all,
+      },
+      {
+        name: "got a task from elsewhere moved under it",
+        kind,
+        change: async ({ root }) => [await ownTaskUnder(root)],
+        stay: kind === "create" ? ["root"] : all,
+      },
+      {
+        name: "got a task added two levels down",
+        kind,
+        change: async ({ nested }) => [await ownTaskUnder(nested)],
+        stay: all,
+      },
+      {
+        name: "got a subpage the person made",
+        kind,
+        change: async ({ root }) => [(await recordedSubpage(root.id, { title: "Mine" })).subpage],
+        stay: kind === "create" ? ["root"] : all,
+      },
+    ]),
+    {
+      name: "had its subtask moved out",
+      kind: "restore",
+      change: async ({ sub, root }) => {
+        const edge = { relationPropertyId: await propertyId(sub, "parent"), callerItemId: sub.id };
+        await runInTenant(setup.tenant, () => cp.deleteRelation({ ...edge, targetItemId: root.id }));
+        return [sub];
+      },
+      stay: ["sub", "nested"],
+    },
+    {
+      name: "had a subtask still trashed that the person restored afterwards",
+      kind: "restore",
+      trashedBefore: true,
+      change: async ({ sub }) => {
+        await runInTenant(setup.tenant, () => cp.restoreItem(sub.databaseId, sub.id));
+        return [sub];
+      },
+      stay: all,
+    },
+  ];
+
+  it.each(treeCases)(
+    "trashes a task only with what the reply brought: $kind, one that $name",
+    async ({ kind, change, stay, trashedBefore }) => {
+      const { tree, turn } = await replyTree(kind, trashedBefore);
+      const others = await change(tree);
+
+      const { conflicts } = await revert(turn);
+
+      expect(conflicts.length > 0).toBe(stay.includes("root") && stay.length > 0);
+      for (const key of all) {
+        expect({ key, live: (await readItem(tree[key]))?.deletedAt === null }).toEqual({
+          key,
+          live: stay.includes(key),
+        });
+      }
+      for (const item of others) expect((await readItem(item))?.deletedAt).toBeNull();
+    },
+  );
+
+  it.each([
+    ["with tasks below it", true],
+    ["alone", false],
+  ])("treats a restore that did not record what came back, of a task %s", async (_case, below) => {
+    const root = await createFixtureItem(setup, "tasks", { name: "Root" });
+    if (below) await ownTaskUnder(root);
+    await runInTenant(setup.tenant, () => cp.softDeleteItem(root.databaseId, root.id));
+    const restored = await agentWrite("item.restore", { itemId: root.id }, () =>
+      cp.restoreItem(root.databaseId, root.id),
+    );
+    for (const change of restored.changes) delete change.edit?.created?.brought;
+    const turn = await reply([restored]);
 
     const { conflicts } = await revert(turn);
 
-    expect(conflicts).toEqual(moved ? [{ itemId: parent.id, reason: "changedSince" }] : []);
-    for (const task of [parent, subtask, nested]) expect((await readItem(task))?.deletedAt !== null).toBe(!moved);
-    expect((await readItem(own))?.deletedAt).toBeNull();
+    expect(conflicts).toEqual(below ? [{ itemId: root.id, reason: "changedSince" }] : []);
+    expect((await readItem(root))?.deletedAt === null).toBe(below);
+  });
+
+  it("keeps a task a reply made in a shared project above one another member put under it", async () => {
+    // Another member of the project: the other fixture user.
+    const memberId = foreignUserId;
+    const { spaceId } = await createSeededSpace(setup.runtime, { ownerUserId: userId, name: "Team", project: true });
+    await runAsSystem("test", () =>
+      withTransaction(setup.runtime, (client) => activateMembership(client, spaceId, memberId, "editor")),
+    );
+    const inSpace = <T>(work: () => Promise<T>, user = userId) =>
+      runInSpace(spaceId, { userId: user, role: user === userId ? "owner" : "editor" }, work);
+    const create = (name: string, user?: string) =>
+      inSpace(async () => {
+        const database = await withTransaction(setup.runtime, (client) => getDatabaseByModuleId(client, "tasks"));
+        const item = await cp.createItem({ databaseId: database!.id, properties: { name } }, user ?? userId);
+        return { id: item.id, databaseId: item.databaseId };
+      }, user);
+    let root: Fixture | undefined;
+    const made = await inSpace(async () => {
+      const database = await withTransaction(setup.runtime, (client) => getDatabaseByModuleId(client, "tasks"));
+      const args = { databaseId: database!.id, properties: { name: "Ours" } };
+      const { result, brought } = await recordPageEdits(() => cp.createItem(args, userId));
+      root = { id: result.id, databaseId: result.databaseId };
+      return withTransaction(setup.runtime, (client) =>
+        buildRecordedItemChanges(client, "item.create", args, result, brought),
+      );
+    });
+    const theirs = await create("Theirs", memberId);
+    await inSpace(async () => {
+      const definitions = await withTransaction(setup.runtime, (client) =>
+        listPropertiesByDatabase(client, theirs.databaseId),
+      );
+      await cp.createRelation({
+        relationPropertyId: definitions.find((property) => property.key === "parent")!.id,
+        callerItemId: theirs.id,
+        targetItemId: root!.id,
+      });
+    }, memberId);
+    const turn = await reply([await patch(await createFixtureItem(setup, "tasks", { name: "Own" }), { name: "B" })]);
+    await setup.admin.query("UPDATE semp_messages SET changes = $2::jsonb WHERE id = $1", [
+      turn.messageId,
+      JSON.stringify(made.map((change) => ({ ...change, spaceId }))),
+    ]);
+
+    const { conflicts } = await revert(turn);
+
+    expect(conflicts).toEqual([{ itemId: root!.id, reason: "changedSince" }]);
+    await inSpace(async () => {
+      for (const task of [root!, theirs]) {
+        expect((await cp.getItem(task.databaseId, task.id))?.deletedAt).toBeNull();
+      }
+    });
   });
 
   it.each([

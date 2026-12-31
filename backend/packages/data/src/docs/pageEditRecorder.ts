@@ -1,12 +1,13 @@
 /**
  * Collects what one operation wrote that its arguments and answer do not tell: the blocks its page writes added, changed
- * and removed, and the edges a `relation.set` replaced, so a Semp reply can show and revert them. Only writes made inside
+ * and removed, the edges a `relation.set` replaced and the items it created or restored, so a Semp reply can show and revert them. Only writes made inside
  * `recordPageEdits` are collected.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { PoolClient } from "pg";
 import type { PageBlock } from "@alldots/block-model";
 import { canonicalizeJson, type SempBlockEdit, type SempBlockState } from "@alldots/shared";
+import { collectingBroughtItems } from "../chokePoint/broughtItems.js";
 import { listeningToRelationSets, type ReplacedRelation } from "../chokePoint/recordRelationSet.js";
 import { isSensitiveItemContent } from "./sensitiveItemContent.js";
 
@@ -96,7 +97,8 @@ export function diffBlocks(before: PageBlock[], after: PageBlock[]): SempBlockEd
 
 export async function recordPageEdits<T>(
   run: () => Promise<T>,
-): Promise<{ result: T; pages: RecordedPageEdit[]; relationSets: RecordedRelationSet[] }> {
+): Promise<{ result: T; pages: RecordedPageEdit[]; relationSets: RecordedRelationSet[]; brought: string[] }> {
+  const brought = new Set<string>();
   const pages: RecordedPageEdit[] = [];
   const relationSets: RecordedRelationSet[] = [];
   const recordSet = async (client: PoolClient, set: ReplacedRelation) => {
@@ -121,5 +123,8 @@ export async function recordPageEdits<T>(
       });
     },
   };
-  return { result: await storage.run(recorder, () => listeningToRelationSets(recordSet, run)), pages, relationSets };
+  const result = await storage.run(recorder, () =>
+    listeningToRelationSets(recordSet, () => collectingBroughtItems(brought, run)),
+  );
+  return { result, pages, relationSets, brought: [...brought] };
 }

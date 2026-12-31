@@ -1,9 +1,9 @@
 import { withSavepoint } from "../db/pool.js";
 import type { PoolClient } from "pg";
 import { readPageBlocks } from "@alldots/block-model";
-import type { GenericOperationName, SempBlockEdit, SempRecordedChange } from "@alldots/shared";
+import type { GenericOperationName, SempBlockEdit, SempCreatedState, SempRecordedChange } from "@alldots/shared";
 import { boundValue } from "../agentRuns/agentRunStepPages.js";
-import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
+import { getItemsByIds, getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
 import { readItemPatchChangeMetadata } from "../chokePoint/itemPatchChangeMetadata.js";
 import { listPropertiesByDatabase, listPropertiesByIds } from "../chokePoint/propertiesStore.js";
 import { listLinkedItemIds } from "../chokePoint/relationsStore.js";
@@ -17,7 +17,6 @@ import {
   type RecordedRelationSet,
 } from "../docs/pageEditRecorder.js";
 import { isSensitiveItemContent } from "../docs/sensitiveItemContent.js";
-import { getTaskTreeDefinitionId, listTaskDescendantIds } from "../tasks/taskTree.js";
 import type { ItemRow } from "../types.js";
 
 /**
@@ -198,22 +197,9 @@ async function itemWrites(
   return [];
 }
 
-/** The tasks a restore brought back below the item, at any depth, so a revert tells them from those put there later. */
-async function restoredTaskIds(client: PoolClient, itemId: string): Promise<string[]> {
-  const definitionId = await getTaskTreeDefinitionId(client);
-  return definitionId === null ? [] : listTaskDescendantIds(client, definitionId, itemId);
-}
-
-async function createdState(
-  client: PoolClient,
-  itemId: string,
-  change: SempRecordedChange["change"],
-  items: readonly ItemRow[],
-): Promise<CreatedState> {
+async function createdState(client: PoolClient, itemId: string, items: readonly ItemRow[]): Promise<SempCreatedState> {
   const properties = items.find((item) => item.id === itemId)?.properties ?? {};
-  const linked = await listLinkedItemIds(client, itemId);
-  const below = change === "restored" ? await restoredTaskIds(client, itemId) : [];
-  const links = [...new Set([...linked, ...below])];
+  const links = await listLinkedItemIds(client, itemId);
   const doc = await getDocByItemId(client, itemId);
   if (doc?.kind !== "page") return { properties, blocks: [], links };
   const loaded = await loadDocWithClient(client, doc.id);
@@ -224,24 +210,46 @@ async function createdState(
   }
 }
 
+/** What each live item the write created or restored holds, for those of this tenant. */
+async function broughtStates(
+  client: PoolClient,
+  itemIds: readonly string[],
+): Promise<NonNullable<CreatedState["brought"]>> {
+  const items = await getItemsByIds(client, [...itemIds]);
+  const states: NonNullable<CreatedState["brought"]> = [];
+  for (const { id } of items) {
+    const sensitive = await isSensitiveItemContent(client, id);
+    states.push({ itemId: id, ...(sensitive ? {} : { state: await createdState(client, id, items) }) });
+  }
+  return states;
+}
+
 /** Must run in the tenant the operation wrote in. */
 export async function buildRecordedItemChanges(
   client: PoolClient,
   operation: GenericOperationName,
   args: unknown,
   output: unknown,
+  /** The items the operation created or restored. */
+  brought: readonly string[] = [],
 ): Promise<SempRecordedChange[]> {
   const writes = await itemWrites(client, operation, args, output);
   if (writes.length === 0) return [];
   const items = await getItemsByIdsIncludingDeleted(client, [...new Set(writes.map((write) => write.itemId))]);
   const databaseOf = new Map(items.map((item) => [item.id, item.databaseId]));
+  const states = writes.some((write) => write.change === "created" || write.change === "restored")
+    ? await broughtStates(client, brought)
+    : [];
   const changes: SempRecordedChange[] = [];
   for (const { before, edit, ...write } of writes) {
     const databaseId = databaseOf.get(write.itemId);
     if (databaseId === undefined) continue;
     const sensitive = await isSensitiveItemContent(client, write.itemId);
     if (!sensitive && (write.change === "created" || write.change === "restored")) {
-      edit.created = await createdState(client, write.itemId, write.change, items);
+      edit.created = {
+        ...(await createdState(client, write.itemId, items)),
+        brought: states.filter((state) => state.itemId !== write.itemId),
+      };
     }
     changes.push({
       ...write,
@@ -310,7 +318,7 @@ function createdAfter(created: CreatedState, next: Edit): CreatedState {
   }
   const links = new Set(created.links);
   for (const relation of next.relations ?? []) if (relation.op === "put") links.add(relation.targetItemId);
-  return { properties, blocks: [...blocks].map(([id, state]) => ({ id, state })), links: [...links] };
+  return { ...created, properties, blocks: [...blocks].map(([id, state]) => ({ id, state })), links: [...links] };
 }
 
 function mergeEdits(first: Edit, next: Edit): Edit {
@@ -416,11 +424,16 @@ export async function buildSavepointedOperationChanges(
   operation: GenericOperationName,
   args: unknown,
   output: unknown,
-  recorded: { pages: readonly RecordedPageEdit[]; relationSets: readonly RecordedRelationSet[] },
+  recorded: {
+    pages: readonly RecordedPageEdit[];
+    relationSets: readonly RecordedRelationSet[];
+    brought: readonly string[];
+  },
 ): Promise<SempRecordedChange[]> {
   return withSavepoint(client, async () => {
     // The delete answers `null` for a row that left the database after the check, which changed nothing.
-    const items = output === null ? [] : await buildRecordedItemChanges(client, operation, args, output);
+    const items =
+      output === null ? [] : await buildRecordedItemChanges(client, operation, args, output, recorded.brought);
     return recordedOperationChanges(operation, items, recorded.pages, recorded.relationSets);
   });
 }

@@ -6,7 +6,7 @@ import { DateTime } from "luxon";
 import type { Pool, PoolClient } from "pg";
 import { readPageBlocks } from "@alldots/block-model";
 import { resolveCatalogLabel } from "@alldots/module-registry";
-import type { SempChangeReview, SempRevertResult } from "@alldots/shared";
+import type { SempCreatedState, SempChangeReview, SempRevertResult } from "@alldots/shared";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { getDatabase } from "../chokePoint/databasesStore.js";
 import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
@@ -296,6 +296,19 @@ async function revertInSavepoint(
   }
 }
 
+/** What came along with a write first, then the state each created or restored item's own entry ends with. */
+function broughtByReply(entries: readonly SempReplyChange[]): Map<string, SempCreatedState | null> {
+  const states = new Map<string, SempCreatedState | null>();
+  for (const entry of entries) {
+    for (const { itemId, state } of entry.edit?.created?.brought ?? []) states.set(itemId, state ?? null);
+  }
+  for (const { itemId, change, edit } of entries) {
+    if (change !== "created" && change !== "restored") continue;
+    states.set(itemId, edit && !edit.irreversible ? (edit.created ?? null) : null);
+  }
+  return states;
+}
+
 async function revertEntry(
   pool: Pool,
   home: PoolClient,
@@ -317,6 +330,7 @@ async function revertEntry(
         .filter((other) => other.change === "created" && other.spaceId === entry.spaceId)
         .map((other) => [other.itemId, other]),
     ),
+    broughtByReply: broughtByReply(entries.filter((other) => other.spaceId === entry.spaceId)),
   };
   if (entry.spaceId === undefined) return revertInSavepoint(home, entry, context);
   const outcome = await inEntryTenant(pool, userId, entry.spaceId, true, () =>

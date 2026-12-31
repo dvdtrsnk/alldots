@@ -42,7 +42,7 @@ function writerOf(context: {
  * Rows locked `FOR NO KEY UPDATE` in id order in the same statement. With `deletedAtExact` the trashed Events of exactly
  * that epoch (compared by Postgres); without it the live ones.
  */
-async function lockCalendarEvents(
+export async function lockCalendarEvents(
   client: PoolClient,
   calendarsDatabaseId: string,
   calendarId: string,

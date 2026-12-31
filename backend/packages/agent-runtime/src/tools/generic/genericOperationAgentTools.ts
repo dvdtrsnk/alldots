@@ -436,13 +436,22 @@ async function recordedChangesOf(
   operation: GenericOperationName,
   userId: string | null,
   answer: ChatAnswer,
-  { pages, relationSets }: { pages: readonly RecordedPageEdit[]; relationSets: readonly RecordedRelationSet[] },
+  {
+    pages,
+    relationSets,
+    brought,
+  }: {
+    pages: readonly RecordedPageEdit[];
+    relationSets: readonly RecordedRelationSet[];
+    brought: readonly string[];
+  },
   currentRunId: string,
 ): Promise<SempRecordedChange[] | null> {
   try {
     const items: SempRecordedChange[] = [];
     for (const { project, args, output } of answer.answers) {
-      const build = () => withTransaction(pool, (client) => buildRecordedItemChanges(client, operation, args, output));
+      const build = () =>
+        withTransaction(pool, (client) => buildRecordedItemChanges(client, operation, args, output, brought));
       items.push(...(await (project === null || userId === null ? build() : inProjectTenant(userId, project, build))));
     }
     return recordedOperationChanges(operation, items, pages, relationSets);

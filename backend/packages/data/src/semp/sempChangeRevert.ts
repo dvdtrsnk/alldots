@@ -14,9 +14,15 @@ import {
   type BlockInput,
   type PageBlock,
 } from "@alldots/block-model";
-import { canonicalizeJson, type SempBlockEdit, type SempBlockState, type SempChangeEdit } from "@alldots/shared";
+import {
+  canonicalizeJson,
+  type SempBlockEdit,
+  type SempBlockState,
+  type SempChangeEdit,
+  type SempCreatedState,
+} from "@alldots/shared";
 import { assertDatabaseAppModuleOpen, assertItemAppModuleOpen } from "../chokePoint/databaseGuards.js";
-import { getItemsByIds, getItemsByIdsIncludingDeleted, lockItemById } from "../chokePoint/itemsStore.js";
+import { getItemsByIdsIncludingDeleted, lockItemById } from "../chokePoint/itemsStore.js";
 import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
@@ -30,8 +36,9 @@ import { lockLiveItem } from "../docs/lockLiveItem.js";
 import { blockStateOf, pageBlockStates, sameBlockState } from "../docs/pageEditRecorder.js";
 import { CardinalityViolationError, ConflictError, NotFoundError } from "../errors.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
-import { getTaskTreeDefinitionId, listSubtaskIds } from "../tasks/taskTree.js";
+import type { ItemRow } from "../types.js";
 import type { SempReplyChange } from "./sempReplyChanges.js";
+import { lockTrashCascade } from "./sempTrashCascade.js";
 
 function blockInput(id: string, state: SempBlockState): BlockInput | null {
   if (!isBlockType(state.type)) return null;
@@ -137,6 +144,11 @@ export interface SempRevertContext {
   linkedByReply: (itemId: string) => ReadonlySet<string>;
   /** What the reply created in the tenant of the reverted item, by item. */
   createdByReply: ReadonlyMap<string, SempReplyChange>;
+  /**
+   * Every item the reply created or brought back from the trash in that tenant, with what it held; `null` where that
+   * is not known.
+   */
+  broughtByReply: ReadonlyMap<string, SempCreatedState | null>;
 }
 
 async function revertProperties(
@@ -173,7 +185,7 @@ async function createdItemStays(client: PoolClient, itemId: string, context: Sem
   if (!item || item.deletedAt !== null) return false;
   const { edit } = entry;
   if (!edit || edit.irreversible) return true;
-  return edit.created !== undefined && !(await isAsLeft(client, entry, item.properties, edit.created, context));
+  return edit.created !== undefined && !(await mayTrash(client, item, edit.created, context));
 }
 
 /**
@@ -198,62 +210,34 @@ async function trashedCreatedPages(
 }
 
 /**
- * Whether trashing the task would take a task below it that is not going anyway, as the trash of a task takes all its
- * live subtasks: one the reply did not create and that did not come back with the task, or one it created that stays.
+ * Whether an item still holds what the reply left in it. The values of system-owned properties follow from other
+ * writes and are not compared.
  */
-async function keepsSubtask(
+async function holdsWhatWasLeft(
   client: PoolClient,
-  taskId: string,
+  { id: itemId, databaseId, properties }: ItemRow,
+  state: SempCreatedState,
   context: SempRevertContext,
-  cameBack: ReadonlySet<string>,
-): Promise<boolean> {
-  const definitionId = await getTaskTreeDefinitionId(client);
-  if (definitionId === null) return false;
-  for (const { id } of await getItemsByIds(client, await listSubtaskIds(client, definitionId, taskId))) {
-    if (cameBack.has(id)) {
-      if (await keepsSubtask(client, id, context, cameBack)) return true;
-    } else if (!context.createdByReply.has(id) || (await createdItemStays(client, id, context))) return true;
-  }
-  return false;
-}
-
-/**
- * Whether an item the reply created or restored still holds what the reply left in it, the subpages and subtasks in it
- * included, so that trashing it takes nothing of anybody's. The values of system-owned properties follow from
- * other writes and are not compared.
- */
-async function isAsLeft(
-  client: PoolClient,
-  { databaseId, itemId }: { databaseId: string; itemId: string },
-  properties: Record<string, unknown>,
-  created: NonNullable<SempChangeEdit["created"]>,
-  context: SempRevertContext,
-  /** The items that were restored with this one, whose trash with it takes back the restore. */
-  cameBack: ReadonlySet<string> = new Set(),
 ): Promise<boolean> {
   const linkedByReply = context.linkedByReply(itemId);
   const empty = (value: unknown) => value === null || value === undefined || value === "";
   const schema = await listPropertiesByDatabase(client, databaseId);
   const derived = new Set(schema.filter((property) => property.owner === "system").map((property) => property.key));
-  const keys = new Set([...Object.keys(properties), ...Object.keys(created.properties)]);
+  const keys = new Set([...Object.keys(properties), ...Object.keys(state.properties)]);
   for (const key of keys) {
     const now = properties[key];
-    const then = created.properties[key];
+    const then = state.properties[key];
     if (derived.has(key) || (empty(now) && empty(then))) continue;
     if (canonicalizeJson(now ?? null) !== canonicalizeJson(then ?? null)) return false;
   }
-  const left = new Set(created.links);
+  const left = new Set(state.links);
   const linked = await listLinkedItemIds(client, itemId);
   if (linked.some((other) => !left.has(other) && !linkedByReply.has(other))) return false;
-  if (await keepsSubtask(client, itemId, context, cameBack)) return false;
-  for (const { state } of created.blocks) {
-    if (state.pageId !== undefined && (await createdItemStays(client, state.pageId, context))) return false;
-  }
   const doc = await getDocByItemId(client, itemId);
-  if (doc?.kind !== "page") return created.blocks.length === 0;
+  if (doc?.kind !== "page") return state.blocks.length === 0;
   const gone = await trashedCreatedPages(
     client,
-    created.blocks.map((block) => block.state),
+    state.blocks.map((block) => block.state),
     context,
   );
   const loaded = await loadDocWithClient(client, doc.id);
@@ -261,20 +245,40 @@ async function isAsLeft(
     const blocks = pageBlockStates(readPageBlocks(loaded));
     const present = new Set(blocks.map((block) => block.id));
     const written = new Map(
-      created.blocks
-        .filter(({ id, state }) => present.has(id) || state.pageId === undefined || !gone.has(state.pageId))
+      state.blocks
+        .filter(({ id, state: was }) => present.has(id) || was.pageId === undefined || !gone.has(was.pageId))
         .map((block) => [block.id, block.state]),
     );
     return (
       blocks.length === written.size &&
-      blocks.every(({ id, state }) => {
+      blocks.every(({ id, state: now }) => {
         const was = written.get(id);
-        return was !== undefined && sameBlockState(was, state);
+        return was !== undefined && sameBlockState(was, now);
       })
     );
   } finally {
     loaded.destroy();
   }
+}
+
+/**
+ * Whether trashing an item the reply created or restored takes nothing of anybody's: everything the trash would take
+ * now was created or brought back by the reply and still holds what the reply left. An entry that did not record what
+ * came with its item may only take the item alone.
+ */
+async function mayTrash(
+  client: PoolClient,
+  item: ItemRow,
+  created: NonNullable<SempChangeEdit["created"]>,
+  context: SempRevertContext,
+): Promise<boolean> {
+  const taken = await lockTrashCascade(client, item, context.writer.writerKind);
+  if (taken.length > 1 && created.brought === undefined) return false;
+  for (const row of taken) {
+    const state = row.id === item.id ? created : context.broughtByReply.get(row.id);
+    if (!state || !(await holdsWhatWasLeft(client, row, state, context))) return false;
+  }
+  return true;
 }
 
 /**
@@ -290,11 +294,7 @@ async function isAsRestored(
   const locked = await lockItemById(client, entry.databaseId, entry.itemId);
   if (!locked || !created) return false;
   if (entry.spaceId !== undefined && created.blocks.some(({ state }) => state.pageId !== undefined)) return false;
-  // What it was linked to after the restore and the reply did not link came back with it.
-  const linkedByReply = context.linkedByReply(entry.itemId);
-  const put = new Set((entry.edit.relations ?? []).flatMap((link) => (link.op === "put" ? [link.targetItemId] : [])));
-  const cameBack = new Set(created.links.filter((id) => !linkedByReply.has(id) && !put.has(id)));
-  return isAsLeft(client, entry, locked.properties, created, context, cameBack);
+  return mayTrash(client, locked, created, context);
 }
 
 /**
@@ -320,7 +320,7 @@ export async function revertSempChange(
     if (item.deletedAt !== null) return true;
     const locked = await lockItemById(client, entry.databaseId, entry.itemId);
     const { created } = entry.edit;
-    if (locked && created && !(await isAsLeft(client, entry, locked.properties, created, context))) {
+    if (locked && created && !(await mayTrash(client, locked, created, context))) {
       return false;
     }
     await trash();
