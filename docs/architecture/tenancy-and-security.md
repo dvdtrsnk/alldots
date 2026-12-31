@@ -1704,10 +1704,9 @@ scheduled. `deploy/README.md` and its restore scripts are not used in production
 - Services, workers and the backup timer stay offline throughout the restore, key import and deletion
   replay. The operator starts them as the runbook's last step, only after every step before it has
   succeeded; any refusal (`lastAdmin`, `unexpectedStatus`, `spaceOwned`) keeps them offline.
-- Before the replay the runbook checks the ledger against the restored database, because it can name a space
-  whose project is alive. Where a handover after the snapshot cannot be ruled out, the operator stops and asks
-  the owner of the product. Only from a ledger written before the backup script left out returned spaces does
-  the operator take an id out, in a copy.
+- Before the replay the operator checks the ledger against the restored database (step 4 of the runbook),
+  because it can name a space whose project is alive. The operator stops and asks the owner of the product
+  where a listed space has no active owner or a handover after the snapshot cannot be ruled out.
 - Key import takes only the newest key dump, which the operator selects explicitly. It never searches
   older snapshots, decrypts or rewraps.
   - The checksums of both artifacts are verified first. The cluster's superuser, which restores the
