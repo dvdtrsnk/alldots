@@ -143,6 +143,21 @@ Exact changes:
 
 - *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407 `````
 
+## What is walked again, and what the last pass reads (2026-12-31, request 230)
+
+**Question.** #2799 brought #2783 of `develop`, the files, mentions and changes in the chat with Semp, into the program after the trial with two people was done. Who repeats its steps, and what of them can a preview not show? And does the last pass read the tests that changed?
+
+**Rejected.** *Leaving the whole merge to tests and the reading*: most of what it touches can be seen on a preview. *Walking everything*: the cards, the review and the undo of what Semp changed need an answer of a model, and a preview has none. *Reading every changed test*: a test shows no leak by itself; what counts is that a test the summary leans on proves what the summary says. *Leaving out deleted code*: a check that was taken away is seen only there.
+
+**Decision.** By the controller. The thread of the trial walks the touched steps again on its renewed preview. What needs a model rests on named tests and the reading, and the summary says so. The last pass reads all changed code but the bodies of tests, deleted code included, and those tests a row of the summary rests on. Not changed: repairs merged after the last pass are read by two readers and refuted once.
+
+Exact changes:
+
+- Task, step 2: ````` When it changed code the program reaches, run the tests of those places, and repeat the steps of sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d it touches, on the host that record names. ````` became ````` When it changed code the program reaches, run the tests of those places. The steps of the trial with two people (sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d) that the merge touches are walked again by the thread of that trial, thr_d2g7c4q5r5, on its preview, renewed from the merged state, on the host that record names. Only what needs an answer of a model, which is the cards, the review and the undo of what Semp changed, is not walked: a preview has no model. It rests on named tests and on the reading of step 3, and the summary says so. `````
+- Task, step 3: ````` two independent reviewers per area and one that refutes. The areas are ````` became ````` two independent reviewers per area and one that refutes. The bodies of tests are not part of this pass; a test is read where a row of the summary rests on it. All other changed code is read, deleted code included. The areas are `````
+- Acceptance criteria, the second: ````` every candidate with its verdict and proof, and the sentence that ````` became ````` every candidate with its verdict and proof, the steps of the trial that were walked again after a merge of `develop`, each with its build and what was seen, that all changed code but the bodies of tests was read, deleted code included, and the sentence that `````
+- Acceptance criteria, the third, at its end: ````` and G1-3 and G1-4 as a gate of the release, each with its count query. ````` became ````` and G1-3 and G1-4 as a gate of the release, each with its count query. It says what of a merge of `develop` was walked again by hand, and that the cards, the review and the undo of what Semp changed rest on the tests it names and on the reading, because a preview has no model. Each test a row rests on was read. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -151,3 +166,4 @@ Actor of *Blocked by the leak the trial found*: the same, 2026-12-31.
 Actor of *Two leaks of v0.2.0 that are a gate of the release*: the same, 2026-12-31.
 Actor of *Blocked by two more findings of the last pass*: the same, 2026-12-31.
 Actor of *Blocked by the last two findings of the last pass*: the same, 2026-12-31.
+Actor of *What is walked again, and what the last pass reads*: the same, 2026-12-31.
