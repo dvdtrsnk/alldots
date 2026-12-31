@@ -198,8 +198,8 @@ async function trashedCreatedPages(
 }
 
 /**
- * Whether trashing the task would take a subtask that is not going anyway, as the trash of a task takes its live
- * subtasks: one the reply did not create and that did not come back with the task, or one it created that stays.
+ * Whether trashing the task would take a task below it that is not going anyway, as the trash of a task takes all its
+ * live subtasks: one the reply did not create and that did not come back with the task, or one it created that stays.
  */
 async function keepsSubtask(
   client: PoolClient,
@@ -210,8 +210,9 @@ async function keepsSubtask(
   const definitionId = await getTaskTreeDefinitionId(client);
   if (definitionId === null) return false;
   for (const { id } of await getItemsByIds(client, await listSubtaskIds(client, definitionId, taskId))) {
-    if (cameBack.has(id)) continue;
-    if (!context.createdByReply.has(id) || (await createdItemStays(client, id, context))) return true;
+    if (cameBack.has(id)) {
+      if (await keepsSubtask(client, id, context, cameBack)) return true;
+    } else if (!context.createdByReply.has(id) || (await createdItemStays(client, id, context))) return true;
   }
   return false;
 }

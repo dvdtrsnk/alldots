@@ -1098,18 +1098,26 @@ describe("reviewing and reverting what a chat reply changed", () => {
   });
 
   it.each([
-    ["had it when it was trashed", false],
-    ["got an own task moved under it by the reply", true],
-  ])("trashes a restored task again with the subtask it came with: one that %s", async (_case, moved) => {
+    ["had them when it was trashed", null],
+    ["got an own task moved under it by the reply", "parent"],
+    ["got an own task moved under its subtask by the reply", "subtask"],
+  ])("trashes a restored task again with the tasks it came with: one that %s", async (_case, under) => {
+    const moved = under !== null;
     const parent = await createFixtureItem(setup, "tasks", { name: "Parent" });
     const subtask = await createFixtureItem(setup, "tasks", { name: "Subtask" });
-    const link = async (child: Fixture) => ({
+    const nested = await createFixtureItem(setup, "tasks", { name: "Nested" });
+    const link = async (child: Fixture, above: Fixture) => ({
       relationPropertyId: await propertyId(child, "parent"),
       callerItemId: child.id,
-      targetItemId: parent.id,
+      targetItemId: above.id,
     });
-    const first = await link(subtask);
-    await runInTenant(setup.tenant, () => cp.createRelation(first));
+    for (const [child, above] of [
+      [subtask, parent],
+      [nested, subtask],
+    ] as const) {
+      const edge = await link(child, above);
+      await runInTenant(setup.tenant, () => cp.createRelation(edge));
+    }
     await runInTenant(setup.tenant, () => cp.softDeleteItem(parent.databaseId, parent.id));
     const own = await createFixtureItem(setup, "tasks", { name: "Own", date: "2027-11-02" });
     // The change of the own task first, so that the restored task is undone before it.
@@ -1120,7 +1128,7 @@ describe("reviewing and reverting what a chat reply changed", () => {
       ),
     );
     if (moved) {
-      const edge = await link(own);
+      const edge = await link(own, under === "parent" ? parent : subtask);
       writes.push(await agentWrite("relation.put", edge, () => cp.createRelation(edge)));
     }
     const turn = await reply(writes);
@@ -1128,7 +1136,7 @@ describe("reviewing and reverting what a chat reply changed", () => {
     const { conflicts } = await revert(turn);
 
     expect(conflicts).toEqual(moved ? [{ itemId: parent.id, reason: "changedSince" }] : []);
-    for (const task of [parent, subtask]) expect((await readItem(task))?.deletedAt !== null).toBe(!moved);
+    for (const task of [parent, subtask, nested]) expect((await readItem(task))?.deletedAt !== null).toBe(!moved);
     expect((await readItem(own))?.deletedAt).toBeNull();
   });
 

@@ -17,6 +17,7 @@ import {
   type RecordedRelationSet,
 } from "../docs/pageEditRecorder.js";
 import { isSensitiveItemContent } from "../docs/sensitiveItemContent.js";
+import { getTaskTreeDefinitionId, listTaskDescendantIds } from "../tasks/taskTree.js";
 import type { ItemRow } from "../types.js";
 
 /**
@@ -197,9 +198,22 @@ async function itemWrites(
   return [];
 }
 
-async function createdState(client: PoolClient, itemId: string, items: readonly ItemRow[]): Promise<CreatedState> {
+/** The tasks a restore brought back below the item, at any depth, so a revert tells them from those put there later. */
+async function restoredTaskIds(client: PoolClient, itemId: string): Promise<string[]> {
+  const definitionId = await getTaskTreeDefinitionId(client);
+  return definitionId === null ? [] : listTaskDescendantIds(client, definitionId, itemId);
+}
+
+async function createdState(
+  client: PoolClient,
+  itemId: string,
+  change: SempRecordedChange["change"],
+  items: readonly ItemRow[],
+): Promise<CreatedState> {
   const properties = items.find((item) => item.id === itemId)?.properties ?? {};
-  const links = await listLinkedItemIds(client, itemId);
+  const linked = await listLinkedItemIds(client, itemId);
+  const below = change === "restored" ? await restoredTaskIds(client, itemId) : [];
+  const links = [...new Set([...linked, ...below])];
   const doc = await getDocByItemId(client, itemId);
   if (doc?.kind !== "page") return { properties, blocks: [], links };
   const loaded = await loadDocWithClient(client, doc.id);
@@ -227,7 +241,7 @@ export async function buildRecordedItemChanges(
     if (databaseId === undefined) continue;
     const sensitive = await isSensitiveItemContent(client, write.itemId);
     if (!sensitive && (write.change === "created" || write.change === "restored")) {
-      edit.created = await createdState(client, write.itemId, items);
+      edit.created = await createdState(client, write.itemId, write.change, items);
     }
     changes.push({
       ...write,

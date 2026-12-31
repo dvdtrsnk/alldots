@@ -703,9 +703,9 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
   restored goes to the trash after they are taken back, unless its values, blocks or links are no longer what the reply
   left; in a shared project a restored item with subpages always stays, as nothing tells what others wrote in them. A
   subpage the reply created and somebody worked in since stays, and with it its block in the page above and an item the
-  reply created around it. As the trash of a task takes its subtasks, a task the reply created or restored also
-  stays above a live subtask that it created and that stays, or that it did not create, unless the subtask came back
-  with the restore. A page rename, a conversion to a block, a journal merge, a change of a link's metadata and
+  reply created around it. As the trash of a task takes all its subtasks, a task the reply created or restored also
+  stays above a live task at any depth below it that the reply created and that stays, or that it did not create,
+  unless that task came back with the restore. A page rename, a conversion to a block, a journal merge, a change of a link's metadata and
   the deletion of what the reply itself created or restored have no inverse (`notRevertible`, for the whole entry of
   the item). The rules of a person's write apply, so a
   past day put back on an open task moves to today. An entry the person may not write, in their own tenant or in a
