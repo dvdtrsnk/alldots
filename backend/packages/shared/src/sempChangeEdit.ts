@@ -45,12 +45,12 @@ export const sempChangeEditSchema = z.strictObject({
     )
     .optional(),
   blocks: z.array(sempBlockEditSchema).optional(),
-  /** For an item the reply created: what it held after the reply's last write, so a later edit is noticed. */
+  /** For an item the reply created or restored: what it held after the reply's last write, so a later edit is noticed. */
   created: z
     .strictObject({
       properties: z.record(z.string(), z.unknown()),
       blocks: z.array(z.strictObject({ id: z.string(), state: sempBlockStateSchema })),
-      /** The items it was linked with when it was created. */
+      /** The items it was linked with then, and those the reply linked it with later. */
       links: z.array(z.string()).default([]),
     })
     .optional(),

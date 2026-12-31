@@ -26,7 +26,7 @@ import { publishSempThreadInvalidation } from "../realtimeHook.js";
 import type { PropertyRow } from "../types.js";
 import { inProjectTenant, listProjectTenants } from "./chatReach.js";
 import { parseStoredChanges } from "./sempChangeHistory.js";
-import { isChangedSince, revertSempChange } from "./sempChangeRevert.js";
+import { isChangedSince, revertSempChange, type SempRevertContext } from "./sempChangeRevert.js";
 import type { SempReplyChange } from "./sempReplyChanges.js";
 import { getSempCatalogs } from "./sempReplyErrors.js";
 import { buildReviewSegments, type SempReviewSegment } from "./sempReviewSegments.js";
@@ -260,19 +260,14 @@ type Outcome = "reverted" | "changedSince" | "notRevertible" | "refused";
 async function revertInSavepoint(
   client: PoolClient,
   entry: SempReplyChange,
-  userId: string,
-  linkedByReply: ReadonlySet<string>,
+  context: SempRevertContext,
 ): Promise<Outcome> {
   const { edit } = entry;
   if (!edit || edit.irreversible) return "notRevertible";
   try {
-    const complete = await withSavepoint(client, () =>
-      revertSempChange(
-        client,
-        { ...entry, edit },
-        { writer: { writerKind: "user", onBehalfOfUserId: userId }, userId, linkedByReply },
-      ),
-    );
+    const complete = await withSavepoint(client, () => revertSempChange(client, { ...entry, edit }, context));
+    // An item that moved or was deleted for good is left unmarked, for nothing of the change was undone.
+    if (complete === "gone") return "refused";
     return complete ? "reverted" : "changedSince";
   } catch (error) {
     if (!(error instanceof ChokePointError)) throw error;
@@ -289,14 +284,24 @@ async function revertEntry(
   userId: string,
   entries: readonly SempReplyChange[],
 ): Promise<Outcome> {
-  const linkedByReply = new Set(
-    entries
-      .filter((other) => other.edit?.relations?.some((link) => link.op === "put" && link.targetItemId === entry.itemId))
-      .map((other) => other.itemId),
-  );
-  if (entry.spaceId === undefined) return revertInSavepoint(home, entry, userId, linkedByReply);
+  const context: SempRevertContext = {
+    writer: { writerKind: "user", onBehalfOfUserId: userId },
+    userId,
+    linkedByReply: (itemId) =>
+      new Set(
+        entries
+          .filter((other) => other.edit?.relations?.some((link) => link.op === "put" && link.targetItemId === itemId))
+          .map((other) => other.itemId),
+      ),
+    createdByReply: new Map(
+      entries
+        .filter((other) => other.change === "created" && other.spaceId === entry.spaceId)
+        .map((other) => [other.itemId, other]),
+    ),
+  };
+  if (entry.spaceId === undefined) return revertInSavepoint(home, entry, context);
   const outcome = await inEntryTenant(pool, userId, entry.spaceId, true, () =>
-    withTransaction(pool, (client) => revertInSavepoint(client, entry, userId, linkedByReply)),
+    withTransaction(pool, (client) => revertInSavepoint(client, entry, context)),
   );
   // No outcome means the person may not write in the entry's project.
   return outcome ?? "refused";

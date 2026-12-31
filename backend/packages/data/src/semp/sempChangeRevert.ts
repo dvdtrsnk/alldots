@@ -115,8 +115,10 @@ export function revertBlockEdits(doc: Y.Doc, edits: readonly SempBlockEdit[]): b
 export interface SempRevertContext {
   writer: WriterIdentity;
   userId: string;
-  /** The items the reply linked with the reverted one from their side. */
-  linkedByReply: ReadonlySet<string>;
+  /** The items the reply linked with this one from their side. */
+  linkedByReply: (itemId: string) => ReadonlySet<string>;
+  /** What the reply created in the tenant of the reverted item, by item. */
+  createdByReply: ReadonlyMap<string, SempReplyChange>;
 }
 
 async function revertProperties(
@@ -145,17 +147,30 @@ async function revertProperties(
   return complete;
 }
 
+/** Whether a page the reply created is live and will stay so, as somebody has worked in it since. */
+async function createdPageStays(client: PoolClient, pageId: string, context: SempRevertContext): Promise<boolean> {
+  const entry = context.createdByReply.get(pageId);
+  if (!entry) return false;
+  const item = await lockItemById(client, entry.databaseId, pageId);
+  if (!item) return false;
+  const { edit } = entry;
+  if (!edit || edit.irreversible) return true;
+  return edit.created !== undefined && !(await isAsLeft(client, entry, item.properties, edit.created, context));
+}
+
 /**
- * Whether a created item still holds what the reply left in it, so that trashing it takes nothing of the person's. The
- * values of system-owned properties follow from other writes and are not compared.
+ * Whether an item the reply created or restored still holds what the reply left in it, the subpages the reply created
+ * in it included, so that trashing it takes nothing of anybody's. The values of system-owned properties follow from
+ * other writes and are not compared.
  */
-async function isAsCreated(
+async function isAsLeft(
   client: PoolClient,
   { databaseId, itemId }: { databaseId: string; itemId: string },
   properties: Record<string, unknown>,
   created: NonNullable<SempChangeEdit["created"]>,
-  linkedByReply: ReadonlySet<string>,
+  context: SempRevertContext,
 ): Promise<boolean> {
+  const linkedByReply = context.linkedByReply(itemId);
   const empty = (value: unknown) => value === null || value === undefined || value === "";
   const schema = await listPropertiesByDatabase(client, databaseId);
   const derived = new Set(schema.filter((property) => property.owner === "system").map((property) => property.key));
@@ -169,6 +184,9 @@ async function isAsCreated(
   const left = new Set(created.links);
   const linked = await listLinkedItemIds(client, itemId);
   if (linked.some((other) => !left.has(other) && !linkedByReply.has(other))) return false;
+  for (const { state } of created.blocks) {
+    if (state.pageId !== undefined && (await createdPageStays(client, state.pageId, context))) return false;
+  }
   const doc = await getDocByItemId(client, itemId);
   if (doc?.kind !== "page") return created.blocks.length === 0;
   const loaded = await loadDocWithClient(client, doc.id);
@@ -188,16 +206,32 @@ async function isAsCreated(
 }
 
 /**
+ * Whether what the reply restored may go back to the trash. In a shared project an item with subpages stays: they were
+ * restored with it, and nothing tells what another member wrote in them since.
+ */
+async function isAsRestored(
+  client: PoolClient,
+  entry: SempReplyChange & { edit: SempChangeEdit },
+  context: SempRevertContext,
+): Promise<boolean> {
+  const { created } = entry.edit;
+  const locked = await lockItemById(client, entry.databaseId, entry.itemId);
+  if (!locked || !created) return false;
+  if (entry.spaceId !== undefined && created.blocks.some(({ state }) => state.pageId !== undefined)) return false;
+  return isAsLeft(client, entry, locked.properties, created, context);
+}
+
+/**
  * Undoes one entry on the caller's transaction, in the tenant that holds the item. `false` when part of it was left in
- * place; a refused write throws.
+ * place, `"gone"` when the item is not in the tenant and database the reply wrote to; a refused write throws.
  */
 export async function revertSempChange(
   client: PoolClient,
   entry: SempReplyChange & { edit: SempChangeEdit },
   context: SempRevertContext,
-): Promise<boolean> {
+): Promise<boolean | "gone"> {
   const [item] = await getItemsByIdsIncludingDeleted(client, [entry.itemId]);
-  if (!item || item.databaseId !== entry.databaseId) return false;
+  if (!item || item.databaseId !== entry.databaseId) return "gone";
   const { writer, userId } = context;
   const trash = async () => {
     await itemDeleteWithClient(client, entry.databaseId, entry.itemId, {
@@ -210,7 +244,7 @@ export async function revertSempChange(
     if (item.deletedAt !== null) return true;
     const locked = await lockItemById(client, entry.databaseId, entry.itemId);
     const { created } = entry.edit;
-    if (locked && created && !(await isAsCreated(client, entry, locked.properties, created, context.linkedByReply))) {
+    if (locked && created && !(await isAsLeft(client, entry, locked.properties, created, context))) {
       return false;
     }
     await trash();
@@ -221,9 +255,10 @@ export async function revertSempChange(
     if (entry.change !== "deleted") return entry.change === "restored";
     await restoreItemWithClient(client, entry.databaseId, entry.itemId, createActionQueueAffinity(), userId, writer);
   }
+  const trashes = entry.change === "restored" && (await isAsRestored(client, entry, context));
   const complete = await revertContent(client, entry, context);
-  if (entry.change === "restored") await trash();
-  return complete;
+  if (trashes) await trash();
+  return complete && (trashes || entry.change !== "restored");
 }
 
 /** The values, links and blocks the reply wrote to a live item. */
@@ -257,7 +292,18 @@ async function revertContent(
     await lockLiveItem(client, entry.itemId);
     const doc = await getDocByItemId(client, entry.itemId);
     if (doc?.kind !== "page") return false;
-    const reverted = await mutateDocWithClient(client, doc.id, "user", (live) => revertBlockEdits(live, blocks));
+    // A subpage that stays keeps its block here: one that no page names is swept to the trash.
+    const undone: SempBlockEdit[] = [];
+    for (const edit of blocks) {
+      const pageId = edit.after?.pageId;
+      // The restore of an item puts the blocks of its subpages back, which go to the trash and stay with it.
+      if (entry.change === "restored" && edit.before === null && pageId !== undefined) continue;
+      const stays =
+        pageId !== undefined && edit.before?.pageId !== pageId && (await createdPageStays(client, pageId, context));
+      if (stays) complete = false;
+      else undone.push(edit);
+    }
+    const reverted = await mutateDocWithClient(client, doc.id, "user", (live) => revertBlockEdits(live, undone));
     complete = complete && reverted;
   }
   return complete;

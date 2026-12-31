@@ -177,7 +177,9 @@ export async function buildRecordedItemChanges(
     const databaseId = databaseOf.get(write.itemId);
     if (databaseId === undefined) continue;
     const sensitive = await isSensitiveItemContent(client, write.itemId);
-    if (!sensitive && write.change === "created") edit.created = await createdState(client, write.itemId, items);
+    if (!sensitive && (write.change === "created" || write.change === "restored")) {
+      edit.created = await createdState(client, write.itemId, items);
+    }
     changes.push({
       ...write,
       databaseId,

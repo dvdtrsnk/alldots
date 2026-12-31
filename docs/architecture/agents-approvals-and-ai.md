@@ -693,10 +693,14 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
   A property or block that holds something else than the reply left is kept and reported (`changedSince`). What the
   reply created goes to the trash, unless its values or blocks are no longer what the reply left, or it has a link that
   was neither there at creation nor added by the reply, which is reported the same way. What it deleted is restored first and the rest of its writes to that item are then taken back; what it
-  restored goes to the trash after they are taken back. A page rename, a conversion to a block, a journal merge and the deletion of what
+  restored goes to the trash after they are taken back, unless its values, blocks or links are no longer what the reply
+  left; in a shared project a restored item with subpages always stays, as nothing tells what others wrote in them. A
+  subpage the reply created and somebody worked in since stays, and with it its block in the page above and an item the
+  reply created around it. A page rename, a conversion to a block, a journal merge and the deletion of what
   the reply itself created or restored have no inverse (`notRevertible`). The rules of a person's write apply, so a
   past day put back on an open task moves to today. An entry the person may not write, in their own tenant or in a
-  shared project, is left unmarked and reported (`refused`).
+  shared project, is left unmarked and reported (`refused`), and so is one of an item that is not in the tenant and
+  database the reply wrote to any more: a revert does not follow an item that moved.
 
 ### A chat and shared projects
 
@@ -732,7 +736,8 @@ an Inbox card stay in their tenant: only a run on a `chat` thread of a personal 
 
 - **Reply changes** (`data/src/semp/sempChangeHistory.ts`). A changed item of a project is stored with its `spaceId`
   and answered with it, `null` for a personal one. The history reads such a card in the project; for a person who is no
-  member any more it is purged, with no label, values or earlier values. Review and revert enter the project as the
+  member any more it is purged, with no label, values or earlier values. An item that is not found when the turn ends makes
+  no entry, so nothing is kept without its project. Review and revert enter the project as the
   member the person is then; a viewer or a person who left can revert nothing there.
 
 ### Text of others

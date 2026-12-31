@@ -147,12 +147,14 @@ const CHANGE_MAPPINGS: Readonly<Record<string, ChangeMapping>> = {
 
 /**
  * A call that recorded its writes is taken from them, one that changed nothing included; the mappings above cover the
- * calls that could not be recorded.
+ * calls that could not be recorded. As there, an item that is not found makes no entry: nothing would say whose
+ * earlier values it holds.
  */
 function recordedChanges(call: SempToolCall, targets: SempReplyTargets): SempReplyChange[] | undefined {
-  return call.result?.details?.edits?.map((change) => {
-    const spaceId = targets.items.get(change.itemId)?.spaceId;
-    return { ...change, ...(spaceId === undefined ? {} : { spaceId }) };
+  return call.result?.details?.edits?.flatMap((change) => {
+    const item = targets.items.get(change.itemId);
+    if (item === undefined) return [];
+    return { ...change, ...(item.spaceId === undefined ? {} : { spaceId: item.spaceId }) };
   });
 }
 

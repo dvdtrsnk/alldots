@@ -11,6 +11,7 @@ import { withTransaction } from "../../db/pool.js";
 import { loadDocWithClient, mutateDocWithClient } from "../../docs/docPersistence.js";
 import { getOrCreateDoc } from "../../docs/docsStore.js";
 import { recordPageEdits } from "../../docs/pageEditRecorder.js";
+import { createSubpageWithClient } from "../../docs/pageOperations.js";
 import { NotFoundError } from "../../errors.js";
 import { listSempThreadMessages } from "../../sempThreads/sempThreadsStore.js";
 import { seedSystem } from "../../seed/seedSystem.js";
@@ -117,6 +118,21 @@ async function pageTexts(itemId: string): Promise<string[]> {
       const loaded = await loadDocWithClient(client, doc.id);
       try {
         return readPageBlocks(loaded).map((block) => block.text.map((run) => run.insert).join(""));
+      } finally {
+        loaded.destroy();
+      }
+    }),
+  );
+}
+
+/** The subpages the blocks of an item's page name. */
+async function linkedPages(itemId: string): Promise<string[]> {
+  return runInTenant(setup.tenant, () =>
+    withTransaction(setup.runtime, async (client) => {
+      const doc = await getOrCreateDoc(client, itemId, "page");
+      const loaded = await loadDocWithClient(client, doc.id);
+      try {
+        return readPageBlocks(loaded).flatMap((block) => block.pageId ?? []);
       } finally {
         loaded.destroy();
       }
@@ -472,6 +488,82 @@ describe("reviewing and reverting what a chat reply changed", () => {
     const item = await readItem(task);
     expect(item?.deletedAt ?? null).not.toBeNull();
     expect(item?.properties.date).toBe("2027-11-02");
+  });
+
+  it.each([
+    ["created by the reply", true],
+    ["there before it", false],
+  ])("keeps a subpage somebody wrote in since, with its block, in an item %s", async (_case, hostIsNew) => {
+    const args = { databaseId: (await createFixtureItem(setup, "tasks", { name: "Seed" })).databaseId };
+    const properties = { name: "Host" };
+    const host = async () => {
+      const { id, databaseId } = await cp.createItem({ ...args, properties });
+      return { id, databaseId };
+    };
+    let parent: Fixture | undefined;
+    const createHost = await agentWrite("item.create", { ...args, properties }, async () => (parent = await host()));
+    const pageItemId = parent!.id;
+    let subpage: Fixture | undefined;
+    const createSubpage = await agentWrite("page.createSubpage", { parent: { itemId: pageItemId } }, () =>
+      withTransaction(setup.runtime, async (client) => {
+        const output = await createSubpageWithClient(
+          client,
+          { parent: { itemId: pageItemId }, title: "Budget" },
+          "user",
+        );
+        const { rows } = await client.query<Fixture>(
+          'SELECT id, database_id AS "databaseId" FROM items WHERE id = $1',
+          [output.pages[0]!.pageItemId],
+        );
+        subpage = rows[0];
+        return output;
+      }),
+    );
+    const turn = await reply(hostIsNew ? [createHost, createSubpage] : [createSubpage]);
+    await editPage(subpage!.id, (doc) =>
+      insertBlocks(doc, null, [{ id: randomUUID(), type: "text", indent: 0, text: [{ insert: "Written since" }] }]),
+    );
+
+    const { conflicts } = await revert(turn);
+
+    expect(conflicts.map(({ itemId }) => itemId).sort()).toEqual([pageItemId, subpage!.id].sort());
+    expect((await readItem(parent!))?.deletedAt).toBeNull();
+    expect((await readItem(subpage!))?.deletedAt).toBeNull();
+    expect(await pageTexts(subpage!.id)).toContain("Written since");
+    expect(await linkedPages(pageItemId)).toEqual([subpage!.id]);
+  });
+
+  it("keeps an item it restored that somebody changed since, and takes its own values back", async () => {
+    const task = await createFixtureItem(setup, "tasks", { name: "Plan", date: "2027-11-02" });
+    await runInTenant(setup.tenant, () => cp.softDeleteItem(task.databaseId, task.id));
+    const turn = await reply([
+      await agentWrite("item.restore", { itemId: task.id }, () =>
+        cp.restoreItem(task.databaseId, task.id).then(() => ({ id: task.id })),
+      ),
+      await patch(task, { date: "2027-11-05" }),
+    ]);
+    await runInTenant(setup.tenant, () =>
+      cp.updateItem({ databaseId: task.databaseId, itemId: task.id, propertiesPatch: { name: "Plan for two" } }),
+    );
+
+    expect((await revert(turn)).conflicts).toEqual([{ itemId: task.id, reason: "changedSince" }]);
+
+    const item = await readItem(task);
+    expect(item?.deletedAt).toBeNull();
+    expect(item?.properties).toMatchObject({ name: "Plan for two", date: "2027-11-02" });
+  });
+
+  it("refuses a change of an item that is not there any more and does not mark it undone", async () => {
+    const gone = await createFixtureItem(setup, "tasks", { name: "Moved away", date: "2027-11-02" });
+    const kept = await createFixtureItem(setup, "tasks", { name: "Still here", date: "2027-11-02" });
+    const turn = await reply([await patch(gone, { date: "2027-11-05" }), await patch(kept, { date: "2027-11-05" })]);
+    await setup.admin.query("DELETE FROM items WHERE id = $1", [gone.id]);
+
+    for (let call = 0; call < 2; call++) {
+      const result = await revert(turn);
+      expect(result.reverted).toEqual([kept.id]);
+      expect(result.conflicts).toEqual([{ itemId: gone.id, reason: "refused" }]);
+    }
   });
 
   it("neither names a link into a switched-off app module nor rewrites a page it holds", async () => {
