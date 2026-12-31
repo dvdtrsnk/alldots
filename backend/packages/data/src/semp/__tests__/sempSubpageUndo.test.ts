@@ -557,6 +557,7 @@ describe("undoing a reply that made or restored a subpage", () => {
     await admin.query(`CREATE FUNCTION refuse_trash() RETURNS trigger LANGUAGE plpgsql AS
       $$ BEGIN RAISE EXCEPTION 'trash refused'; END $$`);
     try {
+      // DDL takes no parameters; `topId` is a UUID the server generated.
       await admin.query(`CREATE TRIGGER refuse_trash BEFORE UPDATE OF deleted_at ON items FOR EACH ROW
         WHEN (NEW.deleted_at IS NOT NULL AND NEW.id = '${topId}') EXECUTE FUNCTION refuse_trash()`);
       await expect(revert()).rejects.toThrow("trash refused");
