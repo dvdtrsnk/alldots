@@ -79,6 +79,7 @@ Accent, today, destructive, sleep and project colours come from `Theme.Colors` a
 | Token | Value | |
 | --- | --- | --- |
 | `tabStripHeight` | 42 | glass inside is 30 high |
+| `paneBarHeight` | 36 | the tabs of one pane |
 | `pageHeaderHeight` | 40 | glass inside is 28 high |
 | `rowHeight`, `tallRowHeight` | 28, 32 | |
 | `paletteRowHeight` | 40 | |
@@ -327,7 +328,9 @@ Rules for them:
 | --- | --- | --- |
 | Sidebar | square `.sidebar` glass from edge to edge of the window's height, the paper beneath it; rows radius `row`, 8 from the edges; selected row semibold; the rows fade out over the footer, which has no line | rows, order, counts, drag and drop, widths, resize handle and its identifier |
 | Hidden sidebar | slides in as a `.sidebar` panel, radius `large`, 8 from the window's edges, the traffic lights inside it | the 6 pt edge that calls it, leaving hides it |
-| Tab strip | no fill, no line; three shapes: history capsule, one capsule track with all tabs on `Fill.hover`, a round "+" of the system's glass button | widths of `MacTabLayout`, dragging, closing, pinning, middle click, menu, scrolling |
+| Tab strip | no fill, no line; history capsule, one capsule track with the workspaces on `Fill.hover`, round glass buttons for a new workspace and a split | widths of `MacTabLayout`, dragging, closing, middle click, menu, scrolling |
+| Pane tab bar | under the strip, `paneBarHeight`, shown when the workspace is split or the pane has more than one tab: the same track and "+", and in a split an "×" that closes the pane; the front tab of a pane without the keyboard is not raised | the same, and pinning |
+| Pane divider | a 1 pt separator that a drag moves, a double click evens out | widens one pane at the cost of the other |
 | Active tab | a `raised` capsule inside the track, 2 from its edge; others show a hover fill | icon and title |
 | Page header | breadcrumb as text without a fill, the page's own title medium; glass groups at the trailing edge | crumbs, actions, menu, identifiers |
 | Peek, Semp panel | opaque pages under the strip | widths, inline or floating, resize handles, staying mounted |

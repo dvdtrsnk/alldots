@@ -4,9 +4,11 @@ import MacKit
 // MARK: - Shown items
 extension MacWindowModel {
 
-    /// The items whose pages the window shows: the page of the tab in front and the peek over it.
+    /// The items whose pages the window shows: the page of the front tab of each pane and the peek over it.
     var shownItems: Set<String> {
-        Set([current, activeTab.peek?.current].compactMap { $0?.destination.itemId })
+        Set(panes.flatMap { [$0.activeTab.pages.current, $0.activeTab.peek?.current] }.compactMap {
+            $0?.destination.itemId
+        })
     }
 
     /// Whether another window of the person shows the page of `itemId`.

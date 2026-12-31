@@ -355,13 +355,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Další v seznamu (⌃⌘↓)"
+            "value" : "Další v seznamu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Next in the list (⌃⌘↓)"
+            "value" : "Next in the list"
           }
         }
       }
@@ -405,13 +405,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Předchozí v seznamu (⌃⌘↑)"
+            "value" : "Předchozí v seznamu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Previous in the list (⌃⌘↑)"
+            "value" : "Previous in the list"
           }
         }
       }

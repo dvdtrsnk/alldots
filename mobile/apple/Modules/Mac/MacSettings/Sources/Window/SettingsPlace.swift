@@ -17,7 +17,8 @@ struct SettingsPlace: Identifiable, Equatable {
     static func groups(appBlocking: Bool) -> [[SettingsPlace]] {
         [
             [place(.internetAccounts), place(.calendars), place(.projectInvitations)],
-            [place(.notifications), place(.appearance), place(.modules)] + (appBlocking ? [place(.appBlocking)] : []),
+            [place(.notifications), place(.appearance), place(.shortcuts), place(.modules)]
+                + (appBlocking ? [place(.appBlocking)] : []),
             [place(.semp), place(.aiUsage)],
             [place(.devices), place(.trash)],
             [place(.about)]
@@ -32,6 +33,7 @@ struct SettingsPlace: Identifiable, Equatable {
         case .projectInvitations: ("person.2.fill", .orange)
         case .notifications: ("bell.fill", .red)
         case .appearance: ("paintpalette.fill", .pink)
+        case .shortcuts: ("keyboard.fill", .gray)
         case .modules: ("square.grid.2x2.fill", .green)
         case .devices: ("laptopcomputer.and.iphone", .teal)
         case .aiUsage: ("chart.bar.fill", .purple)
@@ -55,6 +57,7 @@ extension MacSettingsPage {
         case .projectInvitations: String(localized: "projectInvitations.title", bundle: .module)
         case .notifications: String(localized: "notifications.title", bundle: .module)
         case .appearance: String(localized: "appearance.title", bundle: .module)
+        case .shortcuts: String(localized: "shortcuts.title", bundle: .module)
         case .modules: String(localized: "modules.title", bundle: .module)
         case .devices: String(localized: "devices.title", bundle: .module)
         case .aiUsage: String(localized: "usage.title", bundle: .module)
@@ -80,6 +83,7 @@ extension MacSettingsPage {
         case .projectInvitations: "projectInvitations"
         case .notifications: "notifications"
         case .appearance: "appearance"
+        case .shortcuts: "shortcuts"
         case .modules: "modules"
         case .devices: "devices"
         case .aiUsage: "aiUsage"

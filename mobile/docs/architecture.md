@@ -160,23 +160,40 @@ iPhone and iPad app; the Mac app differs in this:
   in front, ⌥ the peek.
 - `MacShellModel` is what the windows of the signed-in person share (the overview's
   counts, the projects, the sync status, the pages visited lately, the arrangement
-  of the shell); `MacWindowModel` is one window: its tabs with a history each, the
-  peek of a tab and the Semp panel. `MacPagesHost` keeps the pages shown last
+  of the shell); `MacWindowModel` is one window: its workspaces (the tabs of the upper
+  row), each split into at most four panes side by side, each pane with its own tabs,
+  every tab with a history and a peek, and the Semp panel. `window.tabs` and
+  `activeTabId` are those of the focused pane of the workspace in front. The pages of
+  the other panes are active and covered (`MacPageContext.isCovered`): they are seen,
+  and take no keys or commands. A pane without tabs closes. `MacPagesHost` keeps the pages shown last
   mounted, each in a hidden hosting view, so a tab comes back with its scroll and
-  drafts; a page behind another one keeps observing and has
+  drafts, also in another pane (`MacPageViews`); a page behind another one keeps observing and has
   `macPageIsActive == false`. Pages lie under the tab strip and the sidebar and learn of
   both from the safe area alone (`MacBarInsets`; "Bars and the safe area" in
   [`mac-design.md`](mac-design.md)). The screen models a window hands its pages come from
   `ScreenModelFactory.forWindow()`: the same data, but the objects given to Semp stay in
   that window, and its overview, which the sidebar shows all the time, follows the unread
   mail on the server (`HomeSDK.overviewViewModel(lasting)`). The peek belongs to the page it
-  was opened from: it goes behind with that page and comes back with it. The three places
-  of a window (page, peek, Semp panel) are always in the view and only hide, so no draft
-  goes when the window gets narrow. `MacWindows` stores the windows
+  was opened from: it goes behind with that page and comes back with it. The places
+  of a window (the page and peek of each pane of each workspace, the Semp panel) are
+  always in the view and only hide, so no draft goes when the window gets narrow or
+  another workspace comes to the front. The Semp panel floats over the panes when they
+  would not keep their least width beside it. `MacWindows` stores the windows
   (`MacWindowSnapshot`) and opens them again after a relaunch. The shell follows what moved
   to another tenant and what was lost in all windows and in the pages visited lately
   (`MacMoves`): a moved page is made anew, in the new tenant, once nothing holds it, and a
   lost one goes at once. A new field that takes text is therefore marked with `holdsScreen`.
+- The keys of the app's own commands are `MacAppAction` with the person's changes in
+  `MacShortcutStore`, kept on the Mac and edited in Settings › Shortcuts; the menu bar
+  is built from them, and whatever names a command's keys reads them there. `MacMainMenu`
+  reads by the place of the key those a national keyboard writes elsewhere (digits,
+  brackets, backslash, plus, minus) and those of numbered commands, of which only the
+  areas have menu items. A command of a page keeps its own keys.
+- Find on the page (`MacFindModel`, ⌘F unless the page has a search of its own under
+  those keys) reads the text of the focused pane's page, or of its peek while one is
+  open: `NSTextView`, `NSTextField` and what SwiftUI tells through accessibility. It does
+  not read password fields or web views, so not the body of a mail. SwiftUI tells its
+  texts only when asked to; find and the Vim mode ask through `MacAccessibilityDemand`.
 - A command of the page in front wins over an item of the menu bar with the same
   keys. The commands of a page go with its view (`MacPageContext.removeCommands`), and they
   rest while a panel of the shell, a sheet or another window is in front; ⌘⌫ and ⌘ with an

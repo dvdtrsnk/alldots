@@ -90,10 +90,10 @@ final class MacVimScreen {
         case "A": return type(.lineEnd, in: window)
         case "o": return activate(in: window, doubled: true)
         case "m": return showMenu()
-        case "H": return send(Self.leftBracket, .command, to: window)
-        case "L": return send(Self.rightBracket, .command, to: window)
+        case "H": return MacShortcutStore.shared.shortcut(.back).map { press($0, in: window) } ?? false
+        case "L": return MacShortcutStore.shared.shortcut(.forward).map { press($0, in: window) } ?? false
         case "u": return press(MacShortcut("z"), in: window)
-        case "/", ":": return press(MacShortcut("k"), in: window)
+        case "/", ":": return MacShortcutStore.shared.shortcut(.search).map { press($0, in: window) } ?? false
         default: return false
         }
     }
