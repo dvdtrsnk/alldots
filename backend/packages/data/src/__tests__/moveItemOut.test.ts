@@ -40,6 +40,8 @@ import {
   syncAccountCalendars,
   syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
+import { ingestUploadedFileWithTransaction } from "../blobs/fileUploadStore.js";
+import { recordRecordingIntake } from "../transcription/recordingIntake.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { addAgentSetup, asOwner as inOwnTenant } from "../testSupport/projectMoveAgentFixtures.js";
 import { addThreadToSpaceProject } from "../mail/sharedMail/threadSharing.js";
@@ -444,6 +446,60 @@ describe("a move out of a shared project", () => {
       ]);
     expect([await linked(main, copy), await linked(main, file)]).toEqual([1, 0]);
     expect([await linked(outside, file), await linked(outside, copy)]).toEqual([1, 0]);
+  });
+
+  it("takes an Event with a recording made of a copied file out with that file as one of its own", async () => {
+    const { owner, shared, filled } = await sharedWith(async (person, root) => {
+      const meeting = await person.world.newLinkedItem("events", "project", root, {
+        name: "Meeting",
+        date: "2027-01-07",
+      });
+      const file = await fileWith(person, "voice.m4a");
+      await person.world.link("files", "projects", file, root);
+      const outside = await item(person, "tasks", { name: "Elsewhere" });
+      await person.world.link("tasks", "files", outside, file);
+      return { meeting, file };
+    });
+    const { meeting, file } = filled;
+    const { rows: copies } = await adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE tenant_id = $1 AND original_id = $2",
+      [owner.tenantId, file],
+    );
+    const copy = copies[0]?.copy_id ?? "";
+    const world = await spaceWorld(pool, shared);
+    const { result } = await asEditor(shared, () =>
+      ingestUploadedFileWithTransaction(
+        pool,
+        {
+          filesDatabaseId: world.databaseId("files"),
+          filename: "again.m4a",
+          contentType: "audio/mp4",
+          source: Readable.from([Buffer.from("voice.m4a")]),
+          storageKeyPrefix: "files",
+          maxBytes: 1024,
+          storage: files,
+        },
+        (client, uploaded) =>
+          recordRecordingIntake(client, { fileItemId: uploaded.item.id, eventId: meeting, recordedAt: null }),
+      ),
+    );
+    expect([result.item.id, result.created]).toEqual([copy, false]);
+
+    await moveOut(owner, meeting, null);
+
+    expect([await tenantsOf(meeting), await tenantsOf(copy), await tenantsOf(file)]).toEqual([
+      [owner.tenantId],
+      [owner.tenantId],
+      [owner.tenantId],
+    ]);
+    expect(
+      await count("recording_requests WHERE tenant_id = $1 AND file_item_id = $2 AND event_item_id = $3", [
+        owner.tenantId,
+        copy,
+        meeting,
+      ]),
+    ).toBe(1);
+    expect(await count("tenants WHERE id = $1 AND status = 'active'", [shared.spaceId])).toBe(1);
   });
 
   it("turns a link of the owner's to a copy that folds into a link to the original", async () => {

@@ -17,6 +17,7 @@ import { assertUnreferenced, takeRows } from "./movedRows.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { takeSpaceAgent, type SpaceAgent } from "./parts/agentReturn.js";
+import { listRecordedItemIds } from "./parts/recordings.js";
 import type { TransferHalf } from "./moveBetweenOwnTenants.js";
 import { contentNotMovable, SPACE_SEEDED_AT_SQL, type PartName, type PartReturn } from "./parts/part.js";
 import { copyKeptMail, takeMail, type TakenMail } from "./returnMail.js";
@@ -97,6 +98,8 @@ export interface SpaceContent {
   blobs: readonly SourceBlob[];
   /** The preparations of transcriptions, as JSON text by item. */
   preparations: ReadonlyMap<string, string>;
+  /** The items something was recorded about, so a copy among them is a file of its own. */
+  recordedIds: ReadonlySet<string>;
   /** What each part that brings its own content back puts into the owner's tenant, once the items are there. */
   partReturns: readonly PartReturn[];
   mail: TakenMail;
@@ -277,6 +280,8 @@ export async function takeSpaceContent(
   ]);
   const preparations = await readPreparations(client, itemIds);
 
+  // Before the parts take these rows.
+  const recordedIds = await listRecordedItemIds(client, itemIds);
   const partReturns: PartReturn[] = [];
   for (const part of TRANSFER_PARTS) {
     const override = overrides[part.name];
@@ -389,6 +394,7 @@ export async function takeSpaceContent(
     blobReferences,
     blobs,
     preparations,
+    recordedIds,
     mail,
   };
 }

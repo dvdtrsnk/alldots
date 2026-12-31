@@ -9,10 +9,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
+import { ingestUploadedFileWithTransaction } from "../blobs/fileUploadStore.js";
 import { writeComputed } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
+import { asEditor, shareWithEditor, spaceWorld } from "../testSupport/projectReturnFixtures.js";
 import { createTranscriptRecord } from "../testSupport/transcriptFixtures.js";
 import {
   clearQueue,
@@ -25,6 +27,7 @@ import {
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { recordRecordingIntake } from "../transcription/recordingIntake.js";
 import { enqueueTranscriptionJob } from "../transcription/transcriptionJob.js";
 
 const FOREIGN_NAME = "Meeting about the other client";
@@ -364,5 +367,162 @@ describe("a transcription that is under way", () => {
     await runTransferStrictly(pool, share.id);
     expect(await inSpace()).toHaveLength(1);
     expect((await transcriptionJobs()).map((job) => job.tenantId)).toContain(share.spaceTenantId);
+  });
+});
+
+describe("a copied file that was used as a recording in the space", () => {
+  /** A recording linked to the shared project and to another one, so the space holds a copy of it. */
+  async function sharedWithCopy() {
+    const owner = await newShareOwner(adminPool, pool);
+    const [projectId, other] = [(await owner.world.newChain(1))[0]!, (await owner.world.newChain(1))[0]!];
+    const original = await newRecording(owner, "picked again");
+    await owner.world.link("files", "projects", original, projectId);
+    await owner.world.link("files", "projects", original, other);
+    const meeting = await owner.world.newLinkedItem("events", "project", projectId, {
+      name: "Meeting",
+      date: "2027-01-07",
+    });
+    const shared = await shareWithEditor(adminPool, pool, owner, projectId);
+    const [copied] = await rows(
+      "SELECT copy_id FROM project_transfer_copies WHERE tenant_id = $1 AND original_id = $2",
+      [owner.tenantId, original],
+    );
+    const copy = copied?.copy_id as string;
+    const world = await spaceWorld(pool, shared);
+    await clearQueue(adminPool);
+    return { owner, projectId, other, original, copy, meeting, shared, world };
+  }
+
+  type Shared = Awaited<ReturnType<typeof sharedWithCopy>>;
+
+  /** The same bytes, imported as a recording of the Event. */
+  async function importAgain({ shared, world, copy, meeting }: Shared): Promise<void> {
+    const { result } = await asEditor(shared, () =>
+      ingestUploadedFileWithTransaction(
+        pool,
+        {
+          filesDatabaseId: world.databaseId("files"),
+          filename: "again.m4a",
+          contentType: "audio/mp4",
+          source: Readable.from([Buffer.from("picked again")]),
+          storageKeyPrefix: "files",
+          maxBytes: 1024,
+          storage: files,
+        },
+        (client, uploaded) =>
+          recordRecordingIntake(client, { fileItemId: uploaded.item.id, eventId: meeting, recordedAt: null }),
+      ),
+    );
+    expect([result.item.id, result.created]).toEqual([copy, false]);
+  }
+
+  async function endSharing({ owner, projectId }: Shared): Promise<void> {
+    const back = await runAsSystem("test", () =>
+      startProjectShareEnd(pool, { userId: owner.userId, projectId, trash: false }),
+    );
+    await runTransferStrictly(pool, back.id);
+  }
+
+  const projectsOfFile = async (tenantId: string, fileId: string) =>
+    (
+      await rows(
+        `SELECT i.id FROM item_relations r
+           JOIN items i ON i.tenant_id = r.tenant_id AND i.id IN (r.item_a, r.item_b) AND i.id <> $2
+           JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id AND d.owner_module_id = 'projects'
+          WHERE r.tenant_id = $1 AND $2 IN (r.item_a, r.item_b)`,
+        [tenantId, fileId],
+      )
+    ).map((row) => row.id);
+
+  const requestsOf = (tenantId: string) =>
+    rows("SELECT file_item_id, event_item_id FROM recording_requests WHERE tenant_id = $1", [tenantId]);
+
+  const bothJobs = (tenantId: string, fileItemId: string) =>
+    [CORE_TASK_NAMES.TRANSCRIPTION_CREATE, CORE_TASK_NAMES.TRANSCRIPTION_JOB].map((task) => ({
+      task,
+      tenantId,
+      payload: { fileItemId },
+    }));
+
+  it.each([
+    { state: "only the request and the queued jobs", created: false, transcript: false },
+    { state: "the create checkpoint written", created: true, transcript: false },
+    { state: "a transcript made of the file", created: true, transcript: true },
+  ])("comes back as a file of its own with $state", async ({ created, transcript }) => {
+    const share = await sharedWithCopy();
+    const { owner, projectId, other, original, copy, meeting, world } = share;
+    await importAgain(share);
+    let transcriptId: string | undefined;
+    if (transcript) {
+      const record = await asEditor(share.shared, () =>
+        createTranscriptRecord(pool, world.databaseId("transcripts"), {
+          name: "Call",
+          link: `alldots://items/${copy}`,
+        }),
+      );
+      transcriptId = record.id;
+      await asEditor(share.shared, async () => {
+        const property = (await world.cp.listProperties(world.databaseId("transcripts"))).find(
+          (p) => p.key === "event",
+        );
+        await world.cp.createRelation({
+          relationPropertyId: property!.id,
+          callerItemId: record.id,
+          targetItemId: meeting,
+        });
+      });
+    }
+    const createdId = transcriptId ?? randomUUID();
+    if (created) {
+      await world.transaction((client) => writeComputed(client, world.databaseId("files"), copy, "create", createdId));
+    }
+
+    await endSharing(share);
+
+    expect(await audioOf(owner.tenantId, original)).toBe("picked again");
+    expect(await audioOf(owner.tenantId, copy)).toBe("picked again");
+    expect(await projectsOfFile(owner.tenantId, original)).toEqual([other]);
+    expect(await projectsOfFile(owner.tenantId, copy)).toEqual([projectId]);
+    expect(await computedOf(owner.tenantId, original)).toEqual({});
+    expect(await computedOf(owner.tenantId, copy)).toEqual(created ? { create: createdId } : {});
+    expect(await requestsOf(owner.tenantId)).toEqual([{ file_item_id: copy, event_item_id: meeting }]);
+    const jobs = await transcriptionJobs();
+    expect(jobs).toHaveLength(2);
+    expect(jobs).toEqual(expect.arrayContaining(bothJobs(owner.tenantId, copy)));
+    if (transcriptId) {
+      expect(
+        await rows("SELECT properties->>'link' AS link FROM items WHERE tenant_id = $1 AND id = $2", [
+          owner.tenantId,
+          transcriptId,
+        ]),
+      ).toEqual([{ link: `alldots://items/${copy}` }]);
+    }
+  });
+
+  it("comes back as a file of its own with only an open transcription job", async () => {
+    const share = await sharedWithCopy();
+    const { owner, original, copy, shared } = share;
+    await asEditor(shared, () =>
+      withTransaction(pool, (client) => enqueueTranscriptionJob(client, { fileItemId: copy })),
+    );
+
+    await endSharing(share);
+
+    expect(await audioOf(owner.tenantId, original)).toBe("picked again");
+    expect(await audioOf(owner.tenantId, copy)).toBe("picked again");
+    expect(await requestsOf(owner.tenantId)).toEqual([]);
+    expect(await transcriptionJobs()).toEqual([
+      { task: CORE_TASK_NAMES.TRANSCRIPTION_JOB, tenantId: owner.tenantId, payload: { fileItemId: copy } },
+    ]);
+  });
+
+  it("folds into its original when nothing was recorded about it", async () => {
+    const share = await sharedWithCopy();
+    const { owner, projectId, other, original, copy } = share;
+
+    await endSharing(share);
+
+    expect(await rows("SELECT id FROM items WHERE id = $1", [copy])).toEqual([]);
+    expect((await projectsOfFile(owner.tenantId, original)).sort()).toEqual([projectId, other].sort());
   });
 });
