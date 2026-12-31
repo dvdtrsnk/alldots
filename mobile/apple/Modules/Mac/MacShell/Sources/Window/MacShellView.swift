@@ -48,7 +48,7 @@ public struct MacShellView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            MacChangesBar(shownItems: window.shownItems) { pages.models.makeSempReview() }
+            window.changesBar { pages.models.makeSempReview() }
         }
         .overlay { floating }
         // The sheet belongs to the window: the row and the page it was asked from go away when the project moves.

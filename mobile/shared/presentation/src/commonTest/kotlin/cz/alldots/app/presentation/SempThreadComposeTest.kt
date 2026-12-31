@@ -172,6 +172,89 @@ class SempThreadComposeTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a change the revert could not take back stays as it was`() = runTest(dispatcher) {
+        val taken = sempChange().copy(reviewable = true, revertible = true)
+        val left = taken.copy(itemId = "i2")
+        val chats = FakeSempRepository(
+            messageAnswers = mutableListOf(
+                sempConversationPage(sempReply("a1", "u1", AT, changes = listOf(taken, left))),
+                sempConversationPage(sempReply("a1", "u1", AT, changes = listOf(taken, left))),
+            ),
+        ).apply {
+            revertAnswer = RepositoryResult.Content(
+                SempRevertResult(AT, listOf("i1"), listOf(SempRevertConflict("i2", changedSince = false))),
+            )
+        }
+        val vm = thread(chats, SempThreadStart.EXISTING)
+        runCurrent()
+        vm.onAction(SempThreadAction.Revert("a1"))
+        runCurrent()
+
+        val entry = vm.state.value.entries.single()
+        assertEquals(listOf(true, false), entry.changes.map { it.reverted })
+        assertEquals(SempUndo(SempUndoPhase.UNDONE, 1), entry.undo)
+        vm.close()
+    }
+
+    @Test fun `a revert that wrote nothing keeps the undo and is told`() = runTest(dispatcher) {
+        val change = sempChange().copy(revertible = true)
+        val chats = FakeSempRepository(
+            messageAnswers = mutableListOf(sempConversationPage(sempReply("a1", "u1", AT, changes = listOf(change)))),
+        ).apply {
+            revertAnswer = RepositoryResult.Content(
+                SempRevertResult(AT, emptyList(), listOf(SempRevertConflict("i1", changedSince = false))),
+            )
+        }
+        val vm = thread(chats, SempThreadStart.EXISTING)
+        runCurrent()
+        vm.onAction(SempThreadAction.Revert("a1"))
+        runCurrent()
+
+        assertEquals(SempUndoPhase.AVAILABLE, vm.state.value.entries.single().undo?.phase)
+        assertTrue(vm.state.value.actionFailed)
+        vm.close()
+    }
+
+    @Test fun `a search that failed says so and is asked again`() = runTest(dispatcher) {
+        val chats = chats().apply { mentionAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        val vm = thread(chats)
+        runCurrent()
+        val compose = SempThreadAction.Compose("@Pl", 3, emptyList())
+        vm.onAction(compose)
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(true, vm.state.value.mention?.failed)
+
+        chats.mentionAnswer = RepositoryResult.Content(emptyList())
+        vm.onAction(compose)
+        advanceTimeBy(200)
+        runCurrent()
+
+        assertEquals(listOf("Pl", "Pl"), chats.mentionQueries)
+        assertEquals(false, vm.state.value.mention?.failed)
+        vm.close()
+    }
+
+    @Test fun `files and staged objects over the limit hold the message back instead of being dropped`() =
+        runTest(dispatcher) {
+            val chats = chats().apply { uploadAnswers += RepositoryResult.Failure(FailureKind.REJECTED) }
+            val vm = thread(chats)
+            runCurrent()
+            vm.onAction(attach("failed.txt"))
+            runCurrent()
+            val failed = vm.state.value.files.single()
+            assertEquals(SempFileProblem.UPLOAD, failed.problem)
+            repeat(SEMP_MAX_CONTEXT) { vm.onAction(attach("$it.txt")) }
+            runCurrent()
+
+            vm.onAction(SempThreadAction.RetryFile(failed.key))
+            runCurrent()
+
+            assertEquals(SempFileProblem.TOO_MANY, vm.state.value.files.first().problem)
+            assertEquals(false, vm.state.value.sendBlocked)
+            assertEquals(true, vm.state.value.hasSendables)
+        }
+
     @Test fun `a failed undo stays available and is told`() = runTest(dispatcher) {
         val change = sempChange().copy(revertible = true)
         val chats = FakeSempRepository(

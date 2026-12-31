@@ -5,7 +5,6 @@ import cz.alldots.app.domain.RegenerateSempReply
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RetrySempReply
 import cz.alldots.app.domain.RevertSempChanges
-import cz.alldots.app.domain.SEMP_MAX_CONTEXT
 import cz.alldots.app.domain.SempMentionText
 import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempRefInput
@@ -15,6 +14,7 @@ import cz.alldots.app.domain.SempReverts
 import cz.alldots.app.domain.SempSendRequest
 import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SendSempMessage
+import cz.alldots.app.domain.sempMessageRefs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -39,37 +39,35 @@ internal class SempThreadSender(
 
     /** Returns whether the message went out; one with a file still uploading, or with nothing to say, does not. */
     fun send(text: String, mentions: List<SempDraftMention>): Boolean {
+        val local = outgoing(text, mentions) ?: return false
+        val sent = store.data.files.filter { it.upload != null }.map { it.key }.toSet()
+        store.change { copy(locals = locals + local, files = this.files.filterNot { it.key in sent }) }
+        deliver(local)
+        return true
+    }
+
+    /** The message as it would go now, or `null` when it cannot. */
+    private fun outgoing(text: String, mentions: List<SempDraftMention>): SempLocalMessage? {
         val data = store.data
         val chat = data.type == SempThreadType.CHAT
         val files = if (chat) data.files else emptyList()
         val uploaded = files.mapNotNull { file -> file.upload?.let { file to it } }
         val attachments = if (chat) data.attachments else emptyList()
-        val empty = text.isBlank() && attachments.isEmpty() && uploaded.isEmpty()
-        val busy = files.any { it.phase == SempFilePhase.UPLOADING } ||
-            data.locals.any { it.delivery == SempDelivery.SENDING }
-        if (empty || busy) return false
+        val empty = text.isBlank() && !data.hasSendables
+        if (empty || data.sendBlocked) return null
         val keys = attachments.map { it.key }.toSet()
         val refs = session.refs().filter { "${it.kind}:${it.id}" in keys } +
             uploaded.map { (_, upload) -> SempRefInput(SempRefKind.ITEM, upload.itemId, upload.databaseId) }
-        // Only a chat takes objects. A mention over the limit still names its item in the text.
+        // Only a chat takes objects.
         val named = if (chat) mentions else emptyList()
-        val local = SempLocalMessage(
-            id = "local-${counter++}",
-            text = SempMentionText.encode(text, mentions.map { it.toSpan() }).trim(),
-            attachments = attachments,
-            refs = (refs + named.map { SempRefInput(SempRefKind.ITEM, it.itemId, it.databaseId) })
-                .distinctBy { it.kind to it.id }
-                .take(SEMP_MAX_CONTEXT),
-            delivery = SempDelivery.SENDING,
-            failure = null,
-            files = uploaded.map { (file, upload) ->
+        val mentioned = named.map { SempRefInput(SempRefKind.ITEM, it.itemId, it.databaseId) }
+        return sempMessageRefs(refs, mentioned)?.let { fitting ->
+            val chips = uploaded.map { (file, upload) ->
                 SempChip(SempTargetKind.FILE, file.name, true, upload.itemId, FILES_DATABASE_KEY)
-            },
-        )
-        val sent = uploaded.map { it.first.key }.toSet()
-        store.change { copy(locals = locals + local, files = this.files.filterNot { it.key in sent }) }
-        deliver(local)
-        return true
+            }
+            localMessage("local-${counter++}", SempMentionText.encode(text, mentions.map { it.toSpan() }), fitting)
+                .copy(attachments = attachments, files = chips)
+        }
     }
 
     /** Takes back what the reply [messageId] changed. */
@@ -81,10 +79,8 @@ internal class SempThreadSender(
             val result = guarded { cases.revert(messageId) }
             currentCoroutineContext().ensureActive()
             if (result is RepositoryResult.Content) {
-                val conflicts = result.value.conflicts.size
-                store.change {
-                    copy(reverting = reverting - messageId, reverted = reverted + (messageId to conflicts))
-                }
+                val notice = result.value.notice(messageId)
+                store.change { copy(reverting = reverting - messageId).took(notice) }
                 loader.reload(threadId)
             } else {
                 val kind = (result as? RepositoryResult.Failure)?.kind
@@ -97,7 +93,7 @@ internal class SempThreadSender(
     fun reverted(notice: SempRevertNotice) {
         val threadId = store.data.threadId ?: return
         if (notice.messageId in store.data.reverting || notice.messageId in store.data.reverted) return
-        store.change { copy(reverted = reverted + (notice.messageId to notice.conflicts)) }
+        store.change { took(notice) }
         store.scope.launch { loader.reload(threadId) }
     }
 
@@ -177,6 +173,15 @@ internal class SempThreadSender(
     }
 }
 
+private fun localMessage(id: String, text: String, refs: List<SempRefInput>) = SempLocalMessage(
+    id = id,
+    text = text.trim(),
+    attachments = emptyList(),
+    refs = refs,
+    delivery = SempDelivery.SENDING,
+    failure = null,
+)
+
 /** The writes a chat makes. */
 internal class SempSendCases(
     val send: SendSempMessage,
@@ -186,3 +191,11 @@ internal class SempSendCases(
     val tasks: SempProjectTaskRepository,
     val reverts: SempReverts,
 )
+
+/** A revert that wrote nothing is a failed action, and the reply can still be taken back. */
+private fun SempThreadData.took(notice: SempRevertNotice): SempThreadData =
+    if (notice.undone.isEmpty() && notice.conflicted.isNotEmpty()) {
+        failedAction(null)
+    } else {
+        copy(reverted = reverted + (notice.messageId to notice))
+    }

@@ -39,6 +39,71 @@ final class MacSubpageLinkTests: MacFollowTestCase {
         XCTAssertEqual(window.current.destination, .trash)
     }
 
+    func testTheLaterOfTwoWaitingLinksIsTheOneOpened() async {
+        models.pagePath = { id in [NoteEditorPathStep(itemId: id, title: "Item", databaseKey: "pages")] }
+        let window = makeWindow(.inbox)
+
+        window.showPage(.item(id: "a", databaseKey: nil))
+        window.showPage(.item(id: "b", databaseKey: nil))
+        for _ in 0..<20 { await Task.yield() }
+
+        XCTAssertEqual(window.current.destination, .note(itemId: "b"))
+    }
+
+    func testAskingForThePageInFrontDropsAWaitingLink() async {
+        models.pagePath = { id in [NoteEditorPathStep(itemId: id, title: "Item", databaseKey: "pages")] }
+        let window = makeWindow(.note(itemId: "here"))
+
+        window.showPage(.item(id: "a", databaseKey: nil))
+        window.showPage(.note(itemId: "here"))
+        for _ in 0..<20 { await Task.yield() }
+
+        XCTAssertEqual(window.current.destination, .note(itemId: "here"))
+    }
+
+    func testAWayThatCannotBeReadOpensNothing() async {
+        models.pagePath = { _ in nil }
+        let window = makeWindow(.inbox)
+
+        window.showPage(.item(id: "a", databaseKey: nil))
+        for _ in 0..<20 { await Task.yield() }
+
+        XCTAssertEqual(window.current.destination, .inbox)
+    }
+
+    func testALinkToASubpageInThePeekOpensItsNoteThere() async throws {
+        models.pagePath = { id in [NoteEditorPathStep(itemId: id, title: "Item", databaseKey: "pages")] }
+        let window = makeWindow(.inbox)
+        window.open(.item(kind: .task, id: "t"), .peek)
+        let peeked = try XCTUnwrap(window.shownPeek?.current)
+
+        window.open(.item(id: "a", databaseKey: nil), .current, from: peeked)
+        for _ in 0..<20 where window.shownPeek?.current === peeked { await Task.yield() }
+
+        XCTAssertEqual(window.shownPeek?.current.destination, .note(itemId: "a"))
+    }
+
+    func testAnItemCountsAsShownElsewhereOnlyWhileAnotherWindowIsOpenOnIt() {
+        let window = makeWindow(.inbox)
+        let other = makeWindow(.note(itemId: "n"))
+        XCTAssertTrue(window.isShownInAnotherWindow("n"))
+        XCTAssertFalse(other.isShownInAnotherWindow("n"))
+
+        other.retire()
+
+        XCTAssertFalse(window.isShownInAnotherWindow("n"))
+    }
+
+    func testAPageItsPlaceNoLongerShowsShowsNoPage() {
+        let window = makeWindow(.inbox)
+        let left = window.current
+        window.open(.trash)
+
+        window.navigation(of: left).showPage(.start)
+
+        XCTAssertEqual(window.current.destination, .trash)
+    }
+
     private func opened(_ window: MacWindowModel) async {
         for _ in 0..<20 where window.current.destination == .inbox { await Task.yield() }
     }

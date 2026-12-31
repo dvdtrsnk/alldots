@@ -27,7 +27,8 @@ internal class SempThreadMentions(private val store: SempThreadStore, private va
         if (trigger?.start != closedAt) closedAt = null
         if (trigger == null || trigger.start == closedAt) return hide()
         val shown = store.data.mention
-        if (shown?.start == trigger.start && shown.query == trigger.query) return
+        // A search that failed is asked again; one in flight or answered is not.
+        if (shown?.start == trigger.start && shown.query == trigger.query && !shown.failed) return
         job?.cancel()
         val kept = shown?.takeIf { it.start == trigger.start }?.suggestions.orEmpty()
         store.change { copy(mention = SempMentionState(trigger.start, trigger.query, loading = true, kept)) }
@@ -35,9 +36,10 @@ internal class SempThreadMentions(private val store: SempThreadStore, private va
             delay(MENTION_DEBOUNCE_MILLIS)
             val result = guarded { find(trigger.query) }
             currentCoroutineContext().ensureActive()
-            val found = (result as? RepositoryResult.Content)?.value?.map { it.toSuggestion() }.orEmpty()
+            val found = (result as? RepositoryResult.Content)?.value?.map { it.toSuggestion() }
             store.change {
-                copy(mention = SempMentionState(trigger.start, trigger.query, loading = false, found))
+                val answer = SempMentionState(trigger.start, trigger.query, loading = false, found.orEmpty())
+                copy(mention = answer.copy(failed = found == null))
             }
         }
     }

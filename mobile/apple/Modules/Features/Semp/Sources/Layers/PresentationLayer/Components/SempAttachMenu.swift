@@ -1,15 +1,17 @@
+import CoreKit
 import DesignSystem
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// The "+" button of the composer: the system's pickers for photos, the camera and files. Each file picked goes to
-/// `onPick`; one that cannot be read reports through `onUnreadable`.
+/// `onPick`; one that cannot be read reports through `onUnreadable`. `reads` holds the files still being read.
 struct SempAttachMenu: View {
 
     // MARK: - Dependencies
     let onPick: (SempPickedFile) -> Void
     let onUnreadable: () -> Void
+    let reads: PendingReads
 
     // MARK: - State
     @State private var pickingPhotos = false
@@ -24,14 +26,12 @@ struct SempAttachMenu: View {
                 Label { Text("semp.attach.photos", bundle: .module) } icon: { Image(systemName: "photo.on.rectangle") }
             }
             .accessibilityIdentifier(SempIdentifiers.attachPhotos)
-            #if os(iOS)
             if CameraPicker.isSupported {
                 Button { takingPhoto = true } label: {
                     Label { Text("semp.attach.camera", bundle: .module) } icon: { Image(systemName: "camera") }
                 }
                 .accessibilityIdentifier(SempIdentifiers.attachCamera)
             }
-            #endif
             Button { pickingFiles = true } label: {
                 Label { Text("semp.attach.files", bundle: .module) } icon: { Image(systemName: "folder") }
             }
@@ -75,10 +75,13 @@ private extension SempAttachMenu {
         guard !items.isEmpty else { return }
         photos = []
         let name = photoName()
-        Task {
+        reads.start {
             for (index, item) in items.enumerated() {
                 do {
-                    guard let data = try await item.loadTransferable(type: Data.self) else {
+                    let loaded = try await item.loadTransferable(type: Data.self)
+                    // A chat closed meanwhile takes no file and reports nothing.
+                    guard !Task.isCancelled else { return }
+                    guard let data = loaded else {
                         onUnreadable()
                         continue
                     }
@@ -88,6 +91,7 @@ private extension SempAttachMenu {
                     let fileName = "\(stem)\(suffix).\(type?.preferredFilenameExtension ?? "jpg")"
                     onPick(SempPickedFile.converting(data, type: type, name: fileName))
                 } catch {
+                    guard !Task.isCancelled else { return }
                     onUnreadable()
                 }
             }
@@ -95,14 +99,16 @@ private extension SempAttachMenu {
     }
 
     func pickFiles(_ result: Result<[URL], Error>) {
-        // A cancelled picker answers with no URL and nothing to report.
-        guard case .success(let urls) = result else { return }
-        Task {
+        // A cancelled picker does not call this, so a failure is a file the system could not hand over.
+        guard case .success(let urls) = result else { return onUnreadable() }
+        reads.start {
             for url in urls {
-                do {
-                    onPick(try await Task.detached { try SempPickedFile.read(url) }.value)
-                } catch {
-                    onUnreadable()
+                guard !Task.isCancelled else { return }
+                let read = await Task.detached { Result { try SempPickedFile.read(url) } }.value
+                guard !Task.isCancelled else { return }
+                switch read {
+                case .success(let file): onPick(file)
+                case .failure: onUnreadable()
                 }
             }
         }

@@ -12,6 +12,7 @@ import cz.alldots.app.data.SharedContent
 import cz.alldots.app.domain.SempApprovalRepository
 import cz.alldots.app.domain.SempApprovalTenants
 import cz.alldots.app.domain.SempChangeMarks
+import cz.alldots.app.domain.SempReverts
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
@@ -48,6 +49,7 @@ class SempSDK internal constructor(
     private val inSpace: (String) -> AuthenticatedApi,
     followsApprovals: Boolean = false,
     private val changeMarks: SempChangeMarks = SempChangeMarks(),
+    private val reverts: SempReverts = SempReverts(),
 ) {
     private val runs = HttpSempRunRepository(api)
     private val tasks = HttpSempProjectTaskRepository(api)
@@ -81,6 +83,7 @@ class SempSDK internal constructor(
         },
         tenants = shared.tenants,
         changeMarks = changeMarks,
+        reverts = reverts,
     )
     private val agents = SempProjectAgentViewModelFactory(HttpSempProjectAgentRepository(api), tasks, runs)
 
@@ -90,7 +93,12 @@ class SempSDK internal constructor(
      * time and keeps its pages open.
      */
     fun forWindow(): SempSDK =
-        SempSDK(api, sync, spaces, approvalsOf, shared, inSpace, followsApprovals = true, changeMarks = changeMarks)
+        SempSDK(
+            api, sync, spaces, approvalsOf, shared, inSpace,
+            followsApprovals = true,
+            changeMarks = changeMarks,
+            reverts = reverts,
+        )
 
     /**
      * A conversation. [threadId] names the thread of [SempThreadStart.EXISTING]; [inboxItemId] the Inbox item of

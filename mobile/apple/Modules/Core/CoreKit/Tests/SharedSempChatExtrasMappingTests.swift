@@ -87,12 +87,14 @@ final class SharedSempChatExtrasMappingTests: XCTestCase {
                         itemId: "i", databaseId: "d", databaseKey: "tasks", kind: .task, title: "Plan",
                         projectTitle: "Home"
                     )
-                ]
+                ],
+                failed: true
             )
         )
         XCTAssertEqual(state.start, 2)
         XCTAssertEqual(state.query, "pl")
         XCTAssertTrue(state.isLoading)
+        XCTAssertTrue(state.isFailed)
         XCTAssertEqual(state.suggestions.map(\.title), ["Plan"])
         XCTAssertEqual(state.suggestions.first?.projectTitle, "Home")
         XCTAssertEqual(
@@ -112,6 +114,7 @@ final class SharedSempChatExtrasMappingTests: XCTestCase {
         let state = SharedSempReviewScreenModel.state(
             SharedSDK.SempReviewState(
                 phase: .ready,
+                itemId: "i1",
                 failure: nil,
                 title: "Plan",
                 databaseKey: "tasks",
@@ -124,6 +127,7 @@ final class SharedSempChatExtrasMappingTests: XCTestCase {
             )
         )
         XCTAssertEqual(state.phase, .ready)
+        XCTAssertEqual(state.itemId, "i1")
         XCTAssertEqual(state.title, "Plan")
         XCTAssertEqual(state.fields, [SempReviewField(key: "status", label: "Status", before: "Open", after: nil)])
         XCTAssertTrue(state.canRevert)

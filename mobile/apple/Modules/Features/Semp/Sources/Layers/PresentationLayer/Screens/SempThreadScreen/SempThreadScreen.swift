@@ -103,12 +103,16 @@ private extension SempThreadScreen {
 
     static let bottom = "semp.thread.bottom"
 
-    /// A link to an item, in a mention or in a reply, opens the item; any other link stays the system's.
+    /// A link to an item, in a mention or in a reply, opens the item; a web, mail or phone link stays the system's.
     var openItemLinks: OpenURLAction {
         OpenURLAction { url in
-            guard let itemId = ItemLink.itemId(of: url) else { return .systemAction }
-            viewModel.send(.open(.change(itemId: itemId, databaseKey: state.databaseKey(of: itemId))))
-            return .handled
+            switch SempItemLink.tap(on: url) {
+            case .item(let itemId):
+                viewModel.send(.open(.change(itemId: itemId, databaseKey: state.databaseKey(of: itemId))))
+                return .handled
+            case .system: return .systemAction
+            case .nothing: return .discarded
+            }
         }
     }
 

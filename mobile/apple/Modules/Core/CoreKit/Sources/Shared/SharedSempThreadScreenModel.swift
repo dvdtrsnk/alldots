@@ -63,7 +63,9 @@ extension SharedSempThreadScreenModel {
             actionFailure: state.actionFailed ? Failed(kind: state.actionFailure.map(FailureKind.init)) : nil,
             isAsking: state.asking,
             files: state.files.map(SempFile.init),
-            mention: state.mention.map(SempMentionState.init)
+            mention: state.mention.map(SempMentionState.init),
+            hasSendables: state.hasSendables,
+            sendBlocked: state.sendBlocked
         )
     }
 

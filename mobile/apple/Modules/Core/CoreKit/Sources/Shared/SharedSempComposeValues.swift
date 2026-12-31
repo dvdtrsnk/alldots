@@ -57,7 +57,8 @@ extension SempMentionState {
                     title: $0.title,
                     projectTitle: $0.projectTitle
                 )
-            }
+            },
+            isFailed: mention.failed
         )
     }
 }

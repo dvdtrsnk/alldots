@@ -13,7 +13,7 @@ public protocol ContentScreenModelFactory: AnyObject, Sendable {
     func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel
     /// Leads to the subpage `itemId` from its outermost item, the subpage itself last; empty for any other item, and
     /// when the page could not be read.
-    func pagePath(itemId: String) async -> [NoteEditorPathStep]
+    func pagePath(itemId: String) async -> [NoteEditorPathStep]?
     /// The agent of a project and one run of it; `messageId` narrows the run to one answer of a chat.
     func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel
     func makeSempRun(runId: String, messageId: String?) -> any SempRunScreenModel
@@ -23,7 +23,7 @@ public protocol ContentScreenModelFactory: AnyObject, Sendable {
 extension ContentScreenModelFactory {
 
     /// A factory with no pages of its own to read knows no page above another.
-    public func pagePath(itemId: String) async -> [NoteEditorPathStep] { [] }
+    public func pagePath(itemId: String) async -> [NoteEditorPathStep]? { [] }
 }
 
 /// The screen models of one shared space: the ones its content has in common with a person's own data, and the member

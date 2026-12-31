@@ -27,7 +27,6 @@ struct SempMarkdownText {
         return result
     }
 
-    /// The text of a message of the person, as it was written.
     /// A message of the person as they wrote it, each mention as a link to its item.
     static func plain(_ text: String, size: CGFloat, mentions: [SempEntryMention] = []) -> NSAttributedString {
         let style = NSMutableParagraphStyle()

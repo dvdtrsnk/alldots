@@ -30,6 +30,8 @@ public struct SempReviewField: Equatable, Identifiable, Sendable {
 public struct SempReviewState: Equatable, Sendable {
 
     public var phase: SempReviewPhase
+    /// The marked item, so a host shows the bar only over its page.
+    public var itemId: String?
     public var title: String?
     public var databaseKey: String?
     public var fields: [SempReviewField]
@@ -42,6 +44,7 @@ public struct SempReviewState: Equatable, Sendable {
 
     public init(
         phase: SempReviewPhase = .hidden,
+        itemId: String? = nil,
         title: String? = nil,
         databaseKey: String? = nil,
         fields: [SempReviewField] = [],
@@ -52,6 +55,7 @@ public struct SempReviewState: Equatable, Sendable {
         revertFailed: Bool = false
     ) {
         self.phase = phase
+        self.itemId = itemId
         self.title = title
         self.databaseKey = databaseKey
         self.fields = fields

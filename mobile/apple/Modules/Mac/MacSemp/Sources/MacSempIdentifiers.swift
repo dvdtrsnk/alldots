@@ -41,6 +41,7 @@ enum MacSempIdentifiers {
     static let fileRetryPrefix = "semp.fileRetry."
     static let unreadableFile = "semp.composer.unreadableFile"
     static let mentions = "semp.composer.mentions"
+    static let mentionsFailed = "semp.composer.mentions.failed"
     static let mentionPrefix = "semp.mention."
     static let chipPrefix = "semp.chip."
     static let showChangesPrefix = "semp.showChanges."

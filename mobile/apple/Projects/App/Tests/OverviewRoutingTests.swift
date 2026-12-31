@@ -131,15 +131,16 @@ final class OverviewRoutingTests: XCTestCase {
         context.register(overview, for: .overview)
         let router = AppOverviewRouter(context: context)
         router.showSearchResult(link(.project, "p1"))
+        // A result of an unknown database follows once it is known not to be a subpage.
         router.showSearchResult(link(.contact, "c1"))
+        try await eventually { overview.pushed.count == 2 }
         router.showSearchResult(link(.file, "f1"))
+        try await eventually { overview.pushed.count == 3 }
         router.showSearchResult(
             SearchResultLink(
                 type: .mail, itemId: nil, threadId: "t1", databaseKey: nil
             )
         )
-        // The results of an unknown database follow once they are known not to be subpages.
-        try await eventually { overview.pushed.count == 4 }
         XCTAssertEqual(
             Set(overview.pushed),
             [

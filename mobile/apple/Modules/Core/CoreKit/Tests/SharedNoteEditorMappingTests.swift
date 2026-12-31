@@ -62,6 +62,30 @@ final class SharedNoteEditorMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testTheRemovedBlocksOfAReviewKeepTheirPlaces() throws {
+        func kotlin(_ id: String) -> SharedSDK.NoteEditorBlock {
+            SharedSDK.NoteEditorBlock(
+                id: id, type: .text, indent: 0, done: false, runs: [], pageId: nil, marker: nil, toggle: false,
+                isCode: false
+            )
+        }
+        let review = SharedSDK.NoteEditorReview(added: [], changed: [], removed: [
+            SharedSDK.NoteEditorGhost(beforeBlockId: "b", block: kotlin("x")),
+            SharedSDK.NoteEditorGhost(beforeBlockId: nil, block: kotlin("y"))
+        ])
+        let shown = try XCTUnwrap(
+            SharedNoteEditorScreenModel.state(noteState(readOnly: false, review: review)).review
+        )
+
+        XCTAssertEqual(shown.removed.map(\.id), ["x", "y"])
+        XCTAssertEqual(shown.ghosts(before: "b").map(\.id), ["x"])
+        XCTAssertEqual(shown.ghosts(before: nil).map(\.id), ["y"])
+        let page = [NoteEditorBlock(kotlin("a")), NoteEditorBlock(kotlin("b"))]
+        XCTAssertEqual(shown.firstPlace(in: page), "b")
+        XCTAssertNil(shown.firstPlace(in: [page[0]]), "what was removed at the end has no block to stand before")
+    }
+
+    @MainActor
     func testTheDeepestIndentOfTheNoteReachesTheState() {
         let state = SharedSDK.NoteEditorState(
             phase: .content,

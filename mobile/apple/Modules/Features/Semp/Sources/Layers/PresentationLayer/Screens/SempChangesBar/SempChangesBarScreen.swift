@@ -9,17 +9,22 @@ struct SempChangesBarScreen: View {
     // MARK: - Dependencies
     @StateObject private var viewModel: SempChangesBarViewModel
 
+    /// The item whose page is in front.
+    private let itemId: String?
+
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> SempChangesBarViewModel) {
+    init(viewModel: @autoclosure @escaping () -> SempChangesBarViewModel, itemId: String?) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.itemId = itemId
     }
 
     // MARK: - Body
     var body: some View {
         VStack(spacing: 0) {
-            if state.phase != .hidden { bar }
+            if viewModel.isOver(itemId) { bar }
         }
         .animation(.snappy(duration: 0.25), value: state.phase)
+        .onChange(of: itemId) { before, _ in viewModel.left(before) }
         .task { await viewModel.observe() }
     }
 }
@@ -120,10 +125,12 @@ private extension SempChangesBarScreen {
             model: ScriptedSempReviewScreenModel(
                 state: SempReviewState(
                     phase: .ready,
+                    itemId: "item",
                     fields: [SempReviewField(key: "status", label: "Status", before: "Todo", after: "Done")],
                     canRevert: true
                 )
             )
-        )
+        ),
+        itemId: "item"
     )
 }

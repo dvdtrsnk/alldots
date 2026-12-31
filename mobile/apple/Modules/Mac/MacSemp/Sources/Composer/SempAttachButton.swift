@@ -1,4 +1,5 @@
 import AppKit
+import CoreKit
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -10,6 +11,8 @@ struct SempAttachButton: View {
     // MARK: - Dependencies
     /// Takes the files read; a failure to read one is reported instead.
     let take: @MainActor (Result<[SempPickedFile], Error>) -> Void
+    /// Holds the files still being read.
+    let reads: PendingReads
 
     // MARK: - Properties
     @State private var isPickingPhotos = false
@@ -29,13 +32,23 @@ struct SempAttachButton: View {
         .onChange(of: photos) { _, picked in
             guard !picked.isEmpty else { return }
             photos = []
-            Task { take(await Self.read(picked)) }
+            reads.start {
+                let files = await Self.read(picked)
+                // A conversation closed meanwhile takes no file.
+                guard !Task.isCancelled else { return }
+                take(files)
+            }
         }
         .fileImporter(
             isPresented: $isPickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true
         ) { result in
             switch result {
-            case .success(let urls): take(Result { try urls.map(SempFileIntake.read) })
+            case .success(let urls):
+                reads.start {
+                    let files = await Task.detached { Result { try urls.map(SempFileIntake.read) } }.value
+                    guard !Task.isCancelled else { return }
+                    take(files)
+                }
             case .failure(let error): take(.failure(error))
             }
         }

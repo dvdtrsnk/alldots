@@ -47,6 +47,8 @@ public final class MacWindowModel: ObservableObject {
     private var shownLately: [UUID] = []
     /// The pages the window held when it last settled, so that those it dropped are told that they left.
     private var held: [MacPageContext] = []
+    /// The link of each tab that waits to learn whether it is a subpage; the tab's next one takes its place.
+    var pendingLinks: [UUID: Task<Void, Never>] = [:]
     /// Follows the list beside the peek, for the steps the peek can take.
     private var order: AnyCancellable?
     /// Takes the answer of the person to whether the draft may go.
@@ -103,6 +105,7 @@ extension MacWindowModel {
     /// Opens `destination` as a link in the tab `tabId` does.
     func open(_ destination: MacDestination, _ disposition: MacDisposition, in tabId: UUID) {
         if case .settings(let page) = destination { return openSettings(page) }
+        if disposition == .current || disposition == .peek { dropPendingLink(in: tabId) }
         if resolvesSubpage(destination, disposition, in: tabId) { return }
         show(destination, disposition, in: tabId)
     }
@@ -126,6 +129,7 @@ extension MacWindowModel {
     }
 
     public func showPage(_ destination: MacDestination) {
+        dropPendingLink(in: activeTabId)
         closePeek()
         if showsOnePanel, isPanelOpen { closePanel() }
         // The same item's page stays, however it was opened.
@@ -142,10 +146,6 @@ extension MacWindowModel {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         change(&tabs[index])
         settle()
-    }
-
-    func entry(_ destination: MacDestination, _ placement: MacPagePlacement) -> MacPageEntry {
-        MacPageEntry(destination, placement: placement, hint: shell?.hint(for: destination))
     }
 }
 

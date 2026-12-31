@@ -11,6 +11,7 @@ import cz.alldots.app.domain.SempReviewMark
 import cz.alldots.app.domain.SempReviewProperty
 import cz.alldots.app.domain.SempReviewSegment
 import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -122,6 +123,102 @@ class SempReviewViewModelTest : MainDispatcherTest() {
         chats.reviewAnswer = RepositoryResult.Content(review())
         chats.revertAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         bar.vm.onAction(SempReviewAction.Retry)
+        runCurrent()
+        bar.vm.onAction(SempReviewAction.Revert)
+        runCurrent()
+
+        assertTrue(bar.vm.state.value.revertFailed)
+        assertTrue(bar.vm.state.value.canRevert)
+        bar.vm.close()
+    }
+
+    @Test fun `asking again for the marked changes keeps their review`() = runTest(dispatcher) {
+        val chats = answering()
+        val bar = bar(chats)
+        bar.marks.show("a1", "i1")
+        runCurrent()
+
+        bar.marks.show("a1", "i1")
+        runCurrent()
+
+        assertNotNull(bar.marks.current.value?.review)
+        assertEquals("i1", bar.vm.state.value.itemId)
+        assertEquals(1, chats.reviewCalls)
+        bar.vm.close()
+    }
+
+    @Test fun `a retry still on its way says nothing once the marks end`() = runTest(dispatcher) {
+        val chats = FakeSempRepository()
+        val bar = bar(chats)
+        bar.marks.show("a1", "i1")
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        chats.reviewAnswer = RepositoryResult.Content(review())
+        chats.holdNextReview = gate
+        bar.vm.onAction(SempReviewAction.Retry)
+        runCurrent()
+
+        bar.marks.end()
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(SempReviewPhase.HIDDEN, bar.vm.state.value.phase)
+        bar.vm.close()
+    }
+
+    @Test fun `the answer of a revert says nothing about changes marked since`() = runTest(dispatcher) {
+        val answers = listOf<RepositoryResult<SempRevertResult>>(
+            RepositoryResult.Content(SempRevertResult("now", listOf("i1"), emptyList())),
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE),
+        )
+        answers.forEach { answer ->
+            val gate = CompletableDeferred<Unit>()
+            val chats = answering().apply {
+                revertAnswer = answer
+                holdNextRevert = gate
+            }
+            val bar = bar(chats)
+            bar.marks.show("a1", "i1")
+            runCurrent()
+            bar.vm.onAction(SempReviewAction.Revert)
+            runCurrent()
+
+            bar.marks.show("a2", "i2")
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals("a2", bar.marks.current.value?.messageId)
+            assertEquals(false, bar.vm.state.value.revertFailed)
+            bar.vm.close()
+        }
+    }
+
+    @Test fun `a revert that left only another item alone takes the marks off`() = runTest(dispatcher) {
+        val chats = answering().apply {
+            revertAnswer = RepositoryResult.Content(
+                SempRevertResult("now", listOf("i1"), listOf(SempRevertConflict("i2", changedSince = true))),
+            )
+        }
+        val bar = bar(chats)
+        bar.marks.show("a1", "i1")
+        runCurrent()
+        bar.vm.onAction(SempReviewAction.Revert)
+        runCurrent()
+
+        assertNull(bar.marks.current.value)
+        bar.vm.close()
+    }
+
+    @Test fun `a revert that wrote nothing is a failed one`() = runTest(dispatcher) {
+        val chats = answering().apply {
+            revertAnswer = RepositoryResult.Content(
+                SempRevertResult("now", emptyList(), listOf(SempRevertConflict("i1", changedSince = false))),
+            )
+        }
+        val bar = bar(chats)
+        bar.marks.show("a1", "i1")
         runCurrent()
         bar.vm.onAction(SempReviewAction.Revert)
         runCurrent()

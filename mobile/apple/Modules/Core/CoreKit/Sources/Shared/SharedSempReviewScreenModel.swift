@@ -45,6 +45,7 @@ extension SharedSempReviewScreenModel {
     static func state(_ state: SharedSDK.SempReviewState) -> SempReviewState {
         SempReviewState(
             phase: SempReviewPhase(state.phase, failure: state.failure),
+            itemId: state.itemId,
             title: state.title,
             databaseKey: state.databaseKey,
             fields: state.fields.map {

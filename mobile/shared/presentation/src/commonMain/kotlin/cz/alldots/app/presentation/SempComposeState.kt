@@ -42,6 +42,8 @@ data class SempMentionState(
     val query: String,
     val loading: Boolean,
     val suggestions: List<SempMentionSuggestion>,
+    /** The search did not answer, which is no statement about what matches. */
+    val failed: Boolean = false,
 )
 
 /** A mention in a sent message, where its `@title` is in the entry's text. */

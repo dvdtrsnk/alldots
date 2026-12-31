@@ -60,9 +60,8 @@ class SempViewModelFactory(
     private val now: () -> Instant = { Clock.System.now() },
     private val tenants: ItemTenants = ItemTenants(),
     private val changeMarks: SempChangeMarks = SempChangeMarks(),
+    private val reverts: SempReverts = SempReverts(),
 ) {
-    private val reverts = SempReverts()
-
     private fun approvalFlow() = SempApprovalFlow(DecideSempApproval(approvals), GetSempApproval(approvals))
 
     /**

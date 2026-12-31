@@ -40,18 +40,21 @@ struct SceneTabs: View {
 }
 
 // MARK: - Subviews
-private extension SceneTabs {
+extension SceneTabs {
 
     /// A link to an item, in the text of a page, opens in the tab in front; any other link stays the system's.
     static func itemLinks(_ composition: AppComposition) -> OpenURLAction {
         OpenURLAction { [weak composition] url in
             guard let composition, let itemId = ItemLink.itemId(of: url) else { return .systemAction }
-            composition.navigation.showItem(itemId: itemId, databaseKey: nil, from: composition.currentTab)
+            let tab = composition.currentTab
+            // A page pushed under a sheet left open over the tab would not be seen.
+            composition.navigation.leaveSheets(in: tab)
+            composition.navigation.showItem(itemId: itemId, databaseKey: nil, from: tab)
             return .handled
         }
     }
 
-    static func tabs(
+    private static func tabs(
         _ composition: AppComposition,
         rootNavigator: Navigator,
         selectedTab: Binding<AppTab>,

@@ -62,3 +62,18 @@ struct SempMentionList: View {
         .accessibilityIdentifier(MacSempIdentifiers.mentionPrefix + suggestion.itemId)
     }
 }
+
+/// In place of the list when the search did not answer, so it does not read as nothing matching.
+struct SempMentionFailure: View {
+
+    var body: some View {
+        Text("semp.mention.failed", bundle: .module)
+            .font(MacTypography.body)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .macGlass(.bar, in: .rect(cornerRadius: MacMetrics.Radius.large))
+            .accessibilityIdentifier(MacSempIdentifiers.mentionsFailed)
+    }
+}

@@ -4,20 +4,20 @@ import SwiftUI
 
 /// A block of a page as the editor draws it, read only: for looking through what changed. `struck` draws the text of a
 /// removed block through.
-public struct NoteReviewBlockView: View {
+struct NoteReviewBlockView: View {
 
     // MARK: - Dependencies
     private let block: NoteEditorBlock
     private let struck: Bool
 
     // MARK: - Init
-    public init(block: NoteEditorBlock, struck: Bool) {
+    init(block: NoteEditorBlock, struck: Bool) {
         self.block = block
         self.struck = struck
     }
 
     // MARK: - Body
-    public var body: some View {
+    var body: some View {
         HStack(alignment: .top, spacing: 2) {
             if hasMarker {
                 NoteBlockMarker(block: block, isFolded: false, onToggleDone: {}, onFold: {})

@@ -10,6 +10,7 @@ extension NavigationContext {
     /// the caller does not know that turns out to be one. `space` is the shared space the item belongs to, nil for the
     /// person's own.
     func showItem(itemId: String, databaseKey: String?, from tab: AppTab, space: String? = nil) {
+        waitingPages.removeValue(forKey: tab)?.cancel()
         switch databaseKey {
         case "tasks":
             showDetails(kind: .task, id: itemId, from: tab, space: space)
@@ -18,15 +19,26 @@ extension NavigationContext {
         case "threads":
             showThread(itemId: itemId, from: tab, space: space)
         case nil, "pages":
-            Task { await showPage(itemId: itemId, databaseKey: databaseKey, from: tab, space: space) }
+            waitingPages[tab] = Task {
+                await showPage(itemId: itemId, databaseKey: databaseKey, from: tab, space: space)
+            }
         default:
             push(.collectionItem(itemId: itemId, databaseKey: databaseKey, tab: tab, space: space), in: tab)
         }
     }
 
-    /// Pushes the pages that lead to the item, itself last, leaving out those already in front.
+    /// Pushes the pages that lead to the item, itself last, leaving out those already in front. Nothing is pushed when
+    /// the way cannot be read, or once the person has gone elsewhere meanwhile: to another screen of the stack, or to
+    /// a sheet over it.
     private func showPage(itemId: String, databaseKey: String?, from tab: AppTab, space: String?) async {
-        let path = await pagePath(itemId, space)
+        let asked = stack(for: tab)
+        let top = asked?.top
+        let presented = asked?.presented
+        guard let path = await pagePath(itemId, space), !Task.isCancelled else { return }
+        let current = stack(for: tab)
+        // A sheet that was closing when the item was asked for has gone meanwhile.
+        guard current === asked, current?.top == top, current?.presented == nil || current?.presented == presented
+        else { return }
         let above = Array(path.dropLast())
         let isSubpage = databaseKey == "pages" || path.last?.databaseKey == "pages"
         var steps = [(itemId, isSubpage ? "pages" : databaseKey)]

@@ -339,3 +339,25 @@ final class SempViewModelTests: XCTestCase {
         }
     }
 }
+
+/// The bar of changes stands over the page of the marked item alone.
+final class SempChangesBarViewModelTests: XCTestCase {
+
+    // MARK: - Tests
+    @MainActor
+    func testTheBarOfChangesStandsOnlyOverTheMarkedPageAndEndsTheMarksWhenThatPageGoes() {
+        let model = ScriptedSempReviewScreenModel(state: SempReviewState(phase: .ready, itemId: "i1"))
+        let viewModel = SempChangesBarViewModel(model: model)
+
+        XCTAssertTrue(viewModel.isOver("i1"))
+        XCTAssertFalse(viewModel.isOver("i2"))
+        XCTAssertFalse(viewModel.isOver(nil))
+
+        // Another page going is not the marked one's: the marks can be set before their page opens.
+        viewModel.left("i2")
+        viewModel.left(nil)
+        XCTAssertEqual(model.actions, [])
+        viewModel.left("i1")
+        XCTAssertEqual(model.actions, [.left(itemId: "i1")])
+    }
+}

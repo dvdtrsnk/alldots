@@ -17,9 +17,10 @@ final class SempDraftTests: XCTestCase {
     func testChoosingReplacesWhatWasTypedAfterTheAtWithTheToken() {
         let draft = SempDraft(text: "see @pl now", caret: 7).choosing(suggestion, from: 4)
 
-        XCTAssertEqual(draft.text, "see @Plan  now")
+        XCTAssertEqual(draft.text, "see @Plan now")
         XCTAssertEqual(draft.mentions, [mention(at: 4)])
         XCTAssertEqual(draft.caret, 10)
+        XCTAssertEqual(SempDraft(text: "see @pl", caret: 7).choosing(suggestion, from: 4).text, "see @Plan ")
     }
 
     func testEditsAroundAMention() {
@@ -40,6 +41,8 @@ final class SempDraftTests: XCTestCase {
             Case(new: "a @Pla b", caret: 6, starts: [], text: "a  b", expectedCaret: 2),
             // text put inside it makes it plain text
             Case(new: "a @Plxan b", caret: 6, starts: []),
+            // text typed over a part of it keeps the rest as plain text
+            Case(new: "a @Plx b", caret: 6, starts: []),
             // the space after it goes alone
             Case(new: "a @Planb", caret: 7, starts: [2])
         ]
@@ -57,6 +60,32 @@ final class SempDraftTests: XCTestCase {
 
         XCTAssertEqual(draft.mentions.map(\.start), [3])
         XCTAssertEqual(draft.edited(to: "👍👍 @Plan ", caret: 4).mentions.map(\.start), [5])
+    }
+
+    func testAnEmojiTypedBeforeAnotherStaysWhole() {
+        let typed = SempDraft(text: "👍", caret: 0).edited(to: "👎👍", caret: 2)
+        let replaced = SempDraft(text: "a👍b", caret: 3).edited(to: "a👎b", caret: 3)
+
+        XCTAssertEqual(typed.text, "👎👍")
+        XCTAssertEqual(replaced.text, "a👎b")
+    }
+
+    func testALinkOfAnAnswerOpensAnItemAWebPageAMessageOrAPhoneAndNothingElse() throws {
+        let cases: [(String, SempItemLink.Tap)] = [
+            ("alldots://items/0a1b-2c", .item("0a1b-2c")),
+            ("https://example.com", .system),
+            ("mailto:a@example.com", .system),
+            ("tel:+420123456789", .system),
+            ("shortcuts://run-shortcut?name=x", .nothing),
+            ("sms:123", .nothing),
+            ("alldots://items/x%3Fa=b", .nothing),
+            ("alldots://items/x%23y", .nothing),
+            ("alldots://items/x%2Fy", .nothing),
+            ("alldots://items/..", .nothing)
+        ]
+        for (address, tap) in cases {
+            XCTAssertEqual(SempItemLink.tap(on: try XCTUnwrap(URL(string: address))), tap, address)
+        }
     }
 
     func testAMentionLinksToItsItem() throws {

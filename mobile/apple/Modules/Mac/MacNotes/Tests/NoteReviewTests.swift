@@ -1,0 +1,61 @@
+import AppKit
+import CoreKit
+@testable import MacNotes
+import XCTest
+
+/// What a reply of Semp changed, as the note shows it.
+@MainActor
+final class NoteReviewTests: XCTestCase {
+
+    private let blocks = ["a", "b"].map { NoteEditorBlock(id: $0, type: .text, runs: [NoteEditorRun($0)]) }
+
+    func testTheRowsTakeTheMarksAndTheRemovedBlocksOfAReviewAndLoseThemWithIt() async {
+        let gone = NoteEditorBlock(id: "x", type: .text, runs: [NoteEditorRun("gone")])
+        let last = NoteEditorBlock(id: "y", type: .text, runs: [NoteEditorRun("last")])
+        let review = NoteEditorReview(added: ["a"], changed: ["b"], removed: [
+            NoteEditorGhost(beforeBlockId: "b", block: gone), NoteEditorGhost(beforeBlockId: nil, block: last)
+        ])
+        let model = ScriptedNoteEditorScreenModel(state: state(review))
+        let note = NoteEditorFixture(model: model)
+        await until { note.editor.rows.rows.first?.mark != nil }
+
+        let marked = note.editor.rows.rows
+        XCTAssertEqual(marked.map(\.mark), [.added, .changed])
+        XCTAssertEqual(marked.map { $0.removedAbove.map(\.id) }, [[], ["x"]])
+        XCTAssertEqual(marked.map { $0.removedBelow.map(\.id) }, [[], ["y"]])
+        XCTAssertEqual(marked.map { $0.roomAbove > 0 }, [false, true])
+        XCTAssertEqual(marked.map { $0.roomBelow > 0 }, [false, true])
+        XCTAssertTrue(note.editor.hasRevealedChange)
+
+        model.publish(state(nil))
+        await until { note.editor.rows.rows.first?.mark == nil }
+
+        let plain = note.editor.rows.rows
+        XCTAssertEqual(plain.map(\.mark), [nil, nil])
+        XCTAssertEqual(plain.map { $0.roomAbove + $0.roomBelow }, [0, 0])
+        XCTAssertFalse(note.editor.hasRevealedChange)
+    }
+
+    /// Marks can reach a page before the blocks they name, which are then still to be scrolled to.
+    func testMarksOfNoBlockOnThePageAreWaitedForUnlessSomethingWasRemovedAtItsEnd() async {
+        let gone = NoteEditorBlock(id: "x", type: .text, runs: [NoteEditorRun("gone")])
+        let cases: [(NoteEditorReview, Bool)] = [
+            (NoteEditorReview(added: ["later"]), false),
+            (NoteEditorReview(removed: [NoteEditorGhost(beforeBlockId: nil, block: gone)]), true)
+        ]
+        for (review, reveals) in cases {
+            let note = NoteEditorFixture(model: ScriptedNoteEditorScreenModel(state: state(review)))
+            await until { note.editor.rows.rows.count == 2 }
+
+            XCTAssertEqual(note.editor.hasRevealedChange, reveals)
+        }
+    }
+
+    private func state(_ review: NoteEditorReview?) -> NoteEditorState {
+        NoteEditorState(phase: .content, blocks: blocks, maxIndent: 5, review: review)
+    }
+
+    private func until(_ condition: () -> Bool) async {
+        for _ in 0..<300 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+}

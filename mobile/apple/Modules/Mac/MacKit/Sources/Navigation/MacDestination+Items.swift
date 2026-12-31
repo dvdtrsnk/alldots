@@ -15,7 +15,9 @@ extension MacDestination {
     public var itemId: String? {
         switch self {
         case .item(_, let id, _), .collectionItem(let id, _, _), .note(let id, _, _, _): id
-        default: nil
+        case .start, .inbox, .journal, .calendar, .invitations, .tasks, .meeting, .habit, .collection, .mail,
+             .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits, .sleep,
+             .recordings, .transcript, .trash, .settings, .pending: nil
         }
     }
 

@@ -17,6 +17,8 @@ struct SempComposer: View {
     let attach: (SempTarget) -> Void
     /// Gives files to the message.
     let addFiles: @MainActor (Result<[SempPickedFile], Error>) -> Void
+    /// The files picked for the message and still being read, which the message waits for.
+    @ObservedObject var reads: PendingReads
     /// The objects mentioned in the draft.
     @Binding var mentions: [SempDraftMention]
     @Environment(\.macSempObjects)
@@ -38,6 +40,8 @@ struct SempComposer: View {
         VStack(spacing: MacMetrics.Spacing.small) {
             if let mention = offered {
                 SempMentionList(mention: mention, selected: selection(in: mention), choose: choose)
+            } else if state.mention?.isFailed == true {
+                SempMentionFailure()
             }
             box
         }
@@ -97,7 +101,7 @@ private extension SempComposer {
 
     var tools: some View {
         HStack(spacing: 2) {
-            if takesFiles { SempAttachButton(take: addFiles) }
+            if takesFiles { SempAttachButton(take: addFiles, reads: reads) }
             if state.canAttach, let objects {
                 SempSubjectButton(objects: objects, attached: state.attachments, attach: attach)
             }
@@ -157,11 +161,11 @@ private extension SempComposer {
         caret = next.caret
     }
 
-    /// What Kotlin takes; anything else it drops without a word, so the draft must stay.
+    /// What Kotlin takes, once every picked file has been handed to it; anything else it drops without a word, so the
+    /// draft must stay.
     var canSend: Bool {
-        guard !state.sending, !state.files.contains(where: { $0.phase == .uploading }) else { return false }
-        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !state.attachments.isEmpty
-            || state.files.contains { $0.phase == .ready }
+        !reads.isReading && !state.sendBlocked
+            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.hasSendables)
     }
 
     var sent: [String] { state.entries.filter { $0.role == .user }.compactMap(\.text) }

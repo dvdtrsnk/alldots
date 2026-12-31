@@ -30,8 +30,10 @@ extension NoteEditor {
             return
         }
         guard !hasRevealedChange else { return }
-        hasRevealedChange = true
+        // Removed blocks with nothing marked before them stand at the end; marks of blocks not read yet are waited for.
         let isAtEnd = review.firstPlace(in: state.blocks) == nil
+        guard !isAtEnd || !review.removed.isEmpty else { return }
+        hasRevealedChange = true
         // The view takes its new height first.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self, let index = isAtEnd ? rows.count - 1 : review.firstPlace(in: state.blocks)

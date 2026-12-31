@@ -330,6 +330,9 @@ public struct SempThreadState: Equatable, Sendable {
     public var isAsking: Bool
     public var files: [SempFile]
     public var mention: SempMentionState?
+    /// A message goes out when `sendBlocked` is false and it has text or `hasSendables`.
+    public var hasSendables: Bool
+    public var sendBlocked: Bool
 
     public init(
         phase: SempPhase,
@@ -348,7 +351,9 @@ public struct SempThreadState: Equatable, Sendable {
         actionFailure: Failed? = nil,
         isAsking: Bool = false,
         files: [SempFile] = [],
-        mention: SempMentionState? = nil
+        mention: SempMentionState? = nil,
+        hasSendables: Bool = false,
+        sendBlocked: Bool = false
     ) {
         self.phase = phase
         self.type = type
@@ -367,6 +372,8 @@ public struct SempThreadState: Equatable, Sendable {
         self.isAsking = isAsking
         self.files = files
         self.mention = mention
+        self.hasSendables = hasSendables
+        self.sendBlocked = sendBlocked
     }
 }
 

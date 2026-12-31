@@ -11,7 +11,9 @@ enum SempDroppedFiles {
             for provider in providers {
                 if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                     let url = try await url(of: provider)
-                    if !url.hasDirectoryPath { files.append(try SempFileIntake.read(url)) }
+                    if !url.hasDirectoryPath {
+                        files.append(try await Task.detached { try SempFileIntake.read(url) }.value)
+                    }
                 } else if let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) }) {
                     let data = try await data(of: provider, type: type)
                     let name = provider.suggestedName ?? SempFileIntake.pictureName()

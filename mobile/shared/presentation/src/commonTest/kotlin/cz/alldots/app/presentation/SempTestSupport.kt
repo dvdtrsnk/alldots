@@ -210,6 +210,11 @@ class FakeSempRepository(
     val mentionQueries = mutableListOf<String>()
     var mentionAnswer: RepositoryResult<List<SempMentionHit>> = RepositoryResult.Content(emptyList())
     var reviewAnswer: RepositoryResult<SempReview>? = null
+
+    /** The next review, or the next revert, waits for it and then answers what the server held when it was asked. */
+    var holdNextReview: CompletableDeferred<Unit>? = null
+    var holdNextRevert: CompletableDeferred<Unit>? = null
+    var reviewCalls = 0
     val reverts = mutableListOf<String>()
     var revertAnswer: RepositoryResult<SempRevertResult> =
         RepositoryResult.Content(SempRevertResult("2026-10-21T14:00:00.000Z", listOf("i1"), emptyList()))
@@ -270,12 +275,24 @@ class FakeSempRepository(
         return mentionAnswer
     }
 
-    override suspend fun review(messageId: String, itemId: String): RepositoryResult<SempReview> =
-        reviewAnswer ?: RepositoryResult.Failure(FailureKind.NOT_FOUND)
+    override suspend fun review(messageId: String, itemId: String): RepositoryResult<SempReview> {
+        reviewCalls += 1
+        val asked = reviewAnswer ?: RepositoryResult.Failure(FailureKind.NOT_FOUND)
+        holdNextReview?.let { gate ->
+            holdNextReview = null
+            gate.await()
+        }
+        return asked
+    }
 
     override suspend fun revert(messageId: String): RepositoryResult<SempRevertResult> {
         reverts += messageId
-        return revertAnswer
+        val asked = revertAnswer
+        holdNextRevert?.let { gate ->
+            holdNextRevert = null
+            gate.await()
+        }
+        return asked
     }
 
     override suspend fun regenerate(threadId: String, messageId: String): RepositoryResult<Unit> {

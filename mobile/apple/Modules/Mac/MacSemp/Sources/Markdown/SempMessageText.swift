@@ -51,7 +51,7 @@ struct SempMessageText: View {
             if url.scheme?.lowercased() == "https" { openURL(url) }
         } else if let link = SempLink(url) {
             navigator.visit(destination(of: link))
-        } else if url.isOpenable || url.scheme?.lowercased() == "tel" {
+        } else if url.isOpenableInAnswer {
             // An answer can quote a mail or a page of anybody, so no other scheme opens an app or a file.
             openURL(url)
         }

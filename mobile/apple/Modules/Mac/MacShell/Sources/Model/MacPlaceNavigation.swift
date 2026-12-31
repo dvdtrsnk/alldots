@@ -30,7 +30,7 @@ extension MacPlaceNavigation: MacNavigating {
         page.map { window?.openAsPage(destination, disposition, from: $0) }
     }
 
-    func showPage(_ destination: MacDestination) { window?.showPage(destination) }
+    func showPage(_ destination: MacDestination) { page.map { window?.showPage(destination, from: $0) } }
 
     func goBack() { page.map { window?.goBack(from: $0) } }
 

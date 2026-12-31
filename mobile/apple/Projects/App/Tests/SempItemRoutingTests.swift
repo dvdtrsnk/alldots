@@ -1,4 +1,5 @@
 import CoreKit
+import SwiftUI
 import XCTest
 
 @testable import Alldots
@@ -27,6 +28,7 @@ final class SempItemRoutingTests: XCTestCase {
         )
 
         router.showChanges(itemId: "n1", databaseKey: "pages", spaceId: "s1")
+        try await eventually { stack.pushed.count == 1 }
         router.showChanges(itemId: "p1", databaseKey: "projects", spaceId: nil)
         router.showChanges(itemId: "c1", databaseKey: "companies", spaceId: nil)
         router.showChanges(itemId: "t1", databaseKey: "tasks", spaceId: nil)
@@ -96,6 +98,118 @@ final class SempItemRoutingTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testAWayReadTooLateOpensNothing() async throws {
+        let cases: [(String, @MainActor (NavigationContext) -> Void, [AppDestination])] = [
+            (
+                "another item asked for",
+                { $0.showItem(itemId: "n2", databaseKey: "pages", from: .calendar) },
+                [.notes(itemId: "n2", tab: .calendar)]
+            ),
+            (
+                "another page opened",
+                { $0.push(.habits(tab: .calendar), in: .calendar) },
+                [.habits(tab: .calendar)]
+            ),
+            ("a sheet opened", { $0.presentSheet(.calendars, from: .calendar) }, [])
+        ]
+        for (name, goElsewhere, expected) in cases {
+            let (context, stack) = navigation(over: [])
+            context.pagePath = { itemId, _ in
+                try? await Task.sleep(for: .milliseconds(itemId == "n1" ? 100 : 1))
+                return []
+            }
+
+            context.showItem(itemId: "n1", databaseKey: "pages", from: .calendar)
+            await Task.yield()
+            goElsewhere(context)
+            try await Task.sleep(for: .milliseconds(200))
+
+            XCTAssertEqual(stack.pushed, expected, name)
+        }
+    }
+
+    @MainActor
+    func testAWayThatCannotBeReadOpensNothing() async throws {
+        let (context, stack) = navigation(over: [])
+        context.pagePath = { _, _ in nil }
+
+        context.showItem(itemId: "n1", databaseKey: nil, from: .calendar)
+        try await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertEqual(stack.pushed, [])
+    }
+
+    @MainActor
+    func testADiaryPageAboveASubpageIsAPageOfNotes() async throws {
+        let (context, stack) = navigation(over: [
+            NoteEditorPathStep(itemId: "d1", title: "Monday", databaseKey: "journal"),
+            NoteEditorPathStep(itemId: "n1", title: "Idea", databaseKey: "pages")
+        ])
+
+        context.showItem(itemId: "n1", databaseKey: "pages", from: .calendar)
+
+        try await eventually { stack.pushed.count == 2 }
+        XCTAssertEqual(
+            stack.pushed,
+            [
+                .notes(itemId: "d1", tab: .calendar),
+                .notes(itemId: "n1", tab: .calendar, trail: ["Monday"])
+            ]
+        )
+    }
+
+    @MainActor
+    func testAPageTheChatOpensClosesTheSheetsOverItAndAConversationDoesNot() async throws {
+        for (databaseKey, dismissals) in [("companies", 1), ("threads", 0)] {
+            let context = NavigationContext()
+            let stack = SempItemStackSpy()
+            context.register(stack, for: .calendar)
+            let router = AppSempRouter(
+                presenter: SempChatPresenter(), context: context, tab: { .calendar }, insideChat: true
+            )
+
+            router.showItem(itemId: "c1", databaseKey: databaseKey, spaceId: nil)
+            try await eventually { !stack.pushed.isEmpty || !stack.sheets.isEmpty }
+
+            XCTAssertEqual(stack.dismissals, dismissals, databaseKey)
+        }
+    }
+
+    @MainActor
+    func testALinkInATextOpensItsItemOverNoSheet() async throws {
+        let scene = AppComposition(models: SignedInModels())
+        let stack = SempItemStackSpy()
+        scene.navigation.register(stack, for: .calendar)
+        scene.navigation.pagePath = { _, _ in [] }
+        scene.currentTab = .calendar
+        let links = SceneTabs.itemLinks(scene)
+        var environment = EnvironmentValues()
+        environment.openURL = links
+
+        environment.openURL(try XCTUnwrap(URL(string: "alldots://items/i1")))
+
+        try await eventually { stack.pushed.count == 1 }
+        XCTAssertEqual(stack.pushed, [.collectionItem(itemId: "i1", databaseKey: nil, tab: .calendar)])
+        XCTAssertEqual(stack.dismissals, 1)
+    }
+
+    @MainActor
+    func testTheItemInFrontFollowsTheStackTheSheetOverItAndTheTab() {
+        let context = NavigationContext()
+        let stack = SempItemStackSpy()
+        context.register(stack, for: .calendar)
+        context.shownTab = .calendar
+        XCTAssertNil(context.frontItem.value)
+
+        context.push(.collectionItem(itemId: "i1", databaseKey: nil, tab: .calendar), in: .calendar)
+        context.closeLostSpaces()
+        XCTAssertEqual(context.frontItem.value, "i1")
+
+        context.shownTab = .overview
+        XCTAssertNil(context.frontItem.value)
+    }
+
     // MARK: - Helpers
     /// A navigation whose pages are led to by `path`, with the stack it pushes onto.
     @MainActor
@@ -147,6 +261,7 @@ private final class SempItemStackSpy {
     // MARK: - Properties
     var pushed: [AppDestination] = []
     var sheets: [AppDestination] = []
+    var dismissals = 0
 }
 
 // MARK: - Protocol conformance
@@ -162,5 +277,9 @@ extension SempItemStackSpy: StackNavigating {
         sheets.append(destination)
     }
 
-    func dismissPresented() {}
+    func dismissPresented() {
+        dismissals += 1
+    }
+
+    var presented: AppDestination? { sheets.last }
 }

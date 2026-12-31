@@ -55,7 +55,7 @@ class NoteEditorViewModel internal constructor(
     private var recordReadOnly = pageId != null && sharedRecord != null
     private val readOnly get() = roleReadOnly || recordReadOnly
     private var recordJob: Job? = null
-    private var found: Pair<SempReview, NoteEditorReview>? = null
+    private var found: FoundMarks? = null
     private var lastId = 0
     private val newId: () -> String = { "note-${++lastId}" }
     private val host = FlowHost<NoteEditorState, NoteEditorEffect>(
@@ -112,15 +112,26 @@ class NoteEditorViewModel internal constructor(
     override val lifelong: (NoteEditorState) -> NoteEditorState
         get() = { state -> state.copy(readOnly = readOnly, review = marksIn(state.blocks)) }
 
-    /** The marks stay with the ids of their blocks while the person types, and are found again after a reread. */
+    /**
+     * Found again whenever the blocks change, so a reread is followed. A block keeps the mark it had while the person
+     * rewrites it, though its text no longer matches the review.
+     */
     private fun marksIn(blocks: List<NoteEditorBlock>): NoteEditorReview? {
         val marked = changeMarks?.current?.value
         val review = marked?.review?.takeIf { it.itemId == store?.itemId && blocks.isNotEmpty() } ?: return null
-        val held = found?.takeIf { it.first === review }?.second
+        val held = found?.takeIf { it.review === review }
+        return held?.takeIf { it.blocks == blocks }?.marks ?: findMarks(review, blocks, held)
+    }
+
+    private fun findMarks(review: SempReview, blocks: List<NoteEditorBlock>, held: FoundMarks?): NoteEditorReview {
+        val fresh = reviewMarks(review, blocks)
         val ids = blocks.mapTo(mutableSetOf()) { it.id }
-        val stays = held != null && ids.containsAll(held.added) && ids.containsAll(held.changed) &&
-            held.removed.all { it.beforeBlockId == null || it.beforeBlockId in ids }
-        return if (stays) held else reviewMarks(review, blocks).also { found = review to it }
+        val marks = fresh.copy(
+            added = fresh.added + held?.marks?.added.orEmpty().filter { it in ids },
+            changed = fresh.changed + held?.marks?.changed.orEmpty().filter { it in ids },
+        )
+        found = FoundMarks(review, blocks, marks)
+        return marks
     }
 
     /** Draws the marks as they come and go; a page that showed them is read again when they end. */
@@ -137,7 +148,7 @@ class NoteEditorViewModel internal constructor(
         }
         // Leaving a page that shows marks ends them.
         viewModelScope.coroutineContext.job.invokeOnCompletion {
-            if (state.value.review != null) marks.end()
+            store?.itemId?.let(marks::left)
         }
     }
 
@@ -229,6 +240,9 @@ class NoteEditorViewModel internal constructor(
 
     private fun isEditable(): Boolean = state.value.phase == NoteEditorPhase.CONTENT && !state.value.working
 }
+
+/** The marks [review] gave the [blocks] they were last looked for in. */
+private class FoundMarks(val review: SempReview, val blocks: List<NoteEditorBlock>, val marks: NoteEditorReview)
 
 /** What a member who can only read may still do with the page: look at it, read it again and open a subpage. */
 private fun NoteEditorAction.reads(): Boolean =

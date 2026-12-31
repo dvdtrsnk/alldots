@@ -158,7 +158,9 @@ data class SempReview(
     val revertedAt: String?,
     val properties: List<SempReviewProperty>,
     val segments: List<SempReviewSegment>,
-)
+) {
+    val canRevert: Boolean get() = revertible && revertedAt == null
+}
 
 /** The changes of the reply [messageId] that the page of the item [itemId] shows; [review] once they are read. */
 data class SempMarkedChanges(val messageId: String, val itemId: String, val review: SempReview? = null)
@@ -168,8 +170,11 @@ class SempChangeMarks {
     private val flow = MutableStateFlow<SempMarkedChanges?>(null)
     val current: StateFlow<SempMarkedChanges?> = flow.asStateFlow()
 
+    /** Asking again for what is already marked keeps the review that was read. */
     fun show(messageId: String, itemId: String) {
-        flow.value = SempMarkedChanges(messageId, itemId)
+        flow.update {
+            if (it?.messageId == messageId && it.itemId == itemId) it else SempMarkedChanges(messageId, itemId)
+        }
     }
 
     /** Takes [review], unless the marks moved to another reply or item while it was read. */
@@ -194,15 +199,20 @@ data class SempRevertResult(
     val revertedAt: String?,
     val reverted: List<String>,
     val conflicts: List<SempRevertConflict>,
-)
+) {
+    /** The items the revert wrote to; one changed since the reply was written to in part. */
+    val undone: Set<String> get() = (reverted + conflicts.filter { it.changedSince }.map { it.itemId }).toSet()
+
+    fun notice(messageId: String) = SempRevertNotice(messageId, undone, conflicts.map { it.itemId }.toSet())
+}
 
 class LoadSempReview(private val repository: SempRepository) {
     suspend operator fun invoke(messageId: String, itemId: String): RepositoryResult<SempReview> =
         repository.review(messageId, itemId)
 }
 
-/** The reply [messageId] was taken back; [conflicts] counts the items left as they are. */
-data class SempRevertNotice(val messageId: String, val conflicts: Int)
+/** A revert of the reply [messageId] wrote to the [undone] items; [conflicted] were not taken back whole. */
+data class SempRevertNotice(val messageId: String, val undone: Set<String>, val conflicted: Set<String>)
 
 /** Tells every screen that shows a reply's changes when they are taken back on another one. */
 class SempReverts {
@@ -219,8 +229,19 @@ class RevertSempChanges(private val repository: SempRepository, private val reve
     suspend operator fun invoke(messageId: String): RepositoryResult<SempRevertResult> {
         val result = repository.revert(messageId)
         if (result is RepositoryResult.Content) {
-            reverts.tell(SempRevertNotice(messageId, result.value.conflicts.size))
+            reverts.tell(result.value.notice(messageId))
         }
         return result
     }
+}
+
+/**
+ * What a message names: the [required] objects, which are its files and staged ones, and then as many of the
+ * [mentioned] ones as fit, since a mention names its item in the text too. `null` when the required ones alone are
+ * more than a message takes.
+ */
+fun sempMessageRefs(required: List<SempRefInput>, mentioned: List<SempRefInput>): List<SempRefInput>? {
+    val needed = required.distinctBy { it.kind to it.id }
+    if (needed.size > SEMP_MAX_CONTEXT) return null
+    return (needed + mentioned).distinctBy { it.kind to it.id }.take(SEMP_MAX_CONTEXT)
 }

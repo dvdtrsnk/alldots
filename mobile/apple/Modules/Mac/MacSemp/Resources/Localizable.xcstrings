@@ -3937,6 +3937,22 @@
         }
       }
     },
+    "semp.mention.failed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Návrhy se nepodařilo načíst"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suggestions could not be loaded"
+          }
+        }
+      }
+    },
     "semp.mention.list" : {
       "localizations" : {
         "cs" : {

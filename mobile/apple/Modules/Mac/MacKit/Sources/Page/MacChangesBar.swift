@@ -10,23 +10,32 @@ public struct MacChangesBar: View {
     @StateObject private var store: ScreenStore<SempReviewState, SempReviewAction, Never>
 
     private let shownItems: Set<String>
+    private let isShownElsewhere: @MainActor (String) -> Bool
 
     // MARK: - Init
-    /// `shownItems` are the items whose pages the window shows. The window keeps a page's screen alive after it is
-    /// left, so the bar ends the marks of an item that drops out of them.
-    public init(shownItems: Set<String>, model: @escaping @MainActor () -> any SempReviewScreenModel) {
+    /// `shownItems` are the items whose pages the window shows; the bar stands only over the marked one. The window
+    /// keeps a page's screen alive after it is left, so the bar ends the marks of an item that drops out of them,
+    /// unless `isShownElsewhere` says another window still shows it.
+    public init(
+        shownItems: Set<String>,
+        isShownElsewhere: @escaping @MainActor (String) -> Bool = { _ in false },
+        model: @escaping @MainActor () -> any SempReviewScreenModel
+    ) {
         self.shownItems = shownItems
+        self.isShownElsewhere = isShownElsewhere
         _store = StateObject(wrappedValue: ScreenStore(model()))
     }
 
     // MARK: - Body
     public var body: some View {
         VStack(spacing: 0) {
-            if state.phase != .hidden { bar }
+            if isOverMarkedPage { bar }
         }
         .animation(.snappy(duration: 0.25), value: state.phase)
         .onChange(of: shownItems) { before, after in
-            for itemId in before.subtracting(after) { store.send(.left(itemId: itemId)) }
+            for itemId in before.subtracting(after) where !isShownElsewhere(itemId) {
+                store.send(.left(itemId: itemId))
+            }
         }
         .observing(store, onEffect: { _ in })
     }
@@ -36,6 +45,10 @@ public struct MacChangesBar: View {
 private extension MacChangesBar {
 
     var state: SempReviewState { store.state }
+
+    var isOverMarkedPage: Bool {
+        state.phase != .hidden && state.itemId.map(shownItems.contains) == true
+    }
 
     var bar: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -78,7 +91,10 @@ private extension MacChangesBar {
         } else if state.isReverted {
             Text("changes.undone", bundle: .module).font(MacTypography.body).foregroundStyle(.secondary)
         } else if state.canRevert {
-            Button { store.send(.revert) } label: { Text("changes.undo", bundle: .module) }
+            // Closing the window does not call back a revert that is on its way.
+            Button { store.send(.revert, keepingWhile: \.isReverting, isRefused: \.revertFailed) } label: {
+                Text("changes.undo", bundle: .module)
+            }
                 .macButton(.second())
                 .accessibilityIdentifier(MacChangesIdentifiers.undo)
         }

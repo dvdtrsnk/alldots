@@ -87,7 +87,8 @@ final class SempChatFilesTests: XCTestCase {
         ))
         let composer = SempComposer(
             state: state, draft: Binding { draft } set: { draft = $0 }, focus: 0, send: { sent.append($0) },
-            attach: { _ in }, addFiles: { _ in }, mentions: Binding { mentions } set: { mentions = $0 }
+            attach: { _ in }, addFiles: { _ in }, reads: PendingReads(),
+            mentions: Binding { mentions } set: { mentions = $0 }
         )
         let page = try ShownPage(AnyView(composer))
         defer { page.close() }
@@ -98,6 +99,35 @@ final class SempChatFilesTests: XCTestCase {
         view.doCommand(by: #selector(NSResponder.insertNewline))
         XCTAssertEqual(mentions.map(\.itemId), ["i"])
         XCTAssertFalse(sent.contains { if case .send = $0 { true } else { false } })
+    }
+
+    func testReturnSendsOnlyWhatTheSharedChatTakes() async throws {
+        let ready = SempFile(id: "f", name: "plan.txt", mimeType: "text/plain", phase: .ready)
+        let stillRead = "file still read"
+        let cases: [(String, SempThreadState, Bool)] = [
+            ("text", SempThreadState(phase: .ready), true),
+            ("blocked", SempThreadState(phase: .ready, sendBlocked: true), false),
+            (stillRead, SempThreadState(phase: .ready), false),
+            ("files alone", SempThreadState(phase: .ready, files: [ready], hasSendables: true), true)
+        ]
+        for (name, state, sends) in cases {
+            var draft = name == "files alone" ? "" : "Hi"
+            var sent: [SempThreadAction] = []
+            let reads = PendingReads()
+            let gate = AsyncStream<Void>.makeStream()
+            if name == stillRead { reads.start { for await _ in gate.stream {} } }
+            let composer = SempComposer(
+                state: state, draft: Binding { draft } set: { draft = $0 }, focus: 0, send: { sent.append($0) },
+                attach: { _ in }, addFiles: { _ in }, reads: reads, mentions: .constant([])
+            )
+            let page = try ShownPage(AnyView(composer))
+            defer { page.close() }
+            await page.until { !page.views(SempFieldTextView.self).isEmpty }
+            let view = try XCTUnwrap(page.views(SempFieldTextView.self).first)
+            view.doCommand(by: #selector(NSResponder.insertNewline))
+            XCTAssertEqual(sent.contains { if case .send = $0 { true } else { false } }, sends, name)
+            gate.continuation.finish()
+        }
     }
 
     // MARK: - Files

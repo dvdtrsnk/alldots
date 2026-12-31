@@ -142,8 +142,6 @@ public enum NoteEditorProblem: Equatable, Sendable {
     case failed(FailureKind?)
 }
 
-/// The note editor. `caret` with its `caretRequest`, counted up on every move, tells the editor where to put the
-/// cursor after an edit; a `nil` caret ends editing. `lastEditedAt` is an ISO instant.
 /// A block a reply took out of the page, drawn before the block `beforeBlockId`, at the end without one.
 public struct NoteEditorGhost: Equatable, Sendable, Identifiable {
 
@@ -195,6 +193,8 @@ extension NoteEditorReview {
     }
 }
 
+/// The note editor. `caret` with its `caretRequest`, counted up on every move, tells the editor where to put the
+/// cursor after an edit; a `nil` caret ends editing. `lastEditedAt` is an ISO instant.
 public struct NoteEditorState: Equatable, Sendable {
 
     public var phase: NoteEditorPhase

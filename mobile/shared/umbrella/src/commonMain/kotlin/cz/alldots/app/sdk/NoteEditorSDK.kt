@@ -43,7 +43,7 @@ class NoteEditorSDK internal constructor(
     }
 
     /** What leads to the subpage [itemId] (`NoteEditorViewModelFactory.pagePath`). */
-    suspend fun pagePath(itemId: String): List<NoteEditorPathStep> = viewModels.pagePath(itemId)
+    suspend fun pagePath(itemId: String): List<NoteEditorPathStep>? = viewModels.pagePath(itemId)
 
     fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel = viewModels.noteEditorViewModel(source)
 }

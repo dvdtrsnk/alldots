@@ -8,6 +8,9 @@ final class SignedInModels: ScreenModelFactory {
     // MARK: - Dependencies
     private let real: SharedScreenModelFactory
 
+    /// The bar of changes of a test that scripts it.
+    var sempReview: (any SempReviewScreenModel)?
+
     // MARK: - Init
     /// `deviceServices` are the ones the test's composition was given; the models share them as the real scenes do.
     init(deviceServices: DeviceServices = SharedDeviceNotifications(sessionStore: .memory).deviceServices) {
@@ -238,7 +241,7 @@ final class SignedInModels: ScreenModelFactory {
     }
 
     func makeSempReview() -> any SempReviewScreenModel {
-        real.makeSempReview()
+        sempReview ?? real.makeSempReview()
     }
 
     func makeSempChats() -> any SempChatsScreenModel { real.makeSempChats() }

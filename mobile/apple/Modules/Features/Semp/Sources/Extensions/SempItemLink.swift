@@ -5,6 +5,20 @@ import SwiftUI
 /// The links of a chat to the items it mentions.
 enum SempItemLink {
 
+    /// What a tap on a link of a chat does.
+    enum Tap: Equatable {
+
+        case item(String)
+        case system
+        /// An answer can quote a mail or a page of anybody, so no other scheme opens an app or a file.
+        case nothing
+    }
+
+    static func tap(on url: URL) -> Tap {
+        if let itemId = ItemLink.itemId(of: url) { return .item(itemId) }
+        return url.isOpenableInAnswer ? .system : .nothing
+    }
+
     /// A sent message with its mentions highlighted and tappable.
     static func text(_ text: String, mentions: [SempEntryMention]) -> AttributedString {
         var result = AttributedString(text)

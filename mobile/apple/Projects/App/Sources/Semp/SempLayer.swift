@@ -42,6 +42,8 @@ struct SempLayer: View {
     @State private var isChatOnScreen = false
     /// The frame of the bar of changes in global coordinates, empty while no page shows changes.
     @State private var changesBarFrame = CGRect.zero
+    /// The item whose page is in front.
+    @State private var frontItem: String?
 
     // MARK: - Body
     var body: some View {
@@ -98,7 +100,8 @@ private extension SempLayer {
     static let tabBarRoom: CGFloat = 64
 
     func changesBar(hidden: Bool) -> some View {
-        SempScreenFactory.changesBar(makeModel: { composition.models.makeSempReview() })
+        SempScreenFactory.changesBar(itemId: frontItem, makeModel: { composition.models.makeSempReview() })
+            .onReceive(composition.navigation.frontItem) { frontItem = $0 }
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { changesBarFrame = $0 })
             .padding(.bottom, Self.tabBarRoom)
             .opacity(hidden ? 0 : 1)

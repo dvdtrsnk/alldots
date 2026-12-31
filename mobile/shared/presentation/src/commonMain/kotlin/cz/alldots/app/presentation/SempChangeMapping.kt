@@ -3,17 +3,20 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.SempChange
 import cz.alldots.app.domain.SempChangeKind
 import cz.alldots.app.domain.SempMessage
+import cz.alldots.app.domain.canRevert
+import cz.alldots.app.domain.canReview
+import cz.alldots.app.domain.isReverted
 import cz.alldots.app.domain.spaceId
 
 internal fun SempMessage.toUndo(data: SempThreadData): SempUndo? {
-    val conflicts = data.reverted[id]
+    val taken = data.reverted[id]
     val phase = when {
-        conflicts != null || changes.any { it.revertedAt != null } -> SempUndoPhase.UNDONE
+        taken != null || isReverted -> SempUndoPhase.UNDONE
         id in data.reverting -> SempUndoPhase.UNDOING
-        changes.any { it.revertible } -> SempUndoPhase.AVAILABLE
+        canRevert -> SempUndoPhase.AVAILABLE
         else -> return null
     }
-    return SempUndo(phase, conflicts ?: 0)
+    return SempUndo(phase, taken?.conflicted?.size ?: 0)
 }
 
 internal fun SempChange.toCard(reverted: Boolean) = SempChangeCard(
@@ -25,8 +28,7 @@ internal fun SempChange.toCard(reverted: Boolean) = SempChangeCard(
     label = label,
     active = active,
     spaceId = tenant?.spaceId,
-    // Taken back there is nothing left to mark, and a deleted item has no page to mark it in.
-    reviewable = reviewable && !reverted && kind != SempChangeKind.DELETED,
+    reviewable = canReview(reverted),
     reverted = reverted,
 )
 

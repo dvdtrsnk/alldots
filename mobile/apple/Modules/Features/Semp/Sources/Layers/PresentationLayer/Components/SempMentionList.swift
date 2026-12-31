@@ -64,7 +64,7 @@ private extension SempMentionList {
         if mention.isLoading {
             ProgressView().padding(12)
         } else {
-            Text("semp.mention.empty", bundle: .module)
+            Text(mention.isFailed ? "semp.mention.failed" : "semp.mention.empty", bundle: .module)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .padding(12)

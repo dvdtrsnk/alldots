@@ -7,11 +7,15 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RevertSempChanges
 import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SempMarkedChanges
+import cz.alldots.app.domain.SempRevertNotice
 import cz.alldots.app.domain.SempReverts
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class SempReviewPhase { HIDDEN, LOADING, READY, ERROR }
@@ -21,11 +25,13 @@ data class SempReviewField(val key: String, val label: String, val before: Strin
 
 /**
  * The bar over a page that shows what a reply changed in it; [SempReviewPhase.HIDDEN] while no page does. [fields] are
- * the changed properties. [canRevert] takes back every change of the reply; [conflicts] counts the items a revert left
- * as they are.
+ * the changed properties. [canRevert] takes back every change of the reply; [conflicts] counts the items a revert did
+ * not take back whole.
  */
 data class SempReviewState(
     val phase: SempReviewPhase = SempReviewPhase.HIDDEN,
+    /** The marked item, so a host shows the bar only over its page. */
+    val itemId: String? = null,
     val failure: FailureKind? = null,
     val title: String? = null,
     val databaseKey: String? = null,
@@ -56,19 +62,23 @@ class SempReviewViewModel internal constructor(
     reverts: SempReverts,
 ) : ScreenViewModel<SempReviewState, SempReviewAction, Nothing>(SempReviewState()) {
 
+    private val retries = MutableStateFlow(0)
+
     init {
         viewModelScope.launch {
-            marks.current.distinctUntilChangedBy { it?.messageId to it?.itemId }.collectLatest { load(it) }
+            // One pipeline for the first read and every retry: a newer one, or other marks, cancels the one in flight.
+            val marked = marks.current.distinctUntilChangedBy { it?.messageId to it?.itemId }
+            combine(marked, retries) { shown, _ -> shown }.collectLatest { load(it) }
         }
         viewModelScope.launch {
-            reverts.notices.collect { if (it.messageId == marks.current.value?.messageId) took(it.conflicts) }
+            reverts.notices.collect { notice -> marks.current.value?.let { took(notice, it) } }
         }
     }
 
     override fun onAction(action: SempReviewAction) {
         if (isClosed) return
         when (action) {
-            SempReviewAction.Retry -> viewModelScope.launch { load(marks.current.value) }
+            SempReviewAction.Retry -> retries.update { it + 1 }
             SempReviewAction.Revert -> revert()
             SempReviewAction.Done -> marks.end()
             is SempReviewAction.Left -> marks.left(action.itemId)
@@ -80,7 +90,7 @@ class SempReviewViewModel internal constructor(
             update { SempReviewState() }
             return
         }
-        update { SempReviewState(SempReviewPhase.LOADING) }
+        update { SempReviewState(SempReviewPhase.LOADING, marked.itemId) }
         val result = guarded { loadReview(marked.messageId, marked.itemId) }
         currentCoroutineContext().ensureActive()
         when (result) {
@@ -89,17 +99,19 @@ class SempReviewViewModel internal constructor(
                 update {
                     SempReviewState(
                         phase = SempReviewPhase.READY,
+                        itemId = marked.itemId,
                         title = review.title,
                         databaseKey = review.databaseKey,
                         fields = review.properties.map { SempReviewField(it.key, it.label, it.before, it.after) },
-                        canRevert = review.revertible && review.revertedAt == null,
+                        canRevert = review.canRevert,
                         reverted = review.revertedAt != null,
                     )
                 }
                 marks.loaded(marked.copy(review = null), review)
             }
-            is RepositoryResult.Failure -> update { SempReviewState(SempReviewPhase.ERROR, result.kind) }
-            null -> update { SempReviewState(SempReviewPhase.ERROR) }
+            is RepositoryResult.Failure ->
+                update { SempReviewState(SempReviewPhase.ERROR, marked.itemId, result.kind) }
+            null -> update { SempReviewState(SempReviewPhase.ERROR, marked.itemId) }
         }
     }
 
@@ -111,22 +123,26 @@ class SempReviewViewModel internal constructor(
         viewModelScope.launch {
             val result = guarded { revertChanges(marked.messageId) }
             currentCoroutineContext().ensureActive()
+            // The marks may have moved on; the answer then says nothing about the page now shown.
+            val shown = marks.current.value
+            if (shown?.messageId != marked.messageId || shown.itemId != marked.itemId) return@launch
             val reverted = (result as? RepositoryResult.Content)?.value
             if (reverted == null) {
                 update { it.copy(reverting = false, revertFailed = true) }
                 return@launch
             }
-            took(reverted.conflicts.size)
+            took(reverted.notice(marked.messageId), shown)
         }
     }
 
     /** The reply was taken back, here or in the chat. Marks of changes that are gone would mislead. */
-    private fun took(conflicts: Int) {
-        if (conflicts == 0) {
-            marks.end()
-        } else {
-            update {
-                it.copy(reverting = false, reverted = true, canRevert = false, conflicts = conflicts)
+    private fun took(notice: SempRevertNotice, marked: SempMarkedChanges) {
+        if (notice.messageId != marked.messageId) return
+        when {
+            marked.itemId !in notice.conflicted -> marks.end()
+            notice.undone.isEmpty() -> update { it.copy(reverting = false, revertFailed = true) }
+            else -> update {
+                it.copy(reverting = false, reverted = true, canRevert = false, conflicts = notice.conflicted.size)
             }
         }
     }

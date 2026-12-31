@@ -39,10 +39,13 @@ class NoteEditorViewModelFactory(
 
     /**
      * Leads to the subpage [itemId] from its outermost item, the subpage itself last; empty for any other item, and
-     * when the page could not be read.
+     * `null` when the page could not be read.
      */
-    suspend fun pagePath(itemId: String): List<NoteEditorPathStep> =
-        (pages.info(itemId) as? RepositoryResult.Content)?.value?.path.orEmpty().toPath()
+    suspend fun pagePath(itemId: String): List<NoteEditorPathStep>? =
+        when (val result = pages.info(itemId)) {
+            is RepositoryResult.Content -> result.value.path.toPath()
+            is RepositoryResult.Failure -> null
+        }
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel =

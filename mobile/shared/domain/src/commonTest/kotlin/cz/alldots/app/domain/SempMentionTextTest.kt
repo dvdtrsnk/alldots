@@ -1,5 +1,6 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.FailureKind
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,6 +70,20 @@ class SempMentionTextTest {
         val name = repository.names.single()
         assertTrue(name.encodeToByteArray().size <= 200)
         assertTrue(name.endsWith(".pdf"))
+
+        val refused = upload("big.bin", "application/octet-stream", ByteArray(SEMP_MAX_FILE_BYTES.toInt() + 1))
+        assertEquals(RepositoryResult.Failure(FailureKind.REJECTED), refused)
+        assertEquals(1, repository.names.size)
+    }
+
+    @Test fun `mentions give way to files and staged objects, which are never dropped`() {
+        fun refs(prefix: String, count: Int) = List(count) { SempRefInput(SempRefKind.ITEM, "$prefix$it", "d") }
+
+        val fitting = sempMessageRefs(refs("file", SEMP_MAX_CONTEXT - 1), refs("mention", 3))
+
+        assertEquals(SEMP_MAX_CONTEXT, fitting?.size)
+        assertEquals("mention0", fitting?.last()?.id)
+        assertNull(sempMessageRefs(refs("file", SEMP_MAX_CONTEXT + 1), emptyList()))
     }
 }
 

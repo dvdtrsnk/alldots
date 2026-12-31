@@ -47,6 +47,7 @@ struct SempConversation: View {
     @State private var mentions: [SempDraftMention] = []
     /// Whether a picked, dropped or pasted file could not be read.
     @State private var isFileUnreadable = false
+    @StateObject private var reads = PendingReads()
     @State private var isTargeted = false
     /// The requests for the focus the composer has heard; one that came while the page was not in front is dropped.
     @State private var composerFocus = 0
@@ -91,7 +92,11 @@ struct SempConversation: View {
                 if isActive { store.send(.refresh) }
             }
             .onDrop(of: state.type == .chat ? [.fileURL, .image] : [], isTargeted: $isTargeted) { providers in
-                Task { addFiles(await SempDroppedFiles.read(providers)) }
+                reads.start {
+                    let files = await SempDroppedFiles.read(providers)
+                    guard !Task.isCancelled else { return }
+                    addFiles(files)
+                }
                 return true
             }
             .overlay {
@@ -128,8 +133,10 @@ private extension SempConversation {
         switch action {
         case .decide(let approvalId, _):
             store.write(action) { $0.entries.flatMap(\.approvals).isSendingDecision(on: approvalId) }
+        case .revert(let messageId):
+            store.write(action) { state in state.entries.first { $0.id == messageId }?.undo?.phase == .undoing }
         // Nothing in the state tells when these two requests end.
-        case .askAgain, .runAgain, .revert: store.write(action)
+        case .askAgain, .runAgain: store.write(action)
         // Closing the page does not call back a message that is on its way.
         case .send, .resolveUnsent: store.send(action, keepingWhile: \.sending)
         case .retry, .refresh, .toggleRun, .loadOlder, .dismiss, .open, .compose, .closeMentions, .attachFile,
@@ -206,7 +213,7 @@ private extension SempConversation {
                 if isFileUnreadable { unreadableFile }
                 SempComposer(
                     state: state, draft: $draft, focus: composerFocus, send: send, attach: attach, addFiles: addFiles,
-                    mentions: $mentions
+                    reads: reads, mentions: $mentions
                 )
                     .overlay(alignment: .top) {
                         SempToast(toast: toast).offset(y: -MacMetrics.Glass.bar - MacMetrics.Spacing.small)

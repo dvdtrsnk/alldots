@@ -16,6 +16,7 @@ struct SempComposerView: View {
     @State private var selection = AttributedTextSelection()
     @State private var draft = SempDraft()
     @State private var unreadable = false
+    @StateObject private var reads = PendingReads()
 
     // MARK: - Body
     var body: some View {
@@ -30,7 +31,7 @@ struct SempComposerView: View {
             if !state.attachments.isEmpty || !state.files.isEmpty { attachments }
             HStack(alignment: .bottom, spacing: 4) {
                 if state.type == .chat {
-                    SempAttachMenu(onPick: attach, onUnreadable: { unreadable = true })
+                    SempAttachMenu(onPick: attach, onUnreadable: { unreadable = true }, reads: reads)
                 }
                 field
                 sendButton
@@ -139,11 +140,10 @@ private extension SempComposerView {
 // MARK: - Private
 private extension SempComposerView {
 
-    /// What the shared layer takes: something to say or to send, no upload running and no message on its way.
+    /// What the shared layer takes, once every picked file has been handed to it.
     var canSend: Bool {
         let hasText = !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasContent = hasText || !state.attachments.isEmpty || state.files.contains { $0.phase == .ready }
-        return hasContent && !state.sending && !state.files.contains { $0.phase == .uploading }
+        return !reads.isReading && !state.sendBlocked && (hasText || state.hasSendables)
     }
 
     func submit() {

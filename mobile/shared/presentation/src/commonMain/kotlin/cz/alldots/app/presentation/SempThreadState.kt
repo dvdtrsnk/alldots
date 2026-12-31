@@ -147,6 +147,9 @@ data class SempThreadState(
     val asking: Boolean = false,
     val files: List<SempFile> = emptyList(),
     val mention: SempMentionState? = null,
+    /** A message goes out when [sendBlocked] is false and it has text or [hasSendables]. */
+    val hasSendables: Boolean = false,
+    val sendBlocked: Boolean = false,
 )
 
 sealed interface SempThreadAction {
@@ -204,7 +207,6 @@ sealed interface SempThreadAction {
 
         data class Change(val itemId: String, val databaseKey: String?) : Open
 
-        /** The changes the reply [messageId] made to the item [itemId]. */
         /** Opens the item with the changes of the reply [messageId] marked in its page. */
         data class Review(
             val messageId: String,

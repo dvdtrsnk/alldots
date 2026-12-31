@@ -1,6 +1,5 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SEMP_MAX_CONTEXT
 import cz.alldots.app.domain.SEMP_MAX_FILE_BYTES
@@ -65,8 +64,12 @@ internal class SempThreadFiles(private val store: SempThreadStore, private val u
     fun retry(key: String) {
         val file = store.data.files.firstOrNull { it.key == key } ?: return
         if (file.phase != SempFilePhase.FAILED || file.bytes == null) return
-        replace(key) { it.uploading() }
-        start(file.uploading())
+        if (store.data.attached >= SEMP_MAX_CONTEXT) {
+            replace(key) { it.failed(SempFileProblem.TOO_MANY) }
+        } else {
+            replace(key) { it.uploading() }
+            start(file.uploading())
+        }
     }
 
     fun remove(key: String) {
@@ -82,15 +85,12 @@ internal class SempThreadFiles(private val store: SempThreadStore, private val u
             replace(file.key) {
                 when (result) {
                     is RepositoryResult.Content -> it.uploaded(result.value)
-                    is RepositoryResult.Failure -> it.failed(problemOf(result.kind))
-                    null -> it.failed(SempFileProblem.UPLOAD)
+                    // The size was checked when the file was added, so a refusal is not about it.
+                    is RepositoryResult.Failure, null -> it.failed(SempFileProblem.UPLOAD)
                 }
             }
         }
     }
-
-    private fun problemOf(kind: FailureKind) =
-        if (kind == FailureKind.REJECTED) SempFileProblem.TOO_LARGE else SempFileProblem.UPLOAD
 
     private fun replace(key: String, with: (SempLocalFile) -> SempLocalFile) =
         store.change { copy(files = files.map { if (it.key == key) with(it) else it }) }

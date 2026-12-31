@@ -1,12 +1,14 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.SEMP_MAX_CONTEXT
 import cz.alldots.app.domain.SempContextRef
 import cz.alldots.app.domain.SempMentionText
 import cz.alldots.app.domain.SempMessage
 import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
+import cz.alldots.app.domain.SempRevertNotice
 import cz.alldots.app.domain.SempRole
 import cz.alldots.app.domain.SempRunStep
 import cz.alldots.app.domain.SempRunStepState
@@ -74,11 +76,20 @@ internal data class SempThreadData(
     val mention: SempMentionState? = null,
     /** The replies whose changes are being taken back. */
     val reverting: Set<String> = emptySet(),
-    /** The replies taken back while this chat is open, with how many items each revert left alone. */
-    val reverted: Map<String, Int> = emptyMap(),
+    /** What the reverts answered while this chat is open, by reply. */
+    val reverted: Map<String, SempRevertNotice> = emptyMap(),
 ) {
     /** How many objects the next message already takes. */
     val attached: Int get() = attachments.size + files.count { it.phase != SempFilePhase.FAILED }
+
+    /** Whether something besides text would go out with the next message. */
+    val hasSendables: Boolean
+        get() = type == SempThreadType.CHAT && (attachments.isNotEmpty() || files.any { it.upload != null })
+
+    /** Whether the next message cannot go yet, whatever it says. */
+    val sendBlocked: Boolean
+        get() = locals.any { it.delivery == SempDelivery.SENDING } || type == SempThreadType.CHAT &&
+            (files.any { it.phase == SempFilePhase.UPLOADING } || attached > SEMP_MAX_CONTEXT)
 
     /** The messages a person sees: the newest page over the older pages already read. */
     val messages: List<SempMessage>
@@ -125,6 +136,8 @@ internal fun SempThreadData.render(): SempThreadState {
             emptyList()
         },
         mention = mention,
+        hasSendables = hasSendables,
+        sendBlocked = sendBlocked,
     )
 }
 
@@ -189,7 +202,9 @@ private fun SempMessage.baseEntry(data: SempThreadData, isLastAssistant: Boolean
         SempMessageStatus.ERROR -> SempReplyPhase.FAILED
     },
     run = toRunChip(data),
-    changes = changes.map { it.toCard(reverted = it.revertedAt != null || id in data.reverted) },
+    changes = changes.map {
+        it.toCard(reverted = it.revertedAt != null || it.itemId in data.reverted[id]?.undone.orEmpty())
+    },
     undo = toUndo(data),
     approvals = steps.mapNotNull { step -> step.approvalRequestId?.let { data.approvals[it] } },
     failure = error?.let { SempReplyFailure(it.code, it.message) },

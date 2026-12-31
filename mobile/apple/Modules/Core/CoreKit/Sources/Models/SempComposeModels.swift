@@ -85,12 +85,21 @@ public struct SempMentionState: Equatable, Sendable {
     public let query: String
     public let isLoading: Bool
     public let suggestions: [SempMentionSuggestion]
+    /// The search did not answer, which is no statement about what matches.
+    public let isFailed: Bool
 
-    public init(start: Int, query: String, isLoading: Bool, suggestions: [SempMentionSuggestion]) {
+    public init(
+        start: Int,
+        query: String,
+        isLoading: Bool,
+        suggestions: [SempMentionSuggestion],
+        isFailed: Bool = false
+    ) {
         self.start = start
         self.query = query
         self.isLoading = isLoading
         self.suggestions = suggestions
+        self.isFailed = isFailed
     }
 }
 
