@@ -265,7 +265,7 @@ where its issue says so. That tolerance has ended: a client requires every field
 
 The owner, 2026-12-25: shared objects are shown to every member exactly as unshared ones are to their owner; a task is in a person's own day by its assignment (letter D). Every kind of object that can belong to a project (from the relations to Projects, Tasks,
 Events and Files in `backend/packages/data/src/seed/`) stands against every place that shows one. A cell names the issue of epic 12 that makes it the same for every member, or of another epic as 11/05; a
-letter names the decision that excludes it; "–" is a place that shows no such object of an unshared project either. A cell with neither is a gap and belongs into an issue. sp-3e23e46f-de27-4f4e-936f-069c4a51487a walks the table on both apps, sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d with two people.
+letter names the decision that excludes it; "–" is a place that shows no such object of an unshared project either. A cell with neither is a gap and belongs into an issue. The search has no group for subpages, transcripts, health records and the rows of a project's own collection, so it finds them for nobody, shared or not. No page holds a picture; a picture at a project is a file. sp-3e23e46f-de27-4f4e-936f-069c4a51487a walks the table on both apps, sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d with two people.
 
 | Object | Server | Overview | Lists, page of the project | Today, Planned, All | Calendar | Search | Pickers | Details and related lists | Semp | Notifications |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -276,14 +276,14 @@ letter names the decision that excludes it; "–" is a place that shows no such 
 | habit on a task | 13/02, V | – | 09, V | 09, V | 10, V | – | – | 09, V | 13/04, V | 13/02, V |
 | event, series and its days | 11/05 | 08 | 08 | – | 10 | 08 | 09, 10 | 09, 12 | 13/04 | 10 |
 | event whose calendar decides | 11/11, 11/12 | 08 | 08, 24 | – | 10, 24 | 08 | 24 | 24 | 13/04 | 10 |
-| page, subpage, picture in it | 11/04, H | – | 08 | – | – | 08 | – | 08, 12 | 13/04 | – |
+| page, subpage, picture in it | 11/04, H | – | 08 | – | – | 08 (the page of an item), – | – | 08, 12 | 13/04 | – |
 | file | 11/04 | 08 | 08 | – | – | 08 | 08, 09 | 08 | 13/04 | – |
-| recording, transcript | 11/05 | – | 12 | – | 12 (its event) | 08 | 12, 24 (who speaks) | 12, 08 | 13/04, 12 | 12 |
+| recording, transcript | 11/05 | – | 12 | – | 12 (its event) | – (a transcript) | 12, 24 (who speaks) | 12, 08 | 13/04, 12 | 12 |
 | person | 11/02, 11/10, 11/15 | 08 | 08 | 09 (on a row) | 10 (birthday) | 08 | 24 | 08, 24 | 13/04 | – |
 | company | 11/02, 11/10, 11/15 | 08 | 08 | – | – | 08 | 24 | 08, 24 | 13/04 | – |
-| collection of the project and its rows | 11/02 | 08 | 08 | – | – | 08 | 08 | 08 | 13/04 | – |
+| collection of the project and its rows | 11/02 | 08 | 08 | – | – | – | 08 | 08 | 13/04 | – |
 | mail conversation, its messages, attachments and tasks | 13/10, 11/13 | – | 24 | – | – | 24 | – | 24 | 13/04, 24 | N |
-| health record linked to the project | 11/14 | 08 | 08, 24 | – | – | 08 | 24 | 24 | R | – |
+| health record linked to the project | 11/14 | 08 | 08, 24 | – | – | – | 24 | 24 | R | – |
 | diary, sleep, Library, Recipes | 13/01, P | P | 08, P | – | P | P | P | 08, P | P | P |
 | instructions and automations of the agent | 11/06 | – | 12 | – | – | – | – | 12 | 12 | – |
 | runs of the agent | 11/06 | – | 12 | – | – | – | – | 12 | 12 | A |
