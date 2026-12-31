@@ -70,7 +70,7 @@ function removalOrder(edits: readonly SempBlockEdit[]): RemovedBlock[] {
 }
 
 /** Whether a refused write means the person changed what it would write since. */
-export function isChangedSince(error: unknown): boolean {
+function isChangedSince(error: unknown): boolean {
   return error instanceof NotFoundError || error instanceof ConflictError || error instanceof CardinalityViolationError;
 }
 

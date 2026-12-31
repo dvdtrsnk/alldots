@@ -26,7 +26,7 @@ import { publishSempThreadInvalidation } from "../realtimeHook.js";
 import type { PropertyRow } from "../types.js";
 import { inProjectTenant, listProjectTenants } from "./chatReach.js";
 import { parseStoredChanges } from "./sempChangeHistory.js";
-import { isChangedSince, revertSempChange, type SempRevertContext } from "./sempChangeRevert.js";
+import { revertSempChange, type SempRevertContext } from "./sempChangeRevert.js";
 import type { SempReplyChange } from "./sempReplyChanges.js";
 import { getSempCatalogs } from "./sempReplyErrors.js";
 import { buildReviewSegments, type SempReviewSegment } from "./sempReviewSegments.js";
@@ -272,7 +272,7 @@ async function revertInSavepoint(
   } catch (error) {
     if (!(error instanceof ChokePointError)) throw error;
     // The savepoint took back all of the entry's writes, so it is left unmarked and can be undone later.
-    return error instanceof ForbiddenError || isChangedSince(error) ? "refused" : "notRevertible";
+    return "refused";
   }
 }
 

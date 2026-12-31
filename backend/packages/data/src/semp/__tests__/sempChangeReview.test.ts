@@ -487,6 +487,29 @@ describe("reviewing and reverting what a chat reply changed", () => {
     expect((await readItem({ id: deleted, databaseId }))?.deletedAt).toBeNull();
   });
 
+  it("does not say a change has no inverse when its old value is refused, and undoes it later", async () => {
+    await setAppModulesForTest(setup.runtime, setup.tenant, { movies: true });
+    const film = await createFixtureItem(setup, "movies", { name: "Heat", type: "series" });
+    const turn = await reply([await patch(film, { type: "movie" })]);
+    const setOptions = (config: string) =>
+      getTestPool().query("UPDATE properties SET config = $2::jsonb WHERE database_id = $1 AND key = 'type'", [
+        film.databaseId,
+        config,
+      ]);
+    const { rows } = await getTestPool().query<{ config: { options: { key: string }[] } }>(
+      "SELECT config FROM properties WHERE database_id = $1 AND key = 'type'",
+      [film.databaseId],
+    );
+    const config = rows[0]!.config;
+
+    await setOptions(JSON.stringify({ ...config, options: config.options.filter(({ key }) => key !== "series") }));
+    expect(await revert(turn)).toMatchObject({ reverted: [], conflicts: [{ itemId: film.id, reason: "refused" }] });
+
+    await setOptions(JSON.stringify(config));
+    expect(await revert(turn)).toMatchObject({ reverted: [film.id], conflicts: [] });
+    expect((await readItem(film))?.properties.type).toBe("series");
+  });
+
   it("brings an item the reply updated and then deleted back with its old values", async () => {
     const task = await createFixtureItem(setup, "tasks", { name: "Plan", date: "2027-11-02" });
     const turn = await reply([

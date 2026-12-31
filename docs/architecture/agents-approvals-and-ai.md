@@ -700,10 +700,11 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
   the reply itself created or restored have no inverse (`notRevertible`). The rules of a person's write apply, so a
   past day put back on an open task moves to today. An entry the person may not write, in their own tenant or in a
   shared project, is left unmarked and reported (`refused`), and so is one of an item that is not in the tenant and
-  database the reply wrote to any more, as a revert does not follow an item that moved. An entry whose writes fail with a
-  domain error is rolled back whole and left unmarked: it is reported `refused` for a permission, a conflict, a
-  cardinality or a missing item, such as the restore of a journal entry whose day has a new one, and `notRevertible` for
-  any other. A later call tries the unmarked entries again; one with no inverse stays `notRevertible`.
+  database the reply wrote to any more, as a revert does not follow an item that moved. The same holds for an entry one of
+  whose writes fails with a domain error, such as the restore of a journal entry whose day has a new one: its writes are
+  rolled back whole. A link that no longer fits is the exception. It is left as it is by itself, and the entry is marked
+  and reported (`changedSince`). A later call tries the unmarked entries again; one with no inverse stays
+  `notRevertible`.
 
 ### A chat and shared projects
 
