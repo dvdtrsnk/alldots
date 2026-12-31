@@ -495,9 +495,10 @@ hides.
 
 - `GET /api/projects/:id/sharing` answers the state: `none`, `preparing`, `shared`, `ending` or `failed`, read from the
   last transfer of the project or of its space. A subproject of a shared project answers the state of its root. A member
-  who is not the owner is answered `shared` until the project is gone. The reason and the Events of a `failed` state are
-  read anew for each answer; the Events of a failed return and their accounts are told only to the member the return is
-  for, another owner is told none of them. A return that is `settling` or `done` answers `none`.
+  who is not the owner is answered `shared` until the project is gone. The Events of a `failed` state and the reason
+  they give are read anew for each answer, and only a full disk (`storageFull`) is told from the code the transfer ended
+  with; the Events of a failed return and their accounts are told only to the member the return is for, another owner is
+  told none of them. A return that is `settling` or `done` answers `none`.
 - `GET /api/projects/:id/sharing/preview` answers what a share would move, copy and leave behind, or why the project
   cannot be shared now, counted from the set the move forms. It is for the owner, and changes nothing. It counts nothing
   that a disabled app module hides, and names a subproject shared on its own only to a member of its space. A number
@@ -882,8 +883,11 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   (`write`), `GET /api/blobs/:id` and `GET /api/schema` (`read`), notification visits (`read`), the approval request
   and run paths above, the four MCP tool routes of the project's AGENT page and the download of an export (`owner`). The
   export routes (`POST` and `GET /api/account/exports` and `GET /api/account/exports/:id/download`) are `owner`; the rest
-  of `/api/account` is personal only. Every other path in the space
-  form, the remaining bespoke listeners and personal-only routes included, answers 404 `not_found`, also for a member. A segment that is no canonical UUID answers the same 404.
+  of `/api/account` is personal only. The move of a single item (`POST /api/items/:id/move-to-project`, `write`), the
+  changes since a cursor (`GET /api/sync/changes`), the bindings of an Event (`GET /api/events/:id/bindings`) and the
+  reminders (`GET /api/calendar/reminders`, all three `read`) serve the space form too. Every other path in the space
+  form, the remaining bespoke listeners and personal-only routes included, answers 404 `not_found`, also for a member. A
+  segment that is no canonical UUID answers the same 404.
 - **Session only.** A space-scoped path accepts a session. An MCP run credential presented as the bearer token, which
   the page Markdown insert and replace listeners accept in the personal form, answers the same 404 on every space-scoped
   path.
@@ -1516,8 +1520,10 @@ decides what is pushed is always their own, read in their personal tenant.
 - Of a space it exports the tables `SPACE_EXPORT_TABLES` (`tenancy/spaceExportTables.ts`) names as exported. Every tenant
   table is in exactly one class there, and `tenantExport.test.ts` fails for one without a class. The shared content of
   the space is exported whole, but for the health record copies of everybody except the requester, which are left out
-  with their documents, blobs, edges and the options only they use. Of `member_property_values` the archive holds the
-  rows of the member who requested it, without `copied_from`, and of `task_habits` the requester's rows.
+  with their documents, blobs, edges and the options only they use. Documents without an item are left out with their
+  content: the page of an item that moved to another shared project, and the pages a transfer prepares. Of
+  `member_property_values` the archive holds the rows of the member who requested it, without `copied_from`, and of
+  `task_habits` the requester's rows.
   Left out are what is addressed to one member (notifications, preferences, problems), the owner's agent work (run
   steps, Semp threads, approval requests, grants, AI calls), secrets, technical state and the tables only a personal
   tenant writes. The properties a module withholds from the other members (`registerSpaceOwnerOnlyProperties`) are

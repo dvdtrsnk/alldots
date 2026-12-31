@@ -734,8 +734,8 @@ decision and its rejected alternatives are in
   that went into a shared space, which keeps its whole history with the owner, the document of a page that moved from a
   shared space into another one, which keeps its history in the space it left and ends with it, and the pages a transfer
   prepares. No route, socket, search or history sweep reads it as a page; the owner's export holds those of their own
-  tenant. A version made in a space can therefore not be restored elsewhere, and a purge in the other space does not
-  reach the document left behind.
+  tenant, and the export of a space holds none. A version made in a space can therefore not be restored elsewhere, and a
+  purge in the other space does not reach the document left behind.
 - A writer of a document checks in its own transaction, after its lock on `doc_snapshots`, that the document still
   belongs to an item, and else answers as for a missing one. A move locks `doc_snapshots` before `docs`, as writers do.
 - What goes into a space is a new document of the present content alone: the state after Yjs garbage collection, which

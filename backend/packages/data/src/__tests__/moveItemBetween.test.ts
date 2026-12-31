@@ -3,7 +3,7 @@
 import "../domainWriteHooks.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -94,6 +94,11 @@ import { TRANSFER_TABLES } from "../projectTransfer/transferTables.js";
 import { createFullProject } from "../testSupport/projectMoveFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
+import { readZip } from "../testSupport/readZip.js";
+import { activateMembership } from "../tenancy/membershipsStore.js";
+import { transferSpaceOwnership } from "../tenancy/spaceMembers.js";
+import { handleTenantExportTask } from "../tenancy/tenantExportJob.js";
+import { requestTenantExport } from "../tenancy/tenantExportsStore.js";
 
 let adminPool: Pool;
 let pool: Pool;
@@ -1191,6 +1196,86 @@ it("moves an item with a page back to the space it came from, with what was writ
     withTransaction(pool, (client) => readWholeState(client, rows[0]?.id ?? "")),
   );
   expect([state.includes("Lines"), state.includes("Meanwhile")]).toEqual([true, true]);
+});
+
+const DOC_TABLES = ["docs", "doc_updates", "doc_snapshots", "doc_history_updates", "doc_snapshot_history"] as const;
+
+/** How many rows each table of documents holds of one document. */
+async function docRows(tenantId: string, docId: string): Promise<number[]> {
+  const counts: number[] = [];
+  for (const table of DOC_TABLES) {
+    // The names of `DOC_TABLES` are what is interpolated.
+    const column = table === "docs" ? "id" : "doc_id";
+    counts.push(await count(`${table} WHERE tenant_id = $1 AND ${column} = $2`, [tenantId, docId]));
+  }
+  return counts;
+}
+
+const exportedRowSchema = z.object({ id: z.unknown().optional(), doc_id: z.string().optional() });
+
+/** Requests an export as `person` and builds it; returns how many rows of the document each of its files holds. */
+async function exportedDocRows(tenantId: string, person: ShareOwner, inSpace: boolean) {
+  const request = () => withTransaction(pool, (client) => requestTenantExport(client, person.userId));
+  const { export: requested } = inSpace
+    ? await runInSpace(tenantId, { userId: person.userId, role: "owner", ownerOnly: true }, request)
+    : await person.world.run(request);
+  const storages = { files, mailAttachments: new LocalFsBlobStorageWriter(join(root, "mail")) };
+  await runInTenant(tenantId, () => handleTenantExportTask(pool, storages, { exportId: requested.id }, {}));
+  const entries = readZip(await readFile(join(root, "files", tenantId, "exports", `${requested.id}.zip`)));
+  return (docId: string): number[] =>
+    DOC_TABLES.map((table) => {
+      const entry = entries.get(`tables/${table}.jsonl`);
+      if (!entry) throw new Error(`The archive has no ${table}`);
+      const lines = entry.toString("utf8").split("\n").filter(Boolean);
+      const rows = lines.map((line) => exportedRowSchema.parse(JSON.parse(line)));
+      return rows.filter((row) => (table === "docs" ? row.id : row.doc_id) === docId).length;
+    });
+}
+
+async function docIdOf(tenantId: string, column: "item_id" | "detached_item_id", itemId: string): Promise<string> {
+  const { rows } = await adminPool.query<{ id: string }>(
+    `SELECT id FROM docs WHERE tenant_id = $1 AND ${column} = $2`,
+    [tenantId, itemId],
+  );
+  if (rows.length !== 1) throw new Error(`Expected one document, found ${rows.length}`);
+  return rows[0]!.id;
+}
+
+it("exports a shared project to its new owner without the page that moved to another one", async () => {
+  const { owner, shared, to, filled } = await twoShared(async (person, root) => {
+    const moved = await task(person, root, { name: "Dig" });
+    const staying = await task(person, root, { name: "Mow" });
+    for (const id of [moved, staying]) await person.world.run(() => writePageTextBlocks(pool, id, ["kept"]));
+    return { moved, staying };
+  });
+  for (const id of [filled.moved, filled.staying]) {
+    await write(owner, shared.spaceId, id, "SECRETOFTHEFIRST");
+    await deleteText(owner, shared.spaceId, id, "SECRETOFTHEFIRST");
+  }
+  const movedDoc = await docIdOf(shared.spaceId, "item_id", filled.moved);
+  const stayingDoc = await docIdOf(shared.spaceId, "item_id", filled.staying);
+  await moveOut(owner, filled.moved, to.project);
+  const later = await newShareOwner(adminPool, pool);
+  await runInTenant(shared.spaceId, () =>
+    withTransaction(pool, (client) => activateMembership(client, shared.spaceId, later.userId, "editor")),
+  );
+  await runAsSystem("test", () =>
+    transferSpaceOwnership(pool, { spaceId: shared.spaceId, actorUserId: owner.userId, newOwnerUserId: later.userId }),
+  );
+  const left = await docRows(shared.spaceId, movedDoc);
+  const stayed = await docRows(shared.spaceId, stayingDoc);
+  expect(Math.min(...left, ...stayed)).toBeGreaterThan(0);
+
+  const exported = await exportedDocRows(shared.spaceId, later, true);
+
+  expect(exported(movedDoc)).toEqual([0, 0, 0, 0, 0]);
+  expect(exported(stayingDoc)).toEqual(stayed);
+  expect(await docRows(shared.spaceId, movedDoc)).toEqual(left);
+  // The page the sharing left with the first owner is in that owner's own export.
+  const originalDoc = await docIdOf(owner.tenantId, "detached_item_id", filled.moved);
+  const original = await docRows(owner.tenantId, originalDoc);
+  expect(Math.min(original[0]!, original[2]!)).toBeGreaterThan(0);
+  expect((await exportedDocRows(owner.tenantId, owner, false))(originalDoc)).toEqual(original);
 });
 
 it("moves a subproject with more pages than one transaction writes between two spaces, and back and forth", async () => {
