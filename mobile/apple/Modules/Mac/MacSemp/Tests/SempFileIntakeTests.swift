@@ -143,6 +143,28 @@ final class SempFileIntakeTests: XCTestCase {
         XCTAssertEqual(read, SempReadFiles(hasUnreadable: true))
     }
 
+    func testAPastedFileArrivesInTheChatWithItsNameTypeAndBytes() async throws {
+        let models = ScriptedScreenModelFactory()
+        let model = ScriptedSempThreadScreenModel(state: SempThreadState(phase: .ready))
+        models.sempThread = { _, _, _, _, _ in model }
+        models.sempBubble = { ScriptedSempBubbleScreenModel(state: SempBubbleState()) }
+        let page = try ShownPage(MacSempPages.view(for: .semp(.latest), models: models), placement: .panel)
+        defer { page.close() }
+        await page.until { !page.views(SempFieldTextView.self).isEmpty }
+        let field = try XCTUnwrap(page.views(SempFieldTextView.self).first)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.writeObjects([file as NSURL])
+
+        field.onPasteFiles?(pasteboard)
+        await page.until { !self.attached(to: model).isEmpty }
+
+        let sent = model.actions.filter { if case .attachFile = $0 { true } else { false } }
+        XCTAssertEqual(sent, [.attachFile(name: "notes.txt", mimeType: "text/plain", data: Data("hello".utf8))])
+        XCTAssertFalse(page.identifiers().contains(MacSempIdentifiers.unreadableFile))
+    }
+
     func testTheBarShowsForAnUnreadableFileAndGoesWithTheNextReadableOnes() async throws {
         let (first, gone, third) = try three()
         let models = ScriptedScreenModelFactory()
