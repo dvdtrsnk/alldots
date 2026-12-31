@@ -4250,13 +4250,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stránka"
+            "value" : "stránka"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Page"
+            "value" : "page"
           }
         }
       }
