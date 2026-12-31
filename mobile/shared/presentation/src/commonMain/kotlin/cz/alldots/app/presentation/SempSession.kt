@@ -22,6 +22,7 @@ enum class SempTargetKind {
     COMPANY,
     FILE,
     NOTE,
+    PAGE,
     RECORDING,
     FINANCE,
     HEALTH,
@@ -106,7 +107,7 @@ private fun SempTarget.toRef(): SempRefInput? = when (kind) {
     SempTargetKind.MAIL -> mailThreadId?.let { SempRefInput(SempRefKind.MAIL_THREAD, it, null) } ?: itemRef()
     SempTargetKind.TASK, SempTargetKind.EVENT, SempTargetKind.INBOX, SempTargetKind.JOURNAL,
     SempTargetKind.PROJECT, SempTargetKind.PERSON, SempTargetKind.COMPANY, SempTargetKind.FILE,
-    SempTargetKind.NOTE, SempTargetKind.RECORDING, SempTargetKind.FINANCE, SempTargetKind.HEALTH,
+    SempTargetKind.NOTE, SempTargetKind.PAGE, SempTargetKind.RECORDING, SempTargetKind.FINANCE, SempTargetKind.HEALTH,
     SempTargetKind.RECIPE, SempTargetKind.BOOK, SempTargetKind.MOVIE, SempTargetKind.OTHER -> itemRef()
 }
 

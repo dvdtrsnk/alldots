@@ -25,6 +25,17 @@ extension [SempApprovalItem] {
     func isSendingDecision(on id: String) -> Bool? { first { $0.id == id }?.isSendingDecision }
 }
 
+// MARK: - Undo
+extension ScreenStore where State == SempThreadState, Action == SempThreadAction {
+
+    /// Takes back the reply `messageId`; a page closed meanwhile is kept until the reply says that it is over.
+    func revert(_ messageId: String) {
+        write(.revert(messageId: messageId)) { state in
+            state.entries.first { $0.id == messageId }?.undo?.phase == .undoing
+        }
+    }
+}
+
 // MARK: - Fixes
 extension ScreenStore where State == SempStatusState, Action == SempStatusAction {
 

@@ -12,6 +12,7 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
@@ -74,6 +75,7 @@ class WorkViewModelFactory(
     today: () -> String = ::deviceToday,
     choices: ProjectChoices? = null,
     lastingIds: LastingIds = LastingIds.Unchanged,
+    changeMarks: SempChangeMarks? = null,
 ) {
     private val tasksDependencies = TasksDependencies(
         tasks,
@@ -107,6 +109,7 @@ class WorkViewModelFactory(
             foreignZone,
             choices,
             tenants,
+            changeMarks,
         )
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [today] is `yyyy-MM-dd`. */

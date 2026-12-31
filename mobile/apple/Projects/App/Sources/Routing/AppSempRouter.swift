@@ -71,25 +71,50 @@ extension AppSempRouter: SempRouting {
 
     func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
         afterClosing { [context, tab] in
+            let tab = tab()
+            // What opens under a sheet left open over the tab is not seen, and a second sheet is ignored.
             switch databaseKey {
-            case "tasks": context.showDetails(kind: .task, id: itemId, from: tab(), space: spaceId)
-            case "events": context.showDetails(kind: .event, id: itemId, from: tab(), space: spaceId)
-            default: context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab(), space: spaceId)
+            case "tasks":
+                context.leaveSheets(in: tab)
+                context.showDetails(kind: .task, id: itemId, from: tab, space: spaceId)
+            case "events":
+                context.leaveSheets(in: tab)
+                context.showDetails(kind: .event, id: itemId, from: tab, space: spaceId)
+            default:
+                context.showItem(
+                    itemId: itemId, databaseKey: databaseKey, from: tab, space: spaceId, leavingSheets: true
+                )
             }
+        }
+    }
+
+    /// The changes are marked on the item's own page, an event's on the page of its sheet.
+    func showChanges(itemId: String, databaseKey: String?, spaceId: String?) {
+        guard databaseKey == "events" else {
+            return showItem(itemId: itemId, databaseKey: databaseKey, spaceId: spaceId)
+        }
+        afterClosing { [context, tab] in
+            let tab = tab()
+            context.leaveSheets(in: tab)
+            context.showDetails(kind: .event, id: itemId, from: tab, opening: .page, space: spaceId)
         }
     }
 
     func showProject(projectId: String, spaceId: String?) {
         afterClosing { [context, tab] in
-            context.showItem(itemId: projectId, databaseKey: "projects", from: tab(), space: spaceId)
+            context.showItem(
+                itemId: projectId, databaseKey: "projects", from: tab(), space: spaceId, leavingSheets: true
+            )
         }
     }
 
     func showMailbox(mailboxId: String) {
         afterClosing { [context, tab] in
+            let tab = tab()
+            context.leaveSheets(in: tab)
             context.presentSheet(
                 .profile(opening: [.page(.internetAccounts), .internetAccount(accountId: mailboxId)]),
-                from: tab()
+                from: tab
             )
         }
     }

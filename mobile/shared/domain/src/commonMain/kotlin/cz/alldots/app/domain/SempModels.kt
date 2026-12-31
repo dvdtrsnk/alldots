@@ -106,7 +106,14 @@ data class SempChange(
     val active: Boolean,
     /** Where the item is, `null` when the server named no space. */
     val tenant: Tenant? = null,
+    /** Whether what the reply did can be looked at. */
+    val reviewable: Boolean = false,
+    val revertible: Boolean = false,
+    val revertedAt: String? = null,
 )
+
+/** Taken back there is nothing left to mark, and a deleted item has no page to mark it in. */
+fun SempChange.canReview(reverted: Boolean): Boolean = reviewable && !reverted && kind != SempChangeKind.DELETED
 
 /** Why a reply is incomplete or failed, as the server's closed codes; [message] is the server's text. */
 data class SempReplyError(val code: String, val message: String)
@@ -151,6 +158,10 @@ data class SempMessage(
     val error: SempReplyError?,
     val handoff: SempHandoff? = null,
 )
+
+val SempMessage.isReverted: Boolean get() = changes.any { it.revertedAt != null }
+
+val SempMessage.canRevert: Boolean get() = !isReverted && changes.any { it.revertible }
 
 /** A page of messages, newest first; [nextCursor] continues towards older messages. */
 data class SempMessagesPage(val rows: List<SempMessage>, val nextCursor: String?)

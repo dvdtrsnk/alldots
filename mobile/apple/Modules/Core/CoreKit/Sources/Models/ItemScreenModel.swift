@@ -215,6 +215,8 @@ public struct ItemState: Equatable, Sendable {
     /// shown only where choices are managed.
     public var choiceFailure: ItemWriteFailure?
     public var deleted: Bool
+    /// The page shows what a reply changed in its text, so it is drawn where the changes can be marked.
+    public var changesMarked: Bool
     /// The colours a choice can be given, in the order they are offered.
     public var swatches: [CalendarSwatch]
     /// The screen is the one of a shared space: no threads or mail signals of its own, recurrence or habit control.
@@ -275,7 +277,8 @@ public struct ItemState: Equatable, Sendable {
         bring: BringQuestion? = nil,
         question: RecordTakeOut? = nil,
         refusal: LockRefusal? = nil,
-        returnedPages: [ReturnedPage] = []
+        returnedPages: [ReturnedPage] = [],
+        changesMarked: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
@@ -306,6 +309,7 @@ public struct ItemState: Equatable, Sendable {
         self.question = question
         self.refusal = refusal
         self.returnedPages = returnedPages
+        self.changesMarked = changesMarked
     }
 }
 

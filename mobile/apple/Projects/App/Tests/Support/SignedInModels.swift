@@ -8,6 +8,9 @@ final class SignedInModels: ScreenModelFactory {
     // MARK: - Dependencies
     private let real: SharedScreenModelFactory
 
+    /// The bar of changes of a test that scripts it.
+    var sempReview: (any SempReviewScreenModel)?
+
     // MARK: - Init
     /// `deviceServices` are the ones the test's composition was given; the models share them as the real scenes do.
     init(deviceServices: DeviceServices = SharedDeviceNotifications(sessionStore: .memory).deviceServices) {
@@ -57,6 +60,9 @@ final class SignedInModels: ScreenModelFactory {
     var scriptedOverview: ScriptedOverviewScreenModel?
     /// The factories of the shared spaces a test scripts by their id; the other spaces are real.
     var spaceModels: [String: any SpaceScreenModelFactory] = [:]
+    /// The way to each subpage the app reads; any other item has none.
+    var pagePaths: [String: [NoteEditorPathStep]] = [:]
+    func pagePath(itemId: String) async -> [NoteEditorPathStep]? { pagePaths[itemId] ?? [] }
     /// When set, the scene's lost spaces are these scripted ones, so that a test decides when a space is lost.
     var scriptedLostSpaces: ScriptedLostSpaces?
     /// When set, the sharing of a project and the waiting invitations are these scripted models, so that a test decides
@@ -229,6 +235,10 @@ final class SignedInModels: ScreenModelFactory {
         meta: String?
     ) -> any SempThreadScreenModel {
         real.makeSempThread(start: start, threadId: threadId, inboxItemId: inboxItemId, title: title, meta: meta)
+    }
+
+    func makeSempReview() -> any SempReviewScreenModel {
+        sempReview ?? real.makeSempReview()
     }
 
     func makeSempChats() -> any SempChatsScreenModel { real.makeSempChats() }

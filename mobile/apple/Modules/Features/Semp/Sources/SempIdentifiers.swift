@@ -31,6 +31,24 @@ enum SempIdentifiers {
     static let handoffRunPrefix = "semp.handoff.run."
     /// Followed by the attachment key.
     static let attachmentPrefix = "semp.attachment."
+    static let attach = "semp.attach"
+    static let attachPhotos = "semp.attach.photos"
+    static let attachCamera = "semp.attach.camera"
+    static let attachFiles = "semp.attach.files"
+    /// Followed by the file id.
+    static let filePrefix = "semp.file."
+    static let mentions = "semp.mentions"
+    /// Followed by the item id.
+    static let mentionPrefix = "semp.mention."
+    /// Followed by the item id.
+    static let showChangesPrefix = "semp.showChanges."
+    /// Followed by the entry id.
+    static let undoPrefix = "semp.undo."
+
+    // MARK: - Review
+    static let review = "semp.review"
+    static let reviewDone = "semp.review.done"
+    static let reviewUndo = "semp.review.undo"
 
     // MARK: - Chats
     static let chats = "semp.chats"

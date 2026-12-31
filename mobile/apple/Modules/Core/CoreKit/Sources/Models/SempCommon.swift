@@ -22,6 +22,7 @@ public enum SempTargetKind: CaseIterable, Equatable, Hashable, Codable, Sendable
     case company
     case file
     case note
+    case page
     case recording
     case finance
     case health

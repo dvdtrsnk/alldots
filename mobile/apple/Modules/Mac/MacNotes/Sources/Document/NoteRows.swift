@@ -10,6 +10,14 @@ struct NoteRow: Equatable {
     /// An open toggle without children says so in a line under its text.
     var showsEmptyHint = false
     var isFirst = false
+    /// What a reply of Semp did to the block.
+    var mark: NoteReviewMark?
+    /// The blocks the reply removed from before this one, and from after it when it is the last.
+    var removedAbove: [NoteEditorBlock] = []
+    var removedBelow: [NoteEditorBlock] = []
+    /// The room they are drawn in.
+    var roomAbove: CGFloat = 0
+    var roomBelow: CGFloat = 0
 
     var length: Int { block.length }
 }
@@ -36,6 +44,11 @@ struct NoteRows {
     }
 
     // MARK: - Methods
+    /// Changes the looks of the rows, which keep their text.
+    mutating func decorate(_ decoration: (inout NoteRow) -> Void) {
+        for index in rows.indices { decoration(&rows[index]) }
+    }
+
     /// The text of the row at `index` was typed into.
     mutating func setRuns(_ runs: [NoteEditorRun], at index: Int) {
         let before = rows[index].length

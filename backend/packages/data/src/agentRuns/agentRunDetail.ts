@@ -1,3 +1,4 @@
+import { plainMentions } from "@alldots/shared";
 import { approvalRequestClosedSql } from "../appModules/closedApprovalRequests.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { requireSingleRow, type Queryable } from "../db/pool.js";
@@ -290,7 +291,12 @@ export async function resolveAgentRunReply(
   // `status` is nullable in the table (a user message has none), but every assistant message has one.
   const status = assertKnownValue(REPLY_STATUSES, row.status ?? "null", "Semp message status");
   const finished = status === "done" || status === "error";
-  const title = row.user_text ?? (row.system_key === null ? null : await systemReplyTitle(row.system_key, locale));
+  const title =
+    row.user_text === null
+      ? row.system_key === null
+        ? null
+        : await systemReplyTitle(row.system_key, locale)
+      : plainMentions(row.user_text).trim() || null;
   return {
     kind: "reply",
     reply: {

@@ -84,7 +84,7 @@ final class SempEffectsTests: XCTestCase {
             ),
             (
                 .openItem(itemId: "i", databaseKey: "tasks", spaceId: "s"),
-                .open(.item(id: "i", databaseKey: "tasks", spaceId: "s"), .peek)
+                .showPage(.item(id: "i", databaseKey: "tasks", spaceId: "s"))
             )
         ])
         conversation.close()
@@ -257,7 +257,8 @@ final class SempEffectsTests: XCTestCase {
         let page = try shown(.semp(.latest), .panel)
         await page.check(model, [
             (.openRun(runId: "r", messageId: nil, spaceId: nil), .open(.semp(.run(id: "r", messageId: nil)), .current)),
-            (.openItem(itemId: "i", databaseKey: "tasks"), .open(.item(id: "i", databaseKey: "tasks"), .peek)),
+            (.openItem(itemId: "i", databaseKey: "tasks"), .showPage(.item(id: "i", databaseKey: "tasks"))),
+            (.showChanges(itemId: "i", databaseKey: "tasks"), .showPage(.item(id: "i", databaseKey: "tasks"))),
             (.openApprovals, .open(.semp(.approvals), .current)), (.openStatus, .open(.semp(.status), .current)),
             (.openHistory, .open(.semp(.chats), .current))
         ])
@@ -321,6 +322,28 @@ final class SempEffectsTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertNotNil(kept)
         XCTAssertEqual(model.actions, [.decide(approvalId: "a", approve: true)])
+        for _ in 0..<200 where kept != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(kept)
+    }
+}
+
+// MARK: - Undo
+extension SempEffectsTests {
+
+    func testAnUndoReachesTheModelAndKeepsThePageUntilTheReplyIsTakenBack() async throws {
+        func state(_ phase: SempUndoPhase) -> SempThreadState {
+            let reply = SempEntry(id: "m", role: .assistant, text: "Done", undo: SempUndo(phase: phase))
+            return SempThreadState(phase: .ready, entries: [reply])
+        }
+        let model = ScriptedSempThreadScreenModel(state: state(.undoing))
+        var store: ScreenStore<SempThreadState, SempThreadAction, SempThreadEffect>? = ScreenStore(model)
+        weak var kept = store
+        store?.revert("m")
+        store = nil
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNotNil(kept)
+        XCTAssertEqual(model.actions, [.revert(messageId: "m")])
+        model.publish(state(.undone))
         for _ in 0..<200 where kept != nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertNil(kept)
     }

@@ -1,5 +1,5 @@
+import CoreKit
 import Foundation
-import MacKit
 import XCTest
 
 final class OpenableLinkTests: XCTestCase {

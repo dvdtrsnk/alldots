@@ -6,6 +6,9 @@ import CoreKit
 final class RecordingSpaceModels: SpaceScreenModelFactory {
 
     // MARK: - Properties
+    /// The way to each subpage of the space; any other item has none.
+    var pagePaths: [String: [NoteEditorPathStep]] = [:]
+    func pagePath(itemId: String) async -> [NoteEditorPathStep]? { pagePaths[itemId] ?? [] }
     private(set) var itemDetails: [String] = []
     /// The kind of each item whose details were asked for, in order.
     private(set) var itemDetailKinds: [ItemKind] = []

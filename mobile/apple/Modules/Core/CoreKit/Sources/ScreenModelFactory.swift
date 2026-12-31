@@ -9,9 +9,19 @@ public protocol ContentScreenModelFactory: AnyObject, Sendable {
     func makeCollection(target: CollectionTarget) -> any CollectionScreenModel
     func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel
     func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel
+    /// Leads to the subpage `itemId` from its outermost item, the subpage itself last; empty for any other item, nil
+    /// when the page could not be read.
+    func pagePath(itemId: String) async -> [NoteEditorPathStep]?
     /// The agent of a project and one run of it; `messageId` narrows the run to one answer of a chat.
     func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel
     func makeSempRun(runId: String, messageId: String?) -> any SempRunScreenModel
+}
+
+// MARK: - Content defaults
+extension ContentScreenModelFactory {
+
+    /// A factory with no pages of its own to read knows no page above another.
+    public func pagePath(itemId: String) async -> [NoteEditorPathStep]? { [] }
 }
 
 /// The screen models of one shared space: the ones its content has in common with a person's own data, and the member
@@ -148,6 +158,8 @@ public protocol ScreenModelFactory: ContentScreenModelFactory {
         title: String?,
         meta: String?
     ) -> any SempThreadScreenModel
+    /// The bar over a page that shows what a reply changed in it.
+    func makeSempReview() -> any SempReviewScreenModel
     func makeSempChats() -> any SempChatsScreenModel
     func makeSempStatus() -> any SempStatusScreenModel
     /// The approval requests, with the request `approvalId` of the space `spaceId` (nil for a personal one) on top when

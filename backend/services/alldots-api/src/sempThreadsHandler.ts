@@ -15,6 +15,8 @@ import {
   validateSempMessageRefs,
   findSharedMessageRefKeys,
   resolveSharedHistoryChanges,
+  readSempChangeReview,
+  revertSempReply,
   resolveSharedHistoryContexts,
   ValidationError,
   withTransaction,
@@ -58,9 +60,6 @@ const tickThreadHeaderSchema = z.strictObject({
 
 function parseMessageInput(value: unknown) {
   const body = requireJsonObjectBody(value);
-  const text = requireStringField(body, "text");
-  if (!text.trim()) throw new ValidationError("'text' must not be whitespace", { field: "text" });
-  if (text.includes("\u0000")) throw new ValidationError("'text' must not contain NUL characters", { field: "text" });
   const submitted = body.context === undefined ? [] : body.context;
   if (!Array.isArray(submitted) || submitted.length > 20) {
     throw new ValidationError("Invalid 'context'", { field: "context" });
@@ -70,6 +69,10 @@ function parseMessageInput(value: unknown) {
     if (!parsed.success) throw new ValidationError("Invalid reference", { field: `context[${index}]` });
     return parsed.data;
   });
+  // A message of attachments alone has no text.
+  const text = context.length > 0 && body.text === "" ? "" : requireStringField(body, "text");
+  if (text !== "" && !text.trim()) throw new ValidationError("'text' must not be whitespace", { field: "text" });
+  if (text.includes("\u0000")) throw new ValidationError("'text' must not contain NUL characters", { field: "text" });
   return { text, context, hasContext: "context" in body };
 }
 
@@ -230,6 +233,25 @@ export function createSempThreadRoutes(
         const messageId = requireUuidParam(ctx.params, "messageId");
         const result = await withTransaction(pool, (client) => regenerateSempReply(client, threadId, messageId));
         return { status: 202, body: result };
+      },
+    },
+    {
+      method: "GET",
+      path: "/api/semp/messages/:messageId/changes/:itemId",
+      handler: async (ctx) => {
+        const messageId = requireUuidParam(ctx.params, "messageId");
+        const itemId = requireUuidParam(ctx.params, "itemId");
+        const review = await readSempChangeReview(pool, ctx.identity.user.id, messageId, itemId);
+        return { status: 200, body: review };
+      },
+    },
+    {
+      method: "POST",
+      path: "/api/semp/messages/:messageId/revert",
+      handler: async (ctx) => {
+        const messageId = requireUuidParam(ctx.params, "messageId");
+        const result = await revertSempReply(pool, ctx.identity.user.id, messageId);
+        return { status: 200, body: result };
       },
     },
     {

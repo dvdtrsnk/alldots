@@ -27,6 +27,7 @@ import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ReturnedPagesRepository
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
@@ -90,6 +91,7 @@ class ItemViewModel internal constructor(
     choices: ProjectChoices? = null,
     returnedPages: ReturnedPagesRepository? = null,
     private val lastingIds: LastingIds = LastingIds.Unchanged,
+    private val changeMarks: SempChangeMarks? = null,
 ) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(
     ItemState().inSpaceOf(access, access?.readOnly?.value == true),
 ) {
@@ -157,8 +159,27 @@ class ItemViewModel internal constructor(
             last = ItemState(deleted = true),
             farewell = ItemEffect.Close,
         )
+        followChangeMarks()
         load(quiet = false)
     }
+
+    /** The page is read again when the marks on it end, as taking the reply back changes its text. */
+    private fun followChangeMarks() {
+        val marks = changeMarks ?: return
+        viewModelScope.launch {
+            var shown = false
+            marks.current.collect {
+                val here = changesMarked()
+                if (here == shown) return@collect
+                shown = here
+                update { it }
+                if (!here) onAction(ItemAction.Refresh)
+            }
+        }
+    }
+
+    private fun changesMarked(): Boolean =
+        changeMarks?.current?.value?.review?.let { it.itemId == itemId && it.segments.isNotEmpty() } == true
 
     private fun followRecordRefusals(space: SpaceAccess) {
         viewModelScope.launch {
@@ -172,7 +193,10 @@ class ItemViewModel internal constructor(
     private fun loadQuietly() = load(quiet = true)
 
     override val lifelong: (ItemState) -> ItemState
-        get() = { state -> state.inSpaceOf(access, readOnly || detail?.item?.sharedRecord != null) }
+        get() = { state ->
+            state.inSpaceOf(access, readOnly || detail?.item?.sharedRecord != null)
+                .copy(changesMarked = changesMarked())
+        }
 
     @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: ItemAction) {

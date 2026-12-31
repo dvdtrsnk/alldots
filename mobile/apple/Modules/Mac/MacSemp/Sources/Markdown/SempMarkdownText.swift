@@ -1,4 +1,5 @@
 import AppKit
+import CoreKit
 import DesignSystem
 import MacKit
 import SwiftUI
@@ -26,13 +27,25 @@ struct SempMarkdownText {
         return result
     }
 
-    /// The text of a message of the person, as it was written.
-    static func plain(_ text: String, size: CGFloat) -> NSAttributedString {
+    /// A message of the person as they wrote it, each mention as a link to its item.
+    static func plain(_ text: String, size: CGFloat, mentions: [SempEntryMention] = []) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = size * 0.2
-        return NSAttributedString(string: text, attributes: [
+        let result = NSMutableAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: size), .foregroundColor: MacColors.text, .paragraphStyle: style
         ])
+        let accent = NSColor(Theme.Colors.appAccent)
+        for mention in mentions {
+            let range = NSRange(location: mention.start, length: mention.length)
+            guard mention.start >= 0, NSMaxRange(range) <= result.length,
+                  let url = URL(string: "alldots://items/\(mention.itemId)")
+            else { continue }
+            result.addAttributes(
+                [.link: url, .foregroundColor: accent, .backgroundColor: accent.withAlphaComponent(0.14)],
+                range: range
+            )
+        }
+        return result
     }
 }
 

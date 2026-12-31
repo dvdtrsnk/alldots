@@ -514,6 +514,32 @@ describe("generic operation AgentTools (issue #220)", () => {
       return { run, item, tools: createGenericOperationAgentTools(pool, moduleRegistry, testMetadataResolver) };
     }
 
+    it("returns what the patch wrote, keeping a long text out of the card values", async () => {
+      const { run, item, tools } = await patchFixture();
+
+      const outcome = await tools["item.patch"](run.id, {
+        itemId: item.id,
+        properties: { due: "2026-10-22T09:00", body: "secret new body" },
+        ifVersion: item.version,
+      });
+
+      expect(outcome.edits).toEqual([
+        {
+          itemId: item.id,
+          databaseId: item.databaseId,
+          change: "updated",
+          changedKeys: ["due", "body"],
+          before: { due: "2026-10-21T14:00" },
+          edit: {
+            properties: {
+              due: { before: "2026-10-21T14:00", after: "2026-10-22T09:00" },
+              body: { before: "secret old body", after: "secret new body" },
+            },
+          },
+        },
+      ]);
+    });
+
     it("reports the previous and new value of a changed property", async () => {
       const { run, item, tools } = await patchFixture();
 

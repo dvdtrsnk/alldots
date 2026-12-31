@@ -47,10 +47,11 @@ exactly the threads in the registry and retires nothing when `bb` does not answe
 
 ## The app
 
-A build made with `roamrun-build.sh --preview-json` has `AlldotsPreviewServerURL`, `AlldotsPreviewLabel`,
+A build made with `roamrun-build.sh --preview-json` is the dev variant (`app.alldots.dev`, never the production
+`app.alldots`) and has `AlldotsPreviewServerURL`, `AlldotsPreviewLabel`,
 `AlldotsPreviewIteration`, `AlldotsPreviewEmail` and `AlldotsPreviewPassword` in its Info.plist. With them the app
 offers the `preview` deployment in its debug menu, starts on it (each new preview build forgets the choice of the
-earlier one), signs the preview user in, and goes back to production, telling the user, when the preview does not
+earlier one), signs the preview user in, and goes back to development, telling the user, when the preview does not
 answer twice in a row. A normal build has none of the keys and none of this behaviour.
 
 The preview user's password sits in the build's Info.plist. It is valid only in the preview databases on the tailnet,
