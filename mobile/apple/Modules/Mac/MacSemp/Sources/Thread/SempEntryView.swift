@@ -46,7 +46,7 @@ private extension SempEntryView {
                     }
                 }
             }
-            if let text = entry.text {
+            if let text = entry.text, !text.isEmpty {
                 HStack(alignment: .bottom, spacing: 6) {
                     if entry.delivery == nil {
                         messageTools(text).opacity(isHovering ? 1 : 0).padding(.bottom, 4)
