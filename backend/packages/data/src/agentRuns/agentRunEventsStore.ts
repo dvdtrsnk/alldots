@@ -301,6 +301,13 @@ function validateSempEventScope(scope: { threadId: string; sempMessageId: string
     throw new ValidationError("Invalid Semp event scope");
 }
 
+/**
+ * The payload of the event `e` as a rebuilt conversation holds it: a `tool_result` without `details.edits`, which the
+ * model never reads. A removal by an object path fails on an array, so only object `details` are touched.
+ */
+const REPLAYED_PAYLOAD = `CASE WHEN e.kind = 'tool_result' AND jsonb_typeof(e.payload #> '{result,details}') = 'object'
+         THEN e.payload #- '{result,details,edits}' ELSE e.payload END`;
+
 /** A replaced message always has its run and range (`regenerateSempReply` requires them). */
 const REPLACED_REPLY_RANGES = `SELECT agent_run_id, event_from_id, event_to_id FROM semp_messages
          WHERE thread_id = $1 AND role = 'assistant' AND replaced_by_message_id IS NOT NULL
@@ -313,6 +320,8 @@ const REPLACED_REPLY_RANGES = `SELECT agent_run_id, event_from_id, event_to_id F
  *
  * For a thread, whole turns replaced by a regeneration are excluded before the limits apply. Compaction rows are
  * never inside such a range (regeneration is refused once a checkpoint follows the reply).
+ *
+ * With `bounds`, payloads are counted and returned as `REPLAYED_PAYLOAD`; without them, as stored.
  */
 export async function listSessionAgentRunEventsFromLastCompaction(
   client: Pool | PoolClient,
@@ -351,7 +360,7 @@ export async function listSessionAgentRunEventsFromLastCompaction(
        ), replaced AS MATERIALIZED (
          ${REPLACED_REPLY_RANGES}
        ), candidates AS MATERIALIZED (
-         SELECT e.id, e.agent_run_id, e.kind, e.at, r.wake_seq, octet_length(e.payload::text) AS bytes
+         SELECT e.id, e.agent_run_id, e.kind, e.at, r.wake_seq, octet_length((${REPLAYED_PAYLOAD})::text) AS bytes
          FROM agent_run_events e JOIN session_runs r ON r.id = e.agent_run_id
          WHERE e.id >= COALESCE((SELECT id FROM latest_compaction), 0)
            AND NOT EXISTS (SELECT 1 FROM replaced x WHERE x.agent_run_id = e.agent_run_id AND e.id BETWEEN x.event_from_id AND x.event_to_id)
@@ -359,7 +368,7 @@ export async function listSessionAgentRunEventsFromLastCompaction(
        ), budget AS (
          SELECT count(*) > $3 OR COALESCE(sum(bytes), 0) > $4 AS overflow FROM candidates
        )
-       SELECT budget.overflow, c.id, c.agent_run_id, c.kind, CASE WHEN budget.overflow THEN NULL ELSE e.payload END AS payload, c.at
+       SELECT budget.overflow, c.id, c.agent_run_id, c.kind, CASE WHEN budget.overflow THEN NULL ELSE ${REPLAYED_PAYLOAD} END AS payload, c.at
        FROM budget LEFT JOIN candidates c ON NOT budget.overflow
        LEFT JOIN agent_run_events e ON e.id = c.id AND e.agent_run_id = c.agent_run_id
        ORDER BY c.wake_seq, c.id`,
