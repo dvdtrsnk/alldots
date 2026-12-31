@@ -45,7 +45,7 @@ struct SempConversation: View {
     // MARK: - Properties
     @State private var draft = ""
     @State private var mentions: [SempDraftMention] = []
-    /// Whether a picked, dropped or pasted file could not be read.
+    /// The files still being read, and the bar that says one could not be read.
     @StateObject private var reads = PendingReads()
     @State private var isTargeted = false
     /// The requests for the focus the composer has heard; one that came while the page was not in front is dropped.
