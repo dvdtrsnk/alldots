@@ -417,6 +417,38 @@
         }
       }
     },
+    "appearance.vim.hint" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po všem na obrazovce se pohybujete klávesami h j k l a Returnem to potvrdíte. V textu fungují režimy normal, insert a visual; Escape text opustí. Volba zůstává na tomto Macu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move over everything on the screen with h j k l and press it with Return. In a text, use Vim's normal, insert and visual modes; Escape leaves the text. This choice stays on this Mac."
+          }
+        }
+      }
+    },
+    "appearance.vim.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Režim Vim"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vim mode"
+          }
+        }
+      }
+    },
     "calendars.account.unnamed" : {
       "localizations" : {
         "cs" : {

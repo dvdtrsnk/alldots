@@ -77,6 +77,7 @@ enum MacSettingsIdentifiers {
     static let notificationPermission = "notifications.permission"
     static let appearance = "appearance.screen"
     static let appearancePrefix = "appearance.scheme."
+    static let vimMode = "appearance.vimMode"
     static let modules = "modules.screen"
     static let moduleSwitchPrefix = "modules.switch."
     static let moduleOpenPrefix = "modules.open."

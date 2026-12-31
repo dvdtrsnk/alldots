@@ -30,6 +30,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         self.windows = windows
         mainMenu = menu
         appearance = MacAppearance()
+        MacVimController.shared.start()
         composition.start()
     }
 

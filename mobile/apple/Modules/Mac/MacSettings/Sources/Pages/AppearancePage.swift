@@ -10,6 +10,9 @@ struct AppearancePage: View {
     @AppStorage(AppAppearanceKeys.colorScheme)
     private var scheme = AppColorScheme.system
 
+    @AppStorage(MacVimSettings.key)
+    private var usesVim = false
+
     // MARK: - Body
     var body: some View {
         SettingsForm {
@@ -21,6 +24,12 @@ struct AppearancePage: View {
                 .padding(.vertical, 10)
             } footer: {
                 SettingsFooter("appearance.hint")
+            }
+            Section {
+                Toggle(isOn: $usesVim) { Text("appearance.vim.title", bundle: .module) }
+                    .accessibilityIdentifier(MacSettingsIdentifiers.vimMode)
+            } footer: {
+                SettingsFooter("appearance.vim.hint")
             }
         }
         .accessibilityElement(children: .contain)
