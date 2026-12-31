@@ -84,7 +84,7 @@ final class SempEffectsTests: XCTestCase {
             ),
             (
                 .openItem(itemId: "i", databaseKey: "tasks", spaceId: "s"),
-                .open(.item(id: "i", databaseKey: "tasks", spaceId: "s"), .peek)
+                .showPage(.item(id: "i", databaseKey: "tasks", spaceId: "s"))
             )
         ])
         conversation.close()

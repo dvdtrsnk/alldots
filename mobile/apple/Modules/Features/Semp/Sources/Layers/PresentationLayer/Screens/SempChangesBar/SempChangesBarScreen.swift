@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The bar over a page that shows what a reply changed in it: the changed properties, and the buttons that take the
 /// reply back or take the marks off. It takes no room while no page shows changes.
-struct SempChangesBar: View {
+struct SempChangesBarScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: SempChangesBarViewModel
@@ -25,7 +25,7 @@ struct SempChangesBar: View {
 }
 
 // MARK: - Subviews
-private extension SempChangesBar {
+private extension SempChangesBarScreen {
 
     var state: SempReviewState {
         viewModel.state
@@ -115,7 +115,7 @@ private extension SempChangesBar {
 
 // MARK: - Preview
 #Preview {
-    SempChangesBar(
+    SempChangesBarScreen(
         viewModel: SempChangesBarViewModel(
             model: ScriptedSempReviewScreenModel(
                 state: SempReviewState(
