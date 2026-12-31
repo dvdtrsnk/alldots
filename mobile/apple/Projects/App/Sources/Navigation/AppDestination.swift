@@ -129,7 +129,7 @@ extension AppDestination {
         case .collectionItem(let itemId, _, _, _), .itemSheet(let itemId, _, _, _), .notes(let itemId, _, _, _, _):
             itemId
         case .projectMailThread(let threadId, _, _): threadId
-        case .pending, .profile, .space, .tasks, .collection, .sleepPlan, .sleepNight, .calendars, .invitations,
+        case .pending, .profile, .tasks, .collection, .sleepPlan, .sleepNight, .calendars, .invitations,
              .projectSharing, .newItem, .inbox, .mailList, .mailThread, .mailFolders, .projectMail, .mailCompose,
              .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .habits,
              .recordings, .transcript, .calendarAgenda: nil
