@@ -131,6 +131,18 @@ Exact changes:
 
 - *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883 ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c `````
 
+## Blocked by the last two findings of the last pass (2026-12-31, requests 218 and 219)
+
+**Question.** The last pass also found a sharing its owner can never end, because a copied recording was imported again, and a recording that is lost when its screen is closed before it is saved. What waits for their repair?
+
+**Rejected.** Listing them among the known limits: the first keeps an owner from what only they may do and does not say why, the second loses the only copy of a recording without a question.
+
+**Decision.** sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0 (33/33) and sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407 (34/34) repair them, and this issue waits for both. Neither waits for the other, nor for 31/32 or 32/32.
+
+Exact changes:
+
+- *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407 `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -138,3 +150,4 @@ Actor of *Blocked by the two findings of the last pass*: the same, 2026-12-30.
 Actor of *Blocked by the leak the trial found*: the same, 2026-12-31.
 Actor of *Two leaks of v0.2.0 that are a gate of the release*: the same, 2026-12-31.
 Actor of *Blocked by two more findings of the last pass*: the same, 2026-12-31.
+Actor of *Blocked by the last two findings of the last pass*: the same, 2026-12-31.
