@@ -225,20 +225,22 @@ prod() { docker compose -f /usr/local/lib/alldots/compose.yml -p alldots-prod --
    install -m 0644 "$KEYS/tenant-deletions.ledger" /tmp/alldots-deletions.ledger
    ```
 
-   First ask which script wrote the ledger. The changed `alldots-backup` leaves out every space whose
-   project went back to its owner; an older one names them, and replaying such a space on a snapshot
-   in which it is still shared erases the project.
+   First ask which script wrote the ledger. The changed `alldots-backup` leaves out a space whose
+   project went back to its owner for as long as that account exists; an older one always names it.
+   Replaying such a space on a snapshot in which the project is still shared erases the project.
    - `$KEYS` was made after `provision.sh` brought the changed `alldots-backup` to the host that wrote
-     it: this step ends here, and step 5 replays the copy unchanged. Take no id out of such a ledger:
-     it names only spaces that were deleted for good. A project can be handed over after the
-     snapshot, come home to its new owner and be deleted with that person's account. The restored
-     database still names the former owner, who is not in the ledger, and the project must be deleted
-     all the same.
-   - `$KEYS` was made before that: the ledger is an old one, and the rest of this step applies.
+     it: run the statement below all the same. Rule 1 applies to every listed id; every other id stays
+     in, listed or not, and no rule that takes an id out applies. Such a ledger names a returned space
+     only once the account that got the project back is deleted. The project is then usually gone with
+     it, but it can live with another owner, shared again after the return and handed over. Take no id
+     out without the owner of the product: a project can also be handed over after the snapshot, come
+     home to its new owner and be deleted with that person's account. The restored database still names
+     the former owner, who is not in the ledger, and the project must be deleted all the same.
+   - `$KEYS` was made before that: the ledger is an old one, and all three rules below apply.
    - You cannot tell: stop and ask the owner of the product.
 
-   For an old ledger, list its ids that are a shared project in the restored database. The statement
-   only reads:
+   List the ids of the ledger that are a shared project in the restored database. The statement only
+   reads:
 
    ```sh
    docker exec -i alldots-prod-postgres-1 sh -c \

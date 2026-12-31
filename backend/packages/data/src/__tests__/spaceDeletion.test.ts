@@ -1811,6 +1811,19 @@ describe("deleting spaces and the accounts of their members", () => {
       expect(await ledgerOfBackup()).toEqual([spaceId, editor.tenantId]);
     });
 
+    it("names a returned space again when its project lives in a later space another person owns", async () => {
+      const { owner, editor, projectId, spaceId } = await sharedProject();
+      await endSharing(owner, projectId);
+      const later = await shareWithEditor(adminPool, pool, owner, projectId, editor);
+      await handOver(later.spaceId, owner, editor);
+
+      await deleteWithPassword(owner);
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([spaceId, owner.tenantId]);
+      expect(await projectRows(projectId)).toBe(1);
+    });
+
     it("leaves out the space of a handed over project whose former owner was deleted before the return", async () => {
       const { owner, editor, projectId, spaceId } = await sharedProject();
       await handOver(spaceId, owner, editor);

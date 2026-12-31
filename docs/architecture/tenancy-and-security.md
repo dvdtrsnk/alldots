@@ -1689,7 +1689,7 @@ decides what is pushed is always their own, read in their personal tenant.
   personal tenant is `refused` as `spaceOwned` while the user still owns an `active` or `provisioning` space, and
   replaying the space first lets the rerun mark it. A refused tenant is left unchanged, its user's memberships
   included. The purge of the personal tenant waits for the space. The ledger of the Docker host names no space
-  that ended by a return: ending a sharing deletes nothing a person asked to have deleted, while a snapshot
+  that ended by a return while the account that got the project back exists: ending a sharing deletes nothing a person asked to have deleted, while a snapshot
   made before it holds the project in that space alone, so replaying the space would erase the project.
 
 ### Backup restore
@@ -1704,9 +1704,10 @@ scheduled. `deploy/README.md` and its restore scripts are not used in production
 - Services, workers and the backup timer stay offline throughout the restore, key import and deletion
   replay. The operator starts them as the runbook's last step, only after every step before it has
   succeeded; any refusal (`lastAdmin`, `unexpectedStatus`, `spaceOwned`) keeps them offline.
-- Before the replay the runbook checks the ledger. One written before the backup script left out returned
-  spaces can name a space whose project is alive, so the operator compares it with the restored database and
-  takes such an id out of a copy, or stops and asks the owner of the product where the ids cannot tell.
+- Before the replay the runbook checks the ledger against the restored database, because it can name a space
+  whose project is alive. Where a handover after the snapshot cannot be ruled out, the operator stops and asks
+  the owner of the product. Only from a ledger written before the backup script left out returned spaces does
+  the operator take an id out, in a copy.
 - Key import takes only the newest key dump, which the operator selects explicitly. It never searches
   older snapshots, decrypts or rewraps.
   - The checksums of both artifacts are verified first. The cluster's superuser, which restores the
