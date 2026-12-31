@@ -158,6 +158,32 @@ final class MacWorkspaceTests: XCTestCase {
         XCTAssertNil(window.finding)
     }
 
+    func testGoingToAnotherPaneEndsTheSearch() {
+        let window = window(.inbox)
+        window.addSplit()
+        window.find()
+        window.focusPane(steps: 1)
+        XCTAssertNil(window.finding)
+    }
+
+    func testAStoredWindowKeepsItsFrontPaneAndWorkspaceWhenEarlierOnesCannotBeRead() throws {
+        let window = window(.inbox)
+        window.addSplit()
+        window.open(.trash)
+        let data = try JSONEncoder().encode(window.snapshot)
+        var stored = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var workspace = try XCTUnwrap((stored["workspaces"] as? [[String: Any]])?.first)
+        let panes = try XCTUnwrap(workspace["panes"] as? [[String: Any]])
+        workspace["panes"] = [["unread": true]] + panes
+        workspace["focused"] = 2
+        stored["workspaces"] = [["unread": true], workspace]
+        stored["activeWorkspace"] = 1
+        let read = try JSONDecoder().decode(
+            MacWindowSnapshot.self, from: JSONSerialization.data(withJSONObject: stored)
+        )
+        XCTAssertEqual(MacWindowModel(shell: nil, snapshot: read).current.destination, .trash)
+    }
+
     func testASearchReadsThePeekWhileOneIsOpen() {
         let window = window(.inbox)
         let pane = window.focusedPaneId

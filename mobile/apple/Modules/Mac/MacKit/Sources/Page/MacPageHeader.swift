@@ -85,6 +85,7 @@ private struct MacPanelMoves: View {
 
     @ObservedObject var context: MacPageContext
     let navigator: MacNavigator
+    @ObservedObject private var shortcuts = MacShortcutStore.shared
 
     var body: some View {
         if context.canGoBack {
@@ -94,14 +95,19 @@ private struct MacPanelMoves: View {
         }
         if !context.steps.isEmpty {
             Button { navigator.step(-1) } label: { Image(systemName: "chevron.up") }
-                .macHelp(Text("header.previous", bundle: .module))
+                .macHelp(help(String(localized: "header.previous", bundle: .module), .previousInPeek))
                 .disabled(!context.steps.contains(-1))
                 .accessibilityIdentifier(MacKitIdentifiers.peekPrevious)
             Button { navigator.step(1) } label: { Image(systemName: "chevron.down") }
-                .macHelp(Text("header.next", bundle: .module))
+                .macHelp(help(String(localized: "header.next", bundle: .module), .nextInPeek))
                 .disabled(!context.steps.contains(1))
                 .accessibilityIdentifier(MacKitIdentifiers.peekNext)
         }
+    }
+
+    /// `title` with the keys the person has given the command, if any.
+    private func help(_ title: String, _ action: MacAppAction) -> Text {
+        Text(verbatim: shortcuts.shortcut(action).map { "\(title) (\($0.display))" } ?? title)
     }
 }
 

@@ -65,6 +65,19 @@ public struct MacWindowSnapshot: Codable, Equatable {
 
         let panes: [Pane]
         let focused: Int
+
+        init(panes: [Pane], focused: Int) {
+            self.panes = panes
+            self.focused = focused
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let stored = try container.decode(MacLossyList<Pane>.self, forKey: .panes)
+            let current = try container.decode(Int.self, forKey: .focused)
+            panes = stored.values
+            focused = stored.elements.prefix(max(current, 0)).compactMap(\.self).count
+        }
     }
 
     /// The window's frame as `NSWindow.frameDescriptor` writes it.
@@ -98,8 +111,10 @@ public struct MacWindowSnapshot: Codable, Equatable {
         frame = try container.decodeIfPresent(String.self, forKey: .frame)
         isSempOpen = try container.decode(Bool.self, forKey: .isSempOpen)
         if container.contains(.workspaces) {
-            workspaces = try container.decode(MacLossyList<Workspace>.self, forKey: .workspaces).values
-            activeWorkspace = try container.decode(Int.self, forKey: .activeWorkspace)
+            let stored = try container.decode(MacLossyList<Workspace>.self, forKey: .workspaces)
+            let current = try container.decode(Int.self, forKey: .activeWorkspace)
+            workspaces = stored.values
+            activeWorkspace = stored.elements.prefix(max(current, 0)).compactMap(\.self).count
         } else {
             let stored = try container.decode(MacLossyList<Tab>.self, forKey: .tabs)
             let current = try container.decode(Int.self, forKey: .active)

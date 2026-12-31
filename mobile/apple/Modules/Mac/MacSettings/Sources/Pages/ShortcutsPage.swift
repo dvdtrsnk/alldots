@@ -99,7 +99,13 @@ struct ShortcutsPage: View {
         case .workspace(let number): String(localized: "shortcuts.action.workspace \(number)", bundle: .module)
         case .split(let number): String(localized: "shortcuts.action.split \(number)", bundle: .module)
         case .area(let number): String(localized: "shortcuts.action.area \(number)", bundle: .module)
-        default: title(ofKey: "shortcuts.action.\(action.key)")
+        case .newTab, .reopenTab, .closeTab, .newWorkspace, .closeWorkspace, .newWindow, .closeWindow,
+            .newTask, .newEvent, .newProject, .newCapture, .newMessage, .find, .findNext, .findPrevious,
+            .toggleSidebar, .toggleSemp, .zoomIn, .zoomOut, .zoomReset, .nextTab, .previousTab, .pinTab,
+            .nextWorkspace, .previousWorkspace, .addSplit, .closeSplit, .nextSplit, .previousSplit,
+            .moveTabLeft, .moveTabRight, .growSplit, .shrinkSplit, .equalizeSplits, .back, .forward,
+            .previousInPeek, .nextInPeek, .search, .today:
+            title(ofKey: "shortcuts.action.\(action.key)")
         }
     }
 }
