@@ -178,4 +178,58 @@ class ItemPageSaveTest : MainDispatcherTest() {
         assertEquals(ready("theirs", "e2"), vm.state.value.page)
         vm.close()
     }
+
+    @Test fun `only the last save given is shown and an earlier failed draft is not sent again`() =
+        runTest(dispatcher) {
+            val vm = open()
+            val answers = List(2) { CompletableDeferred<RepositoryResult<PageWrite>>() }
+            fake.replacePageAnswer = { answers[fake.pageReplacements.size - 1].await() }
+            send(vm, DRAFT)
+            send(vm, ItemAction.Page.Save("more", "e0", "shown"))
+            answers[0].complete(failure(FailureKind.UNAVAILABLE))
+            runCurrent()
+            assertEquals(PageStatus.SAVING, vm.state.value.page.status)
+            answers[1].complete(RepositoryResult.Content(PageWrite.Saved("e1")))
+            runCurrent()
+            assertEquals(ready("more", "e1"), vm.state.value.page)
+            serves("theirs", "e2")
+            send(vm, ItemAction.Page.Reload)
+            assertEquals(ready("theirs", "e2"), vm.state.value.page)
+            assertEquals(2, fake.pageReplacements.size)
+            vm.close()
+        }
+
+    @Test fun `loading the page again waits for a running save`() = runTest(dispatcher) {
+        listOf(ItemAction.Page.Reload, ItemAction.Retry).forEach { again ->
+            val vm = open()
+            val write = CompletableDeferred<Unit>()
+            fake.replacePageAnswer = {
+                write.await()
+                RepositoryResult.Content(PageWrite.Saved("e1"))
+            }
+            send(vm, DRAFT)
+            serves("older", "e0")
+            send(vm, again)
+            assertEquals(false, vm.state.value.page.status == PageStatus.READY, "$again")
+            write.complete(Unit)
+            runCurrent()
+            assertEquals(ready("mine", "e1"), vm.state.value.page, "$again")
+            vm.close()
+        }
+    }
+
+    @Test fun `a save answered after the screen closed changes nothing`() = runTest(dispatcher) {
+        val vm = open()
+        val write = CompletableDeferred<Unit>()
+        fake.replacePageAnswer = {
+            write.await()
+            RepositoryResult.Content(PageWrite.Saved("e1"))
+        }
+        send(vm, DRAFT)
+        vm.close()
+        val closed = vm.state.value
+        write.complete(Unit)
+        runCurrent()
+        assertEquals(closed, vm.state.value)
+    }
 }

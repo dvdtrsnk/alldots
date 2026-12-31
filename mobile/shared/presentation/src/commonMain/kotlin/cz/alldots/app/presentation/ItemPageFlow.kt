@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,7 +19,8 @@ import kotlinx.coroutines.sync.withLock
  * from, whatever the page shows by then, so what was written elsewhere in the meantime is merged with the draft or
  * refuses it, and is not overwritten.
  *
- * Saves run one after another in a scope of their own, which closing the ViewModel does not cancel.
+ * Saves run one after another in a scope of their own, which closing the ViewModel does not cancel; once it is closed
+ * their answers change nothing. Only the answer of the last save given is shown.
  */
 internal class ItemPageFlow(
     private val host: FlowHost<ItemState, ItemEffect>,
@@ -59,9 +61,14 @@ internal class ItemPageFlow(
      * reread took the place of the item's first read, is loaded.
      */
     fun reread() {
-        if (host.state.page.status == PageStatus.LOADING && job?.isActive != true) return load()
-        if (saves > 0) missed = true
-        if (host.state.page.status != PageStatus.READY) return
+        when {
+            host.state.page.status == PageStatus.LOADING && job?.isActive != true -> load()
+            saves > 0 -> missed = true
+            host.state.page.status == PageStatus.READY -> readBehind()
+        }
+    }
+
+    private fun readBehind() {
         job?.cancel()
         job = host.scope.launch {
             val answered = answer { reads.page(itemId) }
@@ -97,7 +104,8 @@ internal class ItemPageFlow(
             writing.withLock {
                 val answered = answer { writes.replacePage(itemId, draft.markdown, draft.version, draft.base) }
                 saves--
-                saved(draft, answered)
+                // A save that waits holds the newer draft, and its answer is the one to show.
+                if (saves == 0 && host.scope.isActive) saved(draft, answered)
             }
         }
     }
@@ -121,7 +129,7 @@ internal class ItemPageFlow(
                 }
             }
         }
-        if (missed && saves == 0 && host.state.page.status == PageStatus.READY) {
+        if (missed && host.state.page.status == PageStatus.READY) {
             missed = false
             reread()
         }

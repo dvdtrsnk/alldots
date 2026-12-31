@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -69,6 +70,13 @@ class MergedCollectionWritesTest {
         val request: String? = null,
         val body: String? = null,
     )
+
+    @Test
+    fun aPageIsKeptOnlyWhereTheDeviceKeepsTheOfflineSet() = runTest {
+        val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+        assertTrue(world(offline = OfflineLayer(store, backgroundScope)).writes.keepsPages)
+        assertFalse(world().writes.keepsPages)
+    }
 
     @Test fun `the answer of a write names its projects as a list does`() = runTest {
         val space = Tenant.Space("s1") as Tenant
