@@ -63,9 +63,9 @@ private extension MacTabItem {
         }
     }
 
-    /// The front tab of a pane the person does not work in is marked as one under the pointer.
     /// The tab in front of the pane that has the keyboard.
     var isRaised: Bool { item.isActive && !item.isDimmed }
+    /// The front tab of a pane the person does not work in is marked as one under the pointer.
     var isLit: Bool { item.isDimmed && item.isActive || isHovering && !item.isActive }
 
     var showsClose: Bool { isHovering && !item.isPinned && (width >= 70 || item.isActive) }

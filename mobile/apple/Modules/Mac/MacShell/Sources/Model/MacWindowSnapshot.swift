@@ -180,14 +180,18 @@ extension MacWindowModel {
         return MacPane(tabs: tabs, active: before, share: stored.share > 0 ? stored.share : 1)
     }
 
+    private static func workspace(_ stored: MacWindowSnapshot.Workspace) -> MacWorkspace? {
+        let kept = stored.panes.prefix(MacWorkspace.paneLimit)
+        let panes = kept.compactMap(pane)
+        guard !panes.isEmpty else { return nil }
+        let before = kept.prefix(max(stored.focused, 0)).count { pane($0) != nil }
+        return MacWorkspace(panes: panes, focused: before)
+    }
+
     /// The window `snapshot` was made of; a tab without a page left is dropped, as are a pane without a tab and a
     /// workspace without a pane, and a window without a workspace opens on the start page.
     public convenience init(shell: MacShellModel?, snapshot: MacWindowSnapshot) {
-        let workspaces = snapshot.workspaces.compactMap { stored -> MacWorkspace? in
-            let panes = stored.panes.prefix(MacWorkspace.paneLimit).compactMap(Self.pane)
-            guard !panes.isEmpty else { return nil }
-            return MacWorkspace(panes: panes, focused: stored.focused)
-        }
+        let workspaces = snapshot.workspaces.compactMap(Self.workspace)
         guard !workspaces.isEmpty else {
             self.init(shell: shell)
             return
@@ -195,7 +199,9 @@ extension MacWindowModel {
         self.init(
             shell: shell,
             workspaces: workspaces,
-            active: snapshot.activeWorkspace,
+            // The workspaces dropped before the active one move it forward.
+            active: snapshot.workspaces.prefix(max(snapshot.activeWorkspace, 0))
+                .count { Self.workspace($0) != nil },
             panel: snapshot.isSempOpen ? MacPageStack(MacPageEntry(.semp(), placement: .panel)) : nil,
             isPanelOpen: snapshot.isSempOpen
         )

@@ -24,6 +24,8 @@ public struct MacShellView: View {
     @State private var isFullScreen = false
     /// Whether the Semp panel is still in sight: it keeps its page while it slides out.
     @State private var isPanelOnScreen = false
+    /// The hosting views of the pages of the panes, so that a tab moved between panes keeps its page.
+    @State private var pageViews = MacPageViews()
 
     // MARK: - Init
     public init(window: MacWindowModel, shell: MacShellModel) {
@@ -193,7 +195,7 @@ private extension MacShellView {
                 let index = shown.firstIndex { $0.id == pane.id }
                 let leading = index.map { $0 == 0 ? sidebarCover : 0 } ?? sidebarCover
                 MacPaneView(
-                    window: window, preferences: preferences, pane: pane,
+                    window: window, preferences: preferences, pane: pane, pageViews: pageViews,
                     width: index.map { widths[$0] + leading } ?? width, leading: leading, isShown: index != nil,
                     hidesPeek: window.isSempOpen && !layout.panelIsInline
                 ) { place($0) }
@@ -210,6 +212,7 @@ private extension MacShellView {
         }
         .frame(width: max(width, 0), alignment: .leading)
         .frame(maxHeight: .infinity)
+        .onChange(of: shared, initial: true) { _, shared in window.paneAreaWidth = shared }
     }
 
     /// The Semp panel stays mounted while it is closed, so an answer goes on arriving and a draft is kept. Its page

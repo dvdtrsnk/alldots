@@ -5349,7 +5349,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zavřít pracovní plochu"
+            "value" : "Zavřít prostor"
           }
         },
         "en" : {
@@ -5621,7 +5621,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nová pracovní plocha"
+            "value" : "Nový prostor"
           }
         },
         "en" : {
@@ -5689,7 +5689,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Další pracovní plocha"
+            "value" : "Další prostor"
           }
         },
         "en" : {
@@ -5774,7 +5774,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Předchozí pracovní plocha"
+            "value" : "Předchozí prostor"
           }
         },
         "en" : {
@@ -5927,7 +5927,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pracovní plocha %lld"
+            "value" : "Prostor %lld"
           }
         },
         "en" : {
@@ -6182,7 +6182,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pracovní plochy"
+            "value" : "Prostory"
           }
         },
         "en" : {

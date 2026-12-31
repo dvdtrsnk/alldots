@@ -19,6 +19,8 @@ struct MacPagesHost<Page: View>: NSViewRepresentable {
     let entry: MacPageEntry?
     /// The pages to keep; a page that is not among them is let go.
     let keep: Set<UUID>
+    /// The views of the pages, shared by the places a page can move between; nil for a place of its own.
+    var views: MacPageViews?
     /// The bars over the place, which its pages scroll under.
     var bars: MacBarInsets
     /// What two fingers moved to the side do; nil for a direction with nothing there.
@@ -28,12 +30,12 @@ struct MacPagesHost<Page: View>: NSViewRepresentable {
     /// Told when the person clicks into the pages.
     var clicked: (@MainActor () -> Void)?
     /// Gives the view of the pages once it is made.
-    var made: (@MainActor (NSView) -> Void)?
+    var made: (@MainActor (MacPagesView) -> Void)?
     @ViewBuilder let page: (MacPageEntry) -> Page
 
     // MARK: - NSViewRepresentable
     func makeNSView(context: Context) -> MacPagesView {
-        let view = MacPagesView()
+        let view = views.map { MacPagesView(views: $0) } ?? MacPagesView()
         made?(view)
         return view
     }
@@ -61,19 +63,36 @@ extension MacPagesHost: Animatable {
     }
 }
 
-/// The pages of one place. Only the one in front is laid out, so resizing the window costs one page.
-final class MacPagesView: NSView {
+/// The views of pages that are mounted, each with what had the keyboard when it went behind. A view lies in the place
+/// that showed it last; a place that shows it takes it over with everything it holds.
+@MainActor
+final class MacPageViews {
 
-    // MARK: - Page
-    private struct Mounted {
+    fileprivate struct Mounted {
 
         let view: NSView
-        /// What had the keyboard when the page went behind.
+        /// What had the keyboard when the page went behind, or when its pane lost it to another.
         weak var responder: NSResponder?
     }
 
+    fileprivate var pages: [UUID: Mounted] = [:]
+    /// The pages in front of some place, which are not let go.
+    fileprivate var fronts: [ObjectIdentifier: UUID] = [:]
+
+    fileprivate func letGo(of keep: Set<UUID>) {
+        let kept = keep.union(fronts.values)
+        for (id, page) in pages where !kept.contains(id) {
+            page.view.removeFromSuperview()
+            pages[id] = nil
+        }
+    }
+}
+
+/// The pages of one place. Only the one in front is laid out, so resizing the window costs one page.
+final class MacPagesView: NSView {
+
     // MARK: - Properties
-    private var pages: [UUID: Mounted] = [:]
+    private let views: MacPageViews
     private var front: UUID?
     var bars = MacBarInsets() {
         didSet { if bars != oldValue { needsLayout = true } }
@@ -84,21 +103,36 @@ final class MacPagesView: NSView {
     private var monitor: Any?
     private var clicks: Any?
     var clicked: (@MainActor () -> Void)? { didSet { followClicks() } }
-    /// The text that had the keyboard when the pages lost it to another pane.
-    private weak var keyboardBefore: NSResponder?
     var holdsKeyboard = true { didSet { if holdsKeyboard != oldValue { passKeyboard() } } }
+    /// Whether a page is in front here.
+    var showsPage: Bool { front != nil }
+
+    // MARK: - Init
+    convenience init() { self.init(views: MacPageViews()) }
+
+    init(views: MacPageViews) {
+        self.views = views
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// The view of the page `id` while it lies here; another place may have taken it over.
+    private func view(of id: UUID?) -> NSView? {
+        guard let id, let view = views.pages[id]?.view, view.superview === self else { return nil }
+        return view
+    }
 
     // MARK: - Methods
     func show(_ entry: MacPageEntry?, keep: Set<UUID>, make: (MacPageEntry) -> NSView) {
-        if entry?.id != front {
+        if entry?.id != front || (front != nil && view(of: front) == nil) {
             hideFront()
             front = entry?.id
             if let entry { bringForward(entry, make: make) }
         }
-        for (id, page) in pages where id != front && !keep.contains(id) {
-            page.view.removeFromSuperview()
-            pages[id] = nil
-        }
+        views.fronts[ObjectIdentifier(self)] = front
+        views.letGo(of: keep)
     }
 
     // MARK: - NSView
@@ -111,7 +145,7 @@ final class MacPagesView: NSView {
     override func layout() {
         super.layout()
         // A place that is closing has no width; its page keeps the layout it had.
-        guard bounds.width > 1, bounds.height > 1, let front, let view = pages[front]?.view else { return }
+        guard bounds.width > 1, bounds.height > 1, let view = view(of: front) else { return }
         place(view)
     }
 
@@ -136,6 +170,7 @@ final class MacPagesView: NSView {
         if window == nil {
             endSwipe(goes: false)
             stopFollowingClicks()
+            views.fronts[ObjectIdentifier(self)] = nil
         }
     }
 
@@ -173,9 +208,12 @@ final class MacPagesView: NSView {
         guard let window else { return }
         if holdsKeyboard {
             // A click that brought the pane to the front has put the keyboard where it was aimed.
-            if window.firstResponder === window, let keyboardBefore { window.makeFirstResponder(keyboardBefore) }
+            guard window.firstResponder === window, let front, view(of: front) != nil,
+                  let responder = views.pages[front]?.responder
+            else { return }
+            window.makeFirstResponder(responder)
         } else if let owner = window.keyboardOwner, owner.isDescendant(of: self) {
-            keyboardBefore = owner
+            if let front { views.pages[front]?.responder = owner }
             window.makeFirstResponder(nil)
         }
     }
@@ -247,16 +285,17 @@ final class MacPagesView: NSView {
 
     // MARK: - Private
     private func hideFront() {
-        guard let front, let page = pages[front] else { return }
-        if let owner = window?.keyboardOwner, owner.isDescendant(of: page.view) {
-            pages[front]?.responder = owner
+        guard let front, let view = view(of: front) else { return }
+        if let owner = window?.keyboardOwner, owner.isDescendant(of: view) {
+            views.pages[front]?.responder = owner
             window?.makeFirstResponder(nil)
         }
-        page.view.isHidden = true
+        view.isHidden = true
     }
 
     private func bringForward(_ entry: MacPageEntry, make: (MacPageEntry) -> NSView) {
-        if let page = pages[entry.id] {
+        if let page = views.pages[entry.id] {
+            if page.view.superview !== self { addSubview(page.view) }
             if bounds.width > 1, bounds.height > 1 { place(page.view) }
             page.view.isHidden = false
             if let responder = page.responder { window?.makeFirstResponder(responder) }
@@ -264,7 +303,7 @@ final class MacPagesView: NSView {
             let view = make(entry)
             addSubview(view)
             place(view)
-            pages[entry.id] = Mounted(view: view)
+            views.pages[entry.id] = MacPageViews.Mounted(view: view)
         }
         needsLayout = true
     }

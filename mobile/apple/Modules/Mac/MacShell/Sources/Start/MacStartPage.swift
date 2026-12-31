@@ -9,6 +9,7 @@ struct MacStartPage: View {
     let window: MacWindowModel
     let shell: MacShellModel
     @ObservedObject private var recents: MacRecents
+    @ObservedObject private var shortcuts = MacShortcutStore.shared
     @ObservedObject private var overview: ScreenStore<OverviewState, OverviewAction, OverviewTarget>
 
     // MARK: - Init
@@ -58,7 +59,9 @@ private extension MacStartPage {
                 Image(systemName: "magnifyingglass")
                 Text("search.prompt", bundle: .module)
                 Spacer()
-                Text(verbatim: "⌘K").foregroundStyle(.tertiary)
+                if let keys = shortcuts.shortcut(.search)?.display {
+                    Text(verbatim: keys).foregroundStyle(.tertiary)
+                }
             }
             .font(.system(size: 14))
             .foregroundStyle(.secondary)

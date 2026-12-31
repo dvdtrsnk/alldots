@@ -183,11 +183,12 @@ extension MacWindowModel {
     public func resizeFocusedPane(by step: Double) {
         guard isSplit else { return }
         let index = activeWorkspace.focusedIndex
+        let minimum = paneAreaWidth > 0 ? MacWorkspace.paneMinimum / paneAreaWidth : 0
         // The last pane has its edge before it.
         if index == panes.count - 1 {
-            resize(edgeAfter: index - 1, by: -step, minimum: 0.15)
+            resize(edgeAfter: index - 1, by: -step, minimum: minimum)
         } else {
-            resize(edgeAfter: index, by: step, minimum: 0.15)
+            resize(edgeAfter: index, by: step, minimum: minimum)
         }
     }
 

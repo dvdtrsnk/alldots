@@ -40,6 +40,11 @@ final class ShortcutRecorderTests: XCTestCase {
         XCTAssertFalse(recorder.takes(try key(2, "d", .command), in: store), "Nothing is recorded any more")
     }
 
+    func testEveryCommandHasItsNameInTheSettings() {
+        let unnamed = MacAppAction.all.filter { ShortcutsPage.title(of: $0).hasPrefix("shortcuts.action.") }
+        XCTAssertEqual(unnamed, [])
+    }
+
     private func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,

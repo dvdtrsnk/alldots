@@ -1,3 +1,4 @@
+import AppKit
 import MacKit
 @testable import MacShell
 import XCTest
@@ -103,6 +104,82 @@ final class MacWorkspaceTests: XCTestCase {
         assert(back, shares: [0.7, 0.3])
         XCTAssertEqual(back.current.destination, .inbox)
         XCTAssertEqual(back.workspaces.count, 2)
+    }
+
+    func testAWorkspaceMovesAlongTheRowOrIntoAWindowOfItsOwn() {
+        let window = window(.inbox)
+        window.newWorkspace()
+        window.open(.trash)
+        window.moveWorkspace(window.activeWorkspaceId, to: 0)
+        XCTAssertEqual(window.workspaces.map(\.panes[0].activeTab.pages.current.destination), [.trash, .inbox])
+        var opened: MacWindowModel?
+        window.openWindow = { opened = $0 }
+        window.moveWorkspaceToNewWindow(window.activeWorkspaceId)
+        XCTAssertEqual(opened?.current.destination, .trash)
+        XCTAssertEqual(window.current.destination, .inbox)
+        XCTAssertEqual(window.workspaces.count, 1)
+    }
+
+    func testADraggedTabJoinsThePaneUnderItOrLeavesForAWindowOfItsOwn() {
+        let window = window(.inbox)
+        window.addSplit()
+        window.newTab(.trash)
+        let host = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .titled, backing: .buffered,
+            defer: true
+        )
+        host.isReleasedWhenClosed = false
+        for (index, pane) in window.panes.enumerated() {
+            let view = NSView(frame: NSRect(x: index * 200, y: 0, width: 200, height: 300))
+            host.contentView?.addSubview(view)
+            window.paneViews[pane.id] = { view }
+        }
+        var opened: MacWindowModel?
+        window.openWindow = { opened = $0 }
+        window.drop(window.activeTabId, isOutside: false, at: NSPoint(x: 50, y: 100))
+        XCTAssertEqual(window.panes.map(\.tabs.count), [2, 1])
+        window.drop(window.activeTabId, isOutside: true, at: NSPoint(x: 900, y: 100))
+        XCTAssertEqual(opened?.current.destination, .trash)
+        XCTAssertEqual(window.panes.map(\.tabs.count), [1, 1])
+    }
+
+    func testTheKeyboardNarrowsAPaneNoFurtherThanADragDoes() {
+        let window = window(.inbox)
+        window.addSplit()
+        window.paneAreaWidth = 1200
+        for _ in 0..<20 { window.resizeFocusedPane(by: -0.05) }
+        assert(window, shares: [1 - 280.0 / 1200, 280.0 / 1200])
+    }
+
+    func testAWindowThatClosesEndsItsSearch() {
+        let window = window(.inbox)
+        window.find()
+        window.retire()
+        XCTAssertNil(window.finding)
+    }
+
+    func testASearchReadsThePeekWhileOneIsOpen() {
+        let window = window(.inbox)
+        let pane = window.focusedPaneId
+        let page = NSView()
+        let peek = MacPagesView()
+        window.paneViews[pane] = { page }
+        window.peekViews[pane] = { peek }
+        XCTAssertIdentical(window.searched(in: pane), page)
+        peek.show(MacPageEntry(.trash, placement: .peek), keep: []) { _ in NSView() }
+        XCTAssertIdentical(window.searched(in: pane), peek)
+    }
+
+    func testTheWorkspaceInFrontStaysInFrontWhenOneBeforeItCannotBeRead() {
+        let window = window(.inbox)
+        window.newWorkspace()
+        window.open(.trash)
+        let snapshot = window.snapshot
+        let unreadable = MacWindowSnapshot.Workspace(panes: [], focused: 0)
+        let stored = MacWindowSnapshot(
+            frame: nil, workspaces: [unreadable] + snapshot.workspaces, activeWorkspace: 2, isSempOpen: false
+        )
+        XCTAssertEqual(MacWindowModel(shell: nil, snapshot: stored).current.destination, .trash)
     }
 
     // MARK: - Helpers

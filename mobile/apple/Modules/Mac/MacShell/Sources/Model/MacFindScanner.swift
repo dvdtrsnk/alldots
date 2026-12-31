@@ -45,21 +45,6 @@ enum MacFindScanner {
         return scan.matches.sorted { $1.place.isAfter($0.place) }
     }
 
-    /// SwiftUI builds what it tells accessibility only once an assistive app asks the app for it, so the search asks
-    /// the way such an app does. Returns what takes the request back, which leaves alone one that was there before.
-    static func listen() -> () -> Void {
-        // AppKit has no replacement for setting this attribute, so the message is sent by its name.
-        let app: AnyObject = NSApp
-        let name = "AXEnhancedUserInterface" as NSString
-        let read = NSSelectorFromString("accessibilityAttributeValue:")
-        let write = NSSelectorFromString("accessibilitySetValue:forAttribute:")
-        guard app.responds(to: read), app.responds(to: write),
-              (app.perform(read, with: name)?.takeUnretainedValue() as? Bool) != true
-        else { return {} }
-        _ = app.perform(write, with: NSNumber(value: true), with: name)
-        return { _ = app.perform(write, with: NSNumber(value: false), with: name) }
-    }
-
     /// Shows the next screen of `scroll`; false when it is at its end.
     static func pageDown(_ scroll: NSScrollView) -> Bool {
         guard let document = scroll.documentView else { return false }
@@ -106,9 +91,15 @@ enum MacFindScanner {
                 add(text)
                 return
             }
+            // What a password field hides is not searched, or the number of matches would tell it.
+            if view is NSSecureTextField {
+                covered.append(wholeFrame(view))
+                return
+            }
             if let field = view as? NSTextField {
                 if contains(field.stringValue) { add(field) }
-                covered.append(screenFrame(field))
+                // The whole field: its cell is told to accessibility also while it is scrolled out of sight.
+                covered.append(wholeFrame(field))
                 return
             }
             if view is WKWebView { return }
@@ -220,6 +211,10 @@ enum MacFindScanner {
         private func screenFrame(_ view: NSView) -> NSRect {
             // The visible rect of a view that does not clip reaches beyond its bounds.
             window.convertToScreen(view.convert(view.visibleRect.intersection(view.bounds), to: nil))
+        }
+
+        private func wholeFrame(_ view: NSView) -> NSRect {
+            window.convertToScreen(view.convert(view.bounds, to: nil))
         }
 
         private func scrollView(around element: AnyObject) -> NSScrollView? {

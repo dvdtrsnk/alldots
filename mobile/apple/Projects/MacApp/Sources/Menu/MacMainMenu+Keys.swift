@@ -37,7 +37,9 @@ extension MacMainMenu {
         return true
     }
 
-    /// Does what `action` stands for in the window of `model`.
+    // One case for each command is long but no tangle.
+    // swiftlint:disable cyclomatic_complexity
+    /// Does what `action` stands for in the window of `model`. A new command does not compile until it has a case.
     func perform(_ action: MacAppAction, on model: MacWindowModel) {
         switch action {
         case .tab(let number): model.selectTab(number: number)
@@ -46,42 +48,47 @@ extension MacMainMenu {
         case .area(let number):
             let areas = MacShellPlaces.areas(composition.shell)
             if areas.indices.contains(number - 1) { model.open(areas[number - 1].destination) }
-        default:
-            if let command = Self.windowCommands[action] { return command(model) }
-            appCommands(model)[action]?()
+        case .newTab: model.newTab()
+        case .reopenTab: model.reopenTab()
+        case .closeTab: model.closeFront()
+        case .newWorkspace: model.newWorkspace()
+        case .closeWorkspace: model.closeActiveWorkspace()
+        case .newWindow: windows.open()
+        case .closeWindow: model.nativeWindow()?.performClose(nil)
+        case .newTask: model.create(MacCreation.task.what)
+        case .newEvent: model.create(MacCreation.event.what)
+        case .newProject: model.create(MacCreation.project.what)
+        case .newCapture: model.create(MacCreation.capture.what)
+        case .newMessage: model.create(MacCreation.mail.what)
+        case .find: model.find()
+        case .findNext: model.findNext()
+        case .findPrevious: model.findPrevious()
+        case .toggleSidebar: composition.preferences.isSidebarHidden.toggle()
+        case .toggleSemp: model.toggleSemp()
+        case .zoomIn: composition.preferences.zoomIn()
+        case .zoomOut: composition.preferences.zoomOut()
+        case .zoomReset: composition.preferences.zoomReset()
+        case .nextTab: model.selectTab(steps: 1)
+        case .previousTab: model.selectTab(steps: -1)
+        case .pinTab: model.togglePinOfActiveTab()
+        case .nextWorkspace: model.selectWorkspace(steps: 1)
+        case .previousWorkspace: model.selectWorkspace(steps: -1)
+        case .addSplit: model.addSplit()
+        case .closeSplit: model.closeSplit()
+        case .nextSplit: model.focusPane(steps: 1)
+        case .previousSplit: model.focusPane(steps: -1)
+        case .moveTabLeft: model.moveActiveTab(panes: -1)
+        case .moveTabRight: model.moveActiveTab(panes: 1)
+        case .growSplit: model.resizeFocusedPane(by: 0.05)
+        case .shrinkSplit: model.resizeFocusedPane(by: -0.05)
+        case .equalizeSplits: model.equalizeSplits()
+        case .back: model.goBack()
+        case .forward: model.goForward()
+        case .previousInPeek: model.stepPeek(-1)
+        case .nextInPeek: model.stepPeek(1)
+        case .search: model.toggleSearch()
+        case .today: model.open(.journal())
         }
     }
-
-    /// The actions that only the window's model takes part in.
-    static let windowCommands: [MacAppAction: @MainActor (MacWindowModel) -> Void] = [
-        .newTab: { $0.newTab() }, .reopenTab: { $0.reopenTab() }, .closeTab: { $0.closeFront() },
-        .nextTab: { $0.selectTab(steps: 1) }, .previousTab: { $0.selectTab(steps: -1) },
-        .pinTab: { $0.togglePinOfActiveTab() },
-        .newWorkspace: { $0.newWorkspace() }, .closeWorkspace: { $0.closeActiveWorkspace() },
-        .nextWorkspace: { $0.selectWorkspace(steps: 1) }, .previousWorkspace: { $0.selectWorkspace(steps: -1) },
-        .addSplit: { $0.addSplit() }, .closeSplit: { $0.closeSplit() },
-        .nextSplit: { $0.focusPane(steps: 1) }, .previousSplit: { $0.focusPane(steps: -1) },
-        .moveTabLeft: { $0.moveActiveTab(panes: -1) }, .moveTabRight: { $0.moveActiveTab(panes: 1) },
-        .growSplit: { $0.resizeFocusedPane(by: 0.05) }, .shrinkSplit: { $0.resizeFocusedPane(by: -0.05) },
-        .equalizeSplits: { $0.equalizeSplits() },
-        .newTask: { $0.create(MacCreation.task.what) }, .newEvent: { $0.create(MacCreation.event.what) },
-        .newProject: { $0.create(MacCreation.project.what) }, .newCapture: { $0.create(MacCreation.capture.what) },
-        .newMessage: { $0.create(MacCreation.mail.what) },
-        .find: { $0.find() }, .findNext: { $0.findNext() }, .findPrevious: { $0.findPrevious() },
-        .toggleSemp: { $0.toggleSemp() }, .back: { $0.goBack() }, .forward: { $0.goForward() },
-        .previousInPeek: { $0.stepPeek(-1) }, .nextInPeek: { $0.stepPeek(1) },
-        .search: { $0.toggleSearch() }, .today: { $0.open(.journal()) },
-        .closeWindow: { $0.nativeWindow()?.performClose(nil) }
-    ]
-
-    /// The actions that change the app around the window.
-    func appCommands(_ model: MacWindowModel) -> [MacAppAction: () -> Void] {
-        let preferences = composition.preferences
-        return [
-            .newWindow: { [windows] in windows.open() },
-            .toggleSidebar: { preferences.isSidebarHidden.toggle() },
-            .zoomIn: { preferences.zoomIn() }, .zoomOut: { preferences.zoomOut() },
-            .zoomReset: { preferences.zoomReset() }
-        ]
-    }
+    // swiftlint:enable cyclomatic_complexity
 }

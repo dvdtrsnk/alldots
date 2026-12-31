@@ -58,6 +58,10 @@ public final class MacWindowModel: ObservableObject {
     private var orders: Set<AnyCancellable> = []
     /// The view of the pages of each pane, where a search on the page looks.
     var paneViews: [UUID: () -> NSView?] = [:]
+    /// The view of the peek of each pane, searched instead of its page while the peek shows one.
+    var peekViews: [UUID: () -> MacPagesView?] = [:]
+    /// The width the panes of the workspace in front share, which the view tells.
+    var paneAreaWidth: CGFloat = 0
     /// Takes the answer of the person to whether the draft may go.
     var answered: (Bool) -> Void = { _ in }
     /// The quick create panel that closed itself last; what it made may still be opened.
@@ -192,6 +196,7 @@ extension MacWindowModel {
 
     /// The window closed: none of its pages is on screen any more.
     public func retire() {
+        endFind()
         for context in held { context.isActive = false }
     }
 

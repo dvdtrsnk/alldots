@@ -167,7 +167,7 @@ iPhone and iPad app; the Mac app differs in this:
   the other panes are active and covered (`MacPageContext.isCovered`): they are seen,
   and take no keys or commands. A pane without tabs closes. `MacPagesHost` keeps the pages shown last
   mounted, each in a hidden hosting view, so a tab comes back with its scroll and
-  drafts; a page behind another one keeps observing and has
+  drafts, also in another pane (`MacPageViews`); a page behind another one keeps observing and has
   `macPageIsActive == false`. Pages lie under the tab strip and the sidebar and learn of
   both from the safe area alone (`MacBarInsets`; "Bars and the safe area" in
   [`mac-design.md`](mac-design.md)). The screen models a window hands its pages come from
@@ -185,13 +185,15 @@ iPhone and iPad app; the Mac app differs in this:
   lost one goes at once. A new field that takes text is therefore marked with `holdsScreen`.
 - The keys of the app's own commands are `MacAppAction` with the person's changes in
   `MacShortcutStore`, kept on the Mac and edited in Settings › Shortcuts; the menu bar
-  is built from them. `MacMainMenu` reads by the place of the key those a national
-  keyboard writes elsewhere (digits, brackets, backslash, plus, minus) and those of
-  numbered commands, which have no items. A command of a page keeps its own keys.
+  is built from them, and whatever names a command's keys reads them there. `MacMainMenu`
+  reads by the place of the key those a national keyboard writes elsewhere (digits,
+  brackets, backslash, plus, minus) and those of numbered commands, of which only the
+  areas have menu items. A command of a page keeps its own keys.
 - Find on the page (`MacFindModel`, ⌘F unless the page has a search of its own under
-  those keys) reads the text of the focused pane's views: `NSTextView`, `NSTextField`
-  and what SwiftUI tells through accessibility. It does not read web views, so not the
-  body of a mail.
+  those keys) reads the text of the focused pane's page, or of its peek while one is
+  open: `NSTextView`, `NSTextField` and what SwiftUI tells through accessibility. It does
+  not read password fields or web views, so not the body of a mail. SwiftUI tells its
+  texts only when asked to; find and the Vim mode ask through `MacAccessibilityDemand`.
 - A command of the page in front wins over an item of the menu bar with the same
   keys. The commands of a page go with its view (`MacPageContext.removeCommands`), and they
   rest while a panel of the shell, a sheet or another window is in front; ⌘⌫ and ⌘ with an

@@ -23,6 +23,8 @@ public final class MacVimController {
     private var timer: Timer?
     private var observations: [NSObjectProtocol] = []
     private var isOn = false
+    /// Takes back the request for the texts of SwiftUI; nil while the mode is off.
+    private var stopListening: (() -> Void)?
 
     /// What the mode keeps for one window: its cursor over the elements and the text under its keyboard.
     private final class WindowState {
@@ -72,10 +74,13 @@ public final class MacVimController {
         let isOn = defaults.bool(forKey: MacVimSettings.key)
         guard isOn != self.isOn else { return }
         self.isOn = isOn
-        // SwiftUI builds its accessibility tree, which the cursor moves over, only when somebody asks for it.
-        NSApp.accessibilitySetValue(
-            isOn, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
-        )
+        // The cursor moves over the accessibility tree of SwiftUI.
+        if isOn {
+            stopListening = MacAccessibilityDemand.shared.use()
+        } else {
+            stopListening?()
+            stopListening = nil
+        }
         timer?.invalidate()
         timer = nil
         if isOn {

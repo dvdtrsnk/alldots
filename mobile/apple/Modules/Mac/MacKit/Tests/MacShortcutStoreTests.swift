@@ -18,6 +18,14 @@ final class MacShortcutStoreTests: XCTestCase {
         XCTAssertTrue(keys.allSatisfy { !MacShortcutStore.isReserved($0) })
     }
 
+    func testNoDefaultTakesTheKeysAPageHasForItsOwnCommands() {
+        // A command of a page wins over one of the app, so a default must not use these.
+        let arrows = [MacShortcut.leftArrow, MacShortcut.rightArrow, MacShortcut.upArrow, MacShortcut.downArrow]
+        let ofPages = arrows.map { MacShortcut($0, [.command, .option]) }
+            + ["n", "p", "s"].map { MacShortcut($0, [.command, .option]) }
+        XCTAssertEqual(MacAppAction.all.compactMap(\.defaultShortcut).filter(ofPages.contains), [])
+    }
+
     func testChosenKeysAreTakenFromTheirCommandAndKept() {
         let store = MacShortcutStore(defaults: defaults)
         let taken = MacShortcut("d", .command)
@@ -45,7 +53,11 @@ final class MacShortcutStoreTests: XCTestCase {
         let store = MacShortcutStore(defaults: defaults)
         let refused = [
             MacShortcut("q", .command), MacShortcut("v", .command), MacShortcut("z", [.command, .shift]),
-            MacShortcut("k", []), MacShortcut("k", .shift), MacShortcut("k", .option)
+            MacShortcut("k", []), MacShortcut("k", .shift), MacShortcut("k", .option),
+            // The keys of the menu items that cannot be changed.
+            MacShortcut("m", .command), MacShortcut("h", [.command, .option]),
+            MacShortcut("f", [.command, .control]), MacShortcut("/", [.command, .shift]),
+            MacShortcut("v", [.command, .option, .shift]), MacShortcut(";", .command), MacShortcut(":", .command)
         ]
         for keys in refused {
             XCTAssertTrue(MacShortcutStore.isReserved(keys), keys.display)

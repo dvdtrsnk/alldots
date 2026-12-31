@@ -52,7 +52,13 @@ public enum MacAppAction: Hashable, Sendable {
     public var isNumbered: Bool {
         switch self {
         case .tab, .workspace, .split, .area: true
-        default: false
+        case .newTab, .reopenTab, .closeTab, .newWorkspace, .closeWorkspace, .newWindow, .closeWindow,
+            .newTask, .newEvent, .newProject, .newCapture, .newMessage, .find, .findNext, .findPrevious,
+            .toggleSidebar, .toggleSemp, .zoomIn, .zoomOut, .zoomReset, .nextTab, .previousTab, .pinTab,
+            .nextWorkspace, .previousWorkspace, .addSplit, .closeSplit, .nextSplit, .previousSplit,
+            .moveTabLeft, .moveTabRight, .growSplit, .shrinkSplit, .equalizeSplits, .back, .forward,
+            .previousInPeek, .nextInPeek, .search, .today:
+            false
         }
     }
 
@@ -63,7 +69,13 @@ public enum MacAppAction: Hashable, Sendable {
         case .workspace(let number): "workspace\(number)"
         case .split(let number): "split\(number)"
         case .area(let number): "area\(number)"
-        default: String(describing: self)
+        case .newTab, .reopenTab, .closeTab, .newWorkspace, .closeWorkspace, .newWindow, .closeWindow,
+            .newTask, .newEvent, .newProject, .newCapture, .newMessage, .find, .findNext, .findPrevious,
+            .toggleSidebar, .toggleSemp, .zoomIn, .zoomOut, .zoomReset, .nextTab, .previousTab, .pinTab,
+            .nextWorkspace, .previousWorkspace, .addSplit, .closeSplit, .nextSplit, .previousSplit,
+            .moveTabLeft, .moveTabRight, .growSplit, .shrinkSplit, .equalizeSplits, .back, .forward,
+            .previousInPeek, .nextInPeek, .search, .today:
+            String(describing: self)
         }
     }
 
@@ -73,13 +85,14 @@ public enum MacAppAction: Hashable, Sendable {
         let command: NSEvent.ModifierFlags = .command
         let shifted: NSEvent.ModifierFlags = [.command, .shift]
         let optioned: NSEvent.ModifierFlags = [.command, .option]
+        let controlled: NSEvent.ModifierFlags = [.command, .control]
         let split: NSEvent.ModifierFlags = [.control, .shift]
         let moved: NSEvent.ModifierFlags = [.control, .option, .command]
         return switch self {
         case .newTab: MacShortcut("t", command)
         case .reopenTab: MacShortcut("t", shifted)
         case .closeTab: MacShortcut("w", command)
-        case .newWorkspace: MacShortcut("n", optioned)
+        case .newWorkspace: MacShortcut("n", controlled)
         case .closeWorkspace: MacShortcut("w", optioned)
         case .newWindow: MacShortcut("n", shifted)
         case .closeWindow: MacShortcut("w", shifted)
@@ -96,12 +109,12 @@ public enum MacAppAction: Hashable, Sendable {
         case .zoomIn: MacShortcut("+", command)
         case .zoomOut: MacShortcut("-", command)
         case .zoomReset: MacShortcut("0", command)
-        case .nextTab: MacShortcut(MacShortcut.downArrow, optioned)
-        case .previousTab: MacShortcut(MacShortcut.upArrow, optioned)
+        case .nextTab: MacShortcut(MacShortcut.downArrow, moved)
+        case .previousTab: MacShortcut(MacShortcut.upArrow, moved)
         case .pinTab: MacShortcut("d", command)
         case .tab(let number): MacShortcut("\(number)", command)
-        case .nextWorkspace: MacShortcut(MacShortcut.rightArrow, optioned)
-        case .previousWorkspace: MacShortcut(MacShortcut.leftArrow, optioned)
+        case .nextWorkspace: MacShortcut(MacShortcut.rightArrow, controlled)
+        case .previousWorkspace: MacShortcut(MacShortcut.leftArrow, controlled)
         case .workspace(let number): MacShortcut("\(number)", .control)
         case .addSplit: MacShortcut("+", split)
         case .closeSplit: MacShortcut("-", split)
@@ -115,11 +128,11 @@ public enum MacAppAction: Hashable, Sendable {
         case .equalizeSplits: MacShortcut("0", moved)
         case .back: MacShortcut("[", command)
         case .forward: MacShortcut("]", command)
-        case .previousInPeek: MacShortcut(MacShortcut.upArrow, [.command, .control])
-        case .nextInPeek: MacShortcut(MacShortcut.downArrow, [.command, .control])
+        case .previousInPeek: MacShortcut(MacShortcut.upArrow, controlled)
+        case .nextInPeek: MacShortcut(MacShortcut.downArrow, controlled)
         case .search: MacShortcut("k", command)
-        case .today: MacShortcut("t", [.command, .control])
-        case .area(let number): MacShortcut("\(number)", [.command, .control])
+        case .today: MacShortcut("t", controlled)
+        case .area(let number): MacShortcut("\(number)", controlled)
         }
     }
 }
@@ -170,10 +183,18 @@ public final class MacShortcutStore: ObservableObject {
         let modifiers = shortcut.modifiers.intersection([.command, .shift, .option, .control])
         // Without ⌘ or ⌃ a key writes a character.
         guard !modifiers.isDisjoint(with: [.command, .control]) else { return true }
-        let system = ["q", "h", "c", "v", "x", "z", "a", ","]
-        return (modifiers == .command && system.contains(shortcut.key))
-            || (modifiers == [.command, .shift] && shortcut.key == "z")
+        return systemKeys.contains(MacShortcut(shortcut.key, modifiers))
     }
+
+    /// The keys of the menu items the person cannot change.
+    private static let systemKeys: Set<MacShortcut> = Set(
+        ["q", "h", "c", "v", "x", "z", "a", ",", "m", ";", ":"].map { MacShortcut($0, .command) }
+            + ["z", "/", "?", ":"].map { MacShortcut($0, [.command, .shift]) }
+            + [
+                MacShortcut("h", [.command, .option]), MacShortcut("f", [.command, .control]),
+                MacShortcut("v", [.command, .option, .shift])
+            ]
+    )
 
     // MARK: - Writing
     /// Gives `action` the keys, or none. The keys are taken from whichever action had them.

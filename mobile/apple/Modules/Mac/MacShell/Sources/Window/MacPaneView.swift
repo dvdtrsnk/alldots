@@ -9,6 +9,7 @@ struct MacPaneView<Page: View>: View {
     @ObservedObject var window: MacWindowModel
     @ObservedObject var preferences: MacShellPreferences
     let pane: MacPane
+    let pageViews: MacPageViews
     let width: CGFloat
     /// How far the sidebar reaches over the pane.
     let leading: CGFloat
@@ -40,7 +41,7 @@ struct MacPaneView<Page: View>: View {
         let reserved = peek != nil && isInline
         ZStack(alignment: .trailing) {
             MacPagesHost(
-                entry: entry, keep: window.mounted, bars: MacBarInsets(top: top, leading: leading),
+                entry: entry, keep: window.mounted, views: pageViews, bars: MacBarInsets(top: top, leading: leading),
                 swipe: { [window] direction in entry.flatMap { window.swipeAction(direction, on: $0) } },
                 holdsKeyboard: holdsKeyboard,
                 clicked: { [window, id = pane.id] in window.focusPane(id) },
@@ -74,10 +75,11 @@ struct MacPaneView<Page: View>: View {
             )
             .zIndex(1)
             MacPagesHost(
-                entry: peek, keep: window.mounted, bars: MacBarInsets(top: top),
+                entry: peek, keep: window.mounted, views: pageViews, bars: MacBarInsets(top: top),
                 swipe: { [window] direction in peek.flatMap { window.swipeAction(direction, on: $0) } },
                 holdsKeyboard: holdsKeyboard,
                 clicked: { [window, id = pane.id] in window.focusPane(id) },
+                made: { [window, id = pane.id] view in window.peekViews[id] = { [weak view] in view } },
                 page: { page($0) }
             )
             .frame(width: width)

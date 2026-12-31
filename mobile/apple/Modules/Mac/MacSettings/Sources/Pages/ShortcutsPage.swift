@@ -88,13 +88,18 @@ struct ShortcutsPage: View {
         }
     }
 
+    /// A literal with a value in it would be looked up as its format, so the key is made before it is asked for.
+    private static func title(ofKey key: String) -> String {
+        String(localized: String.LocalizationValue(key), bundle: .module)
+    }
+
     static func title(of action: MacAppAction) -> String {
         switch action {
         case .tab(let number): String(localized: "shortcuts.action.tab \(number)", bundle: .module)
         case .workspace(let number): String(localized: "shortcuts.action.workspace \(number)", bundle: .module)
         case .split(let number): String(localized: "shortcuts.action.split \(number)", bundle: .module)
         case .area(let number): String(localized: "shortcuts.action.area \(number)", bundle: .module)
-        default: String(localized: String.LocalizationValue("shortcuts.action.\(action.key)"), bundle: .module)
+        default: title(ofKey: "shortcuts.action.\(action.key)")
         }
     }
 }
