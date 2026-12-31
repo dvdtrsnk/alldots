@@ -14,7 +14,8 @@ import TasksFeature
 /// something in front of the Podrobnosti, they count as covered and do not close the sheet for an event that is gone.
 /// The sheet of an event of a shared space has both pages in the space,
 /// and its page has no people, invitations or attendance; when the server refuses the member that page, the sheet shows
-/// its Podrobnosti alone.
+/// its Podrobnosti alone. While the recorder of the page holds a take, whichever page is in front, the sheet cannot be
+/// pulled down, and the ✕ of the page, the ✕ and the check of the Podrobnosti and an attendee's name ask first.
 struct EventSheet: View {
 
     // MARK: - Dependencies
@@ -35,6 +36,8 @@ struct EventSheet: View {
     @State private var depth: StackDepth?
     /// Whether the server refused the member the page of the event, which leaves the sheet with its Podrobnosti.
     @State private var pageRefused = false
+    /// The question about the take of the page's recorder.
+    @StateObject private var leaving = RecordingLeaveQuestion()
 
     // MARK: - Init
     init(target: ItemDetailsTarget, tab: AppTab, composition: AppComposition) {
@@ -59,7 +62,12 @@ struct EventSheet: View {
             depth = pageNavigator.map(StackDepth.init)
             composition.navigation.closeLostSpaces()
         }
-        .onChange(of: target.space) { pageRefused = false }
+        .interactiveDismissDisabled(leaving.isHeld)
+        .asksBeforeLeavingRecording(leaving)
+        .onChange(of: target.space) {
+            pageRefused = false
+            leaving.forget()
+        }
         .onChange(of: page) {
             if let pageNavigator { composition.navigation.showPages(page == .page, of: pageNavigator, in: tab) }
         }
@@ -116,22 +124,24 @@ private extension EventSheet {
                 members: { [composition, target] in composition.makeMemberPicker(in: target.space, chosen: $0) }
             ),
             router: composition.itemDetailsRouter(in: tab, space: target.space),
-            principal: switcher
+            principal: switcher,
+            askingBeforeClosing: { [leaving] in leaving.ask(then: $0) }
         )
     }
 
     var eventPage: some View {
         ManagedNavigationStack { navigator in
-            Self.meeting(target: target, tab: tab, composition: composition) {
+            Self.meeting(target: target, tab: tab, composition: composition, leaving: leaving) {
                 made.insert(.details)
                 page = .details
                 pageRefused = true
+                leaving.forget()
             }
                 // On the root and not on the stack, whose pushed screens would go.
                 .id(target.space)
                 .toolbar {
                     PlainToolbarItem(placement: .cancellationAction) {
-                        Button { dismiss() } label: { Image(systemName: "xmark") }
+                        Button { leaving.ask { dismiss() } } label: { Image(systemName: "xmark") }
                             .accessibilityLabel(Text("eventSheet.close"))
                             .accessibilityIdentifier(AppIdentifiers.eventSheetClose)
                     }
@@ -158,6 +168,7 @@ private extension EventSheet {
         target: ItemDetailsTarget,
         tab: AppTab,
         composition: AppComposition,
+        leaving: RecordingLeaveQuestion,
         pageRefused: @escaping @MainActor () -> Void
     ) -> some View {
         if let space = target.space {
@@ -169,6 +180,7 @@ private extension EventSheet {
                     composition.models.makeSpace(spaceId: space).makeRecorder(eventId: id)
                 },
                 router: composition.recordingsRouter(in: tab, space: space),
+                leaving: leaving,
                 pageRefused: pageRefused
             )
         } else {
@@ -176,6 +188,7 @@ private extension EventSheet {
                 makeModel: { [id = target.id] in composition.models.makeMeeting(eventId: id) },
                 makeRecorder: { [id = target.id] in composition.models.makeRecorder(eventId: id) },
                 router: composition.recordingsRouter(in: tab),
+                leaving: leaving,
                 pageRefused: pageRefused
             )
         }
