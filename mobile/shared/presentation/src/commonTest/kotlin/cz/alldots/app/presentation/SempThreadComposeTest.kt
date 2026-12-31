@@ -82,10 +82,12 @@ class SempThreadComposeTest : MainDispatcherTest() {
         runCurrent()
         val failed = vm.state.value.files.single()
         assertEquals(SempFilePhase.FAILED to SempFileProblem.UPLOAD, failed.phase to failed.problem)
+        assertEquals(true, vm.state.value.sendBlocked)
 
         vm.onAction(SempThreadAction.RetryFile(failed.key))
         runCurrent()
         assertEquals(SempFilePhase.READY, vm.state.value.files.single().phase)
+        assertEquals(false, vm.state.value.sendBlocked)
 
         vm.onAction(SempThreadAction.Dismiss.File(failed.key))
         assertTrue(vm.state.value.files.isEmpty())
@@ -285,6 +287,8 @@ class SempThreadComposeTest : MainDispatcherTest() {
             runCurrent()
 
             assertEquals(SempFileProblem.TOO_MANY, vm.state.value.files.first().problem)
+            assertEquals(true, vm.state.value.sendBlocked)
+            vm.onAction(SempThreadAction.Dismiss.File(failed.key))
             assertEquals(false, vm.state.value.sendBlocked)
             assertEquals(true, vm.state.value.hasSendables)
         }

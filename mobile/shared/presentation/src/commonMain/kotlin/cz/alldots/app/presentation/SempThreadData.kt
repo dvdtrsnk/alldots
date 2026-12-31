@@ -86,10 +86,10 @@ internal data class SempThreadData(
     val hasSendables: Boolean
         get() = type == SempThreadType.CHAT && (attachments.isNotEmpty() || files.any { it.upload != null })
 
-    /** Whether the next message cannot go yet, whatever it says. */
+    /** Whether the next message cannot go yet, whatever it says: a file the person attached would be left behind. */
     val sendBlocked: Boolean
         get() = locals.any { it.delivery == SempDelivery.SENDING } || type == SempThreadType.CHAT &&
-            (files.any { it.phase == SempFilePhase.UPLOADING } || attached > SEMP_MAX_CONTEXT)
+            (files.any { it.phase != SempFilePhase.READY } || attached > SEMP_MAX_CONTEXT)
 
     /** The messages a person sees: the newest page over the older pages already read. */
     val messages: List<SempMessage>
