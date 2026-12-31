@@ -15,9 +15,36 @@ struct PagePanel: View {
     // MARK: - State
     @Environment(\.spaceControls)
     private var controls
+    @Environment(\.markedPage)
+    private var markedPage
 
     // MARK: - Body
     var body: some View {
+        if let markedPage {
+            markedPage.editor()
+        } else {
+            preview
+        }
+    }
+}
+
+// MARK: - Marked page
+/// The editor of a page that shows what a reply changed in it; the preview draws no marks.
+struct MarkedPage {
+
+    let editor: @MainActor () -> AnyView
+}
+
+// MARK: - Environment
+extension EnvironmentValues {
+
+    @Entry var markedPage: MarkedPage?
+}
+
+// MARK: - Subviews
+private extension PagePanel {
+
+    var preview: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             content
             if (page.status == .ready || page.status == .saving) && controls.canEdit {
@@ -32,10 +59,6 @@ struct PagePanel: View {
             PageEditorSheet(markdown: page.markdown) { send(.page(.save($0))) }
         }
     }
-}
-
-// MARK: - Subviews
-private extension PagePanel {
 
     @ViewBuilder var content: some View {
         switch page.status {

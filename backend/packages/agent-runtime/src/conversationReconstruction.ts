@@ -11,6 +11,10 @@ import type { CompactionAdapter } from "./compaction.js";
 import { redactReplayedToolCalls } from "./sensitiveMessageRedaction.js";
 import type { AgentMessage, AgentMessageKind, ConversationEntry } from "./types.js";
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** Lifecycle bookkeeping, never conversation content; `run_status` is consumed only by the realtime channel. */
 const NON_CONVERSATIONAL_KINDS: ReadonlySet<string> = new Set(["run_status"]);
 
@@ -80,6 +84,14 @@ function parseCompactionPayload(payload: unknown, agentRunId: string): Conversat
   });
 }
 
+/** `details.edits` is what a write recorded for the reply's cards; the model never reads it. */
+function withoutRecordedEdits(entry: ConversationEntry): ConversationEntry {
+  const { kind, result } = entry.message;
+  if (kind !== "tool_result" || !isRecord(result) || !isRecord(result.details)) return entry;
+  const { edits: _edits, ...details } = result.details;
+  return { ...entry, message: { ...entry.message, result: { ...result, details } } };
+}
+
 /**
  * Every `tool_use` must be followed, in order, by its own `tool_result` (by `toolCallId`), and nothing may end
  * mid-call. `repairInterruptedRuns` already closes trailing unmatched calls, so a violation means the stored history is
@@ -116,7 +128,8 @@ function validateProtocolInvariants(entries: ConversationEntry[]): void {
  * Rebuilds a dormant conversation's `Entry[]` chain from only the tail of `agent_run_events` after its latest
  * `compaction` checkpoint, in `(wake_seq, id)` order across the session runs. A checkpoint's payload is the
  * continuation state, so meeting one resets the walk to it: a restart replays the checkpoint instead of re-compacting.
- * Consumers, compaction included, get the redacted form of the stored history (`redactReplayedToolCalls`).
+ * Consumers, compaction included, get the redacted form of the stored history (`redactReplayedToolCalls`), with no
+ * `details.edits` (`withoutRecordedEdits`).
  *
  * The listed events leave out every turn a regeneration replaced, whole, with its tool calls and results. Callers run
  * `validateProtocolInvariants`, so a range that split a call from its result fails instead of reaching the model.
@@ -154,7 +167,7 @@ async function walkStoredEntries(
     parentId = entry.id;
   }
 
-  return redactReplayedToolCalls(entries);
+  return redactReplayedToolCalls(entries.map(withoutRecordedEdits));
 }
 
 export async function reconstructBoundedThreadHistory(

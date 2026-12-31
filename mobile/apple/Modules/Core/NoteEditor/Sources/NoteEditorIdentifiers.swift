@@ -12,6 +12,7 @@ enum NoteEditorIdentifiers {
     static let focusDone = "noteEditor.focusDone"
     static let formatBar = "noteEditor.formatBar"
 
+    static func ghost(_ id: String) -> String { "noteEditor.review.ghost.\(id)" }
     static func block(_ id: String) -> String { "noteEditor.block.\(id)" }
     static func checkbox(_ id: String) -> String { "noteEditor.checkbox.\(id)" }
     static func fold(_ id: String) -> String { "noteEditor.fold.\(id)" }

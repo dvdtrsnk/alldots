@@ -193,7 +193,7 @@ final class SharedItemMappingTests: XCTestCase {
             readOnly: false,
             attribution: nil,
             picture: nil, move: noMove(), calendarLock: nil, personalLinks: [], unavailableProjects: [],
-            sharedRecord: nil, bring: nil, question: nil, refusal: nil, returnedPages: []
+            sharedRecord: nil, bring: nil, question: nil, refusal: nil, returnedPages: [], changesMarked: false
         )
         XCTAssertEqual(
             SharedItemScreenModel.state(state).project,
@@ -244,7 +244,7 @@ final class SharedItemMappingTests: XCTestCase {
             readOnly: false,
             attribution: nil,
             picture: nil, move: noMove(), calendarLock: nil, personalLinks: [], unavailableProjects: [],
-            sharedRecord: nil, bring: nil, question: nil, refusal: nil, returnedPages: []
+            sharedRecord: nil, bring: nil, question: nil, refusal: nil, returnedPages: [], changesMarked: false
         )
         let mapped = SharedItemScreenModel.state(state)
         XCTAssertEqual(mapped.phase, .error)
@@ -356,7 +356,8 @@ private extension SharedItemMappingTests {
         sharedRecord: SharedSDK.SharedRecord? = nil,
         bring: SharedSDK.BringQuestion? = nil,
         question: SharedSDK.RecordTakeOut? = nil,
-        refusal: SharedSDK.LockRefusal? = nil
+        refusal: SharedSDK.LockRefusal? = nil,
+        changesMarked: Bool = false
     ) -> SharedSDK.ItemState {
         SharedSDK.ItemState(
             phase: .content,
@@ -410,8 +411,15 @@ private extension SharedItemMappingTests {
             ),
             calendarLock: calendarLock, personalLinks: personalLinks, unavailableProjects: unavailableProjects,
             sharedRecord: sharedRecord, bring: bring, question: question, refusal: refusal,
-            returnedPages: returnedPages
+            returnedPages: returnedPages, changesMarked: changesMarked
         )
+    }
+
+    @MainActor
+    func testWhetherThePageShowsAReplysChangesIsCarriedOver() {
+        for marked in [false, true] {
+            XCTAssertEqual(SharedItemScreenModel.state(fullState(changesMarked: marked)).changesMarked, marked)
+        }
     }
 
     /// A company, and a project that lies under another with the names above it.

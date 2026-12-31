@@ -44,6 +44,10 @@ struct SempConversation: View {
 
     // MARK: - Properties
     @State private var draft = ""
+    @State private var mentions: [SempDraftMention] = []
+    /// The files still being read, and the bar that says one could not be read.
+    @StateObject private var reads = PendingReads()
+    @State private var isTargeted = false
     /// The requests for the focus the composer has heard; one that came while the page was not in front is dropped.
     @State private var composerFocus = 0
     @State private var isAtEnd = true
@@ -86,6 +90,25 @@ struct SempConversation: View {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 if isActive { store.send(.refresh) }
             }
+            .onDrop(of: state.type == .chat ? [.fileURL, .image] : [], isTargeted: $isTargeted) { providers in
+                let take = takeFiles
+                reads.startFileRead {
+                    let files = await SempDroppedFiles.read(providers)
+                    guard !Task.isCancelled else { return false }
+                    take(files)
+                    return files.hasUnreadable
+                }
+                return true
+            }
+            .overlay {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
+                        .strokeBorder(Theme.Colors.appAccent, lineWidth: 2)
+                        .fill(Theme.Colors.appAccent.opacity(0.08))
+                        .padding(4)
+                        .allowsHitTesting(false)
+                }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSempIdentifiers.thread)
     }
@@ -111,11 +134,14 @@ private extension SempConversation {
         switch action {
         case .decide(let approvalId, _):
             store.write(action) { $0.entries.flatMap(\.approvals).isSendingDecision(on: approvalId) }
+        case .revert(let messageId): store.revert(messageId)
         // Nothing in the state tells when these two requests end.
         case .askAgain, .runAgain: store.write(action)
         // Closing the page does not call back a message that is on its way.
         case .send, .resolveUnsent: store.send(action, keepingWhile: \.sending)
-        case .retry, .refresh, .toggleRun, .loadOlder, .dismiss, .open: store.send(action)
+        case .retry, .refresh, .toggleRun, .loadOlder, .dismiss, .open, .compose, .closeMentions, .attachFile,
+             .retryFile:
+            store.send(action)
         }
     }
 
@@ -124,7 +150,7 @@ private extension SempConversation {
             threadId: state.threadId, title: title,
             revision: SempThreadFace.revision(of: state.entries), canAttach: state.canAttach,
             hasEntries: !state.entries.isEmpty,
-            hasUnsent: !draft.isEmpty || state.entries.contains { $0.delivery != nil }
+            hasUnsent: !draft.isEmpty || !state.files.isEmpty || state.entries.contains { $0.delivery != nil }
         )
     }
 
@@ -138,6 +164,17 @@ private extension SempConversation {
                 : String(localized: "semp.thread.title", bundle: .module))
         case .item: String(localized: "semp.thread.item", bundle: .module)
         case .tick: state.tick?.name ?? state.title ?? String(localized: "semp.thread.tick", bundle: .module)
+        }
+    }
+
+    /// Gives the files read to the message. It holds neither this view nor `reads`, so that a read which keeps it is
+    /// still cancelled with the conversation.
+    var takeFiles: @MainActor (SempReadFiles) -> Void {
+        let store = store
+        return { read in
+            for file in read.files {
+                store.send(.attachFile(name: file.name, mimeType: file.mimeType, data: file.data))
+            }
         }
     }
 
@@ -174,7 +211,11 @@ private extension SempConversation {
         GlassEffectContainer(spacing: 0) {
             VStack(spacing: MacMetrics.Spacing.small) {
                 if let failure = state.actionFailure { actionFailure(failure) }
-                SempComposer(state: state, draft: $draft, focus: composerFocus, send: send, attach: attach)
+                if reads.unreadableBar.isShown { unreadableFile }
+                SempComposer(
+                    state: state, draft: $draft, focus: composerFocus, send: send, attach: attach, addFiles: takeFiles,
+                    reads: reads, mentions: $mentions
+                )
                     .overlay(alignment: .top) {
                         SempToast(toast: toast).offset(y: -MacMetrics.Glass.bar - MacMetrics.Spacing.small)
                     }
@@ -315,65 +356,13 @@ private extension SempConversation {
     }
 }
 
-/// The notice of a problem with Semp over the conversation: a click opens the status, the cross puts it away.
-private struct SempNoticeBar: View {
+// MARK: - Files
+private extension SempConversation {
 
-    // MARK: - Dependencies
-    let notice: SempNotice
-    let send: (SempThreadAction) -> Void
-
-    // MARK: - Body
-    var body: some View {
-        SempBar(
-            color: Theme.Colors.sempWaiting,
-            open: { send(.open(.status)) },
-            close: { send(.dismiss(.notice)) },
-            content: {
-                Text(verbatim: notice.title).font(MacTypography.bodyStrong)
-                // Some problems have no more to say than their title.
-                if notice.text.trimmingCharacters(in: .punctuationCharacters) != notice.title {
-                    Text(verbatim: notice.text).font(MacTypography.body).foregroundStyle(.secondary).lineLimit(2)
-                }
-            }
-        )
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 4)
-        .accessibilityIdentifier(MacSempIdentifiers.notice)
-    }
-}
-
-/// A bar with a message that can be put away; its symbol has the color of what it is about.
-private struct SempBar<Content: View>: View {
-
-    // MARK: - Dependencies
-    let color: Color
-    var open: (() -> Void)?
-    let close: () -> Void
-    @ViewBuilder let content: Content
-
-    // MARK: - Body
-    var body: some View {
-        MacFloatingBar {
-            if let open {
-                Button(action: open) { message.contentShape(.rect) }.buttonStyle(.plain)
-            } else {
-                message
-            }
-            Button(action: close) { Image(systemName: "xmark") }
-                .macButton(.rowIcon)
-                .macHelp(Text("semp.notice.hide", bundle: .module))
-                .accessibilityIdentifier(MacSempIdentifiers.barClose)
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    private var message: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 1) { content }.fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 4)
+    var unreadableFile: some View {
+        SempBar(color: Theme.Colors.destructive, close: { reads.closeUnreadableBar() }, content: {
+            Text("semp.attach.unreadable", bundle: .module).font(MacTypography.bodyStrong)
+        })
+        .accessibilityIdentifier(MacSempIdentifiers.unreadableFile)
     }
 }

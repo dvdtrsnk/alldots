@@ -23,6 +23,7 @@ extension NoteEditor {
         let selected = blockSelection?.indices(in: rows)
         if let selected { drawSelection(selected) }
         for index in visible {
+            drawReview(index)
             drawBackgrounds(index)
             drawMarker(index)
             drawPlaceholder(index)

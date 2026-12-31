@@ -27,13 +27,13 @@ class LoadOlderSempMessages(private val repository: SempRepository) {
 }
 
 /**
- * Sends the text. Text that is only blanks is never sent, and a message names at most [SEMP_MAX_CONTEXT] objects,
- * which is what the server takes.
+ * Sends the text. Text that is only blanks is sent only with an object to go with it, and a message names at most
+ * [SEMP_MAX_CONTEXT] objects, which is what the server takes.
  */
 class SendSempMessage(private val repository: SempRepository) {
     suspend operator fun invoke(request: SempSendRequest): RepositoryResult<SempSendReceipt> {
         val text = request.text.trim()
-        if (text.isEmpty() || request.context.size > SEMP_MAX_CONTEXT) {
+        if ((text.isEmpty() && request.context.isEmpty()) || request.context.size > SEMP_MAX_CONTEXT) {
             return RepositoryResult.Failure(FailureKind.REJECTED)
         }
         return repository.send(request.copy(text = text))

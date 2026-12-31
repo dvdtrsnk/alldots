@@ -8,14 +8,19 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempChangeKind
 import cz.alldots.app.domain.SempHandoff
 import cz.alldots.app.domain.SempHandoffOutcome
+import cz.alldots.app.domain.SempMentionHit
 import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
+import cz.alldots.app.domain.SempRevertConflict
+import cz.alldots.app.domain.SempReviewMark
+import cz.alldots.app.domain.SempReviewSegment
 import cz.alldots.app.domain.SempRole
 import cz.alldots.app.domain.SempSendRequest
 import cz.alldots.app.domain.SempStepStatus
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsQuery
+import cz.alldots.app.domain.SempUpload
 import cz.alldots.app.domain.Tenant
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -96,6 +101,64 @@ class HttpSempRepositoryTest {
 
     private fun MockRequestHandleScope.json(body: String, status: HttpStatusCode = HttpStatusCode.OK) =
         respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))
+
+    @Test
+    fun `a review keeps its marked segments and a mark this app does not know refuses it`() = runTest {
+        fun review(mark: String) = """{"itemId":"i1","databaseId":"d1","databaseKey":"tasks","spaceId":null,
+            "title":"Plan","change":"updated","revertible":true,"revertedAt":null,"properties":[],
+            "segments":[{"mark":"$mark","markdown":"Hi"}]}"""
+
+        val read = repository { json(review("added")) }.review("m1", "i1") as RepositoryResult.Content
+        val refused = repository { json(review("moved")) }.review("m1", "i1")
+
+        assertEquals("/api/semp/messages/m1/changes/i1", requests.first().url.encodedPath)
+        assertEquals(listOf(SempReviewSegment(SempReviewMark.ADDED, "Hi")), read.value.segments)
+        assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), refused)
+    }
+
+    @Test
+    fun `a file goes up as its bytes under its encoded name and answers its item`() = runTest {
+        val repository = repository { json("""{"id":"i1","databaseId":"d1"}""") }
+
+        val result = repository.uploadFile("žluť.txt", "text/plain", "abc".encodeToByteArray())
+
+        assertEquals(RepositoryResult.Content(SempUpload("i1", "d1")), result)
+        assertEquals("/api/files", requests.single().url.encodedPath)
+        assertEquals("abc", bodies.single())
+        assertEquals("%C5%BElu%C5%A5.txt", requests.single().headers["X-Filename"])
+        assertEquals("text/plain", requests.single().body.contentType?.toString())
+    }
+
+    @Test
+    fun `a mention search sends the query and maps what it finds`() = runTest {
+        val repository = repository {
+            json(
+                """{"results":[{"itemId":"i1","databaseId":"d1","databaseKey":"tasks","title":"Plan",
+                    "projectTitle":"Home"}]}""",
+            )
+        }
+
+        val result = repository.mentions("Pl")
+
+        assertEquals("Pl", requests.single().url.parameters["q"])
+        assertEquals(RepositoryResult.Content(listOf(SempMentionHit("i1", "d1", "tasks", "Plan", "Home"))), result)
+    }
+
+    @Test
+    fun `a revert posts to the message and says which items changed since`() = runTest {
+        val repository = repository {
+            json(
+                """{"revertedAt":"2026-01-01T00:00:00Z","reverted":["i1"],
+                    "conflicts":[{"itemId":"i2","reason":"changedSince"}]}""",
+            )
+        }
+
+        val result = (repository.revert("m1") as RepositoryResult.Content).value
+
+        assertEquals("/api/semp/messages/m1/revert", requests.single().url.encodedPath)
+        assertEquals(HttpMethod.Post, requests.single().method)
+        assertEquals(listOf(SempRevertConflict("i2", changedSince = true)), result.conflicts)
+    }
 
     @Test
     fun `the history asks for the kinds the search and the page and maps every row it can read`() = runTest {

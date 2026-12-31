@@ -5,9 +5,11 @@ import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpJournalRepository
 import cz.alldots.app.data.HttpNotePageRepository
 import cz.alldots.app.data.MovedItemReads
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.note.PageChanges
+import cz.alldots.app.presentation.NoteEditorPathStep
 import cz.alldots.app.presentation.NoteEditorSource
 import cz.alldots.app.presentation.NoteEditorViewModel
 import cz.alldots.app.presentation.NoteEditorViewModelFactory
@@ -24,10 +26,11 @@ class NoteEditorSDK internal constructor(
     private val pages: PageChanges,
     private val undo: UndoCenter,
     private val access: SpaceAccess? = null,
+    private val changeMarks: SempChangeMarks? = null,
 ) {
     private val journal = HttpJournalRepository(api)
 
-    fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel {
+    private fun viewModels(): NoteEditorViewModelFactory {
         val moved = MovedItemReads(api)
         return NoteEditorViewModelFactory(
             HttpNotePageRepository(api, journal, moved),
@@ -40,6 +43,12 @@ class NoteEditorSDK internal constructor(
             if (access == null) null else { id ->
                 moved.read(id) { HttpCollectionReads(it).item(id, emptyList()) }.map { it.sharedRecord != null }
             },
-        ).noteEditorViewModel(source)
+            changeMarks,
+        )
     }
+
+    /** What leads to the subpage [itemId] (`NoteEditorViewModelFactory.pagePath`). */
+    suspend fun pagePath(itemId: String): List<NoteEditorPathStep>? = viewModels().pagePath(itemId)
+
+    fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel = viewModels().noteEditorViewModel(source)
 }

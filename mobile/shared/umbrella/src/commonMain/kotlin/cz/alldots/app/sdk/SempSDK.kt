@@ -11,6 +11,8 @@ import cz.alldots.app.data.HttpSempStatusRepository
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.domain.SempApprovalRepository
 import cz.alldots.app.domain.SempApprovalTenants
+import cz.alldots.app.domain.SempChangeMarks
+import cz.alldots.app.domain.SempReverts
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
@@ -19,6 +21,7 @@ import cz.alldots.app.presentation.SempBubbleViewModel
 import cz.alldots.app.presentation.SempChatsViewModel
 import cz.alldots.app.presentation.SempProjectAgentViewModel
 import cz.alldots.app.presentation.SempProjectAgentViewModelFactory
+import cz.alldots.app.presentation.SempReviewViewModel
 import cz.alldots.app.presentation.SempRunViewModel
 import cz.alldots.app.presentation.SempSession
 import cz.alldots.app.presentation.SempStatusViewModel
@@ -45,6 +48,8 @@ class SempSDK internal constructor(
     private val shared: SharedContent,
     private val inSpace: (String) -> AuthenticatedApi,
     followsApprovals: Boolean = false,
+    private val changeMarks: SempChangeMarks = SempChangeMarks(),
+    private val reverts: SempReverts = SempReverts(),
 ) {
     private val runs = HttpSempRunRepository(api)
     private val tasks = HttpSempProjectTaskRepository(api)
@@ -77,6 +82,8 @@ class SempSDK internal constructor(
             emptyFlow()
         },
         tenants = shared.tenants,
+        changeMarks = changeMarks,
+        reverts = reverts,
     )
     private val agents = SempProjectAgentViewModelFactory(HttpSempProjectAgentRepository(api), tasks, runs)
 
@@ -86,7 +93,12 @@ class SempSDK internal constructor(
      * time and keeps its pages open.
      */
     fun forWindow(): SempSDK =
-        SempSDK(api, sync, spaces, approvalsOf, shared, inSpace, followsApprovals = true)
+        SempSDK(
+            api, sync, spaces, approvalsOf, shared, inSpace,
+            followsApprovals = true,
+            changeMarks = changeMarks,
+            reverts = reverts,
+        )
 
     /**
      * A conversation. [threadId] names the thread of [SempThreadStart.EXISTING]; [inboxItemId] the Inbox item of
@@ -99,6 +111,9 @@ class SempSDK internal constructor(
         title: String?,
         meta: String?,
     ): SempThreadViewModel = viewModels.threadViewModel(start, threadId, inboxItemId, title, meta)
+
+    /** The bar over a page that shows what a reply changed in it. */
+    fun reviewViewModel(): SempReviewViewModel = viewModels.reviewViewModel()
 
     fun chatsViewModel(): SempChatsViewModel = viewModels.chatsViewModel()
 

@@ -56,7 +56,8 @@ final class NoteLinkTests: XCTestCase {
         ]
         for address in addresses { note.editor.openLink(address) }
         XCTAssertEqual(opened, ["https://a.cz", "HTTP://a.cz", "mailto:a@b.cz"])
-        XCTAssertEqual(shell.calls.count, 1)
+        // A link in a text is the page of the tab in front, with no panel over it.
+        XCTAssertEqual(shell.calls, [.showPage(.note(itemId: "p1"))])
     }
 
     func testAPastedAddressLinksTheSelectionOrStandsForItself() {

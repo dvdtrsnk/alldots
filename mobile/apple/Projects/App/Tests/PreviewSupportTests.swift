@@ -105,18 +105,18 @@ final class PreviewSupportTests: XCTestCase {
         XCTAssertEqual(count, 2)
     }
 
-    func testAPreviewThatDoesNotAnswerTwiceSwitchesToProductionAndTellsSo() async throws {
+    func testAPreviewThatDoesNotAnswerTwiceSwitchesToDevelopmentAndTellsSo() async throws {
         let (models, environment) = models(selected: .preview)
         let support = support { _ in false }
 
         let starting = Task { await support.start(models: models) }
-        try await eventually { environment.actions == [.select(.production)] }
-        XCTAssertEqual(environment.actions, [.select(.production)])
+        try await eventually { environment.actions == [.select(.development)] }
+        XCTAssertEqual(environment.actions, [.select(.development)])
         XCTAssertEqual(support.selected, .preview, "The preview stays chosen until the switch ends")
-        environment.publish(.init(selected: .production, isSwitching: false))
+        environment.publish(.init(selected: .development, isSwitching: false))
         await starting.value
 
-        XCTAssertEqual(support.selected, .production)
+        XCTAssertEqual(support.selected, .development)
         XCTAssertTrue(support.showsFallbackNotice)
     }
 
@@ -186,8 +186,8 @@ final class PreviewSupportTests: XCTestCase {
         let (down, downEnvironment) = self.models(selected: .preview)
         down.scriptedSession = session
         let starting = Task { await support { _ in false }.start(models: down) }
-        try await eventually { downEnvironment.actions == [.select(.production)] }
-        downEnvironment.publish(.init(selected: .production, isSwitching: false))
+        try await eventually { downEnvironment.actions == [.select(.development)] }
+        downEnvironment.publish(.init(selected: .development, isSwitching: false))
         await starting.value
         XCTAssertEqual(session.actions, [])
         XCTAssertEqual(environment.actions, [])
@@ -333,8 +333,8 @@ extension PreviewSupportTests {
         let (down, environment) = self.models(selected: .preview)
         down.scriptedSession = session
         let starting = Task { await support { _ in false }.start(models: down) }
-        try await eventually { environment.actions == [.select(.production)] }
-        environment.publish(.init(selected: .production, isSwitching: false))
+        try await eventually { environment.actions == [.select(.development)] }
+        environment.publish(.init(selected: .development, isSwitching: false))
         await starting.value
         XCTAssertEqual(session.actions, [])
     }

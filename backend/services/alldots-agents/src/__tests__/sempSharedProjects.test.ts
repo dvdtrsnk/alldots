@@ -12,6 +12,9 @@ import {
   isGenericOperationApprovalRequestPayload,
   listSempThreadMessages,
   loadFullModuleRegistry,
+  NotFoundError,
+  readSempChangeReview,
+  revertSempReply,
   resolveSharedHistoryChanges,
   resolveModuleAgentToolsForUser,
   resolveSharedHistoryContexts,
@@ -27,7 +30,7 @@ import { replayApprovedGenericOperation } from "@alldots/application";
 import { createMoveFixtureMailbox } from "@alldots/data/testSupport/mailThreadMoveFixtures";
 import { createTranscriptRecord } from "@alldots/data/testSupport/transcriptFixtures";
 import type { ModuleRegistry } from "@alldots/module-registry";
-import { runInTenant, type SempMessageRef } from "@alldots/shared";
+import { runInSpace, runInTenant, type SempMessageRef } from "@alldots/shared";
 import {
   answerOf,
   chat,
@@ -642,6 +645,27 @@ describe("an approval of a chat's write in a shared project", () => {
 
     expect(await deleted(itemId)).toBe(false);
   });
+
+  it("keeps its change with the project, where it is then reviewed and reverted", async () => {
+    const { spaceId, projectId } = await sharedWithMembers("Cellar");
+    const { itemId, execute } = await askedToDelete(editor, projectId);
+    await execute();
+
+    const { rows } = await admin.query<{ id: string; changes: unknown }>(
+      "SELECT id, changes FROM semp_messages WHERE tenant_id = $1 AND changes -> 0 ->> 'change' = 'deleted' AND changes -> 0 ->> 'itemId' = $2",
+      [editor.tenantId, itemId],
+    );
+    expect(rows).toMatchObject([{ changes: [{ itemId, spaceId, change: "deleted" }] }]);
+    const messageId = rows[0]!.id;
+    const asEditor = <T>(work: () => Promise<T>) => runInTenant(editor.tenantId, work, editor.userId);
+
+    const drawn = await asEditor(() => readSempChangeReview(pool, editor.userId, messageId, itemId));
+    expect(drawn).toMatchObject({ itemId, spaceId, change: "deleted" });
+    const result = await asEditor(() => revertSempReply(pool, editor.userId, messageId));
+
+    expect(result).toMatchObject({ reverted: [itemId], conflicts: [] });
+    expect(await deleted(itemId)).toBe(false);
+  });
 });
 
 describe("a reference to what a shared project holds", () => {
@@ -727,6 +751,97 @@ describe("a reference to what a shared project holds", () => {
     expect(gone).not.toHaveProperty("before");
     expect(gone).not.toHaveProperty("resolved.values");
   });
+
+  it.each([
+    ["an editor", undefined, { drawn: true, reverted: true }],
+    ["made a viewer since", "viewer", { drawn: true, reverted: false }],
+    ["removed since", "removed", { drawn: false, reverted: false }],
+  ] as const)("reviews and reverts a change in a shared project for %s", async (_case, since, expected) => {
+    const { spaceId, projectId } = await sharedWithMembers(`Gazebo ${since ?? "editor"}`);
+    const tasks = await databaseIdOf(pool, owner.tenantId, "tasks");
+    const made = await say(owner, [addTask(tasks, projectId, { name: "Paint" })]);
+    const itemId = itemIdOf(made.results[0]!);
+    const turn = await say(editor, [
+      { name: "item_patch", args: { itemId, ifVersion: 1, properties: { status: "done" } } },
+    ]);
+    const { rows } = await admin.query<{ id: string }>(
+      "SELECT id FROM semp_messages WHERE thread_id = $1 AND changes IS NOT NULL",
+      [turn.threadId],
+    );
+    const messageId = rows[0]!.id;
+    if (since !== undefined) {
+      await admin.query(
+        since === "viewer"
+          ? "UPDATE tenant_memberships SET role = 'viewer' WHERE tenant_id = $1 AND user_id = $2"
+          : "UPDATE tenant_memberships SET state = 'removed' WHERE tenant_id = $1 AND user_id = $2",
+        [spaceId, editor.userId],
+      );
+    }
+    const asEditor = <T>(work: () => Promise<T>) => runInTenant(editor.tenantId, work, editor.userId);
+
+    const drawing = asEditor(() => readSempChangeReview(pool, editor.userId, messageId, itemId));
+    if (expected.drawn) expect((await drawing).properties.map((property) => property.key)).toContain("status");
+    else await expect(drawing).rejects.toThrow(NotFoundError);
+    const result = await asEditor(() => revertSempReply(pool, editor.userId, messageId));
+
+    expect(result.reverted).toEqual(expected.reverted ? [itemId] : []);
+    expect(result.conflicts).toEqual(expected.reverted ? [] : [{ itemId, reason: "refused" }]);
+    const status = await admin.query<{ status: unknown }>(
+      "SELECT properties ->> 'status' AS status FROM items WHERE id = $1",
+      [itemId],
+    );
+    expect(status.rows[0]?.status === "done").toBe(!expected.reverted);
+  });
+
+  it.each(["made", "restored"] as const)(
+    "leaves a subpage another member wrote in where it is when the reply that %s it is undone",
+    async (change) => {
+      const { spaceId, projectId } = await sharedWithMembers(`Pergola ${change}`);
+      const createSubpage = (itemId: string): Call => ({
+        name: "page_createSubpage",
+        args: { parent: { itemId }, title: "Costs" },
+      });
+      const subpageOf = (result: string) =>
+        (answerOf(result) as { pages: { pageItemId: string }[] }).pages[0]!.pageItemId;
+      let turn: Awaited<ReturnType<typeof say>>;
+      let hostId = projectId;
+      let subpageId: string;
+      if (change === "made") {
+        turn = await say(editor, [createSubpage(hostId)]);
+        subpageId = subpageOf(turn.results[0]!);
+      } else {
+        const tasks = await databaseIdOf(pool, owner.tenantId, "tasks");
+        hostId = itemIdOf((await say(owner, [addTask(tasks, projectId, { name: "Roof" })])).results[0]!);
+        subpageId = subpageOf((await say(owner, [createSubpage(hostId)])).results[0]!);
+        const { rows } = await admin.query<{ database: string }>(
+          "SELECT database_id AS database FROM items WHERE id = $1",
+          [hostId],
+        );
+        await runInSpace(spaceId, { userId: owner.userId, role: "owner" }, () =>
+          createChokePoint(pool).softDeleteItem(rows[0]!.database, hostId),
+        );
+        turn = await say(editor, [{ name: "item_restore", args: { itemId: hostId } }]);
+      }
+      await say(owner, [
+        { name: "page_insert", args: { itemId: subpageId, markdown: "Two hundred for beams", placement: "end" } },
+      ]);
+      const { rows } = await admin.query<{ id: string }>(
+        "SELECT id FROM semp_messages WHERE thread_id = $1 AND changes IS NOT NULL",
+        [turn.threadId],
+      );
+
+      const undo = () => revertSempReply(pool, editor.userId, rows[0]!.id);
+      const { conflicts } = await runInTenant(editor.tenantId, undo, editor.userId);
+
+      expect(conflicts).toContainEqual({ itemId: change === "made" ? subpageId : hostId, reason: "changedSince" });
+      const read = await say(owner, [
+        { name: "page_get", args: { itemId: hostId } },
+        { name: "page_get", args: { itemId: subpageId } },
+      ]);
+      expect(read.results[0]).toContain(subpageId);
+      expect(read.results[1]).toContain("Two hundred for beams");
+    },
+  );
 
   it("opens an attached health record of another member for the one turn, and nothing else of the project", async () => {
     const { spaceId, projectId } = await sharedWithMembers("Clinic");

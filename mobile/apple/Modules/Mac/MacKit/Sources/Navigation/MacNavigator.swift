@@ -11,6 +11,8 @@ public protocol MacNavigating: AnyObject {
     /// Opens what a panel at the side shows as a page and closes the panel: in the tab under the peek, in a new one
     /// from the Semp panel, or where `disposition` says when it is given.
     func openAsPage(_ destination: MacDestination, _ disposition: MacDisposition?)
+    /// Shows `destination` as the page of the tab in front, with no panel over it.
+    func showPage(_ destination: MacDestination)
     func goBack()
     func goForward()
     /// Shows the thing `steps` after the page's own in the list of the page beside the peek, before it for a negative
@@ -42,6 +44,11 @@ public protocol MacNavigating: AnyObject {
 
 // MARK: - Defaults
 extension MacNavigating {
+
+    public func showPage(_ destination: MacDestination) {
+        closePeek()
+        open(destination, .current)
+    }
 
     public func openAsPage(_ destination: MacDestination, _ disposition: MacDisposition?) {
         closePeek()
@@ -91,6 +98,19 @@ public struct MacNavigator {
     public func follow(_ destination: MacDestination, plain: MacDisposition? = nil) {
         open(destination, MacDisposition.requested ?? plain ?? destination.naturalDisposition)
     }
+
+    /// Follows a link in a text or a chat to `destination`: without a modifier key of the click that asks otherwise,
+    /// it is the page of the tab in front.
+    public func visit(_ destination: MacDestination) {
+        if let asked = MacDisposition.requested {
+            open(destination, asked)
+        } else {
+            showPage(destination)
+        }
+    }
+
+    /// See `MacNavigating.showPage(_:)`.
+    public func showPage(_ destination: MacDestination) { target?.showPage(destination) }
 
     /// See `MacNavigating.openAsPage(_:_:)`.
     func openAsPage(_ destination: MacDestination, _ disposition: MacDisposition?) {

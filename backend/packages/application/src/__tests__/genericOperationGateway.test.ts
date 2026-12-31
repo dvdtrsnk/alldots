@@ -563,6 +563,10 @@ describe("createGenericOperationGateway", () => {
       const afterSuccess = [...delivered];
       expect(await threadMessages(threadId)).toEqual(["approval.outcome.executed"]);
       expect(await targetsOf()).toEqual([second.id]);
+      const posted = await pool.query<{ changes: unknown }>("SELECT changes FROM semp_messages WHERE thread_id = $1", [
+        threadId,
+      ]);
+      expect(posted.rows[0]?.changes).toMatchObject([{ itemId: caller.id, changedKeys: ["target"] }]);
       // The first call never reached the hook: the replaced link asked for approval before any edge guard ran.
       expect(seen).toEqual(Array(3).fill({ writerKind: "agent", approvedRequestId: requestId }));
       await expect(
@@ -1330,6 +1334,37 @@ describe("createGenericOperationGateway", () => {
         propertiesPatch: { headline: "Renamed" },
       });
       expect((await getApprovalRequest(pool, requestId))?.description).toEqual(description);
+    }));
+
+  it("keeps an approved write whose changes cannot be recorded, listing none of them", async () =>
+    inTenantZero(async () => {
+      const database = await chokePoint.createDatabase({ name: "Unrecorded" });
+      const item = await chokePoint.createItem({ databaseId: database.id, properties: {} });
+      const threadId = await chatThread();
+      const { actor } = await agentActor({ threadId });
+      const requestId = await approveAgentRequest("item.delete", actor, { itemId: item.id });
+      let failed = false;
+      const failingRecording = interceptPool(pool, {
+        query: async (client, _args, next) => {
+          // A failed statement leaves the transaction unusable unless the recording has its own savepoint.
+          if (!failed && new Error().stack?.includes("buildRecordedItemChanges")) {
+            failed = true;
+            await client.query("SELECT 1/0");
+          }
+          return next();
+        },
+      });
+
+      const outcome = await replayById(requestId, failingRecording);
+
+      expect(failed).toBe(true);
+      expect(outcome.error).toBe(false);
+      expect(await statusOf(requestId)).toBe("succeeded");
+      expect((await chokePoint.findItem(item.id)) ?? null).toBeNull();
+      const posted = await pool.query<{ changes: unknown }>("SELECT changes FROM semp_messages WHERE thread_id = $1", [
+        threadId,
+      ]);
+      expect(posted.rows).toEqual([{ changes: [] }]);
     }));
 
   it("snapshots and replays a flagged relation put", async () =>

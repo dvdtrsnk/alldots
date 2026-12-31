@@ -65,6 +65,21 @@ private class RecordingChats(var sendAnswer: RepositoryResult<SempSendReceipt>? 
     override suspend fun retry(threadId: String, messageId: String) = RepositoryResult.Content(Unit)
 
     override suspend fun regenerate(threadId: String, messageId: String) = RepositoryResult.Content(Unit)
+
+    val uploaded = mutableListOf<String>()
+
+    override suspend fun uploadFile(name: String, mimeType: String, bytes: ByteArray): RepositoryResult<SempUpload> {
+        uploaded += name
+        return RepositoryResult.Content(SempUpload("i", "d"))
+    }
+
+    override suspend fun mentions(query: String) = RepositoryResult.Content(emptyList<SempMentionHit>())
+
+    override suspend fun review(messageId: String, itemId: String): RepositoryResult<SempReview> =
+        error("Not read by these tests")
+
+    override suspend fun revert(messageId: String): RepositoryResult<SempRevertResult> =
+        error("Not reverted by these tests")
 }
 
 class SempUseCasesTest {

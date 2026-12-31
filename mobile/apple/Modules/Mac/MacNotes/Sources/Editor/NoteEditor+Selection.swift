@@ -53,6 +53,8 @@ extension NoteEditor {
         handle.update()
         formatBar.update()
         slashMenu.reposition()
+        // The room of a removed block depends on the width; the rows are not changed during a layout pass.
+        if state.review != nil { DispatchQueue.main.async { [weak self] in self?.showAgain() } }
     }
 
     private func revealIfNeeded() {

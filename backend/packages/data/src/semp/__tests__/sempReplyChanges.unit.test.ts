@@ -94,6 +94,33 @@ const project = (events: AgentRunEventRow[], overrides: Partial<SempReplyTargets
   projectSempReplyChanges({ events, targets: { ...targets, ...overrides } });
 
 describe("projectSempReplyChanges", () => {
+  it("makes no entry for a call that recorded that it changed nothing", () => {
+    const events = played(patchOf("c1", TASK_A), { details: { error: false, edits: [] } });
+
+    expect(project(events)).toEqual([]);
+  });
+
+  it("makes no entry of a recorded change of an item that is not found when the turn ends", () => {
+    const edit = { properties: { name: { before: "Theirs", after: "Mine" } } };
+    const change = { databaseId: TASKS_DB, change: "updated", changedKeys: ["name"], before: { name: "Theirs" }, edit };
+    const edits = [UNKNOWN_ID, TASK_A].map((itemId) => ({ ...change, itemId }));
+    const events = played(patchOf("c1", UNKNOWN_ID), { details: { error: false, edits } });
+
+    expect(project(events)).toMatchObject([{ itemId: TASK_A, before: { name: "Theirs" } }]);
+    expect(project(events)).toHaveLength(1);
+  });
+
+  it("lists a relation.set that could not be recorded under the property it names", () => {
+    const events = played({
+      toolCallId: "c1",
+      name: "relation_set",
+      operation: "relation.set",
+      args: { callerItemId: TASK_A, relationPropertyId: RELATION_PROPERTY, targetItemId: TASK_B },
+    });
+
+    expect(project(events)).toMatchObject([{ itemId: TASK_A, change: "updated" }]);
+  });
+
   it("is an empty array for a turn that changed nothing", () => {
     const read: Call = { toolCallId: "r", operation: "item.get", name: "item_get", targetItemId: TASK_A };
     expect(project([])).toEqual([]);

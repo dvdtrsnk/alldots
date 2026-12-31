@@ -12,6 +12,7 @@ import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.OpenCollection
 import cz.alldots.app.domain.PersonalLinksRepository
 import cz.alldots.app.domain.ReturnedPagesRepository
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.Tenant
@@ -44,6 +45,7 @@ class CollectionViewModelFactory(
     private val choices: ProjectChoices? = null,
     private val returnedPages: ReturnedPagesRepository? = null,
     private val lastingIds: LastingIds = LastingIds.Unchanged,
+    private val changeMarks: SempChangeMarks? = null,
 ) {
     private val collectionUndo = if (items != null && undo != null) CollectionUndo(reads, writes, items, undo) else null
 
@@ -88,5 +90,6 @@ class CollectionViewModelFactory(
             choices,
             returnedPages,
             lastingIds,
+            changeMarks,
         )
 }

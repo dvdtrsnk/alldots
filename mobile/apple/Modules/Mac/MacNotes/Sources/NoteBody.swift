@@ -73,7 +73,9 @@ struct NoteBody: View {
                 if !editor.hasOptions { editor.apply(options, navigator: navigator) }
                 editor.handle(effect)
             }
-            .onAppear { focus?.editor = editor }
+            .onAppear {
+                focus?.editor = editor
+            }
             .onDisappear { finish() }
             .onChange(of: text) { _, text in
                 if let text { editor.send(.showText(text)) }

@@ -80,7 +80,7 @@ export type SempReplyFailureCode = AgentRunErrorCode | ReplyIncompleteReason;
 let catalogsPromise: Promise<ModuleCatalogs> | undefined;
 
 /** Loaded once per process; a failed load is not cached. */
-function getSempCatalogs(): Promise<ModuleCatalogs> {
+export function getSempCatalogs(): Promise<ModuleCatalogs> {
   catalogsPromise ??= loadModuleCatalogs(import.meta.url).catch((error: unknown) => {
     catalogsPromise = undefined;
     throw error;

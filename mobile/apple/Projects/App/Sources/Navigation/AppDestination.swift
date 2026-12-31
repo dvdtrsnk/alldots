@@ -119,5 +119,23 @@ extension AppDestination {
     }
 }
 
+// MARK: - Item
+extension AppDestination {
+
+    /// The item the destination is the page or the sheet of, nil for a screen of no single item.
+    var itemId: String? {
+        switch self {
+        case .details(let target): target.id
+        case .collectionItem(let itemId, _, _, _), .itemSheet(let itemId, _, _, _), .notes(let itemId, _, _, _, _):
+            itemId
+        case .projectMailThread(let threadId, _, _): threadId
+        case .pending, .profile, .tasks, .collection, .sleepPlan, .sleepNight, .calendars, .invitations,
+             .projectSharing, .newItem, .inbox, .mailList, .mailThread, .mailFolders, .projectMail, .mailCompose,
+             .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .habits,
+             .recordings, .transcript, .calendarAgenda: nil
+        }
+    }
+}
+
 // MARK: - NavigationProvidedDestination
 extension AppDestination: NavigationProvidedDestination {}
