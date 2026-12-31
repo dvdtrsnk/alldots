@@ -271,9 +271,8 @@ async function revertInSavepoint(
     return complete ? "reverted" : "changedSince";
   } catch (error) {
     if (!(error instanceof ChokePointError)) throw error;
-    if (error instanceof ForbiddenError) return "refused";
-    // What the person changed since stays so; any other refusal leaves the entry to be undone later.
-    return isChangedSince(error) ? "changedSince" : "notRevertible";
+    // The savepoint took back all of the entry's writes, so it is left unmarked and can be undone later.
+    return error instanceof ForbiddenError || isChangedSince(error) ? "refused" : "notRevertible";
   }
 }
 

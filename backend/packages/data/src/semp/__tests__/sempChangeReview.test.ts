@@ -5,6 +5,7 @@ import { deleteBlocks, insertBlocks, readPageBlocks, writeBlock } from "@alldots
 import { runInTenant, type GenericOperationName, type SempRecordedChange } from "@alldots/shared";
 import { createUser } from "../../auth/usersStore.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
+import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { listPropertiesByDatabase } from "../../chokePoint/propertiesStore.js";
 import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../../db/pool.js";
@@ -13,6 +14,7 @@ import { getOrCreateDoc } from "../../docs/docsStore.js";
 import { recordPageEdits } from "../../docs/pageEditRecorder.js";
 import { createSubpageWithClient } from "../../docs/pageOperations.js";
 import { NotFoundError } from "../../errors.js";
+import { getOrCreateJournalItem } from "../../journal/journalStore.js";
 import { listSempThreadMessages } from "../../sempThreads/sempThreadsStore.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
@@ -455,6 +457,34 @@ describe("reviewing and reverting what a chat reply changed", () => {
       ]),
     );
     expect((await readItem(second))?.properties.date).toBe("2027-11-02");
+  });
+
+  it("does not mark a deletion undone while a new journal entry holds its day, and undoes it later", async () => {
+    const journal = await runInTenant(setup.tenant, () =>
+      withTransaction(setup.runtime, (client) => getDatabaseByModuleId(client, "journal")),
+    );
+    const databaseId = journal!.id;
+    const today = () =>
+      runInTenant(setup.tenant, () =>
+        withTransaction(
+          setup.runtime,
+          async (client) =>
+            (await getOrCreateJournalItem(client, databaseId, "day", new Date("2026-10-16T12:00:00Z"), "UTC")).id,
+        ),
+      );
+    const deleted = await today();
+    const turn = await reply([
+      await agentWrite("item.delete", { itemId: deleted }, () =>
+        cp.softDeleteItem(databaseId, deleted).then(() => ({ id: deleted })),
+      ),
+    ]);
+    const newer = await today();
+
+    expect(await revert(turn)).toMatchObject({ reverted: [], conflicts: [{ itemId: deleted, reason: "refused" }] });
+
+    await runInTenant(setup.tenant, () => cp.softDeleteItem(databaseId, newer));
+    expect(await revert(turn)).toMatchObject({ reverted: [deleted], conflicts: [] });
+    expect((await readItem({ id: deleted, databaseId }))?.deletedAt).toBeNull();
   });
 
   it("brings an item the reply updated and then deleted back with its old values", async () => {
