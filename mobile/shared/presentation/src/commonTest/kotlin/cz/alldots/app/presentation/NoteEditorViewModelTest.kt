@@ -353,6 +353,18 @@ class NoteEditorReviewTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `a page changed while it was marked shows its new text once the marks end`() = runTest(dispatcher) {
+        pages.put("p1", "kept\n\nnew line")
+        val vm = marked()
+        pages.put("p1", "kept")
+
+        marks.end()
+        runCurrent()
+
+        assertEquals(listOf("kept"), vm.texts())
+        vm.close()
+    }
+
     @Test fun `closing the marked page ends the marks even before they were read`() = runTest(dispatcher) {
         pages.put("p1", "kept")
         val vm = NoteEditorViewModel(

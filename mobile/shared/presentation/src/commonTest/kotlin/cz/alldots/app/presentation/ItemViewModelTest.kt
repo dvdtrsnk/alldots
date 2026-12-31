@@ -677,9 +677,12 @@ class ItemViewModelTest : MainDispatcherTest() {
             runCurrent()
             assertEquals(marked, later.state.value.changesMarked, "later $itemId $segments")
             assertEquals(marked, vm.state.value.changesMarked, "reread $itemId $segments")
+            later.close()
+            val reads = fake.itemReads
             marks.end()
             runCurrent()
             assertFalse(vm.state.value.changesMarked)
+            assertEquals(if (marked) reads + 1 else reads, fake.itemReads, "ended $itemId $segments")
         }
     }
 

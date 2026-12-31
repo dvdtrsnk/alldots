@@ -214,6 +214,13 @@ class FakeSempRepository(
     /** The next review, or the next revert, waits for it and then answers what the server held when it was asked. */
     var holdNextReview: CompletableDeferred<Unit>? = null
     var holdNextRevert: CompletableDeferred<Unit>? = null
+
+    /** Makes a held review or revert answer also after its caller was cancelled. */
+    var answersLate = false
+
+    /** Thrown instead of an answer by a review or a revert. */
+    var reviewThrows: Exception? = null
+    var revertThrows: Exception? = null
     var reviewCalls = 0
     val reverts = mutableListOf<String>()
     var revertAnswer: RepositoryResult<SempRevertResult> =
@@ -277,22 +284,28 @@ class FakeSempRepository(
 
     override suspend fun review(messageId: String, itemId: String): RepositoryResult<SempReview> {
         reviewCalls += 1
+        reviewThrows?.let { throw it }
         val asked = reviewAnswer ?: RepositoryResult.Failure(FailureKind.NOT_FOUND)
         holdNextReview?.let { gate ->
             holdNextReview = null
-            gate.await()
+            held(gate)
         }
         return asked
     }
 
     override suspend fun revert(messageId: String): RepositoryResult<SempRevertResult> {
         reverts += messageId
+        revertThrows?.let { throw it }
         val asked = revertAnswer
         holdNextRevert?.let { gate ->
             holdNextRevert = null
-            gate.await()
+            held(gate)
         }
         return asked
+    }
+
+    private suspend fun held(gate: CompletableDeferred<Unit>) {
+        if (answersLate) withContext(NonCancellable) { gate.await() } else gate.await()
     }
 
     override suspend fun regenerate(threadId: String, messageId: String): RepositoryResult<Unit> {
