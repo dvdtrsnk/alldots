@@ -103,9 +103,9 @@ export function revertBlockEdits(doc: Y.Doc, edits: readonly SempBlockEdit[]): b
   const unchanged: string[] = [];
   for (const edit of edits) {
     if (edit.before !== null || edit.after === null) continue;
+    // A line the person rewrote is saved as a new block, so a missing one counts as changed since.
     const block = present.get(edit.id);
-    if (!block) continue;
-    if (sameBlockState(blockStateOf(block), edit.after)) unchanged.push(edit.id);
+    if (block && sameBlockState(blockStateOf(block), edit.after)) unchanged.push(edit.id);
     else complete = false;
   }
   deleteBlocks(doc, unchanged);

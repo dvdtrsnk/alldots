@@ -690,7 +690,8 @@ The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedCh
   removed blocks marked, from the stored edits.
 - **Revert** (`POST /api/semp/messages/:messageId/revert`) is the person's own write through the choke point and the
   document writer, for every entry of the message, with the message row locked, so a second call answers as the first.
-  A property or block that holds something else than the reply left is kept and reported (`changedSince`). What the
+  A property or block that holds something else than the reply left is kept and reported (`changedSince`), and so
+  is a block the reply added that the page no longer holds, as saving a rewritten line makes a new block. What the
   reply created goes to the trash, unless its values or blocks are no longer what the reply left, or it has a link that
   was neither there at creation nor added by the reply, which is reported the same way. What it deleted is restored first and the rest of its writes to that item are then taken back; what it
   restored goes to the trash after they are taken back, unless its values, blocks or links are no longer what the reply
