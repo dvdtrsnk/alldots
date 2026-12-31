@@ -27,8 +27,8 @@ code (`0000` as the e-mail, then five sign-ins in a row; `DebugMenuGesture` coun
 `AlldotsDefaultServerEnvironment` of its Info.plist (`BuildVariant`, `DebugMenuAccess`,
 `DefaultsServerEnvironmentStorage`); the manifests are
 `mobile/apple/Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift` (`AppVariant`) and
-`mobile/apple/Projects/App/Project.swift` and `mobile/apple/Projects/MacApp/Project.swift`, and the icons are in their
-`Resources/` (the production icon of both is in `mobile/apple/Projects/App/Resources/`).
+`mobile/apple/Projects/App/Project.swift` and `mobile/apple/Projects/MacApp/Project.swift`, and both apps' icons,
+`AppIcon.icon` and `AppIconDev.icon`, are in `mobile/apple/Projects/App/Resources/`.
 
 RoamRun carries only the dev variant: never publish a production build with `roamrun ota`
 (`docs/adr/2026-12-30-mobile-roamrun-carries-only-the-dev-variant.md`).

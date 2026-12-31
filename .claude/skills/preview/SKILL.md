@@ -31,7 +31,9 @@ the user on the Mac mini, so look there when it is missing.
    publishes it with `tailscale serve` and prints JSON with `label`, `version`, `url`, `email` and `password`.
    **The first run of a thread renames the thread** to `(0.1.0-T12-slug) Earlier title`; later runs keep the label.
    Run it with a 600000 ms timeout.
-3. **For a change that reaches the app,** record one more iteration and build:
+3. **For a change that reaches the app,** record one more iteration and build. The build publishes in the same run, so
+   first confirm that `grep -nE 'TUIST_ALLDOTS_VARIANT=dev|^BUNDLE_ID=\"app\.alldots\.dev\"' ~/.bb/skills/alldots-roamrun/scripts/roamrun-build.sh`
+   prints both lines. If it does not, do not run the build; tell the user.
 
    ```
    node deploy/preview/preview.mjs iteration --thread "$BB_THREAD_ID" > "$(git rev-parse --absolute-git-dir)/preview.json"
@@ -52,8 +54,8 @@ the user on the Mac mini, so look there when it is missing.
 
 - **A RoamRun build is always the dev variant** (`app.alldots.dev`, "Alldots Dev"), never the production `app.alldots`;
   see `docs/adr/2026-12-30-mobile-roamrun-carries-only-the-dev-variant.md`. The build script generates the project with
-  `TUIST_ALLDOTS_VARIANT=dev` and refuses to publish anything else. If it does not, do not publish; tell the user, and change
-  `~/.bb/skills/alldots-roamrun`, which is outside this repository, only when they ask for it.
+  `TUIST_ALLDOTS_VARIANT=dev` and refuses to publish anything else (step 3 says how to confirm it). Change
+  `~/.bb/skills/alldots-roamrun`, which is outside this repository, only when the user asks for it.
   Installing a preview build leaves the TestFlight app alone, and replaces the `ship-app dev` build on the phone, which
   shares the bundle id.
 - The preview's data is its own: the database is created from the baseline migrations and the seed, so it holds one
