@@ -230,7 +230,7 @@ prod() { docker compose -f /usr/local/lib/alldots/compose.yml -p alldots-prod --
    Replaying such a space on a snapshot in which the project is still shared erases the project.
    - `$KEYS` was made after `provision.sh` brought the changed `alldots-backup` to the host that wrote
      it: run the statement below all the same. Rule 1 applies to every listed id; every other id stays
-     in, listed or not, and no rule that takes an id out applies. Such a ledger names a returned space
+     in, listed or not, and rules 2 and 3 are not applied. Such a ledger names a returned space
      only once the account that got the project back is deleted. The project is then usually gone with
      it, but it can live with another owner, shared again after the return and handed over. Take no id
      out without the owner of the product: a project can also be handed over after the snapshot, come
