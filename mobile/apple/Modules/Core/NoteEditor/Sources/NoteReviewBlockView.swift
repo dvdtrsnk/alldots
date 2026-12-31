@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import SwiftUI
 
 /// A block of a page as the editor draws it, read only: for looking through what changed. `struck` draws the text of a
