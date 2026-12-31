@@ -242,8 +242,10 @@ starts only because the user asked for it, and the user may go back from 2 to 1 
    it six hours after the thread is archived. Never start phase 3 on your own, and never merge without it.
 
 **RoamRun carries only the dev variant** (`app.alldots.dev`, "Alldots Dev"): never build, publish or install the
-production `app.alldots` over RoamRun, whichever script or command does it, and give a test build of the Mac app the
-dev variant too (`TUIST_ALLDOTS_VARIANT=dev`). The production apps reach devices only through TestFlight.
+production `app.alldots` over RoamRun, whichever script or command does it, because a production build would replace
+the owner's TestFlight app and take over its real data (`docs/adr/2026-12-30-mobile-roamrun-carries-only-the-dev-variant.md`).
+A Mac build you hand to the user to try is the dev variant too (`TUIST_ALLDOTS_VARIANT=dev`). The production apps reach
+devices only through TestFlight.
 
 Phase 2 builds what is committed, so commit before it. A preview is a way to look at the branch, not evidence for the
 pull request: the checks of "Before you open a pull request" still apply.

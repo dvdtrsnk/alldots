@@ -52,7 +52,8 @@ the user on the Mac mini, so look there when it is missing.
 
 - **A RoamRun build is always the dev variant** (`app.alldots.dev`, "Alldots Dev"), never the production `app.alldots`;
   see `docs/adr/2026-12-30-mobile-roamrun-carries-only-the-dev-variant.md`. The build script generates the project with
-  `TUIST_ALLDOTS_VARIANT=dev` and refuses to publish anything else. If it does not, fix the script; do not publish.
+  `TUIST_ALLDOTS_VARIANT=dev` and refuses to publish anything else. If it does not, do not publish; tell the user, and change
+  `~/.bb/skills/alldots-roamrun`, which is outside this repository, only when they ask for it.
   Installing a preview build leaves the TestFlight app alone, and replaces the `ship-app dev` build on the phone, which
   shares the bundle id.
 - The preview's data is its own: the database is created from the baseline migrations and the seed, so it holds one

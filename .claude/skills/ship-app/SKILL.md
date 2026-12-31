@@ -19,7 +19,7 @@ The iPhone app and the Mac app are each built in two variants from the same sour
 | bundle id | `app.alldots` | `app.alldots.dev` |
 | name, icon | Alldots, `AppIcon.icon` (Icon Composer) | Alldots Dev, `AppIconDev.icon` (the production icon under a DEV badge) |
 | backend a fresh install signs in to | `api.alldots.app` | `api-dev.alldots.app` |
-| debug menu | hidden until the version label at the bottom of the profile sheet is tapped 7 times (on the Mac: the version in Settings, About), then kept shown (a preview build shows it too) | always shown |
+| debug menu | hidden until the version label at the bottom of the profile sheet is tapped 7 times (on the Mac: the version in Settings, About), then kept shown | always shown |
 | distribution | TestFlight (App Store Connect) | iPhone: RoamRun OTA, Ad Hoc profile; Mac: a signed zip |
 
 Both live side by side on one phone and on one Mac, each with its own data and sign-in. The backend can still be switched in either build with the sign-in form's debug
