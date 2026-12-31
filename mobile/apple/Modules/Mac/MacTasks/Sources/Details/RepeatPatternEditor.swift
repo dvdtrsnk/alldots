@@ -85,9 +85,7 @@ private extension RepeatPatternEditor {
             } label: {
                 Text("repeat.editor.pattern", bundle: .module)
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .fixedSize()
+            .macSegments(.regular)
             .accessibilityIdentifier(MacTasksIdentifiers.repeatYearPattern)
             Picker(selection: Binding(get: { draft.month ?? 1 }, set: { draft.month = $0 })) {
                 ForEach(1...12, id: \.self) { month in

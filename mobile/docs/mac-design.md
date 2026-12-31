@@ -94,7 +94,8 @@ The traffic lights are centred in `tabStripHeight`, the first one 14 from the le
 | --- | --- | --- |
 | `small` | 6 | a field in a row, a key cap, a fill inside a card |
 | `row` | 8 | a row of a list or of the sidebar |
-| `medium` | 16 | a card |
+| `medium` | 10 | a thumbnail, a highlight, a notice or a drop mark that is not a card |
+| `card` | 16 | a card, and what shares its corner |
 | `large` | 16 | a floating panel, a bar of more than one line, the slid-in sidebar |
 | `palette` | 24 | the palette, quick create, move project, the sign-in card |
 
@@ -258,7 +259,7 @@ extension View {
 // Style/MacSurfaces.swift
 extension View {
     /// A card of the content: `floating`, a hairline, no shadow.
-    public func macCard(radius: CGFloat = MacMetrics.Radius.medium) -> some View
+    public func macCard(radius: CGFloat = MacMetrics.Radius.card) -> some View
     /// A chip: a value, a filter, a person, a file.
     public func macChip(tint: Color? = nil, isSelected: Bool = false) -> some View
 }
@@ -369,7 +370,7 @@ tokens.
 
 | Area | Changes | Replaced by MacKit | Stays |
 | --- | --- | --- | --- |
-| Calendar | what marks the present is `Theme.Colors.today`, as on the iPhone; a calendar is shown or hidden by a round mark; a closed task or event is quiet, not struck through; the title bar is the first row of the page, between the bars; calendars and search columns are plain columns beside the grid and `.panel` glass over it in a narrow window | the segmented control and search field drawn by hand | the grid, its AppKit views, colours of calendars, badge, popover anchors, dragging out to Semp |
+| Calendar | what marks the present is `Theme.Colors.today`, as on the iPhone; a calendar is shown or hidden by a round mark; a closed task or event is quiet in the grid and the lists, not struck through, and its editor strikes its title as item details do; the title bar is the first row of the page, between the bars; calendars and search columns are plain columns beside the grid and `.panel` glass over it in a narrow window | the segmented control and search field drawn by hand | the grid, its AppKit views, colours of calendars, badge, popover anchors, dragging out to Semp |
 | Tasks | tabs, count and filters are a `macPageBar`; the answer bar is a `macBottomBar` | `NoticeBar`, tabs built from `macRow`, `.bar` and material fills | the list, dragging, sections |
 | Collections | title, filters and controls stand over the items; the gallery flows, table and board keep clear; the selection bar is a `MacFloatingBar`; `SharedProjectMark` stands behind the name of a shared project; "Only for you" on its page has the looks of the related collections; a line under the filters names the shared projects that could not be read | `CollectionSelectionBar`'s material, `ValuePill`, `RelatedButtonStyle`, raw `.popover` | table columns, sticky titles, the cursor, colours of values |
 | Inbox | the capture box and counter are a `macPageBar` of the list column; the decision bar is a `macBottomBar` of the detail | `inboxFloating()`, `InboxOutlineButtonStyle`, the accent selection | list and detail side by side, the keyboard keeper |

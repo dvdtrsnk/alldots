@@ -277,9 +277,7 @@ private extension SleepTriggerEditor {
         } label: {
             Text("sleep.trigger.when", bundle: .module)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .buttonSizing(.flexible)
+        .macSegments(.regular, fills: true)
         .accessibilityIdentifier(MacSleepIdentifiers.triggerDirection)
     }
 
