@@ -1,4 +1,4 @@
-internal import SharedSDK
+@preconcurrency internal import SharedSDK
 
 /// The limits of the files of a message.
 public enum SempFileLimits {

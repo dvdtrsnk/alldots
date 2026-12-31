@@ -331,7 +331,7 @@ final class SempViewModelTests: XCTestCase {
 
     // MARK: - Waiting
     @MainActor
-    fileprivate func eventually(timeout: TimeInterval = 5, _ condition: @MainActor () -> Bool) async throws {
+    private func eventually(timeout: TimeInterval = 5, _ condition: @MainActor () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
             if Date() > deadline { return XCTFail("The condition did not hold in time") }
