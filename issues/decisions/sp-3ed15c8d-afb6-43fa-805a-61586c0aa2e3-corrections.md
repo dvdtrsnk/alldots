@@ -119,9 +119,22 @@ FROM (SELECT tenant_id, email_id FROM c GROUP BY tenant_id, email_id HAVING bool
 - Acceptance criteria, the second: ````` which names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open beside it while it is. ````` became ````` which names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open beside it while it is, and G1-3 and G1-4 as a gate of the release. `````
 - Acceptance criteria, the third: ````` It names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open while it is, not as a limit. ````` became ````` It names sp-e4b20d31-d523-422d-b04e-c90e5bc8f05a as open while it is, not as a limit, and G1-3 and G1-4 as a gate of the release, each with its count query. `````
 
+## Blocked by two more findings of the last pass (2026-12-31, request 217)
+
+**Question.** The second reading of the last pass found that the export of a shared project holds the pages that moved to another one, and that a restored backup can erase a project whose sharing ended after it. What waits for their repair?
+
+**Rejected.** Listing them among the known limits: the first shows a person what they may not open, the second loses a project without telling anybody.
+
+**Decision.** sp-d4cf0194-a2c9-4dbf-8855-082856a7db95 (31/32) and sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c (32/32) repair them, and this issue waits for both. Neither waits for the other.
+
+Exact changes:
+
+- *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883 ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
 Actor of *Blocked by the two findings of the last pass*: the same, 2026-12-30.
 Actor of *Blocked by the leak the trial found*: the same, 2026-12-31.
 Actor of *Two leaks of v0.2.0 that are a gate of the release*: the same, 2026-12-31.
+Actor of *Blocked by two more findings of the last pass*: the same, 2026-12-31.
