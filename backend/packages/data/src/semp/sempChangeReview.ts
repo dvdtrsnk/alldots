@@ -304,7 +304,8 @@ function broughtByReply(entries: readonly SempReplyChange[]): Map<string, SempCr
   }
   for (const { itemId, change, edit } of entries) {
     if (change !== "created" && change !== "restored") continue;
-    states.set(itemId, edit && !edit.irreversible ? (edit.created ?? null) : null);
+    if (!edit || edit.irreversible) states.set(itemId, null);
+    else if (edit.created) states.set(itemId, edit.created);
   }
   return states;
 }

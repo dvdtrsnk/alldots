@@ -245,7 +245,8 @@ export async function buildRecordedItemChanges(
     const databaseId = databaseOf.get(write.itemId);
     if (databaseId === undefined) continue;
     const sensitive = await isSensitiveItemContent(client, write.itemId);
-    if (!sensitive && (write.change === "created" || write.change === "restored")) {
+    // A replayed create and a restore of a live item made nothing, so there is nothing of theirs to take back.
+    if (!sensitive && (write.change === "created" || write.change === "restored") && brought.includes(write.itemId)) {
       edit.created = {
         ...(await createdState(client, write.itemId, items)),
         brought: states.filter((state) => state.itemId !== write.itemId),

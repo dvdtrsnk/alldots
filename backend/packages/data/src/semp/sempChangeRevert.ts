@@ -320,7 +320,7 @@ export async function revertSempChange(
     if (item.deletedAt !== null) return true;
     const locked = await lockItemById(client, entry.databaseId, entry.itemId);
     const { created } = entry.edit;
-    if (locked && created && !(await mayTrash(client, locked, created, context))) {
+    if (locked && !(created && (await mayTrash(client, locked, created, context)))) {
       return false;
     }
     await trash();

@@ -374,12 +374,10 @@ describe("reviewing and reverting what a chat reply changed", () => {
 
   it("trashes what the reply created and restores what it deleted", async () => {
     const gone = await createFixtureItem(setup, "tasks", { name: "Deleted by AI" });
-    const made = await createFixtureItem(setup, "tasks", { name: "Created by AI" });
     await runInTenant(setup.tenant, () => cp.softDeleteItem(gone.databaseId, gone.id));
+    const { recorded, item: made } = await createdByReply({ name: "Created by AI" });
     const turn = await reply([
-      await agentWrite("item.create", { databaseId: made.databaseId, properties: { name: "Created by AI" } }, () =>
-        Promise.resolve(made),
-      ),
+      recorded,
       await agentWrite("item.delete", { itemId: gone.id }, () => Promise.resolve({ id: gone.id })),
     ]);
 
@@ -1235,6 +1233,23 @@ describe("reviewing and reverting what a chat reply changed", () => {
         });
       }
       for (const item of others) expect((await readItem(item))?.deletedAt).toBeNull();
+    },
+  );
+
+  it.each(["item.create", "item.restore"] as const)(
+    "leaves a task that the reply's %s found there already",
+    async (operation) => {
+      const task = await createFixtureItem(setup, "tasks", { name: "Mine" });
+      // A create replayed by its key and a restore of a live item both answer the item and write nothing.
+      const found = await agentWrite(operation, { itemId: task.id, databaseId: task.databaseId }, () =>
+        Promise.resolve(task),
+      );
+      const turn = await reply([found]);
+
+      const { conflicts } = await revert(turn);
+
+      expect(conflicts).toEqual([{ itemId: task.id, reason: "changedSince" }]);
+      expect((await readItem(task))?.deletedAt).toBeNull();
     },
   );
 
