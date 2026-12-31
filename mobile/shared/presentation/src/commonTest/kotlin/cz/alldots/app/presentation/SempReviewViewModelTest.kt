@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempChangeKind
@@ -389,6 +390,68 @@ class SempReviewViewModelTest : MainDispatcherTest() {
         own.close()
         other.close()
         bar.close()
+    }
+
+    @Test fun `a read or a revert that throws is a failure without a reason`() = runTest(dispatcher) {
+        val chats = answering().apply { reviewThrows = IllegalStateException("no review") }
+        val bar = bar(chats)
+        bar.marks.show("a1", "i1")
+        runCurrent()
+        assertEquals(SempReviewPhase.ERROR, bar.vm.state.value.phase)
+        assertNull(bar.vm.state.value.failure)
+
+        chats.reviewThrows = null
+        chats.revertThrows = IllegalStateException("no revert")
+        bar.vm.onAction(SempReviewAction.Retry)
+        runCurrent()
+        bar.vm.onAction(SempReviewAction.Revert)
+        runCurrent()
+
+        assertTrue(bar.vm.state.value.revertFailed)
+        assertTrue(bar.vm.state.value.canRevert)
+        assertFalse(bar.vm.state.value.reverting)
+        bar.vm.close()
+    }
+
+    @Test fun `an ended bar takes no late answer and no action`() = runTest(dispatcher) {
+        val ends = listOf<Pair<String, (SempReviewViewModel, ViewModelStore) -> Unit>>(
+            "close" to { vm, _ -> vm.close() },
+            "cleared store" to { _, store -> store.clear() },
+        )
+        for ((end, ending) in ends) {
+            for (held in listOf("read", "undo")) {
+                val gate = CompletableDeferred<Unit>()
+                val chats = answering().apply {
+                    answersLate = true
+                    revertAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                    if (held == "read") holdNextReview = gate else holdNextRevert = gate
+                }
+                val marks = SempChangeMarks()
+                val store = ViewModelStore()
+                val vm = store.provide { sempFactory(chats, changeMarks = marks).reviewViewModel() }
+                marks.show("a1", "i1")
+                runCurrent()
+                if (held == "undo") vm.onAction(SempReviewAction.Revert)
+                runCurrent()
+
+                ending(vm, store)
+                val ended = vm.state.value
+                gate.complete(Unit)
+                runCurrent()
+                listOf(
+                    SempReviewAction.Retry,
+                    SempReviewAction.Revert,
+                    SempReviewAction.Done,
+                    SempReviewAction.Left("i1"),
+                ).forEach(vm::onAction)
+                runCurrent()
+
+                assertEquals(ended, vm.state.value, "$end, held $held")
+                assertEquals("i1", marks.current.value?.itemId, "$end, held $held")
+                assertEquals(1, chats.reviewCalls, "$end, held $held")
+                assertEquals(if (held == "undo") 1 else 0, chats.reverts.size, "$end, held $held")
+            }
+        }
     }
 
     @Test fun `the changes are found among the blocks of the page`() {
