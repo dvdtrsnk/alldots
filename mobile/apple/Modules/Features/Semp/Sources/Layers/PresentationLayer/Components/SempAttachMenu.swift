@@ -110,7 +110,11 @@ private extension SempAttachMenu {
                     let stem = (name as NSString).deletingPathExtension
                     let suffix = items.count > 1 ? " \(index + 1)" : ""
                     let fileName = "\(stem)\(suffix).\(type?.preferredFilenameExtension ?? "jpg")"
-                    onPick(SempPickedFile.converting(data, type: type, name: fileName))
+                    let file = await Task.detached {
+                        SempPickedFile.converting(data, type: type, name: fileName)
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    onPick(file)
                 } catch {
                     guard !Task.isCancelled else { return }
                     onUnreadable()

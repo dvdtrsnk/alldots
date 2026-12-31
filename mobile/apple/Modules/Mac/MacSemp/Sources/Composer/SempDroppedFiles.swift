@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 import UniformTypeIdentifiers
 
@@ -5,25 +6,28 @@ import UniformTypeIdentifiers
 @MainActor
 enum SempDroppedFiles {
 
-    static func read(_ providers: [NSItemProvider]) async -> Result<[SempPickedFile], Error> {
-        do {
-            var files: [SempPickedFile] = []
-            for provider in providers {
-                if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+    static func read(_ providers: [NSItemProvider]) async -> SempReadFiles {
+        var sources: [SempFileSource] = []
+        for provider in providers {
+            guard !Task.isCancelled else { break }
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                do {
                     let url = try await url(of: provider)
-                    if !url.hasDirectoryPath {
-                        files.append(try await Task.detached { try SempFileIntake.read(url) }.value)
-                    }
-                } else if let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) }) {
+                    if !url.hasDirectoryPath { sources.append(.file(url)) }
+                } catch {
+                    sources.append(.unreadable)
+                }
+            } else if let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) }) {
+                do {
                     let data = try await data(of: provider, type: type)
                     let name = provider.suggestedName ?? SempFileIntake.pictureName()
-                    files.append(try SempFileIntake.image(data, name: name, type: type))
+                    sources.append(.picture(data, name: name, type: type))
+                } catch {
+                    sources.append(.unreadable)
                 }
             }
-            return .success(files)
-        } catch {
-            return .failure(error)
         }
+        return await SempFileIntake.read(sources)
     }
 
     // MARK: - Private

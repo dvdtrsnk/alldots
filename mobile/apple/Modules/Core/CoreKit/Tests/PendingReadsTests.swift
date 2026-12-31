@@ -22,6 +22,17 @@ final class PendingReadsTests: XCTestCase {
         XCTAssertFalse(reads.isReading)
     }
 
+    func testAFileReadIsReportedToTheBar() async throws {
+        let reads = PendingReads()
+
+        reads.startFileRead { true }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(reads.unreadableBar.isShown)
+
+        reads.closeUnreadableBar()
+        XCTAssertFalse(reads.unreadableBar.isShown)
+    }
+
     func testAReadIsCancelledWithTheChatThatAskedForIt() async throws {
         var reads: PendingReads? = PendingReads()
         var wasCancelled: Bool?

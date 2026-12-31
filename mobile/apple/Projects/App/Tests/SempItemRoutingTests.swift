@@ -111,7 +111,8 @@ final class SempItemRoutingTests: XCTestCase {
                 { $0.push(.habits(tab: .calendar), in: .calendar) },
                 [.habits(tab: .calendar)]
             ),
-            ("a sheet opened", { $0.presentSheet(.calendars, from: .calendar) }, [])
+            ("a sheet opened", { $0.presentSheet(.calendars, from: .calendar) }, []),
+            ("another tab shown", { $0.shownTab = .journal }, [])
         ]
         for (name, goElsewhere, expected) in cases {
             let (context, stack) = navigation(over: [])
@@ -266,6 +267,25 @@ final class SempItemRoutingTests: XCTestCase {
 
 // MARK: - Pages and the scene
 extension SempItemRoutingTests {
+
+    @MainActor
+    func testAWayReadAfterTheTabWasChangedClosesNoSheet() async throws {
+        let (context, stack) = navigation(over: [])
+        context.pagePath = { _, _ in
+            try? await Task.sleep(for: .milliseconds(100))
+            return []
+        }
+        context.shownTab = .calendar
+        context.presentSheet(.calendars, from: .calendar)
+
+        context.showItem(itemId: "n1", databaseKey: nil, from: .calendar, leavingSheets: true)
+        await Task.yield()
+        context.shownTab = .journal
+        try await Task.sleep(for: .milliseconds(200))
+
+        XCTAssertEqual(stack.dismissals, 0)
+        XCTAssertEqual(stack.pushed, [])
+    }
 
     @MainActor
     func testAPageWhoseWayCannotBeReadLeavesTheSheetOpen() async throws {

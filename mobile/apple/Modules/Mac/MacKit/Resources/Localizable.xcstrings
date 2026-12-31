@@ -77,6 +77,22 @@
         }
       }
     },
+    "changes.more" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a další: %lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "and %lld more"
+          }
+        }
+      }
+    },
     "changes.retry" : {
       "localizations" : {
         "cs" : {

@@ -21,7 +21,6 @@ struct NoteReviewBlockView: View {
         HStack(alignment: .top, spacing: 2) {
             if hasMarker {
                 NoteBlockMarker(block: block, isFolded: false, onToggleDone: {}, onFold: {})
-                    .allowsHitTesting(false)
             }
             if block.type == .quote {
                 NoteQuoteBar().padding(.vertical, NoteEditorMetrics.editorInset.height)
@@ -35,6 +34,9 @@ struct NoteReviewBlockView: View {
                 .padding(.vertical, NoteEditorMetrics.editorInset.height)
         }
         .padding(.leading, CGFloat(block.indent) * NoteBlockStyle.indentWidth)
+        // A link in it is only shown: it takes no tap, and VoiceOver's action on it opens nothing.
+        .allowsHitTesting(false)
+        .environment(\.openURL, OpenURLAction { _ in .discarded })
     }
 }
 

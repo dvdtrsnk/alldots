@@ -1,12 +1,11 @@
-import CoreKit
 import Foundation
 
 /// Keeps the mentions of a draft where their text is while the draft is edited. All places are in UTF-16 units.
-enum SempDraftMentions {
+public enum SempDraftMentions {
 
     /// The range an edit must replace so that no mention is left half written: a deletion that reaches into one takes
     /// it whole.
-    static func deletion(of range: NSRange, mentions: [SempDraftMention]) -> NSRange {
+    public static func deletion(of range: NSRange, mentions: [SempDraftMention]) -> NSRange {
         mentions.reduce(range) { whole, mention in
             let token = NSRange(location: mention.start, length: mention.length)
             return NSIntersectionRange(range, token).length > 0 ? NSUnionRange(whole, token) : whole
@@ -15,7 +14,7 @@ enum SempDraftMentions {
 
     /// The mentions once `range` was replaced by `length` units: those after it move, and one that was written into is
     /// a mention no more.
-    static func adjusted(
+    public static func adjusted(
         _ mentions: [SempDraftMention], replacing range: NSRange, length: Int
     ) -> [SempDraftMention] {
         mentions.compactMap { mention in
@@ -30,7 +29,7 @@ enum SempDraftMentions {
     }
 
     /// The mentions whose text still stands where they say, which an undo of the field may have changed.
-    static func intact(_ mentions: [SempDraftMention], in text: String) -> [SempDraftMention] {
+    public static func intact(_ mentions: [SempDraftMention], in text: String) -> [SempDraftMention] {
         let whole = text as NSString
         return mentions.filter { mention in
             let range = NSRange(location: mention.start, length: mention.length)
@@ -39,7 +38,7 @@ enum SempDraftMentions {
     }
 
     /// The draft with `suggestion` mentioned where `@` and what followed it stood, and the caret after it.
-    static func choosing(
+    public static func choosing(
         _ suggestion: SempMentionSuggestion,
         in text: String,
         from start: Int,

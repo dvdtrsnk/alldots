@@ -38,7 +38,7 @@ struct SempMarkdownText {
         for mention in mentions {
             let range = NSRange(location: mention.start, length: mention.length)
             guard mention.start >= 0, NSMaxRange(range) <= result.length,
-                  let url = URL(string: "alldots://items/\(mention.itemId)")
+                  let url = ItemLink.url(itemId: mention.itemId)
             else { continue }
             result.addAttributes(
                 [.link: url, .foregroundColor: accent, .backgroundColor: accent.withAlphaComponent(0.14)],
@@ -230,7 +230,7 @@ private extension SempMarkdownText {
             if let link = run.link {
                 attributes[.link] = link
                 attributes[.foregroundColor] = NSColor(Theme.Colors.appAccent)
-                if SempLink(link) == nil {
+                if ItemLink.itemId(of: link) == nil {
                     attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
                     attributes[.underlineColor] = NSColor(Theme.Colors.appAccent).withAlphaComponent(0.4)
                     attributes[.toolTip] = link.absoluteString
