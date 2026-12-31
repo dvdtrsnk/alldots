@@ -14,7 +14,7 @@ import { withSavepoint, withTransaction } from "../db/pool.js";
 import { loadDocWithClient } from "../docs/docPersistence.js";
 import { getDocByItemId } from "../docs/docsStore.js";
 import { isSensitiveItemContent } from "../docs/sensitiveItemContent.js";
-import { CardinalityViolationError, ChokePointError, ConflictError, ForbiddenError, NotFoundError } from "../errors.js";
+import { ChokePointError, ForbiddenError, NotFoundError } from "../errors.js";
 import { getCatalogResolver } from "../inbox/proposalChanges.js";
 import {
   resolveProperty,
@@ -26,7 +26,7 @@ import { publishSempThreadInvalidation } from "../realtimeHook.js";
 import type { PropertyRow } from "../types.js";
 import { inProjectTenant, listProjectTenants } from "./chatReach.js";
 import { parseStoredChanges } from "./sempChangeHistory.js";
-import { revertSempChange } from "./sempChangeRevert.js";
+import { isChangedSince, revertSempChange } from "./sempChangeRevert.js";
 import type { SempReplyChange } from "./sempReplyChanges.js";
 import { getSempCatalogs } from "./sempReplyErrors.js";
 import { buildReviewSegments, type SempReviewSegment } from "./sempReviewSegments.js";
@@ -257,7 +257,12 @@ export async function readSempChangeReview(
 type Outcome = "reverted" | "changedSince" | "notRevertible";
 
 /** A refused write rolls back its own entry only, so the other entries of the reply are still undone. */
-async function revertInSavepoint(client: PoolClient, entry: SempReplyChange, userId: string): Promise<Outcome> {
+async function revertInSavepoint(
+  client: PoolClient,
+  entry: SempReplyChange,
+  userId: string,
+  linkedByReply: ReadonlySet<string>,
+): Promise<Outcome> {
   const { edit } = entry;
   if (!edit || edit.irreversible) return "notRevertible";
   try {
@@ -265,23 +270,32 @@ async function revertInSavepoint(client: PoolClient, entry: SempReplyChange, use
       revertSempChange(
         client,
         { ...entry, edit },
-        { writer: { writerKind: "user", onBehalfOfUserId: userId }, userId },
+        { writer: { writerKind: "user", onBehalfOfUserId: userId }, userId, linkedByReply },
       ),
     );
     return complete ? "reverted" : "changedSince";
   } catch (error) {
     if (!(error instanceof ChokePointError)) throw error;
     // What the person changed since stays so; any other refusal leaves the entry to be undone later.
-    const changed =
-      error instanceof NotFoundError || error instanceof ConflictError || error instanceof CardinalityViolationError;
-    return changed ? "changedSince" : "notRevertible";
+    return isChangedSince(error) ? "changedSince" : "notRevertible";
   }
 }
 
-async function revertEntry(pool: Pool, home: PoolClient, entry: SempReplyChange, userId: string): Promise<Outcome> {
-  if (entry.spaceId === undefined) return revertInSavepoint(home, entry, userId);
+async function revertEntry(
+  pool: Pool,
+  home: PoolClient,
+  entry: SempReplyChange,
+  userId: string,
+  entries: readonly SempReplyChange[],
+): Promise<Outcome> {
+  const linkedByReply = new Set(
+    entries
+      .filter((other) => other.edit?.relations?.some((link) => link.op === "put" && link.targetItemId === entry.itemId))
+      .map((other) => other.itemId),
+  );
+  if (entry.spaceId === undefined) return revertInSavepoint(home, entry, userId, linkedByReply);
   const outcome = await inEntryTenant(pool, userId, entry.spaceId, true, () =>
-    withTransaction(pool, (client) => revertInSavepoint(client, entry, userId)),
+    withTransaction(pool, (client) => revertInSavepoint(client, entry, userId, linkedByReply)),
   );
   return outcome ?? "notRevertible";
 }
@@ -299,9 +313,12 @@ function resultOf(entries: readonly SempReplyChange[], fallback: string): SempRe
 /**
  * Undoes everything the reply changed, in reverse order. The message row lock makes a repeated or concurrent call find
  * the entries already marked and answer what the first one did. An entry with no inverse is reported and left unmarked.
+ * A failure part way keeps the marks of what was undone before it, some of it committed in a shared project, and then
+ * fails the call.
  */
 export async function revertSempReply(pool: Pool, userId: string, messageId: string): Promise<SempRevertResult> {
-  return withTransaction(pool, async (client) => {
+  let failure: { error: unknown } | undefined;
+  const result = await withTransaction(pool, async (client) => {
     const message = await readMessage(client, messageId, true);
     const entries = parseStoredChanges(message.changes);
     if (entries.length === 0) throw new NotFoundError("The message changed nothing");
@@ -310,7 +327,13 @@ export async function revertSempReply(pool: Pool, userId: string, messageId: str
     let wrote = false;
     for (const entry of [...entries].reverse()) {
       if (entry.revertedAt !== undefined) continue;
-      const outcome = await revertEntry(pool, client, entry, userId);
+      let outcome: Outcome;
+      try {
+        outcome = await revertEntry(pool, client, entry, userId, entries);
+      } catch (error) {
+        failure = { error };
+        break;
+      }
       if (outcome === "notRevertible") {
         skipped.push(entry);
         continue;
@@ -336,4 +359,6 @@ export async function revertSempReply(pool: Pool, userId: string, messageId: str
       ],
     };
   });
+  if (failure) throw failure.error;
+  return result;
 }

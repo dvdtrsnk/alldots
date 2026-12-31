@@ -338,6 +338,19 @@ export async function listRelationsForItem(
   return rows.map(mapItemRelationRow);
 }
 
+/** The other ends of every link of an item, those of system-owned relations left out. */
+export async function listLinkedItemIds(client: PoolClient, itemId: string): Promise<string[]> {
+  const { rows } = await client.query<{ other: string }>(
+    `SELECT DISTINCT CASE WHEN r.item_a = $1 THEN r.item_b ELSE r.item_a END AS other
+     FROM item_relations r
+     JOIN relation_definitions d ON d.id = r.relation_definition_id
+     JOIN properties p ON p.id = d.property_id_a
+     WHERE (r.item_a = $1 OR r.item_b = $1) AND p.owner <> 'system'`,
+    [itemId],
+  );
+  return rows.map((row) => row.other);
+}
+
 /**
  * Batched `listRelationsForItem` for one definition. An edge's `itemA`/`itemB` may each be one of
  * `itemIds` or its counterpart, so a caller grouping by item must check both sides.

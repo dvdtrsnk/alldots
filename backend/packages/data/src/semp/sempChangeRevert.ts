@@ -20,12 +20,15 @@ import { getItemsByIdsIncludingDeleted, lockItemById } from "../chokePoint/items
 import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
+import { listLinkedItemIds } from "../chokePoint/relationsStore.js";
 import { createRelationIfAbsentWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
+import { withSavepoint } from "../db/pool.js";
 import { loadDocWithClient, mutateDocWithClient } from "../docs/docPersistence.js";
 import { getDocByItemId } from "../docs/docsStore.js";
 import { lockLiveItem } from "../docs/lockLiveItem.js";
 import { blockStateOf, pageBlockStates, sameBlockState } from "../docs/pageEditRecorder.js";
+import { CardinalityViolationError, ConflictError, NotFoundError } from "../errors.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import type { SempReplyChange } from "./sempReplyChanges.js";
 
@@ -64,6 +67,11 @@ function removalOrder(edits: readonly SempBlockEdit[]): RemovedBlock[] {
     ordered.push(...pending.splice(ready === -1 ? pending.length - 1 : ready, 1));
   }
   return ordered;
+}
+
+/** Whether a refused write means the person changed what it would write since. */
+export function isChangedSince(error: unknown): boolean {
+  return error instanceof NotFoundError || error instanceof ConflictError || error instanceof CardinalityViolationError;
 }
 
 /** `false` when part of it was changed since and is left as it is. */
@@ -107,6 +115,8 @@ export function revertBlockEdits(doc: Y.Doc, edits: readonly SempBlockEdit[]): b
 export interface SempRevertContext {
   writer: WriterIdentity;
   userId: string;
+  /** The items the reply linked with the reverted one from their side. */
+  linkedByReply: ReadonlySet<string>;
 }
 
 async function revertProperties(
@@ -144,6 +154,7 @@ async function isAsCreated(
   { databaseId, itemId }: { databaseId: string; itemId: string },
   properties: Record<string, unknown>,
   created: NonNullable<SempChangeEdit["created"]>,
+  linkedByReply: ReadonlySet<string>,
 ): Promise<boolean> {
   const empty = (value: unknown) => value === null || value === undefined || value === "";
   const schema = await listPropertiesByDatabase(client, databaseId);
@@ -155,16 +166,19 @@ async function isAsCreated(
     if (derived.has(key) || (empty(now) && empty(then))) continue;
     if (canonicalizeJson(now ?? null) !== canonicalizeJson(then ?? null)) return false;
   }
+  const left = new Set(created.links);
+  const linked = await listLinkedItemIds(client, itemId);
+  if (linked.some((other) => !left.has(other) && !linkedByReply.has(other))) return false;
   const doc = await getDocByItemId(client, itemId);
   if (doc?.kind !== "page") return created.blocks.length === 0;
   const loaded = await loadDocWithClient(client, doc.id);
   try {
-    const left = new Map(created.blocks.map((block) => [block.id, block.state]));
+    const written = new Map(created.blocks.map((block) => [block.id, block.state]));
     const blocks = pageBlockStates(readPageBlocks(loaded));
     return (
-      blocks.length === left.size &&
+      blocks.length === written.size &&
       blocks.every(({ id, state }) => {
-        const was = left.get(id);
+        const was = written.get(id);
         return was !== undefined && sameBlockState(was, state);
       })
     );
@@ -196,7 +210,9 @@ export async function revertSempChange(
     if (item.deletedAt !== null) return true;
     const locked = await lockItemById(client, entry.databaseId, entry.itemId);
     const { created } = entry.edit;
-    if (locked && created && !(await isAsCreated(client, entry, locked.properties, created))) return false;
+    if (locked && created && !(await isAsCreated(client, entry, locked.properties, created, context.linkedByReply))) {
+      return false;
+    }
     await trash();
     return true;
   }
@@ -223,8 +239,16 @@ async function revertContent(
   // Backwards, so a single-valued relation is emptied before what it held returns.
   for (const { relationPropertyId, targetItemId, op, metadata } of [...(relations ?? [])].reverse()) {
     const edge = { relationPropertyId, callerItemId: entry.itemId, targetItemId };
-    if (op === "put") await deleteRelationWithClient(client, edge, undefined, writer, userId);
-    else await createRelationIfAbsentWithClient(client, { ...edge, metadata }, undefined, writer, userId);
+    try {
+      // Each link on its own, so one that no longer fits leaves the other writes of the item undone.
+      await withSavepoint(client, async () => {
+        if (op === "put") await deleteRelationWithClient(client, edge, undefined, writer, userId);
+        else await createRelationIfAbsentWithClient(client, { ...edge, metadata }, undefined, writer, userId);
+      });
+    } catch (error) {
+      if (!isChangedSince(error)) throw error;
+      complete = false;
+    }
   }
   if (blocks) {
     // The document writer does not check the app module switches, unlike the choke point writes above.

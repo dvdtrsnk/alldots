@@ -6,6 +6,7 @@ import { boundValue } from "../agentRuns/agentRunStepPages.js";
 import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
 import { readItemPatchChangeMetadata } from "../chokePoint/itemPatchChangeMetadata.js";
 import { listPropertiesByIds } from "../chokePoint/propertiesStore.js";
+import { listLinkedItemIds } from "../chokePoint/relationsStore.js";
 import { isRepeatedRelationPut } from "../chokePoint/repeatedRelationPuts.js";
 import { loadDocWithClient } from "../docs/docPersistence.js";
 import { getDocByItemId } from "../docs/docsStore.js";
@@ -149,11 +150,12 @@ async function itemWrites(
 
 async function createdState(client: PoolClient, itemId: string, items: readonly ItemRow[]): Promise<CreatedState> {
   const properties = items.find((item) => item.id === itemId)?.properties ?? {};
+  const links = await listLinkedItemIds(client, itemId);
   const doc = await getDocByItemId(client, itemId);
-  if (doc?.kind !== "page") return { properties, blocks: [] };
+  if (doc?.kind !== "page") return { properties, blocks: [], links };
   const loaded = await loadDocWithClient(client, doc.id);
   try {
-    return { properties, blocks: pageBlockStates(readPageBlocks(loaded)) };
+    return { properties, blocks: pageBlockStates(readPageBlocks(loaded)), links };
   } finally {
     loaded.destroy();
   }
@@ -241,7 +243,9 @@ function createdAfter(created: CreatedState, next: Edit): CreatedState {
     if (edit.after === null) blocks.delete(edit.id);
     else blocks.set(edit.id, edit.after);
   }
-  return { properties, blocks: [...blocks].map(([id, state]) => ({ id, state })) };
+  const links = new Set(created.links);
+  for (const relation of next.relations ?? []) if (relation.op === "put") links.add(relation.targetItemId);
+  return { properties, blocks: [...blocks].map(([id, state]) => ({ id, state })), links: [...links] };
 }
 
 function mergeEdits(first: Edit, next: Edit): Edit {

@@ -352,6 +352,94 @@ describe("reviewing and reverting what a chat reply changed", () => {
     expect(await targetsOf(task, relationPropertyId)).toEqual([house.id]);
   });
 
+  it("undoes the other values when the person has moved the link the reply moved", async () => {
+    const task = await createFixtureItem(setup, "tasks", { name: "Plan", date: "2027-11-02" });
+    const [house, garden, shed] = await Promise.all(
+      ["House", "Garden", "Shed"].map((name) => createFixtureItem(setup, "projects", { name })),
+    );
+    const relationPropertyId = await projectRelation(task);
+    await runInTenant(setup.tenant, () =>
+      cp.createRelation({ relationPropertyId, callerItemId: task.id, targetItemId: house!.id }),
+    );
+    const input = { relationPropertyId, callerItemId: task.id, targetItemId: garden!.id };
+    const turn = await reply([
+      await patch(task, { date: "2027-11-05" }),
+      await agentWrite("relation.set", input, () => cp.setRelation(input)),
+    ]);
+    await runInTenant(setup.tenant, () => cp.setRelation({ ...input, targetItemId: shed!.id }));
+
+    expect((await revert(turn)).conflicts).toEqual([{ itemId: task.id, reason: "changedSince" }]);
+
+    expect((await readItem(task))?.properties.date).toBe("2027-11-02");
+    expect(await targetsOf(task, relationPropertyId)).toEqual([shed!.id]);
+  });
+
+  it("keeps a created item the person has linked since", async () => {
+    const seed = await createFixtureItem(setup, "tasks", { name: "Seed" });
+    const house = await createFixtureItem(setup, "projects", { name: "House" });
+    const args = { databaseId: seed.databaseId, properties: { name: "Made by the reply" } };
+    let made: Fixture | undefined;
+    const create = await agentWrite("item.create", args, async () => {
+      const item = await cp.createItem(args);
+      made = { id: item.id, databaseId: item.databaseId };
+      return item;
+    });
+    const task = made!;
+    const relationPropertyId = await projectRelation(task);
+    const turn = await reply([create]);
+    await runInTenant(setup.tenant, () =>
+      cp.createRelation({ relationPropertyId, callerItemId: task.id, targetItemId: house.id }),
+    );
+
+    expect((await revert(turn)).conflicts).toEqual([{ itemId: task.id, reason: "changedSince" }]);
+
+    expect((await readItem(task))?.deletedAt ?? null).toBeNull();
+  });
+
+  it("trashes a created item the reply itself linked", async () => {
+    const house = await createFixtureItem(setup, "projects", { name: "House" });
+    const seed = await createFixtureItem(setup, "tasks", { name: "Seed" });
+    const args = { databaseId: seed.databaseId, properties: { name: "Made and linked by the reply" } };
+    let made: Fixture | undefined;
+    const create = await agentWrite("item.create", args, async () => {
+      const item = await cp.createItem(args);
+      made = { id: item.id, databaseId: item.databaseId };
+      return item;
+    });
+    const task = made!;
+    const edge = { relationPropertyId: await projectRelation(task), callerItemId: task.id, targetItemId: house.id };
+    const turn = await reply([create, await agentWrite("relation.put", edge, () => cp.createRelation(edge))]);
+
+    expect((await revert(turn)).conflicts).toEqual([]);
+
+    expect((await readItem(task))?.deletedAt ?? null).not.toBeNull();
+  });
+
+  it("keeps the marks of what it undid when a later entry fails", async () => {
+    const first = await createFixtureItem(setup, "tasks", { name: "First", date: "2027-11-02" });
+    const second = await createFixtureItem(setup, "tasks", { name: "Second", date: "2027-11-02" });
+    const turn = await reply([await patch(first, { date: "2027-11-05" }), await patch(second, { date: "2027-11-05" })]);
+    await getTestPool().query(`CREATE FUNCTION fail_first_revert() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'controlled failure'; END $$`);
+    await getTestPool().query(`CREATE TRIGGER fail_first_revert BEFORE UPDATE ON items
+      FOR EACH ROW WHEN (OLD.id = '${first.id}') EXECUTE FUNCTION fail_first_revert()`);
+    try {
+      await expect(revert(turn)).rejects.toThrow("controlled failure");
+    } finally {
+      await getTestPool().query("DROP TRIGGER fail_first_revert ON items");
+      await getTestPool().query("DROP FUNCTION fail_first_revert()");
+    }
+
+    const marks = (await cards(turn)).map((change) => [change.itemId, Boolean(change.revertedAt)]);
+    expect(marks).toEqual(
+      expect.arrayContaining([
+        [first.id, false],
+        [second.id, true],
+      ]),
+    );
+    expect((await readItem(second))?.properties.date).toBe("2027-11-02");
+  });
+
   it("brings an item the reply updated and then deleted back with its old values", async () => {
     const task = await createFixtureItem(setup, "tasks", { name: "Plan", date: "2027-11-02" });
     const turn = await reply([
