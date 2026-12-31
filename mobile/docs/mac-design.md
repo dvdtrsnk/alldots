@@ -17,8 +17,9 @@ how the app is built is in [`architecture.md`](architecture.md) (The Mac app).
    floating capsule or button style of its own. What MacKit draws itself is listed under Components with the reason.
 5. **The look changes, the app does not.** Places, order, copy, shortcuts, accessibility identifiers, focus, drag and
    drop and window restoring are the same in every appearance.
-6. **The brand stays.** Warm paper, near-black dark mode, `Theme.Colors.appAccent` for what is chosen or primary and
-   `Theme.Colors.today` for today. Glass is tinted with these colours, never with the accent.
+6. **The brand stays.** Warm paper, near-black dark mode, `Theme.Colors.appAccent` for what is chosen or primary (a
+   selected segment is neutral, as on the iPhone) and `Theme.Colors.today` for today. Glass is tinted with these
+   colours, never with the accent.
 
 ## Layers
 
@@ -54,6 +55,7 @@ calendars and the marks of charts and of the dial have sizes of their own.
 | `raised` | white, 95 % | white, 16 % | the active tab |
 | `actionBar` | `#EFEDEA` | `#323337` | the opaque capsule of actions in a panel |
 | `selection` | `#164A78` | `#4277AC` | the chosen day or period, under white text; the accent, in dark deeper by what the text needs |
+| `segment` | `#FFFFFF` | `#5A5A5F` | the selected segment, neutral as on the iPhone |
 | `separator` | primary, 9 % | primary, 9 % | hairlines |
 
 `text` and `secondaryText` are the same colours as `NSColor`, for the text of an AppKit view.
@@ -92,7 +94,7 @@ The traffic lights are centred in `tabStripHeight`, the first one 14 from the le
 | --- | --- | --- |
 | `small` | 6 | a field in a row, a key cap, a fill inside a card |
 | `row` | 8 | a row of a list or of the sidebar |
-| `medium` | 10 | a card |
+| `medium` | 16 | a card |
 | `large` | 16 | a floating panel, a bar of more than one line, the slid-in sidebar |
 | `palette` | 24 | the palette, quick create, move project, the sign-in card |
 
@@ -120,13 +122,13 @@ system's buttons fill themselves with the last of these levels, which at 45 % lo
 | selected | primary, 9 % (`Fill.selected`) |
 | pressed | primary, 12 % (`Fill.pressed`); glass of role `.control` adds its own reaction |
 | active tab | `raised` |
-| selected segment | the system's, in the accent |
+| selected segment | the system's, in `segment` |
 | keyboard focus | the system's focus ring |
 | drop target | accent stroke of 2, accent fill of 8 % |
 | disabled | the system's |
 
 A selection is neutral in every list, also in the inbox and in tables. The accent marks a checked box, a chosen day,
-the table cell the keyboard is in, a link, the selected segment and the primary action.
+the table cell the keyboard is in, a link and the primary action.
 
 ### Motion
 
@@ -367,7 +369,7 @@ tokens.
 
 | Area | Changes | Replaced by MacKit | Stays |
 | --- | --- | --- | --- |
-| Calendar | the title bar is the first row of the page, between the bars; calendars and search columns are plain columns beside the grid and `.panel` glass over it in a narrow window | the segmented control and search field drawn by hand | the grid, its AppKit views, colours of calendars, badge, popover anchors, dragging out to Semp |
+| Calendar | what marks the present is `Theme.Colors.today`, as on the iPhone; a calendar is shown or hidden by a round mark; a closed task or event is quiet, not struck through; the title bar is the first row of the page, between the bars; calendars and search columns are plain columns beside the grid and `.panel` glass over it in a narrow window | the segmented control and search field drawn by hand | the grid, its AppKit views, colours of calendars, badge, popover anchors, dragging out to Semp |
 | Tasks | tabs, count and filters are a `macPageBar`; the answer bar is a `macBottomBar` | `NoticeBar`, tabs built from `macRow`, `.bar` and material fills | the list, dragging, sections |
 | Collections | title, filters and controls stand over the items; the gallery flows, table and board keep clear; the selection bar is a `MacFloatingBar`; `SharedProjectMark` stands behind the name of a shared project; "Only for you" on its page has the looks of the related collections; a line under the filters names the shared projects that could not be read | `CollectionSelectionBar`'s material, `ValuePill`, `RelatedButtonStyle`, raw `.popover` | table columns, sticky titles, the cursor, colours of values |
 | Inbox | the capture box and counter are a `macPageBar` of the list column; the decision bar is a `macBottomBar` of the detail | `inboxFloating()`, `InboxOutlineButtonStyle`, the accent selection | list and detail side by side, the keyboard keeper |

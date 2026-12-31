@@ -13,7 +13,7 @@ extension View {
             .labelsHidden()
             .controlSize(size)
             .buttonSizing(fills ? .flexible : .automatic)
-            .tint(Theme.Colors.appAccent)
+            .tint(MacColors.segment)
             .fixedSize(horizontal: !fills, vertical: true)
     }
 }

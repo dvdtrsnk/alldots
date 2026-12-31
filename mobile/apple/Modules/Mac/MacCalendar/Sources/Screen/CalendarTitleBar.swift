@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -46,11 +47,15 @@ struct CalendarTitleBar: View {
     private func title(_ parts: (strong: String, light: String), size: CGFloat) -> some View {
         (Text(verbatim: parts.strong).fontWeight(.bold) + Text(verbatim: parts.light))
             .font(.system(size: size))
+            .foregroundStyle(isCurrentYear ? Theme.Colors.today : Color.primary)
             .lineLimit(1)
             .fixedSize()
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier(MacCalendarIdentifiers.title)
     }
+
+    /// The heading of the year view is gold in the present year.
+    private var isCurrentYear: Bool { board.mode == .year && board.day.parts.year == board.today.parts.year }
 
     /// For a narrow page: the month in short, in the day view with the day, whose name stands under it anyway.
     private var shortTitle: (strong: String, light: String) {

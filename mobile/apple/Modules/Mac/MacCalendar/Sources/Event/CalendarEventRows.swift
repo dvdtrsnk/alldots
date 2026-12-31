@@ -39,7 +39,8 @@ struct CalendarEventSchedule: View {
                 Toggle(isOn: Binding(get: { state.allDay }, set: { send(.setAllDay($0)) })) {
                     Text("newItem.allDay", bundle: .module)
                 }
-                .toggleStyle(.checkbox)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
                 .labelsHidden()
                 .accessibilityIdentifier(MacCalendarIdentifiers.editorAllDay)
             }
@@ -227,7 +228,8 @@ struct CalendarTaskSchedule: View {
         _ label: LocalizedStringKey, isOn: Bool, set: @escaping (Bool) -> Void
     ) -> some View {
         Toggle(isOn: Binding(get: { isOn }, set: set)) { Text(label, bundle: .module) }
-            .toggleStyle(.checkbox)
+            .toggleStyle(.switch)
+            .controlSize(.mini)
             .labelsHidden()
     }
 

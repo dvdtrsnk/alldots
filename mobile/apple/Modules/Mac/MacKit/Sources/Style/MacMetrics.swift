@@ -41,7 +41,7 @@ public enum MacMetrics {
         /// A row of a list or of the sidebar.
         public static let row: CGFloat = 8
         /// A card.
-        public static let medium: CGFloat = 10
+        public static let medium: CGFloat = 16
         /// A floating panel, a bar of more than one line, the slid-in sidebar.
         public static let large: CGFloat = 16
         /// The palette, quick create, move project, the sign-in card.
