@@ -39,7 +39,7 @@ struct MailNotice: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(tint.opacity(0.08), in: .rect(cornerRadius: MacMetrics.Radius.medium))
+        .background(tint.opacity(0.08), in: .rect(cornerRadius: MacMetrics.Radius.card))
         .macCard()
     }
 }

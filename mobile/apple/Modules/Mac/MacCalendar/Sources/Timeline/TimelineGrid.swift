@@ -69,9 +69,9 @@ final class TimelineGridView: NSView {
         abs(CGFloat(minutes - other)) < 15 / metrics.hourHeight * 60
     }
 
-    /// The present time, white on a red capsule.
+    /// The present time, white on a gold capsule.
     private func present(_ words: String, at offset: CGFloat) {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold)
         let text = CalendarPainter.text(words, font: font, color: .white)
         let width = ceil(text.size().width) + 12
         let frame = CGRect(x: TimelineMetrics.gutter - 6 - width, y: offset - 8, width: width, height: 16)
@@ -87,7 +87,7 @@ final class TimelineGridView: NSView {
     }
 }
 
-/// The line of the present: faint over every day shown, full with a dot over today.
+/// The line of the present: faint over every day shown, full over today.
 final class TimelineNowLine: NSView {
 
     // MARK: - Properties
@@ -102,10 +102,11 @@ final class TimelineNowLine: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let today else { return }
         let middle = bounds.midY
+        // On whole points, so that a line of one point stays as strong as its colour on a 1x display.
+        let top = (middle - 0.5).rounded(.down)
         CalendarPalette.today.withAlphaComponent(0.35).setFill()
-        CGRect(x: 0, y: middle - 0.5, width: bounds.width, height: 1).fill(using: .sourceOver)
+        CGRect(x: 0, y: top, width: bounds.width, height: 1).fill(using: .sourceOver)
         CalendarPalette.today.setFill()
-        CGRect(x: today.lowerBound, y: middle - 1, width: today.upperBound - today.lowerBound, height: 2).fill()
-        NSBezierPath(ovalIn: CGRect(x: today.lowerBound - 3.5, y: middle - 3.5, width: 7, height: 7)).fill()
+        CGRect(x: today.lowerBound, y: top, width: today.upperBound - today.lowerBound, height: 1).fill()
     }
 }

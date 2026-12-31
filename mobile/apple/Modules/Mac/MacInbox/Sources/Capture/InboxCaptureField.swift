@@ -91,7 +91,7 @@ private extension InboxCaptureField {
         .modifier(InboxCaptureSurface(style: style))
         .overlay {
             if isTargeted {
-                InboxDropMark(radius: style == .panel ? MacMetrics.Radius.large : MacMetrics.Radius.medium)
+                InboxDropMark(radius: style == .panel ? MacMetrics.Radius.large : MacMetrics.Radius.card)
             }
         }
         .contentShape(.rect)

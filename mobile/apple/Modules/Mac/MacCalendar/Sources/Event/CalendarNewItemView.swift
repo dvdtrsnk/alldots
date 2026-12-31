@@ -204,7 +204,8 @@ private extension CalendarNewItemView {
                 Toggle(isOn: Binding(get: { draft.allDay }, set: { draft.setAllDay($0) })) {
                     Text("newItem.allDay", bundle: .module)
                 }
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
                     .labelsHidden()
                     .accessibilityIdentifier(MacCalendarIdentifiers.newItemAllDay)
             }
@@ -277,7 +278,8 @@ private extension CalendarNewItemView {
             } else {
                 CalendarFormRow(label: "newItem.flag") {
                     Toggle(isOn: $form.isFlagged) { Text("newItem.flag", bundle: .module) }
-                        .toggleStyle(.checkbox)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
                         .labelsHidden()
                 }
             }

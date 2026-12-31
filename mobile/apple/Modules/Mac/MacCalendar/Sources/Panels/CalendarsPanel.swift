@@ -186,10 +186,10 @@ struct CalendarPanelRow: View {
     private var isEditing: Bool { store.state.detailId == calendar.id }
 
     private var checkbox: some View {
-        RoundedRectangle(cornerRadius: 3.5)
+        Circle()
             .fill(calendar.hidden ? Color.clear : Color(calendar: calendar.color))
             .strokeBorder(Color(calendar: calendar.color), lineWidth: 1.5)
-            .frame(width: 13, height: 13)
+            .frame(width: 14, height: 14)
             .overlay {
                 if !calendar.hidden {
                     Image(systemName: "checkmark").font(.system(size: 8, weight: .black)).foregroundStyle(.white)

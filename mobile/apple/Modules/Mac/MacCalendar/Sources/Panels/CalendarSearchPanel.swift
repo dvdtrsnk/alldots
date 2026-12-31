@@ -165,7 +165,6 @@ private struct CalendarAgendaRow: View {
                 Image(systemName: symbol).font(.system(size: 10.5)).foregroundStyle(.secondary).frame(width: 13)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: title)
-                        .strikethrough(entry.done)
                         .foregroundStyle(entry.done ? .secondary : .primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)

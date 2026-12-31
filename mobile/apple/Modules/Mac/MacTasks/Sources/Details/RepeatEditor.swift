@@ -142,8 +142,7 @@ private extension RepeatRuleEditor {
             } label: {
                 Text("repeat.editor.basis", bundle: .module)
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
+            .macSegments(.regular)
             .accessibilityIdentifier(MacTasksIdentifiers.repeatBasis)
         }
         if draft.afterCompletion { HintText(text: Text("repeat.editor.afterCompletionHint", bundle: .module)) }
