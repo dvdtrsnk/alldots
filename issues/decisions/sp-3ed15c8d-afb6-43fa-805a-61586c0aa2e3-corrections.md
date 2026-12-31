@@ -158,6 +158,18 @@ Exact changes:
 - Acceptance criteria, the second: ````` every candidate with its verdict and proof, and the sentence that ````` became ````` every candidate with its verdict and proof, the steps of the trial that were walked again after a merge of `develop`, each with its build and what was seen, that all changed code but the bodies of tests was read, deleted code included, and the sentence that `````
 - Acceptance criteria, the third, at its end: ````` and G1-3 and G1-4 as a gate of the release, each with its count query. ````` became ````` and G1-3 and G1-4 as a gate of the release, each with its count query. It says what of a merge of `develop` was walked again by hand, and that the cards, the review and the undo of what Semp changed rest on the tests it names and on the reading, because a preview has no model. Each test a row rests on was read. `````
 
+## Blocked by the finding of the repeated trial (2026-12-31, request 232)
+
+**Question.** The trial, walked again after the merge of `develop`, found that "Edit" on the page of an item saves over what another person wrote in it meanwhile. The code is older than this program and is in production. Does this issue wait for the repair?
+
+**Rejected.** Naming it among the defects of `develop` that were found and not changed: sharing a project is what puts two people on one page, so the program makes the loss an everyday one.
+
+**Decision.** By the controller. sp-9b7721ae-22e3-4b5b-b54e-93f254668e65 (35/35) repairs it, and this issue waits for it.
+
+Exact changes:
+
+- *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407 ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407, sp-9b7721ae-22e3-4b5b-b54e-93f254668e65 `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -167,3 +179,4 @@ Actor of *Two leaks of v0.2.0 that are a gate of the release*: the same, 2026-12
 Actor of *Blocked by two more findings of the last pass*: the same, 2026-12-31.
 Actor of *Blocked by the last two findings of the last pass*: the same, 2026-12-31.
 Actor of *What is walked again, and what the last pass reads*: the same, 2026-12-31.
+Actor of *Blocked by the finding of the repeated trial*: the same, 2026-12-31.
