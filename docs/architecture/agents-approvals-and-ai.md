@@ -420,7 +420,8 @@ An approval of a chat's write in a shared project is a row of the person's own t
   stored form (`runAgentTurnWithStoredForm`). A new content-bearing write must be added to that list.
 - `item.patch` change details classify keys from the typed property definitions used by the write itself (a
   module-private enumerable symbol on the result); `longText`, unknown or missing classification yields key-only
-  changes.
+  changes. The `details.edits` a reply keeps to show and revert its writes hold the values themselves (_What a reply
+  changed_).
 
 ## MCP
 
