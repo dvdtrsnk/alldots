@@ -33,6 +33,15 @@ describe("redactSensitiveToolResult (issue #1827)", () => {
     expect(JSON.stringify(redacted)).not.toContain("Private diagnosis");
   });
 
+  it("drops what the writes of a marked result held and keeps what they named", () => {
+    const edits = [
+      { itemId: "item-1", change: "updated", edit: { properties: {} }, before: { name: "Private diagnosis" } },
+    ];
+    const redacted = redactSensitiveToolResult(toolResult({ error: false, sensitive: true, edits }));
+    expect(redacted).toMatchObject({ result: { details: { edits: [{ itemId: "item-1", change: "updated" }] } } });
+    expect(JSON.stringify(redacted)).not.toContain("Private diagnosis");
+  });
+
   it("does not modify the message it was given", () => {
     const message = toolResult({ error: false, sensitive: true });
     const before = structuredClone(message);

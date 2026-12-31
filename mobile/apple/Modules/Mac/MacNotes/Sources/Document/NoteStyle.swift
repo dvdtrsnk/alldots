@@ -97,8 +97,8 @@ struct NoteStyle: Equatable {
         style.headIndent = indent
         style.lineSpacing = (size(block.type) * (isHeading(block.type) ? 0.12 : 0.27)).rounded()
         let space = block.isCode ? (above: 12, below: 10) : space(block.type)
-        style.paragraphSpacingBefore = row.isFirst ? 0 : space.above * scale
-        style.paragraphSpacing = space.below * scale + (row.showsEmptyHint ? hintHeight : 0)
+        style.paragraphSpacingBefore = (row.isFirst ? 0 : space.above * scale) + row.roomAbove
+        style.paragraphSpacing = space.below * scale + (row.showsEmptyHint ? hintHeight : 0) + row.roomBelow
         // A tab character moves by one level; the next stops are found from this width.
         style.tabStops = []
         style.defaultTabInterval = step

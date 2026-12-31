@@ -88,6 +88,9 @@ internal data class SempChangeDto(
     val change: String,
     val resolved: SempResolvedDto? = null,
     val spaceId: String? = null,
+    val reviewable: Boolean = false,
+    val revertible: Boolean = false,
+    val revertedAt: String? = null,
 )
 
 @Serializable
@@ -142,3 +145,57 @@ internal data class SempRefBodyDto(
     val agentRunId: String? = null,
     val approvalRequestId: String? = null,
 )
+
+/** `POST /api/files`, the parts of the new Files item a message refers to. */
+@Serializable
+internal data class SempUploadedDto(val id: String, val databaseId: String)
+
+/** `GET /api/mentions`. */
+@Serializable
+internal data class SempMentionListDto(val results: List<SempMentionDto>)
+
+@Serializable
+internal data class SempMentionDto(
+    val itemId: String,
+    val databaseId: String,
+    val databaseKey: String? = null,
+    val title: String? = null,
+    val projectTitle: String? = null,
+)
+
+/** `GET /api/semp/messages/:messageId/changes/:itemId`. */
+@Serializable
+internal data class SempReviewDto(
+    val itemId: String,
+    val databaseId: String,
+    val databaseKey: String? = null,
+    val spaceId: String? = null,
+    val title: String? = null,
+    val change: String,
+    val revertible: Boolean = false,
+    val revertedAt: String? = null,
+    val properties: List<SempReviewPropertyDto> = emptyList(),
+    val segments: List<SempReviewSegmentDto> = emptyList(),
+)
+
+@Serializable
+internal data class SempReviewPropertyDto(
+    val key: String,
+    val label: String,
+    val before: String? = null,
+    val after: String? = null,
+)
+
+@Serializable
+internal data class SempReviewSegmentDto(val mark: String, val markdown: String)
+
+/** `POST /api/semp/messages/:messageId/revert`. */
+@Serializable
+internal data class SempRevertDto(
+    val revertedAt: String? = null,
+    val reverted: List<String> = emptyList(),
+    val conflicts: List<SempRevertConflictDto> = emptyList(),
+)
+
+@Serializable
+internal data class SempRevertConflictDto(val itemId: String, val reason: String)

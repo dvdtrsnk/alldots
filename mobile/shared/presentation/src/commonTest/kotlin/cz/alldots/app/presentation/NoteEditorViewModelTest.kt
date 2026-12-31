@@ -2,6 +2,12 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalPeriodType
+import cz.alldots.app.domain.SempChangeKind
+import cz.alldots.app.domain.SempChangeMarks
+import cz.alldots.app.domain.SempReview
+import cz.alldots.app.domain.SempReviewMark
+import cz.alldots.app.domain.SempReviewSegment
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.note.NOTE_MAX_INDENT
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -281,5 +287,124 @@ class NoteEditorViewModelTest : NoteEditorTest() {
         assertEquals(2, vm.state.value.blocks.size)
         assertTrue(pages.calls.isEmpty())
         vm.close()
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class NoteEditorReviewTest : NoteEditorTest() {
+    private val marks = SempChangeMarks()
+
+    private fun review(added: String) = SempReview(
+        "p1",
+        "d1",
+        "pages",
+        Tenant.Personal,
+        "Plan",
+        SempChangeKind.UPDATED,
+        revertible = true,
+        revertedAt = null,
+        properties = emptyList(),
+        segments = listOf(SempReviewSegment(SempReviewMark.ADDED, added)),
+    )
+
+    private fun TestScope.editor() = NoteEditorViewModel(
+        NoteEditorSource.Page("p1", titleEditable = true),
+        pages,
+        journal,
+        NoteEditorSettings(saveDelayMillis = 700, now = { "NOW" }),
+        changeMarks = marks,
+    ).also { runCurrent() }
+
+    private fun TestScope.marked(added: String = "new line"): NoteEditorViewModel {
+        val vm = editor()
+        marks.show("a1", "p1")
+        marks.loaded(marks.current.value!!, review(added))
+        runCurrent()
+        return vm
+    }
+
+    private fun NoteEditorViewModel.added() =
+        state.value.blocks.filter { it.id in state.value.review!!.added }
+            .map { block -> block.runs.joinToString("") { it.text } }
+
+    @Test fun `marks that came before the reread find their blocks after it`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val vm = marked()
+        assertEquals(emptyList(), vm.added())
+
+        pages.put("p1", "kept\n\nnew line")
+        vm.onAction(NoteEditorAction.Refresh)
+        runCurrent()
+
+        assertEquals(listOf("new line"), vm.added())
+        vm.close()
+    }
+
+    @Test fun `a marked block keeps its mark while it is rewritten`() = runTest(dispatcher) {
+        pages.put("p1", "kept\n\nnew line")
+        val vm = marked()
+
+        typed(vm, 1, "rewritten")
+
+        assertEquals(listOf("rewritten"), vm.added())
+        marks.end()
+        runCurrent()
+        assertNull(vm.state.value.review)
+        vm.close()
+    }
+
+    @Test fun `closing the marked page ends the marks even before they were read`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val vm = NoteEditorViewModel(
+            NoteEditorSource.Page("p1", titleEditable = true),
+            pages,
+            journal,
+            NoteEditorSettings(),
+            changeMarks = marks,
+        )
+        runCurrent()
+        marks.show("a1", "p1")
+        runCurrent()
+
+        vm.close()
+        runCurrent()
+
+        assertNull(marks.current.value)
+    }
+
+    @Test fun `marks asked for after those the closed editor drew stay`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val vm = marked()
+
+        marks.show("a2", "p1")
+        runCurrent()
+        vm.close()
+        runCurrent()
+
+        assertEquals("a2", marks.current.value?.messageId)
+    }
+
+    @Test fun `marks end with the last editor that shows them`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val first = marked()
+        val second = editor()
+
+        first.close()
+        marks.closed("p1")
+        runCurrent()
+        assertEquals("a1", marks.current.value?.messageId)
+
+        second.close()
+        runCurrent()
+        assertNull(marks.current.value)
+    }
+
+    @Test fun `the path of a page that could not be read is unknown`() = runTest(dispatcher) {
+        val factory = NoteEditorViewModelFactory(pages, journal)
+        assertEquals(emptyList(), factory.pagePath("p1"))
+
+        pages.failing = "info"
+
+        assertNull(factory.pagePath("p1"))
     }
 }

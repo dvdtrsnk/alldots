@@ -49,6 +49,7 @@ export function sempToolCallTargetIds(call: SempToolCall): {
       call.args.callerItemId,
       answered?.id,
       sempToolCallCreatedItemId(call),
+      ...(call.result?.details?.edits ?? []).map((edit) => edit.itemId),
     ]),
     databaseIds: pick([call.targetDatabaseId, call.args.databaseId, answered?.databaseId]),
     propertyIds: pick([call.args.relationPropertyId]),

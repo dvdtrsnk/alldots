@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 
 /// The HTML page that shows the body of one message. What the server sends is sanitized: it has no script, no style

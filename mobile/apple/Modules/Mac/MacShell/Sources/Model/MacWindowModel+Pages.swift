@@ -37,6 +37,16 @@ extension MacWindowModel {
         return shown === page ? place : nil
     }
 
+    /// A page of this window on `destination`.
+    func entry(_ destination: MacDestination, _ placement: MacPagePlacement) -> MacPageEntry {
+        MacPageEntry(destination, placement: placement, hint: shell?.hint(for: destination))
+    }
+
+    /// `showPage(_:)` asked by `page`.
+    func showPage(_ destination: MacDestination, from page: MacPageEntry) {
+        if placeShowing(page) != nil { showPage(destination) }
+    }
+
     /// The shell of `page` in this window; a page that came from another window gets one of its own here.
     func navigation(of page: MacPageEntry) -> MacPlaceNavigation {
         if let navigation = page.navigation, navigation.window === self { return navigation }
@@ -165,9 +175,15 @@ extension MacWindowModel {
     /// Opens `destination` from a page in the peek of `host`, a page of the tab `tabId`, over that page.
     private func openInPeek(_ destination: MacDestination, of host: MacPageEntry, in tabId: UUID) {
         if case .settings(let page) = destination { return openSettings(page) }
-        guard let peek = host.peek, peek.current.destination != destination else { return }
-        let entry = entry(destination, .peek)
-        change(tabId) { _ in host.peek?.push(entry) }
+        dropPendingLink(in: tabId)
+        let asked = host.peek?.current.id
+        let push: @MainActor (MacDestination) -> Void = { [weak self, weak host] destination in
+            guard let self, let host, let peek = host.peek, peek.current.id == asked,
+                  peek.current.destination != destination else { return }
+            let entry = entry(destination, .peek)
+            change(tabId) { _ in host.peek?.push(entry) }
+        }
+        if !resolvesLink(destination, in: tabId, replaces: true, open: push) { push(destination) }
     }
 
     public func canStepPeek(_ steps: Int) -> Bool { shownPeek?.current.context.steps.contains(steps) == true }

@@ -211,7 +211,7 @@ describe("createApiQueueRuntime generic-operation approval replay (issue #646)",
               decidedByUserId: run.actorUserId,
             }),
           );
-          return { requestId, threadId: thread.rows[0]!.id };
+          return { requestId, threadId: thread.rows[0]!.id, itemId: item.id, databaseId: database.id };
         });
       }
       const a = await fixture(owner);
@@ -229,14 +229,17 @@ describe("createApiQueueRuntime generic-operation approval replay (issue #646)",
         [foreign, b, a],
       ] as const) {
         await runInTenant(tenantId, async () => {
-          const messages = await scoped.query<{ system_key: string; context: unknown }>(
-            "SELECT system_key, context FROM semp_messages WHERE thread_id = $1",
+          const messages = await scoped.query<{ system_key: string; context: unknown; changes: unknown }>(
+            "SELECT system_key, context, changes FROM semp_messages WHERE thread_id = $1",
             [own.threadId],
           );
           expect(messages.rows).toEqual([
             {
               system_key: "approval.outcome.executed",
               context: [{ kind: "approvalRequest", approvalRequestId: own.requestId }],
+              changes: [
+                { itemId: own.itemId, databaseId: own.databaseId, change: "deleted", changedKeys: [], edit: {} },
+              ],
             },
           ]);
           expect(

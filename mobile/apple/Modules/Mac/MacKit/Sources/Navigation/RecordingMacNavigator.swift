@@ -11,6 +11,7 @@ public final class RecordingMacNavigator: MacNavigating {
         case open(MacDestination, MacDisposition)
         case goBack
         case goForward
+        case showPage(MacDestination)
         case leave
         case closePeek
         case showSemp(MacSempPlace?, about: [SempTarget])
@@ -31,6 +32,8 @@ public final class RecordingMacNavigator: MacNavigating {
     public func open(_ destination: MacDestination, _ disposition: MacDisposition) {
         calls.append(.open(destination, disposition))
     }
+
+    public func showPage(_ destination: MacDestination) { calls.append(.showPage(destination)) }
 
     public func goBack() { calls.append(.goBack) }
 

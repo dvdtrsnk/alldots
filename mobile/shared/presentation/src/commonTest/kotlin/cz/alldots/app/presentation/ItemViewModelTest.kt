@@ -15,6 +15,11 @@ import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ReturnedPagesRepository
+import cz.alldots.app.domain.SempChangeKind
+import cz.alldots.app.domain.SempChangeMarks
+import cz.alldots.app.domain.SempReview
+import cz.alldots.app.domain.SempReviewMark
+import cz.alldots.app.domain.SempReviewSegment
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
@@ -626,6 +631,40 @@ class ItemViewModelTest : MainDispatcherTest() {
         vm.onAction(ItemAction.Refresh)
         runCurrent()
         assertEquals(1, fake.itemReads)
+    }
+
+    @Test
+    fun thePageIsMarkedWhileAReplysChangesToItsTextAreShownAndReadAgainAfter() = runTest(dispatcher) {
+        arrange()
+        val marks = SempChangeMarks()
+        val vm = CollectionViewModelFactory(fake, fake, changeMarks = marks).itemViewModel("p1", "projects")
+        runCurrent()
+        for ((itemId, segments, marked) in listOf(
+            Triple("p1", listOf(SempReviewSegment(SempReviewMark.ADDED, "new")), true),
+            Triple("p1", emptyList(), false),
+            Triple("other", listOf(SempReviewSegment(SempReviewMark.ADDED, "new")), false),
+        )) {
+            marks.show("m1", itemId)
+            val shown = marks.current.value!!
+            marks.loaded(
+                shown,
+                SempReview(
+                    itemId, "d1", "projects", Tenant.Personal, "Plan", SempChangeKind.UPDATED,
+                    true, null, emptyList(), segments,
+                ),
+            )
+            runCurrent()
+            assertEquals(marked, vm.state.value.changesMarked, "$itemId $segments")
+            // A screen opened with the marks already there, and one that reads its item again, show them too.
+            val later = CollectionViewModelFactory(fake, fake, changeMarks = marks).itemViewModel("p1", "projects")
+            vm.onAction(ItemAction.Refresh)
+            runCurrent()
+            assertEquals(marked, later.state.value.changesMarked, "later $itemId $segments")
+            assertEquals(marked, vm.state.value.changesMarked, "reread $itemId $segments")
+            marks.end()
+            runCurrent()
+            assertFalse(vm.state.value.changesMarked)
+        }
     }
 
     private class FakeReturnedPages : ReturnedPagesRepository {

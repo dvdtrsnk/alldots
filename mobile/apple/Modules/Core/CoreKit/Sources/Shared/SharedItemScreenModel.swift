@@ -77,7 +77,8 @@ extension SharedItemScreenModel {
             refusal: state.refusal.map(LockRefusal.init),
             returnedPages: state.returnedPages.map {
                 CoreKit.ReturnedPage(id: $0.id, title: $0.title, createdAt: $0.createdAt)
-            }
+            },
+            changesMarked: state.changesMarked
         )
     }
 

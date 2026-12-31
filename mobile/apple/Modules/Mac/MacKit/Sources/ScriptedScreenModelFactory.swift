@@ -24,6 +24,7 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
     public var item: (@MainActor (String, String?) -> any ItemScreenModel)?
     public var journal: (@MainActor (String) -> any JournalScreenModel)?
     public var noteEditor: (@MainActor (NoteEditorSource) -> any NoteEditorScreenModel)?
+    public var pagePath: (@MainActor (String) -> [NoteEditorPathStep]?)?
     public var inboxCapture: (@MainActor () -> any InboxCaptureScreenModel)?
     public var calendarAgenda: (@MainActor (String) -> any CalendarAgendaScreenModel)?
     public var sleep: (@MainActor (String?, Bool) -> any SleepScreenModel)?
@@ -51,6 +52,7 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
     public var projectMailSignals: (@MainActor (String) -> any ProjectMailSignalsScreenModel)?
     public var sempThread:
         (@MainActor (SempThreadStart, String?, String?, String?, String?) -> any SempThreadScreenModel)?
+    public var sempReview: (@MainActor () -> any SempReviewScreenModel)?
     public var sempChats: (@MainActor () -> any SempChatsScreenModel)?
     public var sempStatus: (@MainActor () -> any SempStatusScreenModel)?
     public var sempRun: (@MainActor (String, String?) -> any SempRunScreenModel)?
@@ -138,6 +140,11 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
 
     public func makeJournal(initialDay: String) -> any JournalScreenModel {
         journal?(initialDay) ?? real.makeJournal(initialDay: initialDay)
+    }
+
+    public func pagePath(itemId: String) async -> [NoteEditorPathStep]? {
+        guard let pagePath else { return [] }
+        return pagePath(itemId)
     }
 
     public func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {
@@ -253,6 +260,10 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
     ) -> any SempThreadScreenModel {
         sempThread?(start, threadId, inboxItemId, title, meta)
             ?? real.makeSempThread(start: start, threadId: threadId, inboxItemId: inboxItemId, title: title, meta: meta)
+    }
+
+    public func makeSempReview() -> any SempReviewScreenModel {
+        sempReview?() ?? real.makeSempReview()
     }
 
     public func makeSempChats() -> any SempChatsScreenModel {

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { decodeRefImage, MAX_IMAGE_INPUT_BYTES, MAX_IMAGE_OUTPUT_BYTES, MAX_IMAGE_SIDE } from "../refImage.js";
@@ -14,6 +15,17 @@ describe("ephemeral reference images", () => {
     const metadata = await sharp(output).metadata();
     expect(metadata.width).toBe(MAX_IMAGE_SIDE);
     expect(metadata.height).toBe(800);
+  });
+
+  it("shrinks a detailed photo until it fits the output cap", async () => {
+    const [width, height] = [2400, 1800];
+    const input = await sharp(randomBytes(width * height * 3), { raw: { width, height, channels: 3 } })
+      .jpeg({ quality: 95 })
+      .toBuffer();
+    const result = await decodeRefImage(input);
+    const output = Buffer.from(result?.data ?? "", "base64");
+    expect(output.length).toBeGreaterThan(0);
+    expect(output.length).toBeLessThanOrEqual(MAX_IMAGE_OUTPUT_BYTES);
   });
 
   it("rejects unsupported, corrupt and oversized bytes", async () => {

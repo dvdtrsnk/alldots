@@ -35,6 +35,7 @@ import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SempApprovalRepository
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.SpaceZones
@@ -103,6 +104,7 @@ class SpaceContentSDK internal constructor(
     playerSeats: PlayerSeats,
     zones: SpaceZones,
     internal val shared: SharedContent,
+    changeMarks: SempChangeMarks,
 ) {
     private val reads = HttpCollectionReads(api)
     private val work = WorkData(api)
@@ -171,6 +173,7 @@ class SpaceContentSDK internal constructor(
         bindings = HttpEventBindingRepository(api),
         foreignZone = { zones.foreignZoneOf(spaceId) },
         choices = projectChoices,
+        changeMarks = changeMarks,
     )
 
     /**
@@ -206,11 +209,12 @@ class SpaceContentSDK internal constructor(
             own = Tenant.Space(spaceId),
             personalLinks = shared.personalLinks,
             choices = projectChoices,
+            changeMarks = changeMarks,
         ),
     )
 
     /** The note editor of the space's pages. */
-    val noteEditor: NoteEditorSDK = NoteEditorSDK(api, pageChanges, undo, access)
+    val noteEditor: NoteEditorSDK = NoteEditorSDK(api, pageChanges, undo, access, changeMarks)
 
     private val recordingsData = RecordingsData(api, work.details)
 

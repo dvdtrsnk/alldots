@@ -85,6 +85,8 @@ public enum MacMetrics {
     @MainActor public static var animation: Animation? { motion(.easeOut(duration: 0.16)) }
     /// Opens a panel and the slid-in sidebar; nil with Reduce Motion.
     @MainActor public static var panelAnimation: Animation? { motion(.spring(duration: 0.22, bounce: 0)) }
+    /// How long `panelAnimation` moves what it moves.
+    public static let panelAnimationDuration = Duration.milliseconds(220)
 
     @MainActor
     static func motion(

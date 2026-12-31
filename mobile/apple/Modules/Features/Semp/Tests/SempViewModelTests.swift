@@ -16,6 +16,7 @@ final class SempRouterSpy: SempRouting {
         case approvals
         case status
         case item(String, String?, String? = nil)
+        case changes(String, String?, String? = nil)
         case project(String, String? = nil)
         case mailbox(String)
         case itemThread(String, String, String?)
@@ -36,6 +37,9 @@ final class SempRouterSpy: SempRouting {
     func showStatus() { calls.append(.status) }
     func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
         calls.append(.item(itemId, databaseKey, spaceId))
+    }
+    func showChanges(itemId: String, databaseKey: String?, spaceId: String?) {
+        calls.append(.changes(itemId, databaseKey, spaceId))
     }
     func showProject(projectId: String, spaceId: String?) { calls.append(.project(projectId, spaceId)) }
     func showMailbox(mailboxId: String) { calls.append(.mailbox(mailboxId)) }
@@ -71,6 +75,7 @@ final class SempViewModelTests: XCTestCase {
                 .openRun(runId: "h", messageId: nil, spaceId: "s1"),
                 .openItem(itemId: "i", databaseKey: "tasks"),
                 .openItem(itemId: "j", databaseKey: "projects", spaceId: "s1"),
+                .showChanges(itemId: "n", databaseKey: "pages"),
                 .openApprovals,
                 .openStatus,
                 .openHistory,
@@ -81,13 +86,13 @@ final class SempViewModelTests: XCTestCase {
         let viewModel = SempThreadViewModel(model: model, router: router)
         let observer = Task { await viewModel.observe() }
 
-        try await eventually { router.calls.count == 8 }
+        try await eventually { router.calls.count == 9 }
         observer.cancel()
         XCTAssertEqual(
             router.calls,
             [
                 .run("r", "m"), .run("h", nil, "s1"), .item("i", "tasks"), .item("j", "projects", "s1"),
-                .approvals, .status, .history, .newChat
+                .changes("n", "pages"), .approvals, .status, .history, .newChat
             ]
         )
         viewModel.send(.send("Hi"))
@@ -332,5 +337,42 @@ final class SempViewModelTests: XCTestCase {
             if Date() > deadline { return XCTFail("The condition did not hold in time") }
             try await Task.sleep(for: .milliseconds(20))
         }
+    }
+}
+
+/// The bar of changes stands over the page of the marked item alone.
+final class SempChangesBarViewModelTests: XCTestCase {
+
+    // MARK: - Tests
+    @MainActor
+    func testTheBarOfChangesStandsOnlyOverTheMarkedPageAndEndsTheMarksWhenThatPageGoes() {
+        let model = ScriptedSempReviewScreenModel(state: SempReviewState(phase: .ready, itemId: "i1"))
+        let viewModel = SempChangesBarViewModel(model: model)
+
+        XCTAssertTrue(viewModel.isOver("i1"))
+        XCTAssertFalse(viewModel.isOver("i2"))
+        XCTAssertFalse(viewModel.isOver(nil))
+
+        // Another page going is not the marked one's: the marks can be set before their page opens.
+        viewModel.left("i2")
+        viewModel.left(nil)
+        XCTAssertEqual(model.actions, [])
+        viewModel.left("i1")
+        XCTAssertEqual(model.actions, [.left(itemId: "i1")])
+    }
+
+    @MainActor
+    func testTheBarOfChangesFollowsTheMarksOfTheSharedModel() async throws {
+        let model = ScriptedSempReviewScreenModel(state: SempReviewState(phase: .hidden, itemId: nil))
+        let viewModel = SempChangesBarViewModel(model: model)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        let deadline = Date().addingTimeInterval(5)
+        while model.observations == 0 && Date() < deadline { await Task.yield() }
+
+        model.publish(SempReviewState(phase: .ready, itemId: "i1"))
+
+        while !viewModel.isOver("i1") && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(viewModel.isOver("i1"))
     }
 }

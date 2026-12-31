@@ -12,6 +12,7 @@ class SempTargetKindTest {
             "recipes" to SempTargetKind.RECIPE,
             "books" to SempTargetKind.BOOK,
             "movies" to SempTargetKind.MOVIE,
+            "pages" to SempTargetKind.PAGE,
             "plants" to SempTargetKind.OTHER,
             null to SempTargetKind.OTHER,
         )

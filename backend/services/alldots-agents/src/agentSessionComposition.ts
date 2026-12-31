@@ -269,6 +269,7 @@ async function createGenericOperationTools(
           ...(result.errorCode !== undefined ? { errorCode: result.errorCode } : {}),
           ...(result.changes !== undefined ? { changes: result.changes } : {}),
           ...(result.createdItemId !== undefined ? { createdItemId: result.createdItemId } : {}),
+          ...(result.edits !== undefined ? { edits: result.edits } : {}),
           ...(result.sensitive === true ? { sensitive: true } : {}),
         },
       };

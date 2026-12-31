@@ -14,10 +14,12 @@ final class SempLayerHitRegion {
     /// Whether the bubble can be touched, which it cannot while it steps aside.
     var bubbleShown = false
     var chatShown = false
+    /// The frame of the bar over a page with a reply's changes, in global coordinates; null while there is none.
+    var changesBar = CGRect.null
 
     // MARK: - Methods
     func takes(_ point: CGPoint) -> Bool {
-        chatShown || (bubbleShown && bubble.contains(point))
+        chatShown || (bubbleShown && bubble.contains(point)) || changesBar.contains(point)
     }
 }
 
@@ -38,6 +40,10 @@ struct SempLayer: View {
     @State private var bubbleFrame = CGRect.zero
     /// Set from the chat's opening until its closing animation ended.
     @State private var isChatOnScreen = false
+    /// The frame of the bar of changes in global coordinates, empty while no page shows changes.
+    @State private var changesBarFrame = CGRect.zero
+    /// The item whose page is in front.
+    @State private var frontItem: String?
 
     // MARK: - Body
     var body: some View {
@@ -62,6 +68,7 @@ struct SempLayer: View {
         .allowsHitTesting(!away)
         .animation(.snappy(duration: 0.2), value: away)
         .background { zoomSource(drawn: chatOnScreen) }
+        .overlay(alignment: .bottom) { changesBar(hidden: chatOnScreen || dock.isGuarded || isKeyboardShown) }
         .onChange(of: away, initial: true) { _, isAway in hitRegion.bubbleShown = !isAway }
         .onChange(of: presenter.isPresented, initial: true) { _, shown in
             hitRegion.chatShown = shown
@@ -89,6 +96,19 @@ struct SempLayer: View {
 private extension SempLayer {
 
     static let zoomID = "semp.chat"
+    /// The room the tab bar takes under the bar of changes.
+    static let tabBarRoom: CGFloat = 64
+
+    func changesBar(hidden: Bool) -> some View {
+        SempScreenFactory.changesBar(itemId: frontItem, makeModel: { composition.models.makeSempReview() })
+            .onReceive(composition.navigation.frontItem) { frontItem = $0 }
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { changesBarFrame = $0 })
+            .padding(.bottom, Self.tabBarRoom)
+            .opacity(hidden ? 0 : 1)
+            .onChange(of: hidden || changesBarFrame.height == 0 ? .null : changesBarFrame, initial: true) { _, frame in
+                hitRegion.changesBar = frame
+            }
+    }
 
     /// The source of the chat's zoom: the bubble's face, exactly where the bubble is, drawn while the chat is on
     /// screen. The bubble itself cannot be the source: the system zooms out of the middle of the screen when the source

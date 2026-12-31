@@ -64,7 +64,13 @@ extension SempReplyPhase {
 extension SempChip {
 
     init(_ chip: SharedSDK.SempChip) {
-        self.init(kind: SempTargetKind(chip.kind), label: chip.label, exists: chip.exists)
+        self.init(
+            kind: SempTargetKind(chip.kind),
+            label: chip.label,
+            exists: chip.exists,
+            itemId: chip.itemId,
+            databaseKey: chip.databaseKey
+        )
     }
 }
 
@@ -94,7 +100,9 @@ extension SempChangeCard {
             change: SempChangeType(card.change),
             label: card.label,
             active: card.active,
-            spaceId: card.spaceId
+            spaceId: card.spaceId,
+            reviewable: card.reviewable,
+            reverted: card.reverted
         )
     }
 }
@@ -191,7 +199,9 @@ extension SempEntry {
             canRegenerate: entry.canRegenerate,
             handoff: entry.handoff.map(SempHandoffCard.init),
             createdAt: entry.createdAt,
-            notTaken: entry.notTaken
+            notTaken: entry.notTaken,
+            mentions: entry.mentions.map(SempEntryMention.init),
+            undo: entry.undo.map(SempUndo.init)
         )
     }
 }

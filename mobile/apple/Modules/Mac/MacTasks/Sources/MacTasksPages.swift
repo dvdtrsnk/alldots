@@ -12,8 +12,8 @@ public enum MacTasksPages: MacAreaPages {
             AnyView(ItemDetailsPage(kind: kind, itemId: id, spaceId: spaceId, models: models))
         case .start, .inbox, .journal, .calendar, .invitations, .meeting, .collection, .collectionItem, .note,
              .mail,
-             .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits, .habit, .sleep,
-             .recordings, .transcript, .trash, .settings, .pending: nil
+             .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits,
+             .habit, .sleep, .recordings, .transcript, .trash, .settings, .pending: nil
         }
     }
 

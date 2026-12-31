@@ -15,6 +15,12 @@ struct SempComposer: View {
     let send: (SempThreadAction) -> Void
     /// Gives an object to the message.
     let attach: (SempTarget) -> Void
+    /// Gives files to the message.
+    let addFiles: @MainActor (Result<[SempPickedFile], Error>) -> Void
+    /// The files picked for the message and still being read, which the message waits for.
+    @ObservedObject var reads: PendingReads
+    /// The objects mentioned in the draft.
+    @Binding var mentions: [SempDraftMention]
     @Environment(\.macSempObjects)
     private var objects
     @Environment(\.macTextScale)
@@ -26,15 +32,43 @@ struct SempComposer: View {
     @State private var recall = SempRecall()
     @State private var recalled: String?
     @State private var dictation = 0
+    @State private var caret = 0
+    @State private var chosen = 0
 
     // MARK: - Body
     var body: some View {
+        VStack(spacing: MacMetrics.Spacing.small) {
+            if let mention = offered {
+                SempMentionList(mention: mention, selected: selection(in: mention), choose: choose)
+            } else if state.mention?.isFailed == true {
+                SempMentionFailure()
+            }
+            box
+        }
+        .onChange(of: draft) { _, text in
+            if text != recalled { recall.settle() }
+        }
+        .onChange(of: Written(text: draft, caret: caret, mentions: mentions)) { _, written in
+            send(.compose(text: written.text, caret: written.caret, mentions: written.mentions))
+        }
+        .onChange(of: state.mention?.query) { chosen = 0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(MacSempIdentifiers.composer)
+    }
+}
+
+// MARK: - Subviews
+private extension SempComposer {
+
+    var box: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !state.attachments.isEmpty { attachments }
+            if !state.files.isEmpty { SempFileChips(files: state.files, send: send) }
             SempField(
                 text: $draft, placeholder: placeholder, identifier: MacSempIdentifiers.composerField,
                 fontSize: SempStyle.textSize * scale, isActive: isActive, focus: focus, dictation: dictation,
-                onKey: take
+                onKey: take, mentions: $mentions, caret: $caret, isListOpen: offered != nil,
+                onPasteFiles: pasteFiles
             )
                 .padding(.horizontal, 4)
             tools
@@ -43,16 +77,16 @@ struct SempComposer: View {
         .padding(.top, 10)
         .padding(.bottom, 7)
         .macGlass(.bar, in: .rect(cornerRadius: SempStyle.composerRadius))
-        .onChange(of: draft) { _, text in
-            if text != recalled { recall.settle() }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(MacSempIdentifiers.composer)
     }
-}
 
-// MARK: - Subviews
-private extension SempComposer {
+    /// Files go with a message of a chat only.
+    var takesFiles: Bool { state.type == .chat }
+
+    var pasteFiles: (@MainActor (NSPasteboard) -> Void)? {
+        guard takesFiles else { return nil }
+        let addFiles = addFiles
+        return { pasteboard in addFiles(Result { try SempFileIntake.read(pasteboard) }) }
+    }
 
     var attachments: some View {
         SempFlow(spacing: 6) {
@@ -67,6 +101,7 @@ private extension SempComposer {
 
     var tools: some View {
         HStack(spacing: 2) {
+            if takesFiles { SempAttachButton(take: addFiles, reads: reads) }
             if state.canAttach, let objects {
                 SempSubjectButton(objects: objects, attached: state.attachments, attach: attach)
             }
@@ -109,21 +144,55 @@ private extension SempComposer {
 // MARK: - Writing
 private extension SempComposer {
 
+    /// The list under the `@` being typed, when it has something to choose.
+    var offered: SempMentionState? {
+        guard let mention = state.mention, !mention.suggestions.isEmpty else { return nil }
+        return mention
+    }
+
+    func selection(in mention: SempMentionState) -> Int { min(chosen, mention.suggestions.count - 1) }
+
+    func choose(_ suggestion: SempMentionSuggestion) {
+        guard let mention = state.mention, let next = SempDraftMentions.choosing(
+            suggestion, in: draft, from: mention.start, caret: caret, mentions: mentions
+        ) else { return }
+        draft = next.text
+        mentions = next.mentions
+        caret = next.caret
+    }
+
+    /// What Kotlin takes, once every picked file has been handed to it; anything else it drops without a word, so the
+    /// draft must stay.
     var canSend: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !state.sending
+        !reads.isReading && !state.sendBlocked
+            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.hasSendables)
     }
 
     var sent: [String] { state.entries.filter { $0.role == .user }.compactMap(\.text) }
 
     func submit() {
         guard canSend else { return }
-        send(.send(draft))
+        send(.send(draft, mentions: mentions))
         recall.settle()
+        mentions = []
         draft = ""
     }
 
-    func take(_ key: SempField.Key) -> Bool {
+    /// A key while the list of objects is open; nil for one the list has no use for.
+    func takeInList(_ key: SempField.Key, _ mention: SempMentionState) -> Bool {
         switch key {
+        case .submit, .complete: choose(mention.suggestions[selection(in: mention)])
+        case .previous: chosen = max(selection(in: mention) - 1, 0)
+        case .next: chosen = min(selection(in: mention) + 1, mention.suggestions.count - 1)
+        case .escape: send(.closeMentions)
+        }
+        return true
+    }
+
+    func take(_ key: SempField.Key) -> Bool {
+        if let mention = offered { return takeInList(key, mention) }
+        switch key {
+        case .complete: return false
         case .submit: submit()
         case .previous:
             guard draft.isEmpty || recall.isActive else { return false }
@@ -140,8 +209,18 @@ private extension SempComposer {
     func show(_ text: String?) {
         guard let text else { return }
         recalled = text
+        mentions = []
+        caret = (text as NSString).length
         draft = text
     }
+}
+
+/// What the list of objects follows: the text, the caret in it and the mentions already made.
+private struct Written: Equatable {
+
+    let text: String
+    let caret: Int
+    let mentions: [SempDraftMention]
 }
 
 /// Offers the page in front as an object of the message: "+ Web Kavárny Alma".

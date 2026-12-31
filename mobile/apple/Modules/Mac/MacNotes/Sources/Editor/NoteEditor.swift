@@ -68,6 +68,8 @@ final class NoteEditor: NSObject, ObservableObject {
     var column: CGFloat?
     /// The caret to show once the view has its new height.
     var revealsCaret = false
+    /// Whether the page was scrolled to the changes of the review it shows.
+    var hasRevealedChange = false
     private var caretRequest = 0
     /// Whether an edit of this editor is with the shared model, which then answers a state at once.
     private var isSending = false
@@ -194,7 +196,8 @@ extension NoteEditor {
         keepPlaces(in: state.blocks)
         shape.take(state.blocks)
         if let caret, !folded.isEmpty { folded = shape.outline.revealing(caret.blockId, folded: folded) }
-        render(shape.rows(folded: folded))
+        render(reviewed(shape.rows(folded: folded), state.review))
+        revealFirstChange(state.review)
         if let caret { place(caret) } else { keepCaretOffSubpages() }
         // An edit of its own that leaves no caret keeps the keyboard; the editor then chooses the place itself.
         if isAsked, caret == nil, !isSending || state.problem == .reloaded { endEditing() }

@@ -217,6 +217,22 @@ describe("redaction of tool call arguments, assistant text and compaction checkp
     toolUse("call-patch", "item.patch", { itemId, properties: { name: value } }, { targetItemId: itemId });
 
   describe("tool call arguments", () => {
+    it.each([
+      ["before any marked result", false],
+      ["after a marked result", true],
+    ])("stores what a recorded write held only when it comes %s", async (_name, afterSensitive) => {
+      const write = toolResult("call-patch", "item.patch", "{}", {
+        error: false,
+        edits: [{ itemId: openItemId, change: "updated", before: { name: QUOTED_VALUE }, edit: {} }],
+      });
+      const { runId } = await runTurn([
+        ...(afterSensitive ? sensitiveRead("call-read") : []),
+        patchOf(openItemId),
+        write,
+      ]);
+      expect((await storedAll(runId)).includes(QUOTED_VALUE)).toBe(!afterSensitive);
+    });
+
     it("stores an item.patch to a health record with the marker as arguments, keeps its identity and pairs it with its result", async () => {
       const { runId, seen } = await runTurn([
         patchOf(healthItemId),

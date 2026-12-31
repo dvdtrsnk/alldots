@@ -69,6 +69,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RevokePushSubscription
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchEverywhere
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.ServerEnvironments
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SpaceSearch
@@ -323,6 +324,7 @@ class HomeSDK(
                 playerSeats,
                 spaceZones,
                 shared,
+                changeMarks = changeMarks,
             )
             if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created))) &&
                 auth.api.spaceEpoch(spaceId) == epoch
@@ -345,6 +347,8 @@ class HomeSDK(
     /** What a shake of the phone takes back: the changes of tasks and the other screens of the window. */
     val undo: UndoCenter = UndoCenter()
 
+    private val changeMarks = SempChangeMarks()
+
     private val collectionViewWrites: CollectionWrites = when (val reads = collectionViewReads) {
         is MergedCollectionReads -> MergedCollectionWrites(Tenant.Personal, shared::writesOf, reads, shared)
         else -> HttpCollectionWrites(auth.api, collectionReads)
@@ -366,6 +370,7 @@ class HomeSDK(
                 personalLinks = shared.personalLinks,
                 returnedPages = shared.returnedPages,
                 choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves, shared.sharedCopies),
+                changeMarks = changeMarks,
             ),
         )
 
@@ -442,6 +447,7 @@ class HomeSDK(
             sharing = eventSharing,
             merges = eventMerges,
             choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves, shared.sharedCopies),
+            changeMarks = changeMarks,
         )
     }
 
@@ -494,7 +500,7 @@ class HomeSDK(
     val journal: JournalSDK = JournalSDK(auth.api, attachmentFiles, shared, spaceZones, syncChanges)
 
     /** The note editor of pages, Journal periods and texts kept elsewhere. */
-    val noteEditor: NoteEditorSDK = NoteEditorSDK(auth.api, pageChanges, undo)
+    val noteEditor: NoteEditorSDK = NoteEditorSDK(auth.api, pageChanges, undo, changeMarks = changeMarks)
 
     /** The sleep plans, night exceptions and settings. */
     val sleep: SleepSDK = SleepSDK(auth.api, wake, sleepAlarms)
@@ -534,6 +540,7 @@ class HomeSDK(
         { spaceId -> space(spaceId).approvals },
         shared,
         { spaceId -> space(spaceId).api },
+        changeMarks = changeMarks,
     )
 
     /** The habits: the series the person tracks, with their streaks and days. */

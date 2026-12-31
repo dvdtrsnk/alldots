@@ -1,0 +1,363 @@
+/**
+ * What one reply changed in one item, drawn on demand, and the undo of everything a reply changed. Both read the
+ * entries stored on the message and reach a shared project as the member the person is now.
+ */
+import type { Pool, PoolClient } from "pg";
+import { readPageBlocks } from "@alldots/block-model";
+import { resolveCatalogLabel } from "@alldots/module-registry";
+import type { SempChangeReview, SempRevertResult } from "@alldots/shared";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
+import { getDatabase } from "../chokePoint/databasesStore.js";
+import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
+import { listPropertiesByDatabase, listPropertiesByIds } from "../chokePoint/propertiesStore.js";
+import { withSavepoint, withTransaction } from "../db/pool.js";
+import { loadDocWithClient } from "../docs/docPersistence.js";
+import { getDocByItemId } from "../docs/docsStore.js";
+import { isSensitiveItemContent } from "../docs/sensitiveItemContent.js";
+import { ChokePointError, ForbiddenError, NotFoundError } from "../errors.js";
+import { getCatalogResolver } from "../inbox/proposalChanges.js";
+import {
+  resolveProperty,
+  toManifestLocale,
+  type CatalogResolver,
+  type ResolvedProperty,
+} from "../manifest/catalogResolution.js";
+import { publishSempThreadInvalidation } from "../realtimeHook.js";
+import type { PropertyRow } from "../types.js";
+import { inProjectTenant, listProjectTenants } from "./chatReach.js";
+import { parseStoredChanges } from "./sempChangeHistory.js";
+import { isChangedSince, revertSempChange } from "./sempChangeRevert.js";
+import type { SempReplyChange } from "./sempReplyChanges.js";
+import { getSempCatalogs } from "./sempReplyErrors.js";
+import { buildReviewSegments, type SempReviewSegment } from "./sempReviewSegments.js";
+
+interface StoredMessage {
+  threadId: string;
+  tenantId: string;
+  changes: unknown;
+  locale: string;
+}
+
+async function readMessage(client: PoolClient, messageId: string, lock: boolean): Promise<StoredMessage> {
+  const { rows } = await client.query<{
+    thread_id: string;
+    tenant_id: string;
+    changes: unknown;
+    locale: string | null;
+  }>(
+    `SELECT m.thread_id, m.tenant_id, m.changes,
+            (SELECT u.locale FROM users u WHERE u.tenant_id = (SELECT app_tenant_default())) AS locale
+       FROM semp_messages m WHERE m.id = $1${lock ? " FOR UPDATE OF m" : ""}`,
+    [messageId],
+  );
+  const row = rows[0];
+  if (!row) throw new NotFoundError("Message not found");
+  return { threadId: row.thread_id, tenantId: row.tenant_id, changes: row.changes, locale: row.locale ?? "cs" };
+}
+
+/** Runs `work` in the tenant that holds the entry; `null` when the person is no member of its project (any more). */
+async function inEntryTenant<T>(
+  pool: Pool,
+  userId: string,
+  spaceId: string | undefined,
+  write: boolean,
+  work: () => Promise<T>,
+): Promise<T | null> {
+  if (spaceId === undefined) return work();
+  const project = (await listProjectTenants(pool, userId)).find((entry) => entry.spaceId === spaceId);
+  if (!project || (write && project.role === "viewer")) return null;
+  try {
+    return await inProjectTenant(userId, project, work);
+  } catch (error) {
+    // The membership ended after the list was read.
+    if (error instanceof NotFoundError || error instanceof ForbiddenError) return null;
+    throw error;
+  }
+}
+
+function displayDate(value: string, locale: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  return new Intl.DateTimeFormat(toManifestLocale(locale), { dateStyle: "medium", timeZone: "UTC" }).format(
+    new Date(value),
+  );
+}
+
+interface BooleanLabels {
+  yes: string;
+  no: string;
+}
+
+async function booleanLabels(locale: string): Promise<BooleanLabels> {
+  const catalogs = await getSempCatalogs();
+  const own = catalogs[toManifestLocale(locale)];
+  const label = (key: string) => resolveCatalogLabel(null, own, catalogs.en, key);
+  return { yes: label("review.yes"), no: label("review.no") };
+}
+
+function displayValue(
+  value: unknown,
+  property: ResolvedProperty | undefined,
+  locale: string,
+  labelsOfBoolean: BooleanLabels,
+): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "boolean") return value ? labelsOfBoolean.yes : labelsOfBoolean.no;
+  const labels = new Map(property?.options?.map((option) => [option.key, option.label]));
+  const text = (entry: unknown): string => {
+    if (typeof entry !== "string") return JSON.stringify(entry);
+    return property?.type === "date" ? displayDate(entry, locale) : (labels.get(entry) ?? entry);
+  };
+  if (Array.isArray(value)) return value.length === 0 ? null : value.map(text).join(", ");
+  return text(value);
+}
+
+/** Names and option labels of a database's properties as the person reads them, by property key. */
+async function resolvedProperties(
+  client: PoolClient,
+  resolver: CatalogResolver,
+  databaseId: string,
+  locale: string,
+): Promise<Map<string, ResolvedProperty>> {
+  const database = await getDatabase(client, databaseId);
+  const catalogs = await resolver.getCatalogsForDbKey(database?.key ?? null);
+  const definitions = await listPropertiesByDatabase(client, databaseId);
+  return new Map(
+    definitions.map((property) => [
+      property.key,
+      resolveProperty(property, database?.key ?? null, catalogs, toManifestLocale(locale)),
+    ]),
+  );
+}
+
+function titleOf(properties: Record<string, unknown>, definitions: readonly PropertyRow[]): string | null {
+  const key = definitions.find((property) => property.type === "title")?.key;
+  const value = key === undefined ? undefined : properties[key];
+  const title = typeof value === "string" ? value : properties.name;
+  return typeof title === "string" ? title : null;
+}
+
+async function relationRows(
+  client: PoolClient,
+  resolver: CatalogResolver,
+  entry: SempReplyChange,
+  locale: string,
+): Promise<SempChangeReview["properties"]> {
+  const relations = entry.edit?.relations ?? [];
+  if (relations.length === 0) return [];
+  const targetIds = [...new Set(relations.map((r) => r.targetItemId))];
+  // A link to what a switched-off app module holds is not told at all.
+  const hidden = await listAppModuleHiddenItemIds(client, targetIds, { lock: "" });
+  const shown = relations.filter((relation) => !hidden.has(relation.targetItemId));
+  const definitions = await listPropertiesByIds(client, [...new Set(shown.map((r) => r.relationPropertyId))]);
+  const targets = await getItemsByIdsIncludingDeleted(
+    client,
+    targetIds.filter((id) => !hidden.has(id)),
+  );
+  const titles = new Map<string, string>();
+  for (const target of targets) {
+    if (await isSensitiveItemContent(client, target.id)) continue;
+    const title = titleOf(target.properties, await listPropertiesByDatabase(client, target.databaseId));
+    if (title !== null) titles.set(target.id, title);
+  }
+  const names = new Map<string, string>();
+  for (const databaseId of new Set(definitions.map((definition) => definition.databaseId))) {
+    for (const property of (await resolvedProperties(client, resolver, databaseId, locale)).values()) {
+      names.set(property.id, property.name);
+    }
+  }
+  return shown.map((relation) => {
+    const property = definitions.find((definition) => definition.id === relation.relationPropertyId);
+    const title = titles.get(relation.targetItemId) ?? null;
+    return {
+      key: property?.key ?? "relation",
+      label: names.get(relation.relationPropertyId) ?? property?.key ?? "relation",
+      before: relation.op === "delete" ? title : null,
+      after: relation.op === "put" ? title : null,
+    };
+  });
+}
+
+async function readSegments(client: PoolClient, entry: SempReplyChange): Promise<SempReviewSegment[]> {
+  const doc = await getDocByItemId(client, entry.itemId);
+  if (doc?.kind !== "page") return [];
+  const loaded = await loadDocWithClient(client, doc.id);
+  try {
+    const change = entry.change === "revised" ? "updated" : entry.change;
+    return buildReviewSegments(change, readPageBlocks(loaded), entry.edit?.blocks ?? []);
+  } finally {
+    loaded.destroy();
+  }
+}
+
+async function readReview(
+  client: PoolClient,
+  resolver: CatalogResolver,
+  entry: SempReplyChange,
+  locale: string,
+): Promise<SempChangeReview> {
+  const notFound = () => new NotFoundError("Change not found");
+  const hidden = await listAppModuleHiddenItemIds(client, [entry.itemId], { lock: "" });
+  if (hidden.has(entry.itemId)) throw notFound();
+  const [item] = await getItemsByIdsIncludingDeleted(client, [entry.itemId]);
+  if (!item || item.databaseId !== entry.databaseId) throw notFound();
+  if (await isSensitiveItemContent(client, item.id)) throw notFound();
+  const database = await getDatabase(client, item.databaseId);
+  const definitions = await listPropertiesByDatabase(client, item.databaseId);
+  const byKey = await resolvedProperties(client, resolver, item.databaseId, locale);
+  const title = titleOf(item.properties, definitions);
+  const titleKey = definitions.find((property) => property.type === "title")?.key;
+  const booleans = await booleanLabels(locale);
+  const values =
+    entry.change === "created"
+      ? entry.changedKeys.map((key) => [key, { before: null, after: item.properties[key] }] as const)
+      : Object.entries(entry.edit?.properties ?? {});
+  const properties = values.flatMap(([key, { before, after }]) => {
+    const property = byKey.get(key);
+    // Relation values live in the edges, listed below.
+    if (property?.type === "relation" || (entry.change === "created" && key === titleKey)) return [];
+    const row = {
+      key,
+      label: property?.name ?? key,
+      before: displayValue(before, property, locale, booleans),
+      after: displayValue(after, property, locale, booleans),
+    };
+    return row.before === null && row.after === null ? [] : [row];
+  });
+  return {
+    itemId: entry.itemId,
+    databaseId: entry.databaseId,
+    databaseKey: database?.key ?? database?.ownerModuleId ?? null,
+    spaceId: entry.spaceId ?? null,
+    title,
+    change: entry.change === "revised" ? "updated" : entry.change,
+    revertible: entry.revertedAt === undefined && entry.edit?.irreversible !== true,
+    revertedAt: entry.revertedAt ?? null,
+    properties: [...properties, ...(await relationRows(client, resolver, entry, locale))],
+    segments: await readSegments(client, entry),
+  };
+}
+
+export async function readSempChangeReview(
+  pool: Pool,
+  userId: string,
+  messageId: string,
+  itemId: string,
+): Promise<SempChangeReview> {
+  const message = await withTransaction(pool, (client) => readMessage(client, messageId, false));
+  const entry = parseStoredChanges(message.changes).find((change) => change.itemId === itemId);
+  if (!entry?.edit) throw new NotFoundError("Change not found");
+  const resolver = await getCatalogResolver();
+  const review = await inEntryTenant(pool, userId, entry.spaceId, false, () =>
+    withTransaction(pool, (client) => readReview(client, resolver, entry, message.locale)),
+  );
+  if (!review) throw new NotFoundError("Change not found");
+  return review;
+}
+
+type Outcome = "reverted" | "changedSince" | "notRevertible" | "refused";
+
+/** A refused write rolls back its own entry only, so the other entries of the reply are still undone. */
+async function revertInSavepoint(
+  client: PoolClient,
+  entry: SempReplyChange,
+  userId: string,
+  linkedByReply: ReadonlySet<string>,
+): Promise<Outcome> {
+  const { edit } = entry;
+  if (!edit || edit.irreversible) return "notRevertible";
+  try {
+    const complete = await withSavepoint(client, () =>
+      revertSempChange(
+        client,
+        { ...entry, edit },
+        { writer: { writerKind: "user", onBehalfOfUserId: userId }, userId, linkedByReply },
+      ),
+    );
+    return complete ? "reverted" : "changedSince";
+  } catch (error) {
+    if (!(error instanceof ChokePointError)) throw error;
+    if (error instanceof ForbiddenError) return "refused";
+    // What the person changed since stays so; any other refusal leaves the entry to be undone later.
+    return isChangedSince(error) ? "changedSince" : "notRevertible";
+  }
+}
+
+async function revertEntry(
+  pool: Pool,
+  home: PoolClient,
+  entry: SempReplyChange,
+  userId: string,
+  entries: readonly SempReplyChange[],
+): Promise<Outcome> {
+  const linkedByReply = new Set(
+    entries
+      .filter((other) => other.edit?.relations?.some((link) => link.op === "put" && link.targetItemId === entry.itemId))
+      .map((other) => other.itemId),
+  );
+  if (entry.spaceId === undefined) return revertInSavepoint(home, entry, userId, linkedByReply);
+  const outcome = await inEntryTenant(pool, userId, entry.spaceId, true, () =>
+    withTransaction(pool, (client) => revertInSavepoint(client, entry, userId, linkedByReply)),
+  );
+  // No outcome means the person may not write in the entry's project.
+  return outcome ?? "refused";
+}
+
+function resultOf(entries: readonly SempReplyChange[], fallback: string): SempRevertResult {
+  return {
+    revertedAt: entries.find((entry) => entry.revertedAt !== undefined)?.revertedAt ?? fallback,
+    reverted: entries.filter((e) => e.revertedAt !== undefined && e.revertConflict === undefined).map((e) => e.itemId),
+    conflicts: entries.flatMap((entry) =>
+      entry.revertConflict === undefined ? [] : [{ itemId: entry.itemId, reason: entry.revertConflict }],
+    ),
+  };
+}
+
+/**
+ * Undoes everything the reply changed, in reverse order. The message row lock makes a repeated or concurrent call find
+ * the entries already marked and answer what the first one did. An entry with no inverse is reported and left unmarked.
+ * A failure part way keeps the marks of what was undone before it, some of it committed in a shared project, and then
+ * fails the call.
+ */
+export async function revertSempReply(pool: Pool, userId: string, messageId: string): Promise<SempRevertResult> {
+  let failure: { error: unknown } | undefined;
+  const result = await withTransaction(pool, async (client) => {
+    const message = await readMessage(client, messageId, true);
+    const entries = parseStoredChanges(message.changes);
+    if (entries.length === 0) throw new NotFoundError("The message changed nothing");
+    const revertedAt = new Date().toISOString();
+    const skipped: SempRevertResult["conflicts"] = [];
+    let wrote = false;
+    for (const entry of [...entries].reverse()) {
+      if (entry.revertedAt !== undefined) continue;
+      let outcome: Outcome;
+      try {
+        outcome = await revertEntry(pool, client, entry, userId, entries);
+      } catch (error) {
+        failure = { error };
+        break;
+      }
+      if (outcome === "notRevertible" || outcome === "refused") {
+        skipped.push({ itemId: entry.itemId, reason: outcome });
+        continue;
+      }
+      wrote = true;
+      entry.revertedAt = revertedAt;
+      if (outcome === "changedSince") entry.revertConflict = "changedSince";
+    }
+    if (wrote) {
+      const updated = await client.query(
+        "UPDATE semp_messages SET changes = $2::jsonb, updated_at = now() WHERE id = $1",
+        [messageId, JSON.stringify(entries)],
+      );
+      if (updated.rowCount !== 1) throw new NotFoundError("Message not found");
+      publishSempThreadInvalidation(client, message.tenantId, message.threadId);
+    }
+    const result = resultOf(entries, revertedAt);
+    return {
+      ...result,
+      conflicts: [...result.conflicts, ...skipped],
+    };
+  });
+  if (failure) throw failure.error;
+  return result;
+}

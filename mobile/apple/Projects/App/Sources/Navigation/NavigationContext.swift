@@ -1,4 +1,5 @@
 import Combine
+import CoreKit
 import Foundation
 import SharingFeature
 
@@ -8,6 +9,17 @@ import SharingFeature
 final class NavigationContext {
 
     // MARK: - Properties
+    /// Reads what leads to a subpage (`ContentScreenModelFactory.pagePath`) in `space`, nil for the person's own.
+    /// Nil when the way cannot be read.
+    var pagePath: @MainActor (_ itemId: String, _ space: String?) async -> [NoteEditorPathStep]? = { _, _ in [] }
+    /// The item of each tab whose way is still being read; the next one the tab is asked to show takes its place.
+    var waitingPages: [AppTab: Task<Void, Never>] = [:]
+    /// The tab on screen.
+    var shownTab = AppTab.overview {
+        didSet { tellFront() }
+    }
+    /// The item whose page is in front, nil when what is in front is of no single item.
+    let frontItem = CurrentValueSubject<String?, Never>(nil)
     private var stacks: [AppTab: any StackNavigating] = [:]
     /// The stacks a sheet's own stack covers, per tab, the one right under the sheet last.
     private var covered: [AppTab: [(any StackNavigating)?]] = [:]
@@ -63,9 +75,12 @@ extension NavigationContext {
         waitingRoutes = [:]
         lostSpaces = [:]
         abandonedProjects = [:]
+        waitingPages.values.forEach { $0.cancel() }
+        waitingPages = [:]
         sharingDrafts = [:]
         endAbandonedDeletions()
         moved.reset()
+        tellFront()
     }
 
     /// The stack registered for `tab`, or nil before one is.
@@ -79,6 +94,7 @@ extension NavigationContext {
         if let current = stacks[tab], current === stack { return }
         covered[tab, default: []].append(stacks[tab])
         stacks[tab] = stack
+        tellFront()
     }
 
     /// The sheet whose stack `stack` is no longer covers `tab`: the stack under it is the tab's again, or, when another
@@ -179,6 +195,7 @@ extension NavigationContext {
     /// depth or its sheet changed, or a sheet showed or hid the stack. Nothing happens while something covers the
     /// whole window.
     func closeLostSpaces() {
+        defer { tellFront() }
         leaveAbandonedProjects()
         guard !isBlocked, !lostSpaces.isEmpty else { return }
         var closed: String?
@@ -195,6 +212,12 @@ extension NavigationContext {
         guard closed != nil else { return }
         select(.overview)
         if !lostSpace.isShown { lostSpace.show(projectName: name) }
+    }
+
+    /// Publishes the item in front, which every change of a stack may move.
+    private func tellFront() {
+        let item = front(of: shownTab)?.itemId
+        if frontItem.value != item { frontItem.value = item }
     }
 
     /// Something of `space` is about to open, which a person invited to the space again does while a stack still holds

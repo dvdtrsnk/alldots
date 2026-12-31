@@ -42,7 +42,7 @@ private extension SempEntryView {
             if !entry.chips.isEmpty {
                 SempFlow(spacing: 6, alignment: .trailing) {
                     ForEach(Array(entry.chips.enumerated()), id: \.offset) { _, chip in
-                        SempChipView(kind: chip.kind, label: chip.label, exists: chip.exists)
+                        chipView(chip)
                     }
                 }
             }
@@ -51,7 +51,10 @@ private extension SempEntryView {
                     if entry.delivery == nil {
                         messageTools(text).opacity(isHovering ? 1 : 0).padding(.bottom, 4)
                     }
-                    SempMessageText(text: text, isMarkdown: false, actions: [copyAction(text)])
+                    SempMessageText(
+                        text: text, isMarkdown: false, actions: [copyAction(text)], mentions: entry.mentions,
+                        databaseKeys: mentionKeys, spaceIds: spaceIds
+                    )
                         .sempHug(maxWidth: 520)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 8)
@@ -67,6 +70,25 @@ private extension SempEntryView {
         .padding(.leading, 40)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// A chip of an item, such as an attached file, opens it.
+    @ViewBuilder
+    func chipView(_ chip: SempChip) -> some View {
+        let view = SempChipView(kind: chip.kind, label: chip.label, exists: chip.exists)
+        if chip.exists, let itemId = chip.itemId {
+            Button { send(.open(.change(itemId: itemId, databaseKey: chip.databaseKey))) } label: { view }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(MacSempIdentifiers.chipPrefix + itemId)
+        } else {
+            view
+        }
+    }
+
+    /// The database of each mentioned item, over what the conversation knows.
+    var mentionKeys: [String: String] {
+        let mentioned = entry.mentions.compactMap { mention in mention.databaseKey.map { (mention.itemId, $0) } }
+        return databaseKeys.merging(mentioned) { _, own in own }
     }
 
     var failedDelivery: some View {
@@ -113,7 +135,7 @@ private extension SempEntryView {
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !entry.changes.isEmpty { SempChangesCard(changes: entry.changes, send: send) }
+            changes
             ForEach(entry.approvals) { item in
                 SempApprovalCard(item: item, showsSource: false) { approve in
                     send(.decide(approvalId: item.id, approve: approve))
@@ -128,6 +150,14 @@ private extension SempEntryView {
             if entry.replyPhase == .done, let text = entry.text, !text.isEmpty {
                 replyTools(text).padding(.bottom, 3).opacity(showsTools ? 1 : 0)
             }
+        }
+    }
+
+    /// What the message changed; a change approved in advance is on the system message that says it was executed.
+    @ViewBuilder var changes: some View {
+        if !entry.changes.isEmpty { SempChangesCard(messageId: entry.id, changes: entry.changes, send: send) }
+        if let undo = entry.undo {
+            SempUndoLine(undo: undo) { send(.revert(messageId: entry.id)) }
         }
     }
 
@@ -177,7 +207,11 @@ private extension SempEntryView {
         if let card = entry.handoff {
             SempHandoffView(card: card) { send(.open(.handoffRun(messageId: entry.id))) }.padding(.bottom, 20)
         } else {
-            systemLine
+            VStack(alignment: .leading, spacing: 10) {
+                systemLine
+                changes
+            }
+            .padding(.bottom, 20)
         }
     }
 
@@ -187,7 +221,6 @@ private extension SempEntryView {
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
-            .padding(.bottom, 20)
     }
 }
 

@@ -9,8 +9,13 @@ export * from "./genericOperations/index.js";
 export * from "./tenantScope.js";
 export { REALTIME_CHANNEL } from "./realtimeChannel.js";
 export * from "./sempMessageRef.js";
+export * from "./sempChangeEdit.js";
+export { plainMentions } from "./chatMentions.js";
 export { transcriptionProblemKey } from "./transcriptionProblemKey.js";
 export type {
+  MentionResult,
+  SempChangeReview,
+  SempRevertResult,
   SempThreadActiveRun,
   SempThreadChange,
   SempThreadDetail,

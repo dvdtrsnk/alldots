@@ -74,5 +74,7 @@
   "reply.failure.toolTimeout": "The connection to {connector} timed out after {seconds} s, so the reply is incomplete.",
   "reply.failure.toolUnavailable": "{connector} is not available, so the reply is incomplete.",
   "reply.failure.toolError": "{connector} returned an error, so the reply is incomplete.",
-  "reply.failure.unnamedConnector": "(unnamed)"
+  "reply.failure.unnamedConnector": "(unnamed)",
+  "review.yes": "Yes",
+  "review.no": "No"
 }

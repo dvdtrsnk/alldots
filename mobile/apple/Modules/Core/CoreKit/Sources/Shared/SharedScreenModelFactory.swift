@@ -159,6 +159,12 @@ extension SharedScreenModelFactory: ScreenModelFactory {
         SharedJournalScreenModel(sdk.journal.journalViewModel(initialDay: initialDay))
     }
 
+    public func pagePath(itemId: String) async -> [NoteEditorPathStep]? {
+        // Only a cancelled read throws.
+        let path = try? await sdk.noteEditor.pagePath(itemId: itemId)
+        return path?.map(NoteEditorPathStep.init)
+    }
+
     public func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {
         SharedNoteEditorScreenModel(
             sdk.noteEditor.noteEditorViewModel(source: SharedNoteEditorScreenModel.source(source))

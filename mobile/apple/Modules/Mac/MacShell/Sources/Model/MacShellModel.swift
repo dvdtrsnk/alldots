@@ -251,8 +251,8 @@ public final class MacShellModel: ObservableObject {
             guard let found = content?.collections.first(where: { $0.databaseId == databaseId }) else { return nil }
             return MacPageHint(title: found.name, icon: .collection(found))
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .collection, .note, .mail,
-             .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits, .habit,
-             .sleep, .recordings, .transcript, .trash, .settings, .pending: return nil
+             .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits,
+             .habit, .sleep, .recordings, .transcript, .trash, .settings, .pending: return nil
         }
     }
 }

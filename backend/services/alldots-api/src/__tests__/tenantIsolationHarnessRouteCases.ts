@@ -448,6 +448,33 @@ async function expectSharingAccess(
   }
 }
 
+/** A finished reply whose stored changes renamed a task of the tenant. */
+async function seedChangedReply(fixture: TenantFixture): Promise<{ messageId: string; itemId: string }> {
+  const itemId = await seedSearchTask(fixture, "Changed by a reply");
+  const databaseId = await databaseIdFor(fixture.tenantId, "tasks");
+  const messageId = await inTenantTransaction(fixture.tenantId, async (client) => {
+    const sent = await sendSempMessage(client, { text: "Change isolation", context: [], hasContext: false });
+    expect(await claimSempMessage(client, sent.threadId, sent.assistantMessageId)).toBe(true);
+    const edit = { properties: { name: { before: "Before the reply", after: "Changed by a reply" } } };
+    const summary = {
+      steps: [],
+      durationMs: null,
+      tokens: { input: 0, output: 0 },
+      changes: [{ itemId, databaseId, change: "updated" as const, changedKeys: ["name"], edit }],
+    };
+    // The answer is finished without a run: the change routes read only the stored entries.
+    expect(
+      await finishSempMessageTurn(client, sent.assistantMessageId, {
+        status: "error",
+        errorCode: "modelError",
+        summary,
+      }),
+    ).toBe(true);
+    return sent.assistantMessageId;
+  });
+  return { messageId, itemId };
+}
+
 export const ROUTE_CASES: Record<string, RouteCase> = {
   "project guidance read": async () => {
     const own = await sendOk(b.member, GET(`/api/projects/${b.projectItemId}/agent-guidance`));
@@ -4240,6 +4267,35 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const invalid = await send(b.member, listFor("not-a-uuid"));
     expect(invalid.status).toBe(400);
     expect(readString(invalid.text, "error", "code")).toBe("validation_failed");
+  },
+  "chat mentions": async () => {
+    const word = freshSearchWord();
+    const foreignTaskId = await seedSearchTask(a, `${word} of A`);
+    const ownTaskId = await seedSearchTask(b, `${word} of B`);
+    const request: Request = GET(`/api/mentions?q=${word}`);
+    const asB = await expectExcludesA(b.member, request, [ownTaskId]);
+    expectNoneOf(asB.text, [foreignTaskId], "B's mentions");
+    expectText(await sendOk(a.member, request), [foreignTaskId], [ownTaskId]);
+  },
+  "semp reply change review": async () => {
+    const foreign = await seedChangedReply(a);
+    const own = await seedChangedReply(b);
+    await expectForeign404(b.member, [foreign.messageId, foreign.itemId], ([message, item]) =>
+      GET(`/api/semp/messages/${message}/changes/${item}`),
+    );
+    await sendOk(b.member, GET(`/api/semp/messages/${own.messageId}/changes/${own.itemId}`));
+  },
+  "semp reply revert": async () => {
+    const foreign = await seedChangedReply(a);
+    const own = await seedChangedReply(b);
+    await leavesAUnchanged(async () => {
+      await expectForeign404(b.member, [foreign.messageId], ([message]) =>
+        POST(`/api/semp/messages/${message}/revert`),
+      );
+    });
+    const reverted = await send(b.member, POST(`/api/semp/messages/${own.messageId}/revert`));
+    expect(reverted.status, reverted.text).toBe(200);
+    expect(reverted.text).toContain(own.itemId);
   },
   "semp message retry": async () => {
     // Played with the production writers of the turn.

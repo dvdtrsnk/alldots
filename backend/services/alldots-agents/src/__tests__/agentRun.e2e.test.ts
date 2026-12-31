@@ -947,7 +947,12 @@ describe("agent sessions in alldots-agents (issue #647)", () => {
       },
     });
     const details = resultDetails((await runEvents(run.id)).find((event) => event.kind === "tool_result")?.payload);
-    expect(JSON.stringify(details)).not.toContain("private-body");
+    // The card names a long text by its key alone; what the reply keeps to draw and revert the change holds it.
+    const { edits, ...shown } = details;
+    expect(JSON.stringify(shown)).not.toContain("private-body");
+    expect(edits).toMatchObject([
+      { itemId: item.id, edit: { properties: { body: { before: "old-private-body", after: "new-private-body" } } } },
+    ]);
   });
 
   it.each(["success", "failure"] as const)(

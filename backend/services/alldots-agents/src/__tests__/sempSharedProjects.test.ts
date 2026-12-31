@@ -8,6 +8,9 @@ import {
   isGenericOperationApprovalRequestPayload,
   listSempThreadMessages,
   loadFullModuleRegistry,
+  NotFoundError,
+  readSempChangeReview,
+  revertSempReply,
   resolveSharedHistoryChanges,
   resolveModuleAgentToolsForUser,
   resolveSharedHistoryContexts,
@@ -425,6 +428,47 @@ describe("a reference to what a shared project holds", () => {
     expect(gone).toMatchObject({ spaceId, resolved: { label: null, state: "purged" } });
     expect(gone).not.toHaveProperty("before");
     expect(gone).not.toHaveProperty("resolved.values");
+  });
+
+  it.each([
+    ["an editor", undefined, { drawn: true, reverted: true }],
+    ["made a viewer since", "viewer", { drawn: true, reverted: false }],
+    ["removed since", "removed", { drawn: false, reverted: false }],
+  ] as const)("reviews and reverts a change in a shared project for %s", async (_case, since, expected) => {
+    const { spaceId, projectId } = await sharedWithMembers(`Gazebo ${since ?? "editor"}`);
+    const tasks = await databaseIdOf(pool, owner.tenantId, "tasks");
+    const made = await say(owner, [addTask(tasks, projectId, { name: "Paint" })]);
+    const itemId = itemIdOf(made.results[0]!);
+    const turn = await say(editor, [
+      { name: "item_patch", args: { itemId, ifVersion: 1, properties: { status: "done" } } },
+    ]);
+    const { rows } = await admin.query<{ id: string }>(
+      "SELECT id FROM semp_messages WHERE thread_id = $1 AND changes IS NOT NULL",
+      [turn.threadId],
+    );
+    const messageId = rows[0]!.id;
+    if (since !== undefined) {
+      await admin.query(
+        since === "viewer"
+          ? "UPDATE tenant_memberships SET role = 'viewer' WHERE tenant_id = $1 AND user_id = $2"
+          : "UPDATE tenant_memberships SET state = 'removed' WHERE tenant_id = $1 AND user_id = $2",
+        [spaceId, editor.userId],
+      );
+    }
+    const asEditor = <T>(work: () => Promise<T>) => runInTenant(editor.tenantId, work, editor.userId);
+
+    const drawing = asEditor(() => readSempChangeReview(pool, editor.userId, messageId, itemId));
+    if (expected.drawn) expect((await drawing).properties.map((property) => property.key)).toContain("status");
+    else await expect(drawing).rejects.toThrow(NotFoundError);
+    const result = await asEditor(() => revertSempReply(pool, editor.userId, messageId));
+
+    expect(result.reverted).toEqual(expected.reverted ? [itemId] : []);
+    expect(result.conflicts).toEqual(expected.reverted ? [] : [{ itemId, reason: "refused" }]);
+    const status = await admin.query<{ status: unknown }>(
+      "SELECT properties ->> 'status' AS status FROM items WHERE id = $1",
+      [itemId],
+    );
+    expect(status.rows[0]?.status === "done").toBe(!expected.reverted);
   });
 
   it("opens an attached health record of another member for the one turn, and nothing else of the project", async () => {

@@ -121,10 +121,16 @@ final class SharedSempValueMappingTests: XCTestCase {
                     notice: nil,
                     actionFailed: false,
                     actionFailure: nil,
-                    asking: asking
+                    asking: asking,
+                    files: [],
+                    mention: nil,
+                    hasSendables: asking,
+                    sendBlocked: !asking
                 )
             )
             XCTAssertEqual(state.isAsking, asking)
+            XCTAssertEqual(state.hasSendables, asking)
+            XCTAssertEqual(state.sendBlocked, !asking)
         }
     }
 

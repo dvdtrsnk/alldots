@@ -22,7 +22,6 @@ struct NoteEditorScreen: View {
     @State private var link: NoteLinkDraft?
     @State private var confirmations = 0
     @State private var hasAppeared = false
-    /// The toggles closed on this device.
     @State private var folded: Set<String> = []
     /// Counts the folds and unfolds the person makes, for their haptic.
     @State private var folds = 0
@@ -162,13 +161,14 @@ private extension NoteEditorScreen {
             if state.readOnly && viewModel.variant == .full { NoteReadOnlyNotice() }
             if let problem = state.problem { NoteProblemBanner(problem: problem) { viewModel.send(.dismissProblem) } }
             ForEach(NoteFolding.visible(state.blocks, folded: folded)) { block in
-                slot(block)
+                slot(block).noteReviewMark(of: block.id, review: state.review, blocks: state.blocks)
                 if showsEmptyToggle(block) {
                     NoteEmptyToggleRow(block: block) { viewModel.typing(.addChild(blockId: block.id)) }
                 }
             }
                 .animation(.snappy(duration: 0.3), value: state.blocks.map(\.id))
                 .animation(.snappy(duration: 0.25), value: folded)
+            NoteReviewGhosts(review: state.review, blocks: state.blocks, before: nil)
             if !interaction.selecting && viewModel.canEdit { tapBelow }
         }
         .padding(.horizontal, viewModel.variant == .full ? Theme.Spacing.medium : 0)

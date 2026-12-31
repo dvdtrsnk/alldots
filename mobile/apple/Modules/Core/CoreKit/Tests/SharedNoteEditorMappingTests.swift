@@ -51,6 +51,41 @@ final class SharedNoteEditorMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testTheMarksOfAReviewReachTheState() {
+        let review = SharedSDK.NoteEditorReview(added: ["a"], changed: ["c"], removed: [])
+        let shown = SharedNoteEditorScreenModel.state(noteState(readOnly: false, review: review)).review
+        XCTAssertEqual(shown, NoteEditorReview(added: ["a"], changed: ["c"]))
+        XCTAssertEqual(shown?.mark(of: "a"), .added)
+        XCTAssertEqual(shown?.mark(of: "c"), .changed)
+        XCTAssertNil(shown?.mark(of: "x"))
+        XCTAssertNil(SharedNoteEditorScreenModel.state(noteState(readOnly: false)).review)
+    }
+
+    @MainActor
+    func testTheRemovedBlocksOfAReviewKeepTheirPlaces() throws {
+        func kotlin(_ id: String) -> SharedSDK.NoteEditorBlock {
+            SharedSDK.NoteEditorBlock(
+                id: id, type: .text, indent: 0, done: false, runs: [], pageId: nil, marker: nil, toggle: false,
+                isCode: false
+            )
+        }
+        let review = SharedSDK.NoteEditorReview(added: [], changed: [], removed: [
+            SharedSDK.NoteEditorGhost(beforeBlockId: "b", block: kotlin("x")),
+            SharedSDK.NoteEditorGhost(beforeBlockId: nil, block: kotlin("y"))
+        ])
+        let shown = try XCTUnwrap(
+            SharedNoteEditorScreenModel.state(noteState(readOnly: false, review: review)).review
+        )
+
+        XCTAssertEqual(shown.removed.map(\.id), ["x", "y"])
+        XCTAssertEqual(shown.ghosts(before: "b").map(\.id), ["x"])
+        XCTAssertEqual(shown.ghosts(before: nil).map(\.id), ["y"])
+        let page = [NoteEditorBlock(kotlin("a")), NoteEditorBlock(kotlin("b"))]
+        XCTAssertEqual(shown.firstPlace(in: page), "b")
+        XCTAssertNil(shown.firstPlace(in: [page[0]]), "what was removed at the end has no block to stand before")
+    }
+
+    @MainActor
     func testTheDeepestIndentOfTheNoteReachesTheState() {
         let state = SharedSDK.NoteEditorState(
             phase: .content,
@@ -76,7 +111,8 @@ final class SharedNoteEditorMappingTests: XCTestCase {
                     itemId: "d", title: "", databaseKey: "journal",
                     journalPage: SharedSDK.JournalPageRef(kind: .day, period: "2026-12-22")
                 )
-            ]
+            ],
+            review: nil
         )
         let shown = SharedNoteEditorScreenModel.state(state)
         XCTAssertEqual(shown.maxIndent, 3)
@@ -197,7 +233,9 @@ final class SharedNoteEditorMappingTests: XCTestCase {
         XCTAssertEqual(outline.dropLevels(before: 1, moving: ["h"], folded: []), 1...1)
     }
 
-    private func noteState(readOnly: Bool) -> SharedSDK.NoteEditorState {
+    private func noteState(
+        readOnly: Bool, review: SharedSDK.NoteEditorReview? = nil
+    ) -> SharedSDK.NoteEditorState {
         SharedSDK.NoteEditorState(
             phase: .content,
             failure: nil,
@@ -217,7 +255,8 @@ final class SharedNoteEditorMappingTests: XCTestCase {
             readOnly: readOnly,
             canUndo: false,
             canRedo: false,
-            path: []
+            path: [],
+            review: review
         )
     }
 }

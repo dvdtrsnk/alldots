@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-28
 area: [mobile]
 supersedes: [2026-12-28-mobile-the-apple-app-has-a-production-and-a-dev-variant]
-superseded-by: null
+superseded-by: 2026-12-30-mobile-the-dev-variant-wears-the-production-icon-with-a-dev-badge
 ---
 
 # The iPhone app and the Mac app each have a production and a dev variant, chosen when the project is generated

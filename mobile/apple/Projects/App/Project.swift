@@ -42,7 +42,7 @@ let project = Project(
                 "NSAlarmKitUsageDescription": "Alldots rings your alarms even in silent mode and through a Focus.",
                 // The wake guard reads the codes that stop a sleep alarm with the camera, and so does the document
                 // scanner of Add to Inbox.
-                "NSCameraUsageDescription": "Alldots reads the barcodes and QR codes that stop your wake-up alarm, and scans documents into your Inbox.",
+                "NSCameraUsageDescription": "Alldots reads the barcodes and QR codes that stop your wake-up alarm, scans documents into your Inbox and takes photos you attach to a chat.",
                 "NSMicrophoneUsageDescription": "Alldots records meetings and voice notes so that Semp can transcribe them.",
                 "UIApplicationSceneManifest": ["UIApplicationSupportsMultipleScenes": true],
                 // Without this an iPhone with a ProMotion display runs the app's own animations at 60 Hz, while the
@@ -127,7 +127,7 @@ let project = Project(
                 base: AlldotsProject.kotlinFrameworkScriptSettings
                     .merging([
                         // `variant.iconName`: `Resources/AppIcon.icon`, an Icon Composer file, for production and
-                        // the `AppIconDev` set of `Resources/Assets.xcassets` for the dev build.
+                        // `Resources/AppIconDev.icon` for the dev build.
                         "ASSETCATALOG_COMPILER_APPICON_NAME": .string(variant.iconName),
                         "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": "Entitlements/\(app)-iOS.entitlements",
                     ]) { _, new in new },

@@ -3,9 +3,9 @@ import PDFKit
 import SwiftUI
 import VisionKit
 
-/// The system document scanner (`VNDocumentCameraViewController` of VisionKit), which SwiftUI has no view for: the
-/// first of the app's two UIKit view controllers (`MessageComposer` is the second), iOS only, with UIKit reached
-/// through `import SwiftUI`. It reports how the scan ended through its three closures; whoever shows it closes it.
+/// The system document scanner (`VNDocumentCameraViewController` of VisionKit), which SwiftUI has no view for, iOS
+/// only, with UIKit reached through `import SwiftUI`. It reports how the scan ended through its three closures;
+/// whoever shows it closes it.
 public struct DocumentScanner: UIViewControllerRepresentable {
 
     // MARK: - Shared

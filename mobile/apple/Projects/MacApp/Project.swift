@@ -78,9 +78,8 @@ let project = Project(
                 "../App/Sources/Preview/PreviewSupport.swift",
                 "../App/Sources/UndoBridge.swift",
             ],
-            // The production icon is the iPhone app's; the dev icon is its mark as an Icon Composer file, which macOS
-            // needs to give it the shape of an app icon.
-            resources: ["Resources/**", "../App/Resources/AppIcon.icon"],
+            // Both icons are the iPhone app's Icon Composer files.
+            resources: ["Resources/**", "../App/Resources/AppIcon.icon", "../App/Resources/AppIconDev.icon"],
             scripts: [AlldotsProject.kotlinFrameworkScript(.embed), AlldotsProject.localNetworkingInDebugScript],
             dependencies: [
                 .project(target: "CoreKit", path: "../../Modules/Core/CoreKit"),

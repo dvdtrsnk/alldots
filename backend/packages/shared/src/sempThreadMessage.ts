@@ -13,6 +13,11 @@ export interface SempThreadChange {
   changedKeys: string[];
   before?: Record<string, unknown>;
   proposalId?: string;
+  /** Whether `GET /api/semp/messages/:messageId/changes/:itemId` can draw what changed. */
+  reviewable: boolean;
+  /** Whether the reply's revert can undo this entry. */
+  revertible: boolean;
+  revertedAt: string | null;
   resolved: {
     label: string | null;
     databaseKey: string | null;
@@ -89,4 +94,36 @@ export interface SempThreadDetail {
   lastActivityAt: string;
   heartbeat?: SempTickThreadHeartbeat | null;
   activeRun?: SempThreadActiveRun | null;
+}
+
+/** `GET /api/semp/messages/:messageId/changes/:itemId`. */
+export interface SempChangeReview {
+  itemId: string;
+  databaseId: string;
+  databaseKey: string | null;
+  spaceId: string | null;
+  title: string | null;
+  change: "created" | "updated" | "deleted" | "restored";
+  revertible: boolean;
+  revertedAt: string | null;
+  /** Display values; `label` is the property's stored name, else its key. */
+  properties: { key: string; label: string; before: string | null; after: string | null }[];
+  /** The page body in order, one block each; `[]` for an item without a page. */
+  segments: { mark: "same" | "added" | "changed" | "removed"; markdown: string }[];
+}
+
+/** `POST /api/semp/messages/:messageId/revert`. */
+export interface SempRevertResult {
+  revertedAt: string;
+  reverted: string[];
+  conflicts: { itemId: string; reason: "changedSince" | "notRevertible" | "refused" }[];
+}
+
+/** One entry of `GET /api/mentions`. */
+export interface MentionResult {
+  itemId: string;
+  databaseId: string;
+  databaseKey: string;
+  title: string;
+  projectTitle: string | null;
 }
