@@ -14,46 +14,57 @@ public final class MacVimController {
     public static let shared = MacVimController()
 
     // MARK: - Dependencies
-    private let screen = MacVimScreen()
     private let memory = MacVimMemory.shared
     private let defaults: UserDefaults
 
     // MARK: - State
-    private var session: Session?
-    /// Where the caret goes in the text the cursor is about to enter.
-    private var entry: (view: NSView, place: MacVimInsertPlace)?
+    private var windows: [ObjectIdentifier: WindowState] = [:]
     private var overlay: MacVimOverlayView?
     private var timer: Timer?
-    private var observation: NSObjectProtocol?
+    private var observations: [NSObjectProtocol] = []
     private var isOn = false
+
+    /// What the mode keeps for one window: its cursor over the elements and the text under its keyboard.
+    private final class WindowState {
+
+        let screen = MacVimScreen()
+        var session: Session?
+    }
 
     /// One text under the keyboard.
     private struct Session {
 
         weak var view: NSTextView?
+        /// The field the shared field editor of a window works for.
+        weak var field: AnyObject?
         let engine: MacVimEngine
         let caretColor: NSColor
     }
 
-    public var mode: MacVimMode? { session?.engine.mode }
-
     // MARK: - Init
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        memory.setClipboard = Self.write
-        memory.clipboard = { [weak memory] in Self.read(remembering: memory) }
-        screen.enter = { [weak self] view, window, place in self?.enter(view, in: window, at: place) }
-        screen.enterDocument = { [weak self] view, window, fromBelow in
-            self?.move(into: view, in: window, fromBelow: fromBelow)
-        }
+        memory.setClipboard = MacVimClipboard.write
+        memory.clipboard = { [weak memory] in MacVimClipboard.read(remembering: memory) }
     }
 
     // MARK: - Life
     /// Follows the setting for as long as the app runs.
     public func start() {
-        observation = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.settingChanged() } }
+        let center = NotificationCenter.default
+        observations = [
+            center.addObserver(
+                forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.settingChanged() }
+            },
+            // The cursor holds an element of the page, which must not outlive its window.
+            center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
+                guard let window = note.object as? NSWindow else { return }
+                let id = ObjectIdentifier(window)
+                MainActor.assumeIsolated { self?.close(id) }
+            }
+        ]
         settingChanged()
     }
 
@@ -72,11 +83,32 @@ public final class MacVimController {
                 MainActor.assumeIsolated { self?.draw() }
             }
         } else {
-            endSession()
-            screen.forget()
+            for id in Array(windows.keys) { close(id) }
             overlay?.removeFromSuperview()
             overlay = nil
         }
+    }
+
+    private func state(of window: NSWindow) -> WindowState {
+        let id = ObjectIdentifier(window)
+        if let state = windows[id] { return state }
+        let state = WindowState()
+        state.screen.enter = { [weak self] view, window, place in self?.enter(view, in: window, at: place) }
+        state.screen.enterDocument = { [weak self] view, window, fromBelow in
+            self?.move(into: view, in: window, fromBelow: fromBelow)
+        }
+        windows[id] = state
+        return state
+    }
+
+    private func close(_ id: ObjectIdentifier) {
+        guard let state = windows.removeValue(forKey: id) else { return }
+        endSession(of: state)
+    }
+
+    /// A password is AppKit's alone: nothing of it may reach a register, the clipboard or a repeat.
+    private static func isSecret(_ view: NSTextView) -> Bool {
+        view.isFieldEditor && view.delegate is NSSecureTextField
     }
 
     // MARK: - Keys
@@ -88,9 +120,17 @@ public final class MacVimController {
         if text?.hasMarkedText() == true { return false }
         guard let key = MacVimKey(event: event) else { return false }
         defer { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.draw() } } }
-        if let text { return handle(key, in: text, window) }
-        endSession()
-        return screen.handle(key, in: window)
+        if let text {
+            guard !Self.isSecret(text) else {
+                endSession(of: state(of: window))
+                // Escape still puts the cursor back on the elements around the field.
+                return key.code == .escape && leave(text, window, nil)
+            }
+            return handle(key, in: text, window)
+        }
+        let state = state(of: window)
+        endSession(of: state)
+        return state.screen.handle(key, in: window)
     }
 
     static func post(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags, to window: NSWindow) {
@@ -113,8 +153,8 @@ public final class MacVimController {
     }
 
     private func handle(_ key: MacVimKey, in view: NSTextView, _ window: NSWindow) -> Bool {
-        screen.forget()
-        let session = session(for: view)
+        state(of: window).screen.forget()
+        let session = session(for: view, in: window)
         let engine = session.engine
         if let host = view as? MacVimTextHost, !engine.mode.isTyping {
             if host.vimHasBlockSelection { return handleBlocks(key, in: view, window) }
@@ -169,9 +209,10 @@ public final class MacVimController {
         let caret = direction == nil ? window.convertToScreen(view.convert(
             MacVimTextViewBuffer.rect(of: view.selectedRange().location, in: view) ?? view.bounds, to: nil
         )) : frame
-        endSession()
+        let state = state(of: window)
+        endSession(of: state)
         window.makeFirstResponder(nil)
-        screen.select(around: direction == nil ? caret : frame, in: window, moving: direction)
+        state.screen.select(around: direction == nil ? caret : frame, in: window, moving: direction)
         return true
     }
 
@@ -185,22 +226,26 @@ public final class MacVimController {
 extension MacVimController {
 
     // MARK: - Texts
-    private func session(for view: NSTextView) -> Session {
-        if let session, session.view === view { return session }
-        endSession()
+    private func session(for view: NSTextView, in window: NSWindow) -> Session {
+        let state = state(of: window)
+        let field = view.isFieldEditor ? view.delegate as AnyObject? : nil
+        if let session = state.session, session.view === view, session.field === field { return session }
+        endSession(of: state)
         let buffer: any MacVimBuffer = (view as? MacVimTextHost)?.makeVimBuffer() ?? MacVimTextViewBuffer(view)
         // A document is read with the cursor in normal mode; a field is focused to be typed into.
         let isDocument = view is MacVimTextHost || !view.isEditable
         let engine = MacVimEngine(buffer: buffer, memory: memory, mode: isDocument ? .normal : .insert)
-        let session = Session(view: view, engine: engine, caretColor: view.insertionPointColor)
-        self.session = session
+        let session = Session(
+            view: view, field: field, engine: engine, caretColor: view.insertionPointColor
+        )
+        state.session = session
         return session
     }
 
-    private func endSession() {
-        guard let session else { return }
+    private func endSession(of state: WindowState) {
+        guard let session = state.session else { return }
         session.view?.insertionPointColor = session.caretColor
-        self.session = nil
+        state.session = nil
     }
 
     /// Gives the keyboard to a text the screen cursor stands on.
@@ -208,8 +253,8 @@ extension MacVimController {
         if let guarded = input as? any MacVimGuardedText { guarded.vimTakeFocus() } else {
             window.makeFirstResponder(input)
         }
-        guard let view = window.firstResponder as? NSTextView else { return }
-        let session = session(for: view)
+        guard let view = window.firstResponder as? NSTextView, !Self.isSecret(view) else { return }
+        let session = session(for: view, in: window)
         // A field is entered to be typed into: behind its text in a line, where its caret was in a box of its own.
         guard view is MacVimTextHost else {
             if view.isFieldEditor {
@@ -232,7 +277,7 @@ extension MacVimController {
     /// The note entered from above or below, at its first or its last line.
     func move(into view: NSTextView, in window: NSWindow, fromBelow: Bool) {
         window.makeFirstResponder(view)
-        let session = session(for: view)
+        let session = session(for: view, in: window)
         let length = (view.string as NSString).length
         view.setSelectedRange(NSRange(location: fromBelow ? max(length - 1, 0) : 0, length: 0))
         session.engine.reset(to: .normal)
@@ -247,15 +292,20 @@ extension MacVimController {
             return
         }
         let window = Self.target(of: key)
+        let state = state(of: window)
         var content = MacVimOverlayView.Content()
         if let view = window.firstResponder as? NSTextView {
-            screen.forget()
-            content = self.content(of: session(for: view), view, window)
+            state.screen.forget()
+            if Self.isSecret(view) {
+                endSession(of: state)
+            } else {
+                content = self.content(of: session(for: view, in: window), view, window)
+            }
         } else {
-            endSession()
-            content.ring = screen.ring(in: window)
+            endSession(of: state)
+            content.ring = state.screen.ring(in: window)
             content.badge = String(localized: "vim.mode.normal", bundle: .module)
-            content.detail = screen.pending
+            content.detail = state.screen.pending
         }
         show(content, in: window)
     }
@@ -268,7 +318,8 @@ extension MacVimController {
         view.insertionPointColor = isTyping ? session.caretColor : .clear
         content.badge = Self.title(of: engine.mode)
         if let register = engine.recordingRegister { content.badge += " ● @\(register)" }
-        content.detail = engine.commandLine ?? (engine.pending.isEmpty ? engine.message ?? "" : engine.pending)
+        let message = engine.message.map(Self.text(of:)) ?? ""
+        content.detail = engine.commandLine ?? (engine.pending.isEmpty ? message : engine.pending)
         let blocks = (view as? MacVimTextHost)?.vimHasBlockSelection == true
         if !isTyping, !blocks { content.cursor = Self.cursorRect(at: engine.cursor, in: view) }
         return content
@@ -303,6 +354,18 @@ extension MacVimController {
         }
     }
 
+    private static func text(of message: MacVimMessage) -> String {
+        switch message {
+        case .markNotSet: String(localized: "vim.message.markNotSet", bundle: .module)
+        case .patternNotFound(let pattern):
+            String(format: String(localized: "vim.message.patternNotFound", bundle: .module), locale: .current, pattern)
+        case .notACommand(let line):
+            String(format: String(localized: "vim.message.notACommand", bundle: .module), locale: .current, line)
+        case .substitutions(let count):
+            String(format: String(localized: "vim.message.substitutions", bundle: .module), locale: .current, count)
+        }
+    }
+
     private func show(_ content: MacVimOverlayView.Content, in window: NSWindow) {
         guard let host = window.contentView?.superview else { return }
         let overlay = overlay ?? MacVimOverlayView(frame: host.bounds)
@@ -315,29 +378,5 @@ extension MacVimController {
             overlay.content = .init()
         }
         overlay.content = content
-    }
-
-    // MARK: - Clipboard
-    private static let linewiseType = NSPasteboard.PasteboardType("cz.alldots.vim-linewise")
-
-    private static func write(_ register: MacVimRegister) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(register.text, forType: .string)
-        for (type, data) in register.forms where type != NSPasteboard.PasteboardType.string.rawValue {
-            pasteboard.setData(data, forType: NSPasteboard.PasteboardType(type))
-        }
-        if register.isLinewise { pasteboard.setData(Data([1]), forType: linewiseType) }
-    }
-
-    private static func read(remembering memory: MacVimMemory?) -> MacVimRegister? {
-        let pasteboard = NSPasteboard.general
-        guard let string = pasteboard.string(forType: .string) else { return memory?.registers["\""] }
-        var forms: [String: Data] = [:]
-        for type in pasteboard.types ?? [] {
-            forms[type.rawValue] = pasteboard.data(forType: type)
-        }
-        let isLinewise = pasteboard.data(forType: linewiseType) != nil || string.hasSuffix("\n")
-        return MacVimRegister(text: string, isLinewise: isLinewise, forms: forms)
     }
 }

@@ -3,6 +3,7 @@ import Foundation
 /// A move of the cursor, which an operator can also take as its range.
 enum MacVimMotion: Equatable {
 
+    // `up` is what the key and the direction are called.
     // swiftlint:disable:next identifier_name
     case left, right, up, down
     case wordNext(big: Bool), wordEnd(big: Bool), wordBack(big: Bool), wordBackEnd(big: Bool)
@@ -29,6 +30,8 @@ enum MacVimOperator: Equatable {
 /// What an operator works on.
 enum MacVimTarget: Equatable {
 
+    /// As many characters or lines as a selection had, for `.` after it.
+    case extent(Int, linewise: Bool)
     case motion(MacVimMotion)
     case object(Character, around: Bool)
     case lines

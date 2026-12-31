@@ -19,4 +19,39 @@ extension MacVimEngineTests {
             Case("i⌃o$Z⎋", "|abc", "abc|Z")
         ])
     }
+
+    func testRepeatingAfterASelectionTakesAsMuchAgain() {
+        check([
+            Case("vlx.", "|abcdef", "|ef"),
+            Case("vlcX⎋l.", "|abcdef", "X|Xef"),
+            Case("Vdj.", "|a\nb\nc\nd", "b\n|d"),
+            Case("Vj2>", "|a\nb\nc", "\t\t|a\n\t\tb\nc")
+        ])
+    }
+
+    func testACountOpensAsManyLines() {
+        check([
+            Case("3ox⎋", "|a", "a\nx\nx\n|x"),
+            Case("2Ox⎋", "|a", "x\n|x\na")
+        ])
+    }
+
+    func testADollarInAReplacementIsADollar() {
+        check([Case(":s/price/$5/⏎", "|price", "|$5")])
+    }
+
+    func testTheOneCommandAfterControlOIsForgottenWithIt() {
+        check([
+            Case("i⌃oiZ⎋0x", "|abc", "|abc"),
+            Case("i⌃ov⎋0x", "|abc", "|bc"),
+            Case("i⌃o⎋0x", "|abc", "|bc")
+        ])
+    }
+
+    func testAYankOfLinesKeepsTheColumn() {
+        check([
+            Case("yy", "ab|cd", "ab|cd"),
+            Case("yk", "abcd\nef|gh", "ab|cd\nefgh")
+        ])
+    }
 }

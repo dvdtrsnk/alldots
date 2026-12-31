@@ -13,7 +13,7 @@ public final class MacVimEngine {
     var keys: [MacVimKey] = []
     /// The line typed after `:`, `/` or `?`, with that sign.
     public internal(set) var commandLine: String?
-    public internal(set) var message: String?
+    public internal(set) var message: MacVimMessage?
     /// The two ends of a visual selection.
     var anchor = 0
     var head = 0
@@ -83,6 +83,11 @@ public final class MacVimEngine {
         return command(key)
     }
 
+}
+
+// MARK: - Modes, commands and showing
+extension MacVimEngine {
+
     // MARK: - Insert mode
     func type(_ key: MacVimKey) -> MacVimOutcome {
         let isEscape = key.code == .escape
@@ -145,12 +150,7 @@ public final class MacVimEngine {
             let inserted = isAfter
                 ? string.substring(with: NSRange(location: typing.start, length: caret - typing.start)) : ""
             memory.lastChange = (typing.command, inserted)
-            // `3i-` types the text three times.
-            if case .insert = typing.command.action, typing.command.times > 1, !inserted.isEmpty, isAfter {
-                let more = String(repeating: inserted, count: typing.command.times - 1)
-                buffer.vimReplace(NSRange(location: caret, length: 0), with: more)
-                buffer.vimSelection = NSRange(location: caret + (more as NSString).length, length: 0)
-            }
+            if isAfter { repeatTyping(inserted, typing.command) }
         }
         typing = nil
         mode = .normal
@@ -158,10 +158,26 @@ public final class MacVimEngine {
         place(end > text.lineStart(end) ? text.previous(end) : end)
     }
 
+    /// `3i-` types the text three times; `3o-` opens three lines with it.
+    private func repeatTyping(_ inserted: String, _ command: MacVimCommand) {
+        guard case .insert(let place) = command.action, command.times > 1 else { return }
+        let length = (inserted as NSString).length
+        for _ in 1..<command.times {
+            let opensLine = place == .below || place == .above
+            if opensLine { buffer.vimOpenLine(below: true, at: buffer.vimSelection.location) }
+            let caret = buffer.vimSelection.location
+            buffer.vimReplace(NSRange(location: caret, length: 0), with: inserted)
+            buffer.vimSelection = NSRange(location: caret + length, length: 0)
+        }
+    }
+
     // MARK: - Normal and visual mode
     func command(_ key: MacVimKey) -> MacVimOutcome {
         message = nil
-        if key.code == .escape || key.isControl && key.code == .character("[") { return escape() }
+        if key.code == .escape || key.isControl && key.code == .character("[") {
+            returnsToTyping = nil
+            return escape()
+        }
         // Tab and keys the mode has no use for go to the app.
         if key.code == .tab, keys.isEmpty { return .passThrough }
         keys.append(key)
@@ -171,10 +187,13 @@ public final class MacVimEngine {
         case .invalid:
             let isForeign = keys.count == 1 && key.isControl
             keys = []
+            returnsToTyping = nil
             return isForeign ? .passThrough : .handled
         case .command(let command):
             keys = []
+            // One command and no more, whatever it turns out to be.
             let isOneShot = returnsToTyping
+            returnsToTyping = nil
             if let isOneShot {
                 // The command runs from where the caret typed, past the last character as well.
                 place(isOneShot.caret)
@@ -182,7 +201,6 @@ public final class MacVimEngine {
             let before = shownSelection.location
             let outcome = run(command)
             if let isOneShot, mode == .normal {
-                returnsToTyping = nil
                 mode = .insert
                 let end = text.lineEnd(shownSelection.location)
                 if staysAtEnd(isOneShot, after: command, from: before, lineEnd: end) {
@@ -225,7 +243,9 @@ public final class MacVimEngine {
         case .operate, .insert, .replaceMode, .deleteCharacters, .substitute, .replaceCharacter, .toggleCase, .join,
              .paste, .add:
             edit(command)
-        default: act(command)
+        case .undo, .redo, .repeatChange, .visual, .reselect, .swapEnds, .selectObject, .startMacro, .stopMacro,
+             .playMacro, .setMark, .commandLine, .scrollHalf, .scrollPage, .center, .top, .bottom:
+            act(command)
         }
         return .handled
     }
@@ -243,7 +263,9 @@ public final class MacVimEngine {
         case .join(let spaced): join(spaced: spaced, command)
         case .paste(let below): paste(below: below, command)
         case .add(let sign): add(sign * command.times)
-        default: break
+        case .move, .activate, .undo, .redo, .repeatChange, .visual, .reselect, .swapEnds, .selectObject, .startMacro,
+             .stopMacro, .playMacro, .setMark, .commandLine, .scrollHalf, .scrollPage, .center, .top, .bottom:
+            break
         }
     }
 
@@ -265,7 +287,9 @@ public final class MacVimEngine {
         case .scrollHalf(let down): scroll(lines: down ? 12 : -12)
         case .scrollPage(let down): scroll(lines: down ? 24 : -24)
         case .center, .top, .bottom: show(shownSelection)
-        default: break
+        case .move, .activate, .operate, .insert, .replaceMode, .deleteCharacters, .substitute, .replaceCharacter,
+             .toggleCase, .join, .paste, .add:
+            break
         }
     }
 
@@ -276,7 +300,10 @@ public final class MacVimEngine {
             recorded = []
         case .stopMacro: stopMacro()
         case .playMacro(let register): play(register, times: command.times)
-        default: break
+        case .move, .activate, .operate, .insert, .replaceMode, .deleteCharacters, .substitute, .replaceCharacter,
+             .toggleCase, .join, .paste, .add, .undo, .redo, .repeatChange, .visual, .reselect, .swapEnds,
+             .selectObject, .setMark, .commandLine, .scrollHalf, .scrollPage, .center, .top, .bottom:
+            break
         }
     }
 
@@ -295,6 +322,7 @@ public final class MacVimEngine {
         keys = []
         commandLine = nil
         typing = nil
+        returnsToTyping = nil
         column = nil
         mode = newMode
         shownSelection = buffer.vimSelection

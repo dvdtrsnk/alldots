@@ -25,9 +25,13 @@ What the controller cannot find out by itself, a view says by conforming to a Ma
 - `MacVimGuardedText` — a text view that takes the keyboard only when asked;
 - `MacVimTextHost` — an editor of a document, which is entered in normal mode and brings its own blocks and undo.
 
+A password field is never Vim's: its keys stay with AppKit, so nothing of it reaches a register, the clipboard or a
+repeat. Each window has a cursor and a text session of its own.
+
 ## Consequences
 
-- A new control is reachable when it is an accessibility element or an editable text view; one that is neither is
-  invisible to the cursor and has to be made accessible.
+- A new control is reachable when it is an enabled accessibility element with a role that can be acted on (a button, a
+  checkbox, a link, a cell and the like) of a size that can be seen, a `MacVimScope`, or an editable text view or field.
+  Anything else is invisible to the cursor and has to be given such a role.
 - Key handlers of views and local event monitors do not see a key the Vim mode has used.
 - With the mode off, the controller leaves every event untouched.

@@ -183,7 +183,7 @@ extension WritingField {
 }
 
 /// The text view of a `WritingField`: it draws the placeholder and tells of its focus.
-final class WritingTextView: NSTextView, MacVimGuardedText {
+final class WritingTextView: NSTextView {
 
     // MARK: - Properties
     var onFocus: ((Bool) -> Void)?
@@ -249,12 +249,6 @@ final class WritingTextView: NSTextView, MacVimGuardedText {
         undoManager?.removeAllActions(withTarget: textStorage as Any)
         needsDisplay = true
         invalidateIntrinsicContentSize()
-    }
-
-    /// The keyboard moving on, so the field takes it as it does from Tab.
-    func vimTakeFocus() {
-        wantsFocus = true
-        window?.makeFirstResponder(self)
     }
 
     func setFocus(_ focused: Bool) {
@@ -331,6 +325,16 @@ final class WritingTextView: NSTextView, MacVimGuardedText {
         faint[.foregroundColor] = NSColor.placeholderTextColor
         faint[.strikethroughStyle] = nil
         placeholder.draw(in: bounds, withAttributes: faint)
+    }
+}
+
+// MARK: - Protocol conformance
+extension WritingTextView: MacVimGuardedText {
+
+    /// The keyboard moving on, so the field takes it as it does from Tab.
+    func vimTakeFocus() {
+        wantsFocus = true
+        window?.makeFirstResponder(self)
     }
 }
 

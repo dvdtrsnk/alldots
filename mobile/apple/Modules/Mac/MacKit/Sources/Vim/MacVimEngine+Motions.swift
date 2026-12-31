@@ -82,7 +82,9 @@ extension MacVimEngine {
             return Move(index: repeated(times, from) { forward ? text.nextSentence($0) : text.previousSentence($0) })
         case .mark, .search, .wordUnderCursor, .searchFor:
             return recallTarget(of: motion, from: from, times: times)
-        default: return nil
+        case .up, .down, .wordNext, .wordEnd, .wordBack, .wordBackEnd, .lineStart, .firstNonBlank, .lineEnd,
+             .column, .lineDown, .lineUp, .currentLine, .textStart, .textEnd:
+            return nil
         }
     }
 
@@ -97,7 +99,10 @@ extension MacVimEngine {
             guard let last = memory.lastFind else { return nil }
             let search = MacVimText.Find(target: last.target, forward: last.forward != reversed, till: last.till)
             return find(search, from: from, count: times, repeated: true)
-        default: return nil
+        case .left, .right, .up, .down, .wordNext, .wordEnd, .wordBack, .wordBackEnd, .lineStart,
+             .firstNonBlank, .lineEnd, .column, .lineDown, .lineUp, .currentLine, .textStart, .textEnd,
+             .bracket, .paragraph, .sentence, .mark, .search, .wordUnderCursor, .searchFor:
+            return nil
         }
     }
 
@@ -107,7 +112,7 @@ extension MacVimEngine {
         switch motion {
         case .mark(let name, let linewise):
             guard let mark = marks[name] else {
-                message = "Mark not set"
+                message = .markNotSet
                 return nil
             }
             let index = min(mark, text.length)
@@ -119,7 +124,10 @@ extension MacVimEngine {
         case .searchFor(let pattern, let forward):
             memory.lastSearch = (pattern, forward)
             return search(pattern, forward: forward, from: from, count: times)
-        default: return nil
+        case .left, .right, .up, .down, .wordNext, .wordEnd, .wordBack, .wordBackEnd, .lineStart,
+             .firstNonBlank, .lineEnd, .column, .lineDown, .lineUp, .currentLine, .textStart, .textEnd,
+             .find, .repeatFind, .bracket, .paragraph, .sentence:
+            return nil
         }
     }
 
@@ -148,7 +156,9 @@ extension MacVimEngine {
             return Move(index: text.firstNonBlank(text.start(ofLine: count ?? 1)), kind: .linewise)
         case .textEnd:
             return Move(index: text.firstNonBlank(text.start(ofLine: count ?? text.lineCount)), kind: .linewise)
-        default: return nil
+        case .left, .right, .wordNext, .wordEnd, .wordBack, .wordBackEnd, .find, .repeatFind, .bracket,
+             .paragraph, .sentence, .mark, .search, .wordUnderCursor, .searchFor:
+            return nil
         }
     }
 
@@ -161,7 +171,10 @@ extension MacVimEngine {
         case .wordBack(let big): return Move(index: repeated(times, from) { text.previousWordStart($0, big: big) })
         case .wordBackEnd(let big):
             return Move(index: repeated(times, from) { text.previousWordEnd($0, big: big) }, kind: .inclusive)
-        default: return nil
+        case .left, .right, .up, .down, .lineStart, .firstNonBlank, .lineEnd, .column, .lineDown, .lineUp,
+             .currentLine, .textStart, .textEnd, .find, .repeatFind, .bracket, .paragraph, .sentence, .mark,
+             .search, .wordUnderCursor, .searchFor:
+            return nil
         }
     }
 
@@ -190,7 +203,7 @@ extension MacVimEngine {
     func search(_ pattern: String, forward: Bool, from: Int, count: Int) -> Move? {
         let found = matches(of: pattern).map(\.location)
         guard !found.isEmpty else {
-            message = "Pattern not found: \(pattern)"
+            message = .patternNotFound(pattern)
             return nil
         }
         var index = from
@@ -268,7 +281,7 @@ extension MacVimEngine {
         if line.hasPrefix("s"), line.count > 1, substituteText(String(line.dropFirst()), isWhole: isWhole) {
             return .handled
         }
-        message = "Not a command: \(line)"
+        message = .notACommand(line)
         return .handled
     }
 
@@ -296,10 +309,12 @@ extension MacVimEngine {
             if isGlobal || lines.insert(text.lineStart(match.range.location)).inserted { found.append(match) }
         }
         guard !found.isEmpty else {
-            message = "Pattern not found: \(parts[0])"
+            message = .patternNotFound(parts[0])
             return true
         }
-        let template = parts[1].replacingOccurrences(of: "\\\\(\\d)", with: "\\$$1", options: .regularExpression)
+        // `$` is a character like any other in Vim and a group in a template.
+        let literal = parts[1].replacingOccurrences(of: "\\$", with: "$").replacingOccurrences(of: "$", with: "\\$")
+        let template = literal.replacingOccurrences(of: "\\\\(\\d)", with: "\\$$1", options: .regularExpression)
         for match in found.reversed() {
             let replacement = expression.replacementString(
                 for: match, in: buffer.vimString, offset: 0, template: template
@@ -307,7 +322,7 @@ extension MacVimEngine {
             buffer.vimReplace(match.range, with: replacement)
         }
         endVisual(at: found[0].range.location)
-        message = "\(found.count) substitutions"
+        message = .substitutions(found.count)
         return true
     }
 }

@@ -7,11 +7,17 @@ extension MacVimEngine {
         guard operation == .yank || buffer.vimIsEditable else { return }
         var range: NSRange
         var linewise = false
+        var command = command
         if mode.isVisual {
             linewise = mode == .visualLine || target == .motion(.currentLine)
             range = linewise ? text.lines(from: anchor, to: head) : visualRange
             memory.lastVisual = (anchor, head, mode == .visualLine)
             mode = .normal
+            // `.` works on as much again from the cursor, not on the line.
+            let size = linewise
+                ? text.number(ofLineAt: max(anchor, head)) - text.number(ofLineAt: min(anchor, head)) + 1
+                : (buffer.vimString as NSString).substring(with: range).count
+            command.action = .operate(operation, .extent(size, linewise: linewise))
         } else {
             guard let found = self.range(of: operation, target, command) else { return }
             (range, linewise) = found
@@ -25,6 +31,10 @@ extension MacVimEngine {
         let from = cursor
         let text = text
         switch target {
+        case .extent(let size, let linewise):
+            if linewise { return (text.lines(from: from, to: text.line(from, offsetBy: size - 1)), true) }
+            let end = repeated(size, from) { text.next($0) }
+            return (NSRange(location: from, length: end - from), false)
         case .lines:
             return (text.lines(from: from, to: text.line(from, offsetBy: command.times - 1)), true)
         case .object(let object, let around):
@@ -78,10 +88,13 @@ extension MacVimEngine {
             startTyping(command)
         case .yank:
             store(buffer.vimRegister(of: range, linewise: linewise), command.register, isDelete: false)
-            place(linewise ? min(cursorBeforeYank, range.location) : range.location)
+            placeAfterYank(range, linewise: linewise)
         case .indent, .outdent:
             let delta = operation == .indent ? 1 : -1
-            for _ in 0..<(mode == .normal && keys.isEmpty && range.length >= 0 ? 1 : command.times) {
+            // A count widens the range of a normal command; after a selection it is the number of levels.
+            var levels = 1
+            if case .operate(_, .extent) = command.action { levels = command.times }
+            for _ in 0..<levels {
                 buffer.vimIndent(range, by: delta)
             }
             place(text.firstNonBlank(min(range.location, text.length)))
@@ -99,7 +112,14 @@ extension MacVimEngine {
         }
     }
 
-    var cursorBeforeYank: Int { buffer.vimSelection.location }
+    /// The cursor stays, or goes up to the first of the yanked lines in its column.
+    private func placeAfterYank(_ range: NSRange, linewise: Bool) {
+        let caret = buffer.vimSelection.location
+        guard linewise else { return place(range.location) }
+        guard caret > text.lineEnd(range.location) else { return place(max(caret, range.location)) }
+        let column = caret - text.lineStart(caret)
+        place(min(range.location + column, text.lineEnd(range.location)))
+    }
 
     static func swappedCase(_ string: String) -> String {
         string.map { $0.isUppercase ? $0.lowercased() : $0.uppercased() }.joined()

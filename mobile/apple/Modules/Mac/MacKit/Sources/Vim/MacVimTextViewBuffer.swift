@@ -21,7 +21,7 @@ public protocol MacVimGuardedText: NSTextView {
 
 /// The buffer of any system text view.
 @MainActor
-public final class MacVimTextViewBuffer: MacVimBuffer {
+public final class MacVimTextViewBuffer {
 
     // MARK: - Dependencies
     private weak var view: NSTextView?
@@ -31,7 +31,11 @@ public final class MacVimTextViewBuffer: MacVimBuffer {
         self.view = view
     }
 
-    // MARK: - Protocol conformance
+}
+
+// MARK: - Protocol conformance
+extension MacVimTextViewBuffer: MacVimBuffer {
+
     public var vimString: String { view?.string ?? "" }
 
     public var vimSelection: NSRange {

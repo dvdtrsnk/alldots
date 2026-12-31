@@ -7,6 +7,7 @@ public struct MacVimKey: Equatable, Sendable {
     public enum Code: Equatable, Sendable {
 
         case character(Character)
+        // `up` is what the key and the direction are called.
         // swiftlint:disable:next identifier_name
         case escape, `return`, backspace, deleteForward, tab, space, up, down, left, right, home, end, pageUp, pageDown
     }
@@ -14,7 +15,6 @@ public struct MacVimKey: Equatable, Sendable {
     // MARK: - Properties
     public let code: Code
     public let isControl: Bool
-    public let isShift: Bool
 
     public var character: Character? {
         guard case .character(let character) = code, !isControl else { return nil }
@@ -22,10 +22,9 @@ public struct MacVimKey: Equatable, Sendable {
     }
 
     // MARK: - Init
-    public init(_ code: Code, isControl: Bool = false, isShift: Bool = false) {
+    public init(_ code: Code, isControl: Bool = false) {
         self.code = code
         self.isControl = isControl
-        self.isShift = isShift
     }
 
     public init(_ character: Character, isControl: Bool = false) {
@@ -38,9 +37,8 @@ public struct MacVimKey: Equatable, Sendable {
         let flags = event.modifierFlags
         guard !flags.contains(.command) else { return nil }
         let isControl = flags.contains(.control)
-        let isShift = flags.contains(.shift)
         if let code = Self.named[event.keyCode] {
-            self.init(code, isControl: isControl, isShift: isShift)
+            self.init(code, isControl: isControl)
             return
         }
         // With Control held `characters` holds a control code, so the letter of the key is read without modifiers.
@@ -49,7 +47,7 @@ public struct MacVimKey: Equatable, Sendable {
             ? "[" : isControl ? event.charactersIgnoringModifiers?.lowercased() : event.characters
         guard let character = typed?.first, !Self.isFunctionKey(character) else { return nil }
         // Option composes characters of its own on many layouts, such as @ or { on a Czech one; those are typed text.
-        self.init(.character(character), isControl: isControl, isShift: isShift)
+        self.init(.character(character), isControl: isControl)
     }
 
     private static let named: [UInt16: Code] = [

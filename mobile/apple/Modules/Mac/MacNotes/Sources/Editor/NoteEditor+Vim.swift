@@ -5,7 +5,7 @@ import MacKit
 /// The Vim mode over a note: its lines are blocks, so whole lines are deleted, copied, pasted and opened as blocks and
 /// keep their types.
 @MainActor
-final class NoteVimBuffer: MacVimBuffer {
+final class NoteVimBuffer {
 
     // MARK: - Dependencies
     private weak var editor: NoteEditor?
@@ -17,7 +17,11 @@ final class NoteVimBuffer: MacVimBuffer {
         text = MacVimTextViewBuffer(editor.textView)
     }
 
-    // MARK: - Protocol conformance
+}
+
+// MARK: - Protocol conformance
+extension NoteVimBuffer: MacVimBuffer {
+
     /// Without the line feed that ends the last block.
     var vimString: String {
         let string = text.vimString
@@ -54,8 +58,8 @@ final class NoteVimBuffer: MacVimBuffer {
     func vimRegister(of range: NSRange, linewise: Bool) -> MacVimRegister {
         let plain = (vimString as NSString).substring(with: range)
         guard let editor, !editor.rows.isEmpty else { return MacVimRegister(text: plain, isLinewise: linewise) }
-        let kept = NSPasteboard.general.forms
-        defer { NSPasteboard.general.write(forms: kept) }
+        let kept = NSPasteboard.general.copiedItems
+        defer { NSPasteboard.general.restore(kept) }
         NSPasteboard.general.clearContents()
         if linewise {
             editor.copyBlocks(blockIds(in: range))
@@ -153,8 +157,8 @@ final class NoteVimBuffer: MacVimBuffer {
     /// Puts `register` on the clipboard for `action` to paste, and the clipboard back.
     private func paste(_ register: MacVimRegister, _ action: () -> Void) {
         let pasteboard = NSPasteboard.general
-        let kept = pasteboard.forms
-        defer { pasteboard.write(forms: kept) }
+        let kept = pasteboard.copiedItems
+        defer { pasteboard.restore(kept) }
         pasteboard.clearContents()
         var text = register.text
         if register.isLinewise, text.hasSuffix("\n") { text.removeLast() }
@@ -174,9 +178,20 @@ private extension NSPasteboard {
         return forms
     }
 
-    func write(forms: [String: Data]) {
+    /// Every item with all its forms, such as each of several copied files.
+    var copiedItems: [NSPasteboardItem] {
+        (pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+            }
+            return copy
+        }
+    }
+
+    func restore(_ items: [NSPasteboardItem]) {
         clearContents()
-        for (type, data) in forms { setData(data, forType: PasteboardType(type)) }
+        writeObjects(items)
     }
 }
 
