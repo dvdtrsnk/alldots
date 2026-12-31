@@ -143,6 +143,28 @@ final class SempFileIntakeTests: XCTestCase {
         XCTAssertEqual(read, SempReadFiles(hasUnreadable: true))
     }
 
+    func testAPastedFileArrivesInTheChatWithItsNameTypeAndBytes() async throws {
+        let models = ScriptedScreenModelFactory()
+        let model = ScriptedSempThreadScreenModel(state: SempThreadState(phase: .ready))
+        models.sempThread = { _, _, _, _, _ in model }
+        models.sempBubble = { ScriptedSempBubbleScreenModel(state: SempBubbleState()) }
+        let page = try ShownPage(MacSempPages.view(for: .semp(.latest), models: models), placement: .panel)
+        defer { page.close() }
+        await page.until { !page.views(SempFieldTextView.self).isEmpty }
+        let field = try XCTUnwrap(page.views(SempFieldTextView.self).first)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.writeObjects([file as NSURL])
+
+        field.onPasteFiles?(pasteboard)
+        await page.until { !self.attached(to: model).isEmpty }
+
+        let sent = model.actions.filter { if case .attachFile = $0 { true } else { false } }
+        XCTAssertEqual(sent, [.attachFile(name: "notes.txt", mimeType: "text/plain", data: Data("hello".utf8))])
+        XCTAssertFalse(page.identifiers().contains(MacSempIdentifiers.unreadableFile))
+    }
+
     func testTheBarShowsForAnUnreadableFileAndGoesWithTheNextReadableOnes() async throws {
         let (first, gone, third) = try three()
         let models = ScriptedScreenModelFactory()
@@ -173,13 +195,13 @@ final class SempFileIntakeTests: XCTestCase {
         }
     }
 
-    private func three() throws -> (URL, URL, URL) {
+    fileprivate func three() throws -> (URL, URL, URL) {
         let third = folder.appending(path: "third.txt")
         try Data("third".utf8).write(to: third)
         return (file, folder.appending(path: "gone.txt"), third)
     }
 
-    private func attached(to model: ScriptedSempThreadScreenModel) -> [String] {
+    fileprivate func attached(to model: ScriptedSempThreadScreenModel) -> [String] {
         model.actions.compactMap { if case .attachFile(let name, _, _) = $0 { name } else { nil } }
     }
 
@@ -196,4 +218,92 @@ final class SempFileIntakeTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(taken, 0)
     }
+}
+
+// MARK: - The bar over a shown chat
+extension SempFileIntakeTests {
+
+    func testAReadableDropAndAReadablePickTakeTheBarAway() async throws {
+        let (first, gone, third) = try three()
+        let models = ScriptedScreenModelFactory()
+        let model = ScriptedSempThreadScreenModel(state: SempThreadState(phase: .ready))
+        models.sempThread = { _, _, _, _, _ in model }
+        models.sempBubble = { ScriptedSempBubbleScreenModel(state: SempBubbleState()) }
+        let page = try ShownPage(MacSempPages.view(for: .semp(.latest), models: models), placement: .panel)
+        defer { page.close() }
+        await page.until { !page.views(SempFieldTextView.self).isEmpty }
+        let field = try XCTUnwrap(page.views(SempFieldTextView.self).first)
+        let attach = try XCTUnwrap(page.views(SempAttachControl.self).first)
+        let target = try XCTUnwrap(page.views(NSView.self).first {
+            !($0 is NSText) && $0.registeredDraggedTypes.contains(.fileURL)
+        })
+        let unreadable = NSPasteboard.withUniqueName()
+        defer { unreadable.releaseGlobally() }
+        unreadable.clearContents()
+        unreadable.writeObjects([first as NSURL, gone as NSURL])
+        let readable: [(String, () -> Void)] = [
+            ("drop", {
+                let drag = FileDrag(third, over: target)
+                _ = target.draggingEntered(drag)
+                XCTAssertTrue(target.performDragOperation(drag))
+            }),
+            ("pick", { attach.read([.file(third)]) })
+        ]
+        var attached = 0
+        for (name, act) in readable {
+            field.onPasteFiles?(unreadable)
+            await page.until { page.identifiers().contains(MacSempIdentifiers.unreadableFile) }
+            XCTAssertTrue(page.identifiers().contains(MacSempIdentifiers.unreadableFile), name)
+            attached += 2
+
+            act()
+            await page.until { self.attached(to: model).count == attached }
+            await page.until { !page.identifiers().contains(MacSempIdentifiers.unreadableFile) }
+
+            XCTAssertEqual(self.attached(to: model).last, "third.txt", name)
+            XCTAssertFalse(page.identifiers().contains(MacSempIdentifiers.unreadableFile), name)
+        }
+    }
+}
+
+/// A drag of a file from elsewhere, let go over the middle of `view`.
+@MainActor
+private final class FileDrag: NSObject, @MainActor NSDraggingInfo {
+
+    // MARK: - Properties
+    private let view: NSView
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggingLocation: NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
+    var draggingDestinationWindow: NSWindow? { view.window }
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation = NSDraggingFormation.default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+    // MARK: - Init
+    init(_ file: URL, over view: NSView) {
+        self.view = view
+        super.init()
+        draggingPasteboard.clearContents()
+        draggingPasteboard.writeObjects([file as NSURL])
+    }
+
+    // MARK: - NSDraggingInfo
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+
+    func enumerateDraggingItems(
+        options: NSDraggingItemEnumerationOptions,
+        for view: NSView?,
+        classes: [AnyClass],
+        searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+        using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+    ) {}
+
+    func resetSpringLoading() {}
 }
