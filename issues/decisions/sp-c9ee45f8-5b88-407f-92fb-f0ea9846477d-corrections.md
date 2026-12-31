@@ -143,6 +143,19 @@ Exact changes:
 - *Blocked by*: ````` **Blocked by:** sp-09838d58-02a7-4449-ae5b-3ebc3f79698d, sp-3e23e46f-de27-4f4e-936f-069c4a51487a, sp-3208b86f-a02f-449e-9f38-2e79493f2ca1, sp-929bcb78-87d6-4d43-9da6-a271f6aca09d, sp-c3dd6585-716f-478e-a47c-313d4b248808, sp-de1fcaa0-ba73-474f-9c17-0a2ffb23a92e, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200, sp-0c5ac93c-91d3-4c5e-9e59-8a625947d97c, sp-c07c84f7-756b-4e6a-b253-592796a9a1de, sp-19132209-9180-4f4c-8cf1-d49fd8c6e73c, sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce, sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd, sp-2bf707f8-b56e-4a29-81f9-1daffb18fcc5, sp-e50666c3-75d3-44f6-8b5a-47f74f4973a4, sp-e75ef44a-c5ce-499e-8407-5fe166500e63, sp-4346d033-f32e-4766-b870-87e9c07a2d20, sp-71dc7fe4-e709-445b-aac2-ad81466263f5, sp-cd398c7d-29fe-435b-98d8-64af445434a1, sp-095561a8-d166-45f0-9e7a-efaaaf0d4ebd, sp-cb270702-5e12-4c3a-a68b-ae245c01c00e, sp-986b39e4-a8ca-4b8d-b87b-bcac3caca502, sp-8b503ceb-c8c6-4339-94db-d88fb3c5b2c8, sp-25a76bc4-79d3-4c9a-9e40-8b10a3ec013a, sp-c4739e60-2185-49f5-a138-62c07ffea022, sp-e7b28fbe-0940-4fad-a0ec-2a09b6efbc57, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb ````` became ````` **Blocked by:** sp-09838d58-02a7-4449-ae5b-3ebc3f79698d, sp-3e23e46f-de27-4f4e-936f-069c4a51487a, sp-3208b86f-a02f-449e-9f38-2e79493f2ca1, sp-929bcb78-87d6-4d43-9da6-a271f6aca09d, sp-c3dd6585-716f-478e-a47c-313d4b248808, sp-de1fcaa0-ba73-474f-9c17-0a2ffb23a92e, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200, sp-0c5ac93c-91d3-4c5e-9e59-8a625947d97c, sp-c07c84f7-756b-4e6a-b253-592796a9a1de, sp-19132209-9180-4f4c-8cf1-d49fd8c6e73c, sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce, sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd, sp-2bf707f8-b56e-4a29-81f9-1daffb18fcc5, sp-e50666c3-75d3-44f6-8b5a-47f74f4973a4, sp-e75ef44a-c5ce-499e-8407-5fe166500e63, sp-4346d033-f32e-4766-b870-87e9c07a2d20, sp-71dc7fe4-e709-445b-aac2-ad81466263f5, sp-cd398c7d-29fe-435b-98d8-64af445434a1, sp-095561a8-d166-45f0-9e7a-efaaaf0d4ebd, sp-cb270702-5e12-4c3a-a68b-ae245c01c00e, sp-986b39e4-a8ca-4b8d-b87b-bcac3caca502, sp-8b503ceb-c8c6-4339-94db-d88fb3c5b2c8, sp-25a76bc4-79d3-4c9a-9e40-8b10a3ec013a, sp-c4739e60-2185-49f5-a138-62c07ffea022, sp-e7b28fbe-0940-4fad-a0ec-2a09b6efbc57, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883 `````
 - *Step 5, its last sentence*: ````` The last repeat runs on a build that has sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b and sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb. ````` became ````` The last repeat runs on a build that has sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb and sp-187a0565-650a-40b2-8609-6a6476b14883. `````
 
+## The ordinary content of a repeat (2026-12-31, request 213)
+
+**Question.** Must the ordinary content of a project be made by hand on the screens again for each repeat of a point?
+
+**Rejected.** Preparing it for the first walk too: making it on the screens is part of what the trial shows.
+
+**Decision.** No, when the point was already walked once with content made by hand. What the repeat tests, from the sharing to its end, is done on the screens, and the record says so.
+
+Exact changes:
+
+- *Step 3, after the sentence on the sixth thing*: ````` that gives it to a chat, and for nothing else. ````` became ````` that gives it to a chat, and for nothing else. For a repeat of a point that was already walked once with content made by hand on the screens, a request may also prepare the ordinary content the project has before that repeat's first step; the sharing, the invitation, every change, removal and end of the repeat are done on the screens, and the record says so. `````
+- *The first acceptance criterion*: ````` with the commit, the build and the names of the pictures of both sides. ````` became ````` with the commit, the build and the names of the pictures of both sides, and for a repeat whose ordinary content was prepared by requests, that it was and that the rest was done on the screens. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -157,3 +170,4 @@ Actor of *A new task of a shared project the device could not read*: the same, 2
 Actor of *What no preview can show, and the last repeat*: the same, 2026-12-30.
 Actor of *The locked event, the chats and a run given to a chat*: the same, 2026-12-31.
 Actor of *The health record that stays on a device after a take-out*: the same, 2026-12-31.
+Actor of *The ordinary content of a repeat*: the same, 2026-12-31.
