@@ -37,7 +37,7 @@ internal class SempThreadSender(
     private var counter = 0
     private val jobs = mutableMapOf<String, Job>()
 
-    /** Returns whether the message went out; one with a file still uploading, or with nothing to say, does not. */
+    /** Returns whether the message went out; one with an attached file not uploaded, or with nothing to say, does not. */
     fun send(text: String, mentions: List<SempDraftMention>): Boolean {
         val local = outgoing(text, mentions) ?: return false
         val sent = store.data.files.filter { it.upload != null }.map { it.key }.toSet()

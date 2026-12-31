@@ -57,7 +57,9 @@ private extension SempMentionList {
     }
 
     func subtitle(_ suggestion: SempMentionSuggestion) -> String {
-        [suggestion.kind.name, suggestion.projectTitle].compactMap(\.self).joined(separator: " · ")
+        let kind = suggestion.kind.name
+        let line = kind.prefix(1).localizedUppercase + kind.dropFirst()
+        return [line, suggestion.projectTitle].compactMap(\.self).joined(separator: " · ")
     }
 
     @ViewBuilder var status: some View {

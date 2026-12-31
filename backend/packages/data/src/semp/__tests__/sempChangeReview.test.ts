@@ -228,6 +228,31 @@ describe("reviewing and reverting what a chat reply changed", () => {
     expect(await pageTexts(item.id)).toEqual(["First line", "Second line"]);
   });
 
+  it.each([
+    ["rewrote as a new block", ["First line", "Added by AI, edited"]],
+    ["removed", ["First line"]],
+  ])("keeps the page and reports a line the reply added and the person %s", async (_case, left) => {
+    const { item } = await page(["First line"]);
+    const added = randomUUID();
+    const turn = await reply([
+      await editPage(item.id, (doc) =>
+        insertBlocks(doc, null, [{ id: added, type: "text", indent: 0, text: [{ insert: "Added by AI" }] }]),
+      ),
+    ]);
+    const before = await pageTexts(item.id);
+    await editPage(item.id, (doc) => {
+      deleteBlocks(doc, [added]);
+      if (left.length > 1) {
+        insertBlocks(doc, null, [{ id: randomUUID(), type: "text", indent: 0, text: [{ insert: left[1]! }] }]);
+      }
+    });
+    expect(before).toContain("Added by AI");
+
+    expect((await revert(turn)).conflicts).toEqual([{ itemId: item.id, reason: "changedSince" }]);
+
+    expect((await pageTexts(item.id)).sort()).toEqual([...left].sort());
+  });
+
   it("trashes what the reply created and restores what it deleted", async () => {
     const gone = await createFixtureItem(setup, "tasks", { name: "Deleted by AI" });
     const made = await createFixtureItem(setup, "tasks", { name: "Created by AI" });
