@@ -419,8 +419,8 @@ a project is (`projectTransfer/itemSet.ts`), loses its former projects and gets 
 are assigned to the person who moves it, and a copy the space already has of a person, a company or a file of the same
 original is used and keeps its `base`. On the way out what moves is taken and brought as a return does for a whole space, restricted to the set, and the space
 lives on (`projectTransfer/moveItemOut.ts`): the tasks lose their assignees, the copies of people and companies stay and
-the items are linked to their originals, a copied file or page folds into the one the person has, an edge to something
-that stays becomes a pointer of theirs, and a page leaves a detached document and a `document` row of `moved_ids` behind.
+the items are linked to their originals, a copied page folds into the one the person has, and so does a copied file
+nobody changed or used as a recording, an edge to something that stays becomes a pointer of theirs, and a page leaves a detached document and a `document` row of `moved_ids` behind.
 Between two shared projects (`projectTransfer/moveItemBetween.ts`) the source gives the set as on the way out, what the
 person keeps about it is re-keyed to the target in their personal tenant, and the target takes it with the person's own
 values and habits; what other members keep for themselves does not cross. The target gets only the present content of
@@ -460,7 +460,9 @@ The move makes the space `deleting`, which answers them as a space that does not
 - **What comes back.** A copy of a person or a company folds into its original with what a member changed in it, told
   by the value the copy last took, or was being given by a run that has not confirmed: an empty field is filled, and a value that differs is written to a returned page
   under the original, named after the project, except a last contact, of which the later date holds. That page also gets
-  what was written on the copy's page and subpages; the original's own document is not written. A pointer becomes an edge again, or stays when its other end is in
+  what was written on the copy's page and subpages; the original's own document is not written. A copied file folds into
+  its original while its values are the ones it was made with and it has no recording request, checkpoint or open job
+  of a transcription; any other is a file of its own. A pointer becomes an edge again, or stays when its other end is in
   another space, its relation has no room or the guard of the task or project tree refuses the edge. Where the pointer
   set another place for an item the space keeps under its root, the pointer's edge takes the place of the root's. The areas of
   returned projects come from the owner's places, deleted in the same commit. The shared project's parent comes back
