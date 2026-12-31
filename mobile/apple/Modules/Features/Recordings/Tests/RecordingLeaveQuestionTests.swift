@@ -1,4 +1,5 @@
 import CoreKit
+import SwiftUI
 import XCTest
 
 @testable import RecordingsFeature
@@ -77,6 +78,28 @@ final class RecordingLeaveQuestionTests: XCTestCase {
         asked.ask()
         XCTAssertEqual(asked.closes, 1)
         XCTAssertEqual(asked.model.actions, [])
+    }
+
+    // MARK: - The host
+    @MainActor
+    func testAHostThatIsTornDownLetsGoOfWhatWasAskedFor() async throws {
+        let asked = Asked(Self.uploading)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        var appeared = false
+        window.rootViewController = UIHostingController(
+            rootView: Color.clear.asksBeforeLeavingRecording(asked.question).onAppear { appeared = true }
+        )
+        window.makeKeyAndVisible()
+        try await eventually { appeared }
+        asked.ask()
+        window.rootViewController = UIViewController()
+        try await eventually { !asked.question.isAsking }
+        // The dialog going first keeps what was asked for, the host going does not.
+        try await Task.sleep(for: .milliseconds(100))
+        asked.question.discard()
+        XCTAssertEqual(asked.closes, 0)
     }
 
     // MARK: - Helpers

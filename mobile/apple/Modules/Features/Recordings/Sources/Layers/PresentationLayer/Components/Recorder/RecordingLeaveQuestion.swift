@@ -87,14 +87,18 @@ private struct RecordingLeaveAlert: ViewModifier {
     @ObservedObject var question: RecordingLeaveQuestion
 
     func body(content: Content) -> some View {
-        content.alert(
-            Text("recorder.leave.title", bundle: .module),
-            isPresented: Binding(get: { question.isAsking }, set: { shown in if !shown { question.hide() } })
-        ) {
-            Button(role: .cancel) { question.stay() } label: { Text("recorder.leave.stay", bundle: .module) }
-            Button(role: .destructive) { question.discard() } label: {
-                Text("recorder.leave.discard", bundle: .module)
+        content
+            // A host that something else tears down answers nothing, and what was asked for would keep it, and with it
+            // its recorder, alive.
+            .onDisappear { question.stay() }
+            .alert(
+                Text("recorder.leave.title", bundle: .module),
+                isPresented: Binding(get: { question.isAsking }, set: { shown in if !shown { question.hide() } })
+            ) {
+                Button(role: .cancel) { question.stay() } label: { Text("recorder.leave.stay", bundle: .module) }
+                Button(role: .destructive) { question.discard() } label: {
+                    Text("recorder.leave.discard", bundle: .module)
+                }
             }
-        }
     }
 }
