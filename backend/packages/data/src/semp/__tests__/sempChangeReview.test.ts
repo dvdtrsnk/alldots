@@ -1098,6 +1098,41 @@ describe("reviewing and reverting what a chat reply changed", () => {
   });
 
   it.each([
+    ["had it when it was trashed", false],
+    ["got an own task moved under it by the reply", true],
+  ])("trashes a restored task again with the subtask it came with: one that %s", async (_case, moved) => {
+    const parent = await createFixtureItem(setup, "tasks", { name: "Parent" });
+    const subtask = await createFixtureItem(setup, "tasks", { name: "Subtask" });
+    const link = async (child: Fixture) => ({
+      relationPropertyId: await propertyId(child, "parent"),
+      callerItemId: child.id,
+      targetItemId: parent.id,
+    });
+    const first = await link(subtask);
+    await runInTenant(setup.tenant, () => cp.createRelation(first));
+    await runInTenant(setup.tenant, () => cp.softDeleteItem(parent.databaseId, parent.id));
+    const own = await createFixtureItem(setup, "tasks", { name: "Own", date: "2027-11-02" });
+    // The change of the own task first, so that the restored task is undone before it.
+    const writes: Recorded[] = moved ? [await patch(own, { date: "2027-11-05" })] : [];
+    writes.push(
+      await agentWrite("item.restore", { itemId: parent.id }, () =>
+        cp.restoreItem(parent.databaseId, parent.id).then(() => ({ id: parent.id })),
+      ),
+    );
+    if (moved) {
+      const edge = await link(own);
+      writes.push(await agentWrite("relation.put", edge, () => cp.createRelation(edge)));
+    }
+    const turn = await reply(writes);
+
+    const { conflicts } = await revert(turn);
+
+    expect(conflicts).toEqual(moved ? [{ itemId: parent.id, reason: "changedSince" }] : []);
+    for (const task of [parent, subtask]) expect((await readItem(task))?.deletedAt !== null).toBe(!moved);
+    expect((await readItem(own))?.deletedAt).toBeNull();
+  });
+
+  it.each([
     ["a subpage that stays", true],
     ["a subpage the reply did not create", false],
   ])("reports the missing block of %s", async (_case, made) => {

@@ -199,12 +199,18 @@ async function trashedCreatedPages(
 
 /**
  * Whether trashing the task would take a subtask that is not going anyway, as the trash of a task takes its live
- * subtasks: one the reply did not create, or one it created that stays.
+ * subtasks: one the reply did not create and that did not come back with the task, or one it created that stays.
  */
-async function keepsSubtask(client: PoolClient, taskId: string, context: SempRevertContext): Promise<boolean> {
+async function keepsSubtask(
+  client: PoolClient,
+  taskId: string,
+  context: SempRevertContext,
+  cameBack: ReadonlySet<string>,
+): Promise<boolean> {
   const definitionId = await getTaskTreeDefinitionId(client);
   if (definitionId === null) return false;
   for (const { id } of await getItemsByIds(client, await listSubtaskIds(client, definitionId, taskId))) {
+    if (cameBack.has(id)) continue;
     if (!context.createdByReply.has(id) || (await createdItemStays(client, id, context))) return true;
   }
   return false;
@@ -221,6 +227,8 @@ async function isAsLeft(
   properties: Record<string, unknown>,
   created: NonNullable<SempChangeEdit["created"]>,
   context: SempRevertContext,
+  /** The items that were restored with this one, whose trash with it takes back the restore. */
+  cameBack: ReadonlySet<string> = new Set(),
 ): Promise<boolean> {
   const linkedByReply = context.linkedByReply(itemId);
   const empty = (value: unknown) => value === null || value === undefined || value === "";
@@ -236,7 +244,7 @@ async function isAsLeft(
   const left = new Set(created.links);
   const linked = await listLinkedItemIds(client, itemId);
   if (linked.some((other) => !left.has(other) && !linkedByReply.has(other))) return false;
-  if (await keepsSubtask(client, itemId, context)) return false;
+  if (await keepsSubtask(client, itemId, context, cameBack)) return false;
   for (const { state } of created.blocks) {
     if (state.pageId !== undefined && (await createdItemStays(client, state.pageId, context))) return false;
   }
@@ -281,7 +289,11 @@ async function isAsRestored(
   const locked = await lockItemById(client, entry.databaseId, entry.itemId);
   if (!locked || !created) return false;
   if (entry.spaceId !== undefined && created.blocks.some(({ state }) => state.pageId !== undefined)) return false;
-  return isAsLeft(client, entry, locked.properties, created, context);
+  // What it was linked to after the restore and the reply did not link came back with it.
+  const linkedByReply = context.linkedByReply(entry.itemId);
+  const put = new Set((entry.edit.relations ?? []).flatMap((link) => (link.op === "put" ? [link.targetItemId] : [])));
+  const cameBack = new Set(created.links.filter((id) => !linkedByReply.has(id) && !put.has(id)));
+  return isAsLeft(client, entry, locked.properties, created, context, cameBack);
 }
 
 /**
