@@ -77,6 +77,8 @@ final class AppNotifications {
     /// Whether nobody is signed in, as far as this process has seen: from `signedOut()` until a scene reports a person.
     /// While it is set nothing is read, planned or scheduled.
     private(set) var isSignedOut = false
+    /// The sign-in whose notifications and alarms the device holds.
+    private var held = HeldSignIn()
     /// The removal of what the person who signed out left on the device, while it runs. It belongs to this object, not
     /// to the screen that asked for it, so leaving that screen does not cancel it.
     private var removal: Task<Void, Never>?
@@ -223,8 +225,11 @@ final class AppNotifications {
     /// a notification they tapped no longer leads anywhere. Answers when the removal ended. It runs to its end even
     /// when the caller is cancelled, as the screen that asked for it is when someone signs in at once, and a caller
     /// that comes while it runs, or after it, waits for the same one.
-    func signedOut() async {
-        if !isSignedOut {
+    ///
+    /// `ended` is the sign-in whose tabs the caller showed, nil when it showed none. When what the
+    /// device holds belongs to a later sign-in, nothing is removed.
+    func signedOut(of ended: Int? = nil) async {
+        if !isSignedOut, held.end(of: ended) {
             isSignedOut = true
             // Nobody owns what the device holds now, and whoever signs in next starts clean.
             owner = nil
@@ -236,13 +241,16 @@ final class AppNotifications {
 
     /// A scene shows the tabs of `account`, whose notifications and alarms this device now holds. Whoever signed out
     /// before is forgotten; a device that still holds another person's (`signedOut()` never ran to its end) has them
-    /// removed before this person's are planned. Call it before `reconcile()`.
-    func signedIn(as account: String) {
+    /// removed before this person's are planned. `signIn` is the number of the sign-in (`SessionUser.signIn`);
+    /// a report of one that ended, or that a later one replaced, changes nothing. `scene` stands for the scene and is
+    /// released with its tabs. Call it before `reconcile()`.
+    func signedIn(as account: String, signIn: Int? = nil, scene: AnyObject? = nil) {
+        guard held.report(signIn, by: scene) else { return }
         if isSignedOut {
             isSignedOut = false
             askedForToken = false
         }
-        if let held = owner, held != account, removal == nil {
+        if let last = owner, last != account, removal == nil {
             beginRemoval()
         }
         owner = account

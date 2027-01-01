@@ -59,7 +59,7 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  * After a drop it reconnects with [nextReconnectDelayMillis]. Each successful connect raises every topic once,
  * because the server does not replay what it published while the socket was away. A socket whose session the
  * server refused, by closing it as revoked or by refusing the handshake with `401`, does not reconnect
- * ([AuthenticatedApi.openSocket] signs the window out), and nor does one started while nobody is signed in. [start] and [stop] are called on one thread, the main thread of the app.
+ * ([AuthenticatedApi.openSocket] refuses that session), and nor does one started while nobody is signed in. [start] and [stop] are called on one thread, the main thread of the app.
  *
  * With [offline], every connect and every text frame tells the offline layer that what it keeps may have changed and
  * that the server is reached, before the frame raises anything: a frame makes stale only what its change can affect

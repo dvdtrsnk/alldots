@@ -147,7 +147,7 @@ private struct UpkeepScene: View {
 
     var body: some View {
         Color.clear
-            .modifier(NotificationUpkeep(notifications: notifications, account: person.account))
+            .modifier(NotificationUpkeep(notifications: notifications, account: person.account, signIn: 1))
             .environment(\.scenePhase, phase.value)
     }
 }

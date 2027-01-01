@@ -87,6 +87,12 @@ internal class FakeSyncServer(val port: Int) {
     val refusedHandshakes = Channel<Unit>(Channel.UNLIMITED)
     var handshakeStatus: HttpStatusCode? = null
     var sessionStatus: HttpStatusCode = HttpStatusCode.OK
+
+    /** What the session check answers to the token named, in place of [sessionStatus]. */
+    val sessionStatuses = ConcurrentHashMap<String, HttpStatusCode>()
+
+    /** Runs before a handshake is refused. */
+    @Volatile var beforeRefusal: suspend () -> Unit = {}
     @Volatile var schema = SYNC_SCHEMA
     @Volatile var appModulesReply: Pair<HttpStatusCode, String>? = null
     @Volatile var appModulesStallMillis = 0L
@@ -157,6 +163,7 @@ internal class FakeSyncServer(val port: Int) {
                 val refused = handshakeStatus
                 if (refused != null && call.request.path() == "/api/sync") {
                     refusedHandshakes.send(Unit)
+                    beforeRefusal()
                     call.respond(refused)
                     finish()
                 }
@@ -173,7 +180,11 @@ internal class FakeSyncServer(val port: Int) {
                     schemaReads.incrementAndGet()
                     call.respondText(schema, ContentType.Application.Json)
                 }
-                get("/api/auth/session") { call.respondText("{}", ContentType.Application.Json, sessionStatus) }
+                get("/api/auth/session") {
+                    val token = call.request.headers[HttpHeaders.Authorization]?.removePrefix("Bearer ")
+                    call.respondText("{}", ContentType.Application.Json, sessionStatuses[token] ?: sessionStatus)
+                }
+                loginRoute()
                 get("/api/app-modules") {
                     appModulesReads.incrementAndGet()
                     if (appModulesStallMillis > 0) delay(appModulesStallMillis)
@@ -202,6 +213,13 @@ internal class FakeSyncServer(val port: Int) {
                 }
             }
         }.start(wait = false)
+    }
+
+    /** Signs in whoever asks; the token is the part of the e-mail before the `@`. */
+    private fun Routing.loginRoute() = post("/api/auth/login") {
+        val email = Regex("\"email\":\"([^\"]+)\"").find(call.receiveText())?.groupValues?.get(1).orEmpty()
+        val user = """{"id":"u-$email","email":"$email","locale":"en","role":"member"}"""
+        call.respondText("""{"token":"${email.substringBefore('@')}","user":$user}""", ContentType.Application.Json)
     }
 
     private fun Routing.changesRoute() = get("/api/sync/changes") {
