@@ -25,20 +25,26 @@ final class SharedMappingTests: XCTestCase {
         XCTAssertEqual(SharedSessionScreenModel.state(sessionState(.unreachable)), .unreachable)
         XCTAssertEqual(
             SharedSessionScreenModel.state(
-                sessionState(.signedIn, email: "a@b.cz", role: "admin", serverUrl: "https://s.example")
+                sessionState(.signedIn, email: "a@b.cz", role: "admin", serverUrl: "https://s.example", signIn: 1)
             ),
-            .signedIn(SessionUser(email: "a@b.cz", role: "admin", serverUrl: "https://s.example"))
+            .signedIn(SessionUser(email: "a@b.cz", role: "admin", serverUrl: "https://s.example", signIn: 1))
         )
     }
 
     @MainActor
     func testSessionSignedInDefaultsTheRoleAndWithoutAnAccountIsSignedOut() {
         XCTAssertEqual(
-            SharedSessionScreenModel.state(sessionState(.signedIn, email: "a@b.cz", serverUrl: "https://s.example")),
-            .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example"))
+            SharedSessionScreenModel.state(
+                sessionState(.signedIn, email: "a@b.cz", serverUrl: "https://s.example", signIn: 1)
+            ),
+            .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example", signIn: 1))
         )
         XCTAssertEqual(SharedSessionScreenModel.state(sessionState(.signedIn)), .signedOut)
         XCTAssertEqual(SharedSessionScreenModel.state(sessionState(.signedIn, email: "a@b.cz")), .signedOut)
+        XCTAssertEqual(
+            SharedSessionScreenModel.state(sessionState(.signedIn, email: "a@b.cz", serverUrl: "https://s.example")),
+            .signedOut
+        )
     }
 
     @MainActor
@@ -149,9 +155,16 @@ final class SharedMappingTests: XCTestCase {
         _ phase: SharedSDK.SessionPhase,
         email: String? = nil,
         role: String? = nil,
-        serverUrl: String? = nil
+        serverUrl: String? = nil,
+        signIn: Int32? = nil
     ) -> SharedSDK.SessionState {
-        SharedSDK.SessionState(phase: phase, email: email, role: role, serverUrl: serverUrl)
+        SharedSDK.SessionState(
+            phase: phase,
+            email: email,
+            role: role,
+            serverUrl: serverUrl,
+            signIn: signIn.map { KotlinInt(int: $0) }
+        )
     }
 
     func loginState(

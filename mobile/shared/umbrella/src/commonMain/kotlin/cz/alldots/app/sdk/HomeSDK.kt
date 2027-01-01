@@ -150,7 +150,9 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * alarms. [serverEnvironments] keeps which deployment the sign-in goes to (the user defaults on Apple); the default is
  * production, forgotten with the process. [previewServerUrl] gives the address of a preview build's backend and is
  * called when a request goes there; with it the sign-in goes there until another deployment is chosen, and without it
- * that deployment is not offered.
+ * that deployment is not offered. [endsRefusedSession] is `false` for an SDK over the windows' session that has not the
+ * directories the windows keep their data in and so could not clear them: a `401` is only an answer there, and the next
+ * one a window gets ends the session.
  *
  * The sync socket of the window ([sync]) tells the calendar, invitation and mailbox screens of this SDK, and an
  * open event's or task's Podrobnosti sheet, when the server changed what they show; a change of any other item
@@ -173,6 +175,7 @@ class HomeSDK(
     debugAlarms: DebugAlarms? = null,
     serverEnvironments: ServerEnvironmentStorage = InMemoryServerEnvironmentStorage(),
     previewServerUrl: (() -> String)? = null,
+    endsRefusedSession: Boolean = true,
 ) {
     private val repository = InMemoryPlaceholderRepository()
     private val offline: OfflineLayer? = dataDirectory?.let(OfflineLayer::shared)
@@ -190,6 +193,7 @@ class HomeSDK(
         // The screens that reload after a write of this window also reload after a change the server reports.
         changes = ItemChanges(merge(offline?.changes ?: emptyFlow(), syncChanges.changes(SyncTopic.ITEMS))),
         offline = offline,
+        endsRefusedSession = endsRefusedSession,
     )
 
     // The takes the device keeps; what is the person's own of them goes out through this window.
@@ -403,11 +407,11 @@ class HomeSDK(
         },
     )
 
-    // The overview and its search; the recent searches live as long as this SDK, that is, as long as the window.
+    // The overview and its search; the recent searches are those of the window, for one sign-in.
     private val overviewViewModels = OverviewViewModelFactory(
         LoadOverview(overviewRepository),
         searchEverywhere,
-        InMemoryRecentSearches(),
+        InMemoryRecentSearches(auth.api::account, auth.status),
         auth,
         sharedChanges,
         auth.api.enabledAppModules,
@@ -538,6 +542,7 @@ class HomeSDK(
         { spaceId -> space(spaceId).approvals },
         shared,
         { spaceId -> space(spaceId).api },
+        auth.status,
         changeMarks = changeMarks,
     )
 

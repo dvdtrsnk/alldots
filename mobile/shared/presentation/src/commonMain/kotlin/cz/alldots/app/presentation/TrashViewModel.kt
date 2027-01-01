@@ -28,7 +28,7 @@ class TrashViewModel internal constructor(
     private var unrestored: Failed? = null
 
     init {
-        reloadOnChanges(changes) { load(state.value.tab) }
+        reloadOnChanges(changes, reading = { loadJob }) { load(state.value.tab) }
         load(TrashTab.ITEMS)
     }
 

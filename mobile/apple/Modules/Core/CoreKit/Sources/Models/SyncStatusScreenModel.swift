@@ -64,7 +64,9 @@ public struct RefusedChange: Equatable, Sendable, Identifiable {
 
 /// What a signed-in scene tells of the changes it has not brought to the server: whether it is offline, how many
 /// changes wait to be sent, and the changes the server refused since they were dismissed (`failed` of them), oldest
-/// first. Until `isKnown`, what the device keeps of them has not been read and the rest says nothing.
+/// first. `lostOnSignOut` is how many changes a sign-out would delete, for the question before it: those in the queue
+/// and the pages with a text the server does not hold, not the captures of the Inbox. Until `isKnown`, what the device
+/// keeps of them has not been read and the rest says nothing.
 public struct SyncStatusState: Equatable, Sendable {
 
     public let offline: Bool
@@ -72,13 +74,22 @@ public struct SyncStatusState: Equatable, Sendable {
     public let failed: Int
     public let refused: [RefusedChange]
     public let isKnown: Bool
+    public let lostOnSignOut: Int
 
-    public init(offline: Bool, waiting: Int, failed: Int, refused: [RefusedChange] = [], isKnown: Bool = true) {
+    public init(
+        offline: Bool,
+        waiting: Int,
+        failed: Int,
+        refused: [RefusedChange] = [],
+        isKnown: Bool = true,
+        lostOnSignOut: Int = 0
+    ) {
         self.offline = offline
         self.waiting = waiting
         self.failed = failed
         self.refused = refused
         self.isKnown = isKnown
+        self.lostOnSignOut = lostOnSignOut
     }
 }
 

@@ -37,7 +37,7 @@ private const val T3 = "2026-10-21T13:25:00.000000Z"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SempThreadViewModelTest : MainDispatcherTest() {
-    private val session = SempSession()
+    private val session = sempSession()
 
     private fun thread(
         chats: FakeSempRepository,
@@ -173,7 +173,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             chats.sendGate = CompletableDeferred()
             val vm = thread(chats, SempThreadStart.NEW)
             runCurrent()
-            session.stage(SempTarget(SempTargetKind.TASK, "Send invoice", null, "i1", "d1", null, null))
+            session.opened().stage(SempTarget(SempTargetKind.TASK, "Send invoice", null, "i1", "d1", null, null))
             runCurrent()
             assertEquals(1, vm.state.value.attachments.size)
 
@@ -654,7 +654,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
     @Test fun `a staged object can be taken back and a closed thread ignores actions`() = runTest(dispatcher) {
         val vm = thread(chatWith(sempUser("u1", "Hi", T1)))
         runCurrent()
-        session.stage(SempTarget(SempTargetKind.TASK, "Send invoice", null, "i1", "d1", null, null))
+        session.opened().stage(SempTarget(SempTargetKind.TASK, "Send invoice", null, "i1", "d1", null, null))
         runCurrent()
         val key = vm.state.value.attachments.single().key
 

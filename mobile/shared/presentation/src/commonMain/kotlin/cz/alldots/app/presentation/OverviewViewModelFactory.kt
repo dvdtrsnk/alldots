@@ -2,8 +2,8 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.AuthRepository
+import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.LoadOverview
-import cz.alldots.app.domain.RecentSearches
 import cz.alldots.app.domain.RememberRecentSearch
 import cz.alldots.app.domain.SearchEverywhere
 import kotlinx.coroutines.FlowPreview
@@ -27,7 +27,7 @@ private val MAIL_PAUSE = 400.milliseconds
 class OverviewViewModelFactory(
     private val loadOverview: LoadOverview,
     private val search: SearchEverywhere,
-    private val recents: RecentSearches,
+    private val recents: InMemoryRecentSearches,
     private val auth: AuthRepository,
     private val changes: Flow<Unit> = emptyFlow(),
     private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
@@ -52,6 +52,8 @@ class OverviewViewModelFactory(
     )
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
-    fun searchViewModel(): SearchViewModel =
-        SearchViewModel(search, RememberRecentSearch(recents), recents, lostSpaces)
+    fun searchViewModel(): SearchViewModel {
+        val own = recents.opened()
+        return SearchViewModel(search, RememberRecentSearch(own), own, lostSpaces)
+    }
 }

@@ -9,9 +9,11 @@ import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -163,7 +165,7 @@ internal fun keptSpaceOf(key: String): String? =
  * captures wait in their own outbox ([captures], docs/adr/2026-11-27-inbox-captures-wait-in-a-device-outbox-that-
  * outlives-the-session.md), which sends them when one is added, when the server is reached again or the socket
  * connects, and when a window starts. [status] tells whether the process is offline and how many changes of the
- * account signed in wait, the captures of its person included, or were refused.
+ * account signed in wait, the captures of its person included, or were refused, and how many a sign-out would delete.
  */
 @Suppress("TooManyFunctions") // The one entry of the offline layer for every read, write and change.
 class OfflineLayer internal constructor(
@@ -211,10 +213,16 @@ class OfflineLayer internal constructor(
 
     /**
      * Whether the process is offline, and what the queue of the account signed in and the captures of its person
-     * hold, as they change.
+     * hold, as they change. What a sign-out deletes ([clear]) is the queue and the pages with an unsent text, not the
+     * captures.
      */
     override val status: Flow<OfflineStatus> =
-        combine(state.connectivity.offlineChanges, writes.status, captures.waiting) { offline, queue, captured ->
+        combine(
+            state.connectivity.offlineChanges,
+            writes.status,
+            captures.waiting,
+            store.pages.unsent,
+        ) { offline, queue, captured, pages ->
             val refused = queue.failures.map { failure ->
                 RefusedChange(
                     failure.id,
@@ -227,7 +235,13 @@ class OfflineLayer internal constructor(
                     canRetry = failure.write != null,
                 )
             }
-            OfflineStatus(offline, queue.waiting + captured, refused.size, refused)
+            OfflineStatus(
+                offline,
+                waiting = queue.waiting + captured,
+                failed = refused.size,
+                refused,
+                lostOnSignOut = queue.waiting + pages,
+            )
         }.distinctUntilChanged()
 
     /**
@@ -531,6 +545,9 @@ private class KeptReads(
 ) {
     private val unloaded = UnloadedAppModules(store)
 
+    /** The reads on their way whose callers wait for the server, read and changed under [LayerState.locked]. */
+    private val underWay = HashMap<SharedRead, Deferred<ReadAnswer>>()
+
     suspend fun answer(
         account: String,
         request: ApiRequest,
@@ -563,9 +580,33 @@ private class KeptReads(
             return ReadAnswer(kept.toResponse(), kept.acknowledged)
         }
         val sent = sending(account, key)
-        val response = transmit(request)
-        val answered = if (adopted(account, response)) store.answers.answer(account, key) else kept
-        return settle(account, key, response, answered, sent) { itemCopy(account, request) }
+        return shared(SharedRead(account, request, sent)) {
+            val response = transmit(request)
+            val answered = if (adopted(account, response)) store.answers.answer(account, key) else kept
+            settle(account, key, response, answered, sent) { itemCopy(account, request) }
+        }
+    }
+
+    /**
+     * The answer of [send], which runs in [scope] once for all who ask for [read] while it is under way: screens that
+     * follow the same change ask for the same lists together. It goes on when the one who asked first leaves, so its
+     * answer is kept for the next. Any signal since gives another [SharedRead], so nobody is given an answer that was
+     * asked for before a change they know of.
+     */
+    private suspend fun shared(read: SharedRead, send: suspend () -> ReadAnswer): ReadAnswer {
+        val carrier = currentCoroutineContext()[ReadCarrier] ?: EmptyCoroutineContext
+        val answer = state.locked {
+            underWay.getOrPut(read) {
+                scope.async(carrier) {
+                    try {
+                        send()
+                    } finally {
+                        withContext(NonCancellable) { state.locked { underWay.remove(read) } }
+                    }
+                }
+            }
+        }
+        return answer.await()
     }
 
     /**
@@ -820,7 +861,10 @@ private class ReadingAgain(private val state: LayerState) {
  * What was known when a request went out: the change signals it followed, how often what it asks for was cleared
  * ([OfflineStore.clearedOf]) and how many queued writes the server had acknowledged.
  */
-internal class Sent(val signal: FreshnessStamp, val clears: Long, val acknowledged: Long)
+internal data class Sent(val signal: FreshnessStamp, val clears: Long, val acknowledged: Long)
+
+/** A read and what was known when it was asked for: two that are equal get the same answer. */
+private data class SharedRead(val account: String, val request: ApiRequest, val sent: Sent)
 
 /**
  * An answer of a read of the offline set, and how many queued writes the server had acknowledged when its request went

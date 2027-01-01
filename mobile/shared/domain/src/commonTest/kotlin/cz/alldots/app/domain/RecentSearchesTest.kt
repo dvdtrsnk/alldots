@@ -1,10 +1,11 @@
 package cz.alldots.app.domain
 
+import kotlinx.coroutines.flow.emptyFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class RecentSearchesTest {
-    private val recents = InMemoryRecentSearches()
+    private val recents = InMemoryRecentSearches({ "ann" }, emptyFlow<Unit>()).opened()
     private val remember = RememberRecentSearch(recents)
 
     @Test fun `the most recent search comes first and an equal one moves up without marks or case`() {

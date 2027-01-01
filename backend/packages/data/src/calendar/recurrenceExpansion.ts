@@ -1,7 +1,8 @@
 // The RRULE subset that subscribed events and synced Events are expanded with, and the expansion of a series in its
 // own zone into tenant wall-clock occurrences. Pure; exceptions and overrides are applied by each caller.
-import { DateTime, IANAZone } from "luxon";
+import { DateTime } from "luxon";
 import { instantToWallClock, wallClockToInstant, type WallClock } from "../calendarTime.js";
+import { isIanaZoneName } from "../timezone.js";
 import type { Schedule } from "./timelineRead.js";
 
 export type RecurrenceFrequency = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
@@ -364,8 +365,7 @@ export function expandRecurringSeries(
   tenantZone: string,
 ): RecurringOccurrence[] | null {
   const eventZone = series.timeZone ?? tenantZone;
-  // `IANAZone` takes only a zone name: luxon's own parser would also take `system` and fixed offsets.
-  if (!IANAZone.isValidZone(eventZone)) return null;
+  if (!isIanaZoneName(eventZone)) return null;
   const { startsAt, endsAt } = series;
 
   if (series.allDay) {

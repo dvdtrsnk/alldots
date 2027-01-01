@@ -32,6 +32,10 @@ internal class SempThreadStore(
         data = data.transform()
         publish(data.render())
     }
+
+    /** Shows what is staged for the next message and which notices are closed. */
+    fun take(kept: SempKept) =
+        change { copy(attachments = kept.attachments, closedNotices = kept.closedNotices) }
 }
 
 /** Reads the thread, again and again while a reply is awaited, and the older messages on request. */

@@ -34,7 +34,7 @@ class SempThreadComposeTest : MainDispatcherTest() {
     private val content = Base64.encode(byteArrayOf(1, 2, 3))
 
     private fun thread(chats: FakeSempRepository, start: SempThreadStart = SempThreadStart.NEW) =
-        sempFactory(chats, session = SempSession(), now = { Instant.parse(AT) })
+        sempFactory(chats, now = { Instant.parse(AT) })
             .threadViewModel(start, "t1".takeIf { start == SempThreadStart.EXISTING }, null, null, null)
 
     private fun chats() = FakeSempRepository(

@@ -1,3 +1,4 @@
+import { projectCapabilities } from "./projectCapabilities.js";
 import type { PoolClient } from "pg";
 import type { ModuleRegistry } from "@alldots/module-registry";
 import { CAPABILITY_IDS } from "@alldots/shared";
@@ -160,10 +161,7 @@ export async function generatePermissionManifest(
     `SELECT properties FROM items WHERE id = $1 AND database_id = ANY($2::uuid[])`,
     [projectItemId, await visibleDatabaseIds(client)],
   );
-  const projectProperties = projectRows[0]?.properties ?? {};
-  const capabilities: ManifestCapabilities = {
-    email: { send: { autonomous: projectProperties.emailSendAutonomous === true } },
-  };
+  const capabilities = projectCapabilities(projectRows[0]?.properties ?? {});
 
   const agentTools = await getGrantedMcpAgentTools(client, projectItemId);
 

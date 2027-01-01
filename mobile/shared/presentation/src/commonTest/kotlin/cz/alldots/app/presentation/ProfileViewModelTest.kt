@@ -79,8 +79,8 @@ class ProfileViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `the changes that wait for the server are counted as they change`() = runTest(dispatcher) {
-        val status = MutableStateFlow(OfflineStatus(offline = true, waiting = 2, failed = 0))
+    @Test fun `the changes a sign-out would delete are counted and the captures are not`() = runTest(dispatcher) {
+        val status = MutableStateFlow(OfflineStatus(offline = true, waiting = 1, failed = 0, lostOnSignOut = 2))
         val source = object : OfflineStatusSource {
             override val status = status
             override suspend fun forgetFailures() = Unit
@@ -91,7 +91,11 @@ class ProfileViewModelTest : MainDispatcherTest() {
             .profileViewModel()
         runCurrent()
         assertEquals(2, vm.state.value.unsentChanges)
-        status.value = OfflineStatus(offline = false, waiting = 0, failed = 0)
+        // A capture waits, which stays on the device.
+        status.value = status.value.copy(waiting = 2)
+        runCurrent()
+        assertEquals(2, vm.state.value.unsentChanges)
+        status.value = OfflineStatus(offline = false, waiting = 1, failed = 0)
         runCurrent()
         assertEquals(0, vm.state.value.unsentChanges)
         vm.close()
@@ -223,7 +227,7 @@ class ProfileViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `an answer that was read before the latest change and arrives after it is dropped`() =
+    @Test fun `changes during a read leave it running and one read follows them`() =
         runTest(dispatcher) {
             val gate = CompletableDeferred<Unit>()
             val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -236,13 +240,15 @@ class ProfileViewModelTest : MainDispatcherTest() {
             )
             val vm = viewModel(account, changes = changes)
             runCurrent()
-            changes.emit(Unit)
-            runCurrent()
-            changes.emit(Unit)
-            runCurrent()
-            assertEquals(5, vm.state.value.figures?.trashCount)
+            repeat(4) {
+                changes.emit(Unit)
+                runCurrent()
+            }
+            assertEquals(2, account.summaries.calls)
             gate.complete(Unit)
             runCurrent()
+            assertEquals(3, account.summaries.calls)
+            assertEquals(0, account.summaries.cancellations)
             assertEquals(5, vm.state.value.figures?.trashCount)
             vm.close()
         }
@@ -270,19 +276,22 @@ class ProfileViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a change while the first read has not answered starts the read over and shows no figures meanwhile`() =
+    @Test fun `a change while the first read has not answered shows no figures until it answers`() =
         runTest(dispatcher) {
             val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val gate = CompletableDeferred<Unit>()
             val account =
-                ScriptedProfileAccount(summary = listOf(neverAnswers(), { RepositoryResult.Content(SUMMARY) }))
+                ScriptedProfileAccount(summary = listOf(answersLate(gate, RepositoryResult.Content(SUMMARY))))
             val vm = viewModel(account, changes = changes)
             runCurrent()
             changes.emit(Unit)
+            runCurrent()
             assertEquals(ProfilePhase.LOADING, vm.state.value.phase)
+            gate.complete(Unit)
             runCurrent()
             assertEquals(ProfilePhase.CONTENT, vm.state.value.phase)
             assertEquals(FIGURES, vm.state.value.figures)
-            assertEquals(1, account.summaries.cancellations)
+            assertEquals(0, account.summaries.cancellations)
             vm.close()
         }
 

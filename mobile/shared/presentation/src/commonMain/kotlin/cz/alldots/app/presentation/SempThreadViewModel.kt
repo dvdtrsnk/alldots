@@ -57,7 +57,7 @@ private fun initialData(origin: SempThreadOrigin) = SempThreadData(
  */
 class SempThreadViewModel internal constructor(
     private val origin: SempThreadOrigin,
-    private val session: SempSession,
+    private val session: SempScreenSession,
     private val services: SempThreadServices,
     lostSpaces: Flow<String> = emptyFlow(),
     private val tenants: ItemTenants = ItemTenants(),
@@ -72,8 +72,7 @@ class SempThreadViewModel internal constructor(
     private var loadJob: Job? = null
 
     init {
-        session.attachments.onEach { store.change { copy(attachments = it) } }.launchIn(viewModelScope)
-        session.closed.onEach { store.change { copy(closedNotices = it) } }.launchIn(viewModelScope)
+        session.values.onEach(store::take).launchIn(viewModelScope)
         lostSpaces.onEach(loader::lose).launchIn(viewModelScope)
         services.send.reverts.notices.onEach(sender::reverted).launchIn(viewModelScope)
         load()

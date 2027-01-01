@@ -115,8 +115,8 @@ class MailThreadViewModel internal constructor(
 
     init {
         viewModelScope.launch { lostSpaces.collect(::dropSpace) }
-        reloadOnChanges(changes, space::refresh)
-        reloadOnChanges(mailChanges.debounce(REMOTE_REFRESH_DELAY_MILLIS)) {
+        reloadOnChanges(changes, reload = space::refresh)
+        reloadOnChanges(mailChanges.debounce(REMOTE_REFRESH_DELAY_MILLIS), reading = { loadJob }) {
             if (!left && state.value.phase == MailThreadPhase.CONTENT) onAction(MailThreadAction.Reload)
         }
         load(showWait = true)

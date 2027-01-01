@@ -91,6 +91,9 @@ internal class NotePageStore(
     val otherWrites = NoteOtherWrites(writer)
     private val owner = NoteOwnerText()
     private var loadJob: Job? = null
+
+    /** The read of the page under way. */
+    val reading: Job? get() = loadJob
     private var waitJob: Job? = null
 
     init {

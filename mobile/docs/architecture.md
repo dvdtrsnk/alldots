@@ -187,6 +187,14 @@ iPhone and iPad app; the Mac app differs in this:
   title kept of it is emptied in every page of a tab, a history or a closed tab that is not
   on screen; the shell tells the shared layer which items it keeps a name of
   (`LostSpacesModel.keepsNames(of:)`), and the next connect reads those that may be gone.
+  While no main window is open, `MacMoves` does the same to the stored windows
+  (`MacStoredWindows`), in every pane, history and peek: nothing waits there, every page
+  of a gone item loses its title, a tab without a page left is dropped, and a window
+  without a tab does not come back. The items the stored windows name count among those
+  told to the shared layer. Windows are stored with every move done that an open page still
+  waits for. A note of a shared project carries no names of the pages above it
+  (`MacDestination.withoutSharedTrail`), and those an earlier build stored are taken out
+  when the windows and the pages visited lately are read.
 - The keys of the app's own commands are `MacAppAction` with the person's changes in
   `MacShortcutStore`, kept on the Mac and edited in Settings › Shortcuts; the menu bar
   is built from them, and whatever names a command's keys reads them there. `MacMainMenu`
@@ -564,7 +572,9 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   their end even when the screen that signed out is already closed.
 - Session change: `AppNotifications.signedOut()` removes the scheduled and delivered notifications, the
   badge, the sleep and task alarms, the device's copy of the preferences and of the Sleep Focus switch, and a
-  tapped notification that waits. The removal is one task of `AppNotifications`, not of the sign-in screen that asks
+  tapped notification that waits. It keeps the latest sign-in a window reported
+  (`SessionUser.signIn` counts them): a window that still shows an older one removes nothing, and what it reports of a
+  sign-in that ended or was replaced changes nothing. A window that showed nobody removes only what no window shows. The removal is one task of `AppNotifications`, not of the sign-in screen that asks
   for it, so signing in at once does not cancel it; it first ends the run of the ended session. No reconcile
   runs while nobody is signed in, and the first reconcile of the next session waits for a removal in progress. A
   signed-in scene reports the person it shows (`signedIn(as:)`, `AppNotifications.account(of:)`); the device
@@ -646,7 +656,8 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
 
 Each window follows what the server changes through one `WS /api/sync` connection,
 `SyncSocket` (`shared/data`), on the window's `AuthenticatedApi`: the stored server and
-bearer token, and a close with 4401 signs the window out as a `401` does. It reconnects
+bearer token, and a close with 4401 refuses the session it was opened with as a `401` does (below, "A refusal ends
+only its own session"). It reconnects
 after a drop with the web client's backoff (1 s floor, ceiling doubling to 30 s,
 jittered) and raises every topic once after each successful connect. `item` and
 `relation` frames raise the `SyncTopic` of their database's canonical key (read on each connect, below):
@@ -658,7 +669,11 @@ database but `mailboxes`, `folders`, `emails` and `threads`, and the invalidatio
 `overview` and `badgeCounts`, raise `ITEMS`, which `HomeSDK` merges into the window's `ItemChanges` as its `elsewhere`
 flow: every screen that reloads after a write of its window reloads after such a change too, an open item reads its
 page again in place, and an open note reads its page again in place, keeping the ids of the blocks the new version
-leaves unchanged or changes in place (`docs/adr/2026-12-05-mobile-screens-that-follow-their-window-follow-item-changes-elsewhere.md`). `notification` frames raise by kind: `calendar_invitation`
+leaves unchanged or changes in place (`docs/adr/2026-12-05-mobile-screens-that-follow-their-window-follow-item-changes-elsewhere.md`).
+A change does not interrupt the read a screen names to `reloadOnChanges` as its `reading`: its answer is shown, and one
+reload follows for all the changes told of meanwhile
+(`docs/adr/2027-01-01-mobile-a-change-waits-for-the-read-under-way.md`, which names screens that do otherwise).
+`notification` frames raise by kind: `calendar_invitation`
 raises `INVITATIONS`, `mail_sync_error` and `mail_sync_stalled` raise `MAIL_ACCOUNTS`.
 The socket follows every tenant of the person, each with a cursor of its own (the cursor of a space that is lost is
 dropped, and those of another account are never sent). A connect reads them all with one request after the app modules,
@@ -884,7 +899,7 @@ switched-off app module (an upload of a recording while Transcripts is off), rea
 as `UNAUTHORIZED` (`ApiResponse.Failure.closedByAppModule`, applied by `ApiClient.send` and `ApiClient.upload`), so the
 recorder says that the thing no longer exists and not that the person is signed out. The failure keeps its status `403`
 and its body, which the queue replay and the offline layer key on, and every other `403` and every `401` keep their
-kind; only a `401` ends the session
+kind; only a `401` ends a session
 (`docs/adr/2026-12-13-mobile-a-403-app-module-disabled-reads-as-not-found.md`). The status of Semp reads its report
 again, quietly, on every change event of its window (`reloadOnChanges`), so the transcription problem, the count, the
 failing service and the resolved rows leave an open status when Transcripts goes off and return when it is on; a
@@ -1236,7 +1251,8 @@ version the device's last acknowledged write of it left (any the personal tenant
 version alone), and else key by key where the server holds nothing, the same value or what an acknowledged write of the
 device stored, a status it only found set not counted (`Acknowledged`). A read that asks for an answer while
 it is being read again behind has the request sent once more when a change overtook it, so the windows learn of the
-change (`ReadingAgain` in `OfflineLayer`)
+change (`ReadingAgain` in `OfflineLayer`). A read that has to wait for the server, as after a write, goes out once for
+all who ask for it before the next signal, and goes on when the screen that asked first is gone (`KeptReads.shared`)
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
 `docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 
@@ -1247,6 +1263,28 @@ in: nothing is sent, queued or kept, and the call fails as `UNAUTHORIZED` withou
 offline nor as a refusal. `viewModelScope` of every `ScreenViewModel` carries one that its first request settles; the
 pages and the undo center name theirs. Every sign-in is an account of its own
 (`docs/adr/2027-01-01-mobile-a-write-goes-out-only-for-the-account-that-made-it.md`).
+
+**A refusal ends only its own session.** A `401` ends only the session it was given for: `AuthenticatedApi` hands
+`onSessionRejected` the session the request went out with, or the socket was opened with. `HttpAuthRepository` drops
+what the device keeps only when that session is the one stored now. When it is not, but the window still shows it, as
+a second window of the iPad does after a sign-out in the first, the window is signed out and then reads what is stored
+now; what the device keeps stays. Every other refusal is only the answer of its call, as every `401` is in the SDKs
+that have no window (`DevicePushSDK`, `InboxCaptureSDK`, and the `HomeSDK` of the app-blocking pauses, made with
+`endsRefusedSession: false`). Comparing, storing and ending the session, the clearing included, happens in one step of
+the process (`StoredSessionStep`), since each window has a storage object of its own over the one stored session: a
+sign-in waits until what was kept for the session before is removed, and for no request. `SessionState.signIn` numbers
+the sign-ins of the process, so that the iPhone and iPad app makes its tabs, and with them the socket, anew for each, after it cleared
+up after the last one (`SessionGate`), also when no signed-out state was seen between them
+(`docs/adr/2027-01-01-mobile-a-refusal-ends-only-the-session-it-was-given-for.md`).
+
+**What a window remembers of its person in memory belongs to one sign-in.** The recent searches
+(`InMemoryRecentSearches`) and, in `SempSession`, what is staged for the next message to Semp and the notices closed are
+kept by `KeptForSignIn` with the name of the sign-in, as `AuthenticatedApi.account()` gives it. For any other sign-in,
+also of the same person, and with nobody signed in they are empty and are dropped, whether or not the window learned
+that the session ended. A search, a chat and the bubble work with those of the sign-in they were opened in: once the
+window learned of its end they show none, and they add nothing to what the next one keeps. A message goes out without a
+reference staged in another sign-in
+(`docs/adr/2027-01-01-mobile-what-a-window-remembers-belongs-to-one-sign-in.md`).
 
 The page of an item screen is saved as a note is (`OfflinePages`), with the version and the Markdown its draft was
 opened with, whatever the screen shows by then: a page changed elsewhere meanwhile is merged with the draft, and a save
@@ -1357,6 +1395,12 @@ ids reads and writes that one page. A write that names a version of the server o
 as a copy with that base. The file of a copy with an unsent text is deleted only after the joined one was written. When
 that cannot be written both copies stay, and the page is shown with its text but not written until there is room. Without
 room, copies that hold only what the server has are deleted.
+
+Ending the session deletes the kept pages with the queue, so the question before a sign-out counts both:
+`OfflineStatus.lostOnSignOut` is the changes in the queue plus the pages with a text the server does not hold, in every
+tenant, each kept copy of a page as one however often it was saved (`KeptPages.unsent`). The captures of the Inbox
+outlive the session and are not in it, while `OfflineStatus.waiting`, which the sync status line shows, counts the queue
+and the captures and no pages.
 
 A text is always merged over the base it is kept with, also when a move brings it
 into a page that is being saved (`took`) or merged (`rebase`), and an answer to a read of a page's text that went out

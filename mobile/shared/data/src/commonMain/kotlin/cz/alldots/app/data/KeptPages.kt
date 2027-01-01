@@ -11,7 +11,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -85,6 +88,34 @@ internal data class KeptPage(
  */
 @Suppress("TooManyFunctions") // The one owner of the kept page files: each way it changes them is a function.
 internal class KeptPages(private val store: OfflineStore) {
+    /** The files of the account in use that hold a local text, as they were last written. */
+    private val unsentFiles = HashSet<String>()
+    private val mutableUnsent = MutableStateFlow(0)
+
+    /** How many pages of the account in use hold a text the server does not, of every tenant. */
+    val unsent: StateFlow<Int> = mutableUnsent.asStateFlow()
+
+    /** Finds the pages of [account], in use from now on, with a local text. Called with the store's lock held. */
+    fun used(account: String) {
+        reset()
+        listCacheDirectory("${store.root}/$account/$PAGES").forEach { name ->
+            if (read(account, name)?.local != null) unsentFiles += store.pageFile(account, name)
+        }
+    }
+
+    /** Forgets what is held in memory; called by the store, with its lock held, when the account changes or ends. */
+    fun reset() {
+        unsentFiles.clear()
+    }
+
+    /**
+     * Tells how many pages hold a local text. [OfflineStore.using] calls it after its block, so a page that one block
+     * writes in one place and deletes in another is not counted twice meanwhile.
+     */
+    fun tellUnsent() {
+        mutableUnsent.value = unsentFiles.size
+    }
+
     suspend fun page(account: String, itemId: String, space: String?): KeptPage? =
         store.using(account, keeping = false) {
             read(account, keptFileName(space, itemId))?.takeIf { it.itemId == itemId && it.space == space }
@@ -202,7 +233,7 @@ internal class KeptPages(private val store: OfflineStore) {
 
     /** Removes the page of [itemId] in [space]; called with the store's lock held. */
     fun delete(account: String, itemId: String, space: String?) {
-        store.delete(store.pageFile(account, keptFileName(space, itemId)))
+        deleteFile(store.pageFile(account, keptFileName(space, itemId)))
     }
 
     /** [moved] for each of [itemIds], for a caller that does not hold the store's lock. */
@@ -334,7 +365,12 @@ internal class KeptPages(private val store: OfflineStore) {
     fun forgetSpace(account: String, space: String) {
         val prefix = spaceFilePrefix(space)
         listCacheDirectory("${store.root}/$account/$PAGES").filter { it.startsWith(prefix) }
-            .forEach { store.delete(store.pageFile(account, it)) }
+            .forEach { deleteFile(store.pageFile(account, it)) }
+    }
+
+    private fun deleteFile(path: String) {
+        store.delete(path)
+        unsentFiles -= path
     }
 
     /** The pages with a local text the server does not hold yet, each with that text. */
@@ -369,7 +405,11 @@ internal class KeptPages(private val store: OfflineStore) {
             page.order ?: nextOrder(account, page.itemId),
         )
         val text = store.json.encodeToString(KeptPageFile.serializer(), file)
-        return store.write(store.pageFile(account, keptFileName(page.space, page.itemId)), text)
+        val path = store.pageFile(account, keptFileName(page.space, page.itemId))
+        // A file that could not be written still holds what it did.
+        val written = store.write(path, text)
+        if (written && page.local != null) unsentFiles += path else if (written) unsentFiles -= path
+        return written
     }
 
     private fun read(account: String, name: String): KeptPage? {

@@ -186,6 +186,11 @@ data class ItemDetailsState(
     val offersReminder: Boolean = true,
     /** The move of the item to a project of another tenant. */
     val move: ItemMoveView = ItemMoveView(),
+    /**
+     * The id the server keeps the item and its page under, which an occurrence gets when a change stores it; `null`
+     * until the item is read and for an occurrence that is not stored.
+     */
+    val storedId: String? = null,
 ) {
     /**
      * The habit switch is offered: a task that does not repeat starts repeating with the habit, which a person who only

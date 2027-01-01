@@ -40,9 +40,9 @@ private typealias SempRunAction = CoreKit.SempRunAction
 private typealias SempProjectAgentAction = CoreKit.SempProjectAgentAction
 private typealias SempBubbleAction = CoreKit.SempBubbleAction
 
-/// The real Kotlin Semp ViewModels driven through the bridges. The test host has no signed-in session, so every read
-/// ends in an unauthorized failure without a request, which is enough to show the bridges deliver state and effects
-/// and close their ViewModels.
+/// The real Kotlin Semp ViewModels driven through the bridges. Nobody is signed in, so every read ends in an
+/// unauthorized failure without a request, which is enough to show the bridges deliver state and effects and close
+/// their ViewModels. Only the test of what is staged, which is kept for someone signed in, has a session.
 @MainActor
 final class SharedSempScreenModelTests: XCTestCase {
 
@@ -68,9 +68,9 @@ final class SharedSempScreenModelTests: XCTestCase {
     }
 
     func testAnObjectDroppedOnTheBubbleIsStagedAndShownByTheThreadOfTheSameWindow() async {
-        let factory = isolatedFactory()
-        let bubble = factory.makeSempBubble()
-        let thread = factory.makeSempThread(start: .new, threadId: nil, inboxItemId: nil, title: nil, meta: nil)
+        let semp = signedInHome().semp
+        let bubble = SharedSempBubbleScreenModel(semp.bubbleViewModel())
+        let thread = newThread(semp)
 
         bubble.send(.drop(SempTarget(kind: .task, title: "Send invoice", itemId: "i1", databaseId: "d1")))
 
@@ -78,17 +78,18 @@ final class SharedSempScreenModelTests: XCTestCase {
         XCTAssertTrue(staged)
         let toast = await wait(bubble) { $0.toast == .added && $0.attachments == 1 }
         XCTAssertTrue(toast)
-        let other = isolatedFactory().makeSempThread(
-            start: .new,
-            threadId: nil,
-            inboxItemId: nil,
-            title: nil,
-            meta: nil
-        )
+        let other = newThread(signedInHome().semp)
         XCTAssertEqual(other.state.attachments, [], "Another window does not see what this window staged")
-        let sibling = factory.forWindow()
-            .makeSempThread(start: .new, threadId: nil, inboxItemId: nil, title: nil, meta: nil)
+        let sibling = newThread(semp.forWindow())
         XCTAssertEqual(sibling.state.attachments, [], "Nor does another window over the same data")
+    }
+
+    func testTheFactoryOfAnotherWindowHasASempOfItsOwn() throws {
+        let factory = isolatedFactory()
+        XCTAssertTrue(factory.semp === factory.sdk.semp)
+        let sibling = try XCTUnwrap(factory.forWindow() as? SharedScreenModelFactory)
+        XCTAssertTrue(sibling.sdk === factory.sdk)
+        XCTAssertFalse(sibling.semp === factory.semp)
     }
 
     func testDroppingAnInboxItemRaisesTheEffectToOpenItsThread() async {
@@ -141,6 +142,14 @@ final class SharedSempScreenModelTests: XCTestCase {
         XCTAssertFalse(lease.isClosed)
         model = nil
         XCTAssertTrue(lease.isClosed)
+    }
+
+    // MARK: - Helpers
+    private func newThread(_ semp: SharedSDK.SempSDK) -> SharedSempThreadScreenModel {
+        let start = SempThreadStart.new
+        return SharedSempThreadScreenModel(
+            semp.threadViewModel(start: start.shared, threadId: nil, inboxItemId: nil, title: nil, meta: nil)
+        )
     }
 
     // MARK: - Waiting

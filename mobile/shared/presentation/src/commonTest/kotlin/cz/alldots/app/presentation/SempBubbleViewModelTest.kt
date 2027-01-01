@@ -11,6 +11,7 @@ import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -27,7 +28,7 @@ private fun target(kind: SempTargetKind, itemId: String? = "i1", databaseId: Str
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SempBubbleViewModelTest : MainDispatcherTest() {
-    private val session = SempSession()
+    private val session = sempSession()
 
     private fun bubble(
         chats: FakeSempRepository = FakeSempRepository(),
@@ -290,4 +291,32 @@ class SempBubbleViewModelTest : MainDispatcherTest() {
         assertEquals(1, vm.state.value.badge)
         vm.close()
     }
+
+    @Test fun `what was staged ends with the session and the former bubble stages nothing for the next`() =
+        runTest(dispatcher) {
+            val ended = MutableSharedFlow<Unit>()
+            val window = sempSession(ended)
+            val factory = sempFactory(session = window)
+            val former = factory.bubbleViewModel()
+            runCurrent()
+            former.onAction(SempBubbleAction.Drop(target(SempTargetKind.TASK)))
+            runCurrent()
+            assertEquals(1, former.state.value.attachments)
+
+            TestDevice.signedIn = "other"
+            ended.emit(Unit)
+            runCurrent()
+            assertEquals(0, former.state.value.attachments)
+
+            former.onAction(SempBubbleAction.Drop(target(SempTargetKind.TASK)))
+            runCurrent()
+            assertEquals(SempBubbleToast.CANNOT_ADD, former.state.value.toast)
+            assertEquals(emptyList(), window.refs())
+            val own = factory.bubbleViewModel()
+            own.onAction(SempBubbleAction.Drop(target(SempTargetKind.TASK)))
+            runCurrent()
+            assertEquals(1, own.state.value.attachments)
+            assertEquals(0, former.state.value.attachments)
+            listOf(former, own).forEach { it.close() }
+        }
 }

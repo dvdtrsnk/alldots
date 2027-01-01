@@ -1,6 +1,6 @@
 import "../../domainWriteHooks.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { withTransaction } from "../../db/pool.js";
@@ -52,6 +52,24 @@ async function mailbox(name: string): Promise<string> {
   ).id;
 }
 
+/** `pool` whose clients call `counted` for every statement and forward everything unchanged. */
+function countingPool(pool: Pool, counted: () => void): Pool {
+  const counting = (client: PoolClient) =>
+    new Proxy(client, {
+      get(target, property) {
+        if (property === "query") counted();
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  return new Proxy(pool, {
+    get(target, property) {
+      if (property === "connect") return async () => counting(await target.connect());
+      return Reflect.get(target, property, target);
+    },
+  });
+}
+
 const listProjects = () => createMailAutonomousSendProjectsRouteHandler(runtime)();
 const listMailboxes = () => createMailboxListRouteHandler(runtime)();
 
@@ -77,6 +95,22 @@ describe("GET /api/mail/autonomous-send-projects (issue #1635)", () => {
   afterAll(async () => {
     await runtime.end();
     await admin.end();
+  });
+
+  it("reads the mailboxes with as many statements however many projects there are", async () => {
+    await runInTenant(tenant, async () => {
+      await mailbox("Work");
+      const statements = async () => {
+        let count = 0;
+        const observed = countingPool(runtime, () => count++);
+        await createMailboxListRouteHandler(observed)();
+        return count;
+      };
+      const before = await statements();
+      for (const name of ["One", "Two", "Three"]) await project(name);
+      expect(before).toBeGreaterThan(0);
+      expect(await statements()).toBe(before);
+    });
   });
 
   it("lists the two granting projects by name and shows count 2 on every mailbox", async () => {

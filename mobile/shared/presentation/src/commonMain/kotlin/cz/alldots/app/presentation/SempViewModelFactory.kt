@@ -107,7 +107,7 @@ class SempViewModelFactory(
             SempComposeCases(UploadSempFile(chats), FindSempMentions(chats)),
             now,
         )
-        return SempThreadViewModel(origin, session, services, lostSpaces, tenants, changeMarks)
+        return SempThreadViewModel(origin, session.opened(), services, lostSpaces, tenants, changeMarks)
     }
 
     fun reviewViewModel(): SempReviewViewModel =
@@ -139,7 +139,7 @@ class SempViewModelFactory(
 
     fun bubbleViewModel(): SempBubbleViewModel =
         SempBubbleViewModel(
-            session,
+            session.opened(),
             CountSempApprovals(approvals),
             ListSempThreads(chats),
             lostSpaces,

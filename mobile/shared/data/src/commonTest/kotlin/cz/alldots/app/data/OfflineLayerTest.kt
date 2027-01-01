@@ -293,6 +293,43 @@ class OfflineLayerTest {
         assertEquals(answered("b"), read.await())
     }
 
+    @Test fun `a read asked for twice goes out once and outlives the one who asked first`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        var sent = 0
+        val layer = layer()
+        suspend fun read() = layer.read(SESSION, overview) {
+            sent += 1
+            release.await()
+            answered("a")
+        }
+        layer.wrote()
+        val first = async { read() }
+        val second = async { read() }
+        runCurrent()
+        assertEquals(1, sent)
+        first.cancel()
+        release.complete(Unit)
+        assertEquals(answered("a"), second.await())
+        assertEquals(answered("a"), read())
+        assertEquals(1, sent)
+    }
+
+    @Test fun `a read asked for after a write does not get the answer asked for before it`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val layer = layer()
+        val before = async {
+            layer.read(SESSION, overview) {
+                release.await()
+                answered("before")
+            }
+        }
+        runCurrent()
+        layer.wrote()
+        assertEquals(answered("after"), layer.read(SESSION, overview) { answered("after") })
+        release.complete(Unit)
+        assertEquals(answered("before"), before.await())
+    }
+
     @Test fun `a write while a request is out leaves its answer stale`() = runTest {
         val release = CompletableDeferred<Unit>()
         var sent = 0

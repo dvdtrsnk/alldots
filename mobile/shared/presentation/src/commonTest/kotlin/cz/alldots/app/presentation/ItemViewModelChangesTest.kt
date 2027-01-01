@@ -8,7 +8,6 @@ import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -101,6 +100,36 @@ class ItemViewModelChangesTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `changes during a reread of the page wait for it and cause one more`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        fake.itemAnswer = { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
+        fake.pageAnswer = { RepositoryResult.Content(PageContent("First", "e1")) }
+        val vm = CollectionViewModelFactory(fake, fake, changes).itemViewModel("p1", "projects")
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        var reads = 0
+        var ended = 0
+        fake.pageAnswer = {
+            reads += 1
+            val read = reads
+            gate.await()
+            ended += 1
+            RepositoryResult.Content(PageContent("Read $read", "r$read"))
+        }
+        repeat(3) {
+            changes.emit(Unit)
+            runCurrent()
+        }
+        assertEquals(1, reads)
+        assertEquals("First", vm.state.value.page.markdown)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, reads)
+        assertEquals(2, ended)
+        assertEquals(PageView(PageStatus.READY, "Read 2", null, "r2"), vm.state.value.page)
+        vm.close()
+    }
+
     @Test fun `a change during the first read of an item still loads its page`() = runTest(dispatcher) {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val vm = itemReadWhileAChangeArrives(changes) { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
@@ -117,18 +146,24 @@ class ItemViewModelChangesTest : MainDispatcherTest() {
             vm.close()
         }
 
-    /** An item whose first read is still out when [changes] reports a change; the read after it gets [second]. */
+    /** An item whose first read is out when [changes] reports a change, and is refused; the read after it gets [second]. */
     private suspend fun TestScope.itemReadWhileAChangeArrives(
         changes: MutableSharedFlow<Unit>,
         second: () -> RepositoryResult<CollectionItem>,
     ): ItemViewModel {
-        fake.itemAnswer = { awaitCancellation() }
+        val gate = CompletableDeferred<Unit>()
+        fake.itemAnswer = {
+            gate.await()
+            failure(FailureKind.REJECTED)
+        }
         fake.pageAnswer = { RepositoryResult.Content(PageContent("First", "e1")) }
         val vm = CollectionViewModelFactory(fake, fake, changes).itemViewModel("p1", "projects")
         runCurrent()
-        assertEquals(ItemPhase.LOADING, vm.state.value.phase)
         fake.itemAnswer = { second() }
         changes.emit(Unit)
+        runCurrent()
+        assertEquals(ItemPhase.LOADING, vm.state.value.phase)
+        gate.complete(Unit)
         runCurrent()
         return vm
     }

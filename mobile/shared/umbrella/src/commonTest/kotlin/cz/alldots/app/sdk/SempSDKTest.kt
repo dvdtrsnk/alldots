@@ -72,8 +72,8 @@ class SempSDKTest {
 
     @Test fun `the session of the bubble is shared by the screens of one window and not by another`() =
         runTest(dispatcher) {
-            val sdk = HomeSDK().semp
-            val other = HomeSDK().semp
+            val sdk = HomeSDK(sessionStorage = signedIn()).semp
+            val other = HomeSDK(sessionStorage = signedIn()).semp
             val bubble = sdk.bubbleViewModel()
             val sameWindow = sdk.threadViewModel(SempThreadStart.NEW, null, null, null, null)
             val otherWindow = other.threadViewModel(SempThreadStart.NEW, null, null, null, null)

@@ -49,11 +49,19 @@ extension SharedSessionScreenModel {
         case .restoring: .restoring
         case .signedOut: .signedOut
         case .unreachable: .unreachable
-        // The shared ViewModel sets the e-mail and the server in every SIGNED_IN state; without them the person is
-        // treated as signed out, which sends them to the sign-in form instead of showing a blank account.
+        // The shared ViewModel sets the e-mail, the server and the number of the sign-in in every SIGNED_IN state;
+        // without them the person is treated as signed out, which sends them to the sign-in form instead of showing a
+        // blank account.
         case .signedIn:
-            if let email = state.email, let serverUrl = state.serverUrl {
-                .signedIn(SessionUser(email: email, role: state.role ?? "member", serverUrl: serverUrl))
+            if let email = state.email, let serverUrl = state.serverUrl, let signIn = state.signIn {
+                .signedIn(
+                    SessionUser(
+                        email: email,
+                        role: state.role ?? "member",
+                        serverUrl: serverUrl,
+                        signIn: signIn.intValue
+                    )
+                )
             } else {
                 .signedOut
             }

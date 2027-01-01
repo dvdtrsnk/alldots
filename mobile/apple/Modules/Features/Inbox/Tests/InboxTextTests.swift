@@ -28,6 +28,19 @@ final class InboxTextTests: XCTestCase {
         XCTAssertFalse(risks.contains { $0.text.hasPrefix("inbox.") })
     }
 
+    func testTheChatOfACardIsAboutTheInboxItemItWasMadeFrom() {
+        let capture = InboxCard(
+            id: "card", type: .task, origin: InboxOrigin(kind: .capture, itemId: "item"), quotes: ["Call", "Jana"]
+        )
+        let chip = InboxCardType.task.chipText
+        XCTAssertEqual(capture.sempTarget, SempTarget(kind: .inbox, title: "Call Jana", meta: chip, itemId: "item"))
+        let unnamed = InboxOrigin(kind: .capture, itemId: "")
+        for origin in [unnamed, InboxOrigin(kind: .transcript), InboxOrigin(kind: .run), nil] {
+            let card = InboxCard(id: "card", type: .task, origin: origin)
+            XCTAssertEqual(card.sempTarget, SempTarget(kind: .inbox, title: chip, meta: chip, itemId: nil))
+        }
+    }
+
     func testAFieldTheAppDeclaresItselfIsLabelledByItsKeyAndAServerLabelWins() {
         XCTAssertEqual(InboxField(key: "who", type: .choice).title, "Person")
         XCTAssertEqual(InboxField(key: "name", type: .text, label: "Název").title, "Název")
@@ -134,7 +147,8 @@ final class InboxTextTests: XCTestCase {
         for key in keys {
             let english = String(localized: String.LocalizationValue(key), bundle: .module)
             let translated = czech.localizedString(forKey: key, value: nil, table: nil)
-            XCTAssertTrue(english.lowercased().contains(namedOnly.contains(key) ? "@" : "project"), "\(key): \(english)")
+            let expected = namedOnly.contains(key) ? "@" : "project"
+            XCTAssertTrue(english.lowercased().contains(expected), "\(key): \(english)")
             XCTAssertTrue(translated.lowercased().contains("projekt"), "\(key): \(translated)")
         }
     }

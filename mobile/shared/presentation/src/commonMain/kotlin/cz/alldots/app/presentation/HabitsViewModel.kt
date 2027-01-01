@@ -31,7 +31,7 @@ class HabitsViewModel internal constructor(
     private var loadJob: Job? = null
 
     init {
-        reloadOnChanges(changes) { onAction(HabitsAction.Refresh) }
+        reloadOnChanges(changes, reading = { loadJob }) { onAction(HabitsAction.Refresh) }
         finishWhenSwitchedOff(
             switchedOff,
             module = { AppModuleKey.HABITS },

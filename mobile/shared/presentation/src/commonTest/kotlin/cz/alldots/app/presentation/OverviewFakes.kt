@@ -8,7 +8,6 @@ import cz.alldots.app.domain.OverviewCollection
 import cz.alldots.app.domain.OverviewProject
 import cz.alldots.app.domain.OverviewRepository
 import cz.alldots.app.domain.OverviewSummary
-import cz.alldots.app.domain.RecentSearches
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchEverywhere
@@ -103,10 +102,14 @@ val overviewData = Overview(
     ),
 )
 
+/** The recent searches of a window, for the one signed in on [TestDevice]. */
+fun recentSearches(sessionChanges: Flow<*> = emptyFlow<Unit>()) =
+    InMemoryRecentSearches({ TestDevice.signedIn }, sessionChanges)
+
 fun overviewFactory(
     overview: ScriptedOverviewRepository = ScriptedOverviewRepository({ RepositoryResult.Content(overviewData) }),
     search: ScriptedSearchRepository = ScriptedSearchRepository({ RepositoryResult.Content(emptyList()) }),
-    recents: RecentSearches = InMemoryRecentSearches(),
+    recents: InMemoryRecentSearches = recentSearches(),
     auth: FakeAuthRepository = FakeAuthRepository(),
     lostSpaces: Flow<String> = emptyFlow(),
     spaceSearches: SpaceSearches = SpaceSearches.None,

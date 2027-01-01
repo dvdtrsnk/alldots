@@ -1,7 +1,6 @@
 // Turns a downloaded ICS feed into `subscribedEvents` items. The subscription sweep hands it a changed feed inside
 // a transaction of the calendar's tenant (`CalendarFeedConsumer`).
 import ICAL from "ical.js";
-import { IANAZone } from "luxon";
 import type { PoolClient } from "pg";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
@@ -15,6 +14,7 @@ import { runAfterCommit } from "../db/pool.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../seed/calendarsKeys.js";
 import type { CalendarFeedInput } from "./calendarSubscriptionSweep.js";
+import { isIanaZoneName } from "../timezone.js";
 import type { PropertyRow } from "../types.js";
 import { CALENDAR_MODULE_ID } from "./calendarModuleId.js";
 import { logger } from "./logger.js";
@@ -115,8 +115,7 @@ function toTenantWallClock(
   const zone = time.zone === ICAL.Timezone.utcTimezone ? "UTC" : zoneName;
   const clock = `${pad(time.hour, 2)}:${pad(time.minute, 2)}`;
   if (zone === null) return { wall: { date: isoDate(time), time: clock }, timeZone: null };
-  // `IANAZone` takes only a zone name: luxon's own parser would also take `system` and fixed offsets.
-  if (!IANAZone.isValidZone(zone)) return null;
+  if (!isIanaZoneName(zone)) return null;
   const instant = wallClockToInstant(isoDate(time), clock, zone).toJSDate();
   return { wall: instantToWallClock(instant, tenantZone), timeZone: zone };
 }

@@ -472,16 +472,14 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
                     return shared.lists.list(scope)
                 }
             }
-            val spaceChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-            val vm = fake.factory(lists = slow, spaceChanges = spaceChanges)
-                .tasksViewModel({ WORK_TODAY }, TasksStart())
+            val vm = fake.factory(lists = slow).tasksViewModel({ WORK_TODAY }, TasksStart())
             runCurrent()
             val read = fake.catalogCalls
 
             gate = CompletableDeferred()
             fake.elsewhere.tryEmit(Unit)
             runCurrent()
-            spaceChanges.tryEmit(Unit)
+            vm.onAction(TasksAction.Refresh)
             runCurrent()
             val superseding = fake.catalogCalls
             gate.complete(Unit)

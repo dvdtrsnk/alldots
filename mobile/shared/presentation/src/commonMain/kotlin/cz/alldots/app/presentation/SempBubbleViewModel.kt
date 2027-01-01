@@ -51,7 +51,7 @@ private const val TOAST_MILLIS = 2_600L
  * when [lostSpaces] names a space, whose requests no longer count.
  */
 class SempBubbleViewModel internal constructor(
-    private val session: SempSession,
+    private val session: SempScreenSession,
     count: CountSempApprovals,
     private val threads: ListSempThreads,
     lostSpaces: Flow<String> = emptyFlow(),
@@ -62,9 +62,9 @@ class SempBubbleViewModel internal constructor(
     private var countJob: Job? = null
 
     init {
-        session.attachments.onEach { staged -> update { it.copy(attachments = staged.size) } }.launchIn(viewModelScope)
+        session.values.onEach { kept -> update { it.copy(attachments = kept.staged.size) } }.launchIn(viewModelScope)
         lostSpaces.onEach { refresh() }.launchIn(viewModelScope)
-        approvalChanges.onEach { refresh() }.launchIn(viewModelScope)
+        reloadOnChanges(approvalChanges, reading = { countJob }, ::refresh)
         refresh()
     }
 

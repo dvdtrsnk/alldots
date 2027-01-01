@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SearchGroupType
 import cz.alldots.app.core.SearchSubtitleKind
-import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SearchGroup
 import cz.alldots.app.domain.SearchResult
@@ -12,6 +11,7 @@ import cz.alldots.app.domain.SearchSubtitlePart
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -44,7 +44,7 @@ private val ANSWER = RepositoryResult.Content(GROUPS)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchViewModelTest : MainDispatcherTest() {
-    private val recents = InMemoryRecentSearches()
+    private val recents = recentSearches()
 
     private fun viewModel(repository: ScriptedSearchRepository) =
         overviewFactory(search = repository, recents = recents).searchViewModel()
@@ -62,7 +62,7 @@ class SearchViewModelTest : MainDispatcherTest() {
     )
 
     @Test fun `starts on the recent searches`() = runTest(dispatcher) {
-        recents.remember("faktura")
+        recents.opened().remember("faktura")
         val vm = viewModel(ScriptedSearchRepository({ ANSWER }))
         assertEquals(SearchState(recents = listOf("faktura")), vm.state.value)
         vm.close()
@@ -103,7 +103,7 @@ class SearchViewModelTest : MainDispatcherTest() {
     }
 
     @Test fun `a blank text shows the recent searches again and searches nothing`() = runTest(dispatcher) {
-        recents.remember("koupelna")
+        recents.opened().remember("koupelna")
         val repository = ScriptedSearchRepository({ ANSWER })
         val vm = viewModel(repository)
         vm.onAction(SearchAction.QueryChanged("fakt"))
@@ -294,7 +294,7 @@ class SearchViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(SearchState(), vm.state.value)
         assertEquals(0, repository.calls)
-        assertEquals(emptyList<String>(), recents.list())
+        assertEquals(emptyList<String>(), recents.opened().list())
         assertEquals(emptyList(), vm.effects.toList())
     }
 
@@ -310,4 +310,35 @@ class SearchViewModelTest : MainDispatcherTest() {
         assertTrue(vm.isClosed)
         assertEquals(1, repository.cancellations)
     }
+
+    @Test fun `an open search forgets the recent searches with the session and puts none of them back`() =
+        runTest(dispatcher) {
+            val ended = MutableSharedFlow<Unit>()
+            val window = recentSearches(ended)
+            val factory = overviewFactory(search = ScriptedSearchRepository({ ANSWER }), recents = window)
+            val former = factory.searchViewModel()
+            runCurrent()
+            former.onAction(SearchAction.Submit("faktura"))
+            runCurrent()
+            assertEquals(listOf("faktura"), former.state.value.recents)
+
+            TestDevice.signedIn = null
+            ended.emit(Unit)
+            runCurrent()
+            assertEquals(emptyList(), former.state.value.recents)
+
+            TestDevice.signedIn = "other"
+            ended.emit(Unit)
+            former.onAction(SearchAction.Submit("nájem"))
+            former.onAction(SearchAction.QueryChanged(""))
+            runCurrent()
+            assertEquals(emptyList(), former.state.value.recents)
+            val own = factory.searchViewModel()
+            assertEquals(emptyList(), own.state.value.recents)
+            own.onAction(SearchAction.Submit("byt"))
+            runCurrent()
+            assertEquals(listOf("byt"), own.state.value.recents)
+            assertEquals(emptyList(), former.state.value.recents)
+            listOf(former, own).forEach { it.close() }
+        }
 }

@@ -30,9 +30,9 @@ import kotlinx.coroutines.launch
  * (docs/adr/2026-11-16-open-mobile-screens-reload-after-any-write-of-their-window.md): they include the switch of an
  * app module made here and one made anywhere, which changes the trash count the server reports, as the profile stays
  * open under the page that switches it. A newer read supersedes an older one, so an answer that was read before the
- * latest event and arrives after it is dropped. A quiet read that fails keeps the figures on screen. The changes of the
- * device that wait for the server are counted from [offline] as they change, so the sign-out can say they would be
- * lost.
+ * latest event and arrives after it is dropped. A quiet read that fails keeps the figures on screen. The changes in the
+ * queue and the pages with an unsent text, which a sign-out would delete, are counted from [offline] as they change, so
+ * its question can say how many would be lost.
  */
 class ProfileViewModel internal constructor(
     private val account: AccountRepository,
@@ -50,11 +50,11 @@ class ProfileViewModel internal constructor(
     private var sharedTrash = 0
 
     init {
-        reloadOnChanges(changes) { load(quietly = true) }
+        reloadOnChanges(changes, reading = { loadJob }) { load(quietly = true) }
         offline.status
-            .map { it.waiting }
+            .map { it.lostOnSignOut }
             .distinctUntilChanged()
-            .onEach { waiting -> update { it.copy(unsentChanges = waiting) } }
+            .onEach { lost -> update { it.copy(unsentChanges = lost) } }
             .launchIn(viewModelScope)
         load(quietly = false)
     }

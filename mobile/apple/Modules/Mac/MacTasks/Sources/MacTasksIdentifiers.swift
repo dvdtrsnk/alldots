@@ -101,6 +101,7 @@ enum MacTasksIdentifiers {
     static let detailsRepeatEnd = "details.repeatEnd"
     static let detailsSides = "details.sides"
     static let detailsSkipOccurrence = "details.skipOccurrence"
+    static let detailsTaskPage = "details.taskPage"
     static let detailsTimeFrom = "details.timeFrom"
     static let detailsTimeTo = "details.timeTo"
     static let detailsTitle = "details.title"

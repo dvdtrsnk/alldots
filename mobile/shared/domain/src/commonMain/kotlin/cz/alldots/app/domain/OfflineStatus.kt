@@ -36,14 +36,20 @@ data class RefusedChange(
 /**
  * What the device has not brought to the server yet
  * (docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md): whether the process is
- * [offline], how many changes of the signed-in account [waiting] for the server, and the changes the server refused
- * ([refused], [failed] of them) since they were last forgotten, oldest first.
+ * [offline], how many changes of the signed-in account are [waiting] for the server, those in the queue and the
+ * captures of the Inbox, and the changes the server refused ([refused], [failed] of them) since they were last
+ * forgotten, oldest first.
+ *
+ * [lostOnSignOut] is how many changes ending the session would delete: those in the queue and the pages with a text the
+ * server does not hold, of shared projects too, each kept copy of a page as one. The captures stay on the device and are
+ * not among them.
  */
 data class OfflineStatus(
     val offline: Boolean,
     val waiting: Int,
     val failed: Int,
     val refused: List<RefusedChange> = emptyList(),
+    val lostOnSignOut: Int = 0,
 )
 
 /** The offline state and the queue of the signed-in account, as they change. */

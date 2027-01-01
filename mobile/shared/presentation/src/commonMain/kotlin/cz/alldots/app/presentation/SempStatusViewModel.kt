@@ -110,7 +110,9 @@ class SempStatusViewModel internal constructor(
     private val failed = mutableSetOf<String>()
 
     init {
-        reloadOnChanges(changes) { read(silent = true, keepShown = state.value.phase == SempStatusPhase.READY) }
+        reloadOnChanges(changes, reading = { loadJob }) {
+            read(silent = true, keepShown = state.value.phase == SempStatusPhase.READY)
+        }
         followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS) { enabled ->
             update { it.copy(transcriptsEnabled = enabled) }
         }
