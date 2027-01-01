@@ -63,6 +63,7 @@ final class TakeCenter: ObservableObject {
     let ask: @MainActor (TakeQuestion) async -> TakeQuestion.Answer
     let tellLoss: @MainActor () -> Void
     let tellOwnPlace: @MainActor () -> Void
+    let tellKept: @MainActor () -> Void
     /// How long leaving waits for the recording to be sent before it asks again.
     let patience: Duration
 
@@ -72,13 +73,15 @@ final class TakeCenter: ObservableObject {
         patience: Duration = .seconds(20),
         ask: @escaping @MainActor (TakeQuestion) async -> TakeQuestion.Answer = { $0.ask() },
         tellLoss: @escaping @MainActor () -> Void = TakeCenter.showLoss,
-        tellOwnPlace: @escaping @MainActor () -> Void = TakeCenter.showOwnPlace
+        tellOwnPlace: @escaping @MainActor () -> Void = TakeCenter.showOwnPlace,
+        tellKept: @escaping @MainActor () -> Void = TakeCenter.showKept
     ) {
         self.openWork = openWork
         self.patience = patience
         self.ask = ask
         self.tellLoss = tellLoss
         self.tellOwnPlace = tellOwnPlace
+        self.tellKept = tellKept
     }
 
     // MARK: - Methods
@@ -144,19 +147,23 @@ private extension TakeCenter {
             }
         ]
         // The recorder is idle before the microphone is allowed and again when the recording is done with: after an
-        // upload it reached the server, and otherwise it was thrown away.
+        // upload it reached the server, unless the state says where it went instead, and otherwise it was thrown away.
         var last = RecorderPhase.idle
         var told = false
+        var toldKept = false
         take.store.$state.sink { [weak self] state in
             let isOver = state.phase == .idle && last != .idle
-            let isUploaded = isOver && last == .uploading && !state.ownPlace
+            let isUploaded = isOver && last == .uploading && !state.ownPlace && !state.keptForItsPerson
             let isHandedOver = state.ownPlace && !told
             told = state.ownPlace
+            let isKept = state.keptForItsPerson && !toldKept
+            toldKept = state.keptForItsPerson
             last = state.phase
             // The publisher sends before the store holds the new state.
             Task { @MainActor in
                 if isOver { self?.finish(take, isUploaded: isUploaded) } else { self?.placeWindow() }
                 if isHandedOver { self?.tellOwnPlace() }
+                if isKept { self?.tellKept() }
             }
         }
         .store(in: &observations)
@@ -198,6 +205,13 @@ extension TakeCenter {
     static func showOwnPlace() {
         let alert = NSAlert()
         alert.messageText = String(localized: "recorder.ownPlace", bundle: .module)
+        alert.runModal()
+    }
+
+    /// Says that the recording waits on this Mac for the person who was signed in when it began.
+    static func showKept() {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "recorder.keptForItsPerson", bundle: .module)
         alert.runModal()
     }
 

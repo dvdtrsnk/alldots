@@ -3,8 +3,11 @@ package cz.alldots.app.sdk
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.data.AuthenticatedApi
 import cz.alldots.app.data.MergedRecordingsRepository
+import cz.alldots.app.data.RecordingOutbox
 import cz.alldots.app.data.RecordingsData
 import cz.alldots.app.data.SharedContent
+import cz.alldots.app.data.ownTakes
+import cz.alldots.app.data.signIn
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
@@ -44,6 +47,7 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
             seats: PlayerSeats,
             shared: SharedContent,
             syncChanges: SyncChanges,
+            outbox: RecordingOutbox?,
         ): RecordingsSDK {
             val data = RecordingsData(api, details)
             return RecordingsSDK(
@@ -54,11 +58,13 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
                     details,
                     recorder,
                     seats,
+                    api::signIn,
                     merge(api.changes.events, syncChanges.changesOfSpaces(SyncTopic.ITEMS)),
                     api.enabledAppModules,
                     api.switchedOffAppModules,
                     shared.catalog,
                     shared.moves,
+                    outbox?.ownTakes(api),
                 ),
             )
         }

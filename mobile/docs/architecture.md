@@ -1383,7 +1383,10 @@ them through `SpaceRecordingsViewModelFactory` over the repositories of the spac
 transcript's reads and writes go to `/api/spaces/<id>/api/...`, and `AuthenticatedApi.playbackSource` gives a recording's
 audio the blob URL of the same tenant. `RecordingsState.readOnly`, `TranscriptState.readOnly` and `TranscriptState.inSpace`
 follow the member's `SpaceAccess`; the recorder and the transcript drop their writes for a viewer, whose screens show no
-recorder and no editing control. The Apple
+recorder and no editing control. A recording belongs to the person signed in when it began, only a session of theirs
+uploads it, and otherwise the device keeps it for them (`nextTakeStep`,
+`docs/adr/2027-01-01-mobile-a-recording-belongs-to-the-person-who-started-it.md`); keeping it is the one retry a viewer's
+recorder takes. The Apple
 destinations `.recordings` and `.transcript` carry the space. On the iPhone and iPad the project
 row of a transcript opens a sheet of the projects for a person who may change it (`TranscriptProjectSheet`); a move that
 changes who sees the recording is asked about once the sheet is gone, and one of a recording between tenants, which

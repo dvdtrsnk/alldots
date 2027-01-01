@@ -55,6 +55,27 @@ final class TakeCenterTests: XCTestCase {
         XCTAssertEqual(recorder.actions.last, .discard)
     }
 
+    func testARecordingKeptForItsPersonIsToldOnceAndCountsNoUpload() async {
+        for last in [RecorderPhase.uploading, .failed] {
+            var (told, toldOwnPlace) = (0, 0)
+            let center = TakeCenter(
+                openWork: MacOpenWork(), tellOwnPlace: { toldOwnPlace += 1 }, tellKept: { told += 1 }
+            )
+            let observed = recorder.observations
+            center.record(.noEvent, models: models)
+            await until { self.recorder.observations == observed + 1 }
+            await publish(RecorderState(phase: last, busy: last == .uploading), to: center)
+            recorder.publish(RecorderState(keptForItsPerson: true))
+            await until { center.take == nil && told == 1 }
+            XCTAssertNil(center.take)
+            XCTAssertEqual(told, 1)
+            XCTAssertEqual(toldOwnPlace, 0)
+            XCTAssertEqual(center.uploads, 0, "the server does not have the file")
+            XCTAssertEqual(recorder.actions.last, .discard)
+            recorder.publish(RecorderState())
+        }
+    }
+
     func testAFileThatIsUploadedBeforeAnybodyLookedEndsTheRecording() async {
         let center = TakeCenter(openWork: MacOpenWork())
         center.importFile(

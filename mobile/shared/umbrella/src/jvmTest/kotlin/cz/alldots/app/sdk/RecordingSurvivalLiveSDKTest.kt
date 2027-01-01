@@ -172,7 +172,7 @@ private class SurvivalServer {
 }
 
 /** A microphone that writes real files into [folder], each with its own bytes. */
-private class FileRecorder(private val folder: File) : AudioRecorder {
+internal class FileRecorder(private val folder: File) : AudioRecorder {
     private var open: File? = null
     private var takes = 0
 

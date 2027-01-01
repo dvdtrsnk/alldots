@@ -48,7 +48,7 @@ private class FakeTakes(private val ready: CompletableDeferred<Unit>? = null, va
         ready?.await()
     }
 
-    override fun keep(audio: CapturedAudio, eventId: String?): KeptTake? {
+    override fun keep(audio: CapturedAudio, eventId: String?, person: String): KeptTake? {
         if (!keeps || ready?.isCompleted == false) return null
         log += "keep"
         return object : KeptTake {
@@ -109,7 +109,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
         takes: SpaceTakes? = null,
         recordings: RecordingsRepository = uploads,
     ) = SpaceRecordingsViewModelFactory(
-        recordings, transcripts, NoMeetings, NoEvents, recorder, seats, MutableSharedFlow(), access,
+        recordings, transcripts, NoMeetings, NoEvents, recorder, seats, MutableSharedFlow(), access, TestDevice::signIn,
         takes = takes?.let { { it } },
     )
 
@@ -468,7 +468,8 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
     ): Pair<RecorderViewModel, UploadingRecordings> {
         val repository = UploadingRecordings(answers.toList())
         val pages = CallScript(listOf(page))
-        return RecorderViewModel(event, recorder, repository, { pages.next() }, access, takes) to repository
+        val signedIn = TestDevice::signIn
+        return RecorderViewModel(event, recorder, repository, { pages.next() }, signedIn, access, takes) to repository
     }
 
     private fun TestScope.record(vm: RecorderViewModel) {
@@ -651,7 +652,8 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
     }
 
     @Test fun `a transcript of a space and a personal one take turns on the one speaker`() = runTest(dispatcher) {
-        val own = RecordingsViewModelFactory(uploads, transcripts, NoMeetings, NoEvents, recorder, seats)
+        val signedIn = TestDevice::signIn
+        val own = RecordingsViewModelFactory(uploads, transcripts, NoMeetings, NoEvents, recorder, seats, signedIn)
             .transcriptViewModel("tr-2")
         runCurrent()
         own.onAction(TranscriptAction.Player.TogglePlay)

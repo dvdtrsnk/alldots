@@ -25,6 +25,8 @@ import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.data.lastingIds
+import cz.alldots.app.data.signIn
+import cz.alldots.app.data.spaceAccessNow
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CollectionWrites
@@ -211,12 +213,14 @@ class SpaceContentSDK internal constructor(
         playerSeats,
         api.changes.events,
         access,
+        api::signIn,
         shared.catalog,
         shared.moves,
         Tenant.Space(spaceId),
         work.attendance,
         shared.sharedCopies,
         takes?.let { outbox -> { outbox.takesOf(api, spaceId) } },
+        api.spaceAccessNow(spaceId),
     )
 
     private val agents = SempProjectAgentViewModelFactory(

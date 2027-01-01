@@ -109,7 +109,7 @@ class RecorderViewModelTest : MainDispatcherTest() {
             pageRefs += ref
             pageCalls?.next() ?: RepositoryResult.Content(ref)
         }
-        return RecorderViewModel(eventId, recorder, repository, pageOf) to repository
+        return RecorderViewModel(eventId, recorder, repository, pageOf, TestDevice::signIn) to repository
     }
 
     private val pageRefs = mutableListOf<String>()

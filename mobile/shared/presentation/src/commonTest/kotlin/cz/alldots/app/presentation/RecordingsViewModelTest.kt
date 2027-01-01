@@ -286,6 +286,7 @@ class RecordingsViewModelTest : MainDispatcherTest() {
         }
         val factory = RecordingsViewModelFactory(
             shared, ScriptedTranscript(), NoMeetings, NoEvents, LoggedRecorder(), PlayerSeats(LoggedPlayer()),
+            TestDevice::signIn,
         )
 
         val views = listOf(factory.recordingsViewModel(), factory.recordingsViewModel())

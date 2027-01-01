@@ -16,7 +16,8 @@ enum class RecorderProblem { PERMISSION_DENIED, START_FAILED, CAPTURE_FAILED, IM
  * The recorder. [elapsedSeconds] counts the take without its pauses; [levels] are the last loudness readings, newest
  * last, from `0.0` to `1.0`; [failure] is why an upload failed, when [problem] is [RecorderProblem.UPLOAD_FAILED].
  * [ownPlace] says that the person can only read the space now and the recording goes to their own recordings; the
- * recorder is idle then, until the next action that changes it.
+ * recorder is idle then, until the next action that changes it. [keptForItsPerson] says, in the same way, that the
+ * person signed in is not the one who was when the recording began, and that the device keeps it for that one.
  */
 data class RecorderState(
     val phase: RecorderPhase = RecorderPhase.IDLE,
@@ -25,6 +26,7 @@ data class RecorderState(
     val problem: RecorderProblem? = null,
     val failure: FailureKind? = null,
     val ownPlace: Boolean = false,
+    val keptForItsPerson: Boolean = false,
 ) {
     /** True while the screen must not be left: the take is open or its file is still on its way. */
     val busy: Boolean

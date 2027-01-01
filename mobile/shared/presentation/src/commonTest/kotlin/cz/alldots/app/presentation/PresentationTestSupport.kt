@@ -106,6 +106,7 @@ abstract class MainDispatcherTest {
     protected val dispatcher: TestDispatcher = StandardTestDispatcher()
     @BeforeTest fun installMain() {
         TestDevice.signedIn = "me"
+        TestDevice.names = KNOWN_PEOPLE
         Dispatchers.setMain(dispatcher)
     }
 
