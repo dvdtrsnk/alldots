@@ -86,7 +86,7 @@ class MeetingViewModel internal constructor(
             readOnly = only
             update { it }
         }
-        reloadOnChanges(changes) { onAction(MeetingAction.Refresh) }
+        reloadOnChanges(changes, reading = { loadJob }) { onAction(MeetingAction.Refresh) }
         followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS, ::transcriptsSwitched)
         read(showWait = true)
     }

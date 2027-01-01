@@ -344,7 +344,7 @@ class ItemDetailsViewModel internal constructor(
             publish()
         }
         load(silent = false)
-        reloadOnChanges(dependencies.reloads) {
+        reloadOnChanges(dependencies.reloads, reading = { loadJob }) {
             if (item != null) reread()
         }
     }

@@ -39,7 +39,7 @@ class ProjectMailViewModel internal constructor(
                 close()
             }
         }
-        reloadOnChanges(changes) { load(showWait = state.value.phase == ProjectMailPhase.ERROR) }
+        reloadOnChanges(changes, reading = { loadJob }) { load(showWait = state.value.phase == ProjectMailPhase.ERROR) }
         load(showWait = true)
     }
 

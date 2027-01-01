@@ -32,7 +32,7 @@ class ProjectInvitationsViewModel internal constructor(
     private var missedChange = false
 
     init {
-        reloadOnChanges(changes) { refresh() }
+        reloadOnChanges(changes, reading = { loadJob }) { refresh() }
         load()
     }
 

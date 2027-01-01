@@ -662,19 +662,22 @@ describe("recurring subscribed events (issue gh-1966)", () => {
       expect(await storedRows(tenantA, calendarId)).toEqual(before);
     });
 
-    it("counts an override whose RECURRENCE-ID names an unknown zone and stores nothing for it", async () => {
-      const calendarId = await subscription(tenantA);
-      const result = await runImport(
-        tenantA,
-        calendarId,
-        feed(
-          weekly(),
-          "UID:weekly@example.test\r\nSUMMARY:Moved\r\nRECURRENCE-ID;TZID=Not/AZone:20261103T090000\r\nDTSTART:20261104T103000",
-        ),
-      );
-      expect(result).toMatchObject({ created: 1, unreadable: 1 });
-      expect(overrideRowsOf(await storedRows(tenantA, calendarId))).toEqual([]);
-    });
+    it.each(["Not/AZone", "+02:00"])(
+      "counts an override whose RECURRENCE-ID names the unknown zone %s",
+      async (zone) => {
+        const calendarId = await subscription(tenantA);
+        const result = await runImport(
+          tenantA,
+          calendarId,
+          feed(
+            weekly(),
+            `UID:weekly@example.test\r\nSUMMARY:Moved\r\nRECURRENCE-ID;TZID="${zone}":20261103T090000\r\nDTSTART:20261104T103000`,
+          ),
+        );
+        expect(result).toMatchObject({ created: 1, unreadable: 1 });
+        expect(overrideRowsOf(await storedRows(tenantA, calendarId))).toEqual([]);
+      },
+    );
 
     it("keeps the stored series of an event whose EXDATE names an unknown zone, and counts it", async () => {
       const calendarId = await subscription(tenantA);

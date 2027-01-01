@@ -31,7 +31,7 @@ class OverviewViewModel internal constructor(
     private var loadJob: Job? = null
 
     init {
-        reloadOnChanges(changes) { onAction(OverviewAction.Refresh) }
+        reloadOnChanges(changes, reading = { loadJob }) { onAction(OverviewAction.Refresh) }
         followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS) { enabled ->
             update { it.copy(transcriptsEnabled = enabled) }
         }

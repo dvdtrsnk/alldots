@@ -9,9 +9,11 @@ import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -543,6 +545,9 @@ private class KeptReads(
 ) {
     private val unloaded = UnloadedAppModules(store)
 
+    /** The reads on their way whose callers wait for the server, read and changed under [LayerState.locked]. */
+    private val underWay = HashMap<SharedRead, Deferred<ReadAnswer>>()
+
     suspend fun answer(
         account: String,
         request: ApiRequest,
@@ -575,9 +580,33 @@ private class KeptReads(
             return ReadAnswer(kept.toResponse(), kept.acknowledged)
         }
         val sent = sending(account, key)
-        val response = transmit(request)
-        val answered = if (adopted(account, response)) store.answers.answer(account, key) else kept
-        return settle(account, key, response, answered, sent) { itemCopy(account, request) }
+        return shared(SharedRead(account, request, sent)) {
+            val response = transmit(request)
+            val answered = if (adopted(account, response)) store.answers.answer(account, key) else kept
+            settle(account, key, response, answered, sent) { itemCopy(account, request) }
+        }
+    }
+
+    /**
+     * The answer of [send], which runs in [scope] once for all who ask for [read] while it is under way: screens that
+     * follow the same change ask for the same lists together. It goes on when the one who asked first leaves, so its
+     * answer is kept for the next. Any signal since gives another [SharedRead], so nobody is given an answer that was
+     * asked for before a change they know of.
+     */
+    private suspend fun shared(read: SharedRead, send: suspend () -> ReadAnswer): ReadAnswer {
+        val carrier = currentCoroutineContext()[ReadCarrier] ?: EmptyCoroutineContext
+        val answer = state.locked {
+            underWay.getOrPut(read) {
+                scope.async(carrier) {
+                    try {
+                        send()
+                    } finally {
+                        withContext(NonCancellable) { state.locked { underWay.remove(read) } }
+                    }
+                }
+            }
+        }
+        return answer.await()
     }
 
     /**
@@ -832,7 +861,10 @@ private class ReadingAgain(private val state: LayerState) {
  * What was known when a request went out: the change signals it followed, how often what it asks for was cleared
  * ([OfflineStore.clearedOf]) and how many queued writes the server had acknowledged.
  */
-internal class Sent(val signal: FreshnessStamp, val clears: Long, val acknowledged: Long)
+internal data class Sent(val signal: FreshnessStamp, val clears: Long, val acknowledged: Long)
+
+/** A read and what was known when it was asked for: two that are equal get the same answer. */
+private data class SharedRead(val account: String, val request: ApiRequest, val sent: Sent)
 
 /**
  * An answer of a read of the offline set, and how many queued writes the server had acknowledged when its request went

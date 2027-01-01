@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseRecurrenceRule, recurrenceDates, type RecurrenceRule } from "../recurrenceExpansion.js";
+import {
+  expandRecurringSeries,
+  parseRecurrenceRule,
+  recurrenceDates,
+  type RecurrenceRule,
+} from "../recurrenceExpansion.js";
 
 function rule(text: string): RecurrenceRule {
   const parsed = parseRecurrenceRule(text);
@@ -289,5 +294,29 @@ describe("recurrenceDates (issue gh-1966)", () => {
     expect(days("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=31;COUNT=3", "2026-02-10", "2026-01-01", "2030-12-31")).toEqual([
       "2026-02-10",
     ]);
+  });
+});
+
+describe("expandRecurringSeries", () => {
+  function starts(timeZone: string): string[] | undefined {
+    return expandRecurringSeries(
+      {
+        rule: rule("FREQ=DAILY;COUNT=3"),
+        startsAt: { date: "2026-10-24", time: "09:00" },
+        endsAt: null,
+        allDay: false,
+        timeZone,
+      },
+      { from: "2026-10-01", to: "2026-10-31" },
+      "Europe/Prague",
+    )?.map(({ schedule }) => `${schedule.date}T${schedule.timeFrom}`);
+  }
+
+  it("keeps the wall clock of the zone over the change from summer time", () => {
+    expect(starts("Europe/Prague")).toEqual(["2026-10-24T09:00", "2026-10-25T09:00", "2026-10-26T09:00"]);
+  });
+
+  it.each(["Not/AZone", "system", "UTC+2", "+02:00"])("refuses the zone %s", (timeZone) => {
+    expect(starts(timeZone)).toBeUndefined();
   });
 });

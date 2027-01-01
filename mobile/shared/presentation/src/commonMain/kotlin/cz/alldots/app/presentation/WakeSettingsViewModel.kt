@@ -139,7 +139,7 @@ class WakeSettingsViewModel internal constructor(
     private fun followChanges() {
         if (follows) return
         follows = true
-        reloadOnChanges(changes) { load() }
+        reloadOnChanges(changes, reading = { loading }) { load() }
     }
 
     private fun load() {

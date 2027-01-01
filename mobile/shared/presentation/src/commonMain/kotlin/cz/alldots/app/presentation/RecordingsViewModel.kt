@@ -45,7 +45,7 @@ class RecordingsViewModel internal constructor(
             readOnly = only
             update { it }
         }
-        reloadOnChanges(changes) { onAction(RecordingsAction.Refresh) }
+        reloadOnChanges(changes, reading = { loadJob }) { onAction(RecordingsAction.Refresh) }
         finishWhenSwitchedOff(
             switchedOff,
             module = { AppModuleKey.TRANSCRIPTS.takeIf { state.value.phase == RecordingsPhase.CONTENT } },

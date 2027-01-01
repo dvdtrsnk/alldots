@@ -227,7 +227,7 @@ class ProfileViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `an answer that was read before the latest change and arrives after it is dropped`() =
+    @Test fun `changes during a read leave it running and one read follows them`() =
         runTest(dispatcher) {
             val gate = CompletableDeferred<Unit>()
             val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -240,13 +240,15 @@ class ProfileViewModelTest : MainDispatcherTest() {
             )
             val vm = viewModel(account, changes = changes)
             runCurrent()
-            changes.emit(Unit)
-            runCurrent()
-            changes.emit(Unit)
-            runCurrent()
-            assertEquals(5, vm.state.value.figures?.trashCount)
+            repeat(4) {
+                changes.emit(Unit)
+                runCurrent()
+            }
+            assertEquals(2, account.summaries.calls)
             gate.complete(Unit)
             runCurrent()
+            assertEquals(3, account.summaries.calls)
+            assertEquals(0, account.summaries.cancellations)
             assertEquals(5, vm.state.value.figures?.trashCount)
             vm.close()
         }
@@ -274,19 +276,22 @@ class ProfileViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a change while the first read has not answered starts the read over and shows no figures meanwhile`() =
+    @Test fun `a change while the first read has not answered shows no figures until it answers`() =
         runTest(dispatcher) {
             val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val gate = CompletableDeferred<Unit>()
             val account =
-                ScriptedProfileAccount(summary = listOf(neverAnswers(), { RepositoryResult.Content(SUMMARY) }))
+                ScriptedProfileAccount(summary = listOf(answersLate(gate, RepositoryResult.Content(SUMMARY))))
             val vm = viewModel(account, changes = changes)
             runCurrent()
             changes.emit(Unit)
+            runCurrent()
             assertEquals(ProfilePhase.LOADING, vm.state.value.phase)
+            gate.complete(Unit)
             runCurrent()
             assertEquals(ProfilePhase.CONTENT, vm.state.value.phase)
             assertEquals(FIGURES, vm.state.value.figures)
-            assertEquals(1, account.summaries.cancellations)
+            assertEquals(0, account.summaries.cancellations)
             vm.close()
         }
 

@@ -695,9 +695,9 @@ class AuthenticatedApi(
          * `POST`s that only read (a query, a count, the facet counts of a collection, a search, the preview of a
          * project's mail signals), the raw staging of a blob (the item it belongs to is created by a later request),
          * the saving of a page's own text (the diary's day page, which its load ensures with a `PUT`, and an item's
-         * `page.md`), which no list shows, and the history upload of a mailbox (`history-index`), whose leases change
-         * nothing shown and whose slices, every few seconds while it runs, add only history older than the 90 days the
-         * server imports itself.
+         * `page.md`), which no list shows, the registration of this device for push, and the history upload of a
+         * mailbox (`history-index`), whose leases change nothing shown and whose slices, every few seconds while it
+         * runs, add only history older than the 90 days the server imports itself.
          */
         fun announces(method: HttpMethod, path: String): Boolean {
             if (method == HttpMethod.Get || method == HttpMethod.Head) return false
@@ -711,6 +711,7 @@ class AuthenticatedApi(
                     route == "/api/blobs" ||
                     route.endsWith("/doc") ||
                     route.endsWith("/page.md") ||
+                    route.startsWith("/api/push-subscriptions") ||
                     route.contains("/history-index")
                 )
         }

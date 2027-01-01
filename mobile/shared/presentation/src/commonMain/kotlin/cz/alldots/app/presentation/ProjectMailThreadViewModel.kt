@@ -43,7 +43,7 @@ class ProjectMailThreadViewModel internal constructor(
     init {
         viewModelScope.launch { lost.collect { leave() } }
         viewModelScope.launch { roles.collect { show() } }
-        reloadOnChanges(changes) { load(showWait = thread == null) }
+        reloadOnChanges(changes, reading = { loadJob }) { load(showWait = thread == null) }
         load(showWait = true)
     }
 

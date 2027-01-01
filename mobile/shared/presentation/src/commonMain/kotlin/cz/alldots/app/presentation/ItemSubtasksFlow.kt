@@ -94,7 +94,7 @@ internal class ItemSubtasksFlow(
     fun load() {
         read()
         if (following == null) {
-            following = scope.launch { dependencies.changes.events.collect { read() } }
+            following = scope.launch { dependencies.changes.events.reloadAfterReads({ reading }, ::read) }
         }
     }
 

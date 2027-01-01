@@ -75,7 +75,7 @@ class InternetAccountViewModel internal constructor(
 
     init {
         load()
-        reloadOnChanges(serverChanges, ::readStatus)
+        reloadOnChanges(serverChanges, reload = ::readStatus)
     }
 
     override fun onAction(action: InternetAccountAction) {

@@ -22,15 +22,21 @@ export function sqlLiteral(value: string): string {
  * `owner_module_id` belongs to a catalog app module whose `tenant_app_modules` row is absent or off. A database of no
  * app module is never true here, and an app module that owns no database closes nothing. What hangs under such a
  * database is not (`databaseClosedSql` adds it). Both arguments are module constants, never values.
+ *
+ * The switch is read by one subquery, not one per app module: statements repeat this expression, and Postgres plans each
+ * subquery of each repetition.
  */
 export function appModuleClosedSql(databaseAlias: string, lock: AppModuleSwitchLock): string {
-  const branches = APP_MODULES_WITH_DATABASES.map(
+  const moduleIds = APP_MODULES_WITH_DATABASES.flatMap(({ databaseModuleIds }) => databaseModuleIds);
+  const keyBranches = APP_MODULES_WITH_DATABASES.map(
     ({ key, databaseModuleIds }) =>
-      `WHEN ${databaseAlias}.owner_module_id IN (${databaseModuleIds.map(sqlLiteral).join(", ")})
-        THEN NOT COALESCE((SELECT m.enabled FROM tenant_app_modules m
-          WHERE m.tenant_id = ${databaseAlias}.tenant_id AND m.module_key = ${sqlLiteral(key)}${lock}), false)`,
+      `WHEN ${databaseAlias}.owner_module_id IN (${databaseModuleIds.map(sqlLiteral).join(", ")}) THEN ${sqlLiteral(key)}`,
   );
-  return `(CASE ${branches.join("\n        ")} ELSE false END)`;
+  return `(CASE WHEN ${databaseAlias}.owner_module_id IN (${moduleIds.map(sqlLiteral).join(", ")})
+        THEN NOT COALESCE((SELECT m.enabled FROM tenant_app_modules m
+          WHERE m.tenant_id = ${databaseAlias}.tenant_id
+            AND m.module_key = CASE ${keyBranches.join(" ")} END${lock}), false)
+        ELSE false END)`;
 }
 
 // Some items of an open database exist only because of an item above them: a Pages subpage hangs under its host item

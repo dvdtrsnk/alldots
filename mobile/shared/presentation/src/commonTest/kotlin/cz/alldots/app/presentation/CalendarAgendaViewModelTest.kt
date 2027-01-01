@@ -451,6 +451,26 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `changes during a search asked again wait for its answer and ask once more`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val vm = followingViewModel(changes)
+        vm.onAction(CalendarAgendaAction.Search("past"))
+        advanceUntilIdle()
+        // One search asks for the events and then for the tasks.
+        assertEquals(2, search.queries.size)
+        val gate = CompletableDeferred<Unit>()
+        search.gate = gate
+        repeat(3) {
+            changes.emit(Unit)
+            runCurrent()
+        }
+        assertEquals(3, search.queries.size)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(6, search.queries.size)
+        vm.close()
+    }
+
     @Test fun `a match opens its details and a new read of the agenda keeps the search`() = runTest(dispatcher) {
         search.groups = mapOf(SearchGroupType.EVENT to listOf(match("e-past", "2026-11-02")))
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)

@@ -78,8 +78,8 @@ class MailThreadsViewModel internal constructor(
     private val hidden = mutableMapOf<String, MailThreadSummary>()
 
     init {
-        reloadOnChanges(changes) { if (!batch.running) onAction(MailThreadsAction.Refresh) }
-        reloadOnChanges(remoteChanges.debounce(REMOTE_REFRESH_DELAY_MILLIS)) {
+        reloadOnChanges(changes, reading = { loadJob }) { if (!batch.running) onAction(MailThreadsAction.Refresh) }
+        reloadOnChanges(remoteChanges.debounce(REMOTE_REFRESH_DELAY_MILLIS), reading = { loadJob }) {
             val shown = state.value
             if (!isClosed && !batch.running && shown.search.isEmpty()) {
                 load(showWait = shown.phase != MailThreadsPhase.CONTENT)

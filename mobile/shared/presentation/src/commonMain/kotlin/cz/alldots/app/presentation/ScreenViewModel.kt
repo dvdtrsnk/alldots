@@ -6,6 +6,7 @@ import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.WrittenFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -113,10 +114,12 @@ abstract class ScreenViewModel<State : Any, Action : Any, Effect : Any>(initialS
     /**
      * Runs [reload] on every event of [changes], the writes of the window this screen belongs to, for as long as
      * the screen lives (docs/adr/2026-11-16-open-mobile-screens-reload-after-any-write-of-their-window.md).
-     * [reload] is the screen's own quiet refresh, so what is on screen stays until the answer replaces it.
+     * [reload] is the screen's own quiet refresh, so what is on screen stays until the answer replaces it. A screen
+     * whose load replaces the one under way names it in [reading], so a change does not interrupt it
+     * ([reloadAfterReads]).
      */
-    protected fun reloadOnChanges(changes: Flow<Unit>, reload: () -> Unit) {
-        viewModelScope.launch { changes.collect { reload() } }
+    protected fun reloadOnChanges(changes: Flow<Unit>, reading: () -> Job? = { null }, reload: () -> Unit) {
+        viewModelScope.launch { changes.reloadAfterReads(reading, reload) }
     }
 
     /**
