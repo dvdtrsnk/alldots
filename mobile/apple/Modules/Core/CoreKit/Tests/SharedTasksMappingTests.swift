@@ -184,11 +184,11 @@ final class SharedTasksMappingTests: XCTestCase {
     @MainActor
     func testTasksMapsTheSharedProjectsOfTheList() {
         let row = SharedSDK.TaskRow(
-            id: "t1", title: "Water", notes: "", notesText: "", done: false, flagged: false, date: "2026-10-16", timeFrom: nil,
-            timeTo: nil, movedFrom: nil, projectId: "p1", projectTitle: "Home", projectColor: nil, repeat: .none,
-            repeatRule: nil, habit: false, overdue: false, missed: false, skipped: false, fromSubproject: false,
-            depth: 0, parentTrail: [], hasSubtasks: false, spaceId: "s1", readOnly: true, canDelete: false,
-            canIndent: false, nestTargets: [], canOutdent: false, projectShared: true,
+            id: "t1", title: "Water", notes: "", notesText: "", done: false, flagged: false, date: "2026-10-16",
+            timeFrom: nil, timeTo: nil, movedFrom: nil, projectId: "p1", projectTitle: "Home", projectColor: nil,
+            repeat: .none, repeatRule: nil, habit: false, overdue: false, missed: false, skipped: false,
+            fromSubproject: false, depth: 0, parentTrail: [], hasSubtasks: false, spaceId: "s1", readOnly: true,
+            canDelete: false, canIndent: false, nestTargets: [], canOutdent: false, projectShared: true,
             assignees: [SharedSDK.MemberView(userId: "u1", name: "Anna", former: true)]
         )
         let state = Tasks.state(
