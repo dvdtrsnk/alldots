@@ -31,7 +31,7 @@ import kotlinx.coroutines.sync.withLock
  *
  * Writes run in a scope of their own, which closing the ViewModel does not cancel: a write already sent finishes, and
  * a change still waiting for its pause when the ViewModel closes is written then. It is written for the
- * account signed in when it was typed: once another person signed in, it is not written as theirs.
+ * account the screen belongs to: once another person signed in, it is not written as theirs.
  */
 @Suppress("TooManyFunctions") // The one writer of the note's blocks: each way they change is a function.
 internal class NotePageStore(
