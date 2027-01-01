@@ -564,8 +564,9 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   their end even when the screen that signed out is already closed.
 - Session change: `AppNotifications.signedOut()` removes the scheduled and delivered notifications, the
   badge, the sleep and task alarms, the device's copy of the preferences and of the Sleep Focus switch, and a
-  tapped notification that waits. A window that shows an ended session after another one reported a later sign-in
-  removes nothing. The removal is one task of `AppNotifications`, not of the sign-in screen that asks
+  tapped notification that waits. It keeps the newest sign-in a window reported:
+  a window that still shows an older one, or showed none, removes nothing, and what it reports of a sign-in that ended
+  or was replaced changes nothing. The removal is one task of `AppNotifications`, not of the sign-in screen that asks
   for it, so signing in at once does not cancel it; it first ends the run of the ended session. No reconcile
   runs while nobody is signed in, and the first reconcile of the next session waits for a removal in progress. A
   signed-in scene reports the person it shows (`signedIn(as:)`, `AppNotifications.account(of:)`); the device

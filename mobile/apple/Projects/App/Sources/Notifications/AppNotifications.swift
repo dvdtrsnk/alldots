@@ -77,8 +77,11 @@ final class AppNotifications {
     /// Whether nobody is signed in, as far as this process has seen: from `signedOut()` until a scene reports a person.
     /// While it is set nothing is read, planned or scheduled.
     private(set) var isSignedOut = false
-    /// The sign-in a scene reported last (`SessionUser.signIn`), nil while nobody is signed in.
+    /// The newest sign-in a scene reported (`SessionUser.signIn`), nil while nobody is signed in.
     private var signIn: String?
+    /// The sign-ins that ended or were replaced by a newer one. A scene can go on showing one until the server refuses
+    /// a call of it, and what it reports of it counts for nothing.
+    private var endedSignIns: Set<String> = []
     /// The removal of what the person who signed out left on the device, while it runs. It belongs to this object, not
     /// to the screen that asked for it, so leaving that screen does not cancel it.
     private var removal: Task<Void, Never>?
@@ -226,10 +229,11 @@ final class AppNotifications {
     /// when the caller is cancelled, as the screen that asked for it is when someone signs in at once, and a caller
     /// that comes while it runs, or after it, waits for the same one.
     ///
-    /// `ended` is the sign-in whose tabs the caller showed, nil when it showed none. When another scene has reported a
-    /// later one since, what the device holds is that one's, and nothing is removed.
+    /// `ended` is the sign-in whose tabs the caller showed, nil when it showed none. When the newest sign-in a scene
+    /// reported is another one, what the device holds is that one's, and nothing is removed.
     func signedOut(of ended: String? = nil) async {
-        if let ended, let signIn, signIn != ended { return }
+        if let ended { endedSignIns.insert(ended) }
+        if let signIn, signIn != ended { return }
         if !isSignedOut {
             isSignedOut = true
             signIn = nil
@@ -243,8 +247,11 @@ final class AppNotifications {
 
     /// A scene shows the tabs of `account`, whose notifications and alarms this device now holds. Whoever signed out
     /// before is forgotten; a device that still holds another person's (`signedOut()` never ran to its end) has them
-    /// removed before this person's are planned. `signIn` names the sign-in. Call it before `reconcile()`.
+    /// removed before this person's are planned. `signIn` names the sign-in; a report of one that ended or was
+    /// replaced changes nothing. Call it before `reconcile()`.
     func signedIn(as account: String, signIn: String? = nil) {
+        if let signIn, endedSignIns.contains(signIn) { return }
+        if let replaced = self.signIn, replaced != signIn { endedSignIns.insert(replaced) }
         self.signIn = signIn
         if isSignedOut {
             isSignedOut = false

@@ -44,8 +44,10 @@ class RefusedSessionTest : QueueReplayFixture() {
     /** What reached the server, as `token: METHOD path`. */
     private val sent = mutableListOf<String>()
 
-    /** The tokens the server cannot be reached with, and the one whose requests wait for [answerRefused]. */
+    /** The tokens the server cannot be reached with. */
     private val unreachable = mutableSetOf<String>()
+
+    /** What the requests with the token `ada` wait for, those about the session itself excepted. */
     private val refusals = CompletableDeferred<Unit>()
     private var cleared = 0
     private var beforeClearing: suspend () -> Unit = {}

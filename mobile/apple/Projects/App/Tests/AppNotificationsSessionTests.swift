@@ -59,6 +59,40 @@ final class AppNotificationsSessionTests: XCTestCase {
         XCTAssertEqual(service.preferenceRuns, [.removal, .removal])
     }
 
+    /// A window that still shows a replaced sign-in reports it again, as it does when the app comes back to the front.
+    @MainActor
+    func testAWindowThatStillShowsAReplacedSignInChangesNothing() async {
+        let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
+        notifications.signedIn(as: "person", signIn: "s1")
+        notifications.signedIn(as: "person", signIn: "s2")
+
+        notifications.signedIn(as: "person", signIn: "s1")
+        await notifications.signedOut(of: "s1")
+        XCTAssertFalse(notifications.isSignedOut)
+        XCTAssertTrue(service.preferenceRuns.isEmpty, "the late window removes nothing of the next sign-in")
+
+        notifications.signedIn(as: "person", signIn: "s1")
+        await notifications.signedOut(of: "s2")
+        XCTAssertTrue(notifications.isSignedOut, "the late report must not stop the removal at the real sign-out")
+        XCTAssertEqual(service.alarmRuns, [.removal])
+        XCTAssertEqual(service.preferenceRuns, [.removal])
+
+        notifications.signedIn(as: "person", signIn: "s2")
+        XCTAssertTrue(notifications.isSignedOut, "a sign-in that ended does not come back")
+    }
+
+    @MainActor
+    func testAWindowThatShowedNobodyRemovesNothingOfTheSignInOfAnother() async {
+        let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
+        notifications.signedIn(as: "person", signIn: "s1")
+
+        await notifications.signedOut(of: nil)
+
+        XCTAssertFalse(notifications.isSignedOut)
+        XCTAssertTrue(service.alarmRuns.isEmpty)
+        XCTAssertTrue(service.preferenceRuns.isEmpty)
+    }
+
     @MainActor
     func testARunOfTheEndedSessionIsFinishedBeforeItsRemindersAreRemoved() async throws {
         let (notifications, service, center) = AppNotificationsTests.make(authorized: true)
