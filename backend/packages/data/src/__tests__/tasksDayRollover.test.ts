@@ -17,6 +17,8 @@ import { getSystemTimezone } from "../systemSettings.js";
 import { closeMissedOccurrence } from "../tasks/closeMissedOccurrences.js";
 import { createTasksDayRolloverAction, TASKS_DAY_ROLLOVER_ACTION_ID } from "../tasks/tasksDayRolloverAction.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
+import { newShareOwner } from "../testSupport/projectTransferFixtures.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 import { createSeriesOccurrence } from "../testSupport/taskSeriesFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -372,6 +374,95 @@ async function reopenedSeries(preset: string): Promise<{ old: string; next: stri
   return { old, next, seriesId };
 }
 
+/** Points the helpers of this file at a seeded tenant. */
+async function useTenant(tenantId: string): Promise<void> {
+  tenant = tenantId;
+  cp = createChokePoint(pool);
+  const databases = await inTenant(() => cp.listDatabases());
+  tasksId = databases.find((database) => database.ownerModuleId === "tasks")?.id ?? "";
+  eventsId = databases.find((database) => database.ownerModuleId === "events")?.id ?? "";
+  const zone = await inTenant(() => withTransaction(pool, (client) => getSystemTimezone(client)));
+  today = DateTime.now().setZone(zone).startOf("day");
+  const { rows } = await inTenant(() =>
+    pool.query<{ id: string; project_item_id: string; action_config: Record<string, unknown> }>(
+      "SELECT id, project_item_id, action_config FROM project_heartbeats WHERE action_id = $1",
+      [TASKS_DAY_ROLLOVER_ACTION_ID],
+    ),
+  );
+  if (!rows[0]) throw new Error("The rollover heartbeat was not seeded");
+  heartbeat = { id: rows[0].id, projectItemId: rows[0].project_item_id, config: rows[0].action_config };
+}
+
+type CarriedEdges = Record<"project" | "people" | "files", Array<{ id: string; metadata: Record<string, unknown> }>>;
+
+async function moduleDatabase(moduleId: string): Promise<string> {
+  const database = (await inTenant(() => cp.listDatabases())).find((entry) => entry.ownerModuleId === moduleId);
+  if (!database) throw new Error(`Missing ${moduleId} database`);
+  return database.id;
+}
+
+async function newItem(moduleId: string, properties: Record<string, unknown>): Promise<string> {
+  const databaseId = await moduleDatabase(moduleId);
+  return (await inTenant(() => cp.createItem({ databaseId, properties }))).id;
+}
+
+async function taskProperty(key: string): Promise<string> {
+  const property = (await inTenant(() => cp.listProperties(tasksId))).find((entry) => entry.key === key);
+  if (!property) throw new Error(`Missing Tasks property ${key}`);
+  return property.id;
+}
+
+async function link(taskId: string, edges: CarriedEdges): Promise<void> {
+  for (const [key, targets] of Object.entries(edges)) {
+    const relationPropertyId = await taskProperty(key);
+    for (const { id, metadata } of targets) {
+      await inTenant(() => cp.createRelation({ relationPropertyId, callerItemId: taskId, targetItemId: id, metadata }));
+    }
+  }
+}
+
+/** The stored edges of a task's relations the series carries, in the order of the target ids. */
+async function edgesOf(taskId: string): Promise<CarriedEdges> {
+  const read = async (key: string) => {
+    const definition = await taskProperty(key);
+    const { rows } = await inTenant(() =>
+      pool.query<{ id: string; metadata: Record<string, unknown> }>(
+        `SELECT CASE WHEN r.item_a = $2 THEN r.item_b ELSE r.item_a END AS id, r.metadata
+           FROM item_relations r JOIN relation_definitions d ON d.id = r.relation_definition_id
+          WHERE $1 IN (d.property_id_a, d.property_id_b) AND $2 IN (r.item_a, r.item_b) ORDER BY 1`,
+        [definition, taskId],
+      ),
+    );
+    return rows;
+  };
+  return { project: await read("project"), people: await read("people"), files: await read("files") };
+}
+
+/** A project, two people, one with metadata on its edge, and a file. */
+async function newCarriedEdges(project?: string): Promise<CarriedEdges> {
+  const people = [
+    { id: await newItem("people", { name: "Ada" }), metadata: { role: "plumber" } },
+    { id: await newItem("people", { name: "Bob" }), metadata: {} },
+  ];
+  return {
+    project: [{ id: project ?? (await newItem("projects", { name: "House" })), metadata: {} }],
+    people: people.sort((a, b) => (a.id < b.id ? -1 : 1)),
+    files: [{ id: await newItem("files", { name: "plan.pdf" }), metadata: {} }],
+  };
+}
+
+async function edgeCount(): Promise<number> {
+  const { rows } = await inTenant(() => pool.query<{ count: number }>("SELECT count(*)::int FROM item_relations"));
+  return rows[0]?.count ?? 0;
+}
+
+/** The id of the one live occurrence of the series on `date`. */
+async function occurrenceOn(seriesId: string, date: string): Promise<string> {
+  const found = (await seriesItems(seriesId)).filter((entry) => entry.properties.occurrenceDate === date);
+  expect(found).toHaveLength(1);
+  return found[0]!.id;
+}
+
 describe("the midnight Tasks rollover", () => {
   beforeAll(async () => {
     admin = getTestPool();
@@ -388,22 +479,9 @@ describe("the midnight Tasks rollover", () => {
     const unsafe = rolloverActorDiagnostic();
     if (unsafe) throw unsafe;
     await resetDatabase(admin);
-    tenant = await createTestTenant(admin);
-    await inTenant(() => seedSystem(pool, createViewTypeRegistry()));
-    cp = createChokePoint(pool);
-    const databases = await inTenant(() => cp.listDatabases());
-    tasksId = databases.find((database) => database.ownerModuleId === "tasks")?.id ?? "";
-    eventsId = databases.find((database) => database.ownerModuleId === "events")?.id ?? "";
-    const zone = await inTenant(() => withTransaction(pool, (client) => getSystemTimezone(client)));
-    today = DateTime.now().setZone(zone).startOf("day");
-    const { rows } = await inTenant(() =>
-      pool.query<{ id: string; project_item_id: string; action_config: Record<string, unknown> }>(
-        "SELECT id, project_item_id, action_config FROM project_heartbeats WHERE action_id = $1",
-        [TASKS_DAY_ROLLOVER_ACTION_ID],
-      ),
-    );
-    if (!rows[0]) throw new Error("The rollover heartbeat was not seeded");
-    heartbeat = { id: rows[0].id, projectItemId: rows[0].project_item_id, config: rows[0].action_config };
+    const personal = await createTestTenant(admin);
+    await runInTenant(personal, () => seedSystem(pool, createViewTypeRegistry()));
+    await useTenant(personal);
   });
 
   afterAll(async () => {
@@ -502,6 +580,116 @@ describe("the midnight Tasks rollover", () => {
     const state = await seriesItems(seriesId);
     await run();
     expect(await seriesItems(seriesId)).toEqual(state);
+  });
+
+  describe("the relations of the occurrence it creates", () => {
+    it("are those of the missed occurrence with their metadata, once however often it runs that day", async () => {
+      const edges = await newCarriedEdges();
+      const old = await task({ date: day(-1) });
+      await link(old, edges);
+      const seriesId = await setRecurrence(old, "daily");
+
+      await run();
+
+      const created = await occurrenceOn(seriesId, day(0));
+      expect((await row(old)).properties.status).toBe("missed");
+      expect(await edgesOf(created)).toEqual(edges);
+      expect(await edgesOf(old)).toEqual(edges);
+      const [items, count] = [await seriesItems(seriesId), await edgeCount()];
+      await run();
+      expect(await seriesItems(seriesId)).toEqual(items);
+      expect(await edgeCount()).toBe(count);
+    });
+
+    it("keep the task of a shared project in its subproject", async () => {
+      const owner = await newShareOwner(admin, pool);
+      const { spaceId, projectId } = await createSeededSpace(pool, {
+        ownerUserId: owner.userId,
+        name: "Garden",
+        project: true,
+      });
+      await useTenant(spaceId);
+      const subproject = await newItem("projects", { name: "Beds" });
+      const edges = await newCarriedEdges(subproject);
+      const old = await task({ date: day(-1) });
+      expect((await edgesOf(old)).project).toEqual([{ id: projectId, metadata: {} }]);
+      await link(old, edges);
+      const seriesId = await setRecurrence(old, "daily");
+
+      await run();
+
+      expect((await row(old)).properties.status).toBe("missed");
+      expect(await edgesOf(await occurrenceOn(seriesId, day(0)))).toEqual(edges);
+      expect(await edgesOf(old)).toEqual(edges);
+    });
+
+    it("leave out a person in the trash and keep the others", async () => {
+      const edges = await newCarriedEdges();
+      const old = await task({ date: day(-1) });
+      await link(old, edges);
+      const seriesId = await setRecurrence(old, "daily");
+      const [trashed, kept] = edges.people;
+      if (!trashed || !kept) throw new Error("The fixture has two people");
+      const peopleId = await moduleDatabase("people");
+      await inTenant(() => cp.softDeleteItem(peopleId, trashed.id));
+
+      await run();
+
+      expect(await edgesOf(await occurrenceOn(seriesId, day(0)))).toEqual({ ...edges, people: [kept] });
+    });
+
+    it("are those of the series' later current task when an older open occurrence is closed", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const { old, next: current, seriesId } = await reopenedSeries("daily");
+        const [oldEdges, currentEdges] = [await newCarriedEdges(), await newCarriedEdges()];
+        await link(old, oldEdges);
+        await link(current, currentEdges);
+        vi.setSystemTime(new Date("2026-10-16T10:00:00Z"));
+
+        await run();
+
+        expect((await row(old)).properties.status).toBe("missed");
+        expect((await seriesRow(seriesId))?.item_id).toBe(current);
+        expect(await edgesOf(await occurrenceOn(seriesId, "2026-10-16"))).toEqual(currentEdges);
+        expect(await edgesOf(old)).toEqual(oldEdges);
+        expect(await edgesOf(current)).toEqual(currentEdges);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("are stored with it or not at all: a failed copy leaves the occurrence open and the series on it", async () => {
+      const old = await task({ date: day(-1) });
+      await link(old, await newCarriedEdges());
+      const seriesId = await setRecurrence(old, "daily");
+      const state = async () => ({
+        items: await seriesItems(seriesId),
+        series: await seriesRow(seriesId),
+        edges: await edgeCount(),
+        jobs: await queuedJobs(),
+      });
+      const before = await state();
+      await admin.query(
+        `CREATE FUNCTION test_reject_edge() RETURNS trigger LANGUAGE plpgsql
+           AS $$ BEGIN RAISE EXCEPTION 'injected edge failure'; END $$`,
+      );
+      try {
+        await admin.query(
+          "CREATE TRIGGER test_reject_edge BEFORE INSERT ON item_relations FOR EACH ROW EXECUTE FUNCTION test_reject_edge()",
+        );
+        await expect(run()).rejects.toThrow("injected edge failure");
+      } finally {
+        await admin.query("DROP FUNCTION test_reject_edge() CASCADE");
+      }
+
+      expect(await state()).toEqual(before);
+      expect((await row(old)).properties.status).toBe("notDone");
+      expect(before.series?.item_id).toBe(old);
+
+      await run();
+      expect((await row(old)).properties.status).toBe("missed");
+    });
   });
 
   it("rolls over only the active tenant while another tenant has a due series", async () => {

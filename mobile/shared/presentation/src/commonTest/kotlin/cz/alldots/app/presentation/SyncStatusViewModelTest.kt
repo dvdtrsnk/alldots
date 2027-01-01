@@ -67,6 +67,18 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a page that waits is one change a sign-out deletes and a capture is one that waits`() =
+        runTest(dispatcher) {
+            val vm = SyncStatusViewModel(source)
+            source.status.value = OfflineStatus(offline = false, waiting = 0, failed = 0, lostOnSignOut = 1)
+            runCurrent()
+            assertEquals(SyncStatusState(waiting = 0, known = true, lostOnSignOut = 1), vm.state.value)
+            source.status.value = OfflineStatus(offline = false, waiting = 1, failed = 0, lostOnSignOut = 0)
+            runCurrent()
+            assertEquals(SyncStatusState(waiting = 1, known = true, lostOnSignOut = 0), vm.state.value)
+            vm.close()
+        }
+
     @Test fun `a refused change of an Inbox item keeps why it was refused`() = runTest(dispatcher) {
         val refusals = listOf(InboxItemRefusal.CARD_IN_SPACE, InboxItemRefusal.CARD_ENTERING_SPACE, null)
         source.status.value = OfflineStatus(

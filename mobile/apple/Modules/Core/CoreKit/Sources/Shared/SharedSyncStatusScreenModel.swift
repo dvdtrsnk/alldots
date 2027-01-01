@@ -49,7 +49,8 @@ extension SharedSyncStatusScreenModel {
             waiting: Int(state.waiting),
             failed: Int(state.failed),
             refused: state.refused.map(refused),
-            isKnown: state.known
+            isKnown: state.known,
+            lostOnSignOut: Int(state.lostOnSignOut)
         )
     }
 

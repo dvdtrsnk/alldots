@@ -2360,6 +2360,9 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   the TypeScript recurrence owner and writes `missed` through a status-only handover; an existing latest occurrence is
   reserved `NOWAIT`, and so is the series' current task before an occurrence is created (55P03 rolls back the occurrence for
   retry). The series therefore never leaves a task while a member writes own values on it.
+- An occurrence the nightly close creates takes the `project`, `people` and `files` edges, with their metadata, of the
+  series' current task, as the next occurrence of an advance takes those of the closed task, in the transaction that
+  creates it; an edge to an item in the trash is left out.
 - The advance, the skip and the nightly close pass over the `skipped_dates` of a series, so none of them stores such a
   day. A skipped date is a day that was cancelled, or one whose stored task is in another tenant after its project was
   shared. A series started again has none of its predecessor's.

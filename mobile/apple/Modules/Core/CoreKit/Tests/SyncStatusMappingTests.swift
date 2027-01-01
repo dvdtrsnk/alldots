@@ -11,11 +11,15 @@ final class SyncStatusMappingTests: XCTestCase {
 
     func testTheStateMapsTheOfflineStateAndTheCounts() {
         XCTAssertEqual(
-            Model.state(SharedSDK.SyncStatusState(offline: true, waiting: 3, failed: 2, refused: [], known: true)),
-            SyncStatusState(offline: true, waiting: 3, failed: 2)
+            Model.state(SharedSDK.SyncStatusState(
+                offline: true, waiting: 3, failed: 2, refused: [], known: true, lostOnSignOut: 4
+            )),
+            SyncStatusState(offline: true, waiting: 3, failed: 2, lostOnSignOut: 4)
         )
         XCTAssertEqual(
-            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 0, refused: [], known: false)),
+            Model.state(SharedSDK.SyncStatusState(
+                offline: false, waiting: 0, failed: 0, refused: [], known: false, lostOnSignOut: 0
+            )),
             SyncStatusState(offline: false, waiting: 0, failed: 0, isKnown: false)
         )
     }
@@ -32,7 +36,9 @@ final class SyncStatusMappingTests: XCTestCase {
             text: nil, canRetry: true
         )
         XCTAssertEqual(
-            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 1, refused: [row], known: true)),
+            Model.state(SharedSDK.SyncStatusState(
+                offline: false, waiting: 0, failed: 1, refused: [row], known: true, lostOnSignOut: 0
+            )),
             SyncStatusState(
                 offline: false,
                 waiting: 0,

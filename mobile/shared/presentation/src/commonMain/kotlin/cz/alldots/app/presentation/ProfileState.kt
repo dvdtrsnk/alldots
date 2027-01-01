@@ -38,8 +38,8 @@ data class ProfileFigures(
  * The profile of the signed-in person. The identity is known without the server; [figures] arrive with the summary,
  * whose failure is [failure] and leaves the identity and the sign-out where they are. [name] is the display name of
  * the account, `null` when it has none. [locale] is the language of the
- * account and [locales] the languages the server offers. [unsentChanges] counts the changes the device made that have
- * not reached the server yet, which signing out drops.
+ * account and [locales] the languages the server offers. [unsentChanges] counts what signing out would delete: the
+ * changes in the queue and the pages with a text the server does not hold, not the captures of the Inbox, which stay.
  */
 data class ProfileState(
     val phase: ProfilePhase = ProfilePhase.LOADING,

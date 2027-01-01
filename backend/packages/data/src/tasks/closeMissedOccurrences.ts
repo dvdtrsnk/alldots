@@ -7,6 +7,7 @@ import { TASK_SERIES_WRITER } from "../chokePoint/writerKind.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { copyItemMemberValues } from "../personalValues/memberPropertyValuesStore.js";
 import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
+import { copyCarriedRelationEdges } from "./advanceTaskRecurrenceWithClient.js";
 import { carriedAssignees } from "./carriedAssignees.js";
 import { firstOccurrenceAfter, firstStartOnOrAfter, latestOccurrenceOnOrBefore } from "./nextDueDate.js";
 import {
@@ -21,10 +22,11 @@ import {
  * due occurrence: a fixed series' last rule date on or before `today`, a floating series' `today`. The dates between
  * stay virtual. A date the series skips stores nothing: a fixed series goes back to the last date it does not skip, and
  * while there is none after the open occurrence, or a floating series skips today, that one stays open. A series that
- * has ended leaves its last occurrence open. A created occurrence takes the assignees of the series' current task and,
- * in a space, every member's own values of it, whichever occurrence is closed. The series moves to the created
- * occurrence unless its current task is the occurrence of a date after `today`. Before it creates one it locks the
- * current task with `NOWAIT`: a member may hold that task and wait for this occurrence or the series.
+ * has ended leaves its last occurrence open. A created occurrence takes the assignees of the series' current task, its
+ * `project`, `people` and `files` edges with their metadata, except those to an item in the trash, and, in a space,
+ * every member's own values of it, whichever occurrence is closed. The series moves to the created occurrence unless
+ * its current task is the occurrence of a date after `today`. Before it creates one it locks the current task with
+ * `NOWAIT`: a member may hold that task and wait for this occurrence or the series.
  */
 export async function closeMissedOccurrence(
   client: PoolClient,
@@ -96,6 +98,7 @@ export async function closeMissedOccurrence(
     seriesTask.properties.occurrenceDate > today;
   await rolloverTaskWithClient(client, { databaseId, itemId, status: "missed" });
   if (existing) return;
+  const carriedFrom = seriesTask ?? { id: itemId, properties };
   const template = series.template;
   const previous: unknown = properties.recurrence;
   const preset =
@@ -126,7 +129,7 @@ export async function closeMissedOccurrence(
         alarm: template.alarm,
         flagged: template.flagged,
         description: template.description,
-        ...(await carriedAssignees(client, (seriesTask?.properties ?? properties).assignees)),
+        ...(await carriedAssignees(client, carriedFrom.properties.assignees)),
         status: "notDone",
         date: latest,
         seriesId: properties.seriesId,
@@ -142,4 +145,5 @@ export async function closeMissedOccurrence(
   );
   if (preserveFuture) await copyItemMemberValues(client, { fromItemId: series.itemId, toItemId: created.id });
   else await moveTaskRecurrenceToItem(client, properties.seriesId, created.id, series.itemId);
+  await copyCarriedRelationEdges(client, databaseId, carriedFrom.id, created.id);
 }
