@@ -2,8 +2,10 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.presentation.LoginAction
+import cz.alldots.app.presentation.Microphone
 import cz.alldots.app.presentation.RecorderAction
 import cz.alldots.app.presentation.RecorderPhase
+import cz.alldots.app.presentation.RecorderProblem
 import cz.alldots.app.presentation.RecorderState
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.SessionAction
@@ -39,19 +41,22 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-private const val PROJECT_SPACE = "bbbbbbbb-2222-4222-8222-222222222222"
+internal const val PROJECT_SPACE = "bbbbbbbb-2222-4222-8222-222222222222"
 private const val ROOT_PROJECT = "cccccccc-3333-4333-8333-333333333333"
-private const val EVENT_PAGE = "dddddddd-4444-4444-8444-444444444444"
+internal const val EVENT_PAGE = "dddddddd-4444-4444-8444-444444444444"
+
+/** The page of the event `ev-2`; every other event has [EVENT_PAGE]. */
+internal const val OTHER_EVENT_PAGE = "eeeeeeee-5555-4555-8555-555555555555"
 private const val WAIT_MILLIS = 15_000L
 private const val SETTLE_MILLIS = 200L
 
 /** An upload as the server got it: with whose session, to the shared project or not, and at which event. */
-private data class Arrived(val session: String, val inProject: Boolean, val event: String?, val bytes: String)
+internal data class Arrived(val session: String, val inProject: Boolean, val event: String?, val bytes: String)
 
 private val CREATED: suspend () -> HttpStatusCode = { HttpStatusCode.Created }
 
 /** A shared project `ann` and `bob` may write in, and the own things of each. Each sign-in makes a new token. */
-private class PeopleServer {
+internal class PeopleServer {
     val arrived = CopyOnWriteArrayList<Arrived>()
     val roles = ConcurrentHashMap(mapOf("ann" to "editor", "bob" to "editor"))
     private val tokens = AtomicInteger()
@@ -62,6 +67,9 @@ private class PeopleServer {
 
     /** Whether the list of spaces cannot be read. */
     @Volatile var spacesFail = false
+
+    /** Whether the person is no member of the shared project any more. */
+    @Volatile var projectGone = false
 
     /** Runs before the page of an event is answered. */
     @Volatile var page: suspend () -> Unit = {}
@@ -93,7 +101,7 @@ private class PeopleServer {
     private suspend fun ApplicationCall.answerSpaces(person: String) {
         val space = """{"id":"$PROJECT_SPACE","role":"${roles[person]}","timezone":"UTC","locale":"en",""" +
             """"project":{"id":"$ROOT_PROJECT","name":"Root"}}"""
-        if (spacesFail) json("{}", HttpStatusCode.InternalServerError) else json("""{"spaces":[$space]}""")
+        if (spacesFail) json("{}", HttpStatusCode.InternalServerError) else json("""{"spaces":[${if (projectGone) "" else space}]}""")
     }
 
     private suspend fun ApplicationCall.answer() {
@@ -111,9 +119,10 @@ private class PeopleServer {
             path == "/api/auth/session" -> json("""{"user":${user(person)}}""")
             path == "/api/auth/logout" -> json("{}")
             path == "/api/spaces" -> answerSpaces(person)
+            projectGone && path != asked -> json("{}", HttpStatusCode.NotFound)
             path.startsWith("/api/events/pages/") -> {
                 page()
-                json("""{"eventId":"$EVENT_PAGE"}""")
+                json("""{"eventId":"${if (path.endsWith("ev-2")) OTHER_EVENT_PAGE else EVENT_PAGE}"}""")
             }
             path == "/api/recordings" -> {
                 arrived += Arrived(token, path != asked, request.headers["X-Event-Id"], bytes)
@@ -158,7 +167,7 @@ class RecordingPersonLiveSDKTest {
         val server = PeopleServer().also { server -> closers += { server.stop() } }
         val storage = InMemorySessionStorage()
         val data: File = Files.createTempDirectory("alldots-data").toFile()
-        private val files: File = Files.createTempDirectory("alldots-takes").toFile()
+        private val microphone = Microphone(FileRecorder(Files.createTempDirectory("alldots-takes").toFile()))
         private val front = window()
         private val behind = window()
         private val session = front.sessionViewModel().also { closers += { main { it.close() } } }
@@ -167,7 +176,7 @@ class RecordingPersonLiveSDKTest {
 
         private fun window() = HomeSDK(
             sessionStorage = storage,
-            recorder = FileRecorder(files),
+            microphone = microphone,
             dataDirectory = data.path,
             previewServerUrl = { server.url },
         )
@@ -195,10 +204,11 @@ class RecordingPersonLiveSDKTest {
             main { list.close() }
         }
 
-        suspend fun recorder(made: MadeAt): RecorderViewModel {
+        suspend fun recorder(made: MadeAt, inFront: Boolean = false): RecorderViewModel {
+            val window = if (inFront) front else behind
             val screen = main {
-                val space = if (made.inProject) behind.space(PROJECT_SPACE) else null
-                space?.recorderViewModel(made.event) ?: behind.recordings.recorderViewModel(made.event)
+                val space = if (made.inProject) window.space(PROJECT_SPACE) else null
+                space?.recorderViewModel(made.event) ?: window.recordings.recorderViewModel(made.event)
             }
             closers += { main { screen.close() } }
             // The role is read before anything is recorded.
@@ -252,6 +262,30 @@ class RecordingPersonLiveSDKTest {
         screen.saysItIsKept("$made")
         delay(SETTLE_MILLIS)
         assertEquals(emptyList(), server.arrived.toList(), "$made")
+        reachesAnn("$made")
+    }
+
+    @Test fun `the next person waits for the recording of the one before and each has their own`() = each { made ->
+        signIn("ann")
+        val first = recorder(made)
+        first.start()
+        val bob = signIn("bob")
+        val others = listOf(recorder(MadeAt.AT_EVENT), recorder(MadeAt.AT_EVENT, inFront = true))
+        for (other in others) {
+            other.start()
+            assertEquals(RecorderProblem.ANOTHER_RECORDING, other.state.value.problem, "$made")
+            assertEquals(RecorderPhase.RECORDING, first.state.value.phase, "$made")
+        }
+        main { first.onAction(RecorderAction.Stop) }
+        first.saysItIsKept("$made")
+        for (other in others) {
+            main { other.onAction(RecorderAction.Retry) }
+            assertEquals(RecorderPhase.RECORDING, other.state.value.phase, "$made")
+            main { other.onAction(RecorderAction.Stop) }
+            until({ "$made sent ${other.state.value}" }) { other.state.value == RecorderState() }
+        }
+        val sent = listOf("audio-2", "audio-3").map { Arrived(bob, false, EVENT_PAGE, it) }
+        assertEquals(sent, server.arrived.toList(), "$made")
         reachesAnn("$made")
     }
 

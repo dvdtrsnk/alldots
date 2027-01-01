@@ -91,7 +91,7 @@ class RecorderPersonTest : MainDispatcherTest() {
         val recorder = LoggedRecorder()
         var page: suspend () -> RepositoryResult<String> = { RepositoryResult.Content("page") }
         val screen = RecorderViewModel(
-            event, recorder, server, { heldBack() ?: page() }, TestDevice::signIn,
+            event, Microphone(recorder), server, { heldBack() ?: page() }, TestDevice::signIn,
             access = access.takeIf { place == Place.SPACE },
             takes = takes.takeIf { place == Place.SPACE },
             ownKeeper = takes.takeIf { place == Place.OWN },
@@ -435,15 +435,24 @@ class RecorderPersonTest : MainDispatcherTest() {
         window.screen.close()
     }
 
-    @Test fun `a recording that began with nobody signed in is sent for nobody`() = eachPlace { place ->
+    @Test fun `with nobody signed in no recording begins and no file is taken`() = eachPlace { place ->
         TestDevice.signedIn = null
         val window = window(place)
         window.act(RecorderAction.Start)
+        assertEquals(listOf("permission"), window.recorder.log, "$place")
+        assertEquals(RecorderProblem.START_FAILED, window.state.problem, "$place")
+        window.act(RecorderAction.Discard, RecorderAction.Import("/tmp/a.m4a"))
+        assertEquals(listOf("permission"), window.recorder.log, "$place")
+        assertEquals(RecorderProblem.IMPORT_FAILED, window.state.problem, "$place")
+        window.recorder.allowed = false
+        window.act(RecorderAction.Discard, RecorderAction.Start)
+        assertEquals(RecorderProblem.PERMISSION_DENIED, window.state.problem, "$place: asked before who is signed in")
+
+        window.recorder.allowed = true
         TestDevice.signedIn = "me"
-        window.act(RecorderAction.Stop)
+        window.act(RecorderAction.Retry, RecorderAction.Stop)
         runCurrent()
-        assertEquals(emptyList<String>(), window.server.sent, "$place")
-        assertEquals(RecorderPhase.FAILED, window.state.phase, "$place")
+        assertEquals(listOf("me page"), window.server.sent, "$place")
         window.screen.close()
     }
 
@@ -471,7 +480,7 @@ class RecorderPersonTest : MainDispatcherTest() {
                 var reads = true
                 val takes = NamedTakes()
                 val screen = RecorderViewModel(
-                    null, LoggedRecorder(), AccountedRecordings(ok), { error("not used") },
+                    null, Microphone(LoggedRecorder()), AccountedRecordings(ok), { error("not used") },
                     {
                         val account = session
                         SignedInPerson(account) { if (reads) account else awaitCancellation() }
@@ -494,7 +503,7 @@ class RecorderPersonTest : MainDispatcherTest() {
         val server = AccountedRecordings(ok)
         val takes = NamedTakes()
         val screen = RecorderViewModel(
-            null, LoggedRecorder(), server, { error("not used") },
+            null, Microphone(LoggedRecorder()), server, { error("not used") },
             {
                 SignedInPerson("me") {
                     ready.await()

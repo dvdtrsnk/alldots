@@ -41,7 +41,7 @@ public final class SharedAppBlockingPauses: AppPauseBackend {
             SharedSDK.HomeSDK(
                 sessionStorage: KeychainSessionStorage(),
                 device: DeviceIdentity.current(),
-                recorder: SharedSDK.UnavailableAudioRecorder(),
+                microphone: SharedSDK.Microphone(device: SharedSDK.UnavailableAudioRecorder()),
                 player: SharedSDK.UnavailableAudioPlayer(),
                 pushSubscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
                 cacheDirectory: nil,

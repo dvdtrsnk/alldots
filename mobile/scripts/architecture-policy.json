@@ -1836,6 +1836,7 @@
         "recorder.leave.discard",
         "recorder.problem.permissionDenied",
         "recorder.problem.startFailed",
+        "recorder.problem.anotherRecording",
         "recorder.problem.captureFailed",
         "recorder.problem.importFailed",
         "transcript.speakerMenu.title",

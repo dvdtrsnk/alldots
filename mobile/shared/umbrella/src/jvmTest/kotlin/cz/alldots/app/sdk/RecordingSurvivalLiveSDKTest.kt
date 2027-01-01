@@ -4,6 +4,7 @@ import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.presentation.Microphone
 import cz.alldots.app.presentation.RecorderAction
 import cz.alldots.app.presentation.RecorderPhase
 import cz.alldots.app.presentation.RecorderState
@@ -171,18 +172,36 @@ private class SurvivalServer {
     }
 }
 
-/** A microphone that writes real files into [folder], each with its own bytes. */
+/** A microphone that writes real files into [folder], each with its own bytes; the `var`s script what it answers. */
 internal class FileRecorder(private val folder: File) : AudioRecorder {
     private var open: File? = null
     private var takes = 0
+
+    /** Whether the person answers at once, with [allowed]; the questions that wait are in [waiting]. */
+    var answers = true
+    var allowed = true
+    val waiting = mutableListOf<(Boolean) -> Unit>()
+
+    var starts = true
+    var leavesFile = true
+
+    /** How often the microphone was opened, and how many files were taken from outside. */
+    var opened = 0
+        private set
+    var imported = 0
+        private set
 
     private fun newFile(): File = File(folder, "take-${++takes}.m4a").apply { writeText("audio-$takes") }
 
     private fun captured(file: File) = CapturedAudio(file.path, file.name, "audio/mp4", RECORDED_AT, 3)
 
-    override fun requestPermission(answer: (Boolean) -> Unit) = answer(true)
+    override fun requestPermission(answer: (Boolean) -> Unit) {
+        if (answers) answer(allowed) else waiting += answer
+    }
 
     override fun start(): Boolean {
+        if (!starts || open != null) return false
+        opened += 1
         open = newFile()
         return true
     }
@@ -193,7 +212,7 @@ internal class FileRecorder(private val folder: File) : AudioRecorder {
 
     override fun stop(): CapturedAudio? = open?.let { file ->
         open = null
-        captured(file)
+        captured(file).takeIf { leavesFile }
     }
 
     override fun cancel() {
@@ -210,6 +229,7 @@ internal class FileRecorder(private val folder: File) : AudioRecorder {
     override fun level(): Float = 0f
 
     override fun importFile(path: String): CapturedAudio? {
+        imported += 1
         val copy = newFile()
         File(path).copyTo(copy, overwrite = true)
         return captured(copy)
@@ -225,7 +245,7 @@ private class App(
         InMemorySessionStorage().apply { save(StoredSession(server.url, TOKEN)) },
 ) {
     val recorder = FileRecorder(takes)
-    val sdk = HomeSDK(sessionStorage = storage, recorder = recorder, dataDirectory = data.path)
+    val sdk = HomeSDK(sessionStorage = storage, microphone = Microphone(recorder), dataDirectory = data.path)
     lateinit var session: SessionViewModel
 
     suspend fun signIn(): App {

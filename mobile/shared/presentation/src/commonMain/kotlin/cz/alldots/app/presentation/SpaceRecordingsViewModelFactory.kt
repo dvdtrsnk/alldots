@@ -1,6 +1,5 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.ItemMoveRepository
@@ -28,13 +27,13 @@ import kotlin.native.HiddenFromObjC
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
-@Suppress("LongParameterList") // Each repository the space's screens read and the device's microphone and speaker.
+@Suppress("LongParameterList") // Each repository the space's screens read and the process's microphone and the speaker.
 class SpaceRecordingsViewModelFactory(
     private val recordings: RecordingsRepository,
     private val transcripts: TranscriptRepository,
     private val meetings: MeetingRepository,
     private val details: ItemRepository,
-    private val recorder: AudioRecorder,
+    private val microphone: Microphone,
     private val seats: PlayerSeats,
     private val changes: Flow<Unit>,
     private val access: SpaceAccess,
@@ -54,7 +53,7 @@ class SpaceRecordingsViewModelFactory(
     fun recorderViewModel(eventId: String?): RecorderViewModel =
         RecorderViewModel(
             eventId,
-            recorder,
+            microphone,
             recordings,
             meetings::page,
             signedIn,

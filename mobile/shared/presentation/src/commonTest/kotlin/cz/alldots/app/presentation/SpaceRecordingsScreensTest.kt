@@ -99,6 +99,7 @@ internal object NoEvents : ItemRepository {
 @OptIn(ExperimentalCoroutinesApi::class)
 class SpaceRecordingsScreensTest : MainDispatcherTest() {
     private val recorder = LoggedRecorder()
+    private val microphone = Microphone(recorder)
     private val player = LoggedPlayer()
     private val seats = PlayerSeats(player)
     private val uploads = UploadingRecordings(listOf({ RepositoryResult.Content(Unit) }))
@@ -109,7 +110,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
         takes: SpaceTakes? = null,
         recordings: RecordingsRepository = uploads,
     ) = SpaceRecordingsViewModelFactory(
-        recordings, transcripts, NoMeetings, NoEvents, recorder, seats, MutableSharedFlow(), access, TestDevice::signIn,
+        recordings, transcripts, NoMeetings, NoEvents, microphone, seats, MutableSharedFlow(), access, TestDevice::signIn,
         takes = takes?.let { { it } },
     )
 
@@ -469,7 +470,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
         val repository = UploadingRecordings(answers.toList())
         val pages = CallScript(listOf(page))
         val signedIn = TestDevice::signIn
-        return RecorderViewModel(event, recorder, repository, { pages.next() }, signedIn, access, takes) to repository
+        return RecorderViewModel(event, microphone, repository, { pages.next() }, signedIn, access, takes) to repository
     }
 
     private fun TestScope.record(vm: RecorderViewModel) {
@@ -653,7 +654,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
 
     @Test fun `a transcript of a space and a personal one take turns on the one speaker`() = runTest(dispatcher) {
         val signedIn = TestDevice::signIn
-        val own = RecordingsViewModelFactory(uploads, transcripts, NoMeetings, NoEvents, recorder, seats, signedIn)
+        val own = RecordingsViewModelFactory(uploads, transcripts, NoMeetings, NoEvents, microphone, seats, signedIn)
             .transcriptViewModel("tr-2")
         runCurrent()
         own.onAction(TranscriptAction.Player.TogglePlay)

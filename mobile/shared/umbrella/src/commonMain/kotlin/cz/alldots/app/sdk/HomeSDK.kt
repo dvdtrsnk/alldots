@@ -2,7 +2,6 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.core.AppPlatform
 import cz.alldots.app.core.AudioPlayer
-import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.DeviceInfo
 import cz.alldots.app.core.InMemoryPushSubscriptionStorage
 import cz.alldots.app.core.InMemoryServerEnvironmentStorage
@@ -97,6 +96,7 @@ import cz.alldots.app.presentation.InviteeViewModelFactory
 import cz.alldots.app.presentation.ItemDetailsViewModel
 import cz.alldots.app.presentation.ItemViewModel
 import cz.alldots.app.presentation.LoginViewModel
+import cz.alldots.app.presentation.Microphone
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.PlayerSeats
@@ -141,8 +141,9 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * empties it as well. The window reads that set ahead of its screens ([OfflineWarmup]) when it starts with a session
  * and when the connection comes back. `null` keeps nothing and every request goes to the server
  * (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md).
- * [device] is recorded by the server at sign-in. [recorder] and [player] are the device's
- * microphone and speaker; the defaults have neither. [pushSubscriptions] holds the id of this device's push
+ * [device] is recorded by the server at sign-in. [microphone] is the one owner of the
+ * device's microphone, the same object for every SDK of the process, and [player] the speaker; the defaults have
+ * neither. [pushSubscriptions] holds the id of this device's push
  * subscription, which [DevicePushSDK] registers; signing out revokes it before the server ends the session. [wake]
  * and [sleepAlarms] are the process's wake missions and sleep alarm sync of that [DevicePushSDK], which the sleep
  * screens of every window share; [debugAlarms] are the alarms of the debug tool, which ring through the same device
@@ -162,7 +163,7 @@ class HomeSDK(
     sessionStorage: SessionStorage = InMemorySessionStorage(),
     device: DeviceInfo =
         DeviceInfo(AppPlatform.IOS, "00000000-0000-4000-8000-000000000000", "Device", "iphone", "0", "0"),
-    private val recorder: AudioRecorder = UnavailableAudioRecorder(),
+    private val microphone: Microphone = Microphone(UnavailableAudioRecorder()),
     player: AudioPlayer = UnavailableAudioPlayer(),
     pushSubscriptions: PushSubscriptionStorage = InMemoryPushSubscriptionStorage(),
     cacheDirectory: String? = null,
@@ -314,7 +315,7 @@ class HomeSDK(
                 undo,
                 lostSpaces,
                 calendarChanges,
-                recorder,
+                microphone,
                 playerSeats,
                 spaceZones,
                 shared,
@@ -550,7 +551,7 @@ class HomeSDK(
     val recordings: RecordingsSDK = RecordingsSDK.create(
         auth.api,
         work.details,
-        recorder,
+        microphone,
         playerSeats,
         shared,
         syncChanges,

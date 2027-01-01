@@ -14,14 +14,18 @@ class CapturedAudio(
 
 /**
  * The microphone of the device and the file it writes, the one thing about recording that is not decided in Kotlin.
- * The native app implements it with the platform's audio framework; every call comes on the main thread. The state
- * machine (when to ask, when to upload, what a failure leaves behind) is `RecorderViewModel`.
+ * The native app implements it with the platform's audio framework; every call comes on the main thread. Its one
+ * caller is `Microphone`, which gives each recording to the recorder that began it. The state machine (when to ask,
+ * when to upload, what a failure leaves behind) is `RecorderViewModel`.
  */
 interface AudioRecorder {
     /** Asks for the microphone when the person was never asked; [answer] is whether recording is allowed. */
     fun requestPermission(answer: (Boolean) -> Unit)
 
-    /** Starts a new recording; `false` when the device could not start one. */
+    /**
+     * Starts a new recording; `false` when the device could not start one, or while one is open or paused, which goes
+     * on untouched.
+     */
     fun start(): Boolean
 
     fun pause()

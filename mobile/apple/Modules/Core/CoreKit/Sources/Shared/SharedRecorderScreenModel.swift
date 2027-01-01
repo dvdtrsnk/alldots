@@ -74,6 +74,7 @@ extension SharedRecorderScreenModel {
         switch problem {
         case .permissionDenied: .permissionDenied
         case .startFailed: .startFailed
+        case .anotherRecording: .anotherRecording
         case .captureFailed: .captureFailed
         case .importFailed: .importFailed
         case .uploadFailed: .uploadFailed

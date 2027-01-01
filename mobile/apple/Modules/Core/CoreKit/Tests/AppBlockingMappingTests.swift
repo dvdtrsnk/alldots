@@ -166,7 +166,7 @@ final class AppBlockingMappingTests: XCTestCase {
         SharedSDK.HomeSDK(
             sessionStorage: SharedSDK.InMemorySessionStorage(),
             device: DeviceIdentity.current(),
-            recorder: SharedSDK.UnavailableAudioRecorder(),
+            microphone: SharedSDK.Microphone(device: SharedSDK.UnavailableAudioRecorder()),
             player: SharedSDK.UnavailableAudioPlayer(),
             pushSubscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
             cacheDirectory: nil,
