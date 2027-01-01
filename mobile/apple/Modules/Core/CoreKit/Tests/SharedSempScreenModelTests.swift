@@ -68,9 +68,9 @@ final class SharedSempScreenModelTests: XCTestCase {
     }
 
     func testAnObjectDroppedOnTheBubbleIsStagedAndShownByTheThreadOfTheSameWindow() async {
-        let factory = isolatedFactory()
-        let bubble = factory.makeSempBubble()
-        let thread = factory.makeSempThread(start: .new, threadId: nil, inboxItemId: nil, title: nil, meta: nil)
+        let semp = signedInHome().semp
+        let bubble = SharedSempBubbleScreenModel(semp.bubbleViewModel())
+        let thread = newThread(semp)
 
         bubble.send(.drop(SempTarget(kind: .task, title: "Send invoice", itemId: "i1", databaseId: "d1")))
 
@@ -78,16 +78,9 @@ final class SharedSempScreenModelTests: XCTestCase {
         XCTAssertTrue(staged)
         let toast = await wait(bubble) { $0.toast == .added && $0.attachments == 1 }
         XCTAssertTrue(toast)
-        let other = isolatedFactory().makeSempThread(
-            start: .new,
-            threadId: nil,
-            inboxItemId: nil,
-            title: nil,
-            meta: nil
-        )
+        let other = newThread(signedInHome().semp)
         XCTAssertEqual(other.state.attachments, [], "Another window does not see what this window staged")
-        let sibling = factory.forWindow()
-            .makeSempThread(start: .new, threadId: nil, inboxItemId: nil, title: nil, meta: nil)
+        let sibling = newThread(semp.forWindow())
         XCTAssertEqual(sibling.state.attachments, [], "Nor does another window over the same data")
     }
 
@@ -141,6 +134,14 @@ final class SharedSempScreenModelTests: XCTestCase {
         XCTAssertFalse(lease.isClosed)
         model = nil
         XCTAssertTrue(lease.isClosed)
+    }
+
+    // MARK: - Helpers
+    private func newThread(_ semp: SharedSDK.SempSDK) -> SharedSempThreadScreenModel {
+        let start = SempThreadStart.new
+        return SharedSempThreadScreenModel(
+            semp.threadViewModel(start: start.shared, threadId: nil, inboxItemId: nil, title: nil, meta: nil)
+        )
     }
 
     // MARK: - Waiting

@@ -14,6 +14,7 @@ import cz.alldots.app.domain.SempReverts
 import cz.alldots.app.domain.SempSendRequest
 import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SendSempMessage
+import cz.alldots.app.domain.WrittenForKey
 import cz.alldots.app.domain.sempMessageRefs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -30,7 +31,7 @@ private const val FILES_DATABASE_KEY = "files"
 internal class SempThreadSender(
     private val store: SempThreadStore,
     private val loader: SempThreadLoader,
-    private val session: SempSession,
+    private val session: SempScreenSession,
     private val inboxItemId: String?,
     private val cases: SempSendCases,
 ) {
@@ -48,15 +49,16 @@ internal class SempThreadSender(
 
     /** The message as it would go now, or `null` when it cannot. */
     private fun outgoing(text: String, mentions: List<SempDraftMention>): SempLocalMessage? {
+        // The sign-in may have ended in another window, which nothing has told this chat yet.
+        val kept = session.value.also(store::take)
         val data = store.data
         val chat = data.type == SempThreadType.CHAT
         val files = if (chat) data.files else emptyList()
         val uploaded = files.mapNotNull { file -> file.upload?.let { file to it } }
-        val attachments = if (chat) data.attachments else emptyList()
+        val staged = if (chat) kept.staged else emptyList()
         val empty = text.isBlank() && !data.hasSendables
         if (empty || data.sendBlocked) return null
-        val keys = attachments.map { it.key }.toSet()
-        val refs = session.refs().filter { "${it.kind}:${it.id}" in keys } +
+        val refs = staged.map { it.ref } +
             uploaded.map { (_, upload) -> SempRefInput(SempRefKind.ITEM, upload.itemId, upload.databaseId) }
         // Only a chat takes objects.
         val named = if (chat) mentions else emptyList()
@@ -66,7 +68,7 @@ internal class SempThreadSender(
                 SempChip(SempTargetKind.FILE, file.name, true, upload.itemId, FILES_DATABASE_KEY)
             }
             localMessage("local-${counter++}", SempMentionText.encode(text, mentions.map { it.toSpan() }), fitting)
-                .copy(attachments = attachments, files = chips)
+                .copy(attachments = staged.map { it.attachment }, files = chips)
         }
     }
 
@@ -105,6 +107,11 @@ internal class SempThreadSender(
         }
         jobs[local.id]?.cancel()
         jobs[local.id] = store.scope.launch {
+            // A chat that sent no request yet would send the staged references for whoever is signed in.
+            val signIn = session.signIn
+            if (signIn != null && local.attachments.isNotEmpty()) {
+                currentCoroutineContext()[WrittenForKey]?.admits(signIn)
+            }
             val threadId = store.data.threadId
             val request = SempSendRequest(
                 threadId = threadId,

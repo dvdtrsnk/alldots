@@ -51,12 +51,12 @@ class OverviewSDKTest {
 
     @Test fun `the recent searches of one SDK outlive the search overlay and are not shared with another SDK`() =
         runTest(dispatcher) {
-            val sdk = HomeSDK()
+            val sdk = HomeSDK(sessionStorage = signedIn())
             val first = sdk.searchViewModel()
             first.onAction(SearchAction.Submit("faktura"))
             first.close()
             val second = sdk.searchViewModel()
-            val other = HomeSDK().searchViewModel()
+            val other = HomeSDK(sessionStorage = signedIn()).searchViewModel()
             assertEquals(listOf("faktura"), second.state.value.recents)
             assertEquals(emptyList<String>(), other.state.value.recents)
             second.close()

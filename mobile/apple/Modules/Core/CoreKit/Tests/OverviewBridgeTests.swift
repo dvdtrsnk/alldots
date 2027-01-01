@@ -78,7 +78,7 @@ final class OverviewBridgeTests: XCTestCase {
     // MARK: - Search
     @MainActor
     func testSearchStartsOnTheRecentSearchesAndRemembersASubmittedText() async {
-        let model = isolatedFactory().makeSearch()
+        let model = SharedSearchScreenModel(signedInHome().searchViewModel())
         XCTAssertEqual(model.state, SearchState())
         model.send(.submit("faktura"))
         XCTAssertEqual(model.state.recents, ["faktura"])

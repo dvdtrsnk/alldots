@@ -7,6 +7,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApprovalExecution
 import cz.alldots.app.domain.SempApprovalStatus
 import cz.alldots.app.domain.SempMessageStatus
+import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempStatusSummary
 import cz.alldots.app.domain.SempStepApproval
 import cz.alldots.app.domain.SempStepStatus
@@ -17,6 +18,8 @@ import cz.alldots.app.domain.SempTickHeader
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -37,7 +40,7 @@ private const val T3 = "2026-10-21T13:25:00.000000Z"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SempThreadViewModelTest : MainDispatcherTest() {
-    private val session = SempSession()
+    private val session = sempSession()
 
     private fun thread(
         chats: FakeSempRepository,
@@ -173,7 +176,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             chats.sendGate = CompletableDeferred()
             val vm = thread(chats, SempThreadStart.NEW)
             runCurrent()
-            session.stage(SempTarget(SempTargetKind.TASK, "Send invoice", null, "i1", "d1", null, null))
+            session.opened().stage(SempTarget(SempTargetKind.TASK, "Send invoice", null, "i1", "d1", null, null))
             runCurrent()
             assertEquals(1, vm.state.value.attachments.size)
 
@@ -654,7 +657,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
     @Test fun `a staged object can be taken back and a closed thread ignores actions`() = runTest(dispatcher) {
         val vm = thread(chatWith(sempUser("u1", "Hi", T1)))
         runCurrent()
-        session.stage(SempTarget(SempTargetKind.TASK, "Send invoice", null, "i1", "d1", null, null))
+        session.opened().stage(SempTarget(SempTargetKind.TASK, "Send invoice", null, "i1", "d1", null, null))
         runCurrent()
         val key = vm.state.value.attachments.single().key
 
@@ -704,4 +707,105 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         assertEquals(SempThreadPhase.LOADING, vm.state.value.phase)
         assertTrue(vm.state.value.entries.isEmpty())
     }
+
+    private val invoice = SempTarget(SempTargetKind.TASK, "Send invoice", null, "i1", "d1", null, null)
+
+    @Test fun `an open chat shows no staged object and no closed notice once the session ended`() =
+        runTest(dispatcher) {
+            val ended = MutableSharedFlow<Unit>()
+            val window = sempSession(ended)
+            val banner = SempStatusSummary(1, "p1", "Semp is out of money", "")
+            val factory = sempFactory(
+                status = FakeSempStatusRepository(summaryAnswer = RepositoryResult.Content(banner)),
+                session = window,
+            )
+            fun chat() = factory.threadViewModel(SempThreadStart.LATEST, null, null, null, null)
+            val former = chat()
+            runCurrent()
+            window.opened().stage(invoice)
+            former.onAction(SempThreadAction.Dismiss.Notice)
+            runCurrent()
+            assertEquals(listOf("Send invoice"), former.state.value.attachments.map { it.title })
+            assertNull(former.state.value.notice)
+
+            for (next in listOf(null, "me-again")) {
+                TestDevice.signedIn = next
+                ended.emit(Unit)
+                runCurrent()
+                assertEquals(emptyList(), former.state.value.attachments, "$next")
+                assertEquals("p1", former.state.value.notice?.id, "$next")
+            }
+            val own = chat()
+            runCurrent()
+            assertEquals(emptyList(), own.state.value.attachments)
+            assertEquals("p1", own.state.value.notice?.id)
+            listOf(former, own).forEach { it.close() }
+        }
+
+    @Test fun `a chat that was not told of the end sends no reference staged before it`() = runTest(dispatcher) {
+        val chats = chatWith(sempUser("m1", "Hi", T1))
+        chats.sendAnswers += sempReceipt()
+        val vm = thread(chats, SempThreadStart.NEW)
+        runCurrent()
+        session.opened().stage(invoice)
+        runCurrent()
+        assertTrue(vm.state.value.hasSendables)
+
+        TestDevice.signedIn = "other"
+        vm.onAction(SempThreadAction.Send(""))
+        vm.onAction(SempThreadAction.Send("Move it"))
+        runCurrent()
+
+        assertEquals(listOf("Move it" to emptyList<SempRefInput>()), chats.sent.map { it.text to it.context })
+        assertEquals(emptyList(), vm.state.value.attachments)
+        vm.close()
+    }
+
+    @Test fun `a message with a staged reference that met the end of the session is not sent for the next person`() =
+        runTest(dispatcher) {
+            val chats = chatWith(sempUser("m1", "Hi", T1))
+            chats.sendAnswers += sempReceipt()
+            var ends = false
+            // The session ends between the press and the request.
+            val window = SempSession({ TestDevice.signedIn.also { if (ends) TestDevice.signedIn = null } }, emptyFlow<Unit>())
+            val vm = sempFactory(chats, session = window)
+                .threadViewModel(SempThreadStart.NEW, null, null, null, null)
+            runCurrent()
+            window.opened().stage(invoice)
+            runCurrent()
+            ends = true
+            vm.onAction(SempThreadAction.Send("Move it"))
+            runCurrent()
+            val failed = vm.state.value.entries.single()
+            assertEquals(SempDelivery.FAILED, failed.delivery)
+            assertEquals(listOf("Send invoice"), failed.chips.map { it.title })
+
+            ends = false
+            TestDevice.signedIn = "other"
+            vm.onAction(SempThreadAction.ResolveUnsent(failed.id, retry = true))
+            runCurrent()
+
+            assertEquals(emptyList(), chats.sent)
+            vm.close()
+        }
+
+    @Test fun `a message of the former person that arrives late leaves what the next one staged`() =
+        runTest(dispatcher) {
+            val chats = chatWith(sempUser("m1", "Hi", T1))
+            chats.sendAnswers += sempReceipt()
+            chats.sendGate = CompletableDeferred()
+            val vm = thread(chats, SempThreadStart.NEW)
+            runCurrent()
+            session.opened().stage(invoice)
+            vm.onAction(SempThreadAction.Send("Move it"))
+            runCurrent()
+
+            TestDevice.signedIn = "other"
+            session.opened().stage(invoice)
+            chats.sendGate?.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf(sempRefItem()), session.refs())
+            vm.close()
+        }
 }

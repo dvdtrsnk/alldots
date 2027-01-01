@@ -407,11 +407,11 @@ class HomeSDK(
         },
     )
 
-    // The overview and its search; the recent searches live as long as this SDK, that is, as long as the window.
+    // The overview and its search; the recent searches are those of the window, for one sign-in.
     private val overviewViewModels = OverviewViewModelFactory(
         LoadOverview(overviewRepository),
         searchEverywhere,
-        InMemoryRecentSearches(),
+        InMemoryRecentSearches(auth.api::account, auth.status),
         auth,
         sharedChanges,
         auth.api.enabledAppModules,
@@ -542,6 +542,7 @@ class HomeSDK(
         { spaceId -> space(spaceId).approvals },
         shared,
         { spaceId -> space(spaceId).api },
+        auth.status,
         changeMarks = changeMarks,
     )
 

@@ -704,13 +704,19 @@ fun sempThreadRow(id: String, kind: SempThreadKind = SempThreadKind.CHAT, title:
 
 fun sempRefItem(id: String = "i1") = SempRefInput(SempRefKind.ITEM, id, "d1")
 
+/** What the bubble and the chats of a window share, for the one signed in on [TestDevice]. */
+fun sempSession(sessionChanges: Flow<*> = emptyFlow<Unit>()) = SempSession({ TestDevice.signedIn }, sessionChanges)
+
+/** The references of what is staged now. */
+fun SempSession.refs(): List<SempRefInput> = opened().value.staged.map { it.ref }
+
 fun sempFactory(
     chats: FakeSempRepository = FakeSempRepository(),
     status: FakeSempStatusRepository = FakeSempStatusRepository(),
     runs: FakeSempRunRepository = FakeSempRunRepository(),
     approvals: FakeSempApprovalRepository = FakeSempApprovalRepository(),
     agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
-    session: SempSession = SempSession(),
+    session: SempSession = sempSession(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     changes: Flow<Unit> = emptyFlow(),
     spaces: FakeSempSpaces = FakeSempSpaces(),

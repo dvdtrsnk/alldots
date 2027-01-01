@@ -24,7 +24,8 @@ private const val DEBOUNCE_MILLIS = 250L
 
 /**
  * The search overlay. A newer text or scope supersedes the search before it, so a late answer never replaces a newer
- * one; the recent searches live in [recents], which the app scene shares between the overlays it opens.
+ * one; the recent searches live in [recents], which the overlays of a window share and which are empty once the sign-in
+ * this one was opened in ended.
  */
 class SearchViewModel internal constructor(
     private val search: SearchEverywhere,
@@ -37,6 +38,7 @@ class SearchViewModel internal constructor(
     private var unavailable = emptyList<Space>()
 
     init {
+        viewModelScope.launch { recents.lists.collect { list -> update { it.copy(recents = list) } } }
         viewModelScope.launch {
             lostSpaces.collect { spaceId ->
                 unavailable = unavailable.filterNot { it.id == spaceId }

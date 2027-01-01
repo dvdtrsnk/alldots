@@ -108,6 +108,12 @@ internal class TwoPeopleServer {
     /** Requests the server answers with an error of its own, without doing them. */
     @Volatile var failing: Regex? = null
 
+    /** The body of each new chat with Semp, with whose session it came. */
+    val messages = CopyOnWriteArrayList<Pair<String?, String>>()
+
+    /** The token whose session the server does not know any more. */
+    @Volatile var refused: String? = null
+
     private val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
         routing { route("{...}") { handle { call.answer() } } }
     }.start(wait = false)
@@ -138,8 +144,12 @@ internal class TwoPeopleServer {
         val call = "${method.value} $path"
         val token = request.headers[HttpHeaders.Authorization]?.removePrefix("Bearer ")
         went += Went(token, call)
+        if (token != null && token == refused) {
+            return respondText("{}", ContentType.Application.Json, HttpStatusCode.Unauthorized)
+        }
+        if (call == "POST /api/semp/threads") messages += token to body
         val fails = failing?.matches(call) == true
-        val answer = if (fails) null else answer(method, path, body)
+        val answer = if (fails) null else answer(method, path, body, token)
         if (holds?.matches(call) == true) {
             holds = null
             held.complete(Unit)
@@ -156,13 +166,14 @@ internal class TwoPeopleServer {
     }
 
     @Suppress("CyclomaticComplexMethod") // A fake server: one branch per route.
-    private fun answer(method: HttpMethod, path: String, body: String): String? {
+    private fun answer(method: HttpMethod, path: String, body: String, token: String?): String? {
         val id = path.removePrefix("/api/items/").substringBefore('/')
         return when {
             path == "/api/auth/login" -> {
                 val person = checkNotNull(EMAIL.find(body)).groupValues[1]
                 """{"token":"$person","user":${user(person)}}"""
             }
+            path == "/api/auth/session" -> token?.let { """{"user":${user(it)}}""" }
             path == "/api/schema" || path == "/api/databases" ->
                 """{"tenant":{"timezone":"UTC","today":"2026-11-23"},"databases":[$DATABASES]}"""
             path == "/api/spaces" ->
@@ -188,6 +199,7 @@ internal class TwoPeopleServer {
             path.startsWith("/api/tasks/") && "/host-events/" in path -> "{}"
             path == "/api/sleep/nights" -> """{"nights":[$NIGHT],"enabled":true}"""
             path.startsWith("/api/sleep/nights/") -> """{"night":$NIGHT}"""
+            path == "/api/semp/threads" -> """{"threadId":"t1","messageId":"m1","assistantMessageId":"m2"}"""
             path.endsWith("/revoke") -> """{"revoked":true}"""
             path == "/api/auth/logout" || path == "/api/auth/password-reset/consume" -> "{}"
             path == "/api/space-invitations" ->
