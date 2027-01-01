@@ -170,13 +170,19 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
     @Test fun `a row carries the words of the notes beside the notes as they are stored`() = runTest(dispatcher) {
         val stored = "**Koupit** mléko\n\n<!-- alldots:block type=text indent=0 -->\n\n- dvě&#x20;"
         val empty = "<!-- alldots:block type=text indent=0 -->"
-        content(aTask("a").copy(description = stored), aTask("b").copy(description = empty))
+        val typed = "24. 11. 2026 zavolat"
+        content(
+            aTask("a").copy(description = stored),
+            aTask("b").copy(description = empty),
+            aTask("c").copy(description = typed),
+        )
         val vm = tasks()
         runCurrent()
 
         val rows = vm.rows(TaskSectionKind.TODAY).associateBy { it.id }
         assertEquals(stored to "Koupit mléko\ndvě ", rows["a"]?.let { it.notes to it.notesText })
         assertEquals(empty to "", rows["b"]?.let { it.notes to it.notesText })
+        assertEquals(typed to typed, rows["c"]?.let { it.notes to it.notesText })
         vm.close()
     }
 
