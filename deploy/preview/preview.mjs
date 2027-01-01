@@ -267,7 +267,7 @@ async function databaseExists(worktree, registry, database) {
   }
 }
 
-/** Every file that can decide what a database is made of, in full; `planDatabase` says what of them counts. */
+/** The `isSchemaSource` files of the worktree, in full; `planDatabase` says what of them counts. */
 function schemaSources(worktree) {
   const src = path.join(worktree, "backend", "packages", "data", "src");
   const found = [];
@@ -524,7 +524,7 @@ async function up(args) {
       log(plan.reason);
       stopBackend(entry);
       entry.pid = null;
-      // Stored before the drop: a run that fails from here on leaves no digest that fits a half-made database.
+      // Stored before the drop: a run that fails before the preview user exists leaves no digest that fits its database.
       entry.digest = null;
       delete entry.fileDigests;
       saveRegistry(registry);
@@ -551,7 +551,6 @@ async function up(args) {
       runOrFail(process.execPath, [cli("verifyTenancyCli.js")], { cwd: backend, env });
       entry.userCreated = false;
     }
-    Object.assign(entry, plan.digests);
 
     stopBackend(entry);
     startBackend(registry, entry, worktree);
@@ -561,6 +560,7 @@ async function up(args) {
     }
     await bootstrapUser(entry);
     entry.userCreated = true;
+    Object.assign(entry, plan.digests);
     serveOn(entry.mountPath, entry.port);
     entry.lastUpAt = new Date().toISOString();
     saveRegistry(registry);

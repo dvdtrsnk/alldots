@@ -85,8 +85,8 @@ export function selectExpired(threadIds, lookup, now, thresholdMs) {
 }
 
 /**
- * Whether a file of `backend/packages/data/src` (`relative` to it, with `/`) can decide what a database is made of: the
- * baseline migrations, the seed, the module manifests and the translation catalogs.
+ * Whether a file of `backend/packages/data/src` (`relative` to it, with `/`) is compared to tell whether a database
+ * still fits: the baseline migrations, the seed, the module manifests and the translation catalogs.
  */
 export function isSchemaSource(relative) {
   if (relative.startsWith("db/migrations/")) return true;

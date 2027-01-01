@@ -111,7 +111,7 @@ describe("planDatabase", () => {
   };
   const sourcesOf = (changes = {}) =>
     Object.entries({ ...files, ...changes })
-      .filter(([, text]) => text !== null)
+      .filter(([relative, text]) => text !== null && isSchemaSource(relative))
       .map(([relative, text]) => ({ relative, content: Buffer.from(text) }));
   const made = { ...planDatabase(false, { digest: null }, sourcesOf()).digests };
   /** The digest as the manager wrote it before it kept one for each file. */
@@ -132,6 +132,7 @@ describe("planDatabase", () => {
         '{"journalWeeklyCleanup.task":"Tidy","journalWeeklyCleanup.duplicatesHeading":"Duplicates"}',
     },
     "the order of the keys": { "calendar/i18n/en.json": '{"seed.calendars.work.name":"Work","label":"Day"}' },
+    "a file that is no source": { "calendar/calendarStore.ts": "export {};" },
     "a new catalog without a word of the seed": { "recipes/i18n/en.json": '{"label":"Recipe"}' },
   };
   for (const [name, changes] of Object.entries(ordinary)) {

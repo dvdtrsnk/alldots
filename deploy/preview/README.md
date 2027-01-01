@@ -22,10 +22,10 @@ node deploy/preview/preview.mjs install-gc [--hours 6]
 4. Creates the thread's database, runs the baseline migrations, sets the runtime roles' passwords, seeds and verifies
    the tenancy. When the baseline migrations, the seed, a module manifest or a translation the seed writes into the
    database differs from what the database was made from, the database is created again, **with everything entered in it
-   lost**, because a seeded database is never brought up to date. `up` names the changed files before it drops the
-   database. Of a translation catalog only the keys the seed writes count: those under `seed.` and
-   `journalWeeklyCleanup.task` (`isSeededKey` in `lib.mjs`; a seed that writes another catalog word adds its key there).
-   Any other translation keeps the database.
+   lost**, because a seeded database is never brought up to date. So is one whose making did not finish. Before the
+   drop `up` names the changed files, or says that they are not known. Of a translation catalog only the keys the seed
+   writes count: those under `seed.` and `journalWeeklyCleanup.task` (`isSeededKey` in `lib.mjs`; a seed that writes
+   another catalog word adds its key there). Any other translation keeps the database.
 5. Starts `services/alldots-api` on a free port from 4100 to 4199 as `alldots_data`, with `ALLDOTS_TENANT_SCOPE=strict`
    like production, and waits for `/healthz`. The AI gateway, the agents worker and the transcriber are not started;
    no mailbox is connected, so nothing syncs.
