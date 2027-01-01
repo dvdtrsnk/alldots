@@ -276,16 +276,16 @@ The UI tests sign in to a backend they own instead of whatever session the simul
 `mobile/scripts/ui-test-server.mjs` starts it: a throwaway Postgres and the API of the built
 `backend/` on free loopback ports, in a new temporary directory (the only place it writes), with
 the migrations, the seed and the tenancy check run, one owner created through `POST /api/setup`
-with a generated password, one space named `UI test space` with a project, a task and an event in it,
+with a generated password, one project named `UI test shared project` shared with a guest who has not accepted, with a task and an event in it,
 four projects of the owner's own in three tag sections (the all-projects list shows them) and one
-Inbox card that proposes a task, all made through the API. It prints one JSON line `{serverUrl, email, password, spaceName}` and keeps
+Inbox card that proposes a task, all made through the API. It prints one JSON line `{serverUrl, email, password, sharedProjectName}` and keeps
 running until it receives SIGINT, SIGTERM or SIGHUP, or until the process that started it is gone;
 then it stops the API and Postgres and deletes the directory. `backend/` must be built first
 (`pnpm install --frozen-lockfile && pnpm run build` in `backend/`); the server refuses to start
 with a message naming what is missing when it is not.
 
 `check-changed.mjs` and `verify` start the server for the Apple UI tests command only and pass
-its values as `TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL`, `_EMAIL`, `_PASSWORD` and `_SPACE_NAME`,
+its values as `TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL`, `_EMAIL`, `_PASSWORD` and `_SHARED_PROJECT_NAME`,
 which `xcodebuild` hands to the test runner as `ALLDOTS_UI_TEST_*`. The tests pass them on to the
 app they launch (`mobile/docs/architecture.md`, "The launch environment of Debug builds"). The
 server's `node --test` tests (`scripts/ui-test-server.test.mjs`) cover what needs no Postgres:

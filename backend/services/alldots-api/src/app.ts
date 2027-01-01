@@ -166,7 +166,7 @@ export function createResourceRouteDefinitions(
 ): RouteDefinition[] {
   return [
     ...createAccountRoutes(pool, options),
-    ...createSpaceRoutes(pool, throttle),
+    ...createSpaceRoutes(pool),
     ...createSharedProjectRoutes(pool),
     ...createSpaceMembersRoutes(pool, options, throttle),
     ...createProjectSharingRoutes(pool, throttle),

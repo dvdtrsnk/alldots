@@ -29,6 +29,7 @@ import {
 import { queueCopiesOfWrittenItems } from "./sharedCopyQueue.js";
 import { readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
+import { clearSharedProjectParent } from "../projects/sharedProjectPlacesStore.js";
 
 export interface PointerEdgeRequest {
   /** The item of the request's path, and the tenant that holds it. */
@@ -334,6 +335,10 @@ export async function writePointerEdge(
         if (await hasEdge(client, ends, one, true)) throw one.refusal();
       }
       const written = await upsertPersonalSpaceLink(client, { ...ends, metadata: JSON.stringify(metadata) });
+      // A person keeps one parent of a shared project: the pointer takes the place of the one their row holds.
+      if (ends.databaseKey === "projects" && ends.relationKey === "subprojects") {
+        await clearSharedProjectParent(client, ends.itemB);
+      }
       // A task or file of a shared project linked to a record of the user's own: the record's copy takes the link.
       if (linksIntoRecordCopy(ends)) await queueCopiesOfWrittenItems(client, [ends.itemB]);
       return toEdge(ends, written.id, written.metadata);

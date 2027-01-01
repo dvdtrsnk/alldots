@@ -609,6 +609,22 @@
         }
       }
     },
+    "recorder.keptForItsPerson" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nahrávka patří tomu, kdo byl přihlášený, když začala: zůstává v tomhle zařízení a odešle se, až se tu znovu přihlásí."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This recording belongs to the person who was signed in when it began: it stays on this device and is sent when they sign in here again."
+          }
+        }
+      }
+    },
     "recorder.leave.discard" : {
       "localizations" : {
         "cs" : {
@@ -833,6 +849,22 @@
         }
       }
     },
+    "recorder.ownPlace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenhle projekt teď můžeš jen číst. Nahrávka se uloží do tvých Nahrávek."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can only read this project now. Your recording goes to your own Recordings."
+          }
+        }
+      }
+    },
     "recorder.panel.hint" : {
       "localizations" : {
         "cs" : {
@@ -861,6 +893,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pause"
+          }
+        }
+      }
+    },
+    "recorder.problem.anotherRecording" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V aplikaci už běží jiná nahrávka. Nejdřív ji ukonči."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another recording is running in the app. End it first."
           }
         }
       }

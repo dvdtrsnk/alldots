@@ -1,6 +1,8 @@
 import type { ModuleDatabaseDescriptor, ModuleManifest } from "@alldots/module-registry";
 import { SLEEP_NIGHTS_MODULE_ID, SLEEP_PLANS_MODULE_ID, SLEEP_SETTINGS_MODULE_ID } from "../seed/sleepModuleKeys.js";
 import { SLEEP_RESYNC_TASK_NAME } from "./sleepResync.js";
+import { moduleAgentTools } from "../agentTools/moduleToolFactories.js";
+import { createSleepNightsGetTool, createSleepNightSetTool } from "./sleepAgentTools.js";
 
 export { handleSleepResync, sleepResyncPayloadSchema } from "./sleepResync.js";
 export {
@@ -27,24 +29,30 @@ export const manifest: ModuleManifest = {
   systemProject: true,
   databases: [SLEEP_DATABASE_DESCRIPTORS.settings, SLEEP_DATABASE_DESCRIPTORS.plans, SLEEP_DATABASE_DESCRIPTORS.nights],
   capabilities: ["sleep.read", "sleep.write"],
-  agentTools: [
+  agentTools: moduleAgentTools(
     {
-      name: "sleepNightsGet",
-      handlerExport: "createSleepNightsGetTool",
-      argumentSchemaExport: "sleepNightsGetArgsSchema",
-      capability: "sleep.read",
-      approval: "none",
-      riskClass: "read",
+      createSleepNightsGetTool,
+      createSleepNightSetTool,
     },
-    {
-      name: "sleepNightSet",
-      handlerExport: "createSleepNightSetTool",
-      argumentSchemaExport: "sleepNightSetArgsSchema",
-      capability: "sleep.write",
-      approval: "none",
-      riskClass: "write",
-    },
-  ],
+    [
+      {
+        name: "sleepNightsGet",
+        handlerExport: "createSleepNightsGetTool",
+        argumentSchemaExport: "sleepNightsGetArgsSchema",
+        capability: "sleep.read",
+        approval: "none",
+        riskClass: "read",
+      },
+      {
+        name: "sleepNightSet",
+        handlerExport: "createSleepNightSetTool",
+        argumentSchemaExport: "sleepNightSetArgsSchema",
+        capability: "sleep.write",
+        approval: "none",
+        riskClass: "write",
+      },
+    ],
+  ),
   taskNames: [
     {
       name: SLEEP_RESYNC_TASK_NAME,

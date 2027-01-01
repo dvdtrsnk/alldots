@@ -81,6 +81,11 @@ struct RecorderInHand {
             holdsATake: false
         ),
         RecorderInHand(
+            name: "another recording runs",
+            state: RecorderState(phase: .failed, problem: .anotherRecording),
+            holdsATake: false
+        ),
+        RecorderInHand(
             name: "the take left no file",
             state: RecorderState(phase: .failed, problem: .captureFailed),
             holdsATake: false

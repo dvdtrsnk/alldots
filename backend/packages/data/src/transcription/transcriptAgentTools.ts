@@ -113,6 +113,9 @@ interface TranscriptRead {
   sensitive: boolean;
 }
 
+/** A run of another tenant than the transcript's, read there already. */
+export type CarriedRun = Pick<AgentRunRow, "id" | "projectItemId">;
+
 /**
  * One transaction. `null` without a run of the tenant in scope; `"notFound"` is the same for unknown,
  * other-tenant and trashed ids (RLS shows only the caller's rows) and for every id while the `transcripts` app
@@ -121,9 +124,6 @@ interface TranscriptRead {
  * The check is the one `item.get` makes, including the per-turn allowance for a user-attached transcript; a run
  * with no project holds no grant. No argument chooses the tenant.
  */
-/** A run of another tenant than the transcript's, read there already. */
-export type CarriedRun = Pick<AgentRunRow, "id" | "projectItemId">;
-
 async function readForRun(pool: Pool, runId: string, transcriptId: string, carried?: CarriedRun) {
   if (!z.uuid().safeParse(runId).success || currentTenantScope()?.kind !== "tenant") return null;
   return withTransaction(pool, async (client): Promise<TranscriptRead | "notFound" | "forbidden" | null> => {
@@ -159,7 +159,16 @@ async function readForRun(pool: Pool, runId: string, transcriptId: string, carri
  * `transcript.get`: header, speakers with mapped names, meeting notes with names in place of speaker
  * keys, its Event and segment/speaker counts. Notes not stored yet give `summary: null`. Read-only.
  */
-export function createTranscriptGetTool(pool: Pool, carried?: CarriedRun): TranscriptAgentTool {
+export function createTranscriptGetTool(pool: Pool): TranscriptAgentTool {
+  return transcriptGetTool(pool);
+}
+
+/** `createTranscriptGetTool` for a run of another tenant than the recording's. */
+export function createCarriedTranscriptGetTool(pool: Pool, carried: CarriedRun): TranscriptAgentTool {
+  return transcriptGetTool(pool, carried);
+}
+
+function transcriptGetTool(pool: Pool, carried?: CarriedRun): TranscriptAgentTool {
   return async function transcriptGet(currentRunId, rawArgs) {
     const args = transcriptGetArgsSchema.safeParse(rawArgs);
     if (!args.success) {
@@ -297,7 +306,16 @@ export function windowTranscriptSegments(
  * `transcript.segment.get`: one stretch of a recording with `context` segments on each side, ordered
  * by index. See `readTranscriptSegmentRange` for naming a range and the size limit. Read-only.
  */
-export function createTranscriptSegmentGetTool(pool: Pool, carried?: CarriedRun): TranscriptAgentTool {
+export function createTranscriptSegmentGetTool(pool: Pool): TranscriptAgentTool {
+  return transcriptSegmentGetTool(pool);
+}
+
+/** `createTranscriptSegmentGetTool` for a run of another tenant than the recording's. */
+export function createCarriedTranscriptSegmentGetTool(pool: Pool, carried: CarriedRun): TranscriptAgentTool {
+  return transcriptSegmentGetTool(pool, carried);
+}
+
+function transcriptSegmentGetTool(pool: Pool, carried?: CarriedRun): TranscriptAgentTool {
   return async function transcriptSegmentGet(currentRunId, rawArgs) {
     const args = transcriptSegmentGetArgsSchema.safeParse(rawArgs);
     if (!args.success) {

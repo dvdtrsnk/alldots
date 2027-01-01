@@ -68,9 +68,3 @@ internal data class Inputs(
         return copy(axis = tapped, descending = natural, column = null)
     }
 }
-
-/** What a new item or an uploaded file is attached to: the item it hangs on, when the collection is related to one. */
-internal fun CollectionConfig.relationFor(): Pair<String, String>? = when (scope) {
-    is CollectionScope.Related -> scope.propertyKey to scope.itemId
-    CollectionScope.Everything, is CollectionScope.Matching -> null
-}

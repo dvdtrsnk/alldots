@@ -3,11 +3,11 @@ import XCTest
 extension SmokeFlowTests {
 
     // MARK: - Tests
-    /// The calendars sheet of the Calendar lists, below the person's own calendars, a section named by each space the
-    /// person is a member of, with the space's calendar in it. It reads and changes nothing. It needs a signed-in
-    /// session on a server that has the space named `UI test space`, so it is skipped on a fresh simulator.
+    /// The calendars sheet of the Calendar lists, below the person's own calendars, a section named by each shared
+    /// project, with its calendar in it. It reads and changes nothing. It needs a signed-in session on a server that
+    /// has the shared project, so it is skipped on a fresh simulator.
     @MainActor
-    func testTheCalendarsSheetListsASectionForEachSpace() throws {
+    func testTheCalendarsSheetListsASectionForEachSharedProject() throws {
         let app = XCUIApplication()
         app.launchSignedIn()
         let calendarTab = app.descendants(matching: .any)[AppIdentifiers.calendarTab].firstMatch
@@ -21,7 +21,7 @@ extension SmokeFlowTests {
             .matching(NSPredicate(
                 format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
                 "calendars.space.",
-                UITestServer.spaceName
+                UITestServer.sharedProjectName
             ))
             .firstMatch
         let list = app.descendants(matching: .any)["calendars.screen"].firstMatch
@@ -32,7 +32,7 @@ extension SmokeFlowTests {
         }
         XCTAssertTrue(
             section.exists,
-            "The calendars sheet must list a section for the space named \(UITestServer.spaceName)"
+            "The calendars sheet must list a section for the shared project \(UITestServer.sharedProjectName)"
         )
     }
 }

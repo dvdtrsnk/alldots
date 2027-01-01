@@ -12,6 +12,7 @@ import { runAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { sweepUnreferencedBlobs } from "../blobs/unreferencedBlobSweep.js";
+import { companiesLinkedTo, linkCompanyByHand, propagateValueLinks } from "../testSupport/companyLinkFixtures.js";
 import { withTransaction } from "../db/pool.js";
 import { loadDocWithClient, mutateDoc } from "../docs/docPersistence.js";
 import { openDocVersionAt, rebaselineDocHistory } from "../docs/docHistory.js";
@@ -491,6 +492,88 @@ describe("a project with files, pages and subpages that is shared and ended", ()
         { title: "Vet", n: 1 },
       ]);
     });
+  });
+});
+
+describe("the company a file takes over from its project", () => {
+  let root: string;
+  let company: string;
+  let outside: string;
+  let taken: string;
+  let alsoPersonal: string;
+  let byHand: string;
+  let shared: SharedProject;
+  let person: ShareOwner;
+
+  const newFile = (name: string): Promise<string> => person.world.newLinkedItem("files", "projects", root, { name });
+  const newCompany = (name: string): Promise<string> =>
+    person.world.run(async () => {
+      const databaseId = person.world.databaseId("companies");
+      return (await person.world.cp.createItem({ databaseId, properties: { name } })).id;
+    });
+  const tenantsOf = async (itemId: string): Promise<string[]> =>
+    (await adminPool.query<{ tenant_id: string }>("SELECT tenant_id FROM items WHERE id = $1", [itemId])).rows.map(
+      (row) => row.tenant_id,
+    );
+  async function copyOf(originalId: string): Promise<string | undefined> {
+    const { rows } = await adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE space_tenant_id = $1 AND original_id = $2",
+      [shared.spaceId, originalId],
+    );
+    return rows[0]?.copy_id;
+  }
+
+  beforeAll(async () => {
+    person = await newShareOwner(adminPool, pool);
+    root = await person.world.newProject({ name: "Garden" });
+    company = await newCompany("Nursery");
+    outside = await newCompany("Elsewhere");
+    await person.world.link("projects", "company", root, company);
+    taken = await newFile("taken.txt");
+    alsoPersonal = await newFile("also-personal.txt");
+    byHand = await newFile("by-hand.txt");
+    const task = await person.world.run(async () => {
+      const databaseId = person.world.databaseId("tasks");
+      return (await person.world.cp.createItem({ databaseId, properties: { name: "Mine" } })).id;
+    });
+    await person.world.link("files", "tasks", alsoPersonal, task);
+    await propagateValueLinks(adminPool, pool);
+    await linkCompanyByHand(person.world, byHand, outside);
+    await propagateValueLinks(adminPool, pool);
+    shared = await shareWithEditor(adminPool, pool, person, root);
+  });
+
+  it("moves with the file, which keeps its id and leads to the copy of the company", async () => {
+    expect(await tenantsOf(taken)).toEqual([shared.spaceId]);
+    expect(await copyOf(taken)).toBeUndefined();
+    expect(await companiesLinkedTo(adminPool, taken)).toEqual([await copyOf(company)]);
+  });
+
+  it("is on the copy of a file that a personal task uses too", async () => {
+    expect(await tenantsOf(alsoPersonal)).toEqual([person.tenantId]);
+    const copy = await copyOf(alsoPersonal);
+    expect(await companiesLinkedTo(adminPool, copy!)).toEqual([await copyOf(company)]);
+  });
+
+  it("copies a file whose company was linked by hand, and brings no company for it", async () => {
+    expect(await tenantsOf(byHand)).toEqual([person.tenantId]);
+    expect(await copyOf(outside)).toBeUndefined();
+    const copy = await copyOf(byHand);
+    expect(await companiesLinkedTo(adminPool, copy!)).toEqual([await copyOf(company)]);
+  });
+
+  it("is one file with one link to the company after the sharing ends", async () => {
+    const ended = await endShare(pool, person, root);
+    await runTransferStrictly(pool, ended.id);
+    for (const file of [taken, alsoPersonal]) {
+      expect(await tenantsOf(file)).toEqual([person.tenantId]);
+      expect(await companiesLinkedTo(adminPool, file)).toEqual([company]);
+    }
+    const { rows } = await adminPool.query(
+      "SELECT 1 FROM items WHERE tenant_id = $1 AND properties ->> 'name' IN ('taken.txt', 'also-personal.txt')",
+      [person.tenantId],
+    );
+    expect(rows).toHaveLength(2);
   });
 });
 

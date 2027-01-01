@@ -11,7 +11,7 @@ extension LostSpaceNavigationTests {
     func testAPersonalReplyOverAPageOfTheSpaceStaysAndTheSpaceClosesOnceItsPageIsInFront() async throws {
         let (scene, lost, window) = try await makeScene()
         let overview = try await registeredStack(.overview, of: scene)
-        scene.navigation.push(.space(spaceId: "s1", name: "Family", tab: .overview), in: .overview)
+        scene.navigation.push(projectPage("p1", in: "s1"), in: .overview)
         scene.mailRouter(in: .overview).showThread(threadId: "t1")
         scene.mailRouter(in: .overview).showCompose(reply)
         try await eventually { overview.presented == .mailCompose(reply) }
@@ -42,7 +42,7 @@ extension LostSpaceNavigationTests {
         let (scene, lost, window) = try await makeScene()
         let overview = try await registeredStack(.overview, of: scene)
         let own = AppDestination.collectionItem(itemId: "p8", databaseKey: "projects", tab: .overview)
-        let space = AppDestination.space(spaceId: "s1", name: "Family", tab: .overview)
+        let space = projectPage("p1", in: "s1")
         scene.navigation.push(space, in: .overview)
         scene.navigation.push(own, in: .overview)
         try await eventually { overview.navigator.count == 2 }
@@ -68,7 +68,7 @@ extension LostSpaceNavigationTests {
     func testAPersonalReplyInsideTheSheetOfAnEventOfTheSpaceStaysAndTheSheetClosesAfterIt() async throws {
         let (scene, lost, window) = try await makeScene()
         let overview = try await registeredStack(.overview, of: scene)
-        scene.navigation.push(.space(spaceId: "s1", name: "Family", tab: .overview), in: .overview)
+        scene.navigation.push(projectPage("p1", in: "s1"), in: .overview)
         scene.navigation.showDetails(kind: .event, id: "e1", from: .overview, opening: .page, space: "s1")
         try await eventually { scene.navigation.stack(for: .overview) !== overview }
         let sheet = try await registeredStack(.overview, of: scene)
@@ -115,13 +115,13 @@ extension LostSpaceNavigationTests {
     func testASecondLostSpaceClosesOnATabWhoseEventSheetClosedWithTheFirst() async throws {
         let (scene, lost, window) = try await makeScene()
         let overview = try await registeredStack(.overview, of: scene)
-        scene.navigation.push(.space(spaceId: "s1", name: "Family", tab: .overview), in: .overview)
+        scene.navigation.push(projectPage("p1", in: "s1"), in: .overview)
         scene.navigation.showDetails(kind: .event, id: "e1", from: .overview, opening: .page, space: "s1")
         try await eventually { scene.navigation.stack(for: .overview) !== overview }
         lost.send("s1")
         try await eventually { scene.navigation.stack(for: .overview) === overview }
         scene.navigation.lostSpace.isShown = false
-        scene.navigation.push(.space(spaceId: "s2", name: "Club", tab: .overview), in: .overview)
+        scene.navigation.push(projectPage("p2", in: "s2"), in: .overview)
         try await eventually { overview.navigator.count == 1 }
 
         lost.send("s2")

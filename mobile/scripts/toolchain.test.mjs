@@ -236,7 +236,7 @@ exit 1
 const events = process.env.SERVER_EVENTS;
 if (process.env.SERVER_FAILS) { process.stderr.write("ui-test-server: the backend is not built\\n"); process.exit(1); }
 appendFileSync(events, "start\\n");
-process.stdout.write(JSON.stringify({ serverUrl: "http://127.0.0.1:4100", email: "ui@alldots.test", password: "pw", spaceName: "UI test space" }) + "\\n");
+process.stdout.write(JSON.stringify({ serverUrl: "http://127.0.0.1:4100", email: "ui@alldots.test", password: "pw", sharedProjectName: "UI test shared project" }) + "\\n");
 setInterval(() => {}, 1000);
 process.on("SIGTERM", () => { appendFileSync(events, "stop\\n"); process.exit(0); });
 `,
@@ -356,7 +356,7 @@ process.on("SIGTERM", () => { appendFileSync(events, "stop\\n"); process.exit(0)
         "TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL=ui@alldots.test",
         "TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD=pw",
         "TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL=http://127.0.0.1:4100",
-        "TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME=UI test space",
+        "TEST_RUNNER_ALLDOTS_UI_TEST_SHARED_PROJECT_NAME=UI test shared project",
       ],
       output,
     );

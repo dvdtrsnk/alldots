@@ -5,6 +5,7 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { getTenantUserId } from "../../auth/usersStore.js";
+import { getBlob } from "../../blobs/blobsStore.js";
 import { isCommitOutcomeUnknown, withTransaction } from "../../db/pool.js";
 import {
   deleteStoredBytes,
@@ -22,6 +23,9 @@ import {
   type MailContentProviders,
   type MailContentUnavailableReason,
 } from "../mailMessageContent.js";
+import { listDraftAttachments } from "../mailDraftAttachmentFiles.js";
+import { getMailDraft } from "../mailDraftsStore.js";
+import { resolveMailModuleIds } from "../mailModuleIds.js";
 import { storableMailText } from "../storableMailText.js";
 import { copyStoredBytes, discardKeptBytes, reserveKeptKey, type KeptBytes } from "./keptBytes.js";
 import { fillKeptMessage, insertKeptMessage, keptAttachment, type KeptAttachment } from "./keptMessages.js";
@@ -75,11 +79,24 @@ const MESSAGES_PER_TRANSACTION = 50;
 /** Per account, since the lane runs one job of the tenant at a time. */
 const PROVIDER_READS_AT_ONCE = 3;
 
-interface Run {
+export interface CopyRun {
   pool: Pool;
   providers: MailContentProviders;
   /** Runs the work in the space as the member; everything else runs in the job's personal tenant. */
   space<T>(work: () => Promise<T>): Promise<T>;
+}
+
+/** Where copied messages go and what the space records of each. */
+export interface CopyTarget {
+  /**
+   * Runs `work` in one transaction of the space that holds the kept-mail locks, on the thread the messages join.
+   * `null`, with `work` not run, when nothing may be written.
+   */
+  write<T>(work: (client: PoolClient, keptThreadId: string) => Promise<T>): Promise<T | null>;
+  record(client: PoolClient, emailId: string, sourceEmailId: string): Promise<void>;
+}
+
+interface Run extends CopyRun {
   userId: string;
   threadId: string;
   /** The thread's id and every id merged into it. */
@@ -128,7 +145,7 @@ function rootsOf(providers: MailContentProviders) {
 
 /** Copies the stored bytes of the attachments into the space, keyed by the source attachment's id. */
 async function copyStoredAttachments(
-  run: Run,
+  run: CopyRun,
   attachments: readonly SourceAttachment[],
   copies: Map<string, KeptBytes>,
 ): Promise<void> {
@@ -144,7 +161,7 @@ async function copyStoredAttachments(
 }
 
 /** Removes the copies no row came to name. */
-async function discardUnused(run: Run, copies: Iterable<KeptBytes>, used: ReadonlySet<string>): Promise<void> {
+async function discardUnused(run: CopyRun, copies: Iterable<KeptBytes>, used: ReadonlySet<string>): Promise<void> {
   const storage = requireMailContentStorage(run.providers, "filesStorage");
   await discardKeptBytes(
     storage,
@@ -152,22 +169,54 @@ async function discardUnused(run: Run, copies: Iterable<KeptBytes>, used: Readon
   );
 }
 
-/** Adds the messages the kept thread lacks; `false` when the conversation is not kept any more. */
-async function copyBatch(run: Run, batch: readonly SourceMessage[]): Promise<boolean> {
-  const missing = await run.space(() =>
+/**
+ * A sent answer with the files attached to its draft, which are its attachments also while the provider's copy of it
+ * has not brought any; every other message as it is.
+ */
+async function withDraftFiles(client: PoolClient, message: SourceMessage): Promise<SourceMessage> {
+  const draft = await getMailDraft(client, message.emailId);
+  if (!draft?.replyTo || draft.mode === "forward") return message;
+  const attached: SourceAttachment[] = [];
+  for (const file of await listDraftAttachments(client, await resolveMailModuleIds(client), message.emailId)) {
+    const blob = await getBlob(client, file.blobId);
+    if (blob === null) throw new Error("An attached file of a sent answer has no blob");
+    attached.push({
+      attachmentId: file.fileItemId,
+      filename: file.filename,
+      contentType: blob.mimeType,
+      contentId: null,
+      disposition: "attachment",
+      byteSize: file.byteSize,
+      blobId: blob.id,
+      storageKey: blob.storageKey,
+      contentHash: blob.contentHash,
+      providerPart: null,
+    });
+  }
+  return attached.length === 0 ? message : { ...message, attachments: attached };
+}
+
+/** Adds the messages the kept thread lacks; `false` when `target` let nothing be written. */
+export async function copyBatch(run: CopyRun, target: CopyTarget, batch: readonly SourceMessage[]): Promise<boolean> {
+  const absent = await run.space(() =>
     withTransaction(run.pool, async (client) => {
-      const absent: SourceMessage[] = [];
+      const lacking: SourceMessage[] = [];
       for (const message of batch) {
-        if ((await findKeptMessage(client, identityOf(message))) === null) absent.push(message);
+        if ((await findKeptMessage(client, identityOf(message))) === null) lacking.push(message);
       }
-      return absent;
+      return lacking;
     }),
   );
+  const missing = await withTransaction(run.pool, async (client) => {
+    const complete = new Map<string, SourceMessage>();
+    for (const message of absent) complete.set(message.emailId, await withDraftFiles(client, message));
+    return complete;
+  });
   const copies = new Map<string, KeptBytes>();
   const used = new Set<string>();
   try {
-    for (const message of missing) await copyStoredAttachments(run, message.attachments, copies);
-    const written = await writeKept(run, async (client, keptThreadId) => {
+    for (const message of missing.values()) await copyStoredAttachments(run, message.attachments, copies);
+    const written = await target.write(async (client, keptThreadId) => {
       for (const message of batch) {
         const existing = await findKeptMessage(client, identityOf(message));
         let emailId: string;
@@ -176,18 +225,19 @@ async function copyBatch(run: Run, batch: readonly SourceMessage[]): Promise<boo
           emailId = existing.emailId;
         } else {
           // Erased since the copies were made: the next run of the job copies its bytes.
-          if (message.attachments.some((a) => a.storageKey !== null && !copies.has(a.attachmentId))) {
+          const source = missing.get(message.emailId);
+          if (!source || source.attachments.some((a) => a.storageKey !== null && !copies.has(a.attachmentId))) {
             throw new Error("A kept message was erased while its conversation was copied");
           }
           const inserted = await insertKeptMessage(client, {
             threadId: keptThreadId,
-            message,
-            attachments: message.attachments.map((a) => keptAttachment(a, copies.get(a.attachmentId) ?? null)),
+            message: source,
+            attachments: source.attachments.map((a) => keptAttachment(a, copies.get(a.attachmentId) ?? null)),
           });
           for (const key of inserted.used) used.add(key);
           emailId = inserted.emailId;
         }
-        await addSharedMailContribution(client, { emailId, userId: run.userId, sourceEmailId: message.emailId });
+        await target.record(client, emailId, message.emailId);
       }
       await syncKeptThreadProjects(client, keptThreadId);
       return true;
@@ -422,8 +472,12 @@ export async function handleShareMailThreadTask(
     );
     if (sources.length === 0) return;
     const messages = await withTransaction(pool, (client) => listKeptSourceMessages(client, thread.threadId));
+    const target: CopyTarget = {
+      write: (work) => writeKept(run, work),
+      record: (client, emailId, sourceEmailId) => addSharedMailContribution(client, { emailId, userId, sourceEmailId }),
+    };
     for (let i = 0; i < messages.length; i += MESSAGES_PER_TRANSACTION) {
-      if (!(await copyBatch(run, messages.slice(i, i + MESSAGES_PER_TRANSACTION)))) return;
+      if (!(await copyBatch(run, target, messages.slice(i, i + MESSAGES_PER_TRANSACTION)))) return;
     }
     const threadEmailIds = await withTransaction(pool, (client) => listThreadEmailIds(client, thread.threadId));
     complete = await fillMissing(run, messages, threadEmailIds);

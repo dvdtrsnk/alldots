@@ -12,12 +12,12 @@ import { withTransaction } from "../db/pool.js";
 import { createCalendarAgendaRouteHandler } from "../calendar/agendaRouteHandler.js";
 import { createCalendarTimelineRouteHandler } from "../calendar/timelineRouteHandler.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 
 // A space's timeline and agenda as each member reads them: the member's own values on every entry, and the member's
 // own day of Tasks and Events.
@@ -99,7 +99,7 @@ async function newSpace(): Promise<Space> {
   const ownerId = (await newUser()).userId;
   const editorId = (await newUser()).userId;
   const viewerId = (await newUser()).userId;
-  const tenantId = await createSpace(pool, { ownerUserId: ownerId, name: "Shared" });
+  const tenantId = await createSeededSpace(pool, { ownerUserId: ownerId, name: "Shared" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, tenantId, editorId, "editor");

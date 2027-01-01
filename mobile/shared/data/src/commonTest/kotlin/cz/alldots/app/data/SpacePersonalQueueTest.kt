@@ -60,7 +60,8 @@ private const val ENTRIES = """{"items":[
 private val REMINDER_FIELDS = listOf("alertMinutes", "travelMinutes", "notifications", "alarm")
 
 private const val VIEWER_SPACES =
-    """{"spaces":[{"id":"$SPACE_A","role":"viewer","timezone":"UTC","name":"S","locale":"en"}]}"""
+    """{"spaces":[{"id":"$SPACE_A","role":"viewer","timezone":"UTC","name":"S","locale":"en",""" +
+        """"project":{"id":"p-$SPACE_A","name":"S"}}]}"""
 private const val VIEWER_DATABASES =
     """{"databases":[{"id":"db-event","key":"events","name":"Events"},{"id":"db-task","key":"tasks","name":"Tasks"}]}"""
 

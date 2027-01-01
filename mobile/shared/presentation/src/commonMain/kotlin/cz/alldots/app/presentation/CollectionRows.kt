@@ -79,7 +79,9 @@ private fun CollectionItem.subtitleOf(database: CollectionDatabase): List<FieldC
     val times = database.properties.filter { it.kind == PropertyKind.TIME && !it.system }
     val relations = database.contextRelations().take(2)
     val sectioned = listOfNotNull(database.sectionProperty())
-    val texts = database.properties.filter { it.kind in SUBTITLE_TEXT_KINDS && it.key !in HIDDEN_TEXT_KEYS }
+    val texts = database.properties.filter {
+        it.kind in SUBTITLE_TEXT_KINDS && it.key !in HIDDEN_TEXT_KEYS && !it.isInternalText
+    }
     return (times + relations + sectioned + texts)
         .map { contentOf(it, values[it.key]) }
         .filter { it != FieldContent.Empty }

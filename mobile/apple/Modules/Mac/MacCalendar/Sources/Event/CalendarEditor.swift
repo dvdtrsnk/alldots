@@ -30,7 +30,7 @@ final class CalendarEditor: ObservableObject, Identifiable {
                  .removeFile, .unlink, .relink, .setStart, .setEnd, .setAlert, .setTravel, .selectCalendar, .delete,
                  .deleteFollowing, .answerAttendance, .invite, .removeAttendee, .loadSubtasks, .addSubtask,
                  .toggleSubtask, .openPerson, .setAssignees, .setResponse, .setPrivateNote, .setInMyDay,
-                 .loadShareProjects, .shareToSpace, .dismissShareRefusal, .acceptMerge, .dismissMerge,
+                 .acceptMerge, .dismissMerge,
                  .dismissMergeRefusal, .confirmMove, .dismissMove, .confirmBring, .linkOnlyForMe, .dismissBring:
                 return nil
             }

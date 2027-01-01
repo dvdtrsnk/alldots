@@ -87,7 +87,7 @@ internal data class SempChangeDto(
     val databaseId: String,
     val change: String,
     val resolved: SempResolvedDto? = null,
-    val spaceId: String? = null,
+    val spaceId: String?,
     val reviewable: Boolean = false,
     val revertible: Boolean = false,
     val revertedAt: String? = null,

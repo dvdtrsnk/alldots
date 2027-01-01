@@ -109,7 +109,7 @@ class ItemViewModelTest : MainDispatcherTest() {
             state.fields.map { it.propertyKey },
         )
         assertEquals(listOf(RelatedView(FILES, "files", "Files", "doc", "#636366", 3)), state.related)
-        assertEquals(PageView(PageStatus.READY, "# Notes", null), state.page)
+        assertEquals(PageView(PageStatus.READY, "# Notes", null, "e7"), state.page)
         assertEquals(listOf("item:p1:company,people"), fake.calls)
         vm.close()
     }
@@ -290,6 +290,22 @@ class ItemViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `typed text is told as being written until it is kept or refused`() = runTest(dispatcher) {
+        arrange()
+        val vm = open()
+        val answers = listOf(RepositoryResult.Content(project), failure(FailureKind.REJECTED))
+        for ((index, answer) in answers.withIndex()) {
+            fake.updateAnswer = { answer }
+
+            vm.onAction(ItemAction.Edit.Rename("Name $index"))
+            assertTrue(vm.state.value.saving)
+            runCurrent()
+
+            assertFalse(vm.state.value.saving)
+        }
+        vm.close()
+    }
+
     @Test fun `a failed write is reported with its kind and the item is read again`() = runTest(dispatcher) {
         arrange()
         val vm = open()
@@ -419,35 +435,11 @@ class ItemViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `the page is saved with the etag it was read with and a failed save is an error`() = runTest(dispatcher) {
-        arrange()
-        val vm = open()
-        vm.onAction(ItemAction.Page.Save("# New"))
-        assertEquals(PageStatus.SAVING, vm.state.value.page.status)
-        runCurrent()
-        assertEquals(listOf(Triple("p1", "# New", "e0")), fake.pageReplacements)
-        assertEquals(PageView(PageStatus.READY, "saved", null), vm.state.value.page)
-        vm.onAction(ItemAction.Page.Save("# Again"))
-        runCurrent()
-        assertEquals("e1", fake.pageReplacements.last().third)
-        fake.replacePageAnswer = { failure(FailureKind.REJECTED) }
-        vm.onAction(ItemAction.Page.Save("# Stale"))
-        runCurrent()
-        assertEquals(PageView(PageStatus.ERROR, "saved", FailureKind.REJECTED), vm.state.value.page)
-        vm.onAction(ItemAction.Page.Reload)
-        runCurrent()
-        assertEquals(PageStatus.READY, vm.state.value.page.status)
-        vm.close()
-    }
-
-    @Test fun `a page that cannot be read is an error and cannot be saved over`() = runTest(dispatcher) {
+    @Test fun `a page that cannot be read is an error and reading it is tried again`() = runTest(dispatcher) {
         arrange()
         fake.pageAnswer = { failure(FailureKind.REJECTED) }
         val vm = open()
         assertEquals(PageView(PageStatus.ERROR, "", FailureKind.REJECTED), vm.state.value.page)
-        vm.onAction(ItemAction.Page.Save("x"))
-        runCurrent()
-        assertTrue(fake.pageReplacements.isEmpty())
         fake.pageAnswer = { throw IllegalStateException("boom") }
         vm.onAction(ItemAction.Page.Reload)
         runCurrent()
@@ -661,9 +653,12 @@ class ItemViewModelTest : MainDispatcherTest() {
             runCurrent()
             assertEquals(marked, later.state.value.changesMarked, "later $itemId $segments")
             assertEquals(marked, vm.state.value.changesMarked, "reread $itemId $segments")
+            later.close()
+            val reads = fake.itemReads
             marks.end()
             runCurrent()
             assertFalse(vm.state.value.changesMarked)
+            assertEquals(if (marked) reads + 1 else reads, fake.itemReads, "ended $itemId $segments")
         }
     }
 
@@ -673,6 +668,7 @@ class ItemViewModelTest : MainDispatcherTest() {
         val asked = mutableListOf<String>()
 
         override suspend fun returnedPages(itemId: String): RepositoryResult<List<ReturnedPage>> {
+            heldBack()?.let { return it }
             asked += itemId
             return failure?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(pages)
         }

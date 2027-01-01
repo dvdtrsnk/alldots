@@ -26,9 +26,9 @@ private class StatusSender : QueueSender {
 
     override fun session(): StoredSession = STATUS_SESSION
 
-    override suspend fun send(request: ApiRequest): ApiResponse = answer
+    override suspend fun send(account: String, request: ApiRequest): ApiResponse = answer
 
-    override suspend fun upload(path: String, body: RawBody): ApiResponse = answer
+    override suspend fun upload(account: String, path: String, body: RawBody): ApiResponse = answer
 }
 
 /** The status the offline layer tells: its offline state and what the queue of the signed-in account holds. */

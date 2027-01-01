@@ -142,7 +142,6 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "PUT /api/journal/periods/:type/:period/doc",
   // Names a message, not an item; it finds the tenant of each entry of the reply itself.
   "POST /api/semp/messages/:messageId/revert",
-  "POST /api/events/:id/attach-to-space",
   "POST /api/calendar/merge-proposals/:id/accept",
   "POST /api/calendar/merge-proposals/:id/dismiss",
   "POST /api/events/pages/:ref",
@@ -199,10 +198,7 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/account/exports",
   "POST /api/account/delete",
   "PATCH /api/account/profile",
-  "POST /api/spaces",
   "POST /api/shared-projects/:projectId/copies",
-  "DELETE /api/spaces/:spaceId",
-  "PATCH /api/spaces/:spaceId",
   "POST /api/spaces/:spaceId/invitations",
   "POST /api/spaces/:spaceId/invitations/:invitationId/revoke",
   "PATCH /api/spaces/:spaceId/members/:userId",

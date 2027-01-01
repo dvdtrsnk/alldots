@@ -14,6 +14,9 @@ struct RecordingsScreen: View {
 
     // MARK: - State
     @State private var importing = false
+    @StateObject private var leaving = RecordingLeaveQuestion()
+    @Environment(\.dismiss)
+    private var dismiss
 
     // MARK: - Init
     /// Both view models run once per screen, when SwiftUI creates the state objects.
@@ -40,7 +43,8 @@ struct RecordingsScreen: View {
         content
             .background(Theme.Colors.groupedBackground)
             .navigationTitle(Text("recordings.title", bundle: .module))
-            .navigationBarBackButtonHidden(recorder.state.busy)
+            .navigationBarBackButtonHidden(recorder.state.holdsATake)
+            .toolbar { if recorder.state.holdsATake { backButton } }
             .trailingBarItems(barItems)
             .safeAreaInset(edge: .bottom) {
                 if viewModel.state.showsRecorder(recorder.state) {
@@ -50,6 +54,9 @@ struct RecordingsScreen: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie]) { result in
                 if case .success(let url) = result { recorder.sendImport(of: url) }
             }
+            .tellsOwnPlace(recorder)
+            .onChange(of: recorder.state.holdsATake, initial: true) { leaving.follow(recorder) }
+            .asksBeforeLeavingRecording(leaving)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.recordingsScreen)
             .holdsScreen(recorder.state.phase != .idle || importing)
@@ -61,6 +68,15 @@ struct RecordingsScreen: View {
 
 // MARK: - Subviews
 private extension RecordingsScreen {
+
+    /// The Back that asks first, in place of the system's while the recorder holds a take.
+    var backButton: some ToolbarContent {
+        PlainToolbarItem(placement: .cancellationAction) {
+            // Only the action is captured: the question would keep the screen, its recorder and so the microphone.
+            Button { leaving.ask { [dismiss] in dismiss() } } label: { Image(systemName: "chevron.backward") }
+                .accessibilityIdentifier(RecordingsIdentifiers.back)
+        }
+    }
 
     var barItems: [BarItem] {
         guard viewModel.state.showsRecorder(recorder.state) else { return [] }

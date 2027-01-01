@@ -85,13 +85,14 @@ internal class BringCopyFlow(
     }
 
     private suspend fun read(asked: BringRequest) {
-        val found = found(asked.spaceId, asked.projectId)
+        val named = asked.projectId?.let { choices.lastingIds.of(it) }
+        val found = found(asked.spaceId, named)
         currentCoroutineContext().ensureActive()
         if (found is Answer.Rejected) return end(Failed(found.kind))
         val project = (found as Answer.Done).value
         val own = asked.onlyForMe
         if (own != null && linksOwnOnly(project?.readOnly == true, hasOwnLink = true)) return writeOwn(asked, own)
-        projectId = asked.projectId ?: project?.id
+        projectId = named ?: project?.id
         val answered = projectId?.let { id -> answer { copies.preview(id, asked.itemId) } }
         currentCoroutineContext().ensureActive()
         when (answered) {

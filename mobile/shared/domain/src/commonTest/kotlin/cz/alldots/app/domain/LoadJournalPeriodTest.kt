@@ -24,11 +24,14 @@ private class ScriptedJournal(
         return ensure
     }
     override suspend fun page(itemId: String) = page
+    override fun author(): String? = "me"
+
     override suspend fun replacePage(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
+        author: String?,
     ): RepositoryResult<PageWrite> {
         written += Triple(itemId, markdown, etag)
         return write

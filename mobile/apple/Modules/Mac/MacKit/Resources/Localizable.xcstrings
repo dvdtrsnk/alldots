@@ -77,6 +77,22 @@
         }
       }
     },
+    "changes.more" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a další: %lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "and %lld more"
+          }
+        }
+      }
+    },
     "changes.retry" : {
       "localizations" : {
         "cs" : {
@@ -1349,13 +1365,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekt ti zmizí ze všech zařízení. Co je v něm od tebe, v projektu zůstane."
+            "value" : "Projekt ti zmizí ze všech zařízení. Co je v něm od tebe, v projektu zůstane, jen tvoje zdravotní záznamy z něj zmizí."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The project disappears from all your devices. What you added stays in it."
+            "value" : "The project disappears from all your devices. What you added stays in it, except your health records, which are removed from it."
           }
         }
       }

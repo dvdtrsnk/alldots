@@ -11,8 +11,9 @@ Policy and mechanism: `docs/architecture/migrations-and-seeding.md`.
 
 Production has held the owner's real data since 2026-12-28:
 
-- `backend/packages/data/src/db/migrations/0001_baseline.sql` and what the seed
-  stores do not change, comments included. Production records the baseline's
+- `backend/packages/data/src/db/migrations/0001_baseline.sql` (comments
+  included) and the data the seed and the module manifests store do not change.
+  Production records the baseline's
   hash and refuses another one.
 - Never run `alldots-deploy prod reset-database`: it destroys the data.
 - An issue that cannot do without a change of the schema or of stored data:

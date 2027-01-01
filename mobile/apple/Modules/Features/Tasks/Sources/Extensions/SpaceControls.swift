@@ -22,13 +22,9 @@ struct SpaceControls: Equatable {
         self.bindingReadOnly = bindingReadOnly
     }
 
-    init(_ state: TasksState) {
-        self.init(inSpace: state.inSpace, readOnly: state.readOnly)
-    }
-
     /// The controls of one row: the merged list holds rows of several projects, each with its own rights.
-    init(_ row: TaskRow, in state: TasksState) {
-        self.init(inSpace: row.spaceId != nil || state.inSpace, readOnly: row.readOnly || state.readOnly)
+    init(_ row: TaskRow) {
+        self.init(inSpace: row.spaceId != nil, readOnly: row.readOnly)
     }
 
     init(_ state: ItemDetailsState) {

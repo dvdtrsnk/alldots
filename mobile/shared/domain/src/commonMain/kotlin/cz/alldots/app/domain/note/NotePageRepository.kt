@@ -1,5 +1,6 @@
 package cz.alldots.app.domain.note
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.PageDocument
@@ -7,6 +8,8 @@ import cz.alldots.app.domain.PageInlineParser
 import cz.alldots.app.domain.PageMarkdown
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.WrittenFor
+import kotlinx.coroutines.withContext
 
 /**
  * A block as the server's summary of a page lists it: the [id] the subpage operations name, and what tells which block
@@ -66,10 +69,23 @@ interface NotePageRepository {
     suspend fun read(itemId: String): RepositoryResult<PageDocument>
 
     /**
+     * Names the account signed in now, `null` when nobody is: what is written later for the person who wrote it is
+     * handed over with this name. Signing in again gives another name, also to the same person.
+     */
+    fun author(): String?
+
+    /**
      * Replaces the page with [markdown], edited from [base] (the Markdown last read or written), when [etag] is still
      * its version; otherwise [PageWrite.Conflict], or the merge or the kept change that [PageWrite] describes.
+     * A text of another [author] than the account signed in once its turn comes is neither sent nor kept, and fails.
      */
-    suspend fun replace(itemId: String, markdown: String, etag: String, base: String): RepositoryResult<PageWrite>
+    suspend fun replace(
+        itemId: String,
+        markdown: String,
+        etag: String,
+        base: String,
+        author: String? = author(),
+    ): RepositoryResult<PageWrite>
 
     suspend fun info(itemId: String): RepositoryResult<NotePageInfo>
 
@@ -93,4 +109,17 @@ interface NotePageRepository {
      * gave the page a different one.
      */
     suspend fun rename(pageItemId: String, title: String, over: String? = null): RepositoryResult<Unit>
+}
+
+/**
+ * Makes [write] for [author], who asked for it: every request of it goes out only with their session ([WrittenFor]),
+ * and it fails as unauthorized, without beginning, when they are not signed in any more.
+ */
+suspend fun <T> NotePageRepository.writtenBy(
+    author: String?,
+    write: suspend () -> RepositoryResult<T>,
+): RepositoryResult<T> = if (author() == author) {
+    withContext(WrittenFor(author)) { write() }
+} else {
+    RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
 }

@@ -125,10 +125,6 @@ data class TasksState(
     val notice: FailureKind? = null,
     /** The task deleted last, offered back for a moment; `null` when there is none. */
     val deleted: DeletedTask? = null,
-    /** The tasks are those of a shared space, which offers no habit, attendance or Semp. */
-    val inSpace: Boolean = false,
-    /** The member can only read: the list offers no create, edit, delete or reorder. */
-    val readOnly: Boolean = false,
     /** The signed-in person. */
     val me: String? = null,
     /** The names of the shared projects whose tasks could not be read and so are not listed. */

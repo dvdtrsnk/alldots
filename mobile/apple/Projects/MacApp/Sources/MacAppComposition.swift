@@ -85,6 +85,10 @@ final class MacAppComposition: ObservableObject {
     func start() {
         notifications.start()
         undo.start()
+        let lost = models.makeLostSpaces().ids()
+        Task { [notifications] in
+            for await spaceId in lost { await notifications.removeDelivered(ofSpace: spaceId) }
+        }
         session.$state
             .removeDuplicates()
             .sink { [weak self] state in

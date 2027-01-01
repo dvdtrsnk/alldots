@@ -12,6 +12,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.TaskSections
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.singleLineTitle
@@ -48,12 +49,14 @@ internal class SheetWork(
  * Nothing is read until the first [load]; from then on they are read again whenever something the window shows changed.
  * A tick shows at once and goes back, with the reason sent to [failed] (`null` for a failure nobody expects), when it is
  * refused; so does a new subtask, which takes the day and the project of its parent. A failed read keeps what is shown.
+ * A new subtask is made in the tenant [tenantOf] gives for its parent.
  * [changed] runs whenever [shown] or [saving] may have changed.
  */
 internal class ItemSubtasksFlow(
     private val dependencies: SheetWork,
     private val scope: CoroutineScope,
     private val task: () -> WorkItem?,
+    private val tenantOf: (WorkItem) -> Tenant,
     private val changed: () -> Unit,
     private val failed: (FailureKind?) -> Unit,
 ) {
@@ -155,6 +158,7 @@ internal class ItemSubtasksFlow(
             date = parent.effectiveDate ?: parent.schedule.date,
             projectId = parent.project?.id,
             parentId = parent.id,
+            tenant = tenantOf(parent),
         )
         write({ dependencies.tasks.create(draft) }) { created ->
             below = below + created.copy(parent = created.parent ?: EntityRef(parent.id, parent.title))
@@ -175,7 +179,7 @@ internal class ItemSubtasksFlow(
     private fun write(
         call: suspend () -> RepositoryResult<WorkItem>,
         refused: () -> Unit = {},
-        done: (WorkItem) -> Unit,
+        done: suspend (WorkItem) -> Unit,
     ) {
         pendingWrites += 1
         changed()

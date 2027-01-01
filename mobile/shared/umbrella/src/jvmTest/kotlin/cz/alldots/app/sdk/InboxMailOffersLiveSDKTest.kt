@@ -32,8 +32,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 private const val SHOWN_WAIT_MILLIS = 10_000L
 private const val OWNED_SPACE = "aaaaaaaa-2222-4222-8222-aaaaaaaaaaaa"
@@ -58,7 +56,9 @@ private const val CARDS = """{"total":1,"cards":[{"cardId":"card-1","source":"pr
 private const val OPTIONS = """{"options":[{"id":"garden","label":"Garden","spaceId":"$OWNED_SPACE"},
     {"id":"hall","label":"Hall","spaceId":"$EDITED_SPACE"},{"id":"own","label":"Home"}]}"""
 
-private const val THREAD_DETAIL = """{"threadId":"t1","subject":"Offer","lastSender":{"name":"P","address":"p@x.cz"}}"""
+private const val THREAD_DETAIL =
+    """{"threadId":"t1","subject":"Offer","lastSender":{"name":"P","address":"p@x.cz"},""" +
+        """"spaceProjects":[],"suggestedProject":null}"""
 
 private fun projectOf(id: String, name: String) = """{"items":[{"id":"$id","databaseId":"projects-db",
     "properties":{"name":"$name"},"relations":{"parent":[]}}],"nextCursor":null}"""
@@ -120,18 +120,18 @@ class InboxMailOffersLiveSDKTest {
         server.stop()
     }
 
-    private fun sdk(offersSpaces: Boolean) = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces)
+    private fun sdk() = HomeSDK(sessionStorage = storage)
 
     /** The projects the picker of the card offers, with the space of a shared one. */
-    private suspend fun offeredToACard(offersSpaces: Boolean): List<Pair<String?, String?>> {
-        val inbox = sdk(offersSpaces).inbox.inboxViewModel()
+    private suspend fun offeredToACard(): List<Pair<String?, String?>> {
+        val inbox = sdk().inbox.inboxViewModel()
         withTimeout(SHOWN_WAIT_MILLIS) { inbox.state.first { it.phase == InboxPhase.CONTENT } }
         inbox.onAction(InboxAction.OpenPicker("card-1", "project"))
         val shown = withTimeout(SHOWN_WAIT_MILLIS) {
             inbox.state.first { state ->
                 val picker = state.picker
                 picker?.phase == InboxPickerPhase.READY &&
-                    (!offersSpaces || picker.options.any { it.spaceId != null })
+                    picker.options.any { it.spaceId != null }
             }
         }
         inbox.close()
@@ -139,11 +139,11 @@ class InboxMailOffersLiveSDKTest {
     }
 
     @Test fun `a card is offered the shared project the person owns`() = runBlocking<Unit> {
-        assertEquals(listOf("garden" to OWNED_SPACE, "own" to null), offeredToACard(offersSpaces = true))
+        assertEquals(listOf("garden" to OWNED_SPACE, "own" to null), offeredToACard())
     }
 
     @Test fun `a thread is offered every shared project the person may edit`() = runBlocking<Unit> {
-        val thread = sdk(offersSpaces = true).mail.threadViewModel("t1", showsHtml = false, followsChanges = false)
+        val thread = sdk().mail.threadViewModel("t1", showsHtml = false, followsChanges = false)
         withTimeout(SHOWN_WAIT_MILLIS) {
             thread.state.first { it.phase == MailThreadPhase.CONTENT && it.space.canLink }
         }
@@ -159,21 +159,4 @@ class InboxMailOffersLiveSDKTest {
         )
         thread.close()
     }
-
-    @Test fun `an app without the screens of the shared projects offers the personal ones and reads no space`() =
-        runBlocking<Unit> {
-            assertEquals(listOf("own" to null), offeredToACard(offersSpaces = false))
-
-            val thread = sdk(offersSpaces = false).mail.threadViewModel("t1", showsHtml = false, followsChanges = false)
-            val shown = withTimeout(SHOWN_WAIT_MILLIS) {
-                thread.state.first { it.phase == MailThreadPhase.CONTENT }
-            }
-
-            assertFalse(shown.space.canLink)
-            thread.close()
-            assertTrue(
-                server.asked.none { it.startsWith("/api/spaces") || it.startsWith("/api/shared-projects") },
-                "${server.asked}",
-            )
-        }
 }

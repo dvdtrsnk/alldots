@@ -7,6 +7,7 @@ import cz.alldots.app.domain.FindRelationTargets
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.OpenCollection
 import cz.alldots.app.domain.PersonalLinksRepository
@@ -43,6 +44,7 @@ class CollectionViewModelFactory(
     private val personalLinks: PersonalLinksRepository? = null,
     private val choices: ProjectChoices? = null,
     private val returnedPages: ReturnedPagesRepository? = null,
+    private val lastingIds: LastingIds = LastingIds.Unchanged,
     private val changeMarks: SempChangeMarks? = null,
 ) {
     private val collectionUndo = if (items != null && undo != null) CollectionUndo(reads, writes, items, undo) else null
@@ -63,6 +65,7 @@ class CollectionViewModelFactory(
             tenants,
             own,
             choices,
+            lastingIds,
         )
 
     /** One new ViewModel per call; the caller owns it. [databaseKeyHint] is the key of the item's database. */
@@ -86,6 +89,7 @@ class CollectionViewModelFactory(
             personalLinks,
             choices,
             returnedPages,
+            lastingIds,
             changeMarks,
         )
 }

@@ -8,6 +8,8 @@ import cz.alldots.app.domain.ItemMoveOutcome
 import cz.alldots.app.domain.ItemMovePreview
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemMoveResult
+import cz.alldots.app.domain.ProjectNode
+import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
@@ -28,7 +30,7 @@ class FakeMoves : ItemMoveRepository {
         RepositoryResult.Content(ItemMoveOutcome.Done(ItemMoveResult.Moved))
 
     override suspend fun preview(itemId: String, from: Tenant, projectId: String?) =
-        previewAnswer.also { previews += itemId to projectId }
+        heldBack() ?: previewAnswer.also { previews += itemId to projectId }
 
     /** While set, a sent move stays unanswered until it completes. */
     var moveGate: CompletableDeferred<Unit>? = null
@@ -39,11 +41,14 @@ class FakeMoves : ItemMoveRepository {
         projectId: String?,
         to: Tenant,
     ): RepositoryResult<ItemMoveOutcome<ItemMoveResult>> {
+        heldBack()?.let { return it }
         moves += Triple(itemId, projectId, to)
         moveGate?.await()
         return moveAnswer
     }
 }
+
+private val HIDDEN = ProjectRef("p-hidden", "Hidden")
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TasksMoveTest : MainDispatcherTest() {
@@ -262,5 +267,53 @@ class TasksMoveTest : MainDispatcherTest() {
             assertEquals(SHARED_PROJECT.id, row(vm, "t").projectId, "saved $saved")
             vm.close()
         }
+    }
+
+    @Test fun `a move to a project the list does not know changes nothing and says why`() = runTest(dispatcher) {
+        val space = Tenant.Space("s1")
+        val nodes = listOf(OWN_PROJECT, SHARED_PROJECT).map { it.node() }
+        val closed = ProjectNode("p-closed", "Old", null, closed = true)
+        val cases = listOf(
+            Triple("p-gone", emptySet<Tenant>(), FailureKind.NOT_FOUND),
+            Triple("p-gone", setOf<Tenant>(space), FailureKind.UNAVAILABLE),
+            Triple(OWN_PROJECT.id, setOf<Tenant>(space), null),
+            Triple("p-closed", setOf<Tenant>(space), null),
+            // The task is in it already, though neither the list nor its tree has it.
+            Triple(HIDDEN.id, setOf<Tenant>(space), null),
+        )
+        cases.forEach { (project, unanswered, notice) ->
+            fake.updates.clear()
+            moves.previews.clear()
+            val current = if (project == HIDDEN.id) HIDDEN else OWN_PROJECT
+            fake.projectTreeAnswer =
+                RepositoryResult.Content(ProjectTree.of(nodes + closed, emptySet(), unanswered))
+            shared.tasks = listOf(aTask("t", project = current))
+            val vm = tasks()
+            runCurrent()
+
+            vm.onAction(TasksAction.MoveToProject("t", project))
+            runCurrent()
+
+            assertEquals(notice, vm.state.value.notice, "$project $unanswered")
+            assertTrue(fake.updates.isEmpty() && moves.previews.isEmpty(), project)
+            assertEquals(current.id, row(vm, "t").projectId, project)
+            vm.close()
+        }
+    }
+
+    @Test fun `a batch with a move to an unknown project makes its other changes`() = runTest(dispatcher) {
+        shared.tasks = listOf(aTask("t", project = OWN_PROJECT))
+        val vm = tasks()
+        runCurrent()
+
+        vm.onAction(
+            TasksAction.Batch(
+                listOf(TasksAction.MoveToProject("t", "p-gone"), TasksAction.FlagTask("t", true)),
+            ),
+        )
+        runCurrent()
+
+        assertEquals(listOf<ItemChange>(ItemChange.Flagged(true)), fake.updates.map { it.second })
+        assertEquals(FailureKind.NOT_FOUND, vm.state.value.notice)
     }
 }

@@ -55,7 +55,7 @@ data class Shared(
 )
 
 private val DATABASES =
-    listOf("projects", "events", "people", "companies", "files", "healthRecords", "tasks", "threads")
+    listOf("projects", "events", "people", "companies", "files", "healthRecords", "tasks", "threads", "transcripts")
 
 /**
  * A server of several tenants: every tenant has its own database ids ([databaseId]), lists its items in the order they
@@ -64,9 +64,13 @@ private val DATABASES =
 class ScriptedTenants(offline: OfflineLayer? = null) {
     var projects = emptyList<Shared>()
 
-    /** The ids of the spaces made by hand. */
-    var byHand = emptyList<String>()
     var copies = emptyList<Triple<String, String, String>>()
+
+    /** The projects of a space each copy is linked to, by copy id; a copy without an entry names none. */
+    val copyProjects = mutableMapOf<String, List<String>>()
+
+    /** The kind the answer on copies names for a copy, by copy id; a copy without an entry names none. */
+    val copyKinds = mutableMapOf<String, String>()
     val items = mutableMapOf<String, MutableList<Scripted>>()
     val related = mutableMapOf<String, Map<String, Int>>()
 
@@ -77,6 +81,9 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
 
     /** Requests that fail, each a part of `tenant METHOD path`. */
     val failingRequests = mutableSetOf<String>()
+
+    /** Requests answered with a status and a body of their own, keyed like [failingRequests]. */
+    val refusals = mutableMapOf<String, Pair<HttpStatusCode, String>>()
 
     /** Requests that fail by what they ask, told by `tenant METHOD path` and the body. */
     var failingBody: (String, String) -> Boolean = { _, _ -> false }
@@ -116,7 +123,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         api
     }
 
-    val shared = SharedContent(api, HttpSpacesRepository(api), true) { apiOf(Tenant.Space(it)) }
+    val shared = SharedContent(api, HttpSpacesRepository(api)) { apiOf(Tenant.Space(it)) }
 
     fun signIn(token: String) = storage.save(StoredSession("https://s.example", token))
 
@@ -172,14 +179,20 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         bodies += "$tenant $method $path" to body
         val refused = tenant in failing || failingRequests.any { it in "$tenant $method $path" } ||
             failingBody("$tenant $method $path", body)
-        if (refused) return HttpStatusCode.InternalServerError to JsonObject(emptyMap())
+        val refusal = if (refused) {
+            HttpStatusCode.InternalServerError to "{}"
+        } else {
+            refusals.entries.firstOrNull { it.key in "$tenant $method $path" }?.value
+        }
+        if (refusal != null) return refusal.first to parsed(refusal.second)
         val database = Regex("^/api/databases/$tenant-([^/]+)/(query|facets)$").find(path)
         val item = Regex("^/api/items/([^/]+)$").find(path)
         val placed = Regex("^/api/shared-projects/([^/]+)/place$").find(path)
         val written = Regex("^/api/items/([^/]+)(/.*)?$").find(path)
         val answered: JsonElement? = when {
             placed != null -> place(placed.groupValues[1])
-            path.endsWith("/copies") && method == "POST" -> copy(body)
+            path.endsWith("/copies") && method == "POST" -> copy(path, body)
+            method == "DELETE" && "/relations/projects/" in path -> unlink(path)
             method != "GET" && written != null -> items[tenant].orEmpty()
                 .firstOrNull { it.id == written.groupValues[1] }?.let { json(tenant, it) } ?: JsonObject(emptyMap())
             path == "/api/spaces" -> spaces()
@@ -205,10 +218,21 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     }
 
     /** What the copies route answers: the preview of a dry run, else the copy made in `s1`. */
-    private fun copy(body: String): JsonElement = if ("dryRun" in body) {
+    private fun copy(path: String, body: String): JsonElement = if ("dryRun" in body) {
         parsed("""{"preview":{"hasNotes":true,"companies":2,"files":1}}""")
     } else {
+        val original = checkNotNull(parseJsonObject(body)).getValue("itemId").jsonPrimitive.content
+        copies = copies + Triple("s1", original, "made")
+        copyProjects["made"] = listOf(path.removeSuffix("/copies").substringAfterLast('/'))
         parsed("""{"copy":{"spaceId":"s1","itemId":"made"}}""")
+    }
+
+    private fun unlink(path: String): JsonElement {
+        val item = path.removePrefix("/api/items/").substringBefore('/')
+        // A removal at an original is one of its copies too.
+        val named = copies.filter { item == it.second || item == it.third }.map { it.third }
+        named.forEach { copy -> copyProjects[copy]?.let { copyProjects[copy] = it - path.substringAfterLast('/') } }
+        return JsonObject(emptyMap())
     }
 
     private fun place(projectId: String): JsonElement {
@@ -246,17 +270,6 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                     },
                 )
             }
-            byHand.forEach { id ->
-                add(
-                    buildJsonObject {
-                        put("id", id)
-                        put("role", "owner")
-                        put("timezone", "UTC")
-                        put("name", id)
-                        put("locale", "en")
-                    },
-                )
-            }
         }
     }
 
@@ -284,6 +297,20 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                         put("spaceId", space)
                         put("originalId", original)
                         put("copyId", copy)
+                        copyKinds[copy]?.let { put("kind", it) }
+                        copyProjects[copy]?.let { linked ->
+                            putJsonArray("projects") {
+                                linked.forEach {
+                                    add(
+                                        buildJsonObject {
+                                            put("id", it)
+                                            put("name", it)
+                                            put("color", "#123456")
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 )
             }
@@ -350,9 +377,13 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                             targets.map { ref ->
                                 buildJsonObject {
                                     put("id", ref.id)
-                                    put("databaseKey", ref.database)
-                                    put("title", ref.title)
-                                    put("spaceId", ref.space)
+                                    // A target of a space is named by it alone, as the server answers it.
+                                    if (ref.space != null) {
+                                        put("spaceId", ref.space)
+                                    } else {
+                                        put("databaseKey", ref.database)
+                                        put("title", ref.title)
+                                    }
                                 }
                             },
                         ),
@@ -416,14 +447,18 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         val others = listOf(
             database("events", listOf(title, property("date", "date"), relation("project", "projects"))),
             database("people", listOf(title, relation("projects", "projects"))),
-            database("companies", listOf(title)),
+            database("companies", listOf(title, relation("projects", "projects"))),
             database("files", listOf(title, relation("projects", "projects"))),
-            database("healthRecords", listOf(title)),
-            database("tasks", listOf(title, relation("project", "projects"))),
+            database("healthRecords", listOf(title, relation("projects", "projects"))),
+            database("tasks", listOf(title, relation("project", "projects"), relation("blockedBy", "tasks"))),
             database("threads", listOf(title)),
+            database("transcripts", listOf(title, relation("project", "projects"))),
         )
+        // A database the person made, which has no key.
+        val custom = """{"databaseId":"${databaseId(tenant, "custom")}","name":"custom","quickFilters":[],""" +
+            """"properties":[$title,${relation("project", "projects")}]}"""
         return parsed(
-            """{"tenant":{"today":"2026-12-25"},"databases":[$projects,${others.joinToString(",")}]}""",
+            """{"tenant":{"today":"2026-12-25"},"databases":[$projects,${others.joinToString(",")},$custom]}""",
         )
     }
 

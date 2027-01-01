@@ -16,6 +16,7 @@ import cz.alldots.app.domain.HEALTH_RECORDS_KEY
 import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.LoadProjectContext
 import cz.alldots.app.domain.MoveProject
@@ -89,6 +90,7 @@ class ItemViewModel internal constructor(
     private val personalLinks: PersonalLinksRepository? = null,
     choices: ProjectChoices? = null,
     returnedPages: ReturnedPagesRepository? = null,
+    private val lastingIds: LastingIds = LastingIds.Unchanged,
     private val changeMarks: SempChangeMarks? = null,
 ) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(
     ItemState().inSpaceOf(access, access?.readOnly?.value == true),
@@ -122,7 +124,10 @@ class ItemViewModel internal constructor(
             load(quiet = true)
         }
     }
-    private val project = ItemProjectFlow(host, writes, itemId, { detail }, { load(quiet = true) }, moveFlow)
+    /** [itemId] as the server knew it at the last read, for what the page compares it with on the device. */
+    private var lastingId = itemId
+    private val project =
+        ItemProjectFlow(host, writes, { lastingId }, { detail }, { load(quiet = true) }, moveFlow)
     private val copies = choices?.copies
     private val picker =
         ItemPickerFlow(host, findTargets, writes, itemId, { detail?.database }, ::take, ::ownTargets)
@@ -246,6 +251,7 @@ class ItemViewModel internal constructor(
             val answered = answerOnceModulesLoaded(modulesLoaded) {
                 answer { loadDetail(itemId, databaseKeyHint, project.includeSubprojects) }
             }
+            lastingId = lastingIds.of(itemId)
             ensureActive()
             when (answered) {
                 // An item another window or device deleted closes its screen, as a delete made here does.
@@ -526,8 +532,9 @@ class ItemViewModel internal constructor(
         val tree = current.projects?.tree
         mutate(PROJECT_PARENT_KEY, afterDone = moved) {
             // A tree the page could not read is read again, so no parent is written without its checks.
-            if (tree != null) moveProject(tree, itemId, parentId, shown)
-            else loadProjects(current.database).then { moveProject(it.tree, itemId, parentId, shown) }
+            val id = lastingIds.of(itemId)
+            if (tree != null) moveProject(tree, id, parentId, shown)
+            else loadProjects(current.database).then { moveProject(it.tree, id, parentId, shown) }
         }
     }
 
@@ -633,7 +640,7 @@ class ItemViewModel internal constructor(
             update { it.copy(writeFailure = ItemWriteFailure(propertyKey, FailureKind.REJECTED)) }
         } else {
             val before = changes.mapValues { (key, _) -> current.item.values[key] }
-            val recorded: (Any?) -> Unit = {
+            val recorded: suspend (Any?) -> Unit = {
                 afterDone()
                 waiting.written(changes)
                 undo?.edited(current.database, itemId, before, changes)
@@ -727,7 +734,7 @@ class ItemViewModel internal constructor(
     private fun mutate(
         propertyKey: String?,
         choice: Boolean = false,
-        afterDone: (Any?) -> Unit = {},
+        afterDone: suspend (Any?) -> Unit = {},
         call: suspend () -> RepositoryResult<Any?>,
     ) {
         writeRuns = true

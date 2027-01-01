@@ -8,7 +8,6 @@ import type { Pool } from "pg";
 import {
   createBlob,
   createItemWithClient,
-  createSpace,
   createUser,
   getDatabaseByModuleId,
   hashPassword,
@@ -35,6 +34,7 @@ import type {
   TranscriptionResult,
 } from "../audioGatewayClient.js";
 import { FIXTURE_CREATION_TIME, generateMp4Fixture } from "./fixtures/mediaFixtures.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // A recording made in a space is transcribed there: its rows, its gateway calls and its notifications belong to the
 // space, and it knows no person of its own.
@@ -225,7 +225,7 @@ beforeEach(async () => {
   summary = new ScopeRecordingSummaryGateway();
   const ownerId = await newUser();
   const editorId = await newUser();
-  spaceId = await createSpace(pool, { ownerUserId: ownerId, name: "Shared" });
+  spaceId = await createSeededSpace(pool, { ownerUserId: ownerId, name: "Shared" });
   await admin.query(
     "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'editor', 'active')",
     [spaceId, editorId],

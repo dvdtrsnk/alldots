@@ -12,8 +12,7 @@ and no client says the word.
 ## 1. The sharing of a project
 
 Server: sp-5ba81059-535d-4c56-b30e-f5b11f5880d3. The path takes the id of any project the person can read, in the personal tenant or in a
-space, at `/api/projects/...` without a space in the path. A project that a space made by hand holds has no sharing: every route here
-answers `404 not_found`, also to a person who can read it.
+space, at `/api/projects/...` without a space in the path.
 
 ### The state
 
@@ -112,7 +111,7 @@ Server: the routes exist; sp-5ba81059-535d-4c56-b30e-f5b11f5880d3 adds what is m
 
 | Request | Answer |
 |---|---|
-| `GET /api/spaces` | `{ "spaces": [{ "id", "role", "timezone", "name", "locale", "color", "icon", "project"*: { "id", "name" } }] }`; `project` is `null` only for a space made by hand, which exist until the last implementation issue of epic 12; the same holds for the `project` of an invitation and of an acceptance |
+| `GET /api/spaces` | `{ "spaces": [{ "id", "role", "timezone", "name", "locale", "project"*: { "id", "name" } }] }`; `project` is never `null`, and neither is the `project` of an invitation and of an acceptance |
 | `GET /api/spaces/:id/members` | `{ "members": [{ "userId", "displayName": string or null, "email"*: string or null, "role", "state": "active | left | removed" }] }`; a member who is not the owner gets an address only of an active member without a name |
 | `PATCH /api/spaces/:id/members/:userId` `{ "role" }`, `POST .../members/:userId/remove`, `POST /api/spaces/:id/ownership` `{ "userId" }`, `POST /api/spaces/:id/leave` | `{ "ok": true }` |
 | `GET /api/spaces/:id/invitations` | `{ "invitations": [{ "id", "email", "role", "createdAt", "expiresAt" }] }`, the owner only |
@@ -153,8 +152,8 @@ Server: sp-8907ffd7-27f2-487c-b8fd-1b7c8abebf4e.
 |---|---|
 | `GET /api/shared-projects/places` | `{ "places": [{ "projectId", "spaceId", "areas": [option key], "parentProjectId": uuid or null }] }`: a row per project of a shared project that has a place, its subprojects too |
 | `PUT /api/shared-projects/:projectId/place` `{ "areas"?: [string], "parentProjectId"?: uuid or null }` | `{ "place": { ... } }`; a field left out stays; `400 validation_failed` (also a parent for a project that is not the root), `404` |
-| `GET /api/shared-projects/copies` | `{ "copies": [{ "spaceId", "kind": "person \| company \| file \| healthRecord", "originalId", "copyId" }] }`: which person, company, file or health record of a shared project is a copy of one of the person's own; for an invited person those they brought in |
-| `GET /api/projects/:projectId/personal-links?subprojects=true` | `{ "links": [{ "databaseId", "databaseKey": string or null, "databaseName": string or null, "count", "items": [{ "id", "title", "threadId": uuid or null }] }] }`, at most 50 items per database, newest first; mail and health records shown to the project are never among them, so `threadId` is always `null` |
+| `GET /api/shared-projects/copies` | `{ "copies": [{ "spaceId", "kind": "person \| company \| file \| healthRecord", "originalId", "copyId", "projects": [{ "id", "name", "color": string or null }] }] }`: which person, company, file or health record of a shared project is a copy of one of the person's own; for an invited person those they brought in. `projects` are the live projects of the space the copy is linked to, by name and then id, empty for none or a copy in the trash |
+| `GET /api/projects/:projectId/personal-links?subprojects=true` | `{ "links": [{ "databaseId", "databaseKey": string or null, "databaseName": string or null, "count", "items": [{ "id", "title", "threadId": uuid or null }] }] }`, at most 50 items per database, newest first; mail and health records shown to the project are never among them, so `threadId` is always `null`. An original is left out while the space links its copy to every item that the person's own links to it name |
 | `POST /api/shared-projects/:projectId/copies` `{ "itemId", "dryRun"?: true }` (sp-0c5ac93c-91d3-4c5e-9e59-8a625947d97c, sp-09838d58-02a7-4449-ae5b-3ebc3f79698d) | brings a person, company or health record of the caller's own into the project, complete: `{ "copy": { "spaceId", "itemId" } }`; dry run `{ "preview": { "hasNotes": boolean, "companies": 0, "files": 0 } }` (`files` of a health record only); `403 space_read_only`, `404` |
 | `GET /api/items/:id/returned-pages` (sp-77fa143c-90d1-4e73-83ee-31b64361ebe4) | `{ "pages": [{ "id", "title": string, "createdAt": timestamp }] }`, newest first: the pages that ended sharings left at a person or company of the caller's personal tenant, each a subpage of it with the project's name as title that no text links; `[]` for any other personal item, `404` in a space |
 
@@ -192,7 +191,7 @@ Server: sp-929bcb78-87d6-4d43-9da6-a271f6aca09d (into a shared project, the refu
 | dry run | `200 { "preview": { "changesAudience": boolean, "contents": <as in section 1> } }`; nothing is changed. `changesAudience` is `false` when both projects are in one tenant. For a move out of a shared project, into the personal tenant or into another shared project, `lockedEvents` and `connectedCalendarEvents` are 0 |
 | done at once | `200 { "item": { ... } }`, with the header of section 5 when the tenant changed |
 | has files or pages | `202 { "transfer": { "id", "state": "preparing" } }`; the item stays where it is, and then a read of the old address is `410 item_moved`. A move that ends without moving it leaves the item where it is and is told by the notification `item_move_failed` (section 3) |
-| refused | `403 space_read_only`, `403 space_owner_required` (out of a shared project by somebody else than its owner), `404`, `409 project_shared` (the root), `409 project_transfer_running`, `409 item_not_shareable`: with `details: { "reason": "eventsNotSaved | calendarSignIn", "events": [...] }` as in section 1, for the dry run too; with `"reason": null` and `[]` for a kind of item that belongs to no shared project (no event any more) |
+| refused | `403 space_read_only`, `403 space_owner_required` (out of a shared project by somebody else than its owner, also into one that the person owns; from a shared project of theirs into one that they only edit), `404`, `409 project_shared` (the root), `409 project_transfer_running`, `409 item_not_shareable`: with `details: { "reason": "eventsNotSaved | calendarSignIn", "events": [...] }` as in section 1, for the dry run too; with `"reason": null` and `[]` for a kind of item that belongs to no shared project (no event any more) |
 
 A subproject moved out of a shared project goes this way too, with everything below it; so does a project moved into one.
 
@@ -233,7 +232,7 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
   their own.
 - `GET` of a project agent's instructions has `"proposed": { "text", "version", "savedByName" }` or `null`; `PUT` with `{ "proposed": "accept" | "discard" }` ends it and answers what `GET` answers then
   (sp-cf3964fa-aba2-405c-9e58-85e55a9a4423).
-- A mail thread has `"suggestedProject": { "projectId", "spaceId" }` or `null`; an Inbox card's project options carry `"spaceId"`, `null` for a personal
+- A mail thread has `"suggestedProject": { "projectId", "spaceId" }` or `null`; an Inbox card's project options, the live subprojects of the person's own shared projects among them, carry `"spaceId"`, `null` for a personal
   one, and a card proposed for a shared project holds that project's id as its `project` (sp-41f3c6c4-a290-4515-abc1-f8bf775523ed). Confirmed without `space` such a card goes into that project, with the refusals of a confirmation with `space`; `409 proposal_not_for_space` when it names a second project too. The entry of the diary for a confirmed card that lies in a shared project has its
   `openTarget` with `"spaceId"`.
 - **Mail** (sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200). A thread of the person's own mail has `"spaceProjects": [{ "spaceId", "projectId" }]`; `spaceProject`, the first of them, stays beside it until the
@@ -244,7 +243,7 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
     `"mine": uuid or null` (the reader's own thread, when they added the conversation themselves), `"canRemove": boolean`, `"itemId"` and `"tasks"`; a row of the list has neither `addedBy` nor `mine`; `POST /api/mail/threads/:id/tasks`; `GET /api/mail/messages/:emailId/content`, whose `contentState` `remote` has `"reason"`: `pending`,
     `mailboxUnavailable`, `reauthorizationRequired`, `messageNotFound`, `providerUnreachable` or `attachmentTooLarge`; the attachments, whose bytes `GET /api/blobs/:id` answers for their `blobId`, and their `save`; `DELETE
     /api/mail/threads/:threadId/project?projectId=`. The shapes are those of personal mail without account, folder and flags; a mail result of the search in a space has `"mine": uuid or null`, and one of either tenant has `"messageId": string or null`, the RFC `Message-ID` of the message its `itemId` names; a client lists a result of a space only when no personal result of the same answer has the same `messageId` or is its `mine`. Everything else of mail is `404` in a space.
-  - `POST /api/mail/drafts` (personal) takes `{ "mailboxId", "mode", "body"?, "replyTo": { "spaceId", "emailId" } }` and answers a draft in the person's own account; every read of the draft has `"replyTo"` with the `"projectIds"`. A sent answer of an owner or editor is added to the project; a forward and a viewer's answer are not.
+  - `POST /api/mail/drafts` (personal) takes `{ "mailboxId", "mode", "body"?, "replyTo": { "spaceId", "emailId" } }` and answers a draft in the person's own account; every read of the draft has `"replyTo"` with the `"projectIds"`. A sent answer of an owner or editor is added to the project, that one message and nothing else of the person's own conversation; a forward and a viewer's answer are not.
 - **Events of a calendar** (sp-c07c84f7-756b-4e6a-b253-592796a9a1de, sp-19132209-9180-4f4c-8cf1-d49fd8c6e73c). `GET /api/events/:id/bindings` in a space also answers `"canChange": boolean` and `"lock": "organizedByOthers | readOnlyCalendar | guestsInvited" or
   null`; an entry of its timeline has `"calendarLock"` with the same values, `null` when this person may change the event; so does an event answered as an item or a row of a query. The `lock` of the bindings is there also when `canChange` is `true`. A refused write is `403 calendar_event_locked` with `details.reason`. `GET
   /api/calendar/events/:id/attendance` in a space answers organizer and attendees to every member; `canRespond`, `canInvite` and `canRemove` say what this person may do.
@@ -260,7 +259,7 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
 
 Tests use a fake server that answers as above. Until the server's issue has landed on `feature/shared-spaces`, a new screen shows its ordinary failure
 there, and nothing of the present app may break: a client reads a field marked with * as absent without failing the whole answer only
-where its issue says so, and that tolerance goes with the last implementation issue of epic 12.
+where its issue says so. That tolerance has ended: a client requires every field.
 
 ## 10. Where every member sees what
 

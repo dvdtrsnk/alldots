@@ -14,9 +14,11 @@ import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.NewTask
+import cz.alldots.app.domain.NewTaskPlace
+import cz.alldots.app.domain.PlaceNewTask
 import cz.alldots.app.domain.RepositoryResult
-import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.TaskLists
 import cz.alldots.app.domain.TaskRepository
@@ -51,6 +53,7 @@ data class TasksStart(
 )
 
 /** What the Tasks screen is made of: the task repository, its writes and the catalog of projects. */
+@Suppress("LongParameterList") // What the screen reads, writes and follows.
 internal class TasksDependencies(
     val tasks: TaskRepository,
     val items: ItemRepository,
@@ -59,32 +62,30 @@ internal class TasksDependencies(
     val habits: HabitsRepository,
     val undo: UndoCenter,
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
-    val access: SpaceAccess? = null,
-    val directory: SpaceDirectory? = null,
-    /**
-     * The tasks of the person's own tenant and of every shared project as one list; `null` for the list of one space.
-     */
-    val lists: TaskLists? = null,
+    /** The tasks of the person's own tenant and of every shared project as one list. */
+    val lists: TaskLists,
     /** The id of each space the person lost, once. */
     val lostSpaces: Flow<String> = emptyFlow(),
-    /** The server's changes to the items of the spaces, which every tab of the personal screen follows. */
+    /** The server's changes to the items of the spaces, which every tab follows. */
     val spaceChanges: Flow<Unit> = emptyFlow(),
-    /** Moves a task between tenants; `null` where there is one tenant only. */
+    /** Moves a task between tenants; `null` where the screen moves none. */
     val moves: ItemMoveRepository? = null,
     val tenants: ItemTenants = ItemTenants(),
     /** The signed-in person. */
     val me: () -> String? = { null },
     /** The members of a space, to put names to the assignees. */
     val directoryOf: (String) -> SpaceDirectory? = { null },
-)
+    val lastingIds: LastingIds = LastingIds.Unchanged,
+) {
+    val placeNew = PlaceNewTask(catalog, tenants, lastingIds)
+}
 
 /**
  * The Tasks screen: one list for every start ([TasksStart]). The tab decides what is asked of the server; the filter,
  * the search and the hidden done tasks only change what is shown of it. Switching the tab keeps the list on screen
  * until the tasks of the new tab arrive. A task closed while done tasks are hidden stays a moment before it leaves. A
  * write shows at once and is undone with a notice when it fails; a newer load supersedes an older one, and so does
- * closing the screen. The personal screen lists the tasks of the person's own tenant and of every shared project as one
- * list; each task changes in the tenant that holds it, a viewer's takes nothing but a new place in the order, and a
+ * closing the screen. It lists the tasks of the person's own tenant and of every shared project as one list; each task changes in the tenant that holds it, a viewer's takes nothing but a new place in the order, and a
  * shared project that does not answer is named in the state while the others show. Choosing a project of another tenant
  * moves the task through [ItemMoveFlow], one task after another.
  */
@@ -95,16 +96,13 @@ class TasksViewModel internal constructor(
     start: TasksStart,
 ) : ScreenViewModel<TasksState, TasksAction, TasksEffect>(
     TasksState(
-        tab = start.tab.availableTo(dependencies),
+        tab = start.tab,
         hideDone = start.hideDone,
         projectId = start.projectId,
         includeSubprojects = start.includeSubprojects,
-        newTaskDate = start.tab.availableTo(dependencies).newTaskDate(today()),
-        inSpace = dependencies.access != null,
+        newTaskDate = start.tab.newTaskDate(today()),
     ),
 ) {
-    private var readOnly = dependencies.access?.readOnly?.value == true
-
     private var loaded: List<WorkItem> = emptyList()
     private var catalog = TasksCatalog()
 
@@ -159,10 +157,6 @@ class TasksViewModel internal constructor(
     }
 
     init {
-        followReadOnly(dependencies.access) { only ->
-            readOnly = only
-            update { it }
-        }
         load(Load.SCREEN)
         followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
             update { shaped(it.copy(habitsEnabled = enabled)) }
@@ -197,11 +191,11 @@ class TasksViewModel internal constructor(
 
     override val lifelong: (TasksState) -> TasksState
         get() = { state ->
-            state.copy(inSpace = dependencies.access != null, readOnly = readOnly, me = dependencies.me())
+            state.copy(me = dependencies.me())
         }
 
     override fun onAction(action: TasksAction) {
-        if (isClosed || drops(action)) return
+        if (isClosed) return
         when (action) {
             is TasksAction.SelectTab -> selectTab(action.tab)
             TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
@@ -234,9 +228,6 @@ class TasksViewModel internal constructor(
         }
     }
 
-    /** Whether the person can only read and [action] writes. */
-    private fun drops(action: TasksAction): Boolean = readOnly && action.writes()
-
     private fun confirmMove() {
         moveFlow?.confirm()
     }
@@ -246,49 +237,10 @@ class TasksViewModel internal constructor(
         moveFlow?.dismiss()
     }
 
-    /** Shows [tab]; the list of the tasks assigned to the person belongs to a space only. */
     private fun selectTab(tab: TasksTab) {
-        val current = state.value
-        if (tab == current.tab || tab.availableTo(dependencies) != tab) return
+        if (tab == state.value.tab) return
         update { it.copy(tab = tab, newTaskDate = tab.newTaskDate(today())) }
         load(Load.TAB)
-    }
-
-    /** Whether [this] creates, edits, deletes or moves a task: a member who can only read has none of them. */
-    private fun TasksAction.writes(): Boolean = when (this) {
-        is TasksAction.SelectTab,
-        TasksAction.ToggleHideDone,
-        is TasksAction.SetProject,
-        is TasksAction.SetFlaggedOnly,
-        is TasksAction.SetHabitsOnly,
-        is TasksAction.SetIncludeSubprojects,
-        TasksAction.ClearFilters,
-        TasksAction.Retry,
-        TasksAction.Refresh,
-        is TasksAction.Search,
-        is TasksAction.OpenDetails,
-        TasksAction.DismissNotice,
-        is TasksAction.SetAssignedToMeOnly,
-        TasksAction.DismissMove,
-        -> false
-        is TasksAction.SetAssignees,
-        TasksAction.ConfirmMove,
-        is TasksAction.ToggleDone,
-        is TasksAction.SkipTask,
-        is TasksAction.Rename,
-        is TasksAction.SetNotes,
-        is TasksAction.FlagTask,
-        is TasksAction.DeleteTask,
-        is TasksAction.DeleteTasks,
-        is TasksAction.Batch,
-        is TasksAction.IndentTask,
-        is TasksAction.OutdentTask,
-        is TasksAction.Reschedule,
-        is TasksAction.MoveToProject,
-        is TasksAction.MoveTask,
-        is TasksAction.MoveTasks,
-        is TasksAction.Add,
-        -> true
     }
 
     /** While Habits is off no row is marked and the habit filter is off with it, whatever it was set to. */
@@ -300,6 +252,7 @@ class TasksViewModel internal constructor(
 
     /** What the change [action] asks for: writes to the tasks' own tenants, then the moves between tenants. */
     private fun change(action: TasksAction) {
+        action.unknownMoveFailure(loaded, catalog)?.let { failure -> update { it.copy(notice = failure) } }
         val moves = action.movesBetweenTenants()
         val rest = when {
             action is TasksAction.Batch -> action.copy(actions = action.actions - moves.map { it.action }.toSet())
@@ -455,7 +408,7 @@ class TasksViewModel internal constructor(
             val result = try {
                 dependencies.fetch(
                     tab,
-                    catalog.takeIf { !catalogStale && it.projects.isNotEmpty() },
+                    knownCatalog(),
                     state.value.habitsEnabled,
                 )
             } catch (cancelled: CancellationException) {
@@ -463,6 +416,7 @@ class TasksViewModel internal constructor(
             } catch (_: Exception) {
                 RepositoryResult.Failure(FailureKind.UNAVAILABLE)
             }
+            askProject()
             ensureActive()
             when (result) {
                 is RepositoryResult.Failure -> update {
@@ -532,9 +486,13 @@ class TasksViewModel internal constructor(
      */
     private fun keep(current: WorkItem, edit: TaskWrite, stored: WorkItem) {
         answered.record(current.id, edit.change, stored)
-        // A target set in a space leaves the version as it is, also when the space refuses it later.
-        val inSpace = dependencies.access != null || current.tenant != Tenant.Personal
-        val unversioned = edit.change is ItemChange.OneTarget && inSpace
+        // In a space a target set, also one the space refuses later, and an order set without a day leave the version
+        // as it is. The order is the member's own value: the data layer lays it over the reads begun after the write,
+        // and the list reads again once the server has taken it.
+        val change = edit.change
+        val inSpace = current.tenant != Tenant.Personal
+        val unversioned = inSpace &&
+            (change is ItemChange.OneTarget || change is ItemChange.Arrange && change.schedule == null)
         written.record(current.id, current.version.takeUnless { unversioned }, stored)
         val latest = loaded.named(current.id)?.takeIf { pendingWrites > 0 }
         if (latest == null) answered.taken(current.id)
@@ -587,17 +545,19 @@ class TasksViewModel internal constructor(
                 update { shaped(it.copy(notice = kind)) }
             },
             done = {
-                deletedRevision = recordDelete(gone)
-                val deleted = DeletedTask(first.id, first.title, named.size)
-                update { it.copy(deleted = deleted) }
-                deletedOffer.start(deleted)
+                recordDelete(gone)?.let { revision ->
+                    deletedRevision = revision
+                    val deleted = DeletedTask(first.id, first.title, named.size)
+                    update { it.copy(deleted = deleted) }
+                    deletedOffer.start(deleted)
+                }
             },
         )
     }
 
-    /** Stores the delete of [tasks] as one step of the undo center and answers its revision. */
-    private fun recordDelete(tasks: List<WorkItem>): Long = if (tasks.isEmpty()) {
-        deletedRevision
+    /** Stores the delete of [tasks] as one step of the undo center and answers its revision, `null` for no step. */
+    private suspend fun recordDelete(tasks: List<WorkItem>): Long? = if (tasks.isEmpty()) {
+        null
     } else {
         dependencies.undo.record(
             UndoKind.DELETE_TASK,
@@ -612,8 +572,8 @@ class TasksViewModel internal constructor(
      */
     private fun serverWrite(
         call: suspend () -> RepositoryResult<Unit>,
-        failed: (FailureKind) -> Unit,
-        done: () -> Unit,
+        failed: suspend (FailureKind) -> Unit,
+        done: suspend () -> Unit,
     ) {
         pendingWrites += 1
         publishSaving()
@@ -641,29 +601,49 @@ class TasksViewModel internal constructor(
         }
     }
 
+    /**
+     * The projects a load can go by without reading them again: none where they are stale, or know the chosen project
+     * only by the id the device made, so they are from before the server's answer.
+     */
+    private suspend fun knownCatalog(): TasksCatalog? {
+        val chosen = state.value.projectId
+        catalogStale = catalogStale ||
+            (chosen != null && catalog.tree?.node(chosen) != null && dependencies.lastingIds.of(chosen) != chosen)
+        return catalog.takeIf { !catalogStale && it.projects.isNotEmpty() }
+    }
+
+    /** The chosen project's id as the server knows it now; its name, its choice and its marks go by it. */
+    private suspend fun askProject() {
+        val chosen = state.value.projectId ?: return
+        val lasting = dependencies.lastingIds.of(chosen)
+        if (lasting != chosen) update { if (it.projectId == chosen) it.copy(projectId = lasting) else it }
+    }
+
+    private fun projectNode(id: String?) = id?.let { catalog.tree?.node(it) }
+
     private fun add(action: TasksAction.Add) {
         val title = singleLineTitle(action.title)
         if (title.isEmpty()) return
-        val project = action.projectId?.let { catalog.tree?.node(it) }
-        if (project?.readOnly == true) {
-            update { it.copy(notice = FailureKind.REJECTED) }
-            emit(TasksEffect.AddRefused(action))
-            return
-        }
-        val tenant = project?.tenant ?: Tenant.Personal
-        val draft = NewTask(
-            title = title,
-            date = action.date,
-            projectId = action.projectId,
-            timeFrom = action.timeFrom.takeIf { action.date != null },
-            flagged = action.flagged,
-            description = action.notes.trim(),
-            tenant = tenant,
-            assignees = action.assignees.takeIf { tenant != Tenant.Personal },
-        )
+        // The project as the screen showed it when the person added the task.
+        val shown = projectNode(action.projectId)
         pendingCreates += 1
         publishSaving()
         viewModelScope.launch {
+            val projectId = action.projectId?.let { dependencies.lastingIds.of(it) }
+            // A tree read since the server's answer knows the project by the server's id alone.
+            val place = dependencies.placeNew(projectId, shown) { catalog.tree }
+            ensureActive()
+            val tenant = when (place) {
+                is NewTaskPlace.Known -> place.tenant
+                is NewTaskPlace.Refused -> {
+                    pendingCreates -= 1
+                    publishSaving()
+                    update { it.copy(notice = place.failure) }
+                    emit(TasksEffect.AddRefused(action))
+                    return@launch
+                }
+            }
+            val draft = action.toNewTask(title, projectId, tenant)
             val result = try {
                 dependencies.tasks.create(draft)
             } catch (cancelled: CancellationException) {
@@ -686,11 +666,11 @@ class TasksViewModel internal constructor(
                         undo = itemUndo.delete(created.kind, created.id),
                         redo = itemUndo.restore(created.id),
                     )
-                    if (draft.assignees == null && tenant != Tenant.Personal) defaulted += created.id
+                    if (draft.assignees == null && created.tenant != Tenant.Personal) defaulted += created.id
                     load(Load.QUIET)
                     emit(
                         if (action.openDetails) {
-                            TasksEffect.OpenDetails(created.id, tenant.spaceId)
+                            TasksEffect.OpenDetails(created.id, created.tenant.spaceId)
                         } else {
                             TasksEffect.Added
                         },
@@ -719,7 +699,7 @@ class TasksViewModel internal constructor(
 
         fun write() = edits.forEach { write(it, this) }
 
-        fun settled(edit: TaskWrite, stored: Boolean) {
+        suspend fun settled(edit: TaskWrite, stored: Boolean) {
             val inverse = edit.inverse
             if (!stored) failed = true
             if (edit.change is ItemChange.Assignees) defaulted -= edit.task.id
@@ -753,6 +733,17 @@ private class Fetched(
     val unavailableProjects: List<String> = emptyList(),
 )
 
+private fun TasksAction.Add.toNewTask(title: String, projectId: String?, tenant: Tenant) = NewTask(
+    title = title,
+    date = date,
+    projectId = projectId,
+    timeFrom = timeFrom.takeIf { date != null },
+    flagged = flagged,
+    description = notes.trim(),
+    tenant = tenant,
+    assignees = assignees.takeIf { tenant != Tenant.Personal },
+)
+
 /** Reads the tasks of [tab], and the projects too unless the [known] ones are given. */
 private suspend fun TasksDependencies.fetch(
     tab: TasksTab,
@@ -768,22 +759,9 @@ private suspend fun TasksDependencies.fetch(
     }
     return prepared.then { ready ->
         val habitSeries = if (habitsEnabled) habits.runningSeries() else emptySet()
-        val assignee = if (tab == TasksTab.ASSIGNED_TO_ME) {
-            directory?.me ?: return@then RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
-        } else {
-            null
-        }
-        if (lists != null && assignee == null) {
-            lists.list(tab.scope()).map { Fetched(ready, it.tasks, habitSeries, it.unavailableProjects) }
-        } else {
-            tasks.tasks(tab.scope(), assignee).map { Fetched(ready, it, habitSeries) }
-        }
+        lists.list(tab.scope()).map { Fetched(ready, it.tasks, habitSeries, it.unavailableProjects) }
     }
 }
-
-/** [this], or the list of everything when it is the tasks assigned to the person and there is no space directory. */
-private fun TasksTab.availableTo(dependencies: TasksDependencies): TasksTab =
-    if (this == TasksTab.ASSIGNED_TO_ME && dependencies.directory == null) TasksTab.ALL else this
 
 private const val LINGER_MILLIS = 1_500L
 
@@ -793,14 +771,15 @@ private const val UNDO_MILLIS = 5_000L
 private fun TasksTab.scope(): TaskScope = when (this) {
     TasksTab.TODAY -> TaskScope.TODAY
     TasksTab.PLANNED -> TaskScope.PLANNED
-    TasksTab.ALL, TasksTab.ASSIGNED_TO_ME -> TaskScope.ALL
+    TasksTab.ALL -> TaskScope.ALL
 }
 
 /**
  * What the last answered write of each task left, with every version the writes of the task were made against. A
  * list read right after a write can still answer the task as it was before any of them (the device answers at once
  * and reads again behind), so a row keeps what the last write left until a read names a version no write was made
- * against.
+ * against. A write that leaves the version as it is names none: a read of that version already tells what it left.
+ * Such are, in a space, a target set and an order set without a day.
  */
 internal class WrittenTasks {
     private class Written(val against: MutableSet<String>, var after: WorkItem)

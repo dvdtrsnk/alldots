@@ -16,11 +16,10 @@ describe("i18n", () => {
   it.each([
     ["en", en],
     ["cs", cs],
-  ])("says neither space nor prostor in the %s catalog", (_locale, catalog) => {
-    for (const [key, text] of Object.entries(catalog)) {
+  ])("names no key of the %s catalog after a space", (_locale, catalog) => {
+    for (const key of Object.keys(catalog)) {
       expect(key.toLowerCase()).not.toContain("space");
-      expect(key).not.toMatch(/\bspaces?\b|prostor/i);
-      expect(text).not.toMatch(/\bspaces?\b|prostor/i);
+      expect(key).not.toMatch(/prostor/i);
     }
   });
 

@@ -3,6 +3,7 @@ package cz.alldots.app.domain
 import cz.alldots.app.core.StoredSession
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class ItemTenantsTest {
     private val tenants = ItemTenants()
@@ -50,5 +51,16 @@ class ItemTenantsTest {
         tenants.learn(listOf("i"), Tenant.Space("a"))
 
         assertEquals(Tenant.Personal, tenants.of("i"))
+    }
+
+    @Test fun `an item nobody told of in this session is not known`() {
+        var session: StoredSession? = StoredSession("https://s.example", "one")
+        val tenants = ItemTenants { session }
+
+        assertNull(tenants.known("x"))
+        tenants.learn(listOf("x"), Tenant.Personal)
+        assertEquals(Tenant.Personal, tenants.known("x"))
+        session = StoredSession("https://s.example", "two")
+        assertNull(tenants.known("x"))
     }
 }

@@ -18,7 +18,7 @@ val SHARED_SUBPROJECT = ProjectRef("p-sub", "Střecha", "#333333", "p-shared", l
 val OTHER_SHARED = ProjectRef("p-other", "Klub", "#444444", spaceId = "s3", isShared = true)
 val READ_ONLY_PROJECT = ProjectRef("p-view", "Spolek", "#555555", spaceId = "s2", isShared = true, readOnly = true)
 
-private fun ProjectRef.node() = ProjectNode(
+internal fun ProjectRef.node() = ProjectNode(
     id = id,
     title = title,
     parentId = parentId,
@@ -45,7 +45,7 @@ class SharedProjectsFixture(
 
     val lists = object : TaskLists {
         override suspend fun list(scope: TaskScope): RepositoryResult<TaskList> =
-            RepositoryResult.Content(TaskList(tasks, unavailable))
+            heldBack() ?: RepositoryResult.Content(TaskList(tasks, unavailable))
     }
 
     fun directoryOf(spaceId: String) = SpaceDirectory(spaceId, spaces) { "u1" }

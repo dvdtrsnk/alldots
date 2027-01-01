@@ -137,7 +137,7 @@ extension LostSpaceNavigationTests {
 // MARK: - Helpers
 private extension LostSpaceNavigationTests {
 
-    var space: AppDestination { .space(spaceId: "s1", name: "Family", tab: .overview) }
+    var space: AppDestination { projectPage("p1", in: "s1") }
 
     /// A context whose Overview tab has a stack that holds `destinations`, outside any window.
     @MainActor

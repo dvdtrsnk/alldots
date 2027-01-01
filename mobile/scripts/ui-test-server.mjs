@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * A throwaway backend for the Apple UI tests: a Postgres and the API of the built `backend/`, on free loopback ports,
- * in a new temporary directory, with one owner who is a member of one space, holds projects of their own and has one
- * card in the Inbox.
+ * in a new temporary directory, with one owner who has shared one project, holds projects of their own and has one card
+ * in the Inbox.
  *
  *   mobile/scripts/ui-test-server.mjs [--backend <directory>]
  *
- * It prints one JSON line `{"serverUrl", "email", "password", "spaceName"}` on standard output once the server answers
+ * It prints one JSON line `{"serverUrl", "email", "password", "sharedProjectName"}` on standard output once the server answers
  * and keeps running. It stops, with the API, the Postgres and the temporary directory removed, on SIGINT, SIGTERM or
  * SIGHUP and once the process that started it is gone, so that a parent that died takes it along. Everything else it
  * says goes to standard error. The temporary directory is the only place it writes; the backend must have been built
@@ -27,8 +27,9 @@ import { promisify } from "node:util";
 
 const MOBILE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BACKEND = join(MOBILE, "..", "backend");
-const SPACE_NAME = "UI test space";
-const PROJECT_NAME = "UI test project";
+const SHARED_PROJECT_NAME = "UI test shared project";
+/** Invited to the shared project and never registered, so the invitation keeps waiting. */
+const GUEST_EMAIL = "guest@alldots.test";
 const TASK_TITLE = "UI test task";
 const EVENT_TITLE = "UI test event";
 const INBOX_CARD_NAME = "UI test Inbox card";
@@ -49,6 +50,7 @@ export const OWN_PROJECTS = [
 const HTTP_TIMEOUT_MS = 30_000;
 const HEALTH_TIMEOUT_MS = 90_000;
 const CARD_TIMEOUT_MS = 30_000;
+const SHARE_TIMEOUT_MS = 60_000;
 
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -106,7 +108,7 @@ export function missingBuild(backend, exists = existsSync, listDirectory = readd
 
 /** The one line the server prints when it is ready. */
 export function readyLine({ serverUrl, email, password }) {
-  return `${JSON.stringify({ serverUrl, email, password, spaceName: SPACE_NAME })}\n`;
+  return `${JSON.stringify({ serverUrl, email, password, sharedProjectName: SHARED_PROJECT_NAME })}\n`;
 }
 
 /** Runs `fn` with a new directory under `parent`, and removes the directory afterwards, also when `fn` throws. */
@@ -142,12 +144,12 @@ export function createShutdown(steps) {
 }
 
 /** The environment that hands the server's values to the UI tests: `xcodebuild` passes `TEST_RUNNER_<NAME>` on as `<NAME>`. */
-export function testRunnerEnvironment({ serverUrl, email, password, spaceName }) {
+export function testRunnerEnvironment({ serverUrl, email, password, sharedProjectName }) {
   return {
     TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL: serverUrl,
     TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL: email,
     TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD: password,
-    TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME: spaceName,
+    TEST_RUNNER_ALLDOTS_UI_TEST_SHARED_PROJECT_NAME: sharedProjectName,
   };
 }
 
@@ -355,7 +357,7 @@ function startApi(backend, directory, port, databaseUrl, setupToken) {
   return { child, stop, logFile, hasEnded: () => ended, secrets: [databaseUrl, setupToken, aiGatewayToken, credentialsKey] };
 }
 
-/** The owner, signed in, the space with its project and task, and the Inbox card, all made through the API. */
+/** The owner, signed in, the shared project with its task and event, and the Inbox card, all made through the API. */
 async function createOwnerAndContent(serverUrl, setupToken, owner) {
   await request(serverUrl, "POST", "/api/setup", {
     token: setupToken,
@@ -364,14 +366,14 @@ async function createOwnerAndContent(serverUrl, setupToken, owner) {
   const login = await request(serverUrl, "POST", "/api/auth/login", {
     body: { email: owner.email, password: owner.password, platform: "ios", deviceId: randomUUID(), deviceName: "UI test", deviceKind: "iphone" },
   });
-  const created = await request(serverUrl, "POST", "/api/spaces", { token: login.token, body: { name: SPACE_NAME } });
-  await createSpaceContent(serverUrl, login.token, created.space, login.user.id);
+  const shared = await shareProject(serverUrl, login.token);
+  await createSpaceContent(serverUrl, login.token, shared, login.user.id);
   await createOwnProjects(serverUrl, login.token);
   await createInboxCard(serverUrl, login.token);
 }
 
 /**
- * One Inbox card that proposes a task and may go into a space. The server has no model that would propose one: an item
+ * One Inbox card that proposes a task and may go into the shared project. The server has no model that would propose one: an item
  * without text gets a card that asks for clarification without a model, and the revision gives that card its proposal.
  */
 export async function createInboxCard(serverUrl, token, send = request, { timeoutMs = CARD_TIMEOUT_MS, pollMs = 200 } = {}) {
@@ -428,18 +430,47 @@ export async function createOwnProjects(serverUrl, token, send = request) {
   }
 }
 
+/**
+ * One project of the owner shared with a guest, once the server has moved it into its space: `{ spaceId, projectId }`.
+ * A share that fails or does not finish in time throws with the state it was left in and the error code of its failure.
+ */
+export async function shareProject(serverUrl, token, send = request, { timeoutMs = SHARE_TIMEOUT_MS, pollMs = 250 } = {}) {
+  const { databases } = await send(serverUrl, "GET", "/api/databases", { token });
+  const projects = databases.find((database) => database.key === "projects");
+  if (!projects) throw new Error("the owner has no projects database");
+  const project = await send(serverUrl, "POST", `/api/databases/${projects.id}/items`, {
+    token,
+    body: { properties: { name: SHARED_PROJECT_NAME, status: "inProgress" } },
+  });
+  const path = `/api/projects/${project.id}/sharing`;
+  await send(serverUrl, "POST", path, {
+    token,
+    body: { invitations: [{ email: GUEST_EMAIL, role: "editor" }], calendarWriteThrough: true },
+  });
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const { sharing } = await send(serverUrl, "GET", path, { token });
+    if (sharing.state === "shared") return { spaceId: sharing.spaceId, projectId: project.id };
+    const left = `state ${sharing.state}, error ${sharing.failure?.errorCode ?? "none"}`;
+    if (sharing.state === "failed") throw new Error(`the project could not be shared: ${left}`);
+    if (Date.now() >= deadline) throw new Error(`the project was not shared within ${timeoutMs / 1000} s: ${left}`);
+    await sleep(pollMs);
+  }
+}
+
 /** Today's date, as `YYYY-MM-DD`, in the time zone `timeZone`. */
 export function dayInTimeZone(timeZone, now = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
 /**
- * One project in the space, its task and an all-day event, each dated today in the space's time zone; the task is
- * assigned to the owner and the event is in the space's default calendar.
+ * One task of the shared project and one all-day event of it, each dated today in the time zone of its space; the task
+ * is assigned to the owner and the event is in the space's default calendar.
  */
-export async function createSpaceContent(serverUrl, token, space, ownerId, send = request) {
-  const spaceId = space.id;
-  if (typeof space.timezone !== "string") throw new Error("the created space has no time zone");
+export async function createSpaceContent(serverUrl, token, { spaceId, projectId }, ownerId, send = request) {
+  const { spaces } = await send(serverUrl, "GET", "/api/spaces", { token });
+  const space = spaces.find((entry) => entry.id === spaceId);
+  if (typeof space?.timezone !== "string") throw new Error("the space of the shared project has no time zone");
   const base = `/api/spaces/${spaceId}`;
   const catalog = await send(serverUrl, "GET", `${base}/api/databases`, { token });
   const databaseOf = (key) => {
@@ -447,20 +478,17 @@ export async function createSpaceContent(serverUrl, token, space, ownerId, send 
     if (!found) throw new Error(`the space has no ${key} database`);
     return found.id;
   };
-  const project = await send(serverUrl, "POST", `${base}/api/databases/${databaseOf("projects")}/items`, {
-    token,
-    body: { properties: { name: PROJECT_NAME, status: "inProgress" } },
-  });
+  const relations = [{ propertyKey: "project", targetItemIds: [projectId] }];
   await send(serverUrl, "POST", `${base}/api/databases/${databaseOf("tasks")}/items`, {
     token,
     body: {
       properties: { name: TASK_TITLE, status: "notDone", date: dayInTimeZone(space.timezone), assignees: [ownerId] },
-      relations: [{ propertyKey: "project", targetItemIds: [project.id] }],
+      relations,
     },
   });
   await send(serverUrl, "POST", `${base}/api/databases/${databaseOf("events")}/items`, {
     token,
-    body: { properties: { name: EVENT_TITLE, date: dayInTimeZone(space.timezone) } },
+    body: { properties: { name: EVENT_TITLE, date: dayInTimeZone(space.timezone) }, relations },
   });
 }
 

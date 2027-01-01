@@ -651,21 +651,21 @@ describe("Speaker mapping suggestions (issue #185)", () => {
                 expect(secondPid).not.toBe(0);
                 const blocked = await runtime.query<{
                   blocked: boolean;
-                  insertion: boolean;
+                  relationLock: boolean;
                   enqueue: boolean;
                   eventLock: boolean;
                 }>(
-                  "SELECT $2::int = ANY(pg_blocking_pids(pid)) AS blocked, position('INSERT INTO item_relations' IN query) > 0 AS insertion, starts_with(query, 'SELECT graphile_worker.add_job(') AS enqueue, position('FROM items WHERE database_id = $1 AND id = $2 FOR NO KEY UPDATE' IN query) > 0 AS \"eventLock\" FROM pg_stat_activity WHERE pid = $1::int",
+                  "SELECT $2::int = ANY(pg_blocking_pids(pid)) AS blocked, position('pg_advisory_xact_lock(hashtextextended(' IN query) > 0 AS \"relationLock\", starts_with(query, 'SELECT graphile_worker.add_job(') AS enqueue, position('FROM items WHERE database_id = $1 AND id = $2 FOR NO KEY UPDATE' IN query) > 0 AS \"eventLock\" FROM pg_stat_activity WHERE pid = $1::int",
                   [secondPid, firstPid],
                 );
-                // Confirm-first: the user write's participant INSERT waits on the confirm's uncommitted edge; the
+                // Confirm-first: the user write's participant put waits on the relation's lock, held by the confirm; the
                 // confirm's insert-only write takes no Event row lock, so the user write is not held in the hook.
                 // User-first: the confirm's speakers edge enqueues People `lastContact`, which waits on the user
                 // write's uncommitted job under the same person's key, before the participant insert.
                 expect(blocked.rows[0]).toEqual(
                   order === "user-first"
-                    ? { blocked: true, insertion: false, enqueue: true, eventLock: false }
-                    : { blocked: true, insertion: true, enqueue: false, eventLock: false },
+                    ? { blocked: true, relationLock: false, enqueue: true, eventLock: false }
+                    : { blocked: true, relationLock: true, enqueue: false, eventLock: false },
                 );
               },
               { timeout: 5000 },

@@ -142,10 +142,9 @@ internal class SyncSocketMovedTest : SyncSocketHarness() {
         second.window.socket.stop()
     }
 
-    @Test fun `a loss found after a restart still names the project, and none for a space made by hand`() =
+    @Test fun `a loss found after a restart still names the project`() =
         runBlocking<Unit> {
             startServer(SPACE_A, SPACE_B)
-            server.spaceProjects.remove(SPACE_B)
             val directory = newTestDirectory()
             val before = offlineWindow(directory = directory)
             before.api.spaces.refresh()
@@ -161,7 +160,7 @@ internal class SyncSocketMovedTest : SyncSocketHarness() {
             restarted.api.spaces.refresh()
 
             val told = List(2) { withTimeout(WAIT_MILLIS) { gone.receive() } }.toMap()
-            assertEquals(mapOf(SPACE_A to "S", SPACE_B to null), told)
+            assertEquals(mapOf(SPACE_A to "S", SPACE_B to "S"), told)
         }
 
     @Test fun `a second window still names a project the first one already forgot`() = runBlocking<Unit> {

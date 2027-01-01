@@ -1,12 +1,9 @@
 package cz.alldots.app.sdk
 
 import cz.alldots.app.core.InMemorySessionStorage
-import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.core.TasksTab
 import cz.alldots.app.data.OfflineLayer
-import cz.alldots.app.presentation.HabitsPhase
-import cz.alldots.app.presentation.ItemDetailsPhase
 import cz.alldots.app.presentation.ItemPhase
 import cz.alldots.app.presentation.SessionPhase
 import cz.alldots.app.presentation.TasksAction
@@ -96,9 +93,12 @@ private class SharedTasksServer(private val port: Int = ServerSocket(0).use { it
             """"properties":[{"id":"p-$key","key":"name","type":"text","name":"Name"}]}"""
     }
 
+    private fun projectId(space: Boolean) = if (space) SHARED_PROJECT else OWN_PROJECT
+
     private fun project(space: Boolean): String {
-        val id = if (space) SHARED_PROJECT else OWN_PROJECT
-        return """{"id":"$id","databaseId":"db-projects-${suffix(space)}","properties":{"name":"$id"}}"""
+        val id = projectId(space)
+        return """{"id":"$id","databaseId":"db-projects-${suffix(space)}","version":"1",""" +
+            """"properties":{"name":"$id"},"relations":{},"links":{}}"""
     }
 
     private suspend fun ApplicationCall.answer() {
@@ -141,6 +141,8 @@ private class SharedTasksServer(private val port: Int = ServerSocket(0).use { it
         val id = rest.substringBefore('/')
         val row = rows[id]?.takeIf { it.space == space }
         when {
+            // The offline warm-up reads a project itself; a `404` would tell the device that it is gone.
+            method == HttpMethod.Get && rest == projectId(space) -> json(project(space))
             row == null || rest != id -> missing()
             method == HttpMethod.Get -> json(item(id))
             method == HttpMethod.Patch -> {
@@ -193,8 +195,8 @@ class SharedTasksLiveSDKTest {
         activeDirectories.clear()
     }
 
-    private fun sdk(data: File, offersSpaces: Boolean = true) =
-        HomeSDK(sessionStorage = storage, dataDirectory = data.path, offersSpaces = offersSpaces)
+    private fun sdk(data: File) =
+        HomeSDK(sessionStorage = storage, dataDirectory = data.path)
             .also {
                 sdks += it
                 activeDirectories += data
@@ -281,17 +283,4 @@ class SharedTasksLiveSDKTest {
             }
             assertTrue(server.requests.none { "move-to-project" in it })
         }
-
-    @Test fun `without spaces the list, the sheet and the habits ask no space`() = runBlocking<Unit> {
-        val sdk = sdk(directory, offersSpaces = false)
-        sdk.list().shown { it.titles() == setOf("Own") }
-        val sheet = sdk.itemDetailsViewModel(ItemKind.TASK, OWN_TASK)
-            .also { screen -> closers += { screen.closeAndJoin() } }
-        withTimeout(SHARED_WAIT_MILLIS) { sheet.state.first { it.phase == ItemDetailsPhase.CONTENT } }
-        val habits = sdk.habits.habitsViewModel().also { screen -> closers += { screen.closeAndJoin() } }
-        withTimeout(SHARED_WAIT_MILLIS) { habits.state.first { it.phase == HabitsPhase.CONTENT } }
-
-        assertEquals(emptyList(), server.toSpaces())
-        assertTrue(server.requests.none { it == "GET /api/spaces" })
-    }
 }

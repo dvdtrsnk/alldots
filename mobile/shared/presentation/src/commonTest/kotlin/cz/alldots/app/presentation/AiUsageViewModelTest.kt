@@ -48,6 +48,7 @@ private class ScriptedUsage(
         to: String,
         granularity: AccountUsageGranularity,
     ): RepositoryResult<AccountUsageReport> {
+        heldBack()?.let { return it }
         asked += AskedReport(from, to, granularity)
         return reportCalls.next()
     }

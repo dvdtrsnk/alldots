@@ -129,7 +129,7 @@ const SET_TENANT_SQL = "SELECT set_config('app.tenant_id', $1, $2)";
 
 /** A space the caller may not write in; also the refusal of a viewer's write at the choke point. */
 export function spaceReadOnlyError(): ForbiddenError {
-  return new ForbiddenError("This space is read-only for the caller", undefined, "space_read_only");
+  return new ForbiddenError("You can only read this shared project", undefined, "space_read_only");
 }
 
 const HEALTH_COPY_SQLSTATE = "SH001";

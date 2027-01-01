@@ -123,8 +123,6 @@ public struct ItemDetailsState: Equatable, Sendable {
     /// Whether a task or event of a space is in the member's day, by the rule and their own value; `nil` for an item
     /// that is not one of a space, which offers no such switch.
     public var inMyDay: Bool?
-    /// Moving a personal event into a space.
-    public var sharing: EventSharingState
     /// Merging a personal event into an event of a space that looks like it.
     public var merge = EventMergeState()
     /// The calendars the event of a space is bound to, the source of truth first; empty for an event with none.
@@ -227,8 +225,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         travelMinutes: Int? = nil,
         response: EventResponse? = nil,
         privateNote: String = "",
-        inMyDay: Bool? = nil,
-        sharing: EventSharingState = EventSharingState()
+        inMyDay: Bool? = nil
     ) {
         self.phase = phase
         self.kind = kind
@@ -279,7 +276,6 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.response = response
         self.privateNote = privateNote
         self.inMyDay = inMyDay
-        self.sharing = sharing
     }
 }
 

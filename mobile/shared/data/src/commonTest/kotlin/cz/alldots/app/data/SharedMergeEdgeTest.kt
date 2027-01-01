@@ -137,7 +137,8 @@ class SharedMergeEdgeTest {
 
     @Test fun `a link to a shared root has its title and one to a lost root is left out`() = runTest {
         val server = ScriptedTenants().apply {
-            projects = listOf(Shared("s1", "root", name = "Garden"), Shared("s2", "gone"))
+            // The person has lost the space `s2`, so no shared project names its target.
+            projects = listOf(Shared("s1", "root", name = "Garden"))
             val targets = listOf(Ref("root", "projects", "", "s1"), Ref("gone", "projects", "", "s2"))
             add(MINE, Scripted("t", "tasks", mapOf("name" to "t"), mapOf("project" to targets)))
             add("s1", Scripted("root", "projects", mapOf("name" to "Garden")))
@@ -419,39 +420,24 @@ class SharedMergeEdgeTest {
         return answers + server.requests.toList()
     }
 
-    @Test fun `without shared projects and in a space made by hand every read is what it was`() = runTest {
-        val cases = listOf(
-            Tenant.Personal to emptyList(),
-            Tenant.Space("hand") to emptyList(),
-            Tenant.Space("hand") to listOf(Shared("s1", "root")),
-        )
-        cases.forEach { (own, shared) ->
-            val server = ScriptedTenants().apply {
-                projects = shared
-                byHand = listOf("hand")
-                add((own as? Tenant.Space)?.id ?: MINE, row("a"))
-            }
-            server.api.spaces.refresh()
+    @Test fun `without shared projects every read is what it was`() = runTest {
+        val server = ScriptedTenants().apply { add(MINE, row("a")) }
+        server.api.spaces.refresh()
 
-            val plain = everyRead(server, HttpCollectionReads(server.apiOf(own)))
-            val merged = everyRead(server, server.reads(own))
+        val plain = everyRead(server, HttpCollectionReads(server.apiOf(Tenant.Personal)))
+        val merged = everyRead(server, server.reads())
 
-            // An item says which tenant it was read from, which is what a write of it is routed by.
-            val stamped = merged.toString().replace("tenant=$own", "tenant=${Tenant.Personal}")
-            assertEquals(plain.toString(), stamped, "$own $shared")
-        }
+        assertEquals(plain.toString(), merged.toString())
     }
 
-    @Test fun `only a shared project's screen needs the person's schema`() =
+    @Test fun `a shared project's screen needs the person's schema`() =
         runTest {
             val server = ScriptedTenants().apply {
                 projects = listOf(Shared("s1", "root"))
-                byHand = listOf("hand")
                 failingRequests += "$MINE GET /api/schema"
             }
 
             assertIs<RepositoryResult.Failure>(server.reads(Tenant.Space("s1")).schema())
-            assertIs<RepositoryResult.Content<*>>(server.reads(Tenant.Space("hand")).schema())
         }
 
     @Test fun `related counts and a project's subtree fail where the personal projects cannot be read`() = runTest {
@@ -693,21 +679,6 @@ class SharedMergeEdgeTest {
 
         val target = (item.values["project"] as FieldValue.Targets).targets.single()
         assertEquals(Tenant.Space("s1"), target.tenant)
-    }
-
-    @Test fun `a person with spaces made by hand only is asked for no list of spaces again`() = runTest {
-        val server = ScriptedTenants().apply {
-            byHand = listOf("h1")
-            add(MINE, row("a", "events"))
-        }
-        server.api.spaces.refresh()
-        val reads = server.reads()
-        val events = server.database(reads, "events")
-        server.requests.clear()
-
-        reads.query(events, CollectionQuery(sort = NAMED)).content()
-
-        assertEquals(listOf("$MINE POST /api/databases/$MINE-events/query"), server.requests)
     }
 
     @Test fun `on a space's screen the areas of projects and their options are the person's`() = runTest {

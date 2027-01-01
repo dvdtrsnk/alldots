@@ -94,6 +94,37 @@ final class MacSubpageLinkTests: MacFollowTestCase {
         XCTAssertEqual(window.shownPeek?.current.destination, .note(itemId: "a"))
     }
 
+    func testAPeekThePersonClosedIsNotOpenedAgainByAWaitingLink() async throws {
+        models.pagePath = { id in [NoteEditorPathStep(itemId: id, title: "Item", databaseKey: "pages")] }
+        let ways: [(MacWindowModel, MacPageEntry) -> Void] = [
+            { window, _ in window.closePeek() }, { $0.closePeek(of: $1) }
+        ]
+        for close in ways {
+            let window = makeWindow(.inbox)
+            window.open(.item(kind: .task, id: "t"), .peek)
+            let peeked = try XCTUnwrap(window.shownPeek?.current)
+
+            window.open(.item(id: "a", databaseKey: nil), .peek)
+            close(window, peeked)
+            for _ in 0..<20 { await Task.yield() }
+
+            XCTAssertNil(window.shownPeek)
+            XCTAssertEqual(window.current.destination, .inbox)
+        }
+    }
+
+    func testALinkForTheTabStillOpensAfterItsPeekWasClosed() async {
+        models.pagePath = { id in [NoteEditorPathStep(itemId: id, title: "Item", databaseKey: "pages")] }
+        let window = makeWindow(.inbox)
+        window.open(.item(kind: .task, id: "t"), .peek)
+
+        window.open(.item(id: "a", databaseKey: nil), .current)
+        window.closePeek()
+        await opened(window)
+
+        XCTAssertEqual(window.current.destination, .note(itemId: "a"))
+    }
+
     func testAnItemCountsAsShownElsewhereOnlyWhileAnotherWindowIsOpenOnIt() {
         let window = makeWindow(.inbox)
         let other = makeWindow(.note(itemId: "n"))

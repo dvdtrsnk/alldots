@@ -35,7 +35,7 @@ internal class PersonScreensServer(
 
     private val inSpaces = mutableMapOf<String, AuthenticatedApi>()
 
-    val shared = SharedContent(recorder.api, HttpSpacesRepository(recorder.api), offersSpaces = true) { id ->
+    val shared = SharedContent(recorder.api, HttpSpacesRepository(recorder.api)) { id ->
         inSpaces.getOrPut(id) { recorder.api.inSpace(id) }
     }
 

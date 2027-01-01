@@ -1,17 +1,30 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
-import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.KeptTake
+import cz.alldots.app.domain.RecordingDelivery
+import cz.alldots.app.domain.RecordingUpload
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SignedInPerson
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceTakes
+import cz.alldots.app.domain.TakeKeeper
+import cz.alldots.app.domain.TakeMoment
+import cz.alldots.app.domain.TakeStep
+import cz.alldots.app.domain.WrittenFor
+import cz.alldots.app.domain.nextTakeStep
+import cz.alldots.app.domain.takeLeavesSpace
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** How often the clock and the level of a take are read. */
 internal const val RECORDER_TICK_MILLIS = 100L
@@ -21,43 +34,101 @@ internal const val RECORDER_LEVEL_COUNT = 40
 
 /**
  * Makes a recording: asks for the microphone, runs the take (start, pause, resume, stop), and sends the file to the
- * server, to the page of the calendar event [eventId] when one is named: the event [pageOf] names for it, asked before
- * the first upload, which makes the page when the event had none yet. A file that failed to upload (or whose page
- * could not be had) stays on the device until it is retried or thrown away, or the screen is left. Leaving the screen with the microphone
- * open ends the take and drops it; the screen keeps people from leaving while [RecorderState.busy]. In a space
- * ([access]) a member who can only read starts, imports, sends and retries nothing; they can still throw a take away.
+ * server, as [RecordingUpload] does for the calendar event [eventId] when one is named, with [pageOf] naming its page.
+ *
+ * It acts only on the recording it began itself: while another recorder's runs, a start is refused
+ * ([RecorderProblem.ANOTHER_RECORDING]) and changes nothing about that one ([Microphone]).
+ *
+ * A recording belongs to the person signed in when it began ([signedIn], [TakePerson]), and with nobody signed in none
+ * begins and no file is taken. Only a session of that person
+ * carries it: who is signed in is asked before each upload and again when one did not succeed, and the requests name
+ * the account of that session, whichever one the screen belongs to. When it is somebody else, or nobody, the device
+ * keeps the recording as that person's own and the recorder says so ([RecorderState.keptForItsPerson]). One it cannot
+ * keep stays as a failed upload, which a retry tries to keep again; closing the screen tries once more. What becomes of
+ * a recording while the screen is open is [nextTakeStep].
+ *
+ * A file that failed to upload stays on the device until it is retried or thrown away, or the screen is left. Leaving
+ * the screen with the microphone open drops the take, and leaving it drops the file in hand, unless a space hands it
+ * over (below) or its person was found not to be signed in; the screen keeps people from leaving while
+ * [RecorderState.busy].
+ *
+ * In a space ([access], and [accessNow] for the session of now) a member who can only read starts, imports and retries
+ * nothing, but for keeping a recording whose person is not signed in; a take they have goes on, and they can throw it
+ * away. With [takes] the device keeps each file before it is uploaded, and the take is handed over to the person's own
+ * recordings, once: when the person loses the space, which also ends a running or paused take and is not said here,
+ * when they can only read it at the stop or after an upload that did not succeed, which is said
+ * ([RecorderState.ownPlace]), when its event is gone, which is not said, and when the screen is closed with the
+ * microphone open. A file of a gone event that could not be kept or handed over, while the person may still write in
+ * the space, stays with the screen; closing the screen tries once more. The role is read from the server after a failed
+ * upload, and whenever the server is reached again while a failed file waits or a take of a member who can only read
+ * runs. A file the device cannot keep is uploaded as without [takes]; when its event is gone it is not handed over, and
+ * it goes with the screen. The person's own things use the device ([ownKeeper]) only for a recording whose person is
+ * not signed in.
  */
+// The one owner of a take: each way it moves on or leaves the screen is a function, and each port of it is a parameter.
+@Suppress("TooManyFunctions", "LongParameterList")
 class RecorderViewModel internal constructor(
     private val eventId: String?,
-    private val recorder: AudioRecorder,
+    private val microphone: Microphone,
     private val recordings: RecordingsRepository,
     private val pageOf: suspend (eventId: String) -> RepositoryResult<String>,
+    private val signedIn: () -> SignedInPerson?,
     access: SpaceAccess? = null,
+    private val takes: SpaceTakes? = null,
+    private val ownKeeper: TakeKeeper? = null,
+    private val accessNow: () -> SpaceAccess? = { access },
 ) : ScreenViewModel<RecorderState, RecorderAction, RecorderEffect>(RecorderState()) {
-    private var readOnly = access?.readOnly?.value == true
-    private val take = RecorderTake(recorder, viewModelScope, { isClosed }) { seconds, level ->
+    /** Whether whoever is signed in can only read: a right belongs to a session, and this screen can outlive one. */
+    private val readOnly: Boolean get() = accessNow()?.readOnly?.value == true
+    private val take = RecorderTake(viewModelScope, { isClosed }, ::abandoned) { seconds, level ->
         update { it.copy(elapsedSeconds = seconds, levels = (it.levels + level).takeLast(RECORDER_LEVEL_COUNT)) }
     }
     private var uploadJob: Job? = null
     private var kept: CapturedAudio? = null
 
+    /** The copy the device keeps of [kept], `null` when there is none. */
+    private var held: KeptTake? = null
+
+    /** Whether [kept] is to be the person's own because its event is gone, though it could not be handed over yet. */
+    private var owed = false
+
+    /** Whose the recording in hand is; before the first one, whoever is signed in as the screen opens. */
+    private var person = TakePerson(signedIn, viewModelScope)
+
+    /** Whether the person of [kept] was found not to be signed in, though the device could not keep it yet. */
+    private var away = false
+
+    /** Reading what the device notes with a take of the space. */
+    private var preparing: Job? = null
+
     /** The question for the microphone that waits for its answer. */
     private var question: Any? = null
-    private var pageId: String? = null
+    private val sending = RecordingUpload(recordings, eventId, pageOf, handsOver = takes != null)
 
     init {
-        followReadOnly(access) { only -> readOnly = only }
+        followReadOnly(access) { only ->
+            if (only) viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { decide() }
+        }
+        takes?.let { device ->
+            preparing = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { device.prepare() }
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { device.lost.collect { spaceEnded() } }
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                device.changed.conflate().collect { if (roleDecides()) readRole() }
+            }
+        }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
-                kept?.let(recorder::delete)
+                leave()
             }
         }
     }
 
     override fun onAction(action: RecorderAction) {
-        if (action.ignoredBy(this, readOnly)) return
+        // Retrying a recording whose person is not signed in keeps it on the device, which takes no right to write.
+        val keeps = action == RecorderAction.Retry && kept != null && (away || !person.sessionGoesOn())
+        if (action.ignoredBy(this, readOnly && !keeps)) return
         when (action) {
             RecorderAction.Start -> start()
             RecorderAction.Pause -> setPaused(true)
@@ -75,7 +146,7 @@ class RecorderViewModel internal constructor(
         if (question != null || !free) return
         val asked = Any()
         question = asked
-        recorder.requestPermission { allowed -> if (question === asked) began(allowed) }
+        microphone.requestPermission { allowed -> if (question === asked) began(allowed) }
     }
 
     private fun began(allowed: Boolean) {
@@ -83,13 +154,22 @@ class RecorderViewModel internal constructor(
         if (isClosed) return
         when {
             !allowed -> fail(RecorderProblem.PERMISSION_DENIED)
-            !recorder.start() -> fail(RecorderProblem.START_FAILED)
-            else -> {
-                kept = null
-                update { RecorderState(RecorderPhase.RECORDING) }
-                take.begin()
-            }
+            microphone.isTaken -> fail(RecorderProblem.ANOTHER_RECORDING)
+            else -> record()
         }
+    }
+
+    /** Opens the microphone for whoever is signed in, who is asked for first so that no recording is nobody's. */
+    private fun record() {
+        val owner = TakePerson(signedIn, viewModelScope, before = person)
+        val recording = if (owner.isSomebody) microphone.open() else null
+        if (recording == null) return fail(RecorderProblem.START_FAILED)
+        person = owner
+        take.begin(recording)
+        kept = null
+        owed = false
+        away = false
+        update { RecorderState(RecorderPhase.RECORDING) }
     }
 
     private fun setPaused(paused: Boolean) {
@@ -110,10 +190,10 @@ class RecorderViewModel internal constructor(
     private fun discard() {
         when (state.value.phase) {
             RecorderPhase.RECORDING, RecorderPhase.PAUSED -> take.drop()
-            RecorderPhase.FAILED -> kept?.let(recorder::delete)
+            RecorderPhase.FAILED -> throwAway()
             RecorderPhase.UPLOADING -> {
                 uploadJob?.cancel()
-                kept?.let(recorder::delete)
+                throwAway()
             }
             RecorderPhase.IDLE -> Unit
             RecorderPhase.SAVING -> return
@@ -121,6 +201,14 @@ class RecorderViewModel internal constructor(
         question = null
         kept = null
         update { RecorderState() }
+    }
+
+    private fun throwAway() {
+        kept?.let(microphone::delete)
+        held?.drop()
+        held = null
+        owed = false
+        away = false
     }
 
     private fun retry() {
@@ -133,36 +221,234 @@ class RecorderViewModel internal constructor(
     private fun import(path: String) {
         if (state.value.phase != RecorderPhase.IDLE) return
         question = null
-        val audio = recorder.importFile(path)
-        if (audio == null) fail(RecorderProblem.IMPORT_FAILED) else upload(audio)
+        val owner = TakePerson(signedIn, viewModelScope, before = person)
+        val audio = if (owner.isSomebody) microphone.importFile(path) else null
+        if (audio == null) {
+            fail(RecorderProblem.IMPORT_FAILED)
+        } else {
+            person = owner
+            upload(audio)
+        }
     }
 
     private fun upload(audio: CapturedAudio) {
         kept = audio
-        update { RecorderState(RecorderPhase.UPLOADING, audio.durationSeconds) }
         uploadJob?.cancel()
+        val owner = person
+        // A file that is there before the device can keep it waits for that. So does one whose session changed, for the
+        // names that tell whether its person is signed in.
+        val ready = owner.sessionGoesOn() && (takes == null || (preparing?.isCompleted != false && owner.isNamed))
+        if (ready && handedOverBeforeUpload(audio)) return
+        update { RecorderState(RecorderPhase.UPLOADING, audio.durationSeconds) }
         uploadJob = viewModelScope.launch {
-            val result = answer { send(audio) }
-            ensureActive()
-            when (result) {
-                is Answer.Done -> {
-                    recorder.delete(audio)
-                    kept = null
-                    update { RecorderState() }
-                    emit(RecorderEffect.Uploaded)
-                }
-                is Answer.Rejected -> fail(RecorderProblem.UPLOAD_FAILED, result.kind)
+            if (takes != null) {
+                preparing?.join()
+                owner.named()
+            }
+            val here = owner.here()
+            when {
+                here == null -> notSent(audio, owner, null, FailureKind.UNAUTHORIZED)
+                ready || !handedOverBeforeUpload(audio) ->
+                    withContext(WrittenFor(here.account)) { send(audio, owner, here) }
             }
         }
     }
 
-    private suspend fun send(audio: CapturedAudio): RepositoryResult<Unit> {
-        val known = pageId
-        val page = if (eventId == null || known != null) RepositoryResult.Content(known) else pageOf(eventId)
-        return when (page) {
-            is RepositoryResult.Content -> recordings.upload(audio, page.value).also { pageId = page.value }
-            is RepositoryResult.Failure -> page
+    /** Sends [audio] with the session of [here], a sign-in of its [owner], which the coroutine works for. */
+    private suspend fun send(audio: CapturedAudio, owner: TakePerson, here: SignedInPerson) {
+        away = false
+        val mine = held
+        val result = answer { sending.send(audio) }
+        val taken = result is Answer.Done && result.value == RecordingDelivery.Taken
+        // Before the check for cancellation: a file the space has must not be sent to the person's own place too.
+        // A take that is thrown away, handed over or followed by another one is not this upload's to drop.
+        if (taken && kept === audio) {
+            microphone.delete(audio)
+            mine?.drop()
+            held = null
+            kept = null
+            owed = false
         }
+        currentCoroutineContext().ensureActive()
+        when (result) {
+            is Answer.Done -> when (val delivery = result.value) {
+                RecordingDelivery.Taken -> {
+                    update { RecorderState() }
+                    emit(RecorderEffect.Uploaded)
+                }
+                is RecordingDelivery.EventGone -> notSent(audio, owner, here, delivery.failure, eventGone = true)
+            }
+            is Answer.Rejected -> notSent(audio, owner, here, result.kind)
+        }
+    }
+
+    /** The upload of [audio], for which the sign-in [asked] was found, ended with [failure] or did not begin. */
+    private suspend fun notSent(
+        audio: CapturedAudio,
+        owner: TakePerson,
+        asked: SignedInPerson?,
+        failure: FailureKind?,
+        eventGone: Boolean = false,
+    ) {
+        val here = owner.here()
+        currentCoroutineContext().ensureActive()
+        // A request held back because the session changed says nothing of the event.
+        val gone = eventGone && here?.account == asked?.account
+        val done = when (nextTakeStep(TakeMoment.WAITING, here != null, lost(), readOnly, gone)) {
+            TakeStep.KEEP_FOR_ITS_PERSON -> return keepForItsPerson(audio, failure)
+            TakeStep.HAND_OVER -> handOverKept()
+            TakeStep.HAND_OVER_EVENT_GONE -> handOverOwed()
+            TakeStep.GO_ON, TakeStep.STOP -> false
+        }
+        if (!done) {
+            fail(RecorderProblem.UPLOAD_FAILED, failure)
+            // A file waits here: a member made a viewer meanwhile is learned of, so that leaving does not drop it.
+            if (takes != null && kept != null) viewModelScope.launch { readRole() }
+        }
+    }
+
+    /**
+     * Something that decides about the recording in hand may have changed: the space was lost, or the role was read.
+     * Who is signed in is asked first.
+     */
+    private suspend fun decide() {
+        val owner = person
+        if (moment() == null) return
+        val here = owner.here()
+        val moment = moment()
+        // Another recording may have begun while the names were read.
+        if (moment == null || person !== owner) return
+        when (nextTakeStep(moment, here != null, lost(), readOnly)) {
+            TakeStep.STOP -> stop()
+            TakeStep.HAND_OVER -> handOverKept()
+            TakeStep.KEEP_FOR_ITS_PERSON -> kept?.takeIf { !away }?.let { keepForItsPerson(it, state.value.failure) }
+            TakeStep.GO_ON, TakeStep.HAND_OVER_EVENT_GONE -> Unit
+        }
+    }
+
+    /** Where the recording in hand is, `null` when there is none. */
+    private fun moment(): TakeMoment? = when (state.value.phase) {
+        RecorderPhase.RECORDING, RecorderPhase.PAUSED -> TakeMoment.RUNNING
+        RecorderPhase.UPLOADING -> TakeMoment.UPLOADING
+        RecorderPhase.FAILED -> TakeMoment.WAITING.takeIf { kept != null }
+        RecorderPhase.IDLE, RecorderPhase.SAVING -> null
+    }
+
+    /** Whether the role says where the take in hand goes: a failed one, or one of a member who could only read. */
+    private fun roleDecides(): Boolean = when (state.value.phase) {
+        RecorderPhase.FAILED -> kept != null
+        RecorderPhase.RECORDING, RecorderPhase.PAUSED -> readOnly
+        RecorderPhase.IDLE, RecorderPhase.SAVING, RecorderPhase.UPLOADING -> false
+    }
+
+    /**
+     * Reads the role of the recording's person from the server, which for anybody else says nothing of the recording,
+     * and decides with what is known then, also when the role is the one known before.
+     */
+    private suspend fun readRole() {
+        val here = person.here()
+        if (here != null) withContext(WrittenFor(here.account)) { accessNow()?.refreshFromServer() }
+        decide()
+    }
+
+    /**
+     * In a space keeps [audio], whose person is signed in, on the device, and hands it over at once when the space
+     * takes it no more.
+     */
+    private fun handedOverBeforeUpload(audio: CapturedAudio): Boolean {
+        if (takes != null) keep(audio)
+        val step = nextTakeStep(TakeMoment.WAITING, personIsHere = true, lost(), readOnly)
+        return step == TakeStep.HAND_OVER && handOverKept()
+    }
+
+    private fun lost(): Boolean = takes?.isLost() == true
+
+    private fun leavesSpace(): Boolean = takeLeavesSpace(lost(), readOnly)
+
+    private fun keep(audio: CapturedAudio) {
+        val name = person.name
+        if (held == null && name != null) held = (takes ?: ownKeeper)?.keep(audio, eventId, name)
+    }
+
+    /**
+     * Makes the file in hand the person's own recording, as the space takes it no more, and leaves the recorder idle;
+     * `false` when the device could not keep it, so that it stays with the screen. One that cannot be written as
+     * theirs is left to the outbox.
+     */
+    private fun handOverKept(): Boolean {
+        val audio = kept
+        audio?.let(::keep)
+        val mine = held
+        if (audio == null || mine == null) return false
+        val told = !lost()
+        if (!mine.handOver()) mine.handOverLater()
+        handedOver(audio, RecorderState(ownPlace = told))
+        return true
+    }
+
+    /**
+     * Hands over the file in hand whose event is gone while the person may still write in the space, and leaves the
+     * recorder idle; `false` when it could not be, so that it stays with the screen: a round of the outbox would delete
+     * a take of a space they may write in.
+     */
+    private fun handOverOwed(): Boolean {
+        owed = true
+        return kept?.let { handedOverWritten(it, RecorderState()) } == true
+    }
+
+    /** The person of [audio] is not signed in: the device keeps it for them, or it stays here as a failed upload. */
+    private fun keepForItsPerson(audio: CapturedAudio, failure: FailureKind?) {
+        away = true
+        if (!handedOverWritten(audio, RecorderState(keptForItsPerson = true))) {
+            fail(RecorderProblem.UPLOAD_FAILED, failure)
+        }
+    }
+
+    /** Whether the device holds [audio] as its person's own, which ends the recorder in [end]. */
+    private fun handedOverWritten(audio: CapturedAudio, end: RecorderState): Boolean {
+        keep(audio)
+        val written = held?.handOver() == true
+        if (written) handedOver(audio, end)
+        return written
+    }
+
+    private fun handedOver(audio: CapturedAudio, end: RecorderState) {
+        uploadJob?.cancel()
+        microphone.delete(audio)
+        held = null
+        kept = null
+        owed = false
+        away = false
+        question = null
+        update { end }
+    }
+
+    /** The server's list may no longer name the space: a lost one ends the take and hands over what there is. */
+    private suspend fun spaceEnded() {
+        if (!lost()) return
+        question = null
+        decide()
+    }
+
+    /** The screen is gone with the microphone open: the take is dropped, or in a space kept and handed over. */
+    private fun abandoned() {
+        val device = takes ?: return take.drop()
+        val audio = take.end() ?: return
+        person.name?.let { device.keep(audio, eventId, it) }?.let { if (!it.handOver()) it.handOverLater() }
+        microphone.delete(audio)
+    }
+
+    /** The screen is gone with a file that did not reach the server. */
+    private fun leave() {
+        val audio = kept ?: return
+        if (leavesSpace() || owed || away) {
+            keep(audio)
+            held?.let { if (!it.handOver()) it.handOverLater() }
+        } else {
+            held?.leave()
+        }
+        held = null
+        microphone.delete(audio)
     }
 
     private fun fail(problem: RecorderProblem, failure: FailureKind? = null) {
@@ -175,6 +461,6 @@ private fun RecorderAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly:
     screen.isClosed || (readOnly && writes())
 
 private fun RecorderAction.writes(): Boolean = when (this) {
-    RecorderAction.Start, RecorderAction.Stop, RecorderAction.Retry, is RecorderAction.Import -> true
-    RecorderAction.Pause, RecorderAction.Resume, RecorderAction.Discard -> false
+    RecorderAction.Start, RecorderAction.Retry, is RecorderAction.Import -> true
+    RecorderAction.Pause, RecorderAction.Resume, RecorderAction.Stop, RecorderAction.Discard -> false
 }

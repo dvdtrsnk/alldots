@@ -37,10 +37,6 @@ extension AppDestination {
             return movedCollection(target, tab: tab, by: item)
         case .recordings(let tab, _):
             return item.everything ? .recordings(tab: tab, space: tenant) : self
-        case .space(_, _, let tab):
-            return item.everything
-                ? .collectionItem(itemId: item.itemId, databaseKey: "projects", tab: tab, space: tenant)
-                : self
         case .sempSpaceRun(let runId, let messageId, let tab, _):
             guard item.everything else { return self }
             guard let tenant else { return .sempProjectAgent(projectId: item.itemId, tab: tab, space: nil) }
@@ -80,7 +76,7 @@ extension AppDestination {
             target.space = nil
             return .details(target)
         case .collectionItem, .itemSheet, .notes, .transcript, .sempProjectAgent, .details, .tasks, .collection,
-             .recordings, .space, .sempSpaceRun, .mailList, .projectMail, .projectMailThread, .projectMailSignals,
+             .recordings, .sempSpaceRun, .mailList, .projectMail, .projectMailThread, .projectMailSignals,
              .pending, .profile, .sleepPlan,
              .sleepNight, .calendars, .invitations, .projectSharing, .newItem, .inbox, .mailThread, .mailFolders,
              .mailCompose, .sempStatus, .appBlockingSettings, .habits, .calendarAgenda:

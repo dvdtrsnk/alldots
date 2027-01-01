@@ -1,6 +1,5 @@
 package cz.alldots.app.sdk
 
-import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.data.AuthenticatedApi
 import cz.alldots.app.data.HttpCalendarAgendaRepository
@@ -17,23 +16,22 @@ import cz.alldots.app.data.HttpSempProjectAgentRepository
 import cz.alldots.app.data.HttpSempProjectTaskRepository
 import cz.alldots.app.data.HttpSempRunRepository
 import cz.alldots.app.data.HttpSempSpaceAgentRepository
-import cz.alldots.app.data.HttpSpaceOverviewRepository
 import cz.alldots.app.data.MergedCollectionReads
 import cz.alldots.app.data.MergedCollectionWrites
+import cz.alldots.app.data.RecordingOutbox
 import cz.alldots.app.data.RecordingsData
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
+import cz.alldots.app.data.lastingIds
+import cz.alldots.app.data.signIn
+import cz.alldots.app.data.spaceAccessNow
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CalendarChanges
-import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.CollectionWrites
-import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
-import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.SearchEverything
-import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SempApprovalRepository
 import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SessionStatus
@@ -50,8 +48,7 @@ import cz.alldots.app.presentation.DetailRepositories
 import cz.alldots.app.presentation.ItemDetailsViewModel
 import cz.alldots.app.presentation.MeetingViewModel
 import cz.alldots.app.presentation.MemberPickerViewModel
-import cz.alldots.app.presentation.OverviewViewModel
-import cz.alldots.app.presentation.OverviewViewModelFactory
+import cz.alldots.app.presentation.Microphone
 import cz.alldots.app.presentation.PlayerSeats
 import cz.alldots.app.presentation.ProjectChoices
 import cz.alldots.app.presentation.ProjectMailThreadViewModel
@@ -64,8 +61,6 @@ import cz.alldots.app.presentation.SempProjectAgentViewModelFactory
 import cz.alldots.app.presentation.SempRunViewModel
 import cz.alldots.app.presentation.SempSpace
 import cz.alldots.app.presentation.SpaceRecordingsViewModelFactory
-import cz.alldots.app.presentation.TasksStart
-import cz.alldots.app.presentation.TasksViewModel
 import cz.alldots.app.presentation.TranscriptViewModel
 import cz.alldots.app.presentation.UndoCenter
 import cz.alldots.app.presentation.WorkViewModelFactory
@@ -79,8 +74,8 @@ import kotlinx.coroutines.flow.merge
 /**
  * The content of one shared space: the screens of [HomeSDK] that a space has, over repositories bound to the space, so
  * what they request, keep, queue and reload on is the space's and no other tenant's. Its recordings, recorder and
- * transcripts, the page of an event and the agent of a project read and write the space's. [recorder] is the
- * device's microphone and [playerSeats] share its speaker with the other tenants. A route of a family that stays
+ * transcripts, the page of an event and the agent of a project read and write the space's. [microphone]
+ * is the process's, and [playerSeats] share the device's speaker with the other tenants. A route of a family that stays
  * personal (the calendar beyond what a space serves, mail, the Inbox, the chat with Semp, the journal and sleep) is not
  * sent from here; [HomeSDK.space] hands it out. The tasks routes are served in a space, and the habit of a series and
  * the habits are sent there.
@@ -100,10 +95,11 @@ class SpaceContentSDK internal constructor(
     undo: UndoCenter,
     lostSpaces: Flow<String>,
     calendarChanges: CalendarChanges,
-    recorder: AudioRecorder,
+    microphone: Microphone,
     playerSeats: PlayerSeats,
     zones: SpaceZones,
     internal val shared: SharedContent,
+    takes: RecordingOutbox? = null,
     changeMarks: SempChangeMarks,
 ) {
     private val reads = HttpCollectionReads(api)
@@ -137,23 +133,11 @@ class SpaceContentSDK internal constructor(
     internal val tasks: TaskRepository = work.tasks
     internal val items: ItemRepository = work.details
 
-    /** The projects of the space, which a personal event picks one of when it moves into the space. */
-    internal val catalog: CatalogRepository = work.catalog
-
     /** The approval requests of the space's runs, which the person's own list merges with theirs when they own it. */
     internal val approvals: SempApprovalRepository = HttpSempApprovalRepository(api)
 
-    private val overviewViewModels = OverviewViewModelFactory(
-        LoadOverview(HttpSpaceOverviewRepository(api)),
-        SearchEverywhere(search),
-        InMemoryRecentSearches(),
-        auth,
-        api.changes.events,
-        inSpace = true,
-    )
-
     private val projectChoices =
-        ProjectChoices(Tenant.Space(spaceId), shared.catalog, shared.moves, shared.sharedCopies)
+        ProjectChoices(Tenant.Space(spaceId), shared.catalog, shared.moves, shared.sharedCopies, api.lastingIds)
 
     private val workViewModels = WorkViewModelFactory(
         work.tasks,
@@ -173,6 +157,7 @@ class SpaceContentSDK internal constructor(
         bindings = HttpEventBindingRepository(api),
         foreignZone = { zones.foreignZoneOf(spaceId) },
         choices = projectChoices,
+        lastingIds = api.lastingIds,
         changeMarks = changeMarks,
     )
 
@@ -209,6 +194,7 @@ class SpaceContentSDK internal constructor(
             own = Tenant.Space(spaceId),
             personalLinks = shared.personalLinks,
             choices = projectChoices,
+            lastingIds = api.lastingIds,
             changeMarks = changeMarks,
         ),
     )
@@ -223,15 +209,18 @@ class SpaceContentSDK internal constructor(
         recordingsData.transcripts,
         recordingsData.meetings,
         work.details,
-        recorder,
+        microphone,
         playerSeats,
         api.changes.events,
         access,
+        api::signIn,
         shared.catalog,
         shared.moves,
         Tenant.Space(spaceId),
         work.attendance,
         shared.sharedCopies,
+        takes?.let { outbox -> { outbox.takesOf(api, spaceId) } },
+        api.spaceAccessNow(spaceId),
     )
 
     private val agents = SempProjectAgentViewModelFactory(
@@ -242,7 +231,15 @@ class SpaceContentSDK internal constructor(
     )
 
     private val mailViewModels =
-        ProjectMailViewModelFactory(spaceId, projectMail, currentUserId, access.readOnly, projectMailChanges, lost)
+        ProjectMailViewModelFactory(
+            spaceId,
+            projectMail,
+            currentUserId,
+            access.readOnly,
+            projectMailChanges,
+            lost,
+            api.lastingIds,
+        )
 
     /** The conversations in the mail of the project [projectId] of the space and of the projects below it. */
     fun projectMailViewModel(projectId: String): ProjectMailViewModel = mailViewModels.projectMailViewModel(projectId)
@@ -257,9 +254,6 @@ class SpaceContentSDK internal constructor(
     /** The run [runId] of an agent of the space; [messageId] narrows it to one answer of a chat run. */
     fun runViewModel(runId: String, messageId: String?): SempRunViewModel = agents.runViewModel(runId, messageId)
 
-    /** The overview of the space: its pinned projects and its collections. */
-    fun overviewViewModel(): OverviewViewModel = overviewViewModels.overviewViewModel()
-
     /** The recordings of the space, newest first. */
     fun recordingsViewModel(): RecordingsViewModel = recordingViewModels.recordingsViewModel()
 
@@ -272,10 +266,6 @@ class SpaceContentSDK internal constructor(
     /** The transcript of the recording [transcriptId] of the space. */
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
         recordingViewModels.transcriptViewModel(transcriptId)
-
-    /** The tasks of the space. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
-    fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =
-        workViewModels.tasksViewModel(today, start)
 
     /** Picks members of the space; [chosen] are the user ids of the members that start marked. */
     fun memberPickerViewModel(chosen: List<String>): MemberPickerViewModel =

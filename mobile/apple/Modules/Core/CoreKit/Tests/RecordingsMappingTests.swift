@@ -97,7 +97,8 @@ final class RecordingsMappingTests: XCTestCase {
             XCTAssertEqual(SharedRecorderScreenModel.phase(shared), expected)
         }
         let problems: [(SharedSDK.RecorderProblem, CoreKit.RecorderProblem)] = [
-            (.permissionDenied, .permissionDenied), (.startFailed, .startFailed), (.captureFailed, .captureFailed),
+            (.permissionDenied, .permissionDenied), (.startFailed, .startFailed),
+            (.anotherRecording, .anotherRecording), (.captureFailed, .captureFailed),
             (.importFailed, .importFailed), (.uploadFailed, .uploadFailed)
         ]
         for (shared, expected) in problems {
@@ -113,7 +114,9 @@ final class RecordingsMappingTests: XCTestCase {
                 elapsedSeconds: 42,
                 levels: [KotlinFloat(float: 0.25), KotlinFloat(float: 1)],
                 problem: .uploadFailed,
-                failure: .unavailable
+                failure: .unavailable,
+                ownPlace: false,
+                keptForItsPerson: false
             )
         )
         XCTAssertEqual(state.elapsedSeconds, 42)
@@ -123,11 +126,28 @@ final class RecordingsMappingTests: XCTestCase {
         XCTAssertFalse(state.busy)
         XCTAssertTrue(state.canRetry)
         let recording = SharedRecorderScreenModel.state(
-            SharedSDK.RecorderState(phase: .recording, elapsedSeconds: 1, levels: [], problem: nil, failure: nil)
+            SharedSDK.RecorderState(
+                phase: .recording, elapsedSeconds: 1, levels: [], problem: nil, failure: nil, ownPlace: false,
+                keptForItsPerson: false
+            )
         )
         XCTAssertTrue(recording.busy)
         XCTAssertNil(recording.problem)
         XCTAssertFalse(recording.canRetry)
+        XCTAssertFalse(recording.ownPlace)
+        XCTAssertFalse(recording.keptForItsPerson)
+        let handedOver = SharedSDK.RecorderState(
+            phase: .idle, elapsedSeconds: 0, levels: [], problem: nil, failure: nil, ownPlace: true,
+            keptForItsPerson: false
+        )
+        XCTAssertTrue(SharedRecorderScreenModel.state(handedOver).ownPlace)
+        XCTAssertFalse(SharedRecorderScreenModel.state(handedOver).keptForItsPerson)
+        let keptForItsPerson = SharedSDK.RecorderState(
+            phase: .idle, elapsedSeconds: 0, levels: [], problem: nil, failure: nil, ownPlace: false,
+            keptForItsPerson: true
+        )
+        XCTAssertTrue(SharedRecorderScreenModel.state(keptForItsPerson).keptForItsPerson)
+        XCTAssertFalse(SharedRecorderScreenModel.state(keptForItsPerson).ownPlace)
     }
 
     @MainActor

@@ -3,6 +3,10 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.domain.WrittenFor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -23,8 +27,13 @@ import kotlinx.coroutines.launch
  * when the screen is gone. Clearing and [close] both cancel [viewModelScope] and close the effect channel:
  * [isClosed] turns `true`, [effects] completes, an effect emitted afterwards is dropped, and [state] keeps
  * its last value.
+ *
+ * Account: the work in [viewModelScope], what runs under `NonCancellable` included, belongs to one account
+ * ([WrittenFor]), that of its first request. An instance that is still there when another person signs in sends nothing
+ * more; its requests fail as unauthorized.
  */
-abstract class ScreenViewModel<State : Any, Action : Any, Effect : Any>(initialState: State) : ViewModel() {
+abstract class ScreenViewModel<State : Any, Action : Any, Effect : Any>(initialState: State) :
+    ViewModel(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + WrittenFor.open())) {
     private val mutableState = MutableStateFlow(initialState)
     private val effectChannel = Channel<Effect>(Channel.UNLIMITED)
 

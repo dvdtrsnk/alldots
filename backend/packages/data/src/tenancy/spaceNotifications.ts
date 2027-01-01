@@ -20,8 +20,7 @@ function projectLink(spaceId: string, projectId: string | null): string {
 }
 
 /** What a notification of a space's membership names, besides the space. */
-type MembershipChange =
-  { kind: "space_member_removed" | "space_deleted" } | { kind: "space_role_changed"; role: MembershipRole };
+type MembershipChange = { kind: "space_member_removed" } | { kind: "space_role_changed"; role: MembershipRole };
 
 interface Recipient {
   userId: string;
@@ -50,6 +49,8 @@ export interface SpaceInvitationNotice {
   invitationId: string;
   spaceId: string;
   inviteeUserId: string;
+  /** The user `inviterName` names; kept in the payload, so that the purge of their account finds the notification. */
+  inviterUserId: string;
   inviterName: string;
   role: Exclude<MembershipRole, "owner">;
   /** Distinct for every term of the invitation and the same for every attempt to write one. */
@@ -95,6 +96,7 @@ export async function writeSpaceInvitationNotification(
         sourceTable: INVITATION_SOURCE_TABLE,
         sourceId: notice.invitationId,
         transitionInstance: notice.transitionInstance,
+        payload: { inviterUserId: notice.inviterUserId },
       });
     }),
   );
@@ -215,27 +217,23 @@ export async function notifySharingEnded(
 }
 
 /**
- * After a membership change committed: tells each user in their personal tenant, naming the space by `spaceName` (or
- * the name it has now when none is given). The caller runs in a system scope. A failure is logged with the space and
- * user ids and neither stops the other users nor changes the answer of the change.
+ * After a membership change committed: tells each user in their personal tenant, naming the space by the name it has
+ * now. The caller runs in a system scope. A failure is logged with the space and user ids and neither stops the other
+ * users nor changes the answer of the change.
  */
 export async function notifyMembershipChange(
   pool: Pool,
-  input: { spaceId: string; userIds: readonly string[]; change: MembershipChange; spaceName?: string },
+  input: { spaceId: string; userIds: readonly string[]; change: MembershipChange },
 ): Promise<void> {
   let naming: { name: string; projectId: string | null };
-  if (input.spaceName === undefined) {
-    try {
-      naming = await readSpaceNaming(pool, input.spaceId);
-    } catch (err) {
-      logger.error(
-        { spaceId: input.spaceId, kind: input.change.kind, errorName: errorName(err) },
-        "Failed to read the name of a space for a membership notification",
-      );
-      return;
-    }
-  } else {
-    naming = { name: input.spaceName, projectId: null };
+  try {
+    naming = await readSpaceNaming(pool, input.spaceId);
+  } catch (err) {
+    logger.error(
+      { spaceId: input.spaceId, kind: input.change.kind, errorName: errorName(err) },
+      "Failed to read the name of a space for a membership notification",
+    );
+    return;
   }
   for (const userId of input.userIds) {
     try {

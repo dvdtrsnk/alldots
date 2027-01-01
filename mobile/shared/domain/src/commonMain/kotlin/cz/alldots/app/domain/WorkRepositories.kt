@@ -13,10 +13,9 @@ import kotlinx.coroutines.flow.merge
 /** The task lists. */
 interface TaskRepository {
     /**
-     * The tasks of [scope] the person may see, each with its project; with [assignee] only those assigned to that
-     * member of the space.
+     * The tasks of [scope] the person may see, each with its project.
      */
-    suspend fun tasks(scope: TaskScope, assignee: String? = null): RepositoryResult<List<WorkItem>>
+    suspend fun tasks(scope: TaskScope): RepositoryResult<List<WorkItem>>
 
     suspend fun create(task: NewTask): RepositoryResult<WorkItem>
 }
@@ -28,7 +27,7 @@ interface TaskRepository {
 data class TaskList(val tasks: List<WorkItem>, val unavailableProjects: List<String> = emptyList())
 
 /** The tasks of the person's own tenant and of every shared project, as one list. */
-interface TaskLists {
+fun interface TaskLists {
     suspend fun list(scope: TaskScope): RepositoryResult<TaskList>
 }
 

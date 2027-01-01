@@ -166,7 +166,7 @@ final class AppBlockingMappingTests: XCTestCase {
         SharedSDK.HomeSDK(
             sessionStorage: SharedSDK.InMemorySessionStorage(),
             device: DeviceIdentity.current(),
-            recorder: SharedSDK.UnavailableAudioRecorder(),
+            microphone: SharedSDK.Microphone(device: SharedSDK.UnavailableAudioRecorder()),
             player: SharedSDK.UnavailableAudioPlayer(),
             pushSubscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
             cacheDirectory: nil,
@@ -175,8 +175,7 @@ final class AppBlockingMappingTests: XCTestCase {
             sleepAlarms: nil,
             debugAlarms: nil,
             serverEnvironments: SharedSDK.InMemoryServerEnvironmentStorage(),
-            previewServerUrl: nil,
-            offersSpaces: true
+            previewServerUrl: nil
         )
     }
 

@@ -10,6 +10,10 @@ import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.Serializable
 
+/** An accepted proposal answers `{ spaceId, eventId }`. */
+@Serializable
+internal data class SharedEventDto(val spaceId: String, val eventId: String)
+
 /** One of the open proposals of `GET /api/events/:id/merge-proposals`. */
 @Serializable
 internal data class EventMergeProposalDto(

@@ -6,7 +6,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { endMemberSourceBindings } from "../calendar/calendarBindingStore.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
@@ -19,7 +18,6 @@ import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import {
@@ -29,6 +27,8 @@ import {
 } from "../testSupport/accountCalendarFixture.js";
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 // "This and all future events" of a space series: refused while the series follows a member's calendar, whoever asks,
 // and served when it never did or no longer does. Every request runs through the production route handlers on the
@@ -114,7 +114,7 @@ async function boundSeries(name: string): Promise<string> {
   );
   expect(sent).toEqual({ kind: "sent", operation: "create" });
   await syncPass();
-  const attached = await attachEventToSpace(pool, {
+  const attached = await bindSyncedEvent(pool, {
     userId: member.userId,
     eventId: created.id,
     spaceId: space,
@@ -182,7 +182,7 @@ beforeAll(async () => {
   member = await newUser();
   other = await newUser();
   demoted = await newUser();
-  space = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+  space = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, space, member.userId, "editor");

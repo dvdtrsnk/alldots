@@ -5,6 +5,12 @@ import SwiftUI
 // MARK: - Attendance
 extension ItemDetailsScreen {
 
+    /// Sends what a row of an invited person asks for; opening their person closes the sheet, so that asks first.
+    func sendFromInvited(_ action: ItemDetailsAction) {
+        guard case .openPerson = action else { return viewModel.send(action) }
+        askingBeforeClosing { [viewModel] in viewModel.send(action) }
+    }
+
     /// `Invited (N)`: the organizer and the first attendees with their answers, a row to all of them when there are
     /// more, and Add Invitees when the person may invite, also before anyone is invited.
     func invitedSection(_ attendance: ItemAttendance) -> some View {
@@ -18,7 +24,7 @@ extension ItemDetailsScreen {
                 InvitedAttendeeRow(
                     attendee: attendee,
                     opensPeople: viewModel.opensPeople,
-                    send: viewModel.send,
+                    send: sendFromInvited,
                     change: { requestChange($0, in: attendance) }
                 )
                 .accessibilityIdentifier(TasksIdentifiers.invitedAttendeePrefix + String(index))

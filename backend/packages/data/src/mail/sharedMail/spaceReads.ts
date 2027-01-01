@@ -126,7 +126,10 @@ export async function getSpaceMailThreadDetail(
         addedBy: members
           .filter((other) => adders.has(other.userId))
           .map((other) => ({ userId: other.userId, displayName: other.displayName })),
-        mine: sources.find((source) => source.userId === member.userId)?.sourceThreadId ?? null,
+        // A source a move made names the kept thread itself, not a thread of the member.
+        mine:
+          sources.find((source) => source.userId === member.userId && source.sourceThreadId !== source.threadId)
+            ?.sourceThreadId ?? null,
         canRemove: member.role !== "viewer",
       };
     },

@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { CORE_TASK_NAMES, enqueueJob, runOnce } from "@alldots/queue";
 import { installQueueSchema } from "../db/queueSchema.js";
 import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
@@ -27,6 +26,7 @@ import {
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 
 const MISSING_MODULES_MESSAGE =
   "Mail module databases are not seeded (missing: emails, files, folders, mailboxes) — run packages/data/dist/db/runSeedCli.js";
@@ -181,7 +181,7 @@ describe("mail sweeps run per tenant (issue #989)", () => {
       passwordHash: await hashPassword("s3cret-password"),
       tenantId: tenantB,
     });
-    await createSpace(pool, { ownerUserId: owner.id, name: "Shared" });
+    await createSeededSpace(pool, { ownerUserId: owner.id, name: "Shared" });
 
     await runAsSystem("test", () => handleMailSearchReindexSweepTask(pool));
 

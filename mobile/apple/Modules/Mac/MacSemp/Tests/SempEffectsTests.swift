@@ -109,7 +109,7 @@ final class SempEffectsTests: XCTestCase {
             text: "", isMarkdown: true, databaseKeys: ["i": "tasks", "j": "tasks"], spaceIds: changes.spaceIds
         )
         XCTAssertEqual(
-            ["i", "j"].compactMap { URL(string: "alldots://items/\($0)").flatMap(SempLink.init) }.map(text.destination),
+            ["i", "j"].map(text.destination),
             [.item(id: "i", databaseKey: "tasks", spaceId: "s"), .item(id: "j", databaseKey: "tasks")]
         )
     }

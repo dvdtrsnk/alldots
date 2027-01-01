@@ -221,6 +221,7 @@ private extension RecorderState {
         switch problem {
         case .permissionDenied: String(localized: "recorder.problem.permissionDenied", bundle: .module)
         case .startFailed: String(localized: "recorder.problem.startFailed", bundle: .module)
+        case .anotherRecording: String(localized: "recorder.problem.anotherRecording", bundle: .module)
         case .captureFailed: String(localized: "recorder.problem.captureFailed", bundle: .module)
         case .importFailed: String(localized: "recorder.problem.importFailed", bundle: .module)
         case .uploadFailed:

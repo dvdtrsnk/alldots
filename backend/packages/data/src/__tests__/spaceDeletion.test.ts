@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,11 +24,12 @@ import { getOrCreateDoc } from "../docs/docsStore.js";
 import { agentGuidanceDriftFindingsStore } from "../guidanceDrift/agentGuidanceDriftFindingsStore.js";
 import { runIdempotent } from "../idempotency/idempotentResponsesStore.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
+import { startProjectShare } from "../projectTransfer/startProjectShare.js";
 import { createPendingApprovalRequest, decideApprovalRequest } from "../mcp/approvalRequestsStore.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
 import { PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
+import { UnauthorizedError } from "../errors.js";
 import { handleNotificationFanoutTask } from "../notifications/notificationFanoutJob.js";
 import { NOTIFICATION_KINDS } from "../notifications/notificationKinds.js";
 import { patchNotificationPreferences } from "../notifications/notificationPreferencesStore.js";
@@ -53,8 +54,6 @@ import {
   listActiveSpaceMemberships,
   activateMembership,
 } from "../tenancy/membershipsStore.js";
-import { createSpace } from "../tenancy/createSpace.js";
-import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { replaceMemberCalendarFeed } from "../tenancy/spaceCalendarFeedsStore.js";
 import {
   acceptSpaceInvitation,
@@ -76,6 +75,16 @@ import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { projectAgentGuidanceVersionStore } from "../projectAgentGuidanceVersionStore.js";
+import { createSeededSpace, endSpace } from "../testSupport/spaceFixtures.js";
+import { createProjectTreeWorld } from "../testSupport/projectTreeFixtures.js";
+import {
+  runTransfer,
+  runTransferStrictly,
+  startShare,
+  STEPS_WITH_WAITING_MOVE,
+  type ShareOwner,
+} from "../testSupport/projectTransferFixtures.js";
+import { endShare, shareWithEditor } from "../testSupport/projectReturnFixtures.js";
 
 const PASSWORD = "s3cret-password";
 const IP = "10.1.2.3";
@@ -108,8 +117,8 @@ async function newMember(role: "admin" | "member" = "member", displayName?: stri
   return { userId: user.id, tenantId, email };
 }
 
-const newSpace = (owner: Member, name = "Shared"): Promise<string> =>
-  createSpace(pool, { ownerUserId: owner.userId, name });
+const newSpace = async (owner: Member, name = "Shared"): Promise<string> =>
+  (await createSeededSpace(pool, { ownerUserId: owner.userId, name, project: true })).spaceId;
 
 function join_(spaceId: string, member: Member, role: "editor" | "viewer" = "editor"): Promise<void> {
   return runAsSystem("test", () =>
@@ -278,13 +287,13 @@ async function whileHolding(
 
 const HOLD_SPACE = "SELECT 1 FROM tenants WHERE id = $1 FOR NO KEY UPDATE";
 
-/** The steps of `createSpace` a test stops it in, by the table whose writes it then waits for. */
+/** The steps of `createSeededSpace` a test stops it in, by the table whose writes it then waits for. */
 const CREATION_STEPS = {
   profile: "LOCK TABLE space_profiles IN EXCLUSIVE MODE",
   seed: "LOCK TABLE databases IN EXCLUSIVE MODE",
 };
 
-/** Runs `createSpace`, stops it in `step` while `during` runs, and returns how the creation ended. */
+/** Runs `createSeededSpace`, stops it in `step` while `during` runs, and returns how the creation ended. */
 async function whileCreating(
   owner: Member,
   step: keyof typeof CREATION_STEPS,
@@ -304,7 +313,7 @@ async function whileCreating(
   return result;
 }
 
-/** A space whose `createSpace` failed in `step`: the statement that waits there is cancelled. */
+/** A space whose `createSeededSpace` failed in `step`: the statement that waits there is cancelled. */
 async function unfinishedSpace(owner: Member, step: keyof typeof CREATION_STEPS): Promise<string> {
   const result = await whileCreating(owner, step, async (creationPid) => {
     await adminPool.query("SELECT pg_cancel_backend($1)", [creationPid]);
@@ -371,48 +380,7 @@ describe("deleting spaces and the accounts of their members", () => {
     dirs = { files: join(root, "files"), mailAttachments: join(root, "mail") };
   });
 
-  describe("deleteSpace", () => {
-    it.each([
-      ["a missing name", undefined],
-      ["a name that is not a string", 7],
-      ["another name", "Other"],
-    ])("refuses %s and deletes nothing", async (_label, confirmName) => {
-      const owner = await newMember();
-      const spaceId = await newSpace(owner, "Family");
-
-      await expect(deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName })).rejects.toBeInstanceOf(
-        ValidationError,
-      );
-
-      expect(await statusOf(spaceId)).toBe("active");
-    });
-
-    it("refuses an editor and a non-member before it looks at the name, and the owner may delete", async () => {
-      const owner = await newMember();
-      const editor = await newMember();
-      const stranger = await newMember();
-      const spaceId = await newSpace(owner, "Family");
-      await join_(spaceId, editor);
-      const confirmName = "Family";
-
-      await expect(deleteSpace(pool, { spaceId, actorUserId: editor.userId, confirmName })).rejects.toMatchObject({
-        status: 403,
-        code: "space_owner_required",
-      });
-      await expect(deleteSpace(pool, { spaceId, actorUserId: editor.userId, confirmName })).rejects.toBeInstanceOf(
-        ForbiddenError,
-      );
-      await expect(deleteSpace(pool, { spaceId, actorUserId: stranger.userId, confirmName })).rejects.toBeInstanceOf(
-        NotFoundError,
-      );
-      expect(await statusOf(spaceId)).toBe("active");
-
-      await deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName: ` ${confirmName} ` });
-
-      expect(await statusOf(spaceId)).toBe("deleting");
-      expect(await scalar("SELECT count(*) AS n FROM tenant_keys WHERE tenant_id = $1", [spaceId])).toBe(0);
-    });
-
+  describe("a space being ended", () => {
     it("hides the space from its members at once and the purge leaves nothing of it", async () => {
       const owner = await newMember();
       const editor = await newMember();
@@ -433,7 +401,7 @@ describe("deleting spaces and the accounts of their members", () => {
       await giveFeedLink(spaceId, editor);
       await giveEventBinding(spaceId, editor);
 
-      await deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName: "Family" });
+      await endSpace(pool, spaceId);
 
       for (const member of [owner, editor]) {
         expect(await asSystem(() => getActiveSpaceMembership(pool, spaceId, member.userId))).toBeNull();
@@ -705,22 +673,6 @@ describe("deleting spaces and the accounts of their members", () => {
       },
     );
 
-    it("refuses a creation that waited for the deletion and writes nothing", async () => {
-      const owner = await newMember();
-      const member = await newMember();
-      const joinedId = await newSpace(owner, "Joined");
-      await join_(joinedId, member);
-      const tenants = await scalar("SELECT count(*) AS n FROM tenants", []);
-
-      const result = await duringDeletion(member, joinedId, () => newSpace(member, "Late"));
-
-      expect(result).toMatchObject({ status: "rejected", reason: { status: 401 } });
-      expect(await scalar("SELECT count(*) AS n FROM tenants", [])).toBe(tenants);
-      expect(await ownedSpaceIds(member)).toEqual([]);
-      await purge();
-      expect(await userExists(member)).toBe(false);
-    });
-
     it("ends the membership of an accept that took its locks first", async () => {
       const owner = await newMember();
       const member = await newMember();
@@ -761,7 +713,7 @@ describe("deleting spaces and the accounts of their members", () => {
       },
     );
 
-    it.each(["suspended", "deleting"])("refuses an accept and a creation of a %s account", async (status) => {
+    it.each(["suspended", "deleting"])("refuses an accept of a %s account", async (status) => {
       const owner = await newMember();
       const member = await newMember();
       const admin = await newMember("admin");
@@ -776,15 +728,11 @@ describe("deleting spaces and the accounts of their members", () => {
         );
       }
       expect(await statusOf(member.tenantId)).toBe(status);
-      const tenants = await scalar("SELECT count(*) AS n FROM tenants", []);
 
       await expect(accept(invitationId, member)).rejects.toBeInstanceOf(UnauthorizedError);
-      await expect(newSpace(member, "Late")).rejects.toBeInstanceOf(UnauthorizedError);
 
       expect(await isAccepted(invitationId)).toBe(false);
       expect(await membershipOf(spaceId, member)).toBeUndefined();
-      expect(await scalar("SELECT count(*) AS n FROM tenants", [])).toBe(tenants);
-      expect(await ownedSpaceIds(member)).toEqual([]);
     });
   });
 
@@ -1257,7 +1205,7 @@ describe("deleting spaces and the accounts of their members", () => {
       const member = await newMember();
       const spaceId = await newSpace(owner, "Family");
       await join_(spaceId, member);
-      await deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName: "Family" });
+      await endSpace(pool, spaceId);
 
       await deleteWithPassword(member);
       expect(await membershipOf(spaceId, member)).toEqual({ role: "editor", state: "active" });
@@ -1528,7 +1476,414 @@ describe("deleting spaces and the accounts of their members", () => {
     });
   });
 
+  describe("the notifications that name a purged account", () => {
+    interface Notice {
+      id: string;
+      kind: string;
+      transition_instance: string;
+      payload: unknown;
+    }
+
+    const noticesOf = async (member: Member): Promise<Notice[]> =>
+      (
+        await adminPool.query<Notice>(
+          "SELECT id, kind, transition_instance, payload FROM notifications WHERE user_id = $1 ORDER BY id",
+          [member.userId],
+        )
+      ).rows;
+
+    const invitationNoticeOf = (member: Member, inviter: Member): Promise<Notice[]> =>
+      noticesOf(member).then((notices) =>
+        notices.filter(
+          (notice) => z.object({ inviterUserId: z.literal(inviter.userId) }).safeParse(notice.payload).success,
+        ),
+      );
+
+    /** A notification of the module's sources in the member's personal tenant, as its writer leaves it. */
+    const giveNotice = (
+      member: Member,
+      kind: "agent_run_error" | "space_invitation" | "project_invitation_accepted",
+      transitionInstance: string,
+      payload: Record<string, unknown> = {},
+    ): Promise<string> =>
+      runInTenant(member.tenantId, () =>
+        withTransaction(pool, (client) =>
+          writeNotification(client, {
+            userId: member.userId,
+            kind,
+            linkHref: null,
+            sourceTable: "agent_runs",
+            sourceId: randomUUID(),
+            transitionInstance,
+            payload,
+          }),
+        ),
+      );
+
+    /** A push delivery of the notification to a device of the member. */
+    const deliver = (member: Member, notificationId: string): Promise<void> =>
+      runInTenant(member.tenantId, async () => {
+        const device = await upsertApnsSubscription(pool, {
+          userId: member.userId,
+          sessionId: null,
+          platform: "ios",
+          deviceToken: randomUUID(),
+          apnsEnvironment: "sandbox",
+        });
+        await withTransaction(pool, async (client) => {
+          await claimPushDeliveryTargets(client, notificationId, [device.id]);
+        });
+      });
+
+    const deliveriesOf = (notificationId: string): Promise<number> =>
+      scalar("SELECT count(*) AS n FROM push_deliveries WHERE notification_id = $1", [notificationId]);
+
+    const acceptanceBy = async (owner: Member, member: Member): Promise<Notice> => {
+      const found = (await noticesOf(owner)).find(
+        (notice) =>
+          notice.kind === "project_invitation_accepted" && notice.transition_instance === `accepted:${member.userId}`,
+      );
+      if (!found) throw new Error("the acceptance was not told");
+      return found;
+    };
+
+    it.each([
+      ["with a display name, while the project is shared", "Gita", false],
+      ["without a display name, while the project is shared", undefined, false],
+      ["with a display name, after the sharing ended", "Gita", true],
+      ["without a display name, after the sharing ended", undefined, true],
+    ] as const)("deletes the acceptance of a member %s", async (_label, displayName, ended) => {
+      const owner = await newMember();
+      const member = await newMember("member", displayName);
+      const namesake = await newMember("member", displayName);
+      const spaceId = await newSpace(owner);
+      await accept(await invite(spaceId, owner, member.email), member);
+      await accept(await invite(spaceId, owner, namesake.email), namesake);
+      const named = await acceptanceBy(owner, member);
+      const kept = await acceptanceBy(owner, namesake);
+      // Another kind that carries the same keys.
+      const otherKind = await giveNotice(owner, "agent_run_error", `accepted:${member.userId}`, {
+        inviterUserId: member.userId,
+      });
+      for (const id of [named.id, kept.id, otherKind]) await deliver(owner, id);
+      if (ended) {
+        await endSpace(pool, spaceId);
+        await purge();
+        expect(await statusOf(spaceId)).toBeUndefined();
+      }
+
+      await deleteWithPassword(member);
+      await purge();
+
+      expect(await userExists(member)).toBe(false);
+      const left = (await noticesOf(owner)).map((notice) => notice.id);
+      expect(left).not.toContain(named.id);
+      expect(left).toEqual(expect.arrayContaining([kept.id, otherKind]));
+      expect(await deliveriesOf(named.id)).toBe(0);
+      expect(await deliveriesOf(kept.id)).toBe(1);
+      expect(await deliveriesOf(otherKind)).toBe(1);
+    });
+
+    it("deletes an owner's invitations, open and answered, sent by a share and later, and keeps all others", async () => {
+      const owner = await newMember("member", "Olga");
+      const namesake = await newMember("member", "Olga");
+      const shared = await newMember();
+      const open = await newMember();
+      const declined = await newMember();
+      const left = await newMember();
+
+      const world = await createProjectTreeWorld(pool, owner.tenantId);
+      const root = await world.newProject({ name: "Garden" });
+      const transfer = await asSystem(() =>
+        startProjectShare(pool, {
+          userId: owner.userId,
+          projectId: root,
+          invitations: [{ email: shared.email, role: "editor" }],
+        }),
+      );
+      await runTransferStrictly(pool, transfer.id);
+      const [spaceId] = await ownedSpaceIds(owner);
+      if (spaceId === undefined) throw new Error("the share made no space");
+      await invite(spaceId, owner, open.email);
+      await asSystem(async () =>
+        declineSpaceInvitation(pool, await invite(spaceId, owner, declined.email), declined.userId),
+      );
+      await accept(await invite(spaceId, owner, left.email), left);
+      await asSystem(() => leaveSpace(pool, spaceId, left.userId));
+      await invite(await newSpace(namesake), namesake, open.email);
+
+      const invitees = [shared, open, declined, left];
+      const named: string[] = [];
+      for (const invitee of invitees) {
+        const notices = await invitationNoticeOf(invitee, owner);
+        expect(notices).toHaveLength(1);
+        named.push(...notices.map((notice) => notice.id));
+      }
+      const [fromShare, unanswered] = named;
+      if (fromShare === undefined || unanswered === undefined) throw new Error("notices are missing");
+      await deliver(shared, fromShare);
+      await runInTenant(open.tenantId, () =>
+        withTransaction(pool, (client) => visitNotification(client, open.userId, unanswered)),
+      );
+      const kept = [
+        ...(await invitationNoticeOf(open, namesake)).map((notice) => notice.id),
+        await giveNotice(open, "space_invitation", "without the id"),
+        await giveNotice(open, "agent_run_error", "another kind", { inviterUserId: owner.userId }),
+        await giveNotice(open, "project_invitation_accepted", `accepted:${namesake.userId}`),
+      ];
+      expect(kept).toHaveLength(4);
+
+      await deleteWithPassword(owner);
+      await purge();
+
+      expect(await userExists(owner)).toBe(false);
+      expect(await scalar("SELECT count(*) AS n FROM notifications WHERE id = ANY($1::uuid[])", [named])).toBe(0);
+      expect(await deliveriesOf(fromShare)).toBe(0);
+      const remaining = (await noticesOf(open)).map((notice) => notice.id);
+      expect(remaining.sort()).toEqual([...kept].sort());
+    });
+
+    it("deletes in the other tenants when one fails, keeps the user and finishes on the next run", async () => {
+      const first = await newMember();
+      const second = await newMember();
+      const member = await newMember();
+      // The tenants are visited by id, so the failing one comes before the other.
+      const [failing, working] = [first, second].sort((a, b) => a.tenantId.localeCompare(b.tenantId));
+      if (!failing || !working) throw new Error("two owners were made");
+      for (const owner of [failing, working]) {
+        await accept(await invite(await newSpace(owner), owner, member.email), member);
+      }
+      await deleteWithPassword(member);
+      const failure = vi.spyOn(logger, "error");
+      await adminPool.query(
+        `CREATE FUNCTION refuse_notice_delete() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN RAISE EXCEPTION 'refused'; END $$`,
+      );
+      try {
+        // A trigger's condition takes no parameter, so Postgres quotes the id into the statement.
+        const { rows } = await adminPool.query<{ statement: string }>(
+          `SELECT format(
+             'CREATE TRIGGER refuse_notice_delete BEFORE DELETE ON notifications FOR EACH ROW
+                WHEN (OLD.tenant_id = %L) EXECUTE FUNCTION refuse_notice_delete()',
+             $1::uuid) AS statement`,
+          [failing.tenantId],
+        );
+        await adminPool.query(z.string().parse(rows[0]?.statement));
+        await expect(purge()).rejects.toThrow("tenantPurge");
+        expect(failure).toHaveBeenCalledWith(
+          expect.objectContaining({ tenantId: failing.tenantId }),
+          "Failed to delete notifications that name a purged user",
+        );
+      } finally {
+        failure.mockRestore();
+        await adminPool.query("DROP FUNCTION refuse_notice_delete() CASCADE");
+      }
+
+      await acceptanceBy(failing, member);
+      await expect(acceptanceBy(working, member)).rejects.toThrow("the acceptance was not told");
+      expect(await userExists(member)).toBe(true);
+      expect(await statusOf(member.tenantId)).toBe("deleting");
+
+      await purge();
+
+      await expect(acceptanceBy(failing, member)).rejects.toThrow("the acceptance was not told");
+      expect(await userExists(member)).toBe(false);
+      expect(await tombstoned(member.tenantId)).toBe(true);
+    });
+  });
+
   describe("replaying deletions", () => {
+    const deployFile = (path: string): string =>
+      readFileSync(new URL(`../../../../../deploy/docker/${path}`, import.meta.url), "utf8");
+
+    /** The ledger as the backup of the Docker host writes it. */
+    async function ledgerOfBackup(): Promise<string[]> {
+      const query = /--command=(['"])(SELECT[\s\S]*?)\1/.exec(deployFile("host/alldots-backup"))?.[2];
+      if (!query?.includes("tenant_deletions")) throw new Error("the backup script has no ledger query");
+      // The backup runs it as the cluster's superuser, which row-level security does not reach.
+      const { rows } = await adminPool.query<{ tenant_id: string }>(query);
+      return rows.map((row) => row.tenant_id);
+    }
+
+    /** Every tombstone, as a ledger written by the script without the exception names them. */
+    async function everyTombstone(): Promise<string[]> {
+      const { rows } = await adminPool.query<{ tenant_id: string }>(
+        "SELECT tenant_id FROM tenant_deletions ORDER BY completed_at, tenant_id",
+      );
+      return rows.map((row) => row.tenant_id);
+    }
+
+    async function newProjectOwner(): Promise<Member & ShareOwner> {
+      const member = await newMember();
+      return { ...member, world: await createProjectTreeWorld(pool, member.tenantId) };
+    }
+
+    /** A project that was shared and has an editor; `owner` owns its space. */
+    async function sharedProject() {
+      const owner = await newProjectOwner();
+      const editor = await newProjectOwner();
+      const projectId = await owner.world.newProject({ name: "Garden" });
+      const { spaceId } = await shareWithEditor(adminPool, pool, owner, projectId, editor);
+      return { owner, editor, projectId, spaceId };
+    }
+
+    /** The sharing ends: the project goes home to `owner` and its space is purged. */
+    async function endSharing(owner: ShareOwner, projectId: string): Promise<void> {
+      const transfer = await endShare(pool, owner, projectId);
+      await runTransferStrictly(pool, transfer.id);
+      await purge();
+    }
+
+    const handOver = (spaceId: string, from: Member, to: Member): Promise<void> =>
+      asSystem(() => transferSpaceOwnership(pool, { spaceId, actorUserId: from.userId, newOwnerUserId: to.userId }));
+
+    const projectRows = (projectId: string): Promise<number> =>
+      scalar("SELECT count(*) AS n FROM items WHERE id = $1", [projectId]);
+
+    it("leaves the space of a project that went back to its owner out of the ledger", async () => {
+      const { owner, projectId, spaceId } = await sharedProject();
+
+      await endSharing(owner, projectId);
+
+      expect(await tombstoned(spaceId)).toBe(true);
+      expect(await ledgerOfBackup()).toEqual([]);
+    });
+
+    it("keeps an account that owned a shared project alone, and its space, in the ledger", async () => {
+      const { owner, editor, spaceId } = await sharedProject();
+      await asSystem(() => leaveSpace(pool, spaceId, editor.userId));
+
+      await deleteWithPassword(owner);
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([spaceId, owner.tenantId]);
+    });
+
+    it("keeps an account without a space in the ledger", async () => {
+      const member = await newMember();
+
+      await deleteWithPassword(member);
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([member.tenantId]);
+    });
+
+    it("keeps a space whose sharing failed before the project moved in the ledger", async () => {
+      const owner = await newProjectOwner();
+      const projectId = await owner.world.newProject({ name: "Garden" });
+      const transfer = await startShare(pool, owner, projectId);
+      await owner.world.run(() => owner.world.cp.softDeleteItem(owner.world.projectsDatabaseId, projectId));
+      await runTransfer(pool, transfer.id, STEPS_WITH_WAITING_MOVE);
+
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([transfer.spaceTenantId]);
+    });
+
+    it("names the space again once the account that got its project back is deleted", async () => {
+      const { owner, projectId, spaceId } = await sharedProject();
+      await endSharing(owner, projectId);
+
+      await deleteWithPassword(owner);
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([spaceId, owner.tenantId]);
+    });
+
+    it("erases a shared project when an older backup replays the id of its space", async () => {
+      const { projectId, spaceId } = await sharedProject();
+      expect(await projectRows(projectId)).toBe(1);
+
+      await replayTenantDeletions(pool, [spaceId]);
+      await purge();
+
+      expect(await projectRows(projectId)).toBe(0);
+    });
+
+    it("names the space and the new owner of a handed over project that was returned and deleted", async () => {
+      const { owner, editor, projectId, spaceId } = await sharedProject();
+      await handOver(spaceId, owner, editor);
+      await endSharing(editor, projectId);
+
+      await deleteWithPassword(editor);
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([spaceId, editor.tenantId]);
+    });
+
+    it("names a returned space again when its project lives in a later space another person owns", async () => {
+      const { owner, editor, projectId, spaceId } = await sharedProject();
+      await endSharing(owner, projectId);
+      const later = await shareWithEditor(adminPool, pool, owner, projectId, editor);
+      await handOver(later.spaceId, owner, editor);
+
+      await deleteWithPassword(owner);
+      await purge();
+
+      expect(await ledgerOfBackup()).toEqual([spaceId, owner.tenantId]);
+      expect(await projectRows(projectId)).toBe(1);
+    });
+
+    it("leaves out the space of a handed over project whose former owner was deleted before the return", async () => {
+      const { owner, editor, projectId, spaceId } = await sharedProject();
+      await handOver(spaceId, owner, editor);
+      await deleteWithPassword(owner);
+      await purge();
+      await endSharing(editor, projectId);
+
+      expect(await ledgerOfBackup()).toEqual([owner.tenantId]);
+      expect(await everyTombstone()).toEqual([owner.tenantId, spaceId]);
+
+      // The same ledger, written without the exception, replayed where the project is not handed over yet.
+      const snapshot = await sharedProject();
+      const result = await replayTenantDeletions(pool, [snapshot.owner.tenantId, snapshot.spaceId]);
+
+      expect(result.refused).toEqual([{ tenantId: snapshot.owner.tenantId, reason: "spaceOwned" }]);
+      expect(result.marked).toEqual([snapshot.spaceId]);
+    });
+
+    it("lets the runbook tell a returned project from a deleted one before the replay", async () => {
+      const restoring = deployFile("README.md").split("\n## Restoring\n")[1];
+      const statement = /<<'SQL'\n([\s\S]*?)\n *SQL\n/.exec(restoring ?? "")?.[1];
+      if (!statement?.includes(":'ledger'")) throw new Error("the runbook has no statement");
+      const returned = await sharedProject();
+      const deleted = await sharedProject();
+      const bare = await createSeededSpace(pool, { ownerUserId: returned.owner.userId, name: "No project" });
+      const unknown = randomUUID();
+      const ledger = [returned.spaceId, deleted.spaceId, deleted.owner.tenantId, bare, unknown];
+
+      const { rows } = await adminPool.query<{ space: string; owner_tenant: string; owner: string }>(
+        statement.replace(":'ledger'", "$1"),
+        [ledger.join("\n")],
+      );
+
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          { space: returned.spaceId, owner_tenant: returned.owner.tenantId, owner: "not in the ledger" },
+          { space: deleted.spaceId, owner_tenant: deleted.owner.tenantId, owner: "in the ledger" },
+        ]),
+      );
+
+      const takenOut = rows.filter((row) => row.owner === "not in the ledger").map((row) => row.space);
+      const result = await replayTenantDeletions(
+        pool,
+        ledger.filter((id) => !takenOut.includes(id)),
+      );
+      await purge();
+
+      expect(result).toEqual({
+        marked: [deleted.spaceId, deleted.owner.tenantId, bare],
+        alreadyDeleting: [],
+        absent: [unknown],
+        refused: [],
+      });
+      expect(await projectRows(returned.projectId)).toBe(1);
+      expect(await statusOf(returned.spaceId)).toBe("active");
+      expect(await projectRows(deleted.projectId)).toBe(0);
+      expect(await userExists(deleted.owner)).toBe(false);
+    });
+
     it("marks a space and ends the memberships of a replayed account", async () => {
       const owner = await newMember();
       const member = await newMember();

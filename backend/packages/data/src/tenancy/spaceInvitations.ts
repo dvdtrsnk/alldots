@@ -76,7 +76,7 @@ export interface MailedInvitation {
   url: string;
 }
 
-/** Mails one invitation, naming the project of its space; a space made by hand is named by its own name. */
+/** Mails one invitation, naming the project of its space by the name the space keeps of it. */
 export async function sendInvitationMail(
   pool: Pool,
   mailer: SpaceInvitationMailer,
@@ -144,6 +144,7 @@ export async function inviteToSpace(pool: Pool, input: InviteToSpaceInput): Prom
             invitationId,
             spaceId: input.spaceId,
             inviteeUserId: invitee.id,
+            inviterUserId: input.inviterUserId,
             inviterName,
             role,
             transitionInstance: term,
@@ -234,8 +235,7 @@ export async function revokeSpaceInvitation(
 
 export interface SpaceInvitationOffer {
   id: string;
-  /** `null` for an invitation to a space made by hand. */
-  project: SpaceProject | null;
+  project: SpaceProject;
   /** The inviter's display name, or their address when they have none. */
   inviterName: string;
   role: GrantableSpaceRole;
@@ -270,6 +270,7 @@ export async function listSpaceInvitationOffers(pool: Pool, userId: string): Pro
   for (const row of rows) {
     try {
       const project = await runInTenant(row.tenant_id, () => getSpaceProject(pool));
+      if (!project) throw new Error("An active space names no project");
       offers.push({
         id: row.id,
         project,
@@ -314,7 +315,7 @@ export async function acceptSpaceInvitation(
   pool: Pool,
   invitationId: string,
   userId: string,
-): Promise<{ spaceId: string; project: SpaceProject | null }> {
+): Promise<{ spaceId: string; project: SpaceProject }> {
   // Before the acceptance: a read that fails leaves the invitation open, not an owner who is never told.
   const { rows: invited } = await pool.query<{ tenant_id: string }>(
     "SELECT tenant_id FROM space_invitations WHERE id = $1 AND email = (SELECT email FROM users WHERE id = $2)",
@@ -322,7 +323,7 @@ export async function acceptSpaceInvitation(
   );
   const invitedTo = invited[0]?.tenant_id;
   const project = invitedTo === undefined ? null : await runInTenant(invitedTo, () => getSpaceProject(pool));
-  const spaceId = await withTransaction(pool, async (client) => {
+  const accepted = await withTransaction(pool, async (client) => {
     const binding = await lockUserTenantBinding(client, userId);
     if (binding?.status !== "active") throw new UnauthorizedError();
     // Addressed to the caller before anything about the space answers. In any state, so the invitee of an invitation
@@ -337,6 +338,7 @@ export async function acceptSpaceInvitation(
     await assertNoReturnRunning(client, spaceId);
     await lockSpaceMemberships(client, spaceId, [userId]);
     const invitation = await lockInvitationOfUser(client, invitationId, userId);
+    if (!project) throw new Error("An active space names no project");
     requireAffectedRows(
       await client.query("UPDATE space_invitations SET accepted_at = now() WHERE id = $1", [invitationId]),
       "space invitation acceptance",
@@ -345,11 +347,11 @@ export async function acceptSpaceInvitation(
     await runInTenant(invitation.tenantId, () =>
       enqueueCalendarSpaceEventPairing(client, invitation.tenantId, { userId }),
     );
-    return invitation.tenantId;
+    return { spaceId: invitation.tenantId, project };
   });
   await resolveAnsweredInvitationNotification(pool, invitationId, userId);
-  if (project) await notifyInvitationAccepted(pool, { invitationId, spaceId, userId, project });
-  return { spaceId, project };
+  await notifyInvitationAccepted(pool, { invitationId, userId, ...accepted });
+  return accepted;
 }
 
 export async function declineSpaceInvitation(pool: Pool, invitationId: string, userId: string): Promise<void> {
@@ -396,6 +398,7 @@ export interface HeldInvitation {
   /** `created_at` as text, the term of the invitation's notification. */
   term: string;
   invitee: { userId: string; locale: string } | null;
+  inviterUserId: string;
   inviterName: string;
 }
 
@@ -424,10 +427,11 @@ export async function releaseHeldInvitations(
     term: string;
     invitee_id: string | null;
     locale: string | null;
+    inviter_user_id: string;
     inviter_name: string;
   }>(
     `SELECT i.id, i.email, i.role, i.created_at::text AS term, invitee.id AS invitee_id, invitee.locale,
-            coalesce(inviter.display_name, inviter.email) AS inviter_name
+            i.invited_by AS inviter_user_id, coalesce(inviter.display_name, inviter.email) AS inviter_name
        FROM space_invitations i
        JOIN users inviter ON inviter.id = i.invited_by
        LEFT JOIN users invitee ON invitee.email = i.email
@@ -442,6 +446,7 @@ export async function releaseHeldInvitations(
     role: assertKnownValue(GRANTABLE_SPACE_ROLES, row.role, "space_invitations.role"),
     term: row.term,
     invitee: row.invitee_id && row.locale ? { userId: row.invitee_id, locale: row.locale } : null,
+    inviterUserId: row.inviter_user_id,
     inviterName: row.inviter_name,
   }));
   return { opened: rowCount ?? 0, held };

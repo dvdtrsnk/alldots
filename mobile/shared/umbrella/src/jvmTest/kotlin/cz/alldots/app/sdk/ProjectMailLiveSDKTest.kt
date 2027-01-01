@@ -114,7 +114,8 @@ private class ProjectMailServer {
         left -> null
         path == "/api/schema" || path == "/api/databases" ->
             """{"tenant":{"timezone":"UTC","today":"2026-12-25"},"databases":[{"databaseId":"db-threads",""" +
-                """"id":"db-threads","key":"threads","name":"Threads","properties":[]}]}"""
+                """"id":"db-threads","key":"threads","name":"Threads","properties":[]},{"databaseId":"db-emails",""" +
+                """"id":"db-emails","key":"emails","name":"Emails","properties":[]}]}"""
         path == "/api/sync/changes" -> {
             val gone = if (takenOut) """{"scope":"mailThread","threadId":"$THREAD"}""" else ""
             """{"cursor":"2","reset":false,"changes":[$gone]}"""
@@ -168,7 +169,7 @@ class ProjectMailLiveSDKTest {
     }
 
     private fun sdk(data: File = directory) =
-        HomeSDK(sessionStorage = storage, dataDirectory = data.path, offersSpaces = true)
+        HomeSDK(sessionStorage = storage, dataDirectory = data.path)
             .also { sdk ->
                 sdks += sdk
                 activeDirectories += data
@@ -210,8 +211,15 @@ class ProjectMailLiveSDKTest {
     }
 
     private suspend fun frame(text: String) {
-        withTimeout(MAIL_WAIT_MILLIS) { server.sockets.receive() }.send(Frame.Text(text))
+        val socket = withTimeout(MAIL_WAIT_MILLIS) { server.sockets.receive() }
+        socket.send(Frame.Text(text))
+        server.sockets.send(socket)
     }
+
+    private suspend fun deleted(databaseId: String, itemId: String) = frame(
+        """{"spaceId":"$MAIL_SPACE","type":"invalidate","scope":"item","databaseId":"$databaseId",""" +
+            """"itemId":"$itemId","op":"delete","updatedAt":"2026-12-25T10:00:00Z"}""",
+    )
 
     private suspend fun nothingKeptOfTheMail(data: File = directory) = SECRETS.forEach { secret ->
         until("$secret is gone") { !data.holds(secret) }
@@ -230,6 +238,8 @@ class ProjectMailLiveSDKTest {
 
         server.takenOut = true
         frame("""{"spaceId":"$MAIL_SPACE","type":"invalidate","scope":"mailThread","threadId":"$THREAD"}""")
+        deleted("db-emails", EMAIL)
+        deleted("db-threads", "item-1")
 
         nothingKeptOfTheMail()
         withTimeout(MAIL_WAIT_MILLIS) { thread.state.first { it.subject.isEmpty() && it.messages.isEmpty() } }

@@ -11,7 +11,6 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 import {
   createChokePoint,
   createItemWithClient,
-  createSpace,
   createUser,
   ensureItemAutomation,
   hashPassword,
@@ -30,6 +29,7 @@ import {
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
 import { describeWritesHeldThroughDemotion, type HeldWrite, type HeldWriteCase } from "./heldRequest.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // A space serves recordings, transcripts and an event's page through the same edge check as every space route: an
 // owner and an editor read and write, a viewer only reads.
@@ -123,7 +123,7 @@ describe("recordings, transcripts and event pages in a space", () => {
     const owner = await newCaller();
     const editor = await newCaller();
     const viewer = await newCaller();
-    const id = await createSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
+    const id = await createSeededSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
     await addMember(id, editor, "editor");
     await addMember(id, viewer, "viewer");
     return { id, owner, editor, viewer };

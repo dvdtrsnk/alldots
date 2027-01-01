@@ -215,7 +215,7 @@ interface BatchOutcome {
  * (`calendarSourceTakeover.ts`).
  *
  * A batch takes the share locks of its calendars before any Event row, the order Event writes take them in, re-reads
- * the remote state of its Events and locks their series' rows. When an attach or a pairing bound one of them, or the
+ * the remote state of its Events and locks their series' rows. When a move or a pairing bound one of them, or the
  * series of one, to a space Event since the pass was prepared, the batch writes nothing and the pass is `superseded`:
  * the next pass applies the same change to the space Event. An Event whose snapshot equals the fetched one writes
  * nothing; one whose address alone changed updates only its remote state. Each Event is written in a savepoint: an
@@ -628,7 +628,7 @@ async function applyBatch(
     const named = [...remoteIds, ...(seriesIdsByCalendar.get(calendarItemId) ?? [])];
     const states = await listEventRemoteStatesByRemoteIds(client, calendarItemId, named);
     statesByCalendar.set(calendarItemId, states);
-    // An attach or a pairing holds these rows while it moves a series with its exceptions, so it is over by the check
+    // A move or a pairing holds these rows while it moves a series with its exceptions, so it is over by the check
     // below, or it waits for the batch and finds the exceptions the batch creates. All of them lock a series before its
     // exceptions. A pairing of copies in several calendars can still deadlock with a batch of these calendars, which
     // locks one calendar's Events after the other's, and a batch that loses is run again.

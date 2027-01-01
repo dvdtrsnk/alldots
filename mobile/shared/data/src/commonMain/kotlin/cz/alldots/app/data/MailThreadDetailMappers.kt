@@ -69,7 +69,7 @@ internal fun MailThreadDetailDto.toDomain() = MailThreadDetail(
     companyLink = links.company.toMailLink(),
     messages = messages.map { it.toDomain() },
     tasks = tasks.map { it.toDomain() },
-    spaceProjects = (spaceProjects ?: listOfNotNull(spaceProject)).map { it.toDomain() },
+    spaceProjects = spaceProjects.map { it.toDomain() },
     suggestedProject = suggestedProject?.toDomain(),
 )
 

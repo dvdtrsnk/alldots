@@ -49,15 +49,15 @@ private class ScriptedPush(
     var counts: () -> RepositoryResult<BadgeCounts> = { RepositoryResult.Content(BadgeCounts(1, 2, 4)) },
 ) : PushRepository {
     override suspend fun register(deviceToken: String, environment: ApnsEnvironment, platform: AppPlatform) =
-        registered()
+        heldBack() ?: registered()
 
     override suspend fun revoke(subscriptionId: String): RepositoryResult<Unit> = error("not used")
 
-    override suspend fun badgeCounts() = counts()
+    override suspend fun badgeCounts() = heldBack() ?: counts()
 }
 
 private object StoredPrefs : AccountNotificationRepository {
-    override suspend fun load() = RepositoryResult.Content(PREFS)
+    override suspend fun load() = heldBack() ?: RepositoryResult.Content(PREFS)
 
     override suspend fun setSwitch(switch: AccountNotificationSwitch, on: Boolean) = error("not used")
 
@@ -84,6 +84,25 @@ class DeviceNotificationsTest {
             changes,
             zone = { TimeZone.UTC },
         )
+
+    @Test fun `only what names a lost space belongs to it`() {
+        val notifications = notifications()
+        fun reminder(kind: DeviceReminderKind, space: String?) = notifications.payload(
+            DeviceReminder("r", kind, "i1", "Plan", "2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z", space),
+        )
+        val cases = listOf(
+            "event reminder of the space" to reminder(DeviceReminderKind.EVENT, "s1") to true,
+            "task reminder of the space" to reminder(DeviceReminderKind.TASK, "s1") to true,
+            "push whose link names it" to mapOf("link_href" to "/?page=project&id=p1&space=s1") to true,
+            "personal reminder" to reminder(DeviceReminderKind.TASK, null) to false,
+            "reminder of another space" to reminder(DeviceReminderKind.EVENT, "s2") to false,
+            "removed or ended sharing" to mapOf("link_href" to "/?page=projects") to false,
+        )
+
+        for ((named, belongs) in cases) {
+            assertEquals(belongs, notifications.belongs(named.second, "s1"), named.first)
+        }
+    }
 
     @Test fun `a registered token is reported and its subscription kept`() = runTest {
         assertTrue(notifications().register("ab12", ApnsEnvironment.SANDBOX, AppPlatform.IOS))
@@ -170,12 +189,10 @@ class DeviceNotificationsTest {
             mapOf("task_id" to "t1") to NotificationTarget.Task("t1"),
             mapOf("event_id" to "") to null,
             mapOf("notification_id" to "n1", "link_href" to "/approvals") to null,
-            mapOf("notification_id" to "n1", "link_href" to "?page=space-invitations") to NotificationTarget.Spaces,
-            mapOf("link_href" to "/?page=spaces", "space_id" to "s1", "space_name" to "Rodina") to
-                NotificationTarget.Spaces,
-            mapOf("link_href" to "/inbox?x=1&page=spaces") to NotificationTarget.Spaces,
+            mapOf("notification_id" to "n1", "link_href" to "?page=space-invitations") to null,
+            mapOf("link_href" to "/?page=spaces", "space_id" to "s1", "space_name" to "Rodina") to null,
+            mapOf("link_href" to "/inbox?x=1&page=spaces") to null,
             mapOf("link_href" to "?page=devices") to null,
-            mapOf("link_href" to "?page=spaces-archive") to null,
             mapOf("link_href" to "") to null,
             mapOf("event_id" to "e1", "link_href" to "?page=spaces") to NotificationTarget.Event("e1"),
             mapOf("event_id" to "e1", "space_id" to "S1") to NotificationTarget.Event("e1", "S1"),
@@ -223,8 +240,8 @@ class DeviceNotificationsTest {
             mapOf("link_href" to "?page=project&id= &space=S1") to null,
             mapOf("link_href" to "?page=project") to null,
             mapOf("link_href" to "?page=projects-archive") to null,
-            mapOf("link_href" to "?page=space-invitations") to NotificationTarget.Spaces,
-            mapOf("link_href" to "?page=spaces") to NotificationTarget.Spaces,
+            mapOf("link_href" to "?page=space-invitations") to null,
+            mapOf("link_href" to "?page=spaces") to null,
             mapOf("event_id" to "e1", "link_href" to "?page=projects") to NotificationTarget.Event("e1"),
             mapOf("link_href" to "?page=projects&approvalRequestId=A1") to NotificationTarget.Approval("A1"),
         )

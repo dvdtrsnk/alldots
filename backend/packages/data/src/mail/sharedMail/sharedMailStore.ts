@@ -1,5 +1,7 @@
 // `shared_mail_sources` and `shared_mail_messages` of a space: which member added which conversation to which project,
-// and whose conversations each kept message came from. `mail/sharedMail/` is their only writer.
+// and whose conversations each kept message came from. A source whose `source_thread_id` is its `thread_id`, and a
+// message row whose `source_email_id` is its `email_id`, were made by a move between two spaces or by a sent answer:
+// they stand for nothing in the member's own tenant.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { MAIL_CONTENT_UNAVAILABLE_REASONS, type MailContentUnavailableReason } from "../mailMessageContent.js";
@@ -39,6 +41,8 @@ export interface SharedMailSourceFilter {
   threadId?: string;
   userId?: string;
   sourceThreadIds?: readonly string[];
+  /** Only the sources of the kept threads among these items. */
+  threadItemIds?: readonly string[];
   projectId?: string;
   /** Removed sources are left out without it. */
   includeRemoved?: boolean;
@@ -58,6 +62,8 @@ export async function listSharedMailSources(
         AND ($1::uuid IS NULL OR thread_id = $1) AND ($2::uuid IS NULL OR user_id = $2)
         AND ($3::uuid[] IS NULL OR source_thread_id = ANY($3)) AND ($4::uuid IS NULL OR project_item_id = $4)
         AND ($5 OR removed_at IS NULL) AND ($6::timestamptz IS NULL OR removed_at >= $6)
+        AND ($7::uuid[] IS NULL OR thread_id IN (
+              SELECT id FROM mail_threads WHERE tenant_id = app_tenant_default() AND item_id = ANY($7)))
       ORDER BY thread_id, user_id, source_thread_id, project_item_id
       ${filter.lock === true ? "FOR UPDATE" : ""}`,
     [
@@ -67,6 +73,7 @@ export async function listSharedMailSources(
       filter.projectId ?? null,
       filter.includeRemoved === true,
       filter.removedSince ?? null,
+      filter.threadItemIds === undefined ? null : [...filter.threadItemIds],
     ],
   );
   return rows.map(toSource);
@@ -98,6 +105,30 @@ export async function markSharedMailSourceRemoved(client: PoolClient, source: Sh
     [source.threadId, source.userId, source.sourceThreadId, source.projectId],
   );
   requireAffectedRows(result, "shared mail source removal");
+}
+
+/** A source made by a move; one that is there already stays. */
+export async function addMovedSharedMailSource(
+  client: PoolClient,
+  source: { threadId: string; userId: string; projectId: string },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO shared_mail_sources (thread_id, user_id, source_thread_id, project_item_id) VALUES ($1, $2, $1, $3)
+     ON CONFLICT (tenant_id, thread_id, user_id, source_thread_id, project_item_id) DO NOTHING`,
+    [source.threadId, source.userId, source.projectId],
+  );
+}
+
+/** A message row that names the kept message itself; one that is there already stays. */
+export async function addMovedSharedMailContribution(
+  client: PoolClient,
+  contribution: { emailId: string; userId: string; contentError: MailContentUnavailableReason | null },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO shared_mail_messages (email_id, user_id, source_email_id, content_error) VALUES ($1, $2, $1, $3)
+     ON CONFLICT (tenant_id, email_id, user_id, source_email_id) DO NOTHING`,
+    [contribution.emailId, contribution.userId, contribution.contentError],
+  );
 }
 
 /** Deletes the source only while it is still the removal `source.removedAt` names. */
@@ -231,6 +262,23 @@ export async function deleteSharedMailContributions(
     [userId, [...emailIds]],
   );
   return result.rowCount !== 0;
+}
+
+/** Deletes the member's rows that stand for one of `sourceEmailIds`, and answers the kept messages that had one. */
+export async function deleteSharedMailContributionsOfSources(
+  client: PoolClient,
+  userId: string,
+  emailIds: readonly string[],
+  sourceEmailIds: readonly string[],
+): Promise<string[]> {
+  const result = await client.query<{ email_id: string }>(
+    `DELETE FROM shared_mail_messages
+      WHERE tenant_id = app_tenant_default() AND user_id = $1 AND email_id = ANY($2::uuid[])
+        AND source_email_id = ANY($3::uuid[])
+      RETURNING email_id`,
+    [userId, [...emailIds], [...sourceEmailIds]],
+  );
+  return result.rowCount === 0 ? [] : [...new Set(result.rows.map((row) => row.email_id))];
 }
 
 /** What the kept mail of a space was added from, as taken out of it; the rows are JSON text. */

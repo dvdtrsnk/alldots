@@ -4,9 +4,12 @@ import cz.alldots.app.core.AudioPlayer
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.PlaybackSource
 import cz.alldots.app.core.PlayerListener
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.presentation.MeetingPhase
+import cz.alldots.app.presentation.Microphone
 import cz.alldots.app.presentation.RecorderAction
 import cz.alldots.app.presentation.RecorderPhase
 import cz.alldots.app.presentation.RecorderProblem
@@ -72,6 +75,8 @@ private class SilentPlayer : AudioPlayer {
     }
 }
 
+private fun signedIn() = InMemorySessionStorage().apply { save(StoredSession("http://127.0.0.1:9", "token")) }
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordingsSDKTest {
     private val dispatcher = StandardTestDispatcher()
@@ -113,7 +118,7 @@ class RecordingsSDKTest {
 
     @Test fun `the recorder uses the microphone the SDK was given`() = runTest(dispatcher) {
         val recorder = MuteRecorder()
-        val recorderModel = HomeSDK(recorder = recorder).recordings.recorderViewModel("e")
+        val recorderModel = HomeSDK(signedIn(), microphone = Microphone(recorder)).recordings.recorderViewModel("e")
         recorderModel.onAction(RecorderAction.Start)
         assertEquals(1, recorder.asked)
         assertEquals(RecorderPhase.FAILED, recorderModel.state.value.phase)
@@ -154,7 +159,7 @@ class RecordingsSDKTest {
         runTest(dispatcher) {
             val recorder = MuteRecorder()
             val player = SilentPlayer()
-            val space = HomeSDK(recorder = recorder, player = player).space("space-1")
+            val space = HomeSDK(microphone = Microphone(recorder), player = player).space("space-1")
             val recorderModel = space.recorderViewModel(null)
             runCurrent()
             recorderModel.onAction(RecorderAction.Start)

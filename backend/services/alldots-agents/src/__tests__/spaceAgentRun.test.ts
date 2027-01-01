@@ -18,7 +18,6 @@ import {
   createChokePoint,
   createHeartbeat,
   createPendingApprovalRequest,
-  createSpace,
   createUser,
   decideAndEnqueueApprovalRequest,
   enqueueManualHeartbeatFire,
@@ -61,6 +60,7 @@ import { createInFlightAgentRuns } from "../inFlightAgentRuns.js";
 import type { GatewayModel } from "../modelComposition.js";
 import { createSempMessageTask } from "../sempMessageTask.js";
 import { systemPromptOf } from "./transcriptContext.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 /**
  * While set, a run read on the pool `from` goes through `to`, so that a case knows which backend it is. A read on a
@@ -268,7 +268,7 @@ beforeAll(async () => {
   ({ id: ownerId, tenantId: ownerTenantId } = await newUser());
   ({ id: editorId } = await newUser());
   ({ id: viewerId } = await newUser());
-  spaceId = await createSpace(pool, { ownerUserId: ownerId, name: "Shared" });
+  spaceId = await createSeededSpace(pool, { ownerUserId: ownerId, name: "Shared" });
   // Raw SQL: an accepted invitation without its mail round trip.
   await admin.query(
     "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'editor', 'active'), ($1, $3, 'viewer', 'active')",

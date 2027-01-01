@@ -22,7 +22,8 @@ import kotlinx.coroutines.launch
 internal class ItemProjectFlow(
     private val host: FlowHost<ItemState, ItemEffect>,
     writes: CollectionWrites,
-    private val itemId: String,
+    /** The project's id, as the server knew it at the last read. */
+    private val itemId: () -> String,
     private val detail: () -> ItemDetail?,
     private val reload: () -> Unit,
     private val moveFlow: ItemMoveFlow? = null,
@@ -62,7 +63,7 @@ internal class ItemProjectFlow(
     fun offerClose(propertyKey: String, keys: List<String>) {
         if (propertyKey != PROJECT_STATUS_KEY) return
         val context = detail()?.projects ?: return
-        host.update { it.copy(project = it.project?.copy(closeOffer = context.closeOffer(itemId, keys))) }
+        host.update { it.copy(project = it.project?.copy(closeOffer = context.closeOffer(itemId(), keys))) }
     }
 
     private fun include(include: Boolean) {
@@ -78,7 +79,7 @@ internal class ItemProjectFlow(
         if (offer == null || context == null || job?.isActive == true) return
         host.update { it.copy(project = it.project?.copy(closing = true)) }
         job = host.scope.launch {
-            val closed = answer { closeSubprojects(context, itemId, offer.status) }
+            val closed = answer { closeSubprojects(context, itemId(), offer.status) }
             ensureActive()
             host.update { state ->
                 val project = state.project?.copy(closing = false)

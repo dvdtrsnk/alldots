@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-20
 area: [mobile]
 supersedes: []
-superseded-by: null
+superseded-by: 2026-12-29-mobile-a-recording-outlives-the-loss-of-its-shared-project
 ---
 
 # A shared space's recordings, recorder and transcripts are served from the space

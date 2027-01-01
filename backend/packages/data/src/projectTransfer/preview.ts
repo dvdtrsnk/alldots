@@ -2,11 +2,15 @@
 // shared, or the reason it cannot be shared now. Counted from the set the move itself forms, and it changes nothing.
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
+import { countListedProjectAgentRuns } from "../agentRuns/agentRunsStore.js";
 import { appModuleSatelliteHiddenSql, databaseClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { withTransaction } from "../db/pool.js";
+import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { NotFoundError } from "../errors.js";
+import { countGrantedMcpToolsOfProjects } from "../mcp/mcpAgentPageGrants.js";
 import { listProjectAncestorIds, listProjectDescendantIds, PROJECT_SUBPROJECTS_KEY } from "../projects/projectTree.js";
 import { listSystemProjectIds } from "../projects/projectTreeGuard.js";
+import { listedHeartbeatSql, type HeartbeatOrigin } from "../scheduler/schedulerStore.js";
 import {
   FILES_MODULE_ID,
   HEALTH_RECORDS_MODULE_ID,
@@ -16,6 +20,7 @@ import {
 import { listActiveSpaceMemberships, spaceOwnerRequiredError } from "../tenancy/membershipsStore.js";
 import { getSpaceProject } from "../tenancy/spaceProfilesStore.js";
 import { getUserTenantBinding } from "../tenancy/tenantsStore.js";
+import { countTrashHangingOn } from "../trash/trashRouteHandlers.js";
 import { locateProject } from "./locateProject.js";
 import { listProjectMailThreadIds } from "./shareMail.js";
 import { listProjectHealthRecords } from "./sharedHealthRecords/lifecycle.js";
@@ -27,7 +32,7 @@ import {
   type MovedSeries,
 } from "./parts/eventKinds.js";
 import { readProjectSet, type ProjectSet } from "./projectSet.js";
-import { DATABASE_KEY_SQL, requireDatabaseId } from "./systemSchema.js";
+import { DATABASE_KEY_SQL, requireDatabaseId, requireDefinition } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
 import { listPreparingTransfers } from "./transferStore.js";
 
@@ -145,8 +150,9 @@ export async function readContents(
       databases: set.databaseIds.filter((id) => !closed.has(id)).length,
       heartbeats: await count(
         client,
-        "project_heartbeats WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])",
-        [set.itemIds],
+        `project_heartbeats h WHERE h.tenant_id = app_tenant_default() AND h.project_item_id = ANY($1::uuid[])
+           AND ${listedHeartbeatSql("h", "$2")}`,
+        [set.itemIds, "user" satisfies HeartbeatOrigin],
       ),
       mailThreads: (await listThreads()).length,
       lockedEvents: events.locked,
@@ -163,18 +169,13 @@ export async function readContents(
         set,
         healthRecords.map((record) => record.record_id),
       ),
-      trashedItems: await countTrashed(client, set),
+      trashedItems: await countTrashHangingOn(client, set),
       hasOlderPageVersions: await hasOlderPageVersions(client, set),
-      agentRuns: await count(
-        client,
-        "agent_runs WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])",
-        [set.itemIds],
-      ),
-      mcpTools: await count(
-        client,
-        "project_mcp_grants WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])",
-        [set.itemIds],
-      ),
+      agentRuns: await countListedProjectAgentRuns(client, {
+        projectItemIds: set.itemIds,
+        actorUserId: await getTenantOwnerUserId(client),
+      }),
+      mcpTools: await countGrantedMcpToolsOfProjects(client, set.itemIds),
     },
     connectedCalendarEvents: events.connected,
   };
@@ -261,12 +262,12 @@ function countEvents(series: readonly MovedSeries[]): { locked: number; connecte
 }
 
 async function hasAgentInstructions(client: PoolClient, set: ProjectSet): Promise<boolean> {
-  const written = await count(
-    client,
-    "project_agent_guidance WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])",
+  const { rows: guidance } = await client.query<{ markdown: string }>(
+    `SELECT markdown FROM project_agent_guidance
+      WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])`,
     [set.itemIds],
   );
-  if (written > 0) return true;
+  if (guidance.some((row) => row.markdown.trim() !== "")) return true;
   const agents = await count(
     client,
     `items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])
@@ -276,10 +277,23 @@ async function hasAgentInstructions(client: PoolClient, set: ProjectSet): Promis
   return agents > 0;
 }
 
-/** Never told as a link: mail, and the calendars and accounts that hold what moves. */
-const UNTOLD_DATABASE_KEYS = ["threads", "emails", "calendars", "mailboxes", "invitations"];
+/**
+ * Never told as a link: mail, the calendars and accounts that hold what moves, and what no list of an item's related
+ * collections has.
+ */
+export const UNTOLD_DATABASE_KEYS = [
+  "threads",
+  "emails",
+  "calendars",
+  "mailboxes",
+  "invitations",
+  "processingProposals",
+];
 
-/** The links that stay the owner's: to items that neither move nor are copied, counted by the database of those. */
+/**
+ * The links that stay the owner's: to items that neither move nor are copied, counted by the database of those. A link
+ * to an archived database is none, and neither is the link of the named project to its parent.
+ */
 async function readStayingLinks(client: PoolClient, set: ProjectSet, healthRecordIds: readonly string[]) {
   const copied = [...set.personIds, ...set.companyIds, ...set.fileCopyIds, ...healthRecordIds];
   const { rows } = await client.query<{ database_key: string | null; database_name: string; n: string }>(
@@ -291,34 +305,26 @@ async function readStayingLinks(client: PoolClient, set: ProjectSet, healthRecor
       WHERE edge.tenant_id = app_tenant_default()
         AND (edge.item_a = ANY($1::uuid[])) <> (edge.item_b = ANY($1::uuid[]))
         AND NOT (other.id = ANY($2::uuid[]))
+        AND d.archived_at IS NULL
+        AND NOT (edge.relation_definition_id = $4 AND edge.item_b = $5)
         AND NOT ${databaseClosedSql("d", "")}
         AND NOT ${appModuleSatelliteHiddenSql({ itemId: "other.id", databaseId: "other.database_id" })}
         AND coalesce(${DATABASE_KEY_SQL}, '') <> ALL($3::text[])
       GROUP BY ${DATABASE_KEY_SQL}, d.name
       ORDER BY ${DATABASE_KEY_SQL} NULLS LAST, d.name`,
-    [set.itemIds, copied, UNTOLD_DATABASE_KEYS],
+    [
+      set.itemIds,
+      copied,
+      UNTOLD_DATABASE_KEYS,
+      requireDefinition(set.schema, "projects.subprojects").id,
+      set.rootItemId,
+    ],
   );
   return rows.map((row) => ({
     databaseKey: row.database_key,
     databaseName: row.database_key === null ? row.database_name : null,
     count: Number(row.n),
   }));
-}
-
-/** The trashed items that hang on the project: they stay in the owner's trash. */
-function countTrashed(client: PoolClient, set: ProjectSet): Promise<number> {
-  return count(
-    client,
-    `items trashed JOIN databases d ON d.tenant_id = trashed.tenant_id AND d.id = trashed.database_id
-     WHERE trashed.tenant_id = app_tenant_default() AND trashed.deleted_at IS NOT NULL
-       AND NOT ${databaseClosedSql("d", "")}
-       AND NOT ${appModuleSatelliteHiddenSql({ itemId: "trashed.id", databaseId: "trashed.database_id" })}
-       AND (lower(trashed.properties ->> 'parentItemId') = ANY($1::text[])
-         OR EXISTS (SELECT 1 FROM item_relations edge WHERE edge.tenant_id = trashed.tenant_id
-                      AND ((edge.item_a = trashed.id AND edge.item_b = ANY($1::uuid[]))
-                        OR (edge.item_b = trashed.id AND edge.item_a = ANY($1::uuid[])))))`,
-    [set.itemIds],
-  );
 }
 
 async function hasOlderPageVersions(client: PoolClient, set: ProjectSet): Promise<boolean> {

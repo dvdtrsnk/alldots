@@ -112,8 +112,8 @@ errors (`error-handling`) follow.
    `state-writes` §1 names the only exceptions.
 2. One owner, one writer — per the module contract's ownership model.
 3. Production has held the owner's real data since 2026-12-28.
-   `0001_baseline.sql` and what the seed stores are frozen: no change edits
-   them, comments included. When an issue cannot do without a change of
+   `0001_baseline.sql` (comments included) and the data the seed and the
+   module manifests store are frozen: no change alters them. When an issue cannot do without a change of
    the schema or of stored data, stop and ask the owner first
    (`docs/architecture/migrations-and-seeding.md`). Never run
    `alldots-deploy prod reset-database`: it destroys the data. Production is

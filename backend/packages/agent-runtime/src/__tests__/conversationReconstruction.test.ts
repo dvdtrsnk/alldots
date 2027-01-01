@@ -374,6 +374,57 @@ describe("reconstructConversationHistory", () => {
     }
   }, 60_000);
 
+  it("rebuilds a chat whose recorded edits exceed the byte limit and leaves them out of the history", async () => {
+    const runtime = await createRuntimeRolePool(pool, "alldots_data");
+    try {
+      const tenant = getTenantZeroId();
+      const edits = [{ operation: "page.update", before: "x".repeat(300_000) }];
+      const payload = {
+        kind: "tool_result",
+        toolCallId: "call_1",
+        result: { content: [{ type: "text", text: "written" }], details: { createdItemId: "made", edits } },
+      };
+      const chat = await runInTenant(tenant, () =>
+        withTransaction(runtime, async (client) => {
+          const threadId = await createSempChatThread(client);
+          const run = await createAgentRun(client, { threadId, triggeredBy: "user", unit: "session", task: "edit" });
+          await insertAgentRunEvent(client, run.id, "tool_use", { kind: "tool_use", toolCallId: "call_1" });
+          await insertAgentRunEvent(client, run.id, "tool_result", payload);
+          return { threadId, runId: run.id };
+        }),
+      );
+      const bounded = await runInTenant(tenant, () => reconstructBoundedThreadHistory(runtime, chat.threadId));
+      const unbounded = await runInTenant(tenant, () =>
+        reconstructConversationHistory(
+          runtime,
+          { threadId: chat.threadId, triggeredBy: "user", parentRunId: null },
+          noopCompaction,
+        ),
+      );
+      for (const history of [bounded, unbounded]) {
+        expect(history?.entries[1]?.message).toEqual({
+          ...payload,
+          result: { content: payload.result.content, details: { createdItemId: "made" } },
+        });
+      }
+      const stored = await runInTenant(tenant, () =>
+        runtime.query<{ payload: unknown }>(
+          "SELECT payload FROM agent_run_events WHERE agent_run_id = $1 AND kind = 'tool_result'",
+          [chat.runId],
+        ),
+      );
+      expect(stored.rows).toEqual([{ payload }]);
+      await runInTenant(tenant, () =>
+        insertAgentRunEvent(runtime, chat.runId, "message", { kind: "message", text: "x".repeat(262144) }),
+      );
+      await expect(runInTenant(tenant, () => reconstructBoundedThreadHistory(runtime, chat.threadId))).rejects.toThrow(
+        "Semp conversation history exceeds replay limits",
+      );
+    } finally {
+      await runtime.end();
+    }
+  });
+
   it("walks every prior user/session agent_runs row's events, in order, into one linear Entry[] chain", async () => {
     const runA = await createAgentRun(pool, {
       projectItemId: PROJECT_ITEM_ID,

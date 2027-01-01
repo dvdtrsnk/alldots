@@ -57,8 +57,8 @@ class MergedTaskRepository(
         val repository = task.tenant.spaceId?.let(ofSpace) ?: personal
         val asked = shared.tenants.asking()
         return repository.create(task).map { created ->
-            shared.tenants.learn(listOf(created.id), task.tenant, asked)
-            created.copy(tenant = task.tenant)
+            shared.tenants.learn(listOf(created.id), created.tenant, asked)
+            created
         }
     }
 

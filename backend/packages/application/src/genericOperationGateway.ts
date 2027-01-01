@@ -652,7 +652,11 @@ async function replayedChanges(
   operation: DestructiveOperationName,
   input: unknown,
   result: unknown,
-  recorded: { pages: readonly RecordedPageEdit[]; relationSets: readonly RecordedRelationSet[] },
+  recorded: {
+    pages: readonly RecordedPageEdit[];
+    relationSets: readonly RecordedRelationSet[];
+    brought: readonly string[];
+  },
 ): Promise<SempRecordedChange[]> {
   try {
     return await buildSavepointedOperationChanges(client, operation, input, result, recorded);
@@ -707,7 +711,7 @@ async function replayOn(client: PoolClient, locked: ApprovalRequest, request: Re
   }
   if (checked.kind !== "ready") return checked;
   const { currentResource } = checked;
-  const { result, pages, relationSets } = await recordPageEdits(() =>
+  const { result, pages, relationSets, brought } = await recordPageEdits(() =>
     executeDestructiveWithClient(client, operation, input, dataActor, actor.userId, currentResource, {
       writerKind: "agent",
       agentRunId: locked.agentRunId,
@@ -717,7 +721,7 @@ async function replayOn(client: PoolClient, locked: ApprovalRequest, request: Re
       ...(LINK_DEFERRAL_OPERATIONS.includes(operation) ? { approvedRequestId: locked.id } : {}),
     }),
   );
-  const changes = await replayedChanges(client, locked, operation, input, result, { pages, relationSets });
+  const changes = await replayedChanges(client, locked, operation, input, result, { pages, relationSets, brought });
   // The result is what the project that asked would have been given without the approval.
   // The delete returns `null` when the row left the database after the check.
   const shown =

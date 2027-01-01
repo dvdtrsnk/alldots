@@ -214,6 +214,14 @@ async function requireHeartbeat(
   return heartbeat;
 }
 
+/**
+ * The heartbeats a list of a project shows: of the origin the parameter `origin` names, or of any with null, and not
+ * the history a move left behind. `heartbeat` and `origin` are written by the caller, never request values.
+ */
+export function listedHeartbeatSql(heartbeat: string, origin: string): string {
+  return `(${origin}::text IS NULL OR ${heartbeat}.origin = ${origin}) AND ${heartbeat}.transferred_to IS NULL`;
+}
+
 /** Optionally filtered by `origin`. A rule of a deactivated module still lists instead of failing the call. */
 export async function listHeartbeatsByProject(
   client: Pool | PoolClient,
@@ -223,7 +231,7 @@ export async function listHeartbeatsByProject(
 ): Promise<HeartbeatRow[]> {
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats
-     WHERE project_item_id = $1 AND ($2::text IS NULL OR origin = $2) AND transferred_to IS NULL
+     WHERE project_item_id = $1 AND ${listedHeartbeatSql("project_heartbeats", "$2")}
      ORDER BY created_at ASC, id ASC`,
     [projectItemId, origin],
   );

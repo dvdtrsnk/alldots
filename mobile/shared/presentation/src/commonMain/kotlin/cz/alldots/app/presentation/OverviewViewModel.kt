@@ -9,11 +9,9 @@ import cz.alldots.app.domain.Overview
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SessionUser
-import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -28,14 +26,9 @@ class OverviewViewModel internal constructor(
     private val auth: AuthRepository,
     changes: Flow<Unit> = emptyFlow(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
-    private val spaces: SpacesRepository? = null,
     lostSpaces: Flow<String> = emptyFlow(),
-    private val inSpace: Boolean = false,
-) : ScreenViewModel<OverviewState, OverviewAction, OverviewTarget>(OverviewState(inSpace = inSpace)) {
+) : ScreenViewModel<OverviewState, OverviewAction, OverviewTarget>(OverviewState()) {
     private var loadJob: Job? = null
-
-    /** The rows of the spaces list as last read; a list that cannot be read leaves them as they were. */
-    private var spaceRows: List<OverviewSpaceItem> = emptyList()
 
     init {
         reloadOnChanges(changes) { onAction(OverviewAction.Refresh) }
@@ -52,17 +45,12 @@ class OverviewViewModel internal constructor(
             update { it.copy(appBlockingEnabled = enabled) }
         }
         viewModelScope.launch {
-            lostSpaces.collect { lost ->
-                spaceRows = spaceRows.filterNot { it.id == lost }
-                update { it }
+            lostSpaces.collect {
                 onAction(OverviewAction.Refresh)
             }
         }
         load(showWait = true)
     }
-
-    override val lifelong: (OverviewState) -> OverviewState
-        get() = { state -> state.copy(spaces = spaceRows, inSpace = inSpace) }
 
     override fun onAction(action: OverviewAction) {
         if (isClosed) return
@@ -101,7 +89,6 @@ class OverviewViewModel internal constructor(
             }
             ensureActive()
             update { it.after(result, account()) }
-            readSpaces()
         }
     }
 
@@ -112,20 +99,6 @@ class OverviewViewModel internal constructor(
         } else {
             target
         }
-
-    private suspend fun readSpaces() {
-        val listed = try {
-            (spaces?.spaces() as? RepositoryResult.Content)?.value
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        } ?: return
-        currentCoroutineContext().ensureActive()
-        // A space that shares a project is shown by the project, among the projects.
-        spaceRows = listed.filter { it.project == null }.map { OverviewSpaceItem(it.id, it.name) }
-        update { it }
-    }
 
     private fun account(): SessionUser? = (auth.status.value as? SessionStatus.SignedIn)?.session?.user
 }

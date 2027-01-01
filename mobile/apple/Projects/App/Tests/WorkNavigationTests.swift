@@ -86,7 +86,6 @@ final class WorkNavigationTests: XCTestCase {
         try await window.show(AppScene(composition: scene))
         scene.navigation.push(.tasks(TasksStart(projectId: "p1"), tab: .overview, space: "s1"), in: .overview)
         try await eventually { models.ownContentModels.contains("tasks") }
-        XCTAssertEqual(space.tasks, [])
         window.close()
     }
 

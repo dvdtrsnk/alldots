@@ -1,5 +1,6 @@
 import { DatabaseError, type PoolClient } from "pg";
 import { z } from "zod";
+import { canonicalizeJson } from "@alldots/shared";
 import { requireSingleRow } from "../db/pool.js";
 import { CardinalityViolationError, NotFoundError, ValidationError } from "../errors.js";
 import type { ItemRelationRow, RelationDefinitionRow } from "../types.js";
@@ -159,13 +160,26 @@ export async function createItemRelation(client: PoolClient, input: CreateItemRe
   return (await createItemRelationReportingInsert(client, input)).edge;
 }
 
-/** Also reports whether this call inserted the edge (false: it existed and only its metadata was replaced). */
+/**
+ * Also reports whether this call inserted the edge (false: it existed and only its metadata was replaced), and whether
+ * the metadata it replaced was different, the order of its keys aside.
+ */
 export async function createItemRelationReportingInsert(
   client: PoolClient,
   input: CreateItemRelationInput,
-): Promise<{ edge: ItemRelationRow; inserted: boolean }> {
+): Promise<{ edge: ItemRelationRow; inserted: boolean; replacedMetadata: boolean }> {
   const definition = await getRelationDefinition(client, input.relationDefinitionId);
   if (!definition) throw new NotFoundError(`Relation definition ${input.relationDefinitionId} not found`);
+
+  // The lock the insert below takes, held before the read: no other insert of this edge can land between them. The
+  // row lock holds off an update and a delete of it.
+  await lockRelationDefinition(client, input.relationDefinitionId);
+  const { rows: stored } = await client.query<Pick<ItemRelationDbRow, "metadata">>(
+    `SELECT metadata FROM item_relations
+     WHERE relation_definition_id = $1 AND item_a = $2 AND item_b = $3 FOR UPDATE`,
+    [input.relationDefinitionId, input.itemA, input.itemB],
+  );
+  const previous = stored[0];
 
   try {
     const { rows } = await client.query<ItemRelationDbRow & { inserted: boolean }>(
@@ -176,7 +190,12 @@ export async function createItemRelationReportingInsert(
       [input.relationDefinitionId, input.itemA, input.itemB, JSON.stringify(input.metadata ?? {})],
     );
     const row = requireSingleRow(rows, "relation row");
-    return { edge: mapItemRelationRow(row), inserted: row.inserted };
+    return {
+      edge: mapItemRelationRow(row),
+      inserted: row.inserted,
+      replacedMetadata:
+        previous !== undefined && canonicalizeJson(previous.metadata) !== canonicalizeJson(row.metadata),
+    };
   } catch (err) {
     if (isCardinalityViolation(err)) {
       throw new CardinalityViolationError(

@@ -35,7 +35,7 @@ extension TasksScreen {
 
     /// A member who can only read has no card to edit: their tap on a task opens its Podrobnosti.
     func beginEditing(_ row: TaskRow) {
-        guard !SpaceControls(row, in: viewModel.state).tapOpensDetails else {
+        guard !SpaceControls(row).tapOpensDetails else {
             return viewModel.send(.openDetails(taskId: row.id))
         }
         commit()
@@ -69,7 +69,7 @@ extension TasksScreen {
 
     /// Shows the oldest refused task in a card again, once no other card is written in and the list offers the card.
     func reopenUnsaved() {
-        guard controls.canEdit, !searching, !isSearching, let card = viewModel.unsaved.next(over: session) else {
+        guard !searching, !isSearching, let card = viewModel.unsaved.next(over: session) else {
             return
         }
         session = card
@@ -106,7 +106,6 @@ extension TasksScreen {
     }
 
     func tapEmptyArea() {
-        guard controls.canEdit else { return }
         if session == nil { beginNew() } else { commit() }
     }
 }

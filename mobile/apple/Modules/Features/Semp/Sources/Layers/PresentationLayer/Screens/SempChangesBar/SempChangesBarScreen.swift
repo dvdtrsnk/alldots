@@ -29,6 +29,20 @@ struct SempChangesBarScreen: View {
     }
 }
 
+// MARK: - Properties listed
+extension SempChangesBarScreen {
+
+    static let shownFields = 4
+
+    /// The line under the list that says how many of `count` changed properties it leaves out; nil when it shows all.
+    static func moreFields(_ count: Int, bundle: Bundle) -> String? {
+        guard count > shownFields else { return nil }
+        return String(
+            format: String(localized: "semp.review.more", bundle: bundle), locale: .current, count - shownFields
+        )
+    }
+}
+
 // MARK: - Subviews
 private extension SempChangesBarScreen {
 
@@ -91,7 +105,7 @@ private extension SempChangesBarScreen {
 
     /// The properties have no place in the page's text, so the bar lists them.
     @ViewBuilder var fields: some View {
-        ForEach(state.fields.prefix(4)) { field in
+        ForEach(state.fields.prefix(Self.shownFields)) { field in
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(field.label).foregroundStyle(.secondary)
                 value(field.before, color: Color.red.opacity(0.14), struck: true)
@@ -101,6 +115,9 @@ private extension SempChangesBarScreen {
             .font(.footnote)
             .lineLimit(1)
             .accessibilityElement(children: .combine)
+        }
+        if let more = Self.moreFields(state.fields.count, bundle: .module) {
+            Text(verbatim: more).font(.footnote).foregroundStyle(.secondary)
         }
     }
 

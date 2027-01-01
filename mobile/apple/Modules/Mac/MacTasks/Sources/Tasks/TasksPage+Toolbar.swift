@@ -43,7 +43,7 @@ extension TasksPage {
 
     private var tabs: some View {
         Picker(selection: Binding(get: { shownTab }, set: select)) {
-            ForEach(TasksTab.offered, id: \.self) { tab in
+            ForEach(TasksTab.allCases, id: \.self) { tab in
                 Text(verbatim: tab.title)
                     .accessibilityIdentifier(MacTasksIdentifiers.tabPrefix + tab.identifier)
                     .tag(tab)
@@ -123,11 +123,9 @@ extension TasksPage {
         .macPopover(isPresented: $isFiltering, width: 340) {
             TasksFilterView(store: store) { narrow(.setAssignedToMeOnly(!state.assignedToMeOnly)) }
         }
-        if !state.readOnly {
-            Button { beginNew() } label: { Image(systemName: "plus") }
-                .macHelp(Text("tasks.add", bundle: .module))
-                .accessibilityIdentifier(MacTasksIdentifiers.add)
-        }
+        Button { beginNew() } label: { Image(systemName: "plus") }
+            .macHelp(Text("tasks.add", bundle: .module))
+            .accessibilityIdentifier(MacTasksIdentifiers.add)
     }
 
     @ViewBuilder var headerMenu: some View {

@@ -151,6 +151,7 @@ private extension ItemScreen {
         .refreshesInBackground { viewModel.send(.refresh) }
         .onPreferenceChange(RowSheetShownKey.self) { isShowingRowSheet = $0 }
         .holdsScreen(isShowingSheet)
+        .tellsScreenWrites { [viewModel] in viewModel.isWriting }
         .itemMoveQuestion(
             state.move,
             isReady: !isShowingSheet,

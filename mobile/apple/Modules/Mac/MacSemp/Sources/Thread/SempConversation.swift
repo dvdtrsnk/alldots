@@ -45,8 +45,7 @@ struct SempConversation: View {
     // MARK: - Properties
     @State private var draft = ""
     @State private var mentions: [SempDraftMention] = []
-    /// Whether a picked, dropped or pasted file could not be read.
-    @State private var isFileUnreadable = false
+    /// The files still being read, and the bar that says one could not be read.
     @StateObject private var reads = PendingReads()
     @State private var isTargeted = false
     /// The requests for the focus the composer has heard; one that came while the page was not in front is dropped.
@@ -93,10 +92,11 @@ struct SempConversation: View {
             }
             .onDrop(of: state.type == .chat ? [.fileURL, .image] : [], isTargeted: $isTargeted) { providers in
                 let take = takeFiles
-                reads.start {
+                reads.startFileRead {
                     let files = await SempDroppedFiles.read(providers)
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled else { return false }
                     take(files)
+                    return files.hasUnreadable
                 }
                 return true
             }
@@ -169,18 +169,11 @@ private extension SempConversation {
 
     /// Gives the files read to the message. It holds neither this view nor `reads`, so that a read which keeps it is
     /// still cancelled with the conversation.
-    var takeFiles: @MainActor (Result<[SempPickedFile], Error>) -> Void {
+    var takeFiles: @MainActor (SempReadFiles) -> Void {
         let store = store
-        let isUnreadable = $isFileUnreadable
-        return { files in
-            switch files {
-            case .success(let files):
-                isUnreadable.wrappedValue = false
-                for file in files {
-                    store.send(.attachFile(name: file.name, mimeType: file.mimeType, data: file.data))
-                }
-            case .failure:
-                isUnreadable.wrappedValue = true
+        return { read in
+            for file in read.files {
+                store.send(.attachFile(name: file.name, mimeType: file.mimeType, data: file.data))
             }
         }
     }
@@ -218,7 +211,7 @@ private extension SempConversation {
         GlassEffectContainer(spacing: 0) {
             VStack(spacing: MacMetrics.Spacing.small) {
                 if let failure = state.actionFailure { actionFailure(failure) }
-                if isFileUnreadable { unreadableFile }
+                if reads.unreadableBar.isShown { unreadableFile }
                 SempComposer(
                     state: state, draft: $draft, focus: composerFocus, send: send, attach: attach, addFiles: takeFiles,
                     reads: reads, mentions: $mentions
@@ -367,7 +360,7 @@ private extension SempConversation {
 private extension SempConversation {
 
     var unreadableFile: some View {
-        SempBar(color: Theme.Colors.destructive, close: { isFileUnreadable = false }, content: {
+        SempBar(color: Theme.Colors.destructive, close: { reads.closeUnreadableBar() }, content: {
             Text("semp.attach.unreadable", bundle: .module).font(MacTypography.bodyStrong)
         })
         .accessibilityIdentifier(MacSempIdentifiers.unreadableFile)

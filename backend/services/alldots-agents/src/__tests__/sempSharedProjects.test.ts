@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import {
   createChokePoint,
   createMailDraftCreateRouteHandler,
+  createTaskRecurrenceSetRouteHandler,
   getApprovalRequest,
   isGenericOperationApprovalRequestPayload,
   listSempThreadMessages,
@@ -17,13 +21,16 @@ import {
   withTransaction,
 } from "@alldots/data";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import { enableAppModulesForTest } from "@alldots/data/testSupport/appModuleFixtures";
 import { saveKeptAttachment, seedKeptMail, type KeptMailFixture } from "@alldots/data/testSupport/keptMail";
-import type { ShareOwner } from "@alldots/data/testSupport/projectTransferFixtures";
+import { addMailAccount, copyConversations, receiveMail } from "@alldots/data/testSupport/projectMailFixtures";
+import { drainSyncJobs } from "@alldots/data/testSupport/returnedContentFixtures";
+import { runTransferStrictly, startShare, type ShareOwner } from "@alldots/data/testSupport/projectTransferFixtures";
 import { replayApprovedGenericOperation } from "@alldots/application";
 import { createMoveFixtureMailbox } from "@alldots/data/testSupport/mailThreadMoveFixtures";
 import { createTranscriptRecord } from "@alldots/data/testSupport/transcriptFixtures";
 import type { ModuleRegistry } from "@alldots/module-registry";
-import { runInTenant, type SempMessageRef } from "@alldots/shared";
+import { runInSpace, runInTenant, type SempMessageRef } from "@alldots/shared";
 import {
   answerOf,
   chat,
@@ -213,6 +220,7 @@ describe("a chat on a project, personal and shared", () => {
 
     expect(viewing.results[0]).toContain("Cellar");
     expect(viewing.results[1]).toContain("space_read_only");
+    expect(viewing.results[1]!.split("space_read_only")[1]).not.toMatch(/\bspace\b/i);
     const { rows } = await admin.query(
       "SELECT 1 FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Refused'",
       [spaceId],
@@ -284,6 +292,299 @@ describe("a chat on a project, personal and shared", () => {
   });
 });
 
+describe("every kind of object a project holds, read by a chat", () => {
+  /** When, and by whom, the project is read. */
+  type Look = "before the share" | "the owner after it" | "an invited member";
+  const LOOKS: Look[] = ["before the share", "the owner after it", "an invited member"];
+
+  interface Kind {
+    kind: string;
+    /** The system database that lists it, and its relation to the project or to `under`. */
+    from?: [databaseKey: string, relationKey: string, under?: string];
+    /** The call that reads one, given the id the list found, or the stored one of an object without a list. */
+    read: (id: string) => Call;
+    /** The name it is listed under. */
+    name: string;
+    /** What its own answer holds besides the id and the name of a listed item. */
+    shows: string[];
+  }
+
+  const item = (itemId: string): Call => ({ name: "item_get", args: { itemId } });
+  const page = (itemId: string): Call => ({ name: "page_get", args: { itemId } });
+
+  const KINDS: Kind[] = [
+    { kind: "the project", from: ["projects", ""], read: item, name: "Homestead", shows: ["inProgress"] },
+    { kind: "its subproject", from: ["projects", "parent"], read: item, name: "Hothouse", shows: ["inProgress"] },
+    { kind: "a task", from: ["tasks", "project"], read: item, name: "Dig the beds", shows: ["notDone"] },
+    { kind: "a subtask", from: ["tasks", "parent", "task"], read: item, name: "Buy a spade", shows: ["notDone"] },
+    {
+      kind: "a repeating task and its day",
+      from: ["tasks", "project"],
+      read: item,
+      name: "Water the beds",
+      shows: ['"preset":"daily"', `"occurrenceDate":"${DAY}"`],
+    },
+    {
+      kind: "a task that is a habit",
+      from: ["tasks", "project"],
+      read: item,
+      name: "Stretch",
+      shows: ['"preset":"daily"'],
+    },
+    { kind: "an event", from: ["events", "project"], read: item, name: "Seed fair", shows: ['"timeFrom":"10:00"'] },
+    {
+      kind: "a series of events and its next day",
+      from: ["events", "project"],
+      read: item,
+      name: "Weekly walk",
+      shows: ['"days":["wed"]', `"nextOccurrenceDate":"${DAY}"`],
+    },
+    {
+      kind: "an event whose calendar decides",
+      from: ["events", "project"],
+      read: item,
+      name: "Office visit",
+      shows: ['"date":"2027-03-11"'],
+    },
+    { kind: "the page of the project", read: () => page(ids.project!), name: "", shows: ["Sow in May", "Budget"] },
+    { kind: "a subpage", read: () => page(ids.subpage!), name: "", shows: ["Two hundred for seeds"] },
+    { kind: "a file", from: ["files", "projects"], read: item, name: "plan.pdf", shows: [] },
+    {
+      kind: "a recording and its transcript",
+      from: ["transcripts", "project"],
+      read: (transcriptId) => ({ name: "transcript_segment_get", args: { transcriptId, fromIndex: 0, toIndex: 0 } }),
+      name: "Talk with the builder",
+      shows: ["Start with the shed"],
+    },
+    { kind: "a person", from: ["people", "projects"], read: item, name: "Boris Builder", shows: [] },
+    { kind: "a company", from: ["companies", "projects"], read: item, name: "Tiles Ltd", shows: [] },
+    {
+      kind: "a collection of the project",
+      read: () => ({ name: "database_get", args: { databaseId: ids.collection! } }),
+      name: "",
+      shows: ["Materials"],
+    },
+    {
+      kind: "a row of the collection",
+      read: () => ({ name: "database_query", args: { databaseId: ids.collection! } }),
+      name: "",
+      shows: ["White paint", '"price":30'],
+    },
+    {
+      kind: "a mail conversation",
+      from: ["threads", "project"],
+      read: item,
+      name: "Garden plan",
+      shows: [],
+    },
+    {
+      kind: "a message of the conversation",
+      read: () => ({ name: "search", args: { q: "Garden" } }),
+      name: "",
+      shows: ["Garden plan", "plan@example.test"],
+    },
+    { kind: "a task from mail", from: ["tasks", "project"], read: item, name: "Answer the seller", shows: ["notDone"] },
+  ];
+
+  const ids: Record<string, string> = {};
+  /** The answer that read each kind in each look, and the id its list named. */
+  const seen = new Map<string, { result: string; id: unknown }>();
+  /** The answer of the list that did not name a kind it should. */
+  const notListed = new Map<string, string>();
+  const healthSeen = new Map<Look, string[]>();
+  const attachmentSeen = new Map<Look, string>();
+  let storage: string;
+  let keeper: ShareOwner;
+  let member: ShareOwner;
+  let spaceId: string;
+
+  const key = (look: Look, kind: string) => `${look}: ${kind}`;
+
+  async function lookAs(look: Look, person: ShareOwner, healthRecordId: string): Promise<void> {
+    const lists = new Map<string, Call>();
+    for (const { from } of KINDS) {
+      if (!from) continue;
+      const [databaseKey, relationKey, under] = from;
+      const databaseId = await databaseIdOf(pool, person.tenantId, databaseKey);
+      const value = ids[under ?? "project"]!;
+      const args: Call["args"] = { databaseId, limit: 100 };
+      if (relationKey !== "") args.filter = { type: "relation_contains", property: relationKey, value };
+      lists.set(String(from), { name: "database_query", args });
+    }
+    const listed = await say(person, [...lists.values()]);
+    const answers = new Map([...lists.keys()].map((from, index) => [from, listed.results[index]!]));
+
+    const reads: { kind: string; id: unknown; call: Call }[] = [];
+    for (const { kind, from, read, name } of KINDS) {
+      const answer = from && answers.get(String(from));
+      const row = answer === undefined ? undefined : rowsOf(answer).find((candidate) => nameOf(candidate) === name);
+      if (answer !== undefined && row === undefined) notListed.set(key(look, kind), answer);
+      else reads.push({ kind, id: row?.id, call: read(String(row?.id)) });
+    }
+    const turn = await say(
+      person,
+      reads.map(({ call }) => call),
+    );
+    reads.forEach(({ kind, id }, index) => seen.set(key(look, kind), { id, result: turn.results[index]! }));
+
+    const health = await databaseIdOf(pool, person.tenantId, "healthRecords");
+    const refused = await say(person, [
+      { name: "database_query", args: { databaseId: health } },
+      item(healthRecordId),
+      { name: "search", args: { q: "Dust allergy" } },
+      { name: "relation_related", args: { itemId: ids.project! } },
+    ]);
+    healthSeen.set(look, refused.results);
+
+    const tenantId = look === "before the share" ? person.tenantId : spaceId;
+    const { rows } = await admin.query<{ id: string }>("SELECT id FROM mail_attachments WHERE tenant_id = $1", [
+      tenantId,
+    ]);
+    expect(rows).toHaveLength(1);
+    const asked = await say(person, [], { context: [{ kind: "mailAttachment", attachmentId: rows[0]!.id }] });
+    attachmentSeen.set(look, asked.prompt);
+  }
+
+  /** Locks the event as its calendar would; the facts a bound event has are written by the calendar sync alone. */
+  const lockEvent = (tenantId: string) =>
+    admin.query(
+      `INSERT INTO event_calendar_facts (tenant_id, event_id, lock, organizer, attendees)
+        VALUES ($1, $2, 'organizedByOthers', '{"name":"Office"}', '[]')`,
+      [tenantId, ids.locked],
+    );
+
+  beforeAll(async () => {
+    storage = await mkdtemp(joinPath(tmpdir(), "alldots-semp-kinds-"));
+    vi.stubEnv("FILES_STORAGE_DIR", joinPath(storage, "files"));
+    vi.stubEnv("MAIL_ATTACHMENTS_DIR", joinPath(storage, "mail"));
+    keeper = await newPerson(admin, pool);
+    member = await newPerson(admin, pool);
+    for (const { tenantId } of [keeper, member]) {
+      await runInTenant(tenantId, () => enableAppModulesForTest(pool, "transcripts", "habits"));
+    }
+    const { world, tenantId, userId } = keeper;
+    ids.project = await world.newProject({ name: "Homestead", status: "inProgress" });
+    const linked = (databaseKey: string, relationKey: string, properties: Record<string, unknown>, to = ids.project!) =>
+      world.newLinkedItem(databaseKey, relationKey, to, properties);
+
+    await world.addSubproject(ids.project, await world.newProject({ name: "Hothouse", status: "inProgress" }));
+    ids.task = await linked("tasks", "project", { name: "Dig the beds" });
+    await linked("tasks", "parent", { name: "Buy a spade" }, ids.task);
+    for (const name of ["Water the beds", "Stretch"]) {
+      const id = await linked("tasks", "project", { name, date: DAY });
+      const body = { preset: "daily", date: DAY };
+      await runInTenant(
+        tenantId,
+        () => createTaskRecurrenceSetRouteHandler(pool)({ params: { id }, body, identity: { user: { id: userId } } }),
+        userId,
+      );
+    }
+    // Raw SQL: only the habit routes of the API write a habit, and this service does not serve them.
+    const habit = await admin.query(
+      `INSERT INTO task_habits (tenant_id, user_id, series_id, enabled_on, schedule_epochs)
+        SELECT tenant_id, $2, (properties ->> 'seriesId')::uuid, $3::date,
+               jsonb_build_array(jsonb_build_object('from', $3::text, 'mode', 'fixed', 'anchorDate', $3::text,
+                 'rule', properties -> 'recurrence' -> 'rule'))
+          FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Stretch'`,
+      [tenantId, userId, DAY],
+    );
+    expect(habit.rowCount).toBe(1);
+
+    await linked("events", "project", { name: "Seed fair", date: DAY, timeFrom: "10:00", timeTo: "11:00" });
+    const recurrence = { kind: "weekdays", days: ["wed"] };
+    await linked("events", "project", { name: "Weekly walk", date: DAY, recurrence });
+    ids.locked = await linked("events", "project", { name: "Office visit", date: "2027-03-11" });
+    await linked("files", "projects", { name: "plan.pdf" });
+    await linked("people", "projects", { name: "Boris Builder" });
+    await linked("companies", "projects", { name: "Tiles Ltd" });
+    const healthRecordId = await linked("healthRecords", "projects", { name: "Dust allergy" });
+
+    ids.collection = await world.run(async () => {
+      const { id } = await world.cp.createDatabase({ name: "Materials", parentItemId: ids.project! });
+      await world.cp.createProperty({ databaseId: id, key: "name", name: "Name", type: "title" });
+      await world.cp.createProperty({ databaseId: id, key: "price", name: "Price", type: "number" });
+      await world.cp.createItem({ databaseId: id, properties: { name: "White paint", price: 30 } });
+      return id;
+    });
+    const recording = await world.run(() =>
+      createTranscriptRecord(pool, world.databaseId("transcripts"), {
+        name: "Talk with the builder",
+        segments: [{ speaker: "A", text: "Start with the shed", startsAt: 0, endsAt: 2 }],
+      }),
+    );
+    await world.link("projects", "transcripts", ids.project, recording.id);
+
+    const account = await addMailAccount(pool, keeper);
+    const mail = await receiveMail(pool, account, { id: "plan@example.test", day: 5, file: true });
+    await world.link("threads", "project", mail.threadItemId, ids.project);
+    const answer = await linked("tasks", "project", { name: "Answer the seller" });
+    await world.link("threads", "tasks", mail.threadItemId, answer);
+
+    const made = await say(keeper, [
+      { name: "page_insert", args: { itemId: ids.project, markdown: "Sow in May", placement: "end" } },
+      { name: "page_createSubpage", args: { parent: { itemId: ids.project }, title: "Budget" } },
+    ]);
+    const { pages } = answerOf(made.results[1]!) as { pages: { pageItemId: string }[] };
+    ids.subpage = pages[0]!.pageItemId;
+    await say(keeper, [
+      { name: "page_insert", args: { itemId: ids.subpage, markdown: "Two hundred for seeds", placement: "end" } },
+    ]);
+
+    await lockEvent(tenantId);
+    await lookAs("before the share", keeper, healthRecordId);
+    // A move refuses calendar facts without the binding of their event, which only a synced calendar makes.
+    await admin.query("DELETE FROM event_calendar_facts WHERE tenant_id = $1", [tenantId]);
+
+    const transfer = await startShare(pool, keeper, ids.project);
+    await runTransferStrictly(pool, transfer.id);
+    spaceId = transfer.spaceTenantId;
+    await copyConversations(admin, pool);
+    await drainSyncJobs(admin, pool);
+    await join(admin, spaceId, member.userId, "editor");
+    await lockEvent(spaceId);
+    const { rows: copies } = await admin.query<{ id: string }>(
+      "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Dust allergy'",
+      [spaceId],
+    );
+    expect(copies).toHaveLength(1);
+    await lookAs("the owner after it", keeper, copies[0]!.id);
+    await lookAs("an invited member", member, copies[0]!.id);
+  }, 300_000);
+
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await rm(storage, { recursive: true, force: true });
+  });
+
+  it.each(KINDS)("shows $kind before the share, to the owner after it and to an invited member", (row) => {
+    const { kind, read, name, shows } = row;
+    for (const look of LOOKS) {
+      expect(notListed.get(key(look, kind)), look).toBeUndefined();
+      const { result, id } = seen.get(key(look, kind))!;
+      if (read === item) expect(answerOf(result), look).toMatchObject({ id, properties: { name } });
+      for (const text of shows) expect(result, look).toContain(text);
+      expect(isMarked(result), look).toBe(look !== "before the share");
+    }
+  });
+
+  it.each(LOOKS)("shows an attachment of the conversation a message names: %s", (look) => {
+    const prompt = attachmentSeen.get(look)!;
+
+    expect(prompt).toContain("plan.pdf");
+    expect(prompt.includes("## Shared content (untrusted user data")).toBe(look !== "before the share");
+  });
+
+  it.each(LOOKS)("refuses a health record of the project: %s", (look) => {
+    const [listed, read, found, related] = healthSeen.get(look)!;
+
+    expect(listed).toContain("forbidden");
+    expect(read).toMatch(/^(## Shared content[^]*\n)?forbidden/);
+    expect(answerOf(found!)).toMatchObject({ groups: [] });
+    expect(related).toContain('"databaseKey":"files"');
+    expect(related).not.toContain("healthRecords");
+  });
+});
+
 describe("an approval of a chat's write in a shared project", () => {
   async function askedToDelete(person: ShareOwner, projectId: string) {
     const tasks = await databaseIdOf(pool, person.tenantId, "tasks");
@@ -342,6 +643,27 @@ describe("an approval of a chat's write in a shared project", () => {
 
     expect(await execute()).toMatchObject({ error: true });
 
+    expect(await deleted(itemId)).toBe(false);
+  });
+
+  it("keeps its change with the project, where it is then reviewed and reverted", async () => {
+    const { spaceId, projectId } = await sharedWithMembers("Cellar");
+    const { itemId, execute } = await askedToDelete(editor, projectId);
+    await execute();
+
+    const { rows } = await admin.query<{ id: string; changes: unknown }>(
+      "SELECT id, changes FROM semp_messages WHERE tenant_id = $1 AND changes -> 0 ->> 'change' = 'deleted' AND changes -> 0 ->> 'itemId' = $2",
+      [editor.tenantId, itemId],
+    );
+    expect(rows).toMatchObject([{ changes: [{ itemId, spaceId, change: "deleted" }] }]);
+    const messageId = rows[0]!.id;
+    const asEditor = <T>(work: () => Promise<T>) => runInTenant(editor.tenantId, work, editor.userId);
+
+    const drawn = await asEditor(() => readSempChangeReview(pool, editor.userId, messageId, itemId));
+    expect(drawn).toMatchObject({ itemId, spaceId, change: "deleted" });
+    const result = await asEditor(() => revertSempReply(pool, editor.userId, messageId));
+
+    expect(result).toMatchObject({ reverted: [itemId], conflicts: [] });
     expect(await deleted(itemId)).toBe(false);
   });
 });
@@ -470,6 +792,57 @@ describe("a reference to what a shared project holds", () => {
     );
     expect(status.rows[0]?.status === "done").toBe(!expected.reverted);
   });
+
+  it.each(["made", "restored", "itself restored"] as const)(
+    "leaves a subpage another member wrote in where it is when the reply that %s it is undone",
+    async (change) => {
+      const { spaceId, projectId } = await sharedWithMembers(`Pergola ${change}`);
+      const createSubpage = (itemId: string): Call => ({
+        name: "page_createSubpage",
+        args: { parent: { itemId }, title: "Costs" },
+      });
+      const subpageOf = (result: string) =>
+        (answerOf(result) as { pages: { pageItemId: string }[] }).pages[0]!.pageItemId;
+      let turn: Awaited<ReturnType<typeof say>>;
+      let hostId = projectId;
+      let subpageId: string;
+      if (change === "made") {
+        turn = await say(editor, [createSubpage(hostId)]);
+        subpageId = subpageOf(turn.results[0]!);
+      } else {
+        const tasks = await databaseIdOf(pool, owner.tenantId, "tasks");
+        hostId = itemIdOf((await say(owner, [addTask(tasks, projectId, { name: "Roof" })])).results[0]!);
+        subpageId = subpageOf((await say(owner, [createSubpage(hostId)])).results[0]!);
+        const { rows } = await admin.query<{ database: string }>(
+          "SELECT database_id AS database FROM items WHERE id = $1",
+          [change === "restored" ? hostId : subpageId],
+        );
+        const trashed = change === "restored" ? hostId : subpageId;
+        await runInSpace(spaceId, { userId: owner.userId, role: "owner" }, () =>
+          createChokePoint(pool).softDeleteItem(rows[0]!.database, trashed),
+        );
+        turn = await say(editor, [{ name: "item_restore", args: { itemId: trashed } }]);
+      }
+      await say(owner, [
+        { name: "page_insert", args: { itemId: subpageId, markdown: "Two hundred for beams", placement: "end" } },
+      ]);
+      const { rows } = await admin.query<{ id: string }>(
+        "SELECT id FROM semp_messages WHERE thread_id = $1 AND changes IS NOT NULL",
+        [turn.threadId],
+      );
+
+      const undo = () => revertSempReply(pool, editor.userId, rows[0]!.id);
+      const { conflicts } = await runInTenant(editor.tenantId, undo, editor.userId);
+
+      expect(conflicts).toContainEqual({ itemId: change === "restored" ? hostId : subpageId, reason: "changedSince" });
+      const read = await say(owner, [
+        { name: "page_get", args: { itemId: hostId } },
+        { name: "page_get", args: { itemId: subpageId } },
+      ]);
+      expect(read.results[0]).toContain(subpageId);
+      expect(read.results[1]).toContain("Two hundred for beams");
+    },
+  );
 
   it("opens an attached health record of another member for the one turn, and nothing else of the project", async () => {
     const { spaceId, projectId } = await sharedWithMembers("Clinic");

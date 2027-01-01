@@ -15,7 +15,6 @@ import {
 } from "@alldots/data/testSupport";
 import {
   createChokePoint,
-  createSpace,
   createUser,
   getDatabaseByModuleId,
   hashPassword,
@@ -31,6 +30,7 @@ import {
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // The routes of task and event series answer the item as the member who wrote may read it: with that member's own
 // values of the personal properties, and with no other member's.
@@ -158,7 +158,7 @@ describe("the answers of the series routes in a space", () => {
     baseUrl = `http://127.0.0.1:${address.port}`;
     owner = await newCaller();
     editor = await newCaller();
-    spaceId = await createSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
+    spaceId = await createSeededSpace(runtimePool, { ownerUserId: owner.userId, name: "Shared" });
     await addMember(editor, "editor");
     const { databases } = databaseList.parse(await send(owner, "GET", "/databases"));
     const idOf = (key: string): string => {

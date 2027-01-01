@@ -25,7 +25,8 @@ private const val CONFIRM = "POST /api/proposals/c1/confirm"
 private const val REOPEN = "POST /api/proposals/c1/reopen"
 private const val SPACES = "GET /api/spaces"
 private const val OWNER_OF_A =
-    """{"spaces":[{"id":"$SPACE_A","role":"owner","timezone":"UTC","name":"S","locale":"en"}]}"""
+    """{"spaces":[{"id":"$SPACE_A","role":"owner","timezone":"UTC","name":"S","locale":"en",""" +
+        """"project":{"id":"p-$SPACE_A","name":"S"}}]}"""
 
 private fun error(code: String, details: String = "{}") =
     """{"error":{"code":"$code","message":"No","details":$details}}"""

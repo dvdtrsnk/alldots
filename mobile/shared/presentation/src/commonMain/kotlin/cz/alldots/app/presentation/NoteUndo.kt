@@ -8,29 +8,32 @@ import cz.alldots.app.domain.note.NoteDocument
 import cz.alldots.app.domain.note.NotePageRepository
 import cz.alldots.app.domain.note.NoteStep
 import cz.alldots.app.domain.note.RestoreSubpages
+import cz.alldots.app.domain.note.writtenBy
 import cz.alldots.app.domain.then
 
 /**
  * Stores what the note editor wrote to a page in the undo center: the Markdown before and after each write. Undo and
  * redo make the change between the two in the page as it is then ([NoteStep]), so what anyone wrote since stays, such
- * as a subpage made meanwhile. A page too long to compare is left as it is and the undo or redo refused.
+ * as a subpage made meanwhile. A page too long to compare is left as it is and the undo or redo refused, as is one of
+ * a write whose author is not signed in any more.
  */
 internal class NoteUndo(private val pages: NotePageRepository, private val center: UndoCenter) {
     private val restore = RestoreSubpages(pages)
 
     /** Stores the write that turned [before], the Markdown it was edited from, into [after], the Markdown sent. */
-    fun written(itemId: String, before: String, after: String) {
+    fun written(itemId: String, before: String, after: String, author: String?) {
         if (before == after) return
-        val step = Step(itemId, before, after)
-        center.record(UndoKind.EDIT_NOTE, undo = step::undo, redo = step::redo)
+        val step = Step(itemId, before, after, author)
+        center.recordFor(author, UndoKind.EDIT_NOTE, undo = step::undo, redo = step::redo)
     }
 
     /** Stores the new title [after] of a page called [before]; undo and redo leave a title given to it since. */
-    fun renamed(itemId: String, before: String, after: String) {
-        center.record(
+    fun renamed(itemId: String, before: String, after: String, author: String?) {
+        center.recordFor(
+            author,
             UndoKind.EDIT_NOTE,
-            undo = { pages.rename(itemId, before, over = after) },
-            redo = { pages.rename(itemId, after, over = before) },
+            undo = { pages.writtenBy(author) { pages.rename(itemId, before, over = after) } },
+            redo = { pages.writtenBy(author) { pages.rename(itemId, after, over = before) } },
         )
     }
 
@@ -38,7 +41,12 @@ internal class NoteUndo(private val pages: NotePageRepository, private val cente
      * One write and its two sides. Each undo and redo leaves the page it found and the page it made as the sides, so
      * the next one takes back exactly what this one did, which is nothing when the page no longer held the change.
      */
-    private inner class Step(private val itemId: String, private var before: String, private var after: String) {
+    private inner class Step(
+        private val itemId: String,
+        private var before: String,
+        private var after: String,
+        private val author: String?,
+    ) {
 
         suspend fun undo(): RepositoryResult<Unit> = make(from = after, to = before) { found, made ->
             after = found
@@ -54,13 +62,12 @@ internal class NoteUndo(private val pages: NotePageRepository, private val cente
             from: String,
             to: String,
             done: (found: String, made: String) -> Unit,
-        ): RepositoryResult<Unit> = when (val read = pages.read(itemId)) {
-            is RepositoryResult.Failure -> read
-            is RepositoryResult.Content -> restored(from, to, read.value).then { change ->
+        ): RepositoryResult<Unit> = pages.writtenBy(author) {
+            pages.read(itemId).then { read -> restored(from, to, read) }.then { change ->
                 val current = change.now.markdown
                 val answer = when (change.made) {
                     current -> RepositoryResult.Content(Unit)
-                    else -> pages.replace(itemId, change.made, change.now.etag, current).answered()
+                    else -> pages.replace(itemId, change.made, change.now.etag, current, author).answered()
                 }
                 answer.also { if (it is RepositoryResult.Content) done(change.found, change.made) }
             }

@@ -20,6 +20,8 @@ import {
   TASKS_MODULE_ID,
   TRANSCRIPTS_MODULE_ID,
 } from "./tenDatabaseKeys.js";
+import { moduleAgentTools } from "../agentTools/moduleToolFactories.js";
+import { createTranscriptGetTool, createTranscriptSegmentGetTool } from "../transcription/transcriptAgentTools.js";
 export {
   createJournalPeriodReadRouteHandler,
   createJournalPeriodEnsureRouteHandler,
@@ -87,10 +89,7 @@ export {
   createSplitEventSeriesRouteHandler,
 } from "../calendar/eventSeriesRouteHandlers.js";
 export { createEnsureEventPageRouteHandler } from "../calendar/eventPageRouteHandler.js";
-export {
-  createAttachEventToSpaceRouteHandler,
-  createEventBindingsRouteHandler,
-} from "../calendar/calendarBindingRouteHandlers.js";
+export { createEventBindingsRouteHandler } from "../calendar/calendarBindingRouteHandlers.js";
 export {
   createAcceptEventMergeProposalRouteHandler,
   createDismissEventMergeProposalRouteHandler,
@@ -316,24 +315,30 @@ export const manifest: ModuleManifest = {
     },
   ],
   capabilities: [],
-  agentTools: [
+  agentTools: moduleAgentTools(
     {
-      name: "transcript.get",
-      handlerExport: "createTranscriptGetTool",
-      argumentSchemaExport: "transcriptGetArgsSchema",
-      capability: "core.item.read",
-      approval: "none",
-      riskClass: "read",
+      createTranscriptGetTool,
+      createTranscriptSegmentGetTool,
     },
-    {
-      name: "transcript.segment.get",
-      handlerExport: "createTranscriptSegmentGetTool",
-      argumentSchemaExport: "transcriptSegmentGetArgsSchema",
-      capability: "core.item.read",
-      approval: "none",
-      riskClass: "read",
-    },
-  ],
+    [
+      {
+        name: "transcript.get",
+        handlerExport: "createTranscriptGetTool",
+        argumentSchemaExport: "transcriptGetArgsSchema",
+        capability: "core.item.read",
+        approval: "none",
+        riskClass: "read",
+      },
+      {
+        name: "transcript.segment.get",
+        handlerExport: "createTranscriptSegmentGetTool",
+        argumentSchemaExport: "transcriptSegmentGetArgsSchema",
+        capability: "core.item.read",
+        approval: "none",
+        riskClass: "read",
+      },
+    ],
+  ),
   viewTypes: [TEMPORAL_SWITCHER_VIEW_TYPE],
   heartbeatActions: [
     FILES_TRANSCRIPTION_TRIGGER_ACTION_ID,
@@ -727,15 +732,6 @@ export const manifest: ModuleManifest = {
       space: "write",
       // The new series with its edges, its re-pointed occurrence items and the old series' end commit together
       // under the old series' row lock; the occurrence identity is system-owned.
-      justification: "transactional-semantics",
-    },
-    {
-      name: "attachEventToSpace",
-      method: "POST",
-      path: "/api/events/:id/attach-to-space",
-      handlerExport: "createAttachEventToSpaceRouteHandler",
-      // The space Events with their binding and the move of the remote states with the removal of the personal
-      // Events commit in one transaction per tenant, retried by the idempotency key of each personal Event.
       justification: "transactional-semantics",
     },
     {

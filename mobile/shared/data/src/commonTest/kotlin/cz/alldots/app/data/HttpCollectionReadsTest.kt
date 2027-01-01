@@ -4,7 +4,9 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.Author
+import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionPage
+import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.CollectionQuery
 import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.FacetSelection
@@ -449,7 +451,7 @@ class HttpCollectionReadsTest {
         assertEquals(1, impact.hostEvents)
         val page = reads.page(PROJECT_ITEM).content()
         assertEquals("# Poznámky", page.markdown)
-        assertEquals("abc", page.etag)
+        assertEquals("\"abc\"", page.etag)
     }
 
     @Test
@@ -535,5 +537,48 @@ class HttpCollectionReadsTest {
         }
         val item = reads.item("i", emptyList()).content()
         assertEquals(setOf("name"), item.values.keys)
+    }
+
+    @Test
+    fun whatIsMadeInAListOfAFilterGoesWhereTheFirstLinkingConditionPointsIt() {
+        fun database(key: String, vararg properties: Pair<String, Boolean>) = CollectionDatabase(
+            id = key, key = key, name = key, icon = null, color = null, searchPlaceholder = null,
+            properties = properties.map { (name, system) ->
+                CollectionProperty(name, name, name, PropertyKind.RELATION, emptyList(), "t", system, false)
+            },
+            quickFilters = emptyList(), defaultSort = SortSpec(null, "createdAt", true), dateLabels = null,
+            collectionFilter = null, pickerFilter = null,
+        )
+        fun own(property: String, value: String = "x", type: String = "relation_contains") =
+            """{"type":"$type","property":"$property","value":"$value"}"""
+        fun any(vararg nodes: String) = """{"type":"or","nodes":[${nodes.joinToString(",")}]}"""
+        val through = """{"type":"relation_path_contains","path":["event","project"],"value":"x"}"""
+        val empty = """{"type":"is_empty","property":"status"}"""
+        val event = database("tasks", "sourceEvents" to false, "completedInEvent" to true, "hostEvents" to true)
+        val transcripts = database("transcripts", "people" to false, "speakers" to false)
+        val files = database("files", "companies" to false, "projects" to false)
+        val rows = listOf(
+            Triple(files, """{"type":"and","nodes":[${own("companies")},$empty]}""", "companies" to "x"),
+            Triple(files, own("projects", type = "relation_in_project_subtree"), "projects" to "x"),
+            Triple(files, through, null),
+            Triple(files, any(through, own("projects")), "projects" to "x"),
+            Triple(files, any(own("companies", "a"), own("projects", "b")), "companies" to "a"),
+            Triple(files, own("unknown"), null),
+            Triple(
+                event,
+                any(own("completedInEvent"), own("hostEvents"), own("sourceEvents", "s")),
+                "sourceEvents" to "s",
+            ),
+            Triple(event, any(own("completedInEvent"), own("hostEvents")), null),
+            Triple(transcripts, any(own("speakers"), own("people", "p")), "people" to "p"),
+            Triple(transcripts, own("speakers"), null),
+        )
+        val reads = HttpCollectionReads(Recorder { json("{}") }.api)
+        rows.forEach { (database, filter, expected) ->
+            val scope = CollectionScope.Matching(FilterTree(filter))
+            assertEquals(expected, reads.relationOfNew(database, scope), filter)
+        }
+        assertEquals("projects" to "x", reads.relationOfNew(files, CollectionScope.Related("projects", "x", false)))
+        assertEquals(null, reads.relationOfNew(files, CollectionScope.Everything))
     }
 }

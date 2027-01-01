@@ -15,7 +15,8 @@ public final class SharedDeviceNotifications {
     let taskAlarms: SharedSDK.TaskAlarmSync
     let appPreferences: SharedSDK.AppPreferencesSync
     let preferenceChanges: AppPreferenceChanges
-    /// The wake missions and the sleep alarm sync, which the process's owner hands to every scene's model factory.
+    /// The wake missions, the alarms and the microphone, which the process's owner hands to every scene's model
+    /// factory.
     public let deviceServices: DeviceServices
     private let platform: SharedSDK.AppPlatform
 
@@ -32,8 +33,7 @@ public final class SharedDeviceNotifications {
                 sleepAlarmLedger: DefaultsSleepAlarmLedger(),
                 wakeStorage: DefaultsWakeStorage(),
                 appPreferencesStorage: DefaultsAppPreferencesStorage(),
-                dataDirectory: OfflineDirectory.path(),
-                offersSpaces: true
+                dataDirectory: OfflineDirectory.path()
             )
         case .memory:
             SharedDeviceNotifications.memorySDK(wakeStorage: SharedSDK.InMemoryWakeStorage())
@@ -54,7 +54,12 @@ public final class SharedDeviceNotifications {
         taskAlarms = sdk.taskAlarms
         appPreferences = sdk.appPreferences
         preferenceChanges = changes
-        deviceServices = DeviceServices(wake: sdk.wake, sleepAlarms: sdk.sleepAlarms, debugAlarms: sdk.debugAlarms)
+        deviceServices = DeviceServices(
+            wake: sdk.wake,
+            sleepAlarms: sdk.sleepAlarms,
+            debugAlarms: sdk.debugAlarms,
+            microphone: SharedSDK.Microphone(device: DeviceAudioRecorder())
+        )
         platform = DeviceIdentity.current().platform
     }
 
@@ -66,8 +71,7 @@ public final class SharedDeviceNotifications {
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
             wakeStorage: wakeStorage,
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
-            dataDirectory: nil,
-            offersSpaces: true
+            dataDirectory: nil
         )
     }
 }
@@ -105,6 +109,10 @@ extension SharedDeviceNotifications: DeviceNotificationService {
 
     public func target(of payload: [String: String]) -> NotificationTarget? {
         notifications.target(payload: payload).map(Self.target)
+    }
+
+    public func belongs(_ payload: [String: String], toSpace spaceId: String) -> Bool {
+        notifications.belongs(payload: payload, spaceId: spaceId)
     }
 
     public func userInfo(of reminder: DeviceReminder) -> [String: String] {
@@ -205,7 +213,6 @@ extension SharedDeviceNotifications {
         case .event(let event): .event(id: event.eventId, spaceId: event.spaceId)
         case .task(let task): .task(id: task.taskId, spaceId: task.spaceId)
         case .invitations: .invitations
-        case .spaces: .spaces
         case .projectInvitations: .projectInvitations
         case .project(let project): .project(id: project.projectId, spaceId: project.spaceId)
         case .projects: .projects

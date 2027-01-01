@@ -39,9 +39,9 @@ final class TaskChoicesTests: XCTestCase {
     }
 
     // MARK: - Tabs
-    /// The list of the tasks assigned to the person is a filter on the Mac, not a fourth tab.
-    func testTheTabsAreThreeWhereTheListOfOnesOwnTasksIsOffered() {
-        XCTAssertEqual(TasksTab.offered, [.today, .planned, .all])
+    /// The list of the tasks assigned to the person is a filter, not a fourth tab.
+    func testTheTabsAreThree() {
+        XCTAssertEqual(TasksTab.allCases, [.today, .planned, .all])
     }
 
     // MARK: - Times

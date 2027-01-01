@@ -23,6 +23,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * The projects and people of the person, read from their databases of the generic item API. The projects are
@@ -55,26 +56,33 @@ internal class HttpCatalogRepository(private val items: ItemsApi) : CatalogRepos
 
 /**
  * The projects of every tenant of the person: their own and those of their shared projects, a shared one standing
- * below the project its place names and among the others by its name. A shared tenant that cannot be read is left out;
- * the personal one and the list of [shared] projects, which is read from it, must be read. The people are those of [personal]. [collections] reads the personal schema, whose
- * `tags` give a shared project the color of the person's area.
+ * below the project its place names and among the others by its name. The root of a listed shared project is always
+ * the space's. Where the read of a shared tenant fails, what [states] remembers of its projects takes their place, or
+ * its root alone when it was never read; the personal one and the list of [shared] projects, which is read from it,
+ * must be read. The people are those of [personal]. [collections] reads the personal schema, whose `tags` give a
+ * shared project the color of the person's area.
  */
+@OptIn(ExperimentalAtomicApi::class)
 internal class MergedCatalogRepository(
     private val personal: CatalogRepository,
     private val shared: SharedProjectsRepository,
     private val reads: TenantReads,
     private val tenants: ItemTenants,
     private val collections: CollectionReads,
+    private val states: TenantStates,
 ) : CatalogRepository {
     override suspend fun projects(): RepositoryResult<List<ProjectRef>> = allNodes().map { it.nodes.pickable() }
 
     override suspend fun projectTree(): RepositoryResult<ProjectTree> =
-        allNodes().map { ProjectTree.of(it.nodes, it.unread) }
+        allNodes().map { ProjectTree.of(it.nodes, it.unread, it.unanswered) }
 
     override suspend fun people(): RepositoryResult<List<EntityRef>> = personal.people()
 
-    /** The [nodes] of every tenant that was read; [unread] are the shared tenants left out. */
-    private class AllNodes(val nodes: List<ProjectNode>, val unread: Set<Tenant>)
+    /**
+     * The [nodes] of every tenant; [unanswered] are the shared tenants whose read failed and [unread] those of them
+     * nothing is remembered of.
+     */
+    private class AllNodes(val nodes: List<ProjectNode>, val unread: Set<Tenant>, val unanswered: Set<Tenant>)
 
     /** The nodes of the shared tenants before the personal ones: of a project in two answers the shared one counts. */
     private suspend fun allNodes(): RepositoryResult<AllNodes> {
@@ -88,6 +96,9 @@ internal class MergedCatalogRepository(
     ): RepositoryResult<AllNodes> {
         val spaces = projects.map { Tenant.Space(it.space.id) }.distinct()
         val epochs = spaces.associateWith { reads.epochOf(it) }
+        // Taken before the reads are sent, so an answer that comes after a change is not remembered past it.
+        val before = spaces.associateWith { states.of(it) }
+        val moments = before.mapValues { it.value.moment() }
         val read = readProjects(listOf<Tenant>(Tenant.Personal) + spaces)
         return read.getValue(Tenant.Personal).map { own ->
             tenants.learn(own.map { it.id }, Tenant.Personal, asked)
@@ -97,20 +108,56 @@ internal class MergedCatalogRepository(
                 val space = Tenant.Space(it.space.id)
                 reads.epochOf(space) == epochs[space]
             }
-            val theirs = kept.flatMap { project ->
+            val theirs = kept.map { project ->
                 val tenant = Tenant.Space(project.space.id)
-                val found = (read.getValue(tenant) as? RepositoryResult.Content)?.value.orEmpty()
-                tenants.learn(found.map { it.id }, tenant, asked)
-                project.nodesOf(found, areaColors)
+                val found = (read.getValue(tenant) as? RepositoryResult.Content)?.value
+                if (found != null) before.getValue(tenant).remember(moments.getValue(tenant), found)
+                tenants.learn(found.orEmpty().map { it.id } + project.id, tenant, asked)
+                SpaceProjects(project, fresh = found != null, found ?: states.of(tenant).projects.load()?.items)
             }
-            val answered = kept.map { Tenant.Space(it.space.id) }
-                .filterTo(mutableSetOf<Tenant>()) { read.getValue(it) is RepositoryResult.Content }
-            AllNodes(theirs + own.map { it.toProjectNode() }, spaces.toSet<Tenant>() - answered)
+            val answered = theirs.filter { it.fresh }.mapTo(mutableSetOf<Tenant>()) { it.tenant }
+            val remembered = theirs.filter { it.items != null }.map { it.tenant }
+            AllNodes(
+                merged(theirs, own, areaColors),
+                unread = spaces.toSet<Tenant>() - answered - remembered.toSet(),
+                unanswered = spaces.toSet<Tenant>() - answered,
+            )
         }
     }
 
-    private fun SharedProject.nodesOf(found: List<ItemDto>, areaColors: Map<String, String>): List<ProjectNode> {
-        val nodes = found.map { it.toProjectNode() }
+    /** Keeps [items], unless a read sent after the one [asked] then has answered already. */
+    private fun TenantState.remember(asked: Int, items: List<ItemDto>) = projects.change { kept ->
+        kept?.takeIf { it.asked > asked } ?: RememberedProjects(asked, items)
+    }
+
+    /** The projects of one shared tenant: [items] just read when [fresh], else remembered, `null` when never read. */
+    private class SpaceProjects(val project: SharedProject, val fresh: Boolean, val items: List<ItemDto>?) {
+        val tenant: Tenant = Tenant.Space(project.space.id)
+    }
+
+    /**
+     * The nodes of the shared tenants before the personal ones. The root of a shared project is its space's alone, and
+     * a remembered project that was just read in any tenant counts where it was read.
+     */
+    private fun merged(
+        theirs: List<SpaceProjects>,
+        own: List<ItemDto>,
+        areaColors: Map<String, String>,
+    ): List<ProjectNode> {
+        val roots = theirs.mapTo(mutableSetOf()) { it.project.id }
+        val fresh = (theirs.filter { it.fresh }.flatMap { it.items.orEmpty() } + own).mapTo(mutableSetOf()) { it.id }
+        val shared = theirs.flatMap { space ->
+            val root = space.project.id
+            val found = space.items?.map { it.toProjectNode() }
+                ?: listOf(ProjectNode(root, space.project.name, parentId = null))
+            space.project.nodesOf(found, areaColors).filter { node ->
+                node.id == root || node.id !in roots && (space.fresh || node.id !in fresh)
+            }
+        }
+        return shared + own.filterNot { it.id in roots }.map { it.toProjectNode() }
+    }
+
+    private fun SharedProject.nodesOf(nodes: List<ProjectNode>, areaColors: Map<String, String>): List<ProjectNode> {
         val parents = nodes.associate { it.id to it.parentId }
         return nodes.map { node ->
             val root = node.id == id

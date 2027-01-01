@@ -14,7 +14,7 @@ import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.FilterTree
 import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
-import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.PlaceChange
 import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.PropertyKind
@@ -76,12 +76,15 @@ class MergedCollectionWrites(
 
     private fun tenantOf(itemId: String): Tenant = shared.tenants.of(itemId, own)
 
+    /** The tenant of the server's id [lasting], which only the id the device made, [made], may have been seen under. */
+    private fun tenantOf(lasting: String, made: String): Tenant = shared.tenants.of(lasting, tenantOf(made))
+
     /**
      * The shared projects for a write of an item of [tenant]. Where they cannot be listed, a write in a space fails, as
      * what is the person's own there is not known; a personal one goes on.
      */
     private suspend fun projectsFor(tenant: Tenant): RepositoryResult<List<SharedProject>> =
-        when (val read = shared.listed(tenant)) {
+        when (val read = shared.listed()) {
             is RepositoryResult.Content -> read
             is RepositoryResult.Failure ->
                 if (tenant == Tenant.Personal) RepositoryResult.Content(emptyList()) else read
@@ -120,7 +123,7 @@ class MergedCollectionWrites(
         val tenant = tenantOf(itemId)
         // A pin needs the order of the shared pins too, so it fails with a list of them that cannot be read.
         val ordered = database.key == PROJECTS_DATABASE_KEY && pins(changes)
-        val projects = when (val read = if (ordered) shared.listed(tenant) else projectsFor(tenant)) {
+        val projects = when (val read = if (ordered) shared.listed() else projectsFor(tenant)) {
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
@@ -219,27 +222,29 @@ class MergedCollectionWrites(
         parentId: String?,
         over: ShownTarget?,
     ): RepositoryResult<ProjectMoveOutcome> {
-        val from = tenantOf(projectId)
-        val to = parentId?.let(::tenantOf) ?: Tenant.Personal
-        val projects = when (val read = shared.listed(from)) {
+        val moved = shared.personal.lastingId(projectId)
+        val under = parentId?.let { shared.personal.lastingId(it) }
+        val from = tenantOf(moved, projectId)
+        val to = if (parentId == null || under == null) Tenant.Personal else tenantOf(under, parentId)
+        val projects = when (val read = shared.listed()) {
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
-        val root = projects.firstOrNull { it.id == projectId }
+        val root = projects.firstOrNull { it.id == moved }
         return when {
             root != null && to == Tenant.Personal ->
                 shared.sharedProjects
-                    .setPlace(projectId, PlaceChange.Parent(parentId))
+                    .setPlace(moved, PlaceChange.Parent(under))
                     .map { ProjectMoveOutcome.Moved }
             root != null -> RepositoryResult.Content(
                 ProjectMoveOutcome.RefusedBySharing(ItemMoveRefusal.PROJECT_SHARED),
             )
-            from == to -> writes(from).moveProject(projectId, parentId, over)
+            from == to -> writes(from).moveProject(moved, under, over)
             // A project of a space made by hand has no parent outside it to ask about.
-            parentId == null && projects.none { Tenant.Space(it.space.id) == from } ->
-                writes(from).moveProject(projectId, null, over)
+            under == null && projects.none { Tenant.Space(it.space.id) == from } ->
+                writes(from).moveProject(moved, null, over)
             // A project leaves a shared one for none where the person moves it out, else to the one it is put under.
-            else -> parentRef(parentId).map { ProjectMoveOutcome.NeedsItemMove(it) }
+            else -> parentRef(under).map { ProjectMoveOutcome.NeedsItemMove(it) }
         }
     }
 
@@ -257,11 +262,45 @@ class MergedCollectionWrites(
             else writes(Tenant.Personal).link(targetId, inverse.key, itemId)
         }
 
-    override suspend fun unlinkEdge(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> =
-        inverseOf(itemId, propertyKey, targetId).then { inverse ->
+    override suspend fun unlinkEdge(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> {
+        val original = shared.personal.lastingId(itemId)
+        val project = shared.personal.lastingId(targetId)
+        val linked = copiesLinked(original, propertyKey, project)
+        if (linked.isNotEmpty()) return unlinkCopies(original, linked, project)
+        return inverseOf(itemId, propertyKey, targetId).then { inverse ->
             if (inverse.key == null) writesOf(itemId).unlinkEdge(itemId, propertyKey, targetId)
             else writes(Tenant.Personal).unlinkEdge(targetId, inverse.key, itemId)
         }
+    }
+
+    /** The copies that give the person's own item [itemId] the project [targetId] it shows. */
+    private suspend fun copiesLinked(itemId: String, propertyKey: String, targetId: String): List<CopyDto> {
+        val own = tenantOf(itemId) == Tenant.Personal && propertyKey == ITEM_PROJECTS_KEY
+        if (!own || shared.projects().isEmpty()) return emptyList()
+        return shared.copies.copies(anew = false).linkedTo(itemId, targetId)
+    }
+
+    /**
+     * Removes the project [projectId] from the page of the original [itemId]: the link of each of its copies in [linked],
+     * in its space, and then a link of the person's own to the same project. The person's own link is read first, so a
+     * read that fails removes nothing, and a space that refuses keeps it too.
+     */
+    @Suppress("ReturnCount") // Each early return is a failure that ends the write.
+    private suspend fun unlinkCopies(itemId: String, linked: List<CopyDto>, projectId: String): RepositoryResult<Unit> {
+        val item = when (val read = readsOf(Tenant.Personal).item(itemId, listOf(ITEM_PROJECTS_KEY))) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
+        linked.forEach { copy ->
+            val space = writes(Tenant.Space(copy.spaceId))
+            val removed = space.unlinkEdge(copy.copyId, ITEM_PROJECTS_KEY, projectId)
+            if (removed is RepositoryResult.Failure) return removed
+            shared.copies.changed()
+        }
+        val own = (item.values[ITEM_PROJECTS_KEY] as? FieldValue.Targets)?.targets.orEmpty()
+        if (own.none { it.id == projectId }) return RepositoryResult.Content(Unit)
+        return writes(Tenant.Personal).unlinkEdge(itemId, ITEM_PROJECTS_KEY, projectId)
+    }
 
     /** The relation a link is written by at the personal item, `null` for a link written as it is asked. */
     private class Inverse(val key: String?)
@@ -312,10 +351,11 @@ class MergedCollectionWrites(
         writesOf(itemId).relinkValue(itemId, propertyKey)
 
     override suspend fun delete(itemId: String): RepositoryResult<Unit> =
-        shared.listed(tenantOf(itemId)).then { projects ->
+        shared.listed().then { projects ->
+            val id = shared.personal.lastingId(itemId)
             // A shared project ends in its sharing, not by a deletion of the root.
-            if (projects.any { it.id == itemId }) RepositoryResult.Failure(FailureKind.REJECTED)
-            else writesOf(itemId).delete(itemId)
+            if (projects.any { it.id == id }) RepositoryResult.Failure(FailureKind.REJECTED)
+            else writes(tenantOf(id, itemId)).delete(id)
         }
 
     override suspend fun addOption(property: CollectionProperty, label: String): RepositoryResult<PropertyOption> =
@@ -334,23 +374,25 @@ class MergedCollectionWrites(
         optionWrites(property).then { it.removeOption(property, key) }
 
     /** An area of a project is the person's own, on whichever screen its choices are edited. */
-    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     private suspend fun optionWrites(property: CollectionProperty): RepositoryResult<CollectionWrites> {
         if (own == Tenant.Personal || property.key != WorkKeys.TAGS) return RepositoryResult.Content(writes(own))
-        val projects = when (val read = projectsFor(own)) {
-            is RepositoryResult.Failure -> return read
-            is RepositoryResult.Content -> read.value
-        }
-        // The areas of a space made by hand are its own.
-        if (projects.none { Tenant.Space(it.space.id) == own }) return RepositoryResult.Content(writes(own))
         return schemaOf(Tenant.Personal).then { personal ->
             val areas = personal.database(PROJECTS_DATABASE_KEY)?.property(WorkKeys.TAGS)?.id
             RepositoryResult.Content(writes(if (property.id == areas) Tenant.Personal else own))
         }
     }
 
-    override suspend fun replacePage(itemId: String, markdown: String, etag: String): RepositoryResult<PageContent> =
-        writesOf(itemId).replacePage(itemId, markdown, etag)
+    override val keepsPages: Boolean get() = writes(own).keepsPages
+
+    override fun author(): String? = writes(own).author()
+
+    override suspend fun replacePage(
+        itemId: String,
+        markdown: String,
+        etag: String,
+        base: String,
+        author: String?,
+    ): RepositoryResult<PageWrite> = writesOf(itemId).replacePage(itemId, markdown, etag, base, author)
 
     override suspend fun upload(
         filename: String,

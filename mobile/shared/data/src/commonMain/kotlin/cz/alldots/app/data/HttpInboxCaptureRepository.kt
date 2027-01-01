@@ -28,7 +28,9 @@ internal const val INBOX_ITEMS_PATH = "/api/inbox/items"
  * transaction; a file is first uploaded on its own with `POST /api/blobs`, whose answer names the blob the capture
  * then attaches. With an offline layer the capture is added to its outbox ([CaptureOutbox]), which sends it in the
  * background: the capture succeeds once it is written on the device. Without one (no data directory) it is sent at
- * once, and a capture whose upload fails is not sent.
+ * once, and a capture whose upload fails is not sent. Either way a capture is made for the account its coroutine works
+ * for ([cz.alldots.app.domain.WrittenFor]): with another one signed in it is neither kept nor sent, and fails as
+ * [FailureKind.UNAUTHORIZED].
  *
  * An item already on the server is changed with `PATCH /api/inbox/items/:id` and deleted with
  * `DELETE /api/inbox/items/:id`; both wait in the write queue without a connection ([QueuedRoute]). A file to attach is
@@ -43,7 +45,7 @@ class HttpInboxCaptureRepository(private val api: AuthenticatedApi) : InboxCaptu
 
     override suspend fun capture(capture: InboxCapture): RepositoryResult<Unit> {
         val outbox = api.offline?.captures
-        val session = api.session()
+        val session = api.sessionOfCall()
         return when {
             outbox == null -> sendNow(capture)
             session == null -> RepositoryResult.Failure(FailureKind.UNAUTHORIZED)

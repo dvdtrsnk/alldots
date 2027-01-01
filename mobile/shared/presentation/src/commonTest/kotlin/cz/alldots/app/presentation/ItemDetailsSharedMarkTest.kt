@@ -32,6 +32,7 @@ class ItemDetailsSharedMarkTest : MainDispatcherTest() {
 
     private val catalog = object : CatalogRepository by fake.catalog {
         override suspend fun projects(): RepositoryResult<List<ProjectRef>> {
+            heldBack()?.let { return it }
             reads += 1
             onRead()
             return fake.catalog.projects()

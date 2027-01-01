@@ -16,7 +16,6 @@ import cz.alldots.app.domain.SpaceInvitationOffer
 import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceMemberState
 import cz.alldots.app.domain.SpaceOutcome
-import cz.alldots.app.domain.SpaceProfileChange
 import cz.alldots.app.domain.SpaceProject
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -30,17 +29,16 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 
 private const val SPACE = """{"id":"s1","role":"owner","timezone":"Europe/Prague","name":"Rodina","locale":"cs",
-    "color":"blue","icon":"home"}"""
+    "color":"blue","icon":"home","project":{"id":"p-s1","name":"Rodina"}}"""
 
 private const val SPACES = """{"spaces":[$SPACE,{"id":"s2","role":"viewer","timezone":"UTC","name":"Tým",
-    "locale":"en","color":null,"icon":null}]}"""
+    "locale":"en","color":null,"icon":null,"project":{"id":"p-s2","name":"Tým"}}]}"""
 
 private const val MEMBERS = """{"members":[
     {"userId":"u1","displayName":"Jana","email":"jana@example.com","role":"owner","state":"active"},
@@ -51,8 +49,10 @@ private const val MEMBERS = """{"members":[
 private const val INVITATIONS = """{"invitations":[{"id":"i1","email":"a@example.com","role":"editor",
     "createdAt":"2026-12-01T10:00:00.000Z","expiresAt":"2026-12-15T10:00:00.000Z"}]}"""
 
-private const val OFFERS = """{"invitations":[{"id":"o1","spaceName":"Rodina","inviterName":"Jana","role":"viewer",
-    "createdAt":"2026-12-01T10:00:00.000Z","expiresAt":"2026-12-15T10:00:00.000Z"}]}"""
+private const val OFFERS = """{"invitations":[{"id":"o1","project":{"id":"p1","name":"Chalupa"},"inviterName":"Jana",
+    "role":"viewer","createdAt":"2026-12-01T10:00:00.000Z","expiresAt":"2026-12-15T10:00:00.000Z"}]}"""
+
+private const val ACCEPTANCE = """{"spaceId":"s1","project":{"id":"p1","name":"Chalupa"}}"""
 
 private fun refusalBody(code: String) = """{"error":{"code":"$code"}}"""
 
@@ -66,7 +66,7 @@ class HttpSpacesRepositoryTest {
     private fun <T> RepositoryResult<SpaceOutcome<T>>.done(): T =
         assertIs<SpaceOutcome.Done<T>>(content()).value
 
-    private val owned = Space("s1", SpaceRole.OWNER, "Europe/Prague", "Rodina", "cs")
+    private val owned = Space("s1", SpaceRole.OWNER, "Europe/Prague", SpaceProject("p-s1", "Rodina"))
 
     @Test fun `the spaces are read with their role and every other field the app uses`() = runTest {
         val recorder = recorder(body = SPACES)
@@ -74,45 +74,13 @@ class HttpSpacesRepositoryTest {
         val spaces = repository(recorder).spaces().content()
 
         assertEquals("GET /api/spaces", recorder.requests.single().let { "${it.method.value} ${it.url.encodedPath}" })
-        assertEquals(listOf(owned, Space("s2", SpaceRole.VIEWER, "UTC", "Tým", "en")), spaces)
+        assertEquals(listOf(owned, Space("s2", SpaceRole.VIEWER, "UTC", SpaceProject("p-s2", "Tým"))), spaces)
     }
 
     @Test fun `a space with a role the app does not know is unreadable`() = runTest {
-        val body = """{"spaces":[{"id":"s1","role":"admin","timezone":"UTC","name":"A","locale":"cs"}]}"""
+        val body = """{"spaces":[${SPACE.replace("\"owner\"", "\"admin\"")}]}"""
 
         assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), repository(recorder(body = body)).spaces())
-    }
-
-    @Test fun `creating a space sends the name and answers the new space`() = runTest {
-        val recorder = recorder(HttpStatusCode.Created, """{"space":$SPACE}""")
-
-        val created = repository(recorder).create("Rodina").done()
-
-        val request = recorder.requests.single()
-        assertEquals("POST /api/spaces", "${request.method.value} ${request.url.encodedPath}")
-        assertEquals("Rodina", recorder.bodyJson().getValue("name").jsonPrimitive.content)
-        assertEquals(owned, created)
-    }
-
-    @Test fun `changing a space sends only the fields that change`() = runTest {
-        val recorder = recorder(body = """{"space":$SPACE}""")
-
-        val changed = repository(recorder).update("s1", SpaceProfileChange(name = "Rodina", locale = "en")).done()
-
-        val request = recorder.requests.single()
-        assertEquals("PATCH /api/spaces/s1", "${request.method.value} ${request.url.encodedPath}")
-        assertEquals(setOf("name", "locale"), recorder.bodyJson().keys)
-        assertEquals(owned, changed)
-    }
-
-    @Test fun `deleting a space sends the typed name`() = runTest {
-        val recorder = recorder(body = """{"ok":true}""")
-
-        repository(recorder).delete("s1", "Rodina").done()
-
-        val request = recorder.requests.single()
-        assertEquals("DELETE /api/spaces/s1", "${request.method.value} ${request.url.encodedPath}")
-        assertEquals(setOf("name"), recorder.bodyJson().keys)
     }
 
     @Test fun `the members keep their state and an empty display name`() = runTest {
@@ -171,7 +139,7 @@ class HttpSpacesRepositoryTest {
             Triple("POST /api/spaces/s1/members/u2/remove", null) { it.remove("s1", "u2").done() },
             Triple("POST /api/spaces/s1/ownership", """{"userId":"u2"}""") { it.transferOwnership("s1", "u2").done() },
             Triple("POST /api/spaces/s1/leave", null) { it.leave("s1").done() },
-            Triple("POST /api/space-invitations/o1/accept", null) { it.accept("o1").done() },
+            Triple("POST /api/space-invitations/o1/accept", null) { it.accept("o1") },
             Triple("POST /api/space-invitations/o1/decline", null) { it.decline("o1").done() },
         )
 
@@ -219,7 +187,7 @@ class HttpSpacesRepositoryTest {
     }
 
     @Test fun `the member's switch is read and set in the path of the space`() = runTest {
-        val read = recorder(body = """{"writeThrough":true}""")
+        val read = recorder(body = """{"writeThrough":true,"connectedEvents":0}""")
         assertEquals(CalendarWriteThrough(true, 0), repository(read).writeThrough("s1").done())
         val connected = recorder(body = """{"writeThrough":false,"connectedEvents":3}""")
         assertEquals(CalendarWriteThrough(false, 3), repository(connected).writeThrough("s1").done())
@@ -232,10 +200,13 @@ class HttpSpacesRepositoryTest {
         )
         assertEquals("", read.bodies.single().decodeToString())
         assertEquals("""{"writeThrough":false}""", off.bodies.single().decodeToString())
-        assertEquals(
-            RepositoryResult.Failure(FailureKind.INVALID_DATA),
-            repository(recorder(body = "{}")).writeThrough("s1"),
-        )
+        listOf("{}", """{"writeThrough":true}""").forEach { body ->
+            assertEquals(
+                RepositoryResult.Failure(FailureKind.INVALID_DATA),
+                repository(recorder(body = body)).writeThrough("s1"),
+                body,
+            )
+        }
     }
 
     @Test fun `a feed link answer the app cannot read is invalid data and the address needs a session`() = runTest {
@@ -264,46 +235,46 @@ class HttpSpacesRepositoryTest {
             listOf(
                 SpaceInvitationOffer(
                     "o1",
-                    "Rodina",
                     "Jana",
                     SpaceRole.VIEWER,
                     "2026-12-01T10:00:00.000Z",
                     "2026-12-15T10:00:00.000Z",
+                    SpaceProject("p1", "Chalupa"),
                 ),
             ),
             offers,
         )
     }
 
-    @Test fun `a space its members and its invitations are read with and without a project`() = runTest {
-        val project = """"project":{"id":"p1","name":"Chalupa"}"""
-        val spaces = repository(recorder(body = """{"spaces":[$SPACE,${SPACE.dropLast(1)},$project}]}"""))
-            .spaces().content()
-        assertEquals(listOf(null, SpaceProject("p1", "Chalupa")), spaces.map { it.project })
+    @Test fun `an entry without its project makes the list unreadable and a null email is read`() = runTest {
+        val noProject = SPACE.substringBefore(",\"project\"") + "}"
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.INVALID_DATA),
+            repository(recorder(body = """{"spaces":[$SPACE,$noProject]}""")).spaces(),
+        )
+
+        val offer = """{"invitations":[{"id":"o1","inviterName":"Jana","role":"viewer","createdAt":"c",
+            "expiresAt":"e"}]}"""
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.INVALID_DATA),
+            repository(recorder(body = offer)).offers(),
+        )
 
         val members = """{"members":[{"userId":"u1","displayName":"Jana","email":null,"role":"owner",
             "state":"active"}]}"""
         assertEquals("", repository(recorder(body = members)).members("s1").done().single().email)
-
-        val offer = """"inviterName":"Jana","role":"viewer","createdAt":"c","expiresAt":"e""""
-        val offers = """{"invitations":[{"id":"o1","spaceName":"Rodina",$offer},
-            {"id":"o2",$offer,$project},{"id":"o3",$offer}]}"""
-        assertEquals(
-            listOf("Rodina" to null, "Chalupa" to SpaceProject("p1", "Chalupa"), "" to null),
-            repository(recorder(body = offers)).offers().content().map { it.spaceName to it.project },
-        )
     }
 
-    @Test fun `an acceptance says which project it gave when the server names one`() = runTest {
-        listOf(
-            "" to null,
-            "accepted" to null,
-            """{"ok":true}""" to null,
-            """{"spaceId":"s1"}""" to null,
-            """{"spaceId":"s1","project":{"id":"p1","name":"Chalupa"}}""" to
-                AcceptedInvitation("s1", SpaceProject("p1", "Chalupa")),
-        ).forEach { (body, accepted) ->
-            assertEquals(accepted, repository(recorder(body = body)).accept("o1").done(), body)
+    @Test fun `an acceptance says which project it gave and one without it is unreadable`() = runTest {
+        assertEquals(
+            AcceptedInvitation("s1", SpaceProject("p1", "Chalupa")),
+            repository(recorder(body = ACCEPTANCE)).accept("o1").done(),
+        )
+        listOf("", "accepted", """{"ok":true}""", """{"spaceId":"s1"}""").forEach { body ->
+            val recorder = recorder(body = body)
+            assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), repository(recorder).accept("o1"), body)
+            // The server accepted all the same, so the list of spaces is read again.
+            assertEquals("/api/spaces", recorder.requests.last().url.encodedPath, body)
         }
     }
 
@@ -316,7 +287,7 @@ class HttpSpacesRepositoryTest {
                 if (request.url.encodedPath == "/api/spaces") {
                     json("", HttpStatusCode.InternalServerError)
                 } else {
-                    json("""{"ok":true}""")
+                    json(ACCEPTANCE)
                 }
             }
             assertIs<SpaceOutcome.Done<Any?>>(call(repository(recorder)).content())
@@ -354,9 +325,6 @@ class HttpSpacesRepositoryTest {
             val (code, refusal) = coded
             val repository = repository(recorder(status, refusalBody(code)))
             val answers = listOf(
-                repository.create("A"),
-                repository.update("s1", SpaceProfileChange(name = "A")),
-                repository.delete("s1", "A"),
                 repository.members("s1"),
                 repository.invitations("s1"),
                 repository.invite("s1", "a@example.com", SpaceRole.EDITOR),
@@ -423,7 +391,7 @@ class HttpSpacesRepositoryOfflineTest {
                 return@MockEngine respond(refusalBody("not_found"), HttpStatusCode.NotFound)
             }
             val body = when (request.url.encodedPath) {
-                "/api/spaces" -> if (request.method == HttpMethod.Get) SPACES else """{"space":$SPACE}"""
+                "/api/spaces" -> SPACES
                 "/api/spaces/s1/members" -> members
                 "/api/space-invitations" -> OFFERS
                 else -> """{"ok":true}"""
@@ -489,9 +457,6 @@ class HttpSpacesRepositoryOfflineTest {
         reachable = false
 
         val writes = listOf(
-            repository.create("A"),
-            repository.update("s1", SpaceProfileChange(name = "A")),
-            repository.delete("s1", "A"),
             repository.invite("s1", "a@example.com", SpaceRole.EDITOR),
             repository.revoke("s1", "i1"),
             repository.changeRole("s1", "u2", SpaceRole.VIEWER),
@@ -513,9 +478,6 @@ class HttpSpacesRepositoryOfflineTest {
 
     @Test fun `no route of the spaces is a queued write`() {
         val writes = listOf(
-            HttpMethod.Post to "/api/spaces",
-            HttpMethod.Patch to "/api/spaces/s1",
-            HttpMethod.Delete to "/api/spaces/s1",
             HttpMethod.Post to "/api/spaces/s1/invitations",
             HttpMethod.Post to "/api/spaces/s1/invitations/i1/revoke",
             HttpMethod.Patch to "/api/spaces/s1/members/u2",

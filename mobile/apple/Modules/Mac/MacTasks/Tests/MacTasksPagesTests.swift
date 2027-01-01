@@ -19,32 +19,13 @@ final class MacTasksPagesTests: XCTestCase {
     }
 
     func testTheListOfASpaceIsNotOffered() {
-        XCTAssertEqual(TasksTab.offered, [.today, .planned, .all])
+        XCTAssertEqual(TasksTab.allCases, [.today, .planned, .all])
     }
 
     func testItCreatesTasksAndNothingElse() {
         let models = ScriptedScreenModelFactory()
         XCTAssertNotNil(MacTasksPages.quickCreate(.task(projectId: "p1"), models: models))
         XCTAssertNil(MacTasksPages.quickCreate(.project(parentId: nil), models: models))
-    }
-
-    func testAMemberWhoOnlyReadsIsOfferedNoNewTask() async throws {
-        for readOnly in [false, true] {
-            let models = ScriptedScreenModelFactory()
-            models.tasks = { _ in ScriptedTasksScreenModel(state: TasksState(phase: .content, readOnly: readOnly)) }
-            let context = MacPageContext(destination: .tasks(), placement: .tab)
-            let view = try XCTUnwrap(MacTasksPages.view(for: .tasks(), models: models))
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .titled, backing: .buffered,
-                defer: false
-            )
-            window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: view.environment(\.macPageContext, context))
-            window.orderFrontRegardless()
-            for _ in 0..<300 where context.commands.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertEqual(context.commands.contains { $0.id == "tasks.new" }, !readOnly, "readOnly \(readOnly)")
-            window.close()
-        }
     }
 
     func testAPageOfATenantAsksItsModelsAndNeverThePersonalOnes() async throws {

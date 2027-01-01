@@ -18,6 +18,8 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 private const val LOST_BUFFER = 16
+// Many items of a space may be told gone at once, and each is a name the app has to drop.
+private const val GONE_ITEMS_BUFFER = 1_024
 private const val FORBIDDEN_STATUS = 403
 private const val BINDING_READ_ONLY_CODE = "calendar_binding_read_only"
 private const val EVENT_LOCKED_CODE = "calendar_event_locked"
@@ -54,6 +56,9 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
 
     /** The id of each space of [lost] the person lost, not one whose shared project came back to them. */
     val gone: Flow<String> = mutableGone.asSharedFlow()
+
+    /** Each item of a space that the server says is gone ([AuthenticatedApi.goneItems]). */
+    val goneItems = MutableSharedFlow<SpaceItem>(extraBufferCapacity = GONE_ITEMS_BUFFER)
 
     // Written only under [lock]; read without it.
     private val epochs = AtomicReference<Map<String, Int>>(emptyMap())
@@ -130,7 +135,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
     /** The member's role in each active space by the list read last. */
     private var roles: Map<String, SpaceRole> = emptyMap()
 
-    private class Listing(val session: StoredSession, val active: Set<String>, val projects: Set<String>)
+    private class Listing(val session: StoredSession, val active: Set<String>)
 
     private var listing: Listing? = null
 
@@ -138,9 +143,6 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
 
     /** The ids of the active spaces by the list read last in this session, or `null` where none was read in it. */
     val active: Set<String>? get() = current?.active
-
-    /** The spaces of a shared project by the same list. */
-    val sharedProjectSpaces: Set<String>? get() = current?.projects
 
     /**
      * Reads the list and ends each space it no longer names, by what became of it: lost, returned, or left for the next
@@ -192,7 +194,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
                 // A space nothing was decided of is asked about again.
                 known = listed + fates.filter { it.second == Fate.Undecided }.map { it.first }
                 knownOf = account
-                listing = Listing(session, listed, named.ids.keys.toSet())
+                listing = Listing(session, listed)
                 roles = spaces.mapNotNull { space -> space.role.toRole()?.let { space.id to it } }.toMap()
                 fates.forEach { (space, fate) -> end(account, space, fate) }
             }
@@ -264,7 +266,7 @@ private sealed interface Fate {
     data class Returned(val to: String?, val itemId: String) : Fate
 }
 
-/** The root project of each space of a list of spaces that names one, by the id of the space: its id and its name. */
+/** The root project of each space of a list of spaces, by the id of the space: its id and its name. */
 private class ListedProjects(val ids: Map<String, String>, val names: Map<String, String>)
 
 private fun projectsOf(body: String): ListedProjects {

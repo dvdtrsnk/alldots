@@ -5,7 +5,7 @@ extension ItemDetailsScreen {
 
     /// A sheet or a question of this screen is over it.
     var isShowingSheet: Bool {
-        showingHistory || showingMembers || showingShare || showingInvitees || confirmingDelete || pendingChange != nil
+        showingHistory || showingMembers || showingInvitees || confirmingDelete || pendingChange != nil
     }
 
     /// Whether the sheet may not be replaced yet: something typed is unsent, or something is open over it.

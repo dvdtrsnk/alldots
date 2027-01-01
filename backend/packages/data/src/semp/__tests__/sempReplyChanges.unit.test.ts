@@ -100,6 +100,16 @@ describe("projectSempReplyChanges", () => {
     expect(project(events)).toEqual([]);
   });
 
+  it("makes no entry of a recorded change of an item that is not found when the turn ends", () => {
+    const edit = { properties: { name: { before: "Theirs", after: "Mine" } } };
+    const change = { databaseId: TASKS_DB, change: "updated", changedKeys: ["name"], before: { name: "Theirs" }, edit };
+    const edits = [UNKNOWN_ID, TASK_A].map((itemId) => ({ ...change, itemId }));
+    const events = played(patchOf("c1", UNKNOWN_ID), { details: { error: false, edits } });
+
+    expect(project(events)).toMatchObject([{ itemId: TASK_A, before: { name: "Theirs" } }]);
+    expect(project(events)).toHaveLength(1);
+  });
+
   it("lists a relation.set that could not be recorded under the property it names", () => {
     const events = played({
       toolCallId: "c1",

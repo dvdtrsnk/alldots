@@ -23,7 +23,7 @@ internal class CollectionUndo(
 ) {
 
     /** [before] holds the values the [changes] replaced, `null` for a property that had none. */
-    fun edited(
+    suspend fun edited(
         database: CollectionDatabase,
         itemId: String,
         before: Map<String, FieldValue?>,
@@ -37,18 +37,18 @@ internal class CollectionUndo(
     }
 
     /** One step that changed several items: [undone] and [redone] hold a write for each; none is no step. */
-    fun record(kind: UndoKind, undone: List<UndoWrite>, redone: List<UndoWrite>) {
+    suspend fun record(kind: UndoKind, undone: List<UndoWrite>, redone: List<UndoWrite>) {
         if (undone.isNotEmpty()) center.record(kind, undo = undone.inOrder(), redo = redone.inOrder())
     }
 
-    fun deleted(itemIds: List<String>) = record(
+    suspend fun deleted(itemIds: List<String>) = record(
         UndoKind.DELETE_ITEM,
         undone = itemIds.map { id -> { items.restore(id) } },
         redone = itemIds.map { id -> { writes.delete(id) } },
     )
 
     /** A project put under [after], or at the top for `null`, from under [before]. */
-    fun moved(projectId: String, before: String?, after: String?) {
+    suspend fun moved(projectId: String, before: String?, after: String?) {
         center.record(
             UndoKind.MOVE_ITEM,
             undo = move(projectId, before, from = after),
@@ -57,7 +57,7 @@ internal class CollectionUndo(
     }
 
     /** A choice of a property written as [after] over [before]; the schema is read again after either. */
-    fun choiceEdited(property: CollectionProperty, key: String, label: String?, color: String?, icon: String?) {
+    suspend fun choiceEdited(property: CollectionProperty, key: String, label: String?, color: String?, icon: String?) {
         val before = property.options.firstOrNull { it.key == key } ?: return
         val after = before.copy(
             label = label ?: before.label,
@@ -67,11 +67,11 @@ internal class CollectionUndo(
         center.record(UndoKind.EDIT_ITEM, undo = option(property, before), redo = option(property, after))
     }
 
-    fun deleted(itemId: String) {
+    suspend fun deleted(itemId: String) {
         center.record(UndoKind.DELETE_ITEM, undo = { items.restore(itemId) }, redo = { writes.delete(itemId) })
     }
 
-    fun created(itemId: String) {
+    suspend fun created(itemId: String) {
         center.record(UndoKind.ADD_ITEM, undo = { writes.delete(itemId) }, redo = { items.restore(itemId) })
     }
 

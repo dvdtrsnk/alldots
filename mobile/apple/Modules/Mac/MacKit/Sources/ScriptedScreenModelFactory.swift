@@ -318,12 +318,6 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
 // MARK: - Shared spaces
 extension ScriptedScreenModelFactory {
 
-    public func makeSpaces() -> any SpacesScreenModel { real.makeSpaces() }
-
-    public func makeSpaceSettings(spaceId: String) -> any SpaceSettingsScreenModel {
-        real.makeSpaceSettings(spaceId: spaceId)
-    }
-
     public func makeSpace(spaceId: String) -> any SpaceScreenModelFactory {
         space?(spaceId) ?? real.makeSpace(spaceId: spaceId)
     }

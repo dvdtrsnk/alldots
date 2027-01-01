@@ -40,6 +40,16 @@ import {
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
+import { endShare, shareWithEditor } from "../testSupport/projectReturnFixtures.js";
+import {
+  clearQueue,
+  newShareOwner,
+  runTransferStrictly,
+  type ShareOwner,
+} from "../testSupport/projectTransferFixtures.js";
+import { deleteAccountAsAdmin } from "../tenancy/deleteAccount.js";
+import { activateMembership, endMembership } from "../tenancy/membershipsStore.js";
+import { leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
 import { createSeriesOccurrence, startTaskSeries } from "../testSupport/taskSeriesFixtures.js";
 
 // Passthrough spy: the real adapter answers not-configured without APNS_* settings, so no network is used.
@@ -540,43 +550,43 @@ describe("enqueueRemindersResync and the reminders write hooks (issue gh-1879)",
   });
 });
 
-describe("the remindersResync handler (issue gh-1879)", () => {
-  interface Registration {
-    id: string;
-    deviceToken: string;
-  }
+interface Registration {
+  id: string;
+  deviceToken: string;
+}
 
+function sender(answers: Record<string, PushSendResult> = {}) {
+  const calls: Array<{ target: ApnsTarget; data: unknown }> = [];
+  const send: RemindersResyncSender = async (target, data) => {
+    calls.push({ target, data });
+    return answers[target.deviceToken] ?? { outcome: "delivered" };
+  };
+  return { send, calls };
+}
+
+async function register(
+  t: Pick<ResyncTenant, "tenantId" | "userId">,
+  platform: "ios" | "macos",
+  environment: "sandbox" | "production" = "sandbox",
+): Promise<Registration> {
+  const deviceToken = randomUUID();
+  const row = await runInTenant(t.tenantId, () =>
+    upsertApnsSubscription(dataPool, {
+      userId: t.userId,
+      sessionId: null,
+      platform,
+      deviceToken,
+      apnsEnvironment: environment,
+    }),
+  );
+  return { id: row.id, deviceToken };
+}
+
+describe("the remindersResync handler (issue gh-1879)", () => {
   interface PushedTenant extends ResyncTenant {
     ios: Registration[];
     macos: Registration;
     revokedIos: Registration;
-  }
-
-  function sender(answers: Record<string, PushSendResult> = {}) {
-    const calls: Array<{ target: ApnsTarget; data: unknown }> = [];
-    const send: RemindersResyncSender = async (target, data) => {
-      calls.push({ target, data });
-      return answers[target.deviceToken] ?? { outcome: "delivered" };
-    };
-    return { send, calls };
-  }
-
-  async function register(
-    t: ResyncTenant,
-    platform: "ios" | "macos",
-    environment: "sandbox" | "production" = "sandbox",
-  ): Promise<Registration> {
-    const deviceToken = randomUUID();
-    const row = await runInTenant(t.tenantId, () =>
-      upsertApnsSubscription(dataPool, {
-        userId: t.userId,
-        sessionId: null,
-        platform,
-        deviceToken,
-        apnsEnvironment: environment,
-      }),
-    );
-    return { id: row.id, deviceToken };
   }
 
   async function pushedTenant(): Promise<PushedTenant> {
@@ -874,5 +884,144 @@ describe("the reminders resync in a space", () => {
     const send = vi.fn<RemindersResyncSender>(async () => ({ outcome: "delivered" }));
     await runInTenant(space.tenantId, () => handleRemindersResyncTask(dataPool, { tenantId: space.tenantId }, send));
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the reminders resync of a former member", () => {
+  interface Person extends ShareOwner {
+    deviceToken: string;
+  }
+
+  interface Shared {
+    owner: Person;
+    member: Person;
+    bystander: Person;
+    spaceId: string;
+    projectId: string;
+  }
+
+  let shared: Shared;
+
+  async function withDevice(person: ShareOwner): Promise<Person> {
+    const { deviceToken } = await register(person, "ios");
+    return { ...person, deviceToken };
+  }
+
+  /** A shared project of the owner with two editors, each of the three with an iOS device. */
+  async function sharedProject(): Promise<Shared> {
+    const owner = await newShareOwner(adminPool, dataPool);
+    const projectId = await owner.world.newProject({ name: "Garden" });
+    const { spaceId, editor } = await shareWithEditor(adminPool, dataPool, owner, projectId);
+    const bystander = await newShareOwner(adminPool, dataPool);
+    await runInTenant(spaceId, () =>
+      withTransaction(dataPool, (client) => activateMembership(client, spaceId, bystander.userId, "editor")),
+    );
+    return {
+      owner: await withDevice(owner),
+      member: await withDevice(editor),
+      bystander: await withDevice(bystander),
+      spaceId,
+      projectId,
+    };
+  }
+
+  /** Runs every waiting resync job as the worker does; returns the device and the data of each push. */
+  async function drainResyncs(): Promise<[string, unknown][]> {
+    await adminPool.query("UPDATE graphile_worker._private_jobs SET run_at = now()");
+    const { send, calls } = sender();
+    await runOnce(
+      { pgPool: adminPool },
+      {
+        [CORE_TASK_NAMES.REMINDERS_RESYNC]: registerTask(CORE_TASK_NAMES.REMINDERS_RESYNC, (payload) =>
+          handleRemindersResyncTask(dataPool, payload, send),
+        ),
+      },
+    );
+    return calls.map((call) => [call.target.deviceToken, call.data]);
+  }
+
+  async function createDatedTask(): Promise<void> {
+    await runInSpace(shared.spaceId, { userId: shared.owner.userId, role: "owner" }, async () => {
+      const tasks = await withTransaction(dataPool, (client) =>
+        databasesStore.getDatabaseByModuleId(client, TASKS_MODULE_ID),
+      );
+      if (!tasks) throw new Error("The space has no Tasks database");
+      await createChokePoint(dataPool).createItem(
+        { databaseId: tasks.id, properties: { name: "Call", date: "2027-11-20", timeFrom: "10:00" } },
+        undefined,
+        undefined,
+        USER,
+      );
+    });
+  }
+
+  beforeEach(async () => {
+    await resetDatabase(adminPool);
+    shared = await sharedProject();
+    await clearQueue(adminPool);
+  });
+
+  it.each([
+    {
+      way: "the owner removes them",
+      end: () =>
+        runAsSystem("test", () =>
+          removeSpaceMember(dataPool, {
+            spaceId: shared.spaceId,
+            actorUserId: shared.owner.userId,
+            memberUserId: shared.member.userId,
+          }),
+        ),
+    },
+    {
+      way: "they leave",
+      end: () => runAsSystem("test", () => leaveSpace(dataPool, shared.spaceId, shared.member.userId)),
+    },
+  ])("wakes only the former member's device once when $way", async ({ end }) => {
+    await end();
+
+    expect(await drainResyncs()).toEqual([[shared.member.deviceToken, { kind: "remindersResync" }]]);
+
+    await createDatedTask();
+    const later = (await drainResyncs()).map(([deviceToken]) => deviceToken);
+    expect(later.sort()).toEqual([shared.owner.deviceToken, shared.bystander.deviceToken].sort());
+  });
+
+  it("wakes each member's device once when the sharing ends", async () => {
+    const transfer = await endShare(dataPool, shared.owner, shared.projectId);
+    await runTransferStrictly(dataPool, transfer.id);
+
+    const pushes = await drainResyncs();
+
+    for (const person of [shared.member, shared.bystander]) {
+      expect(pushes.filter(([deviceToken]) => deviceToken === person.deviceToken)).toEqual([
+        [person.deviceToken, { kind: "remindersResync" }],
+      ]);
+    }
+  });
+
+  it("sends nothing to a member whose account is deleted", async () => {
+    await runAsSystem("test", () =>
+      deleteAccountAsAdmin(dataPool, { actorUserId: shared.owner.userId, targetUserId: shared.member.userId }),
+    );
+
+    const woken = (await drainResyncs()).map(([deviceToken]) => deviceToken);
+
+    expect(woken).not.toContain(shared.member.deviceToken);
+  });
+
+  it("queues no resync when the removal rolls back", async () => {
+    const failure = new Error("rolled back");
+
+    await expect(
+      runInTenant(shared.spaceId, () =>
+        withTransaction(dataPool, async (client) => {
+          await endMembership(client, shared.spaceId, shared.member.userId, "removed");
+          throw failure;
+        }),
+      ),
+    ).rejects.toBe(failure);
+
+    expect(await resyncJobs()).toEqual([]);
   });
 });

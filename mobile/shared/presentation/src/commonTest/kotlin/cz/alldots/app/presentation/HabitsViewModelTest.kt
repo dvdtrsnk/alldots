@@ -48,6 +48,7 @@ private class FakeHabits(private val answers: MutableList<RepositoryResult<Habit
     var loads = 0
 
     override suspend fun load(days: Int): RepositoryResult<Habits> {
+        heldBack()?.let { return it }
         loads += 1
         val answer = answers.let { if (it.size > 1) it.removeAt(0) else it.first() } ?: error("unexpected")
         gates.removeFirstOrNull()?.await()
@@ -55,18 +56,21 @@ private class FakeHabits(private val answers: MutableList<RepositoryResult<Habit
     }
 
     override suspend fun complete(seriesId: String, day: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "complete $seriesId $day"
         writeError?.let { throw it }
         return writeResult
     }
 
     override suspend fun setTracked(seriesId: String, tracked: Boolean): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "tracked $seriesId $tracked"
         writeError?.let { throw it }
         return writeResult
     }
 
-    override suspend fun isTracked(seriesId: String): RepositoryResult<Boolean> = RepositoryResult.Content(true)
+    override suspend fun isTracked(seriesId: String): RepositoryResult<Boolean> =
+        heldBack() ?: RepositoryResult.Content(true)
 }
 
 private fun content(vararg habits: Habit) = RepositoryResult.Content(Habits("2026-10-16", habits.toList()))

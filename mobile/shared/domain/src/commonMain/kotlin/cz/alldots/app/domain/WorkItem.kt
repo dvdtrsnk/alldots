@@ -53,8 +53,6 @@ data class WorkItem(
     val files: List<EntityRef> = emptyList(),
     val hostEvents: List<EntityRef> = emptyList(),
     val company: EntityRef? = null,
-    /** An event on a calendar of an internet account that takes changes, which is what can move into a space. */
-    val onWritableAccountCalendar: Boolean = false,
     val projectLink: ValueLink? = null,
     val peopleLink: ValueLink? = null,
     val trail: TaskTrail? = null,
@@ -91,7 +89,7 @@ data class WorkItem(
     val calendarLock: EventLock? = null,
 ) {
     /** An occurrence the calendar projects but the server has not stored, named `series@YYYY-MM-DD`. */
-    val isUnstoredOccurrence: Boolean get() = '@' in id
+    val isUnstoredOccurrence: Boolean get() = isUnstoredOccurrenceId(id)
 
     /** The event that carries the rule of this event's series: the series itself or the one it is an occurrence of. */
     val seriesEventId: String?
@@ -306,3 +304,6 @@ data class NewTask(
  */
 fun assigneesOfNew(chosen: List<String>?, tenant: Tenant, me: String?): List<String> =
     chosen ?: listOfNotNull(me.takeIf { tenant != Tenant.Personal })
+
+/** Whether [id] names an occurrence the calendar projects but the server has not stored, `series@YYYY-MM-DD`. */
+fun isUnstoredOccurrenceId(id: String): Boolean = '@' in id

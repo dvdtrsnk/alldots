@@ -126,7 +126,7 @@ internal class FakeSyncServer(val port: Int) {
     @Volatile var connectStallMillis = 0L
     val connectsAsked = Channel<String>(Channel.UNLIMITED)
 
-    /** The root project of each space that names one, and the member's role in it, `editor` without one. */
+    /** The root project of each space a test names one for, and the member's role in it, `editor` without one. */
     val spaceProjects = ConcurrentHashMap<String, String>()
     val spaceRoles = ConcurrentHashMap<String, String>()
 
@@ -138,6 +138,9 @@ internal class FakeSyncServer(val port: Int) {
 
     /** The spaces whose shared project came back to the person: a read of an item of one of them answers `410`. */
     val returned = ConcurrentHashMap.newKeySet<String>()
+
+    /** What a read of the item of a space with this id answers, in place of the answers above. */
+    val itemStatuses = ConcurrentHashMap<String, HttpStatusCode>()
 
     /** Answers every write of an item and of a page with a server error. */
     @Volatile var writesDown = false
@@ -243,20 +246,25 @@ internal class FakeSyncServer(val port: Int) {
 
     /** The space as the list and the connect answer of it name it. */
     fun spaceJson(id: String): String {
-        val project = spaceProjects[id]?.let { ""","project":{"id":"$it","name":"S"}""" }.orEmpty()
+        val project = spaceProjects[id] ?: "project-$id"
         val role = spaceRoles[id] ?: "editor"
-        return """{"id":"$id","role":"$role","timezone":"UTC","name":"S","locale":"en"$project}"""
+        return """{"id":"$id","role":"$role","timezone":"UTC","name":"S","locale":"en",""" +
+            """"project":{"id":"$project","name":"S"}}"""
     }
 
     private fun Routing.spaceRoutes() {
         get("/api/spaces/{space}/api/items/{item}") {
             val space = call.parameters["space"].orEmpty()
             if (itemStallMillis > 0) delay(itemStallMillis)
+            itemStatuses[call.parameters["item"]]?.let { status ->
+                return@get call.respondText("{}", ContentType.Application.Json, status)
+            }
             if (space !in returned) return@get call.respond(HttpStatusCode.NotFound)
             val item = "10000000-0000-4000-8000-000000000001"
             val body = """{"error":{"code":"item_moved","details":{"itemId":"$item","spaceId":null}}}"""
             call.respondText(body, ContentType.Application.Json, HttpStatusCode.Gone)
         }
+        get("/api/items/{item}") { call.respondText("{}", ContentType.Application.Json) }
         pageRoute("")
         pageRoute("/api/spaces/{space}")
         get("/api/spaces") {

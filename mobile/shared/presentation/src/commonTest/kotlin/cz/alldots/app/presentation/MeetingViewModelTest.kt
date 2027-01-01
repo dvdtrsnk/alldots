@@ -88,26 +88,31 @@ private class ScriptedMeeting(
     val writes = mutableListOf<String>()
 
     override suspend fun page(ref: String): RepositoryResult<String> {
+        heldBack()?.let { return it }
         pageRefs += ref
         return pageCalls?.next() ?: RepositoryResult.Content(ref)
     }
 
     override suspend fun tasks(eventId: String): RepositoryResult<List<MeetingTask>> {
+        heldBack()?.let { return it }
         taskReads += eventId
         return taskCalls.next()
     }
 
     override suspend fun suggestions(eventId: String): RepositoryResult<List<MeetingSuggestion>> {
+        heldBack()?.let { return it }
         suggestionReads += eventId
         return RepositoryResult.Content(SUGGESTIONS)
     }
 
     override suspend fun addTask(eventId: String, title: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "add:$eventId:$title"
         return write()
     }
 
     override suspend fun setDone(taskId: String, done: Boolean): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "done:$taskId:$done"
         return write()
     }
@@ -143,6 +148,7 @@ private class SuggestionTasks(private val write: ScriptedStep<Unit>) : Transcrip
     override suspend fun note(transcriptId: String, actionItemId: Int, noted: Boolean) = error("not used")
 
     override suspend fun addTask(transcriptId: String, actionItemId: Int): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "task:$transcriptId:$actionItemId"
         return write()
     }
@@ -451,19 +457,21 @@ class MeetingViewModelTest : MainDispatcherTest() {
         val s = setup(meeting = ScriptedMeeting(write = { answer }))
         runCurrent()
         s.vm.onAction(MeetingAction.AddTask(" Book room "))
+        assertTrue(s.vm.state.value.working)
         runCurrent()
+        assertFalse(s.vm.state.value.working)
         assertEquals("Book room", s.vm.state.value.refusedTask)
         answer = RepositoryResult.Content(Unit)
         s.vm.onAction(MeetingAction.AddTask("Book room"))
         assertNull(s.vm.state.value.refusedTask)
         runCurrent()
+        assertFalse(s.vm.state.value.working)
         assertNull(s.vm.state.value.refusedTask)
         s.vm.close()
     }
 
     @Test fun `a write whose reread fails keeps the page and reports the failure`() = runTest(dispatcher) {
-        val s =
-            setup(events = listOf({ RepositoryResult.Content(EVENT) }, { RepositoryResult.Failure(UNREADABLE) }))
+        val s = setup(events = listOf({ RepositoryResult.Content(EVENT) }, { RepositoryResult.Failure(UNREADABLE) }))
         runCurrent()
         s.vm.onAction(MeetingAction.AddTask("x"))
         runCurrent()

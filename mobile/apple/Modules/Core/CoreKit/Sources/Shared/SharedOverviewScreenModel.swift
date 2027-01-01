@@ -88,8 +88,6 @@ extension SharedOverviewScreenModel {
             financeEnabled: state.financeEnabled,
             habitsEnabled: state.habitsEnabled,
             appBlockingEnabled: state.appBlockingEnabled,
-            spaces: state.spaces.map { OverviewSpace(id: $0.id, name: $0.name) },
-            inSpace: state.inSpace,
             unavailableProjects: state.unavailableProjects
         )
     }
@@ -113,7 +111,6 @@ extension SharedOverviewScreenModel {
         case .appBlocking: .appBlocking
         case .profile: .profile
         case .allProjects: .allProjects
-        case .space(let space): .space(id: space.spaceId)
         case .project(let project): .project(id: project.id, spaceId: project.spaceId)
         case .collection(let collection):
             .collection(ownerModuleId: collection.ownerModuleId, databaseId: collection.databaseId)
@@ -131,7 +128,6 @@ extension SharedOverviewScreenModel {
         case .appBlocking: SharedSDK.OverviewTargetAppBlocking.shared
         case .profile: SharedSDK.OverviewTargetProfile.shared
         case .allProjects: SharedSDK.OverviewTargetAllProjects.shared
-        case .space(let id): SharedSDK.OverviewTargetSpace(spaceId: id)
         case .project(let id, let spaceId): SharedSDK.OverviewTargetProject(id: id, spaceId: spaceId)
         case .collection(let ownerModuleId, let databaseId):
             SharedSDK.OverviewTargetCollection(ownerModuleId: ownerModuleId, databaseId: databaseId)

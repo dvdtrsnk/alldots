@@ -273,6 +273,24 @@ class MailThreadLinksTest : MailThreadSpaceFixture() {
         vm.close()
     }
 
+    @Test fun `a linked subproject missing from the tree is gone only when its space answered`() =
+        runTest(dispatcher) {
+            val space = Tenant.Space("s1")
+            val root = ProjectNode("p0", "Rodina", null, tenant = space, shared = true)
+            val remembered = ProjectNode("c2", "Dílna", "p0", tenant = space)
+            listOf(
+                Triple(listOf(root), setOf<Tenant>(space), MailSpaceProjectPhase.ERROR),
+                Triple(listOf(root, remembered), setOf<Tenant>(space), MailSpaceProjectPhase.ERROR),
+                Triple(listOf(root, remembered), emptySet<Tenant>(), MailSpaceProjectPhase.UNAVAILABLE),
+            ).forEach { (nodes, unanswered, phase) ->
+                catalog.tree = RepositoryResult.Content(ProjectTree.of(nodes, emptySet(), unanswered))
+                val vm = open(linked)
+
+                assertEquals(phase, vm.link?.phase, "$nodes $unanswered")
+                vm.close()
+            }
+        }
+
     @Test fun `a link of a space that is shared with the person no more is gone`() = runTest(dispatcher) {
         catalog.tree = RepositoryResult.Content(ProjectTree.of(emptyList()))
         projects.listed = emptyList()

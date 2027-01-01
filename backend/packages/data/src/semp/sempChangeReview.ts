@@ -2,10 +2,11 @@
  * What one reply changed in one item, drawn on demand, and the undo of everything a reply changed. Both read the
  * entries stored on the message and reach a shared project as the member the person is now.
  */
+import { DateTime } from "luxon";
 import type { Pool, PoolClient } from "pg";
 import { readPageBlocks } from "@alldots/block-model";
 import { resolveCatalogLabel } from "@alldots/module-registry";
-import type { SempChangeReview, SempRevertResult } from "@alldots/shared";
+import type { SempCreatedState, SempChangeReview, SempRevertResult } from "@alldots/shared";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { getDatabase } from "../chokePoint/databasesStore.js";
 import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
@@ -23,10 +24,11 @@ import {
   type ResolvedProperty,
 } from "../manifest/catalogResolution.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
+import { getSystemTimezone } from "../systemSettings.js";
 import type { PropertyRow } from "../types.js";
 import { inProjectTenant, listProjectTenants } from "./chatReach.js";
 import { parseStoredChanges } from "./sempChangeHistory.js";
-import { isChangedSince, revertSempChange } from "./sempChangeRevert.js";
+import { revertSempChange, type SempCameAlong, type SempRevertContext } from "./sempChangeRevert.js";
 import type { SempReplyChange } from "./sempReplyChanges.js";
 import { getSempCatalogs } from "./sempReplyErrors.js";
 import { buildReviewSegments, type SempReviewSegment } from "./sempReviewSegments.js";
@@ -75,11 +77,25 @@ async function inEntryTenant<T>(
   }
 }
 
-function displayDate(value: string, locale: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
-  return new Intl.DateTimeFormat(toManifestLocale(locale), { dateStyle: "medium", timeZone: "UTC" }).format(
-    new Date(value),
-  );
+/** A day, or a day and time with an offset, which names one instant. */
+const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const INSTANT = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
+
+/** How the person reads a date: their language and time zone. */
+interface Reader {
+  locale: string;
+  timezone: string;
+}
+
+function displayDate(value: string, { locale, timezone }: Reader): string {
+  const day = PLAIN_DAY.test(value);
+  if (!day && !INSTANT.test(value)) return value;
+  const date = DateTime.fromISO(value.replace(" ", "T"), { zone: "utc" });
+  if (!date.isValid) return value;
+  return new Intl.DateTimeFormat(toManifestLocale(locale), {
+    dateStyle: "medium",
+    ...(day ? { timeZone: "UTC" } : { timeStyle: "short", timeZone: timezone }),
+  }).format(date.toJSDate());
 }
 
 interface BooleanLabels {
@@ -97,7 +113,7 @@ async function booleanLabels(locale: string): Promise<BooleanLabels> {
 function displayValue(
   value: unknown,
   property: ResolvedProperty | undefined,
-  locale: string,
+  reader: Reader,
   labelsOfBoolean: BooleanLabels,
 ): string | null {
   if (value === null || value === undefined || value === "") return null;
@@ -105,7 +121,7 @@ function displayValue(
   const labels = new Map(property?.options?.map((option) => [option.key, option.label]));
   const text = (entry: unknown): string => {
     if (typeof entry !== "string") return JSON.stringify(entry);
-    return property?.type === "date" ? displayDate(entry, locale) : (labels.get(entry) ?? entry);
+    return property?.type === "date" ? displayDate(entry, reader) : (labels.get(entry) ?? entry);
   };
   if (Array.isArray(value)) return value.length === 0 ? null : value.map(text).join(", ");
   return text(value);
@@ -193,7 +209,7 @@ async function readReview(
   client: PoolClient,
   resolver: CatalogResolver,
   entry: SempReplyChange,
-  locale: string,
+  reader: Reader,
 ): Promise<SempChangeReview> {
   const notFound = () => new NotFoundError("Change not found");
   const hidden = await listAppModuleHiddenItemIds(client, [entry.itemId], { lock: "" });
@@ -203,10 +219,10 @@ async function readReview(
   if (await isSensitiveItemContent(client, item.id)) throw notFound();
   const database = await getDatabase(client, item.databaseId);
   const definitions = await listPropertiesByDatabase(client, item.databaseId);
-  const byKey = await resolvedProperties(client, resolver, item.databaseId, locale);
+  const byKey = await resolvedProperties(client, resolver, item.databaseId, reader.locale);
   const title = titleOf(item.properties, definitions);
   const titleKey = definitions.find((property) => property.type === "title")?.key;
-  const booleans = await booleanLabels(locale);
+  const booleans = await booleanLabels(reader.locale);
   const values =
     entry.change === "created"
       ? entry.changedKeys.map((key) => [key, { before: null, after: item.properties[key] }] as const)
@@ -218,8 +234,8 @@ async function readReview(
     const row = {
       key,
       label: property?.name ?? key,
-      before: displayValue(before, property, locale, booleans),
-      after: displayValue(after, property, locale, booleans),
+      before: displayValue(before, property, reader, booleans),
+      after: displayValue(after, property, reader, booleans),
     };
     return row.before === null && row.after === null ? [] : [row];
   });
@@ -232,7 +248,7 @@ async function readReview(
     change: entry.change === "revised" ? "updated" : entry.change,
     revertible: entry.revertedAt === undefined && entry.edit?.irreversible !== true,
     revertedAt: entry.revertedAt ?? null,
-    properties: [...properties, ...(await relationRows(client, resolver, entry, locale))],
+    properties: [...properties, ...(await relationRows(client, resolver, entry, reader.locale))],
     segments: await readSegments(client, entry),
   };
 }
@@ -243,43 +259,101 @@ export async function readSempChangeReview(
   messageId: string,
   itemId: string,
 ): Promise<SempChangeReview> {
-  const message = await withTransaction(pool, (client) => readMessage(client, messageId, false));
+  // Read in the person's own tenant: a change in a shared project is still shown in their language and time zone.
+  const { message, timezone } = await withTransaction(pool, async (client) => ({
+    message: await readMessage(client, messageId, false),
+    timezone: await getSystemTimezone(client),
+  }));
   const entry = parseStoredChanges(message.changes).find((change) => change.itemId === itemId);
   if (!entry?.edit) throw new NotFoundError("Change not found");
   const resolver = await getCatalogResolver();
   const review = await inEntryTenant(pool, userId, entry.spaceId, false, () =>
-    withTransaction(pool, (client) => readReview(client, resolver, entry, message.locale)),
+    withTransaction(pool, (client) => readReview(client, resolver, entry, { locale: message.locale, timezone })),
   );
   if (!review) throw new NotFoundError("Change not found");
   return review;
 }
 
-type Outcome = "reverted" | "changedSince" | "notRevertible" | "refused";
+type Outcome = "reverted" | "cameAlong" | "inTrash" | "changedSince" | "notRevertible" | "refused";
 
 /** A refused write rolls back its own entry only, so the other entries of the reply are still undone. */
 async function revertInSavepoint(
   client: PoolClient,
   entry: SempReplyChange,
-  userId: string,
-  linkedByReply: ReadonlySet<string>,
+  context: SempRevertContext,
 ): Promise<Outcome> {
   const { edit } = entry;
   if (!edit || edit.irreversible) return "notRevertible";
   try {
-    const complete = await withSavepoint(client, () =>
-      revertSempChange(
-        client,
-        { ...entry, edit },
-        { writer: { writerKind: "user", onBehalfOfUserId: userId }, userId, linkedByReply },
-      ),
-    );
+    const complete = await withSavepoint(client, () => revertSempChange(client, { ...entry, edit }, context));
+    // An item that moved or was deleted for good is left unmarked, for nothing of the change was undone.
+    if (complete === "gone") return "refused";
+    if (complete === "cameAlong" || complete === "inTrash") return complete;
     return complete ? "reverted" : "changedSince";
   } catch (error) {
     if (!(error instanceof ChokePointError)) throw error;
-    if (error instanceof ForbiddenError) return "refused";
-    // What the person changed since stays so; any other refusal leaves the entry to be undone later.
-    return isChangedSince(error) ? "changedSince" : "notRevertible";
+    // The savepoint took back all of the entry's writes, so it is left unmarked and can be undone later.
+    return "refused";
   }
+}
+
+/** What came along with a write first, then the state each created or restored item's own entry ends with. */
+function broughtByReply(entries: readonly SempReplyChange[]): Map<string, SempCreatedState | null> {
+  const states = new Map<string, SempCreatedState | null>();
+  for (const entry of entries) {
+    for (const { itemId, state } of entry.edit?.created?.brought ?? []) states.set(itemId, state ?? null);
+  }
+  for (const { itemId, change, edit } of entries) {
+    if (change !== "created" && change !== "restored") continue;
+    if (!edit || edit.irreversible) states.set(itemId, null);
+    else if (edit.created) states.set(itemId, edit.created);
+  }
+  return states;
+}
+
+/** What came along with the created or restored items, as it was then. */
+function cameAlong(entries: readonly SempReplyChange[]): Map<string, SempCameAlong> {
+  return new Map(
+    entries.flatMap(({ change, edit }) =>
+      (edit?.created?.brought ?? []).map(
+        ({ itemId, state }) => [itemId, { state: state ?? null, copied: change === "created" }] as const,
+      ),
+    ),
+  );
+}
+
+/**
+ * The order of an undo: backwards, but what the reply wrote in items that came along with another one first, so that
+ * they hold what they came with when the undo of that other one looks at them. One with links keeps its place, as the
+ * order of links across items matters.
+ */
+function undoOrder(entries: readonly SempReplyChange[]): SempReplyChange[] {
+  const along = cameAlong(entries);
+  const isFirst = ({ itemId, change, edit }: SempReplyChange) =>
+    change === "updated" && along.has(itemId) && edit?.relations === undefined;
+  const backwards = [...entries].reverse();
+  return [...backwards.filter(isFirst), ...backwards.filter((entry) => !isFirst(entry))];
+}
+
+/** Whether the item came along with one whose undo is done. */
+function cameWithUndone(entries: readonly SempReplyChange[], { itemId, spaceId }: SempReplyChange): boolean {
+  return entries.some(
+    (other) =>
+      other.spaceId === spaceId &&
+      other.revertedAt !== undefined &&
+      other.revertConflict === undefined &&
+      other.edit?.created?.brought?.some((item) => item.itemId === itemId),
+  );
+}
+
+/** Whether the item of an entry is in the trash now. */
+async function isInTrash(pool: Pool, home: PoolClient, entry: SempReplyChange, userId: string): Promise<boolean> {
+  const read = async (client: PoolClient) => {
+    const [item] = await getItemsByIdsIncludingDeleted(client, [entry.itemId]);
+    return item !== undefined && item.deletedAt !== null;
+  };
+  if (entry.spaceId === undefined) return withSavepoint(home, () => read(home));
+  return (await inEntryTenant(pool, userId, entry.spaceId, false, () => withTransaction(pool, read))) ?? false;
 }
 
 async function revertEntry(
@@ -289,14 +363,26 @@ async function revertEntry(
   userId: string,
   entries: readonly SempReplyChange[],
 ): Promise<Outcome> {
-  const linkedByReply = new Set(
-    entries
-      .filter((other) => other.edit?.relations?.some((link) => link.op === "put" && link.targetItemId === entry.itemId))
-      .map((other) => other.itemId),
-  );
-  if (entry.spaceId === undefined) return revertInSavepoint(home, entry, userId, linkedByReply);
+  const context: SempRevertContext = {
+    writer: { writerKind: "user", onBehalfOfUserId: userId },
+    userId,
+    linkedByReply: (itemId) =>
+      new Set(
+        entries
+          .filter((other) => other.edit?.relations?.some((link) => link.op === "put" && link.targetItemId === itemId))
+          .map((other) => other.itemId),
+      ),
+    madeByReply: new Map(
+      entries
+        .filter(({ change, spaceId }) => (change === "created" || change === "restored") && spaceId === entry.spaceId)
+        .map((other) => [other.itemId, other]),
+    ),
+    broughtByReply: broughtByReply(entries.filter((other) => other.spaceId === entry.spaceId)),
+    cameAlong: cameAlong(entries.filter((other) => other.spaceId === entry.spaceId)),
+  };
+  if (entry.spaceId === undefined) return revertInSavepoint(home, entry, context);
   const outcome = await inEntryTenant(pool, userId, entry.spaceId, true, () =>
-    withTransaction(pool, (client) => revertInSavepoint(client, entry, userId, linkedByReply)),
+    withTransaction(pool, (client) => revertInSavepoint(client, entry, context)),
   );
   // No outcome means the person may not write in the entry's project.
   return outcome ?? "refused";
@@ -313,7 +399,8 @@ function resultOf(entries: readonly SempReplyChange[], fallback: string): SempRe
 }
 
 /**
- * Undoes everything the reply changed, in reverse order. The message row lock makes a repeated or concurrent call find
+ * Undoes everything the reply changed: backwards, but for what `undoOrder` puts first and for what is found in the trash,
+ * which is tried again at the end. The message row lock makes a repeated or concurrent call find
  * the entries already marked and answer what the first one did. An entry with no inverse is reported and left unmarked.
  * A failure part way keeps the marks of what was undone before it, some of it committed in a shared project, and then
  * fails the call.
@@ -327,7 +414,9 @@ export async function revertSempReply(pool: Pool, userId: string, messageId: str
     const revertedAt = new Date().toISOString();
     const skipped: SempRevertResult["conflicts"] = [];
     let wrote = false;
-    for (const entry of [...entries].reverse()) {
+    const order = undoOrder(entries);
+    const inTrash = new Set<SempReplyChange>();
+    for (const entry of order) {
       if (entry.revertedAt !== undefined) continue;
       let outcome: Outcome;
       try {
@@ -340,9 +429,28 @@ export async function revertSempReply(pool: Pool, userId: string, messageId: str
         skipped.push({ itemId: entry.itemId, reason: outcome });
         continue;
       }
+      if (outcome === "inTrash" && !inTrash.has(entry)) {
+        // The undo of the deletion that took it there comes later and may bring it back, also what the reply made.
+        inTrash.add(entry);
+        order.push(entry);
+        continue;
+      }
       wrote = true;
       entry.revertedAt = revertedAt;
-      if (outcome === "changedSince") entry.revertConflict = "changedSince";
+      const undone = outcome === "reverted" || (outcome === "inTrash" && entry.change !== "updated");
+      if (!undone) entry.revertConflict = "changedSince";
+    }
+    // What came along was in the trash or not there before the reply, so it is undone once it is in the trash. That can
+    // take a later call, when the undo of the item it came with was refused in an earlier one.
+    for (const entry of entries) {
+      if (failure || entry.revertConflict === undefined || !cameWithUndone(entries, entry)) continue;
+      try {
+        if (!(await isInTrash(pool, client, entry, userId))) continue;
+        delete entry.revertConflict;
+        wrote = true;
+      } catch (error) {
+        failure = { error };
+      }
     }
     if (wrote) {
       const updated = await client.query(

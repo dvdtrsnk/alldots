@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.ProjectMailRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,9 +20,10 @@ class ProjectMailViewModelFactory(
     private val readOnly: StateFlow<Boolean>,
     private val changes: Flow<Unit>,
     private val lost: Flow<Unit>,
+    private val lastingIds: LastingIds = LastingIds.Unchanged,
 ) {
     fun projectMailViewModel(projectId: String): ProjectMailViewModel =
-        ProjectMailViewModel(projectId, spaceId, mail, currentUserId, changes, lost)
+        ProjectMailViewModel(projectId, spaceId, mail, currentUserId, changes, lost, lastingIds)
 
     fun projectMailThreadViewModel(threadId: String, showsHtml: Boolean): ProjectMailThreadViewModel =
         ProjectMailThreadViewModel(

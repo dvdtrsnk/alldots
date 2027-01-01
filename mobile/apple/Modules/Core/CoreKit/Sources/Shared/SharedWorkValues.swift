@@ -203,7 +203,6 @@ extension TasksTab {
         case .today: self = .today
         case .planned: self = .planned
         case .all: self = .all
-        case .assignedToMe: self = .assignedToMe
         }
     }
 
@@ -212,7 +211,6 @@ extension TasksTab {
         case .today: .today
         case .planned: .planned
         case .all: .all
-        case .assignedToMe: .assignedToMe
         }
     }
 }

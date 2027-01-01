@@ -36,6 +36,44 @@ async function projectDefinitionId(client: PoolClient): Promise<string | null> {
   return definition?.id ?? null;
 }
 
+/** The messages of these `Message-ID`s in live mailbox-less threads, with what makes a message the same one. */
+export async function listMailboxlessMessages(
+  client: PoolClient,
+  messageIds: readonly string[],
+): Promise<
+  { threadId: string; threadItemId: string; messageId: string; sender: string | null; date: string | null }[]
+> {
+  const { rows } = await client.query(
+    `SELECT t.id AS thread_id, t.item_id AS thread_item_id, held.message_id,
+            held.envelope->'from'->>'address' AS sender, NULLIF(e.properties->>'date', '') AS date
+       FROM mail_message_meta held
+       JOIN items e ON e.tenant_id = held.tenant_id AND e.id = held.item_id
+       JOIN mail_threads t ON t.tenant_id = held.tenant_id AND t.id = held.thread_id
+       JOIN items i ON i.tenant_id = t.tenant_id AND i.id = t.item_id AND i.deleted_at IS NULL
+      WHERE held.tenant_id = app_tenant_default() AND held.message_id = ANY($1::text[]) AND ${MAILBOXLESS_SQL}
+      ORDER BY t.id`,
+    [[...messageIds]],
+  );
+  return rows.map((raw) => {
+    const row = z
+      .object({
+        thread_id: z.uuid(),
+        thread_item_id: z.uuid(),
+        message_id: z.string(),
+        sender: z.string().nullable(),
+        date: z.string().nullable(),
+      })
+      .parse(raw);
+    return {
+      threadId: row.thread_id,
+      threadItemId: row.thread_item_id,
+      messageId: row.message_id,
+      sender: row.sender,
+      date: row.date,
+    };
+  });
+}
+
 interface MailboxlessThread {
   threadItemId: string;
   emailIds: string[];

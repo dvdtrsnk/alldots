@@ -195,13 +195,12 @@ private extension SharedDebugAlarmTests {
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
             wakeStorage: DefaultsWakeStorage(defaults: defaults),
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
-            dataDirectory: nil,
-            offersSpaces: true
+            dataDirectory: nil
         )
         let home = SharedSDK.HomeSDK(
             sessionStorage: SharedSDK.InMemorySessionStorage(),
             device: DeviceIdentity.current(),
-            recorder: SharedSDK.UnavailableAudioRecorder(),
+            microphone: SharedSDK.Microphone(device: SharedSDK.UnavailableAudioRecorder()),
             player: SharedSDK.UnavailableAudioPlayer(),
             pushSubscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
             cacheDirectory: nil,
@@ -210,8 +209,7 @@ private extension SharedDebugAlarmTests {
             sleepAlarms: push.sleepAlarms,
             debugAlarms: push.debugAlarms,
             serverEnvironments: SharedSDK.InMemoryServerEnvironmentStorage(),
-            previewServerUrl: nil,
-            offersSpaces: true
+            previewServerUrl: nil
         )
         return SharedDebugAlarmScreenModel(home.debugAlarmViewModel())
     }

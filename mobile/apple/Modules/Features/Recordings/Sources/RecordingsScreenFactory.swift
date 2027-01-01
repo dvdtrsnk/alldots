@@ -27,17 +27,20 @@ public enum RecordingsScreenFactory {
         TranscriptScreen(viewModel: TranscriptViewModel(model: makeModel(), router: router))
     }
 
-    /// The page of an event, with the recorder of a recording that belongs to it. `pageRefused` runs once, when the
-    /// server refuses the member the page of the event of a shared space.
+    /// The page of an event, with the recorder of a recording that belongs to it, which `leaving`, the question of the
+    /// sheet around the page, follows. `pageRefused` runs once, when the server refuses the member the page of the
+    /// event of a shared space.
     public static func meeting(
         makeModel: @escaping @MainActor () -> any MeetingScreenModel,
         makeRecorder: @escaping @MainActor () -> any RecorderScreenModel,
         router: any RecordingsRouting,
+        leaving: RecordingLeaveQuestion,
         pageRefused: @escaping @MainActor () -> Void
     ) -> some View {
         MeetingScreen(
             viewModel: MeetingViewModel(model: makeModel(), router: router, pageRefused: pageRefused),
-            recorder: RecorderViewModel(model: makeRecorder())
+            recorder: RecorderViewModel(model: makeRecorder()),
+            leaving: leaving
         )
     }
 }

@@ -62,13 +62,22 @@ class SempReviewViewModel internal constructor(
     reverts: SempReverts,
 ) : ScreenViewModel<SempReviewState, SempReviewAction, Nothing>(SempReviewState()) {
 
-    private val retries = MutableStateFlow(0)
+    /** Counts what asks for the marked review to be read again: a retry, and an undo that overtook the read. */
+    private val rereads = MutableStateFlow(0)
+
+    /** The undo that left the marked item partly as it is, kept while its reply and item stay marked. */
+    private var takenBack: TakenBack? = null
+
+    override val lifelong: (SempReviewState) -> SempReviewState
+        get() = { state ->
+            takenBack?.let { state.copy(reverted = true, canRevert = false, conflicts = it.conflicts) } ?: state
+        }
 
     init {
         viewModelScope.launch {
-            // One pipeline for the first read and every retry: a newer one, or other marks, cancels the one in flight.
+            // One pipeline for the first read and every reread: a newer one, or other marks, cancels the one in flight.
             val marked = marks.current.distinctUntilChangedBy { it?.messageId to it?.itemId }
-            combine(marked, retries) { shown, _ -> shown }.collectLatest { load(it) }
+            combine(marked, rereads) { shown, _ -> shown }.collectLatest { load(it) }
         }
         viewModelScope.launch {
             reverts.notices.collect { notice -> marks.current.value?.let { took(notice, it) } }
@@ -78,7 +87,7 @@ class SempReviewViewModel internal constructor(
     override fun onAction(action: SempReviewAction) {
         if (isClosed) return
         when (action) {
-            SempReviewAction.Retry -> retries.update { it + 1 }
+            SempReviewAction.Retry -> rereads.update { it + 1 }
             SempReviewAction.Revert -> revert()
             SempReviewAction.Done -> marks.end()
             is SempReviewAction.Left -> marks.left(action.itemId)
@@ -86,6 +95,7 @@ class SempReviewViewModel internal constructor(
     }
 
     private suspend fun load(marked: SempMarkedChanges?) {
+        takenBack = takenBack?.takeIf { it.messageId == marked?.messageId && it.itemId == marked.itemId }
         if (marked == null) {
             update { SempReviewState() }
             return
@@ -141,9 +151,15 @@ class SempReviewViewModel internal constructor(
         when {
             notice.wroteNothing -> update { it.copy(reverting = false, revertFailed = true) }
             marked.itemId !in notice.conflicted -> marks.end()
-            else -> update {
-                it.copy(reverting = false, reverted = true, canRevert = false, conflicts = notice.conflicted.size)
+            else -> {
+                takenBack = TakenBack(marked.messageId, marked.itemId, notice.conflicted.size)
+                // A read started before the undo may answer what the page was, so it is dropped for a new one.
+                if (state.value.phase == SempReviewPhase.LOADING) rereads.update { it + 1 }
+                update { it.copy(reverting = false) }
             }
         }
     }
 }
+
+/** An undo of the reply [messageId] that did not take [itemId] back whole, [conflicts] items in all. */
+private class TakenBack(val messageId: String, val itemId: String, val conflicts: Int)

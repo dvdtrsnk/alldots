@@ -13,6 +13,7 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write . --ignore-path ../.prettierignore --ignore-path .gitignore",
     "format:check": "prettier --check . --ignore-path ../.prettierignore --ignore-path .gitignore",
+    "check:space-words": "node ../.github/scripts/check-space-words.mjs",
     "verify": "pnpm run lint && pnpm run format:check && pnpm run build && pnpm test"
   },
   "dependencies": {

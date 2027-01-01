@@ -22,6 +22,7 @@ internal class ScriptedMailHistory(private val leases: Boolean = true) : MailHis
     var uploadGate = CompletableDeferred(Unit)
 
     override suspend fun claim(mailboxId: String, leaseToken: String?): RepositoryResult<MailHistoryClaim> {
+        heldBack()?.let { return it }
         claimed += mailboxId
         val folders = if (leases) listOf(MailHistoryFolder("f-$mailboxId", "INBOX", 7, 2)) else emptyList()
         return RepositoryResult.Content(MailHistoryClaim("lease-$mailboxId", folders, pendingFullBackfill = false))
@@ -31,12 +32,14 @@ internal class ScriptedMailHistory(private val leases: Boolean = true) : MailHis
         mailboxId: String,
         slice: MailHistorySlice,
     ): RepositoryResult<MailHistoryUploadOutcome> {
+        heldBack()?.let { return it }
         uploadGate.await()
         uploaded += mailboxId to slice
         return RepositoryResult.Content(MailHistoryUploadOutcome.Accepted(null))
     }
 
     override suspend fun release(mailboxId: String, leaseToken: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         released += leaseToken
         return RepositoryResult.Content(Unit)
     }

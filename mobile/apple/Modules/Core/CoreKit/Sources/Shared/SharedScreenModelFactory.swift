@@ -68,7 +68,7 @@ public final class SharedScreenModelFactory {
         sdk = SharedSDK.HomeSDK(
             sessionStorage: storage,
             device: DeviceIdentity.current(),
-            recorder: DeviceAudioRecorder(),
+            microphone: deviceServices.microphone,
             player: DeviceAudioPlayer(),
             pushSubscriptions: subscriptions,
             cacheDirectory: cacheDirectory,
@@ -77,8 +77,7 @@ public final class SharedScreenModelFactory {
             sleepAlarms: deviceServices.sleepAlarms,
             debugAlarms: deviceServices.debugAlarms,
             serverEnvironments: environments,
-            previewServerUrl: previewServerUrl,
-            offersSpaces: true
+            previewServerUrl: previewServerUrl
         )
         semp = sdk.semp
         isOfWindow = false

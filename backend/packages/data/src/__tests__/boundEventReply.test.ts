@@ -7,7 +7,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { endMemberSpaceEventBindings } from "../calendar/calendarBindingStore.js";
 import {
   CalendarSyncProviderError,
@@ -20,7 +19,6 @@ import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -38,6 +36,8 @@ import {
   resetDatabase,
   setTestTenantStatus,
 } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 // An attendee member's `response` on a space Event goes to their own account's provider, for a series and for one
 // occurrence; a member without an attendee binding, and a system writer's write, send nothing.
@@ -126,7 +126,7 @@ async function newWorld(aEvents: ReadonlyArray<ReturnType<typeof remoteEvent>>):
   const a = await newPerson(aEvents);
   const b = await newPerson();
   const c = await newPerson();
-  const space = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+  const space = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       for (const member of [a, b, c]) await activateMembership(client, space, member.userId, "editor");
@@ -145,7 +145,7 @@ async function attach(world: World, remoteId: string): Promise<string> {
     "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
     [world.a.tenantId, remoteId],
   );
-  const attached = await attachEventToSpace(pool, {
+  const attached = await bindSyncedEvent(pool, {
     userId: world.a.userId,
     eventId: idRow.parse(rows[0]).id,
     spaceId: world.space,

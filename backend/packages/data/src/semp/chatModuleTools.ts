@@ -1,7 +1,10 @@
 // The tools of modules in a chat of a person: a tool that reads a recording of a shared project runs in the project's
 // tenant, in the scope of the person's membership.
 import type { Pool } from "pg";
-import { createTranscriptGetTool, createTranscriptSegmentGetTool } from "../transcription/transcriptAgentTools.js";
+import {
+  createCarriedTranscriptGetTool,
+  createCarriedTranscriptSegmentGetTool,
+} from "../transcription/transcriptAgentTools.js";
 import { getAgentRun } from "../agentRuns/agentRunsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { ChokePointError, NotFoundError } from "../errors.js";
@@ -41,7 +44,8 @@ async function transcript(
   if (!project) return call.own();
   const run = await withTransaction(pool, (client) => getAgentRun(client, call.runId));
   if (!run) throw new NotFoundError("Run not found");
-  const create = call.toolName === "transcript.get" ? createTranscriptGetTool : createTranscriptSegmentGetTool;
+  const create =
+    call.toolName === "transcript.get" ? createCarriedTranscriptGetTool : createCarriedTranscriptSegmentGetTool;
   const answer = await inProjectTenant(call.userId, project, () => create(pool, run)(call.runId, call.args));
   return { ...answer, shared: true };
 }

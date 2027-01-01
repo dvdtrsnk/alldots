@@ -36,11 +36,6 @@ final class NoteFoldingTests: XCTestCase {
         XCTAssertEqual(visible(["plain", "after", "h1"]), blocks.map(\.id))
     }
 
-    func testRevealingABlockOpensEveryToggleOverIt() {
-        XCTAssertEqual(NoteFolding.revealing("t3", in: blocks, folded: ["t", "t2", "h"]), ["h"])
-        XCTAssertEqual(NoteFolding.revealing("after", in: blocks, folded: ["t"]), ["t"])
-    }
-
     func testAToggleTakesItsChildrenAlongAndOtherBlocksGoAlone() {
         XCTAssertEqual(NoteFolding.withChildren(["t"], in: blocks), ["t", "t1", "t2", "t3"])
         XCTAssertEqual(NoteFolding.withChildren(["h", "t2"], in: blocks), ["t2", "t3", "h", "h1", "h2"])

@@ -68,17 +68,17 @@ private suspend fun MergedCollectionReads.paged(
     return items
 }
 
+private fun project(id: String, parent: String? = null, vararg values: Pair<String, Any?>) = Scripted(
+    id,
+    "projects",
+    mapOf("name" to id) + values,
+    parent?.let { mapOf("parent" to listOf(Ref(it, "projects"))) }.orEmpty(),
+)
+
+private fun item(id: String, database: String, vararg values: Pair<String, Any?>) =
+    Scripted(id, database, mapOf("name" to id) + values)
+
 class MergedCollectionReadsTest {
-    private fun project(id: String, parent: String? = null, vararg values: Pair<String, Any?>) = Scripted(
-        id,
-        "projects",
-        mapOf("name" to id) + values,
-        parent?.let { mapOf("parent" to listOf(Ref(it, "projects"))) }.orEmpty(),
-    )
-
-    private fun item(id: String, database: String, vararg values: Pair<String, Any?>) =
-        Scripted(id, database, mapOf("name" to id) + values)
-
     private suspend fun MergedCollectionReads.all(
         server: ScriptedTenants,
         key: String,
@@ -352,7 +352,7 @@ class MergedCollectionReadsTest {
         val server = ScriptedTenants().apply {
             projects = List(50) { Shared("s$it", "p$it") }
             projects.forEach { add(it.space, project(it.id), related("e${it.id}", "events", Ref(it.id, "projects"))) }
-            add(MINE, related("mine", "events", Ref("p1", "projects", title = "", space = "s1")))
+            add(MINE, related("mine", "events", Ref("p1", "projects", space = "s1")))
         }
         val reads = server.reads()
         val projects = server.database(reads, "projects")
@@ -384,7 +384,7 @@ class MergedCollectionReadsTest {
         add(
             MINE,
             related("own", key, Ref("mine", "projects")),
-            related("linked", key, Ref("root", "projects", title = "", space = "s1")),
+            related("linked", key, Ref("root", "projects", space = "s1")),
         )
     }
 
@@ -409,7 +409,7 @@ class MergedCollectionReadsTest {
                 assertEquals(expected, listed.associate { it.id to it.marks() }, "$key of $own")
                 assertEquals(expected, paged.associate { it.id to it.marks() }, "$key of $own, paged")
                 val linked = listed.firstOrNull { it.id == "linked" }
-                if (linked != null) assertEquals("", linked.targets().single().title, key)
+                if (linked != null) assertEquals("root", linked.targets().single().title, key)
                 assertEquals(emptyList(), server.requests.filter { "/api/items/" in it }, "$key of $own")
             }
         }
@@ -449,20 +449,14 @@ class MergedCollectionReadsTest {
         assertEquals(mapOf("garden" to marked, "mine" to marked), page.items.associate { it.id to it.marks() })
     }
 
-    @Test fun `without a shared project and in a space made by hand the cells are what they were`() = runTest {
-        val hand = Tenant.Space("hand")
-        listOf(Tenant.Personal to MINE, hand to "hand").forEach { (own, tenant) ->
-            val server = ScriptedTenants().apply {
-                if (own == hand) projects = listOf(Shared("s1", "root"))
-                byHand = listOf("hand")
-                add(tenant, related("event", "events", Ref("project", "projects")))
-            }
-
-            val listed = server.reads(own).page(server, "events").items
-
-            val unmarked = listOf(listOf(Triple("project", Tenant.Personal as Tenant, false)))
-            assertEquals(unmarked, listed.map { it.marks() }, "$own")
+    @Test fun `without a shared project the cells are what they were`() = runTest {
+        val server = ScriptedTenants().apply {
+            add(MINE, related("event", "events", Ref("project", "projects")))
         }
+
+        val listed = server.reads().page(server, "events").items
+
+        assertEquals(listOf(listOf(Triple("project", Tenant.Personal as Tenant, false))), listed.map { it.marks() })
     }
 
     @Test fun `the parents of fifty shared projects are read from the page or in one batch`() = runTest {
@@ -623,31 +617,16 @@ class MergedCollectionReadsTest {
                     "diary",
                     "tasks",
                     mapOf("name" to "diary"),
-                    mapOf("project" to listOf(Ref("their-task", "tasks", title = "", space = "s1"))),
+                    mapOf("blockedBy" to listOf(Ref("their-task", "tasks", space = "s1"))),
                 ),
             )
             add("s1", item("their-task", "tasks"))
         }
 
-        val read = server.reads().item("diary", listOf("project")).value()
+        val read = server.reads().item("diary", listOf("blockedBy")).value()
 
-        val target = assertIs<FieldValue.Targets>(read.values["project"]).targets.single()
+        val target = assertIs<FieldValue.Targets>(read.values["blockedBy"]).targets.single()
         assertEquals("their-task" to Tenant.Space("s1"), target.title to target.tenant)
-    }
-
-    @Test fun `a space made by hand lists and reads only what is in it`() = runTest {
-        val server = ScriptedTenants().apply {
-            projects = listOf(Shared("s1", "root"))
-            add(MINE, project("mine"))
-            add("s1", project("root"))
-            add("hand", project("handmade"))
-        }
-        val reads = server.reads(Tenant.Space("hand"))
-
-        val listed = reads.page(server, "projects")
-
-        assertEquals(listOf("handmade"), listed.items.map { it.title() })
-        assertTrue(server.requests.none { it.startsWith("s1 ") || it.startsWith("$MINE POST") })
     }
 
     @Test fun `an item of a list of several tenants is read in its own, as undo reads it`() = runTest {
@@ -759,5 +738,467 @@ class MergedCollectionReadsTest {
         server.unreachable = true
 
         assertEquals(server.databaseId("s1", "tasks"), ItemsApi(space).databaseId("tasks").value())
+    }
+}
+
+/** What a list and a page show of the projects an original has through its copies, and of tasks and transcripts. */
+class MergedCopyProjectsReadsTest {
+
+    /** `boris` has copies in the shared projects `flat` and `roof`, `alone` one linked to none, per [key]. */
+    private fun copiedWorld(key: String, copiesOfAlone: Int = 1) = ScriptedTenants().apply {
+        projects = listOf(Shared("s1", "flat", name = "Flat"), Shared("s2", "roof", name = "Roof"))
+        val own = mapOf("projects" to listOf(Ref("mine", "projects")))
+        add(MINE, item("alone", key), Scripted("boris", key, mapOf("name" to "boris"), own))
+        fun linked(id: String, name: String, project: String) =
+            Scripted(id, key, mapOf("name" to name), mapOf("projects" to listOf(Ref(project, "projects"))))
+        add("s1", linked("boris-1", "boris", "flat"), linked("zed", "zed", "flat"))
+        add("s2", linked("boris-2", "boris", "roof"))
+        val alone = (1..copiesOfAlone).map { Triple("s1", "alone", "alone-$it") }
+        copies = listOf(Triple("s1", "boris", "boris-1"), Triple("s2", "boris", "boris-2")) + alone
+        copyProjects["boris-1"] = listOf("flat")
+        copyProjects["boris-2"] = listOf("roof")
+    }
+
+    private val copied = listOf("people", "companies", "files", "healthRecords")
+
+    private fun everything(server: CollectionDatabase) = server.openingQuery().copy(sort = BY_NAME)
+
+    @Test fun `an original shows the projects of its copies among its own, marked and of their spaces`() = runTest {
+        copied.forEach { key ->
+            val server = copiedWorld(key)
+            val reads = server.reads()
+            val database = server.database(reads, key)
+
+            val items = reads.query(database, everything(database)).value().items.associateBy { it.id }
+
+            val shown = listOf(
+                Triple("mine", Tenant.Personal as Tenant, false),
+                Triple("flat", Tenant.Space("s1"), true),
+                Triple("roof", Tenant.Space("s2"), true),
+            )
+            assertEquals(shown, items.getValue("boris").marks(), key)
+            assertEquals(emptyList(), items.getValue("alone").marks(), key)
+        }
+    }
+
+    @Test fun `a kept answer on copies without projects names none and fails nothing`() = runTest {
+        val server = copiedWorld("people").apply { copyProjects.clear() }
+        val reads = server.reads()
+        val people = server.database(reads, "people")
+
+        val items = reads.query(people, everything(people)).value().items.associateBy { it.id }
+
+        assertEquals(listOf("mine"), items.getValue("boris").marks().map { it.first })
+    }
+
+    @Test fun `the requests of a list are as many for one copy as for thirty`() = runTest {
+        suspend fun requests(copies: Int): Int {
+            val server = copiedWorld("people", copies)
+            val reads = server.reads()
+            val people = server.database(reads, "people")
+            server.requests.clear()
+            reads.query(people, everything(people)).value()
+            return server.requests.size
+        }
+
+        assertEquals(requests(1), requests(30))
+    }
+
+    @Test fun `narrowed by a shared project the person stands once, and the facet counts one`() = runTest {
+        copied.forEach { key ->
+            val server = copiedWorld(key)
+            val reads = server.reads()
+            val database = server.database(reads, key)
+            val all = everything(database)
+            val facet = reads.facets(database, all, listOf("projects")).value().single()
+            // The original, by its copy, and the member added to the project.
+            assertEquals(2, facet.values.single { it.value == "flat" }.count, key)
+            val chosen = all.copy(selections = listOf(FacetSelection.OneOf("projects", listOf("flat"))))
+            server.bodies.clear()
+            server.items[MINE] = mutableListOf()
+            server.items["s2"] = mutableListOf()
+
+            val listed = reads.query(database, chosen).value()
+            val counted = reads.facets(database, chosen, listOf("projects")).value().single()
+
+            assertEquals(listOf("boris", "zed"), listed.items.map { it.title() }, key)
+            assertEquals(2, counted.values.single { it.value == "flat" }.count, key)
+            assertEquals(emptyList(), server.bodies.filter { it.first.startsWith(MINE) && "flat" in it.second }, key)
+        }
+    }
+
+    @Test fun `narrowed by a personal project the other's items are not there`() = runTest {
+        val server = copiedWorld("people")
+        val reads = server.reads()
+        val people = server.database(reads, "people")
+        server.facets[MINE] =
+            """{"facets":[{"property":"projects","values":[{"value":"mine","label":"Mine","count":1}]}]}"""
+        reads.facets(people, everything(people), listOf("projects")).value()
+        server.items[MINE] = mutableListOf(item("boris", "people"))
+        server.bodies.clear()
+
+        val chosen = everything(people).copy(selections = listOf(FacetSelection.OneOf("projects", listOf("mine"))))
+        val listed = reads.query(people, chosen).value()
+
+        assertEquals(listOf("boris"), listed.items.map { it.title() })
+        assertEquals(emptyList(), server.bodies.filter { it.first.startsWith("s") && it.first.endsWith("/query") })
+    }
+
+    @Test fun `the page of an original names the project of its copy`() = runTest {
+        val server = copiedWorld("people")
+        val reads = server.reads()
+        val people = server.database(reads, "people")
+        reads.query(people, everything(people)).value()
+
+        val read = reads.item("boris", listOf("projects")).value()
+
+        assertEquals(listOf("mine", "flat", "roof"), read.targetIds("projects"))
+    }
+
+    @Test fun `the tasks and transcripts of every shared project stand once with their tenant, page by page`() =
+        runTest {
+            listOf("tasks", "transcripts").forEach { key ->
+                val server = ScriptedTenants().apply {
+                    projects = listOf(Shared("s1", "flat", name = "Flat"), Shared("s2", "roof", name = "Roof"))
+                    add(MINE, item("a", key), item("d", key))
+                    add("s1", item("b", key, "assignees" to listOf("somebody")))
+                    add("s2", item("c", key))
+                    facets[MINE] = """{"facets":[{"property":"name","values":[{"value":"x","count":2}]}]}"""
+                    facets["s1"] = """{"facets":[{"property":"name","values":[{"value":"x","count":1}]}]}"""
+                    facets["s2"] = """{"facets":[{"property":"name","values":[{"value":"x","count":1}]}]}"""
+                }
+                val reads = server.reads()
+                val database = server.database(reads, key)
+
+                val listed = reads.paged(server, key, CollectionScope.Everything)
+                val counted = reads.facets(database, CollectionQuery(), listOf("name")).value().single()
+
+                assertEquals(listOf("a", "b", "c", "d"), listed.map { it.id }, key)
+                val tenants = listOf(Tenant.Personal, Tenant.Space("s1"), Tenant.Space("s2"), Tenant.Personal)
+                assertEquals(tenants, listed.map { it.tenant }, key)
+                assertEquals(4, counted.values.single().count, key)
+                server.failing += "s2"
+                val page = reads.page(server, key)
+                assertEquals(listOf("Roof"), page.unavailableProjects, key)
+                assertEquals(listOf("a", "b", "d"), page.items.map { it.id }, key)
+            }
+        }
+
+    @Test fun `without a shared project tasks and transcripts are read as before`() = runTest {
+        listOf("tasks", "transcripts").forEach { key ->
+            val server = ScriptedTenants().apply { add(MINE, item("a", key)) }
+            val reads = server.reads()
+            server.database(reads, key)
+            server.requests.clear()
+
+            reads.page(server, key)
+
+            val asked = listOf("$MINE GET /api/spaces", "$MINE POST /api/databases/$MINE-$key/query")
+            assertEquals(asked, server.requests, key)
+        }
+    }
+}
+
+class MergedSubprojectPageTest {
+    /** A shared project `a` with a subproject `sub` shared on its own, placed under [place]; none for `null`. */
+    private fun sharedWithin(place: String?) = ScriptedTenants().apply {
+        projects = listOfNotNull(Shared("s1", "a"), place?.let { Shared("s2", "sub", name = "Garden", parent = it) })
+        add("s1", project("a"), project("inner", "a"))
+        add("s2", project("sub"))
+        listOf("s1" to "own", "s2" to "below").forEach { (tenant, name) ->
+            add(tenant, item("$name-task", "tasks"), item("$name-event", "events"), item("$name-file", "files"))
+        }
+        related["s1"] = linkedMapOf("tasks" to 1, "events" to 1, "files" to 1, "threads" to 1)
+        related["s2"] = linkedMapOf("tasks" to 2, "events" to 2, "files" to 2, "threads" to 2)
+        facets["s1"] = """{"facets":[{"property":"date","values":[{"value":"day","label":"Day","count":1}]}]}"""
+        facets["s2"] = """{"facets":[{"property":"date","values":[{"value":"day","label":"Day","count":2}]}]}"""
+    }
+
+    private data class Page(
+        val counts: List<Pair<String?, Int>>,
+        val mail: List<ProjectMailRef>,
+        val lists: List<List<String>>,
+        val facets: List<List<Int>>,
+    )
+
+    /** What the page of the project `a`, read in its space, counts and lists. */
+    private suspend fun ScriptedTenants.pageOfA(includeSubprojects: Boolean): Page {
+        val reads = reads(Tenant.Space("s1"))
+        val rows = reads.related("a", includeSubprojects).value()
+        val databases = listOf("tasks" to "project", "events" to "project", "files" to "projects")
+        val scoped = databases.map { (key, relation) ->
+            database(reads, key) to CollectionScope.Related(relation, "a", includeSubprojects)
+        }
+        return Page(
+            rows.map { it.databaseKey to it.count },
+            rows.mapNotNull { it.projectMail },
+            scoped.map { (database, scope) ->
+                reads.query(database, CollectionQuery(scope, sort = BY_NAME)).value().items.map { it.id }.sorted()
+            },
+            scoped.map { (database, scope) ->
+                reads.facets(database, CollectionQuery(scope), listOf("date")).value()
+                    .single().values.map { it.count }
+            },
+        )
+    }
+
+    @Test fun `the page of a shared project holds what a subproject shared on its own has`() = runTest {
+        // Placed right under the project, and under a subproject of it that stayed in its space.
+        listOf("a", "inner").forEach { place ->
+            val page = sharedWithin(place).pageOfA(includeSubprojects = true)
+
+            assertEquals(
+                listOf("tasks" to 3, "events" to 3, "files" to 3, "threads" to 1, "threads" to 2),
+                page.counts,
+                place,
+            )
+            assertEquals(listOf(ProjectMailRef("s2", "sub", "Garden")), page.mail, place)
+            assertEquals(
+                listOf("task", "event", "file").map { listOf("below-$it", "own-$it") },
+                page.lists,
+                place,
+            )
+            assertEquals(List(3) { listOf(3) }, page.facets, place)
+        }
+    }
+
+    @Test fun `only this project leaves a subproject shared on its own out`() = runTest {
+        val server = sharedWithin("a")
+
+        val page = server.pageOfA(includeSubprojects = false)
+
+        assertEquals(listOf("tasks" to 1, "events" to 1, "files" to 1, "threads" to 1), page.counts)
+        assertEquals(listOf("task", "event", "file").map { listOf("own-$it") }, page.lists)
+        assertEquals(List(3) { listOf(1) }, page.facets)
+        assertEquals(emptyList(), server.requests.filter { it.startsWith("s2 ") })
+    }
+
+    @Test fun `without a shared project placed under another the page asks its own space alone`() = runTest {
+        // None at all, one with no place, and one the person has no place row of.
+        val alone = sharedWithin(null)
+        val placeless = sharedWithin(null).apply { projects = projects + Shared("s2", "sub") }
+        val unplaced = sharedWithin("a").apply { unplaced += "sub" }
+        listOf(alone, placeless, unplaced).forEach { server ->
+            val page = server.pageOfA(includeSubprojects = true)
+
+            assertEquals(listOf("tasks" to 1, "events" to 1, "files" to 1, "threads" to 1), page.counts)
+            val others = server.requests.filter { it.startsWith("s2 ") || it.startsWith("$MINE POST") }
+            assertEquals(emptyList(), others)
+            assertEquals(0, server.requests.count { it == "s1 POST /api/databases/s1-projects/query" })
+        }
+    }
+
+    @Test fun `a shared project placed under a personal project reads nothing of the personal tenant`() = runTest {
+        val server = sharedWithin("elsewhere")
+
+        val page = server.pageOfA(includeSubprojects = true)
+
+        assertEquals(listOf("tasks" to 1, "events" to 1, "files" to 1, "threads" to 1), page.counts)
+        assertEquals(emptyList(), server.requests.filter { it.startsWith("s2 ") || it.startsWith("$MINE POST") })
+    }
+
+    @Test fun `a failed read of the page's own space fails the list and the facets`() = runTest {
+        val server = sharedWithin("a")
+        val reads = server.reads(Tenant.Space("s1"))
+        val tasks = server.database(reads, "tasks")
+        val query = CollectionQuery(CollectionScope.Related("project", "a", true), sort = BY_NAME)
+        server.failingRequests += "s1 POST /api/databases/s1-tasks/"
+
+        assertIs<RepositoryResult.Failure>(reads.query(tasks, query))
+        assertIs<RepositoryResult.Failure>(reads.facets(tasks, query, listOf("date")))
+    }
+
+    @Test fun `a failed subproject shared on its own is left out and named`() = runTest {
+        val server = sharedWithin("a")
+        val reads = server.reads(Tenant.Space("s1"))
+        val tasks = server.database(reads, "tasks")
+        val query = CollectionQuery(CollectionScope.Related("project", "a", true), sort = BY_NAME)
+        server.failingRequests += "s2 POST /api/databases/s2-tasks/"
+
+        val page = reads.query(tasks, query).value()
+        val facets = reads.facets(tasks, query, listOf("date")).value()
+
+        assertEquals(listOf("own-task"), page.items.map { it.id })
+        assertEquals(listOf("Garden"), page.unavailableProjects)
+        assertEquals(listOf(1), facets.single().values.map { it.count })
+    }
+
+    @Test fun `the own space's counts are still required where a choice is only a subproject's`() = runTest {
+        fun values(id: String) =
+            """{"facets":[{"property":"project","values":[{"value":"$id","label":"$id","count":1}]}]}"""
+        val server = sharedWithin("a").apply {
+            facets["s1"] = values("theirs")
+            facets["s2"] = values("only")
+        }
+        val reads = server.reads(Tenant.Space("s1"))
+        val events = server.database(reads, "events")
+        val scope = CollectionScope.Related("project", "a", true)
+        reads.facets(events, CollectionQuery(scope), listOf("project")).value()
+        server.failingRequests += "s1 POST /api/databases/s1-events/facets"
+
+        val chosen = listOf(FacetSelection.OneOf("project", listOf("only")))
+        val counted = reads.facets(events, CollectionQuery(scope, selections = chosen), listOf("project"))
+
+        assertIs<RepositoryResult.Failure>(counted)
+    }
+}
+
+/** How a list and a page name the shared projects an item of the person's own is linked to by a link of its own. */
+class MergedOwnLinkReadsTest {
+    private val space = Tenant.Space("s1") as Tenant
+    private val kinds = listOf("people", "companies", "files", "healthRecords")
+
+    private fun CollectionItem.projects(): List<RelationTarget> =
+        (values["projects"] as? FieldValue.Targets)?.targets.orEmpty()
+
+    private fun CollectionItem.shownProjects(): List<Pair<String, Pair<Tenant, Boolean>>> =
+        projects().map { it.title to (it.tenant to it.shared) }
+
+    private fun linked(id: String, kind: String, vararg targets: String) = Scripted(
+        id,
+        kind,
+        mapOf("name" to id),
+        mapOf("projects" to targets.map { Ref(it, "projects", space = "s1") }),
+    )
+
+    /** `boris` of the person's own, with a link of its own to `flat`, a copy in it, both or neither. */
+    private fun world(kind: String, ownLink: Boolean, copy: Boolean) = ScriptedTenants().apply {
+        projects = listOf(Shared("s1", "flat"))
+        add(MINE, linked("boris", kind, *listOfNotNull("flat".takeIf { ownLink }).toTypedArray()))
+        add("s1", project("flat"), project("sub", "flat"))
+        if (copy) {
+            add("s1", Scripted("boris-copy", kind, mapOf("name" to "boris")))
+            copies = listOf(Triple("s1", "boris", "boris-copy"))
+            copyProjects["boris-copy"] = listOf("flat")
+        }
+    }
+
+    private suspend fun ScriptedTenants.listed(
+        kind: String,
+        scope: CollectionScope = CollectionScope.Everything,
+        selections: List<FacetSelection> = emptyList(),
+    ): List<CollectionItem> {
+        val reads = reads()
+        val database = database(reads, kind)
+        val query = database.openingQuery().copy(scope = scope, sort = BY_NAME, selections = selections)
+        return reads.query(database, query).value().items
+    }
+
+    @Test fun `the list and the page name the shared project of an original once, however it is linked`() = runTest {
+        data class Case(val kind: String, val ownLink: Boolean, val copy: Boolean)
+        val cases = kinds.flatMap { kind ->
+            listOf(true, false).flatMap { link -> listOf(true, false).map { Case(kind, link, it) } }
+        }
+        val failed = cases.flatMap { case ->
+            val expected = if (case.ownLink || case.copy) listOf("flat" to (space to true)) else emptyList()
+            val server = world(case.kind, case.ownLink, case.copy)
+            val list = server.listed(case.kind).single { it.id == "boris" }.shownProjects()
+            val page = world(case.kind, case.ownLink, case.copy).reads().item("boris", listOf("projects")).value()
+            listOf("list" to list, "page" to page.shownProjects())
+                .filter { it.second != expected }
+                .map { "$case ${it.first}: ${it.second}" }
+        }
+
+        assertEquals(emptyList(), failed)
+    }
+
+    @Test fun `narrowed and related lists name the project of an original linked both ways once`() = runTest {
+        val expected = listOf("flat" to (space to true))
+        kinds.forEach { kind ->
+            val narrowed = world(kind, ownLink = true, copy = true)
+                .listed(kind, selections = listOf(FacetSelection.OneOf("projects", listOf("flat"))))
+            val related = world(kind, ownLink = true, copy = true)
+                .listed(kind, CollectionScope.Related("files", "mine", includeSubprojects = false))
+
+            listOf(narrowed, related).forEach { items ->
+                assertEquals(listOf(expected), items.map { it.shownProjects() }, "$kind $items")
+            }
+        }
+    }
+
+    @Test fun `a subproject is named by the answer on copies, else by its space, once for all items`() = runTest {
+        listOf(true, false).forEach { copied ->
+            val server = world("people", ownLink = false, copy = false).apply {
+                items[MINE] = (1..10).map { linked("p$it", "people", "sub") }.toMutableList()
+                items["s1"] = mutableListOf(project("flat"), Scripted("sub", "projects", mapOf("name" to "Sub")))
+                if (copied) {
+                    copies = listOf(Triple("s1", "other", "other-copy"))
+                    copyProjects["other-copy"] = listOf("sub")
+                }
+            }
+
+            val listed = server.listed("people").filter { it.tenant == Tenant.Personal }
+
+            val name = if (copied) "sub" else "Sub"
+            assertEquals(List(10) { listOf(name to (space to false)) }, listed.map { it.shownProjects() }, "$copied")
+            val color = if (copied) "#123456" else null
+            assertEquals(setOf(color), listed.flatMap { it.projects() }.map { it.color }.toSet())
+            val reads = server.requests.count { it == "s1 GET /api/items/sub" }
+            assertEquals(if (copied) 0 else 1, reads)
+        }
+    }
+
+    @Test fun `an item of a database without a key has its subproject named from its space`() = runTest {
+        val server = world("people", ownLink = false, copy = false).apply {
+            items["s1"] = mutableListOf(project("flat"), Scripted("sub", "projects", mapOf("name" to "Sub")))
+            val targets = mapOf("project" to listOf(Ref("sub", "projects", space = "s1")))
+            add(MINE, Scripted("idea", "custom", mapOf("name" to "idea"), targets))
+        }
+        val reads = server.reads()
+        val schema = reads.schema().value()
+        val custom = schema.databases.single { it.key == null }
+
+        val listed = reads.query(custom, CollectionQuery(sort = BY_NAME)).value().items.single()
+        val page = reads.item("idea", listOf("project")).value()
+
+        listOf(listed, page).forEach { item ->
+            val target = assertIs<FieldValue.Targets>(item.values["project"]).targets.single()
+            assertEquals("Sub", target.title)
+        }
+    }
+
+    @Test fun `the page of an event takes the color of its shared project from the answer on copies`() = runTest {
+        val server = world("people", ownLink = false, copy = true).apply {
+            val targets = mapOf("project" to listOf(Ref("flat", "projects", space = "s1")))
+            add(MINE, Scripted("party", "events", mapOf("name" to "party"), targets))
+        }
+
+        val page = server.reads().item("party", listOf("project")).value()
+
+        val target = assertIs<FieldValue.Targets>(page.values["project"]).targets.single()
+        assertEquals("flat" to "#123456", target.title to target.color)
+    }
+
+    @Test fun `a list with links to shared roots sends as many requests as one without them`() = runTest {
+        (kinds + "events").forEach { kind ->
+            val key = if (kind == "events") "project" else "projects"
+            suspend fun requests(targets: List<Ref>): List<String> {
+                val server = world("people", ownLink = false, copy = false)
+                server.items[MINE] = mutableListOf(Scripted("a", kind, mapOf("name" to "a"), mapOf(key to targets)))
+                val reads = server.reads()
+                val database = server.database(reads, kind)
+                server.requests.clear()
+                val query = database.openingQuery().copy(sort = BY_NAME)
+                reads.query(database, query).value()
+                return server.requests.sorted()
+            }
+
+            assertEquals(requests(emptyList()), requests(listOf(Ref("flat", "projects", space = "s1"))), kind)
+        }
+    }
+
+    @Test fun `a target the space has no more or does not answer for is left out, the item stays`() = runTest {
+        val server = world("people", ownLink = false, copy = false).apply {
+            items[MINE] = mutableListOf(linked("boris", "people", "gone", "broken", "flat"))
+            add("s1", project("broken"))
+            failingRequests += "s1 GET /api/items/broken"
+        }
+
+        val listed = server.listed("people").single()
+        val page = server.reads().item("boris", listOf("projects")).value()
+
+        assertEquals("boris", listed.title())
+        assertEquals(listOf("flat"), listed.projects().map { it.id })
+        assertEquals(listOf("flat"), page.projects().map { it.id })
     }
 }

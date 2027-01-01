@@ -14,7 +14,6 @@ struct OverviewScreen: View {
     @StateObject private var viewModel: OverviewViewModel
     private let makeSearch: @MainActor () -> any SearchScreenModel
     private let router: any OverviewRouting
-    private let title: String?
     private let top: AnyView?
     @Environment(\.scenePhase)
     private var scenePhase
@@ -30,24 +29,22 @@ struct OverviewScreen: View {
         viewModel: @autoclosure @escaping () -> OverviewViewModel,
         makeSearch: @escaping @MainActor () -> any SearchScreenModel,
         router: any OverviewRouting,
-        title: String? = nil,
         top: AnyView? = nil
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeSearch = makeSearch
         self.router = router
-        self.title = title
         self.top = top
     }
 
     // MARK: - Body
     var body: some View {
         content
-            .navigationTitle(navigationTitle)
+            .navigationTitle(Text("overview.title", bundle: .module))
             .navigationSubtitle(subtitle)
             .toolbar {
                 #if os(iOS)
-                    if !isSearching && !inSpace {
+                    if !isSearching {
                         PlainToolbarItemGroup(placement: .primaryAction) { searchButton; profileButton }
                     }
                 #endif
@@ -69,17 +66,8 @@ struct OverviewScreen: View {
 // MARK: - Subviews
 private extension OverviewScreen {
 
-    /// Whether the loaded overview is the one of a space, which has no search and no profile.
-    var inSpace: Bool {
-        if case .content(let content) = viewModel.state { content.inSpace } else { title != nil }
-    }
-
     var subtitle: Text {
-        inSpace ? Text(verbatim: "") : Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
-    }
-
-    var navigationTitle: Text {
-        title.map { Text(verbatim: $0) } ?? Text("overview.title", bundle: .module)
+        Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
     }
 
     @ViewBuilder var content: some View {
@@ -88,11 +76,9 @@ private extension OverviewScreen {
         } else {
             VStack(spacing: 0) {
                 #if os(macOS)
-                    if !inSpace {
-                        HStack(spacing: Theme.Spacing.small) { Spacer(); searchButton; profileButton }
-                            .padding(.horizontal, Theme.Spacing.medium)
-                            .padding(.top, Theme.Spacing.small)
-                    }
+                    HStack(spacing: Theme.Spacing.small) { Spacer(); searchButton; profileButton }
+                        .padding(.horizontal, Theme.Spacing.medium)
+                        .padding(.top, Theme.Spacing.small)
                 #endif
                 switch viewModel.state {
                 case .loading:

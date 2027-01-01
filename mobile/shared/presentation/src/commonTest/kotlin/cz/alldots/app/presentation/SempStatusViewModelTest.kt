@@ -346,12 +346,13 @@ class SempStatusViewModelTest : MainDispatcherTest() {
         val gate = CompletableDeferred<Unit>()
         val fake = object : cz.alldots.app.domain.SempStatusRepository {
             override suspend fun report(): RepositoryResult<SempStatusReport> {
+                heldBack()?.let { return it }
                 withContext(NonCancellable) { gate.await() }
                 return RepositoryResult.Content(report(problem("p1")))
             }
 
             override suspend fun summary() =
-                RepositoryResult.Content(cz.alldots.app.domain.SempStatusSummary(0, null, null, null))
+                heldBack() ?: RepositoryResult.Content(cz.alldots.app.domain.SempStatusSummary(0, null, null, null))
         }
         val vm = SempStatusViewModel(
             cz.alldots.app.domain.LoadSempStatus(fake),

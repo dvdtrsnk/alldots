@@ -203,6 +203,8 @@ public final class MacShellModel: ObservableObject {
     func register(_ window: MacWindowModel) {
         windows.removeAll { $0.window == nil }
         windows.append(WeakWindow(window: window))
+        // A restored window brings titles that no visit of this run has named.
+        moves.tellNames()
     }
 
     var openWindows: [MacWindowModel] { windows.compactMap(\.window) }

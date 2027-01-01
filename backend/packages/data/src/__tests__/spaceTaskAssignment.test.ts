@@ -4,7 +4,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DatabaseError, type Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
-import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { enqueueFormerMemberUnassign } from "../tasks/unassignFormerMember.js";
 import { createCoreTaskList } from "../worker.js";
 import { runAsSystem, runDetachedAsSystem, runInSpace, runInTenant } from "@alldots/shared";
@@ -23,7 +22,6 @@ import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { closeMissedOccurrence } from "../tasks/closeMissedOccurrences.js";
 import { replayTenantDeletions } from "../tenancy/tenantPurgeJob.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { deleteAccountAsAdmin } from "../tenancy/deleteAccount.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
@@ -32,6 +30,7 @@ import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { writeTranscriptContent } from "../testSupport/transcriptFixtures.js";
 import { createActionItemTask } from "../transcription/transcriptActionItems.js";
+import { createSeededSpace, endSpace } from "../testSupport/spaceFixtures.js";
 
 // Who a new task of a space is assigned to, by the way it is made, and what the end of a membership takes back.
 
@@ -73,7 +72,7 @@ async function databaseOf(tenantId: string, moduleId: string): Promise<string> {
 
 async function newSpace(): Promise<Space> {
   const [owner, editor, other] = [(await newUser()).userId, (await newUser()).userId, (await newUser()).userId];
-  const id = await createSpace(pool, { ownerUserId: owner, name: "Shared" });
+  const id = await createSeededSpace(pool, { ownerUserId: owner, name: "Shared" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, id, editor, "editor");
@@ -675,9 +674,7 @@ describe("the job that unassigns a deleted account", () => {
     const space = await newSpace();
     const id = await create(space, { name: "Held" });
     await deleteEditor(space);
-    await runAsSystem("test", () =>
-      deleteSpace(pool, { spaceId: space.id, actorUserId: space.owner, confirmName: "Shared" }),
-    );
+    await runAsSystem("test", () => endSpace(pool, space.id));
 
     await runUnassignJobs();
 

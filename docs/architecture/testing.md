@@ -163,7 +163,8 @@ Production runs `ALLDOTS_TENANT_SCOPE=strict`: a data call outside a tenant scop
 ## Tenant isolation harness
 
 All multi-tenant tests use `backend/packages/data/src/testSupport/tenantFixtures.ts`; its
-header comment is the reference. No test builds its own tenant or role setup.
+header comment is the reference. No test builds its own tenant or role setup. A seeded space comes from
+`testSupport/spaceFixtures.ts` and a bound space Event from `testSupport/boundEventAttach.ts`.
 
 - `createTestTenant(pool, { status })` creates a tenant; a cross-tenant test needs two tenants,
   not two users in one tenant.
@@ -208,7 +209,7 @@ isolation case.
   B or in the owner's personal tenant answers like a random id. The owner's and a member's own ids are the
   exception: a request for an item, database, property or view that the asked tenant does not hold and another of theirs does, moved or not, is answered `410 item_moved` or followed.
 - A personal route can name a space too, in its path, its query, its body or a stored row: the space routes themselves,
-  the attach of an event, the copies of an MCP server and of a mail attachment, a task from a thread, an inbox proposal
+  the copies of an MCP server and of a mail attachment, a task from a thread, an inbox proposal
   for a space. When it reads or changes the space for its caller, its case in `ROUTE_CASES` answers a user who is no
   member 404 `not_found` and every role that may not use it 403 `space_owner_required` or `space_read_only`, with the same
   comparison over the space and the caller's personal tenant (`expectRefusedUnchanged`). Some answers differ on purpose.

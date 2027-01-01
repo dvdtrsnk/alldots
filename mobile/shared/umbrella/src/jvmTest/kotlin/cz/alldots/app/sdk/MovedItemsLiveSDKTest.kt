@@ -34,6 +34,10 @@ private const val ITEM = "10000000-0000-4000-8000-000000000001"
 private const val SPACE = "cccccccc-3333-4333-8333-cccccccccccc"
 private const val SECOND_ITEM = "10000000-0000-4000-8000-000000000002"
 private const val SECOND_SPACE = "dddddddd-4444-4444-8444-dddddddddddd"
+private const val LINKED_ITEM = "10000000-0000-4000-8000-000000000004"
+private const val LINKED_PAGE =
+    """{"title":"Beds","blocks":[],"breadcrumbs":[{"itemId":"p1","title":"Home","databaseKey":"projects"},
+        {"itemId":"$LINKED_ITEM","title":"Beds","databaseKey":"pages"}]}"""
 private const val LISTED_PROJECT = """{"id":"10000000-0000-4000-8000-000000000003","name":"Home"}"""
 private const val LISTED =
     """{"spaces":[{"id":"$SPACE","role":"editor","timezone":"UTC","name":"Home","locale":"en",""" +
@@ -57,6 +61,8 @@ class MovedItemsLiveSDKTest {
                         path.startsWith("/api/items/$ITEM") -> HttpStatusCode.Gone to movedBody(ITEM, SPACE)
                         path.startsWith("/api/items/$SECOND_ITEM") ->
                             HttpStatusCode.Gone to movedBody(SECOND_ITEM, SECOND_SPACE)
+                        path == "/api/items/$LINKED_ITEM/page" -> HttpStatusCode.Gone to movedBody(LINKED_ITEM, SPACE)
+                        path == "/api/spaces/$SPACE/api/items/$LINKED_ITEM/page" -> HttpStatusCode.OK to LINKED_PAGE
                         path == "/api/spaces" -> HttpStatusCode.OK to spaces.get()
                         // The project of a space that is not listed any more is gone for good.
                         path.startsWith("/api/spaces/$SPACE/api/items/") -> HttpStatusCode.NotFound to "{}"
@@ -92,7 +98,19 @@ class MovedItemsLiveSDKTest {
         val event = withTimeout(10_000) { moved.receive() }
         assertEquals(MovedItemEvent(ITEM, from = null, to = SPACE, everything = false), event)
         following.cancel()
-        editor.close()
+        editor.closeAndJoin()
+    }
+
+    @Test fun `the way to a linked subpage is read in the project that holds it`() = runBlocking<Unit> {
+        val sdk = HomeSDK(
+            sessionStorage = InMemorySessionStorage().apply {
+                save(StoredSession("http://127.0.0.1:$port", "tok"))
+            },
+        )
+
+        val path = withTimeout(10_000) { sdk.noteEditor.pagePath(LINKED_ITEM) }
+
+        assertEquals(listOf("p1", LINKED_ITEM), path?.map { it.itemId })
     }
 
     @Test fun `the name of a lost project is known when the loss is told`() = runBlocking<Unit> {
@@ -116,7 +134,7 @@ class MovedItemsLiveSDKTest {
 
         assertEquals(SPACE to "Home", withTimeout(10_000) { gone.receive() })
         following.cancel()
-        first.close()
-        second.close()
+        first.closeAndJoin()
+        second.closeAndJoin()
     }
 }

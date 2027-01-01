@@ -23,10 +23,16 @@ import { getOrCreateJournalItem } from "../journal/journalStore.js";
 import { locateMovedDocument } from "../projectTransfer/locateMovedItem.js";
 import { moveItemToProject } from "../projectTransfer/moveItemToProject.js";
 import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferSteps.js";
-import { addMailAccount, copyConversations, receiveMail } from "../testSupport/projectMailFixtures.js";
+import {
+  addMailAccount,
+  copyConversations,
+  endSharing,
+  receiveMail,
+  sharedProjectWithEditorMail,
+  shownConversations,
+} from "../testSupport/projectMailFixtures.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { afterEachStatement, stoppingAfterCommit } from "../testSupport/lostConnection.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import {
   FakeCalendarProvider,
@@ -34,6 +40,8 @@ import {
   syncAccountCalendars,
   syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
+import { ingestUploadedFileWithTransaction } from "../blobs/fileUploadStore.js";
+import { recordRecordingIntake } from "../transcription/recordingIntake.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { addAgentSetup, asOwner as inOwnTenant } from "../testSupport/projectMoveAgentFixtures.js";
 import { addThreadToSpaceProject } from "../mail/sharedMail/threadSharing.js";
@@ -57,6 +65,7 @@ import {
 } from "../testSupport/projectTransferFixtures.js";
 import { findStrings } from "../testSupport/returnedContentFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 let adminPool: Pool;
 let pool: Pool;
@@ -439,6 +448,60 @@ describe("a move out of a shared project", () => {
     expect([await linked(outside, file), await linked(outside, copy)]).toEqual([1, 0]);
   });
 
+  it("takes an Event with a recording made of a copied file out with that file as one of its own", async () => {
+    const { owner, shared, filled } = await sharedWith(async (person, root) => {
+      const meeting = await person.world.newLinkedItem("events", "project", root, {
+        name: "Meeting",
+        date: "2027-01-07",
+      });
+      const file = await fileWith(person, "voice.m4a");
+      await person.world.link("files", "projects", file, root);
+      const outside = await item(person, "tasks", { name: "Elsewhere" });
+      await person.world.link("tasks", "files", outside, file);
+      return { meeting, file };
+    });
+    const { meeting, file } = filled;
+    const { rows: copies } = await adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE tenant_id = $1 AND original_id = $2",
+      [owner.tenantId, file],
+    );
+    const copy = copies[0]?.copy_id ?? "";
+    const world = await spaceWorld(pool, shared);
+    const { result } = await asEditor(shared, () =>
+      ingestUploadedFileWithTransaction(
+        pool,
+        {
+          filesDatabaseId: world.databaseId("files"),
+          filename: "again.m4a",
+          contentType: "audio/mp4",
+          source: Readable.from([Buffer.from("voice.m4a")]),
+          storageKeyPrefix: "files",
+          maxBytes: 1024,
+          storage: files,
+        },
+        (client, uploaded) =>
+          recordRecordingIntake(client, { fileItemId: uploaded.item.id, eventId: meeting, recordedAt: null }),
+      ),
+    );
+    expect([result.item.id, result.created]).toEqual([copy, false]);
+
+    await moveOut(owner, meeting, null);
+
+    expect([await tenantsOf(meeting), await tenantsOf(copy), await tenantsOf(file)]).toEqual([
+      [owner.tenantId],
+      [owner.tenantId],
+      [owner.tenantId],
+    ]);
+    expect(
+      await count("recording_requests WHERE tenant_id = $1 AND file_item_id = $2 AND event_item_id = $3", [
+        owner.tenantId,
+        copy,
+        meeting,
+      ]),
+    ).toBe(1);
+    expect(await count("tenants WHERE id = $1 AND status = 'active'", [shared.spaceId])).toBe(1);
+  });
+
   it("turns a link of the owner's to a copy that folds into a link to the original", async () => {
     const { owner, shared, filled } = await sharedWith(async (person, root) => {
       const sub = await person.world.newProject({ name: "Shelf" });
@@ -636,7 +699,7 @@ describe("what came about in the shared project", () => {
     await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
     const synced = await syncedEventId(adminPool, owner.tenantId, "sync");
     const { eventId } = await runAsSystem("test", () =>
-      attachEventToSpace(pool, {
+      bindSyncedEvent(pool, {
         userId: owner.userId,
         eventId: synced,
         spaceId: shared.spaceId,
@@ -1226,5 +1289,73 @@ describe("a move out that was accepted", () => {
     expect(await tenantsOf(main)).toEqual([owner.tenantId]);
     expect(await tenantsOf(shared.spaceId)).toEqual([]);
     expect(entered).toHaveLength(2);
+  });
+});
+
+describe("a conversation only another member added, moved out and returned", () => {
+  /** Two subprojects and the shared project show the editor's conversation. */
+  async function shownThrice() {
+    let second = "";
+    const world = await sharedProjectWithEditorMail(adminPool, pool, async (person, { project }) => {
+      second = await person.world.newProject({ name: "Tools" });
+      await person.world.addSubproject(project, second);
+    });
+    const mail = await receiveMail(pool, world.account, { id: "seeds", day: 1, file: true });
+    await receiveMail(pool, world.account, { id: "reply", day: 2, refs: ["seeds"] });
+    for (const projectId of [world.subproject, second, world.project]) await world.add(mail.threadId, projectId);
+    return { ...world, second };
+  }
+
+  /** A message of the same conversation in a mailbox of the owner, which they never added. */
+  async function neverAdded(owner: ShareOwner) {
+    const own = await receiveMail(pool, await addMailAccount(pool, owner), { id: "seeds", day: 1 });
+    const rows = async () =>
+      (
+        await adminPool.query(
+          `SELECT m.item_id, m.thread_id, m.mailbox_item_id, i.updated_at
+             FROM mail_message_meta m JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id
+            WHERE m.thread_id = $1 ORDER BY m.item_id`,
+          [own.threadId],
+        )
+      ).rows;
+    return { ...own, rows, before: await rows() };
+  }
+
+  const returned = async (tenantId: string, but: string) =>
+    (await shownConversations(adminPool, tenantId)).filter((row) => row.thread !== but);
+
+  it.each([
+    { moves: "a move out", subprojects: 1 },
+    { moves: "two moves out", subprojects: 2 },
+  ])("gives the owner the conversation once after $moves and the end of the sharing", async ({ subprojects }) => {
+    const world = await shownThrice();
+    const own = await neverAdded(world.owner);
+
+    for (const projectId of [world.subproject, world.second].slice(0, subprojects)) {
+      await moveOut(world.owner, projectId, null);
+    }
+    const [afterMove] = await returned(world.owner.tenantId, own.threadId);
+    await endSharing(adminPool, pool, world.owner, world.project);
+
+    expect(await returned(world.owner.tenantId, own.threadId)).toEqual([
+      { thread: afterMove!.thread, projects: afterMove!.projects, messages: 2 },
+    ]);
+    expect(await own.rows()).toEqual(own.before);
+  });
+
+  it("leaves a returned thread in the trash and brings the conversation as its own", async () => {
+    const world = await shownThrice();
+    await moveOut(world.owner, world.subproject, null);
+    const [copy] = await shownConversations(adminPool, world.owner.tenantId);
+    await adminPool.query(
+      "UPDATE items SET deleted_at = now() WHERE tenant_id = $1 AND id = (SELECT item_id FROM mail_threads WHERE id = $2)",
+      [world.owner.tenantId, copy!.thread],
+    );
+
+    await endSharing(adminPool, pool, world.owner, world.project);
+
+    const all = await shownConversations(adminPool, world.owner.tenantId);
+    expect(all).toHaveLength(2);
+    expect(all.find((row) => row.thread !== copy!.thread)).toMatchObject({ messages: 2 });
   });
 });

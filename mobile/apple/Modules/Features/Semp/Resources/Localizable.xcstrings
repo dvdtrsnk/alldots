@@ -4725,6 +4725,22 @@
         }
       }
     },
+    "semp.review.more" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a další: %lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "and %lld more"
+          }
+        }
+      }
+    },
     "semp.review.retry" : {
       "localizations" : {
         "cs" : {

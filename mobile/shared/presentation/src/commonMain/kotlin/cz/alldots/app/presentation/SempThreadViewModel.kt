@@ -126,7 +126,7 @@ class SempThreadViewModel internal constructor(
         effect?.let(::emit)
     }
 
-    /** The item in the space its change names, else in the one the window knows it to be in. */
+    /** The item in the space its change names; that of a link in a text in the one the window knows it to be in. */
     private fun openItem(itemId: String, databaseKey: String?): SempThreadEffect.OpenItem {
         val card = state.value.entries.asSequence().flatMap { it.changes }.firstOrNull { it.itemId == itemId }
         return SempThreadEffect.OpenItem(itemId, databaseKey, card?.spaceId ?: tenants.of(itemId).spaceId)

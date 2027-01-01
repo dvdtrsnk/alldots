@@ -2,7 +2,7 @@ import { z } from "zod";
 import { OperationError } from "./genericOperations.js";
 
 /**
- * The client's own binding for `GET /api/agent-runs/:id` — the destination the global approval
+ * The client's own binding for `GET /api/agent-runs/:id` (under `/api/spaces/:spaceId` for a shared project's run) — the destination the global approval
  * queue's (issue #132) "source agent-run link" points at. Same reasoning as
  * `aiUsageOperations.ts`: not a choke-point view, so not folded into `GenericOperations`.
  *
@@ -30,6 +30,8 @@ const UNAVAILABLE_STATUSES = new Set([401, 403, 501]);
 
 export interface AgentRunOperationsOptions {
   baseUrl: string;
+  /** The space of the shared project the run is in; `null` for a run of the caller's own. */
+  spaceId?: string | null;
   fetchImpl?: typeof fetch;
 }
 
@@ -39,7 +41,8 @@ export interface AgentRunOperations {
 }
 
 export function createAgentRunOperations(options: AgentRunOperationsOptions): AgentRunOperations {
-  const baseUrl = options.baseUrl.replace(/\/$/, "");
+  const root = options.baseUrl.replace(/\/$/, "");
+  const baseUrl = options.spaceId ? `${root}/spaces/${encodeURIComponent(options.spaceId)}/api` : root;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
 
   return {

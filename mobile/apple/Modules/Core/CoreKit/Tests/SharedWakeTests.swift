@@ -212,8 +212,7 @@ final class SharedWakeTests: XCTestCase {
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
             wakeStorage: storage,
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
-            dataDirectory: nil,
-            offersSpaces: true
+            dataDirectory: nil
         )
         let home = Self.homeSDK(over: push)
         let model = SharedWakeGuardScreenModel(home.sleep.wakeGuardViewModel())
@@ -246,7 +245,7 @@ private extension SharedWakeTests {
         SharedSDK.HomeSDK(
             sessionStorage: SharedSDK.InMemorySessionStorage(),
             device: DeviceIdentity.current(),
-            recorder: SharedSDK.UnavailableAudioRecorder(),
+            microphone: SharedSDK.Microphone(device: SharedSDK.UnavailableAudioRecorder()),
             player: SharedSDK.UnavailableAudioPlayer(),
             pushSubscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
             cacheDirectory: nil,
@@ -255,8 +254,7 @@ private extension SharedWakeTests {
             sleepAlarms: push.sleepAlarms,
             debugAlarms: push.debugAlarms,
             serverEnvironments: SharedSDK.InMemoryServerEnvironmentStorage(),
-            previewServerUrl: nil,
-            offersSpaces: true
+            previewServerUrl: nil
         )
     }
 

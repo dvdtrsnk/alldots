@@ -17,16 +17,6 @@ public final class SharedSpaceScreenModelFactory {
 // MARK: - Protocol conformance
 extension SharedSpaceScreenModelFactory: SpaceScreenModelFactory {
 
-    public func makeOverview() -> any OverviewScreenModel {
-        SharedOverviewScreenModel(space.overviewViewModel())
-    }
-
-    public func makeTasks(start: TasksStart) -> any TasksScreenModel {
-        SharedTasksScreenModel(
-            space.tasksViewModel(today: { IsoDay.today() }, start: SharedTasksScreenModel.start(start))
-        )
-    }
-
     public func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {
         SharedItemDetailsScreenModel(space.itemDetailsViewModel(kind: kind.shared, itemId: itemId))
     }

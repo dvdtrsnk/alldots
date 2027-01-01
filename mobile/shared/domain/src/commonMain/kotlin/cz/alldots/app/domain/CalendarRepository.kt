@@ -113,8 +113,6 @@ data class CalendarInfo(
     val tenant: Tenant = Tenant.Personal,
     val spaceName: String? = null,
     val memberReadOnly: Boolean = false,
-    /** The root of the shared project whose calendar this is; `null` for a calendar of no shared project. */
-    val sharedProjectId: String? = null,
 ) {
     /**
      * Whether a new event can be put on it: an own calendar or a writable one of an internet account of the person's
