@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-c6b8fa24-55cf-4b8b-b2de-3fd3d17a1eeb"
 title: "Note the requests of a test on one thread in Recorder"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: null
 assignees: []
 milestone: null
 createdAt: "2027-01-01T11:58:47.308Z"
-updatedAt: "2027-01-01T11:58:47.774Z"
-closedAt: null
+updatedAt: "2027-01-01T19:36:06.388Z"
+closedAt: "2027-01-01T19:36:06.388Z"
 source: null
 approval: {"specSha256":"74ee61430125bf0c0167b94daba9461173cc0067fab1bb0c6ca96071b86ecf87","source":"repository","actor":"claude-delegated-by-david","at":"2027-01-01T11:58:47.774Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"7e8480042fdd86c9ba4c70885955c1551acec179","at":"2027-01-01T19:36:06.388Z"}
 ---
 **Blocked by:** none
 

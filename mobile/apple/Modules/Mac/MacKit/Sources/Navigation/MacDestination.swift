@@ -32,8 +32,8 @@ public enum MacDestination: Hashable, Codable, Sendable {
     /// The page of an item of any database, a project among them. `databaseKey` is its database's canonical key, if the
     /// caller knows it (MacCollections).
     case collectionItem(id: String, databaseKey: String?, spaceId: String? = nil)
-    /// The page of notes of an item. A subpage has the titles of the pages above it in `trail`, outermost first;
-    /// `focusTitle` when it was just made from an empty block (MacNotes).
+    /// The page of notes of an item. A subpage of the person's own has the titles of the pages above it in
+    /// `trail`, outermost first; `focusTitle` when it was just made from an empty block (MacNotes).
     case note(itemId: String, trail: [String] = [], focusTitle: Bool = false, spaceId: String? = nil)
 
     // MARK: - Mail

@@ -13,6 +13,7 @@ public final class MacShellModel: ObservableObject {
     let pages: MacPageFactory
     public let preferences: MacShellPreferences
     let recents: MacRecents
+    let storedWindows: MacStoredWindows
     let overview: ScreenStore<OverviewState, OverviewAction, OverviewTarget>
     let projects: ScreenStore<CollectionState, CollectionAction, CollectionEffect>
     let sync: ScreenStore<SyncStatusState, SyncStatusAction, Never>
@@ -69,6 +70,7 @@ public final class MacShellModel: ObservableObject {
         self.preferences = preferences
         self.signOut = signOut
         recents = MacRecents(defaults: defaults)
+        storedWindows = MacStoredWindows(defaults: defaults)
         // The sidebar shows the counts for as long as the app runs.
         let models = pages.models.forWindow()
         overview = ScreenStore(models.makeOverview())
@@ -194,6 +196,8 @@ public final class MacShellModel: ObservableObject {
 
     /// Forgets what the shell kept of the person who signed out.
     public func forgetPerson() {
+        // Before the recents, whose clearing has the names told that are still kept.
+        storedWindows.clear()
         recents.clear()
         MacOwnDepartures.shared.clear()
     }
@@ -205,6 +209,17 @@ public final class MacShellModel: ObservableObject {
         windows.append(WeakWindow(window: window))
         // A restored window brings titles that no visit of this run has named.
         moves.tellNames()
+    }
+
+    /// The window closed; its model may not be gone yet.
+    func unregister(_ window: MacWindowModel) {
+        windows.removeAll { $0.window == nil || $0.window === window }
+        moves.tellNames()
+    }
+
+    /// Stores the windows, each page where its item is by now, also one that is still held where it was.
+    public func store(_ windows: [MacWindowSnapshot]) {
+        storedWindows.store(moves.followed(windows))
     }
 
     var openWindows: [MacWindowModel] { windows.compactMap(\.window) }
