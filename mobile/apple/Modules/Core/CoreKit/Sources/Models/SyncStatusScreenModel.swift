@@ -11,7 +11,7 @@ public enum RefusedChangeKind: Equatable, Sendable {
 
 /// One property a refused change of a space did not write, since another member wrote it: what the property is called,
 /// what the change set (`mine`) and what the other member has there (`theirs`). A text is empty for no value; both are
-/// `nil` for values without words.
+/// `nil` for values without words. Those of a note are the text a person reads, not its Markdown.
 public struct RefusedValue: Equatable, Sendable {
 
     public let property: String
@@ -28,8 +28,8 @@ public struct RefusedValue: Equatable, Sendable {
 /// A change the server refused: `id` names it for a retry or a discard, `title` is what its item is called when the
 /// device knew it, `kind` what it did and `reason` why the server refused it. `inboxItem` is set for a change of a
 /// captured Inbox item that was refused because its card is in a space, and `values` are what a change of a space did
-/// not write over another member's. `text` is what the person wrote and no server holds, and `canRetry` whether the
-/// change can be sent once more.
+/// not write over another member's. `text` is what the person wrote and no server holds, as a person reads it, and
+/// `canRetry` whether the change can be sent once more.
 public struct RefusedChange: Equatable, Sendable, Identifiable {
 
     public let id: String

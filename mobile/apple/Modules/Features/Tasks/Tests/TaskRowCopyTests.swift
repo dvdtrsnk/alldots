@@ -40,6 +40,15 @@ final class TaskRowCopyTests: XCTestCase {
         )
     }
 
+    // MARK: - Note
+    func testTheRowShowsTheWordsOfTheNoteAndNotItsStoredText() {
+        let marked = TaskRow(id: "a", title: "a", notes: "**Buy** milk\n\n- two", notesText: "Buy milk\ntwo")
+        let wordless = TaskRow(id: "b", title: "b", notes: "<!-- alldots:block type=text indent=0 -->")
+        XCTAssertEqual(TaskRowView.note(of: marked), "Buy milk\ntwo")
+        XCTAssertNil(TaskRowView.note(of: wordless))
+        XCTAssertEqual(TaskDraft(row: marked).notes, "**Buy** milk\n\n- two")
+    }
+
     // MARK: - Words
     func testEveryNewKeyHasEnglishAndCzechWords() throws {
         let keys = [

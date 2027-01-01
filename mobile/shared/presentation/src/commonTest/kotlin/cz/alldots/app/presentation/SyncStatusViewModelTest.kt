@@ -94,7 +94,7 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
     }
 
     @Test fun `a listed text reaches the row whole with whether it can be sent again`() = runTest(dispatcher) {
-        val text = "First line\nSecond line\n".repeat(40)
+        val text = List(40) { "First line\nSecond line" }.joinToString("\n")
         source.status.value = OfflineStatus(
             offline = false,
             waiting = 0,
@@ -202,6 +202,45 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
             )
             vm.close()
         }
+
+    @Test fun `a refused note is shown as its words and every other value as it is`() = runTest(dispatcher) {
+        val marked = "<!-- alldots:block type=text indent=0 -->\n*a*&#x20;and [b](https://b.example)"
+        val cases = listOf(
+            RefusedValue("Notes", marked, "**c**", isNote = true) to RefusedValueRow("Notes", "a and b", "c"),
+            RefusedValue("Notes", "", "- d", isNote = true) to RefusedValueRow("Notes", "", "d"),
+            RefusedValue("Name", "*a*", marked) to RefusedValueRow("Name", "*a*", marked),
+            RefusedValue("Place", "*a*", "_b_") to RefusedValueRow("Place", "*a*", "_b_"),
+            RefusedValue("Date", "24. 11. 2026", "") to RefusedValueRow("Date", "24. 11. 2026", ""),
+        )
+        source.status.value = OfflineStatus(
+            offline = false,
+            waiting = 0,
+            failed = 1,
+            refused = listOf(REFUSED.copy(values = cases.map { it.first })),
+        )
+        val vm = SyncStatusViewModel(source)
+        runCurrent()
+        assertEquals(cases.map { it.second }, vm.state.value.refused.single().values)
+        vm.close()
+    }
+
+    @Test fun `the refused text of a page is shown as its words and left out without any`() = runTest(dispatcher) {
+        val cases = listOf(
+            "<!-- alldots:block type=text indent=0 -->\n**Plan** mine\n\n- one&#x20;" to "Plan mine\none ",
+            "<!-- alldots:block type=text indent=0 -->" to null,
+            null to null,
+        )
+        source.status.value = OfflineStatus(
+            offline = false,
+            waiting = 0,
+            failed = cases.size,
+            refused = cases.map { REFUSED.copy(text = it.first) },
+        )
+        val vm = SyncStatusViewModel(source)
+        runCurrent()
+        assertEquals(cases.map { it.second }, vm.state.value.refused.map { it.text })
+        vm.close()
+    }
 
     @Test fun `retrying or discarding a refused change hands its id over and the state follows`() =
         runTest(dispatcher) {

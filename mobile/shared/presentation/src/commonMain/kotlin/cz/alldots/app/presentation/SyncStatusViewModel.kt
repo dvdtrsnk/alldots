@@ -6,7 +6,9 @@ import cz.alldots.app.core.InboxItemRefusal
 import cz.alldots.app.domain.ChangeKind
 import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RefusedChange
+import cz.alldots.app.domain.RefusedValue
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.noteText
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
@@ -26,7 +28,8 @@ enum class RefusedChangeKind { CREATED, CHANGED, DELETED, OTHER }
 /**
  * One property that a refused change of a space did not write, since another member wrote it: what the [property] is
  * called, what the change set ([mine]) and what the other member has there ([theirs]). A text is empty for no value;
- * both are `null` for values that have no words, of which the list shows the property alone.
+ * both are `null` for values that have no words, of which the list shows the property alone. Those of a note are the text
+ * a person reads, not its Markdown.
  */
 data class RefusedValueRow(val property: String, val mine: String?, val theirs: String?)
 
@@ -35,7 +38,7 @@ data class RefusedValueRow(val property: String, val mine: String?, val theirs: 
  * what its item is called when the device knew it, [kind] what it did, [reason] why it was refused. [inboxItem] is set
  * for a change of a captured Inbox item that was refused because its card is in a space, and [values] are what a change
  * of a space did not write over another member's. [text] is what the person wrote in a page that the server never took,
- * and only a change with [canRetry] can be sent again.
+ * as a person reads it and `null` when it has no words, and only a change with [canRetry] can be sent again.
  */
 data class RefusedChangeRow(
     val id: String,
@@ -142,10 +145,15 @@ private fun RefusedChange.toRow() = RefusedChangeRow(
     },
     reason = reason,
     inboxItem = inboxItem,
-    values = values.map { RefusedValueRow(it.property, it.mine, it.theirs) },
-    text = text,
+    values = values.map { it.toRow() },
+    text = text?.let(::noteText)?.ifEmpty { null },
     canRetry = canRetry,
 )
+
+private fun RefusedValue.toRow(): RefusedValueRow {
+    val shown: (String) -> String = { if (isNote) noteText(it) else it }
+    return RefusedValueRow(property, mine?.let(shown), theirs?.let(shown))
+}
 
 /** How long the connection must stay lost before the window says it is offline. */
 private val OFFLINE_GRACE = 1.seconds

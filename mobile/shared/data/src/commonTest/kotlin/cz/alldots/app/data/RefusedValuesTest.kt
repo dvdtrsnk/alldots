@@ -2,8 +2,10 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.RefusedValue
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SessionUser
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
@@ -97,6 +99,36 @@ class RefusedValuesTest : SpaceConflictFixture() {
     @Test fun `a refused repetition is listed by its property alone`() = runTest {
         val values = refusedValues(ItemChange.Repeat(TaskRepeat.DAILY)) { repeat("weekly") }
         assertEquals(listOf(Triple("Repeat", null, null)), values)
+    }
+
+    @Test fun `only a refused description is listed as a note and it is sent again as it is stored`() = runTest {
+        val stored = "<!-- alldots:block type=text indent=0 -->\n*a*&#x20;"
+        val cases = listOf(
+            Triple("description", "Notes", ItemChange.Description(stored)),
+            Triple("name", "Name", ItemChange.Title(stored)),
+            Triple("place", "Place", ItemChange.Place(stored)),
+        )
+        cases.forEach { (key, name, change) ->
+            server.edit(key to "before")
+            val device = offlineChange(change) { edit(key to "**b**") }
+            val value = device.layer.status.first().refused.single().values.single()
+            assertEquals(RefusedValue(name, stored, "**b**", isNote = key == "description"), value)
+
+            device.sendRefusedAgain()
+            assertEquals(stored, server.text(key))
+            assertTrue(device.refused().isEmpty())
+        }
+    }
+
+    @Test fun `a refused value kept before notes were told apart is listed as no note`() = runTest {
+        val written = """{"version":$OFFLINE_FILE_VERSION,"account":"$account","writes":[],""" +
+            """"failures":[{"route":"PATCH /api/items/:id","kind":"REJECTED","at":"$QUEUED_AT",""" +
+            """"values":[{"property":"Notes","mine":"*a*","theirs":"24. 11. 2026"}]}]}"""
+        assertTrue(writeCacheFile("${layer().store.root}/$account/queue.json", written))
+        val device = Device(this)
+        device.read()
+        val values = device.layer.status.first().refused.single().values
+        assertEquals(listOf(RefusedValue("Notes", "*a*", "24. 11. 2026", isNote = false)), values)
     }
 
     @Test fun `without a kept schema a refused change is listed without values`() = runTest {

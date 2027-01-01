@@ -49,6 +49,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let title: String
     /// The task's notes as written, empty for none.
     public let notes: String
+    /// The text a person reads of `notes`, without the marks of its Markdown; empty when there is nothing to read.
+    public let notesText: String
     public let done: Bool
     public let flagged: Bool
     public let date: String?
@@ -100,6 +102,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         id: String,
         title: String,
         notes: String = "",
+        notesText: String = "",
         done: Bool = false,
         flagged: Bool = false,
         date: String? = nil,
@@ -132,6 +135,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.id = id
         self.title = title
         self.notes = notes
+        self.notesText = notesText
         self.done = done
         self.flagged = flagged
         self.date = date

@@ -25,11 +25,17 @@ private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 
 /**
  * One property a refused change of a space did not write, as the device keeps it: what the property is called, what the
- * change set ([mine]) and what another member has there ([theirs]), as [RefusedValue] says them.
+ * change set ([mine]) and what another member has there ([theirs]), as [RefusedValue] says them. A value kept without
+ * [isNote] is no note.
  */
 @Serializable
-internal data class KeptRefusedValue(val property: String, val mine: String? = null, val theirs: String? = null) {
-    fun toDomain() = RefusedValue(property, mine, theirs)
+internal data class KeptRefusedValue(
+    val property: String,
+    val mine: String? = null,
+    val theirs: String? = null,
+    val isNote: Boolean = false,
+) {
+    fun toDomain() = RefusedValue(property, mine, theirs, isNote)
 }
 
 /**
@@ -55,7 +61,11 @@ internal suspend fun OfflineStore.refusedValues(
             val mine = words.of(it, change[key] ?: JsonNull)
             val other = words.of(it, theirs[key] ?: JsonNull)
             // One value alone would leave the person to guess the other.
-            if (mine == null || other == null) KeptRefusedValue(it.name) else KeptRefusedValue(it.name, mine, other)
+            if (mine == null || other == null) {
+                KeptRefusedValue(it.name)
+            } else {
+                KeptRefusedValue(it.name, mine, other, isNote = it.key == WorkKeys.DESCRIPTION)
+            }
         }
     }
 }
