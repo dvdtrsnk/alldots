@@ -1272,6 +1272,15 @@ the sign-ins of the process, so that the iPhone and iPad app makes its tabs, and
 up after the last one (`SessionGate`), also when no signed-out state was seen between them
 (`docs/adr/2027-01-01-mobile-a-refusal-ends-only-the-session-it-was-given-for.md`).
 
+**What a window remembers of its person in memory belongs to one sign-in.** The recent searches
+(`InMemoryRecentSearches`) and, in `SempSession`, what is staged for the next message to Semp and the notices closed are
+kept by `KeptForSignIn` with the name of the sign-in, as `AuthenticatedApi.account()` gives it. For any other sign-in,
+also of the same person, and with nobody signed in they are empty and are dropped, whether or not the window learned
+that the session ended. A search, a chat and the bubble work with those of the sign-in they were opened in: once the
+window learned of its end they show none, and they add nothing to what the next one keeps. A message goes out without a
+reference staged in another sign-in
+(`docs/adr/2027-01-01-mobile-what-a-window-remembers-belongs-to-one-sign-in.md`).
+
 The page of an item screen is saved as a note is (`OfflinePages`), with the version and the Markdown its draft was
 opened with, whatever the screen shows by then: a page changed elsewhere meanwhile is merged with the draft, and a save
 without a connection waits on the device. Where no offline set is kept, a stale version refuses the save and the screen

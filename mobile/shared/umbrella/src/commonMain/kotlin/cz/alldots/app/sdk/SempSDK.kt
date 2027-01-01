@@ -28,18 +28,21 @@ import cz.alldots.app.presentation.SempStatusViewModel
 import cz.alldots.app.presentation.SempThreadStart
 import cz.alldots.app.presentation.SempThreadViewModel
 import cz.alldots.app.presentation.SempViewModelFactory
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.merge
 
 /**
  * The Semp part of [HomeSDK]: the chat, its history, the status of Semp, the runs of the agent, the approval requests,
- * the agent of a project and the bubble. Its session (what is staged on the bubble, which notices were closed) lives
- * as long as the SDK, that is, as long as the window. Every call creates a new ViewModel that the caller owns.
+ * the agent of a project and the bubble. Its session (what is staged on the bubble, which notices were closed) is that
+ * of the window and belongs to one sign-in, whose end [sessionChanges] tells. Every call creates a new ViewModel that
+ * the caller owns.
  *
  * The approval requests are the person's own and those of every space of [spaces] they own, read and decided through
  * [approvalsOf] that space, and an item attached to a message is looked up in the tenant it is in, through [inSpace]
  * for a space; everything else here is of the personal tenant.
  */
+@Suppress("LongParameterList") // What the screens of Semp share with the rest of the window, one part each.
 class SempSDK internal constructor(
     private val api: AuthenticatedApi,
     private val sync: SyncChanges,
@@ -47,6 +50,7 @@ class SempSDK internal constructor(
     private val approvalsOf: (spaceId: String) -> SempApprovalRepository,
     private val shared: SharedContent,
     private val inSpace: (String) -> AuthenticatedApi,
+    private val sessionChanges: Flow<*>,
     followsApprovals: Boolean = false,
     private val changeMarks: SempChangeMarks = SempChangeMarks(),
     private val reverts: SempReverts = SempReverts(),
@@ -65,7 +69,7 @@ class SempSDK internal constructor(
             BatchedSempApprovalReads(api),
         ),
         tasks,
-        SempSession(),
+        SempSession(api::account, sessionChanges),
         api.enabledAppModules,
         api.changes.events,
         spaces::spaces,
@@ -94,7 +98,7 @@ class SempSDK internal constructor(
      */
     fun forWindow(): SempSDK =
         SempSDK(
-            api, sync, spaces, approvalsOf, shared, inSpace,
+            api, sync, spaces, approvalsOf, shared, inSpace, sessionChanges,
             followsApprovals = true,
             changeMarks = changeMarks,
             reverts = reverts,

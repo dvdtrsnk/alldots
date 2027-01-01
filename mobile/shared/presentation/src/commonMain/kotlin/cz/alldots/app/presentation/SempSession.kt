@@ -1,12 +1,10 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.KeptForSignIn
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
 import cz.alldots.app.domain.Tenant
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.Flow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -59,45 +57,55 @@ internal enum class SempStaging { ADDED, DUPLICATE, UNSENDABLE }
 
 /**
  * What the bubble and the chat share while a window lives: the objects staged for the next message, and the notices
- * of the status the person already closed. A window has one session, so two windows never stage each other's objects.
+ * of the status the person already closed. Both belong to one sign-in ([KeptForSignIn]), which [signedIn] names and
+ * [sessionChanges] tells the end of. A window has one session, so two windows never stage each other's objects.
  * Only the main thread touches it.
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
-class SempSession {
-    private val refsByKey = mutableMapOf<String, SempRefInput>()
-    private val staged = MutableStateFlow<List<SempAttachment>>(emptyList())
-    private val closedNotices = MutableStateFlow<Set<String>>(emptySet())
+class SempSession(signedIn: () -> String?, sessionChanges: Flow<*>) {
+    private val kept = KeptForSignIn(SempKept(), signedIn, sessionChanges)
 
-    internal val attachments: StateFlow<List<SempAttachment>> = staged.asStateFlow()
-    internal val closed: StateFlow<Set<String>> = closedNotices.asStateFlow()
+    /** What the bubble or a chat opened now works with, until the sign-in of now ends. */
+    internal fun opened() = SempScreenSession(kept.opened())
+}
 
-    /** The references the staged attachments are sent as. */
-    internal fun refs(): List<SempRefInput> = staged.value.mapNotNull { refsByKey[it.key] }
+/** An object staged for the next message and the reference it is sent as. */
+internal data class SempStaged(val attachment: SempAttachment, val ref: SempRefInput)
+
+/** What a [SempSession] keeps: the objects in the order they were staged, and the notices closed. */
+internal data class SempKept(val staged: List<SempStaged> = emptyList(), val closedNotices: Set<String> = emptySet()) {
+    val attachments: List<SempAttachment> get() = staged.map { it.attachment }
+}
+
+/** The [SempSession] as one screen sees it: empty, and taking nothing, once the sign-in it was opened in ended. */
+internal class SempScreenSession(private val kept: KeptForSignIn<SempKept>.Part) {
+    /** The sign-in the screen was opened in, `null` when nobody was signed in. */
+    val signIn: String? get() = kept.signIn
+    val value: SempKept get() = kept.value
+    val values: Flow<SempKept> get() = kept.values
 
     /** Stages [target] for the next message, unless it is already staged or cannot be sent. */
-    internal fun stage(target: SempTarget): SempStaging {
+    fun stage(target: SempTarget): SempStaging {
         val ref = target.toRef()
         val key = target.attachmentKey
         return when {
             ref == null || key == null -> SempStaging.UNSENDABLE
-            key in refsByKey -> SempStaging.DUPLICATE
+            value.staged.any { it.attachment.key == key } -> SempStaging.DUPLICATE
             else -> {
-                refsByKey[key] = ref
-                staged.update { it + SempAttachment(key, target.kind, target.title, target.meta) }
-                SempStaging.ADDED
+                val staged = SempStaged(SempAttachment(key, target.kind, target.title, target.meta), ref)
+                if (kept.change { it.copy(staged = it.staged + staged) }) SempStaging.ADDED else SempStaging.UNSENDABLE
             }
         }
     }
 
     /** Takes back exactly the attachments named by [keys]; ones staged meanwhile stay. */
-    internal fun unstage(keys: Set<String>) {
-        keys.forEach { refsByKey.remove(it) }
-        staged.update { list -> list.filterNot { it.key in keys } }
+    fun unstage(keys: Set<String>) {
+        kept.change { now -> now.copy(staged = now.staged.filterNot { it.attachment.key in keys }) }
     }
 
-    internal fun closeNotice(id: String) {
-        closedNotices.update { it + id }
+    fun closeNotice(id: String) {
+        kept.change { it.copy(closedNotices = it.closedNotices + id) }
     }
 }
 

@@ -1,24 +1,36 @@
 package cz.alldots.app.domain
 
+import kotlinx.coroutines.flow.Flow
+
 private const val MAX_RECENT_SEARCHES = 5
 
-/** The searches the person made lately, most recent first. */
+/** The searches the person made lately, most recent first, as one search overlay sees them. */
 interface RecentSearches {
     fun list(): List<String>
+
+    /** [list] now and after each change of it. */
+    val lists: Flow<List<String>>
 
     /** Remembers [query] as the most recent search, forgetting an equal one and any beyond the fifth. */
     fun remember(query: String)
 }
 
-/** Recent searches kept for the lifetime of the object. */
-class InMemoryRecentSearches : RecentSearches {
-    private var queries: List<String> = emptyList()
+/** The recent searches of a window, kept in memory for one sign-in ([KeptForSignIn]). */
+class InMemoryRecentSearches(signedIn: () -> String?, sessionChanges: Flow<*>) {
+    private val queries = KeptForSignIn(emptyList<String>(), signedIn, sessionChanges)
 
-    override fun list(): List<String> = queries
+    /** Those a search overlay opened now shows and adds to, until the sign-in of now ends. */
+    fun opened(): RecentSearches = object : RecentSearches {
+        private val own = queries.opened()
 
-    override fun remember(query: String) {
-        val key = foldForSearch(query)
-        queries = (listOf(query) + queries.filter { foldForSearch(it) != key }).take(MAX_RECENT_SEARCHES)
+        override fun list(): List<String> = own.value
+
+        override val lists: Flow<List<String>> = own.values
+
+        override fun remember(query: String) {
+            val key = foldForSearch(query)
+            own.change { (listOf(query) + it.filter { old -> foldForSearch(old) != key }).take(MAX_RECENT_SEARCHES) }
+        }
     }
 }
 
