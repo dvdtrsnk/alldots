@@ -174,6 +174,8 @@ it stays deleted. The page moves,
 it stays deleted. Two copies with one version meet, the older one with a remembered text: that text stays remembered, and what the newer copy has in its base is not taken for a save. The page moves,
 `````
 
+**Who read it.** One auditor compared the changed text with the code at `23e585ff0` and found seven places to correct. A second one, who had not seen the text before, read those seven after the correction and found nothing. The controller approved the text on the condition that this second reading finds nothing.
+
 ## Actor and model
 
 Actor: `claude-delegated-by-david`, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: `claude-opus-5-6`. Date: 2027-01-01.
