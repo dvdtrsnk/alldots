@@ -137,14 +137,31 @@ afterAll(async () => {
   await adminPool?.end();
 });
 
-/** How many rows of `items` the scans of an `EXPLAIN (ANALYZE, FORMAT JSON)` plan read, those they filtered out too. */
-function itemsRowsRead(node: unknown): number {
-  if (Array.isArray(node)) return node.reduce<number>((sum, child) => sum + itemsRowsRead(child), 0);
-  if (typeof node !== "object" || node === null) return 0;
+interface ItemsScan {
+  /** The rows the scan read over all its loops, those it filtered out too. */
+  rowsRead: number;
+  /** What it looks the rows up by and filters them with. */
+  conditions: string;
+}
+
+/** Every scan of `items` in an `EXPLAIN (ANALYZE, FORMAT JSON)` plan. */
+function itemsScans(node: unknown): ItemsScan[] {
+  if (Array.isArray(node)) return node.flatMap(itemsScans);
+  if (typeof node !== "object" || node === null) return [];
   const record: Record<string, unknown> = Object.fromEntries(Object.entries(node));
   const perLoop = Number(record["Actual Rows"]) + Number(record["Rows Removed by Filter"] ?? 0);
-  const own = record["Relation Name"] === "items" ? perLoop * Number(record["Actual Loops"]) : 0;
-  return own + itemsRowsRead(record.Plan) + itemsRowsRead(record.Plans);
+  const scan: ItemsScan = {
+    rowsRead: perLoop * Number(record["Actual Loops"]),
+    conditions: ["Index Cond", "Recheck Cond", "Filter"]
+      .map((key) => record[key])
+      .filter((condition) => typeof condition === "string")
+      .join(" "),
+  };
+  return [
+    ...(record["Relation Name"] === "items" ? [scan] : []),
+    ...itemsScans(record.Plan),
+    ...itemsScans(record.Plans),
+  ];
 }
 
 const sorted = (ids: readonly string[]): string[] => [...ids].sort();
@@ -424,9 +441,7 @@ describe("the Inbox entries of a Journal day", () => {
 describe("the test of whether an app module hides an item", () => {
   const OTHER_ITEMS = 5_000;
 
-  // No app module hides anything here, so each test has to finish every walk. Postgres 18 finds the named item of a
-  // request by its id even when the ids are an `IN` list read from the payload; Postgres 16, which production runs,
-  // reads the whole tenant for that.
+  // No app module hides anything here, so each test has to finish every walk.
   it.each<{ name: string; send: (client: PoolClient) => Promise<unknown>; answer: unknown }>([
     {
       name: "a subpage and the items above it",
@@ -469,9 +484,13 @@ describe("the test of whether an app module hides an item", () => {
       client.release();
     }
 
-    const read = itemsRowsRead(plan);
-    expect(read).toBeGreaterThan(0);
-    expect(read).toBeLessThan(OTHER_ITEMS);
+    const scans = itemsScans(plan);
+    const rowsRead = scans.reduce((sum, scan) => sum + scan.rowsRead, 0);
+    expect(rowsRead).toBeGreaterThan(0);
+    expect(rowsRead).toBeLessThan(OTHER_ITEMS);
+    // Postgres 18 looks items up by ids that the condition itself reads from a request's payload. Postgres 16, which
+    // production runs, does not under row-level security and reads the whole tenant.
+    expect(scans.filter((scan) => scan.conditions.includes("payload"))).toEqual([]);
   });
 });
 
