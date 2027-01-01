@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -11,6 +12,7 @@ import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -101,7 +103,11 @@ const val PROJECT_JSON = """{
 /** A scripted server: answers a request of the mock engine. */
 typealias Handler = suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData
 
-/** Records every request of a [MockEngine] and answers with [handler]. */
+/**
+ * Records every request of a [MockEngine] and answers with [handler]. The handlers run on one thread at a time, so they
+ * may read what is recorded; one that suspends lets the next one run. A request is recorded together with its body, once
+ * the body is read, so an index names the same request in [requests] and in [bodies].
+ */
 class Recorder(private val handler: Handler) {
     val requests = mutableListOf<HttpRequestData>()
     val bodies = mutableListOf<ByteArray>()
@@ -112,11 +118,17 @@ class Recorder(private val handler: Handler) {
 
     val api = AuthenticatedApi(
         ApiClient(
-            MockEngine { request ->
-                requests += request
-                bodies += request.body.toByteArray()
-                handler(request)
-            },
+            MockEngine(
+                MockEngineConfig().apply {
+                    dispatcher = Dispatchers.Default.limitedParallelism(1)
+                    addHandler { request ->
+                        val body = request.body.toByteArray()
+                        requests += request
+                        bodies += body
+                        handler(request)
+                    }
+                },
+            ),
         ),
         storage,
         onSessionRejected = { rejected += 1 },

@@ -30,7 +30,7 @@ final class MacWindows: NSObject {
     /// Sends when the window in front, its page or what the page offers may have changed.
     let changes = PassthroughSubject<Void, Never>()
     private let composition: MacAppComposition
-    private let defaults: UserDefaults
+    private let storedWindows: MacStoredWindows
     fileprivate(set) var mains: [Main] = []
     private var settings: NSWindow?
     private let settingsSelection = MacSettingsSelection()
@@ -41,13 +41,12 @@ final class MacWindows: NSObject {
     private var isTerminating = false
     /// Whether the windows of the last run are back; a link that started the app waits for them.
     private var hasOpened = false
-    private static let key = "macWindows"
     private static let appName = "Alldots"
 
     // MARK: - Init
     init(composition: MacAppComposition, defaults: UserDefaults = .standard) {
         self.composition = composition
-        self.defaults = defaults
+        storedWindows = MacStoredWindows(defaults: defaults)
         super.init()
         composition.openWork.register(self)
         composition.notifications.openTarget = { [weak self] target in self?.show(target) }
@@ -98,7 +97,7 @@ extension MacWindows {
     func openStored() {
         hasOpened = true
         defer { showPasswordReset() }
-        let stored = stored
+        let stored = storedWindows.read()
         guard !stored.isEmpty else { return open() }
         // The first stored window was in front.
         for snapshot in stored.reversed() { open(snapshot: snapshot) }
@@ -237,7 +236,8 @@ private extension MacWindows {
             settings?.close()
             settingsSelection.page = .profile
             for main in mains { main.content.empty() }
-            defaults.removeObject(forKey: Self.key)
+            // Also when the session ended while the app was not running and no shell was made.
+            storedWindows.clear()
             return frontChanged()
         }
         for main in mains { fill(main, shell: shell) }
@@ -297,10 +297,6 @@ private extension MacWindows {
 // MARK: - Storing
 private extension MacWindows {
 
-    var stored: [MacWindowSnapshot] {
-        defaults.data(forKey: Self.key).map(MacWindowSnapshot.windows) ?? []
-    }
-
     func saveSoon() {
         saving?.cancel()
         saving = Task { [weak self] in
@@ -311,7 +307,7 @@ private extension MacWindows {
 
     /// Stores the windows, the one in front first. Windows nobody signed in to yet keep what was stored.
     func save() {
-        guard !isTerminating, composition.shell != nil else { return }
+        guard !isTerminating, let shell = composition.shell else { return }
         let order = NSApp.orderedWindows
         let snapshots = mains
             .sorted { order.firstIndex(of: $0.window) ?? .max < order.firstIndex(of: $1.window) ?? .max }
@@ -321,7 +317,7 @@ private extension MacWindows {
                 return snapshot
             }
         guard !snapshots.isEmpty else { return }
-        defaults.set(MacWindowSnapshot.data(of: snapshots), forKey: Self.key)
+        shell.store(snapshots)
     }
 }
 

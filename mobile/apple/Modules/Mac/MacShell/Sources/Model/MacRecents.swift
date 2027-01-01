@@ -36,6 +36,8 @@ public final class MacRecents: ObservableObject {
         self.defaults = defaults
         let stored = defaults.data(forKey: Self.key)
         pages = stored.flatMap { try? JSONDecoder().decode(MacLossyList<Page>.self, from: $0).values } ?? []
+        // Names of the pages above a shared note, which an earlier build stored.
+        change(\.changeWithoutSharedTrail)
     }
 
     // MARK: - Methods

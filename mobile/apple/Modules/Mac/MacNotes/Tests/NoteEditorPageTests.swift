@@ -280,6 +280,27 @@ final class NoteEditorPageTests: XCTestCase {
     }
 }
 
+// MARK: - Subpages of a shared note
+extension NoteEditorPageTests {
+
+    func testASubpageOfASharedNoteCarriesNoNamesOfThePagesAboveIt() {
+        let note = NoteEditorFixture("one")
+        let shell = RecordingMacNavigator()
+        var options = NoteEditorOptions()
+        options.trail = ["Home"]
+        options.title = "Day"
+        for spaceId in ["s", nil] {
+            options.spaceId = spaceId
+            note.editor.apply(options, navigator: shell.navigator)
+            note.editor.handle(.openPage(pageId: "p", title: "Trip", focusTitle: false))
+        }
+        XCTAssertEqual(shell.calls, [
+            .open(.note(itemId: "p", spaceId: "s"), .current),
+            .open(.note(itemId: "p", trail: ["Home", "Day"]), .current)
+        ])
+    }
+}
+
 // MARK: - New subpages of a page read anew
 extension NoteEditorPageTests {
 

@@ -187,6 +187,14 @@ iPhone and iPad app; the Mac app differs in this:
   title kept of it is emptied in every page of a tab, a history or a closed tab that is not
   on screen; the shell tells the shared layer which items it keeps a name of
   (`LostSpacesModel.keepsNames(of:)`), and the next connect reads those that may be gone.
+  While no main window is open, `MacMoves` does the same to the stored windows
+  (`MacStoredWindows`), in every pane, history and peek: nothing waits there, every page
+  of a gone item loses its title, a tab without a page left is dropped, and a window
+  without a tab does not come back. The items the stored windows name count among those
+  told to the shared layer. Windows are stored with every move done that an open page still
+  waits for. A note of a shared project carries no names of the pages above it
+  (`MacDestination.withoutSharedTrail`), and those an earlier build stored are taken out
+  when the windows and the pages visited lately are read.
 - The keys of the app's own commands are `MacAppAction` with the person's changes in
   `MacShortcutStore`, kept on the Mac and edited in Settings › Shortcuts; the menu bar
   is built from them, and whatever names a command's keys reads them there. `MacMainMenu`
