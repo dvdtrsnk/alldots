@@ -16,6 +16,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.TestTimeSource
 
 private val STATUS_SESSION = StoredSession("https://s.example", "tok")
@@ -159,6 +161,29 @@ class OfflineStatusTest {
         }
         runCurrent()
         assertEquals(0 to 2, counts(layer()))
+    }
+
+    @Test fun `a page file that cannot be written counts for what it holds`() = runTest {
+        val layer = layer()
+        val file = "${layer.store.root}/${sender.account()}/pages/${keptFileName(null, "p1")}"
+        // A directory that is not empty in place of the file: nothing can be written there.
+        assertTrue(writeCacheFile("$file/inside", ""))
+        layer.typed("p1")
+        assertEquals(0 to 0, counts(layer), "a text that reached no file")
+        deleteCachePath(file)
+        layer.typed("p1")
+        assertEquals(0 to 1, counts(layer), "written once there is room")
+
+        val held = assertNotNull(readCacheFile(file))
+        val taken = KeptPage("p1", "Mine", "\"v2\"", null)
+        deleteCachePath(file)
+        assertTrue(writeCacheFile("$file/inside", ""))
+        layer.store.pages.keep(sender.account(), taken)
+        deleteCachePath(file)
+        assertTrue(writeCacheFile(file, held))
+        assertEquals(0 to 1, counts(layer), "a text that could not be taken out of its file")
+        layer.store.pages.keep(sender.account(), taken)
+        assertEquals(0 to 0, counts(layer), "taken out once there is room")
     }
 
     @Test fun `the next person after a sign-out has nothing to lose`() = runTest {
