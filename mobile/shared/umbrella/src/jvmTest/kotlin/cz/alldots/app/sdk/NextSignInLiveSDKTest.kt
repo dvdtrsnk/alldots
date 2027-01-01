@@ -173,7 +173,7 @@ class NextSignInLiveSDKTest {
         isBobs(first, "another window")
     }
 
-    @Test fun `what a window remembers stays while the session stays`() = runBlocking {
+    @Test fun `what a window remembers stays while the session stays`() = runBlocking<Unit> {
         val window = Window()
         window.signIn("ann")
         window.worksAsAnn()

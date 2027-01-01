@@ -779,7 +779,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             runCurrent()
             val failed = vm.state.value.entries.single()
             assertEquals(SempDelivery.FAILED, failed.delivery)
-            assertEquals(listOf("Send invoice"), failed.chips.map { it.title })
+            assertEquals(listOf("Send invoice"), failed.chips.map { it.label })
 
             ends = false
             TestDevice.signedIn = "other"

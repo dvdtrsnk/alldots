@@ -62,7 +62,7 @@ class SearchViewModelTest : MainDispatcherTest() {
     )
 
     @Test fun `starts on the recent searches`() = runTest(dispatcher) {
-        recents.remember("faktura")
+        recents.opened().remember("faktura")
         val vm = viewModel(ScriptedSearchRepository({ ANSWER }))
         assertEquals(SearchState(recents = listOf("faktura")), vm.state.value)
         vm.close()
@@ -103,7 +103,7 @@ class SearchViewModelTest : MainDispatcherTest() {
     }
 
     @Test fun `a blank text shows the recent searches again and searches nothing`() = runTest(dispatcher) {
-        recents.remember("koupelna")
+        recents.opened().remember("koupelna")
         val repository = ScriptedSearchRepository({ ANSWER })
         val vm = viewModel(repository)
         vm.onAction(SearchAction.QueryChanged("fakt"))
