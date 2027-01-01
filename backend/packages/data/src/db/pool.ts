@@ -118,7 +118,9 @@ class DetachedScopeClient extends Client {
   constructor(config?: ClientConfig) {
     super(config);
     const names = new PreparedStatementNames();
-    const query = this.query.bind(this) as (...args: unknown[]) => unknown;
+    // Looked up per call, so a statement still ends at `Client.prototype.query` as it is then.
+    const query = (...args: unknown[]): unknown =>
+      (Client.prototype.query as (this: Client, ...args: unknown[]) => unknown).apply(this, args);
     this.query = ((text: unknown, ...rest: unknown[]) => {
       const name = typeof text === "string" ? names.nameOf(text) : undefined;
       return name === undefined ? query(text, ...rest) : query({ name, text }, ...rest);
