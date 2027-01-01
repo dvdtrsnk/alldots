@@ -384,12 +384,15 @@ class MergedCollectionWrites(
 
     override val keepsPages: Boolean get() = writes(own).keepsPages
 
+    override fun author(): String? = writes(own).author()
+
     override suspend fun replacePage(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
-    ): RepositoryResult<PageWrite> = writesOf(itemId).replacePage(itemId, markdown, etag, base)
+        author: String?,
+    ): RepositoryResult<PageWrite> = writesOf(itemId).replacePage(itemId, markdown, etag, base, author)
 
     override suspend fun upload(
         filename: String,

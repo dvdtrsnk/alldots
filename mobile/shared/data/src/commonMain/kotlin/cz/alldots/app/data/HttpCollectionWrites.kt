@@ -177,12 +177,15 @@ class HttpCollectionWrites internal constructor(
 
     override val keepsPages: Boolean get() = api.offline?.pages != null
 
+    override fun author(): String? = pages.author()
+
     override suspend fun replacePage(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
-    ): RepositoryResult<PageWrite> = pages.replacePage(itemId, markdown, etag, base)
+        author: String?,
+    ): RepositoryResult<PageWrite> = pages.replacePage(itemId, markdown, etag, base, author)
 
     override suspend fun upload(
         filename: String,

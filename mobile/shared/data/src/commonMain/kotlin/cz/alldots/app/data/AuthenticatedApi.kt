@@ -122,8 +122,13 @@ class AuthenticatedApi(
 
         override fun session(): StoredSession? = storage.load()
 
-        override suspend fun send(request: ApiRequest): ApiResponse {
-            val session = storage.load() ?: return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
+        override suspend fun send(request: ApiRequest): ApiResponse = sent(storage.load(), request)
+
+        override suspend fun sendAs(account: String, request: ApiRequest): ApiResponse =
+            sent(storage.load()?.takeIf { accountKey(it) == account }, request)
+
+        private suspend fun sent(session: StoredSession?, request: ApiRequest): ApiResponse {
+            if (session == null) return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
             val response = transmit(session, request)
             if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
             return response

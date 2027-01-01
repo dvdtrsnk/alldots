@@ -276,6 +276,10 @@ class FakeCollections : CollectionReads, CollectionWrites {
         RepositoryResult.Content(PageWrite.Saved("e1"))
     }
     override var keepsPages = false
+
+    /** The account signed in, and the author each page replacement named. */
+    var signedIn: String? = "me"
+    val pageAuthors = mutableListOf<String?>()
     var uploadAnswer: suspend () -> RepositoryResult<CollectionItem> = { RepositoryResult.Content(fileItem("f", "F")) }
     var addOptionAnswer: suspend (String) -> RepositoryResult<PropertyOption> =
         { label -> RepositoryResult.Content(PropertyOption(label.lowercase(), label, null)) }
@@ -433,13 +437,17 @@ class FakeCollections : CollectionReads, CollectionWrites {
         return removeOptionAnswer(key)
     }
 
+    override fun author(): String? = signedIn
+
     override suspend fun replacePage(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
+        author: String?,
     ): RepositoryResult<PageWrite> {
         pageReplacements += listOf(itemId, markdown, etag, base)
+        pageAuthors += author
         return replacePageAnswer()
     }
 

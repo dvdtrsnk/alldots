@@ -327,6 +327,23 @@ class NoteEditorUndoTest : NoteEditorTest() {
         assertEquals(NOTE_PAGE, pages.markdown["p1"])
     }
 
+    @Test fun `what one account wrote is not taken back for the next`() = runTest(dispatcher) {
+        val vm = noteViewModel().also { runCurrent() }
+        typed(vm, 1, "Second")
+        vm.onAction(NoteEditorAction.SetTitle("Named"))
+        settle()
+        vm.close()
+        val written = pages.markdown["p1"]
+        val calls = pages.calls.toList()
+        pages.signedIn = "other"
+        repeat(2) {
+            undo.undo()
+            runCurrent()
+        }
+        assertEquals(written, pages.markdown["p1"])
+        assertEquals(calls, pages.calls)
+    }
+
     @Test fun `an edit whose write failed first is taken back once a later write succeeds`() = runTest(dispatcher) {
         val vm = noteViewModel().also { runCurrent() }
         pages.failing = "replace"
@@ -387,7 +404,7 @@ class NoteEditorUndoTest : NoteEditorTest() {
         BESIDE.forEach { case ->
             pages.put("p1", case.page)
             val step = UndoCenter()
-            NoteUndo(pages, step).written("p1", case.before, case.sent)
+            NoteUndo(pages, step).written("p1", case.before, case.sent, pages.author())
 
             step.undo()
             runCurrent()
@@ -441,7 +458,8 @@ class NoteEditorUndoTest : NoteEditorTest() {
         val sent = lines.joinToString("\n\n")
         val page = (listOf("Above by B") + lines + "Below by B").joinToString("\n\n")
         pages.put("p1", page)
-        NoteUndo(pages, undo).written("p1", before = sent.replace("Line 7\n", "Seven\n"), after = sent)
+        NoteUndo(pages, undo)
+            .written("p1", before = sent.replace("Line 7\n", "Seven\n"), after = sent, author = pages.author())
         runCurrent()
 
         undo.undo()

@@ -12,9 +12,22 @@ interface JournalRepository {
     suspend fun page(itemId: String): RepositoryResult<PageDocument>
 
     /**
+     * Names the account signed in now, `null` when nobody is: what is written later for the person who wrote it is
+     * handed over with this name. Signing in again gives another name, also to the same person.
+     */
+    fun author(): String?
+
+    /**
      * Replaces the page of an item with [markdown], edited from [base] (the Markdown of the page last read or written
      * there), when [etag] is still its version; otherwise [PageWrite.Conflict], or with the offline set kept on the
      * device, the merge or the kept change that [PageWrite] describes.
+     * A text of another [author] than the account signed in once its turn comes is neither sent nor kept, and fails.
      */
-    suspend fun replacePage(itemId: String, markdown: String, etag: String, base: String): RepositoryResult<PageWrite>
+    suspend fun replacePage(
+        itemId: String,
+        markdown: String,
+        etag: String,
+        base: String,
+        author: String? = author(),
+    ): RepositoryResult<PageWrite>
 }

@@ -76,12 +76,15 @@ class HttpNotePageRepository(
 
     override suspend fun read(itemId: String): RepositoryResult<PageDocument> = markdown.page(itemId)
 
+    override fun author(): String? = markdown.author()
+
     override suspend fun replace(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
-    ): RepositoryResult<PageWrite> = this.markdown.replacePage(itemId, markdown, etag, base)
+        author: String?,
+    ): RepositoryResult<PageWrite> = this.markdown.replacePage(itemId, markdown, etag, base, author)
 
     override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> =
         moved?.read(itemId) { there -> there.info(itemId) } ?: api.info(itemId)
