@@ -187,7 +187,8 @@ extension SharedDetailsMappingTests {
         refusal: SharedSDK.LockRefusal? = nil,
         timezone: String? = nil,
         offersReminder: Bool = true,
-        working: Bool = false
+        working: Bool = false,
+        storedId: String? = nil
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase, failure: failure,
@@ -240,7 +241,8 @@ extension SharedDetailsMappingTests {
             offersReminder: offersReminder,
             move: SharedSDK.ItemMoveView(
                 offer: nil, working: working, preparing: false, refusal: nil, failure: nil, events: []
-            )
+            ),
+            storedId: storedId
         )
     }
 }

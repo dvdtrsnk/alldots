@@ -49,6 +49,33 @@ class ItemDetailsStateTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `an occurrence names the id it is stored under once a change stored it`() = runTest(dispatcher) {
+        for (kind in ItemKind.entries) {
+            val projected = aTask("s1@2026-10-16", seriesId = "s1").copy(kind = kind)
+            fake.onLoad = { _, _ -> RepositoryResult.Content(projected) }
+            fake.onUpdate = { item, _ -> RepositoryResult.Content(item.copy(id = "t9", version = "v2")) }
+            val vm = fake.factory().itemDetailsViewModel(kind, projected.id)
+            assertNull(vm.state.value.storedId, "$kind, before it is read")
+            runCurrent()
+            assertEquals(ItemDetailsPhase.CONTENT, vm.state.value.phase)
+            assertNull(vm.state.value.storedId, "$kind")
+
+            vm.onAction(ItemDetailsAction.SetDescription("Text"))
+            assertNull(vm.state.value.storedId, "$kind, while it is being stored")
+            runCurrent()
+            assertEquals("t9", vm.state.value.storedId, "$kind")
+            vm.close()
+        }
+    }
+
+    @Test fun `a stored item names its own id`() = runTest(dispatcher) {
+        fake.onLoad = { _, _ -> RepositoryResult.Content(aTask("t1")) }
+        val vm = fake.factory().itemDetailsViewModel(ItemKind.TASK, "t1")
+        runCurrent()
+        assertEquals("t1", vm.state.value.storedId)
+        vm.close()
+    }
+
     @Test fun `only the repeat of a closed occurrence is locked`() {
         val open = ItemDetailsState(repeat = TaskRepeat.DAILY)
         assertNull(open.repeatLock)
