@@ -63,15 +63,8 @@ struct AppScene: View {
                 router: AppAuthRouter(context: composition.navigation)
             )
                 .task { await composition.preview.watch(models: composition.models) }
-                .task {
-                    // The tabs made ahead hold the data of the session that ended; the next sign-in makes its own.
-                    composition.preparedTabs.discard()
-                    // The stacks of the ended session's tabs are gone; a tab shown again registers its new stack.
-                    composition.navigation.reset()
-                    // The chat of the ended session must not open again with the next one.
-                    composition.sempChat.dismiss()
-                    await composition.notifications?.signedOut()
-                }
+        } clearUp: {
+            await Self.clearUp(composition)
         }
         .modifier(PreviewFallbackNotice(support: composition.preview))
         .task { await composition.preview.start(models: composition.models) }
@@ -89,6 +82,22 @@ struct AppScene: View {
             composition.sempChat.dismiss()
             composition.navigation.dismissAllPresented()
         })
+    }
+}
+
+// MARK: - Session
+private extension AppScene {
+
+    /// Removes what the tabs of an ended session leave in the scene and in the process.
+    static func clearUp(_ composition: AppComposition) async {
+        // The tabs made ahead hold the data of the session that ended; the next sign-in makes its own.
+        composition.preparedTabs.discard()
+        // The stacks of the ended session's tabs are gone; a tab shown again registers its new stack.
+        composition.navigation.reset()
+        // The chat of the ended session must not open again with the next one.
+        composition.sempChat.dismiss()
+        // Last, as the next tabs do not wait for it: the reconcile they ask for does.
+        await composition.notifications?.signedOut()
     }
 }
 

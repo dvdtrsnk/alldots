@@ -53,6 +53,37 @@ final class AppSceneNextSessionTests: XCTestCase {
         try await assertEveryTabShowsItsPages(of: scene, in: window, session: "second")
     }
 
+    /// The stream of states keeps only the newest, so the signed-out state between two sign-ins may never be seen.
+    @MainActor
+    func testTheNextSignInIsSetUpAnewWithoutASignedOutStateBetween() async throws {
+        for next in ["a@b.cz", "c@d.cz"] {
+            let models = SignedInModels()
+            let session = ScriptedSessionScreenModel(state: Self.signedIn("a@b.cz", signIn: "first"))
+            models.scriptedSession = session
+            let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
+            let window = try SceneWindow(closedAfter: self)
+            defer { window.close() }
+            let scene = AppComposition(models: models, notifications: notifications)
+            try await window.show(AppScene(composition: scene))
+            try await eventually { scene.navigation.stack(for: .overview) != nil }
+            let ended = try XCTUnwrap(scene.navigation.stack(for: .overview))
+            XCTAssertEqual(models.liveUpdateCalls, [true])
+            scene.sempChat.present(.approvals)
+
+            session.publish(Self.signedIn(next, signIn: "second"))
+
+            try await eventually { models.liveUpdateCalls.count == 3 }
+            XCTAssertEqual(models.liveUpdateCalls, [true, false, true], "The socket must start anew for \(next)")
+            try await eventually { scene.navigation.stack(for: .overview) != nil }
+            let stack = try XCTUnwrap(scene.navigation.stack(for: .overview))
+            XCTAssertFalse(stack === ended, "The tabs must be made anew for \(next)")
+            XCTAssertFalse(scene.sempChat.isPresented, "The chat must be closed for \(next)")
+            try await eventually { service.alarmRuns.contains(.removal) }
+            XCTAssertTrue(service.alarmRuns.contains(.removal), "The notifications must be cleared for \(next)")
+            XCTAssertFalse(notifications.isSignedOut, "The next tabs must report \(next)")
+        }
+    }
+
     @MainActor
     func testEveryTabShowsItsPagesAfterARestoredSession() async throws {
         let models = SignedInModels()
@@ -72,8 +103,8 @@ final class AppSceneNextSessionTests: XCTestCase {
 // MARK: - Helpers
 private extension AppSceneNextSessionTests {
 
-    static func signedIn(_ email: String) -> SessionState {
-        .signedIn(SessionUser(email: email, role: "member", serverUrl: "https://s.example"))
+    static func signedIn(_ email: String, signIn: String = "") -> SessionState {
+        .signedIn(SessionUser(email: email, role: "member", serverUrl: "https://s.example", signIn: signIn))
     }
 
     /// Selects each tab and pushes a page there, then a page over the one of the first tab again. A page NavigatorUI

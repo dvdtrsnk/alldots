@@ -30,13 +30,40 @@ final class SessionGateTests: XCTestCase {
         }
     }
 
+    /// A sign-in that follows another one at once gets an app of its own, after what the one before left is cleared
+    /// up; news of the same sign-in keeps the app.
+    @MainActor
+    func testTheNextSignInGetsAnAppOfItsOwnWithoutASignedOutStateBetween() async throws {
+        let session = ScriptedSessionScreenModel(state: .signedIn(Self.user(signIn: "first")))
+        let seen = Seen()
+        let window = try SceneWindow(closedAfter: self)
+        try await window.show(gate(session, seen: seen))
+        XCTAssertEqual(seen.apps, 1)
+
+        session.publish(.signedIn(Self.user(signIn: "first", role: "admin")))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(seen.apps, 1, "The same sign-in must keep its app")
+        XCTAssertEqual(seen.clearings, 0)
+
+        session.publish(.signedIn(Self.user(signIn: "second")))
+        try await eventually { seen.apps == 2 }
+        XCTAssertEqual(seen.apps, 2)
+        XCTAssertEqual(seen.clearings, 1)
+        XCTAssertEqual(seen.signInScreens, 0)
+    }
+
     // MARK: - Helpers
+    private static func user(signIn: String, role: String = "member") -> SessionUser {
+        SessionUser(email: "a@b.cz", role: role, serverUrl: "https://s.example", signIn: signIn)
+    }
+
     @MainActor
     private final class Seen {
 
         /// How many sign-in screens ran the task of their appearance.
         var signInScreens = 0
         var apps = 0
+        var clearings = 0
     }
 
     @MainActor
@@ -45,6 +72,8 @@ final class SessionGateTests: XCTestCase {
             Text(verbatim: "Signed in").task { seen.apps += 1 }
         } signedOut: {
             Text(verbatim: "Signed out").task { seen.signInScreens += 1 }
+        } clearUp: {
+            seen.clearings += 1
         }
     }
 }

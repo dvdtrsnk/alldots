@@ -204,7 +204,7 @@ final class LaunchCoverTests: XCTestCase {
             button.landsLaunchDot(true)
         } signedOut: {
             AppWordmark()
-        }
+        } clearUp: {}
     }
 
     @MainActor
@@ -213,7 +213,7 @@ final class LaunchCoverTests: XCTestCase {
             Text(verbatim: "Signed in")
         } signedOut: {
             Text(verbatim: "Signed out")
-        }
+        } clearUp: {}
     }
 }
 

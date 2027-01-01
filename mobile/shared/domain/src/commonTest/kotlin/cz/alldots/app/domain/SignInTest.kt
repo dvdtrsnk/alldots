@@ -21,7 +21,7 @@ internal class RecordingAuth(
     override suspend fun restore() = Unit
     override suspend fun signIn(serverUrl: String, email: String, password: String): RepositoryResult<Session> {
         signIns += Triple(serverUrl, email, password)
-        return RepositoryResult.Content(Session(serverUrl, SessionUser("u", email, "cs", "member")))
+        return RepositoryResult.Content(Session(serverUrl, SessionUser("u", email, "cs", "member"), "first"))
     }
     val externalStarts = mutableListOf<Pair<String, ExternalSignInProvider>>()
     val appleStarts = mutableListOf<String>()

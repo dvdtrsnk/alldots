@@ -40,5 +40,5 @@ private fun SessionStatus.toState(): SessionState = when (this) {
     SessionStatus.SignedOut -> SessionState(SessionPhase.SIGNED_OUT)
     is SessionStatus.Unreachable -> SessionState(SessionPhase.UNREACHABLE, serverUrl = serverUrl)
     is SessionStatus.SignedIn ->
-        SessionState(SessionPhase.SIGNED_IN, session.user.email, session.user.role, session.serverUrl)
+        SessionState(SessionPhase.SIGNED_IN, session.user.email, session.user.role, session.serverUrl, session.signIn)
 }

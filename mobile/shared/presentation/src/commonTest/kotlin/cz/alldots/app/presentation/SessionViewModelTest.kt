@@ -1,11 +1,13 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SessionStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionViewModelTest : MainDispatcherTest() {
@@ -14,7 +16,10 @@ class SessionViewModelTest : MainDispatcherTest() {
         val vm = factory(FakeRepository(catalog), auth).sessionViewModel()
         assertEquals(SessionState(), vm.state.value)
         runCurrent()
-        assertEquals(SessionState(SessionPhase.SIGNED_IN, "a@b.cz", "member", "https://s.example"), vm.state.value)
+        assertEquals(
+            SessionState(SessionPhase.SIGNED_IN, "a@b.cz", "member", "https://s.example", "first"),
+            vm.state.value,
+        )
         assertEquals(1, auth.restores)
         vm.close()
     }
@@ -46,6 +51,19 @@ class SessionViewModelTest : MainDispatcherTest() {
         auth.signIn("https://s.example", "a@b.cz", "secret")
         runCurrent()
         assertEquals(SessionPhase.SIGNED_IN, vm.state.value.phase)
+        vm.close()
+    }
+
+    @Test fun `each sign in is a state of its own, also of the same person`() = runTest(dispatcher) {
+        val auth = FakeAuthRepository(restoreTo = SessionStatus.SignedIn(testSession))
+        val vm = factory(FakeRepository(catalog), auth).sessionViewModel()
+        runCurrent()
+        val first = vm.state.value
+        auth.signInAnswer = RepositoryResult.Content(testSession.copy(signIn = "second"))
+        auth.signIn("https://s.example", "a@b.cz", "secret")
+        runCurrent()
+        assertEquals(first.copy(signIn = "second"), vm.state.value)
+        assertNotEquals(first, vm.state.value)
         vm.close()
     }
 

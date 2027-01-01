@@ -18,24 +18,35 @@ import cz.alldots.app.domain.PasswordResetRefusal
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Session
 import cz.alldots.app.domain.SessionStatus
+import cz.alldots.app.domain.SessionUser
 import cz.alldots.app.domain.WrittenFor
 import io.ktor.http.HttpMethod
 import io.ktor.http.parseUrl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 
 /**
- * The session of this device, kept in [storage] and checked against the server.
+ * The session of this device, kept in [storage] and checked against the server. Each window has its own repository over
+ * the one stored session, so everything that compares, stores or ends it runs in [StoredSessionStep].
  *
- * [sessionEnded] runs whenever the device drops its session: on signing out, when the server refuses the session of
- * a call (`401`), and when a restore finds that the server no longer knows the stored one. It runs once the session is
- * forgotten, so nothing it clears is written again for that session, and it runs to its end even when the call that
- * dropped the session is cancelled: what is kept on the device for the session (the thread lists) goes with it.
+ * [sessionEnded] runs whenever the device drops its session: on signing out, when the server refuses the stored session
+ * in the answer of a call (`401`), and when a restore finds that the server no longer knows it. It runs once the session
+ * is forgotten, so nothing it clears is written again for that session, and it runs to its end even when the call that
+ * dropped the session is cancelled: what is kept on the device for the session (the thread lists) goes with it. A
+ * sign-in of any window waits for it, so it never removes what is kept for the next session.
+ *
+ * A refusal ends only the session its request went out with ([refused]). One that is not stored any more ends nothing
+ * on the device; a window that still shows it is signed out and then reads, in [scope], what is stored now. Without
+ * [endsRefusedSession] no refusal of a call ends or shows anything: it is only the answer of the call.
  *
  * [endingSession] runs on signing out only, after [sessionEnded] and before the server ends the session, with calls
  * that still carry it: what belongs to the session on the server (the push subscription of this device) is ended
@@ -60,55 +71,92 @@ class HttpAuthRepository(
     private val endingSession: suspend (AuthenticatedApi) -> Unit = {},
     changes: ItemChanges = ItemChanges(),
     private val offline: OfflineLayer? = null,
+    private val endsRefusedSession: Boolean = true,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : AuthRepository {
     private val mutableStatus = MutableStateFlow<SessionStatus>(SessionStatus.Restoring)
     override val status: StateFlow<SessionStatus> = mutableStatus.asStateFlow()
 
-    /** The calls of the signed-in person; a rejected session signs this device out. */
-    val api = AuthenticatedApi(client, storage, changes, offline, onSessionRejected = ::forget)
+    /** The session [status] tells of, `null` while it tells of none; changed with it, in [StoredSessionStep]. */
+    private var shown: StoredSession? = null
 
-    override suspend fun restore() {
-        val stored = storage.load()
-        if (stored == null) {
-            mutableStatus.value = SessionStatus.SignedOut
-            return
-        }
-        // With a person kept for the stored session the app opens at once, signed in as that person; the server's
-        // answer follows and decides as before.
-        val kept = keptSession(stored)
-        if (kept is SessionStatus.SignedIn) publish(stored, kept)
-        val asking = mutableStatus.value
-        val response = client.send(stored.serverUrl, HttpMethod.Get, AuthenticatedApi.SESSION_PATH, stored.token)
-        if (isStored(stored)) settle(stored, kept, response)
-        // A sign-out of this window has changed the status already. One of another window, which has a status of its
-        // own over the same storage, has not: this window then reads what is stored now, or it would go on waiting,
-        // or showing the person of the session that ended.
-        if (!isStored(stored) && mutableStatus.value == asking) restore()
+    /** The calls of the signed-in person. */
+    val api = AuthenticatedApi(client, storage, changes, offline) { session ->
+        if (endsRefusedSession) refused(session)
     }
 
-    /** Applies the server's [response] about [stored]; [kept] is what [keptSession] answered before. */
-    private suspend fun settle(stored: StoredSession, kept: SessionStatus, response: ApiResponse) {
+    override suspend fun restore() {
+        val asked = StoredSessionStep.run { opened() } ?: return
+        val stored = asked.session
+        val response = client.send(stored.serverUrl, HttpMethod.Get, AuthenticatedApi.SESSION_PATH, stored.token)
+        val readsAgain = StoredSessionStep.run {
+            if (storage.load() == stored) settle(asked, response)
+            // A sign-out of this window has changed the status already. One of another window, which has a status of
+            // its own over the same stored session, has not: this window then reads what is stored now, or it would go
+            // on waiting, or showing the person of the session that ended.
+            storage.load() != stored && mutableStatus.value == asked.status
+        }
+        if (readsAgain) restore()
+    }
+
+    /** What a restore asks the server about: [session], with what [keptSession] and [status] told as it began. */
+    private class Asked(val session: StoredSession, val kept: SessionStatus, val status: SessionStatus)
+
+    /**
+     * Begins a restore: `null` when nothing is stored, as the window is signed out then. With a person kept for the
+     * stored session the app opens at once, signed in as that person; the server's answer follows and decides.
+     */
+    private suspend fun opened(): Asked? {
+        val stored = storage.load()
+        if (stored == null) {
+            show(null, SessionStatus.SignedOut)
+            return null
+        }
+        val kept = keptSession(stored)
+        if (kept is SessionStatus.SignedIn) show(stored, kept)
+        return Asked(stored, kept, mutableStatus.value)
+    }
+
+    /** Applies the server's [response] about the session of [asked], which is still the stored one. */
+    private suspend fun settle(asked: Asked, response: ApiResponse) {
+        val stored = asked.session
         offline?.observed(response)
         when (response) {
             is ApiResponse.Success -> {
-                val restored = response.readSession(stored.serverUrl)
+                val restored = response.readSession(stored)
                 if (restored is SessionStatus.SignedIn) keepPerson(stored, restored.session)
                 // An answer that does not read as a session leaves an app already open as it is.
-                publish(stored, if (restored is SessionStatus.SignedIn) restored else kept)
+                show(stored, if (restored is SessionStatus.SignedIn) restored else asked.kept)
             }
             is ApiResponse.Failure -> when (response.kind) {
-                FailureKind.UNAVAILABLE -> publish(stored, keptSession(stored))
+                FailureKind.UNAVAILABLE -> show(stored, keptSession(stored))
                 FailureKind.UNAUTHORIZED, FailureKind.NOT_FOUND, FailureKind.REJECTED, FailureKind.INVALID_DATA ->
-                    if (isStored(stored)) forget()
+                    forget()
             }
         }
     }
 
-    private fun isStored(session: StoredSession): Boolean = storage.load() == session
+    /** Publishes [status], which tells of [session]. */
+    private fun show(session: StoredSession?, status: SessionStatus) {
+        shown = session
+        mutableStatus.value = status
+    }
 
-    /** Publishes [status], which was learned for [session], unless that session ended meanwhile. */
-    private fun publish(session: StoredSession, status: SessionStatus) {
-        if (isStored(session)) mutableStatus.value = status
+    /**
+     * The server refused [session], with which a request of this window went out. The device drops it while it is the
+     * stored one. When it is not, but this window still shows it, as after a sign-out in another window, the window is
+     * signed out and then reads what is stored now; the refused call neither waits for that nor ends it. Any other
+     * refusal changes nothing.
+     */
+    private suspend fun refused(session: StoredSession) = StoredSessionStep.run<Unit> {
+        when (session) {
+            storage.load() -> forget()
+            shown -> {
+                show(null, SessionStatus.SignedOut)
+                // Its own first step waits for this one to end.
+                scope.launch { restore() }
+            }
+        }
     }
 
     override suspend fun signIn(serverUrl: String, email: String, password: String): RepositoryResult<Session> {
@@ -241,9 +289,7 @@ class HttpAuthRepository(
     }
 
     override suspend fun signOut() {
-        val stored = storage.load()
-        forget()
-        if (stored == null) return
+        val stored = StoredSessionStep.run { storage.load().also { forget() } } ?: return
         // The work that asked may belong to another account: these requests belong to the session that ends.
         withContext(NonCancellable + WrittenFor(accountKey(stored))) {
             val ending = InMemorySessionStorage().apply { save(stored) }
@@ -284,13 +330,13 @@ class HttpAuthRepository(
         }
 
     /** Stores the token of [login], keeps its person and publishes the session as signed in. */
-    private suspend fun establish(serverUrl: String, login: LoginResponse): Session {
+    private suspend fun establish(serverUrl: String, login: LoginResponse): Session = StoredSessionStep.run {
         val stored = StoredSession(serverUrl, login.token)
         storage.save(stored)
-        val session = Session(serverUrl, login.user.toDomain())
+        val session = stored.ofPerson(login.user.toDomain())
         keepPerson(stored, session)
-        mutableStatus.value = SessionStatus.SignedIn(session)
-        return session
+        show(stored, SessionStatus.SignedIn(session))
+        session
     }
 
     private suspend fun keepPerson(stored: StoredSession, session: Session) {
@@ -300,19 +346,20 @@ class HttpAuthRepository(
     /** The session signed in with the person kept for [stored], or unreachable when none is kept. */
     private suspend fun keptSession(stored: StoredSession): SessionStatus =
         offline?.store?.people?.person(accountKey(stored))
-            ?.let { person -> SessionStatus.SignedIn(Session(stored.serverUrl, person)) }
+            ?.let { person -> SessionStatus.SignedIn(stored.ofPerson(person)) }
             ?: SessionStatus.Unreachable(stored.serverUrl)
 
+    /** Empties the stored session, in the step of the caller, which decided that it ends. */
     private suspend fun forget() {
         storage.save(null)
-        mutableStatus.value = SessionStatus.SignedOut
-        withContext(NonCancellable) { sessionEnded() }
+        show(null, SessionStatus.SignedOut)
+        sessionEnded()
     }
 
-    private fun ApiResponse.Success.readSession(serverUrl: String): SessionStatus =
+    private fun ApiResponse.Success.readSession(stored: StoredSession): SessionStatus =
         when (val read = decode<SessionResponse>()) {
-            is RepositoryResult.Content -> SessionStatus.SignedIn(Session(serverUrl, read.value.user.toDomain()))
-            is RepositoryResult.Failure -> SessionStatus.Unreachable(serverUrl)
+            is RepositoryResult.Content -> SessionStatus.SignedIn(stored.ofPerson(read.value.user.toDomain()))
+            is RepositoryResult.Failure -> SessionStatus.Unreachable(stored.serverUrl)
         }
 
     /** A refused password is `401`; a `400` here means a malformed form, which the use case already ruled out. */
@@ -359,6 +406,9 @@ class HttpAuthRepository(
         const val EXTERNAL_CODE_PREFIX = "external_"
     }
 }
+
+/** The signed-in session of [person], named as [AuthenticatedApi.account] names it. */
+private fun StoredSession.ofPerson(person: SessionUser): Session = Session(serverUrl, person, accountKey(this))
 
 /** The refusal a callback's `error` or a native answer's code names; an unknown code is a plain failure. */
 private fun refusalOf(code: String): ExternalSignInRefusal = when (code) {
