@@ -34,7 +34,8 @@ final class InboxTextTests: XCTestCase {
         )
         let chip = InboxCardType.task.chipText
         XCTAssertEqual(capture.sempTarget, SempTarget(kind: .inbox, title: "Call Jana", meta: chip, itemId: "item"))
-        for origin in [InboxOrigin(kind: .transcript), InboxOrigin(kind: .run), nil] {
+        let unnamed = InboxOrigin(kind: .capture, itemId: "")
+        for origin in [unnamed, InboxOrigin(kind: .transcript), InboxOrigin(kind: .run), nil] {
             let card = InboxCard(id: "card", type: .task, origin: origin)
             XCTAssertEqual(card.sempTarget, SempTarget(kind: .inbox, title: chip, meta: chip, itemId: nil))
         }

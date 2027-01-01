@@ -100,6 +100,36 @@ class ItemViewModelChangesTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `changes during a reread of the page do not stop it and are followed by one more`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        fake.itemAnswer = { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
+        fake.pageAnswer = { RepositoryResult.Content(PageContent("First", "e1")) }
+        val vm = CollectionViewModelFactory(fake, fake, changes).itemViewModel("p1", "projects")
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        var reads = 0
+        var ended = 0
+        fake.pageAnswer = {
+            reads += 1
+            val read = reads
+            gate.await()
+            ended += 1
+            RepositoryResult.Content(PageContent("Read $read", "r$read"))
+        }
+        repeat(3) {
+            changes.emit(Unit)
+            runCurrent()
+        }
+        assertEquals(1, reads)
+        assertEquals("First", vm.state.value.page.markdown)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, reads)
+        assertEquals(2, ended)
+        assertEquals(PageView(PageStatus.READY, "Read 2", null, "r2"), vm.state.value.page)
+        vm.close()
+    }
+
     @Test fun `a change during the first read of an item still loads its page`() = runTest(dispatcher) {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val vm = itemReadWhileAChangeArrives(changes) { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
