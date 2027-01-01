@@ -4,7 +4,8 @@ import CoreKit
 import MacKit
 
 /// Keeps every window and the pages visited lately on what moved to another tenant, and takes a lost project and the
-/// name of a gone item out of them. A moved page is replaced once nobody types in it; a lost one goes at once.
+/// name of a gone item out of them. A moved page is replaced once nobody types in it; a lost one goes at once. While
+/// no window is open, the same is done to the stored ones, where nothing waits.
 @MainActor
 final class MacMoves {
 
@@ -58,14 +59,40 @@ final class MacMoves {
         tellNames(recents: shell.recents.pages)
     }
 
+    /// `windows`, which are about to be stored, after every waiting move.
+    func followed(_ windows: [MacWindowSnapshot]) -> [MacWindowSnapshot] {
+        guard !waiting.isEmpty else { return windows }
+        return windows.compactMap { $0.changed(followMoves) }
+    }
+
     func end() {
         observations.forEach { $0.cancel() }
         passes?.cancel()
     }
 }
 
+// MARK: - Stored
+private extension MacMoves {
+
+    /// The windows that come back when the app is opened again. Those of an open window are stored anew with it.
+    var closedWindows: [MacWindowSnapshot] {
+        guard let shell, shell.openWindows.isEmpty else { return [] }
+        return shell.storedWindows.read()
+    }
+
+    func changeClosedWindows(_ change: (inout MacTab) -> Bool) {
+        guard let shell, shell.openWindows.isEmpty else { return }
+        shell.storedWindows.change(change)
+        // A title is kept of a page in its new place, or no longer.
+        tellNames()
+    }
+}
+
 // MARK: - Moved
 private extension MacMoves {
+
+    /// Takes the pages of `tab` to where their items are; false when it has none left.
+    func followMoves(_ tab: inout MacTab) -> Bool { tab.pages.change { change(of: $0.destination) } }
 
     func add(_ item: MovedItem) {
         waiting.append(item)
@@ -88,7 +115,7 @@ private extension MacMoves {
             case .goes: return .goes
             }
         }
-        return current == destination ? .stays : .becomes(current)
+        return current == destination ? .stays : .becomes(current.withoutSharedTrail)
     }
 
     /// One pass over the recents and every window; true while a page still waits, else the moves are forgotten.
@@ -96,6 +123,7 @@ private extension MacMoves {
         guard let shell else { return false }
         // Before the windows, which record the visit of the page that replaces one.
         shell.recents.change { change(of: $0) }
+        changeClosedWindows(followMoves)
         let now = ContinuousClock.now
         var writing: [UUID: ContinuousClock.Instant] = [:]
         var held: [NSWindow] = []
@@ -142,6 +170,7 @@ private extension MacMoves {
             if case .becomes(let next) = change(of: destination) { next } else { destination }
         }
         let destinations = windows.flatMap(\.allEntries).map(\.destination) + shell.recents.pages.map(\.destination)
+            + closedWindows.flatMap(\.destinations)
         var projects = shell.forget(space: spaceId)
         for destination in destinations.map(resolved) {
             switch destination {
@@ -163,6 +192,7 @@ private extension MacMoves {
         }
         shell.recents.change(lost)
         windows.forEach { window in window.change { lost($0.destination) } }
+        changeClosedWindows { tab in tab.pages.change { lost($0.destination) } }
         waiting.removeAll { $0.to == spaceId }
         // Every departure is taken, also of a project the person shows nowhere.
         let departed = projects.map { MacOwnDepartures.shared.take($0) }
@@ -181,6 +211,7 @@ private extension MacMoves {
         guard let shell else { return }
         let titled = shell.openWindows.flatMap(\.allEntries).filter { $0.context.title != nil }
         let destinations = recents.map(\.destination) + titled.map(\.destination)
+            + closedWindows.flatMap(\.titledDestinations)
         lostSpaces.keepsNames(of: Set(destinations.flatMap(\.spaceItems)))
     }
 
@@ -196,6 +227,11 @@ private extension MacMoves {
             behind.forEach { $0.context.forgetTitle() }
             // The window is stored with the titles of its pages.
             window.objectWillChange.send()
+        }
+        // None of their pages is in front.
+        changeClosedWindows { tab in
+            tab.entries.filter { $0.destination.spaceItems.contains(item) }.forEach { $0.context.forgetTitle() }
+            return true
         }
         // The titles emptied above are names no longer kept.
         tellNames()

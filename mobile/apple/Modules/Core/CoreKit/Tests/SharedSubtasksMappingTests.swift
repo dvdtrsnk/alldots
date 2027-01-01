@@ -57,7 +57,8 @@ final class SharedSubtasksMappingTests: XCTestCase {
             calendarLock: nil, bindingRefused: false, refusal: nil, timezone: nil, offersReminder: true,
             move: SharedSDK.ItemMoveView(
                 offer: nil, working: false, preparing: false, refusal: nil, failure: nil, events: []
-            )
+            ),
+            storedId: nil
         )
     }
 }

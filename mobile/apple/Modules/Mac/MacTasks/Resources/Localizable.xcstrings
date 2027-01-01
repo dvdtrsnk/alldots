@@ -1946,6 +1946,38 @@
         }
       }
     },
+    "details.taskPage" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stránka"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Page"
+          }
+        }
+      }
+    },
+    "details.taskPage.placeholder" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Piš cokoli, co si chceš pamatovat…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Write anything you want to remember…"
+          }
+        }
+      }
+    },
     "details.time" : {
       "localizations" : {
         "cs" : {

@@ -13,6 +13,7 @@ final class MacWindowsTests: XCTestCase {
     ))
     private let work = MacOpenWork()
     private let undoModel = ScriptedUndoModel()
+    private let lost = ScriptedLostSpaces()
     private var composition: MacAppComposition?
     private let defaults = UserDefaults(suiteName: "MacWindowsTests") ?? .standard
 
@@ -306,6 +307,7 @@ final class MacWindowsTests: XCTestCase {
         let models = ScriptedScreenModelFactory()
         models.session = { session }
         models.undo = { [undoModel] in undoModel }
+        models.lostSpaces = { [lost] in lost }
         let service = ServiceDouble()
         return MacAppComposition(
             models: models,
@@ -336,5 +338,50 @@ extension MacWindowsTests {
         settings.showSharing(projectId: "q")
         XCTAssertEqual(model.sharing?.id, "q")
         window.close()
+    }
+}
+
+// MARK: - Lost projects
+extension MacWindowsTests {
+
+    func testAProjectLostWithoutAWindowIsNotInTheOnesThatComeBack() async throws {
+        let (windows, window) = try await open()
+        let model = try XCTUnwrap(windows.active)
+        model.open(.habits)
+        model.newTab(.project(id: "p", spaceId: "s"))
+        model.current.context.describe(title: "Cottage", icon: nil)
+        window.close()
+        XCTAssertTrue(storedText.contains("Cottage"))
+
+        lost.send("s")
+        try await eventually { !storedText.contains("Cottage") }
+        windows.reopen()
+
+        let back = try XCTUnwrap(windows.active)
+        XCTAssertEqual(back.allEntries.map(\.destination), [.start, .habits])
+        XCTAssertFalse(back.allEntries.contains { $0.context.title == "Cottage" })
+        windows.terminate()
+        XCTAssertFalse(storedText.contains("Cottage"))
+        NSApp.windows.filter { $0.delegate === windows }.forEach { $0.close() }
+    }
+
+    func testAWindowOfWhichTheLossLeftNothingIsReplacedByANewOne() async throws {
+        let (windows, window) = try await open()
+        let model = try XCTUnwrap(windows.active)
+        model.newTab(.project(id: "p", spaceId: "s"))
+        model.closeOthers(model.activeTabId)
+        window.close()
+
+        lost.send("s")
+        try await eventually { storedText.isEmpty }
+        windows.reopen()
+
+        XCTAssertEqual(windows.active?.allEntries.map(\.destination), [.start])
+        NSApp.windows.filter { $0.delegate === windows }.forEach { $0.close() }
+    }
+
+    /// The stored windows as they lie in the defaults.
+    private var storedText: String {
+        defaults.data(forKey: Self.key).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     }
 }

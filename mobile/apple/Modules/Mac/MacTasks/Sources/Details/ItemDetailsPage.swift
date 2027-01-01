@@ -5,8 +5,9 @@ import MacKit
 import SwiftUI
 
 /// The details of a task or an event as a page: its title, its properties as lines that are edited in place, a task's
-/// subtasks, the note, the attachments and what happened to it. An event has a second side, its page with the notes,
-/// recordings and tasks. It shows in the peek beside a list, in a tab, and without a header inside another area.
+/// subtasks, the note, a task's page, the attachments and what happened to it. An event has a second side, its page
+/// with the notes, recordings and tasks. It shows in the peek beside a list, in a tab, and without a header inside
+/// another area.
 struct ItemDetailsPage: View {
 
     // MARK: - Side
@@ -217,6 +218,7 @@ private extension ItemDetailsPage {
                     )
                 }
                 noteSection
+                taskPageSection
                 if !state.files.isEmpty { filesSection }
                 if !isEvent, !state.history.isEmpty { historySection }
                 attributionLines
