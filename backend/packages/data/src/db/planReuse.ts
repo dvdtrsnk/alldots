@@ -10,7 +10,10 @@ export const MIN_PREPARED_LENGTH = 1_500;
 /** A connection keeps the plans of its named statements until it closes, so the statements it can name are bounded. */
 export const MAX_PREPARED_PER_CONNECTION = 100;
 
-/** One reading statement; a text of several cannot be prepared. */
+/**
+ * One statement that selects or begins with a CTE, which may also write; a text of several statements cannot be
+ * prepared.
+ */
 function isPreparable(text: string): boolean {
   return text.length >= MIN_PREPARED_LENGTH && /^\s*(?:SELECT|WITH)\b/i.test(text) && !text.includes(";");
 }

@@ -90,6 +90,8 @@ internal class ItemPageFlow(
 
     private fun read() {
         job?.cancel()
+        // This read answers the reread that waited for the one it replaces.
+        missed = false
         host.update { it.copy(page = it.page.copy(status = PageStatus.LOADING)) }
         job = host.scope.launch {
             val answered = answer { reads.page(itemId) }

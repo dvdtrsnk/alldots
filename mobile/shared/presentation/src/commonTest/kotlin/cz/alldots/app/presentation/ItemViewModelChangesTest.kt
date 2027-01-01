@@ -100,7 +100,7 @@ class ItemViewModelChangesTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `changes during a reread of the page do not stop it and are followed by one more`() = runTest(dispatcher) {
+    @Test fun `changes during a reread of the page wait for it and cause one more`() = runTest(dispatcher) {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         fake.itemAnswer = { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
         fake.pageAnswer = { RepositoryResult.Content(PageContent("First", "e1")) }

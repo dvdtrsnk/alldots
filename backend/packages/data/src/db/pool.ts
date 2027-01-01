@@ -112,7 +112,7 @@ export interface CreatePoolOptions {
  * Socket callbacks (LISTEN `notification`, `error`) run in the async context that opened the connection, so
  * it is opened in a detached system scope instead of the first request's tenant.
  *
- * A long reading statement given as text is sent under a name, so its plan is reused (`planReuse.ts`).
+ * A long `SELECT` or `WITH` statement given as text is sent under a name, so its plan is reused (`planReuse.ts`).
  */
 class DetachedScopeClient extends Client {
   constructor(config?: ClientConfig) {

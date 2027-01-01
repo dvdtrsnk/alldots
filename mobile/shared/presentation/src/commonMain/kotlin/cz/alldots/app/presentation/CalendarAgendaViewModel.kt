@@ -57,7 +57,7 @@ class CalendarAgendaViewModel internal constructor(
     private var searchText = ""
 
     init {
-        reloadOnChanges(changes, reading = { job }) {
+        reloadOnChanges(changes, reading = { job?.takeIf { it.isActive } ?: searchJob }) {
             load()
             askSearchAgain()
         }
