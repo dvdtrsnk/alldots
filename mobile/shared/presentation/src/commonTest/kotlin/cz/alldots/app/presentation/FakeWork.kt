@@ -178,7 +178,8 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             return result
         }
 
-        override suspend fun isTracked(seriesId: String): RepositoryResult<Boolean> = heldBack() ?: onIsTracked(seriesId)
+        override suspend fun isTracked(seriesId: String): RepositoryResult<Boolean> =
+            heldBack() ?: onIsTracked(seriesId)
     }
 
     val attendanceRepository: EventAttendanceRepository = object : EventAttendanceRepository {
@@ -227,7 +228,8 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     }
 
     val itemRepository = object : ItemRepository {
-        override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> = heldBack() ?: onLoad(kind, id)
+        override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> =
+            heldBack() ?: onLoad(kind, id)
 
         override suspend fun update(
             item: WorkItem,

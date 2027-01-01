@@ -88,6 +88,32 @@ class MailBatchTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a batch answered after another account signed in leaves no step`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val mail = repository(
+            read = MailCall(
+                {
+                    gate.await()
+                    mailDone(false)()
+                },
+            ),
+        )
+        val vm = viewModel(mail)
+        val kinds = kinds()
+        runCurrent()
+        vm.onAction(MailThreadsAction.SetRead(listOf("a", "c"), read = true))
+        runCurrent()
+        TestDevice.signedIn = "other"
+        gate.complete(Unit)
+        runCurrent()
+        undo.undo()
+        runCurrent()
+        // The server saw the first thread alone, and nothing of an undo.
+        assertEquals(1, mail.read.count)
+        assertEquals(emptyList(), kinds)
+        vm.close()
+    }
+
     @Test fun `a batch that changes nothing writes nothing`() = runTest(dispatcher) {
         val mail = repository()
         val vm = viewModel(mail)

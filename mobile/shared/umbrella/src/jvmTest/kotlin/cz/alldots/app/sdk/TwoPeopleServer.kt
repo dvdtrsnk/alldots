@@ -15,7 +15,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CompletableDeferred
-import java.net.ServerSocket
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -79,8 +79,6 @@ private class Stored(val database: String, @Volatile var properties: String) {
  */
 internal class TwoPeopleServer {
     val went = CopyOnWriteArrayList<Went>()
-    private val port = ServerSocket(0).use { it.localPort }
-    val url = "http://127.0.0.1:$port"
 
     private val rows = ConcurrentHashMap(
         mapOf(
@@ -110,9 +108,11 @@ internal class TwoPeopleServer {
     /** Requests the server answers with an error of its own, without doing them. */
     @Volatile var failing: Regex? = null
 
-    private val server = embeddedServer(CIO, port = port, host = "127.0.0.1") {
+    private val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
         routing { route("{...}") { handle { call.answer() } } }
     }.start(wait = false)
+
+    val url = "http://127.0.0.1:${runBlocking { server.engine.resolvedConnectors().first().port }}"
 
     fun stop() = server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
 
@@ -155,6 +155,7 @@ internal class TwoPeopleServer {
         }
     }
 
+    @Suppress("CyclomaticComplexMethod") // A fake server: one branch per route.
     private fun answer(method: HttpMethod, path: String, body: String): String? {
         val id = path.removePrefix("/api/items/").substringBefore('/')
         return when {
@@ -181,13 +182,19 @@ internal class TwoPeopleServer {
             path == "/api/databases/db-tasks/items" -> item(SECOND_TASK)
             path.startsWith("/api/events/pages/") -> """{"eventId":"$EVENT"}"""
             path == "/api/events/$EVENT/tasks" -> """{"tasks":[],"counts":{"open":0,"total":0}}"""
-            path.endsWith("/bindings") -> """{"bindings":[],"privateDetails":false,"writeThrough":true,"canChange":true}"""
+            path.endsWith("/bindings") ->
+                """{"bindings":[],"privateDetails":false,"writeThrough":true,"canChange":true}"""
             path == "/api/events/$EVENT/transcript-action-items" -> "[]"
             path.startsWith("/api/tasks/") && "/host-events/" in path -> "{}"
             path == "/api/sleep/nights" -> """{"nights":[$NIGHT],"enabled":true}"""
             path.startsWith("/api/sleep/nights/") -> """{"night":$NIGHT}"""
             path.endsWith("/revoke") -> """{"revoked":true}"""
-            path == "/api/auth/logout" -> "{}"
+            path == "/api/auth/logout" || path == "/api/auth/password-reset/consume" -> "{}"
+            path == "/api/space-invitations" ->
+                """{"invitations":[{"id":"invitation","project":{"id":"$BOTH_PROJECT","name":"Cottage"},""" +
+                    """"inviterName":"Eva","role":"editor","createdAt":"2026-11-20","expiresAt":"2026-12-20"}]}"""
+            path == "/api/space-invitations/invitation/accept" ->
+                """{"spaceId":"$BOTH_SPACE","project":{"id":"$BOTH_PROJECT","name":"Cottage"}}"""
             path.startsWith("/api/items/") && rows.containsKey(id) -> {
                 if (method == HttpMethod.Patch) change(id, body)
                 item(id)

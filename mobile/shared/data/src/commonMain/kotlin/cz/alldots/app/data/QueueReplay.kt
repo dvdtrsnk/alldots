@@ -433,15 +433,15 @@ private class Replaying(
 }
 
 /**
- * Sends the queue of the account signed in as a replay begins, one write at a time and in order, for the whole process: [run] while a
- * run is under way only asks it to run once more. Before a write is sent, every id the device made that the server
- * has answered is replaced by the server's id in its path, query and body; a write naming an id whose write was
- * dropped is dropped too. A write of a space is also compared with the item of the server ([ValueComparison]): when it
- * names a version or a target the server no longer has, and before it is sent when it names none. It goes out only while
- * the server holds what its person saw, and is refused whole otherwise. Each answer is decided by [replayOutcome];
- * every outcome that changes the queue makes the kept answers stale and tells every window, and a write that could not
- * be acted on is retried after [nextReplayDelayMillis]. When the replay stops before the queue is empty, every caller
- * that waits gets its made-up answer at once.
+ * Sends the queue of the account signed in as a replay begins, one write at a time and in order, for the whole process:
+ * [run] while a run is under way only asks it to run once more. Before a write is sent, every id the device made that
+ * the server has answered is replaced by the server's id in its path, query and body; a write naming an id whose write
+ * was dropped is dropped too. A write of a space is also compared with the item of the server ([ValueComparison]): when
+ * it names a version or a target the server no longer has, and before it is sent when it names none. It goes out only
+ * while the server holds what its person saw, and is refused whole otherwise. Each answer is decided by
+ * [replayOutcome]; every outcome that changes the queue makes the kept answers stale and tells every window, and a
+ * write that could not be acted on is retried after [nextReplayDelayMillis]. When the replay stops before the queue is
+ * empty, every caller that waits gets its made-up answer at once.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class QueueReplayer(

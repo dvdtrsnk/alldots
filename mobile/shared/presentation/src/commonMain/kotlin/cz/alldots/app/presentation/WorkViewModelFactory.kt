@@ -46,7 +46,7 @@ class ProjectChoices(
  * from Objective-C and Swift so that the repositories it takes stay out of the exported native API. [serverChanges]
  * are the server's reports that the calendar or the invitations changed, on which an open event reads its attendance
  * again. [calendarChanges] are those of the calendar of the same window, which shows the sheet's changes at once;
- * without them no calendar does. [foreignZone] reads the zone of the space the items are in unless the person's is
+ * without them no calendar does. [undo] gets the steps of undo; without it none is stored. [foreignZone] reads the zone of the space the items are in unless the person's is
  * known to be the same; `null` in the personal tenant.
  */
 @OptIn(ExperimentalObjCRefinement::class)
@@ -59,7 +59,7 @@ class WorkViewModelFactory(
     details: DetailRepositories,
     serverChanges: Flow<Unit>,
     calendarChanges: CalendarChanges = CalendarChanges(),
-    undo: UndoCenter,
+    undo: UndoCenter = UndoCenter { null },
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     access: SpaceAccess? = null,
     private val directory: SpaceDirectory? = null,

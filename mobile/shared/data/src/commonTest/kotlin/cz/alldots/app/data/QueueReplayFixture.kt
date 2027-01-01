@@ -44,7 +44,8 @@ internal class FakeSender(account: String?) : QueueSender {
         return answer(request).also { if (it is ApiResponse.Failure && it.status == 401) signedIn = null }
     }
 
-    override suspend fun upload(account: String, path: String, body: RawBody): ApiResponse = error("No queued write uploads")
+    override suspend fun upload(account: String, path: String, body: RawBody): ApiResponse =
+        error("No queued write uploads")
 }
 
 /** The layer, the account and the writes that every queue replay test starts from. */

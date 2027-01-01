@@ -83,8 +83,9 @@ class FakeNotePages : NotePageRepository {
         }
     }
 
-    override suspend fun read(itemId: String): RepositoryResult<PageDocument> {
-        heldBack()?.let { return it }
+    override suspend fun read(itemId: String): RepositoryResult<PageDocument> = heldBack() ?: document(itemId)
+
+    private suspend fun document(itemId: String): RepositoryResult<PageDocument> {
         val page = markdown[itemId].orEmpty()
         val held = kept[itemId]
         if (held != null) return RepositoryResult.Content(PageDocument(held, etag(itemId), onServer = page))
@@ -105,14 +106,14 @@ class FakeNotePages : NotePageRepository {
         bases += base
         authors += author
         replaceHold?.await()
-        if (author != signedIn) return RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
-        if (offline) {
-            kept[itemId] = markdown
-            return RepositoryResult.Content(PageWrite.Kept)
+        return when {
+            author != signedIn -> RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+            offline -> {
+                kept[itemId] = markdown
+                RepositoryResult.Content(PageWrite.Kept)
+            }
+            else -> replaced(itemId, markdown, etag).also { replaceGate?.await() }
         }
-        val written = replaced(itemId, markdown, etag)
-        replaceGate?.await()
-        return written
     }
 
     private fun replaced(itemId: String, markdown: String, etag: String): RepositoryResult<PageWrite> =

@@ -144,14 +144,7 @@ class UndoCenter internal constructor(private val signedIn: () -> String?, scope
                 bump()
                 val storedBefore = storedChanges
                 val session = sessions
-                val answer = try {
-                    // The item of a step may have moved since it was stored: its reads go after it.
-                    withContext(FollowsMovedItems + WrittenFor(account)) { if (back) step.undo() else step.redo() }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-                }
+                val answer = made(step, back)
                 if (session != sessions || signedIn() != account) return@withLock
                 when (answer) {
                     // A change stored while an undo ran ends the redo of that undo.
@@ -167,6 +160,15 @@ class UndoCenter internal constructor(private val signedIn: () -> String?, scope
                 if (answer is RepositoryResult.Content) mutableReplays.value += 1
             }
         }
+    }
+
+    private suspend fun made(step: Step, back: Boolean): RepositoryResult<Unit> = try {
+        // The item of a step may have moved since it was stored: its reads go after it.
+        withContext(FollowsMovedItems + WrittenFor(step.account)) { if (back) step.undo() else step.redo() }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
     }
 
     private fun bump(): Long {

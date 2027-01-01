@@ -4,8 +4,9 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemoryPushSubscriptionStorage
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.InMemoryWakeStorage
-import cz.alldots.app.core.UnavailableDeviceAlarms
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.ServerEnvironment
+import cz.alldots.app.core.UnavailableDeviceAlarms
 import cz.alldots.app.presentation.CalendarChangeScope
 import cz.alldots.app.presentation.ItemAction
 import cz.alldots.app.presentation.ItemDetailsAction
@@ -21,7 +22,12 @@ import cz.alldots.app.presentation.NoteEditorRun
 import cz.alldots.app.presentation.NoteEditorSource
 import cz.alldots.app.presentation.NoteEditorViewModel
 import cz.alldots.app.presentation.PageStatus
+import cz.alldots.app.presentation.PasswordResetAction
+import cz.alldots.app.presentation.PasswordResetPhase
+import cz.alldots.app.presentation.ProjectInvitationsAction
 import cz.alldots.app.presentation.ScreenViewModel
+import cz.alldots.app.presentation.ServerEnvironmentAction
+import cz.alldots.app.presentation.ServerEnvironmentPhase
 import cz.alldots.app.presentation.SessionAction
 import cz.alldots.app.presentation.SessionPhase
 import cz.alldots.app.presentation.SleepAction
@@ -42,6 +48,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -426,5 +433,79 @@ class ChangedPersonScreensTest {
         // Only the person's own list reads again after their undo.
         assertEquals(emptyList(), device.sentBy("bob").filter { it.startsWith("PATCH") })
         assertEquals("Ann 1", device.server.name(FIRST_TASK))
+    }
+
+    @Test fun `an undo of a page that restores a subpage ends with the person who wrote it`() = runBlocking {
+        for (changes in listOf(false, true)) {
+            val device = Device()
+            device.signIn("ann")
+            device.server.page = "Garden\n\n$SUBPAGE_BLOCK\n"
+            val told = CopyOnWriteArrayList<FailureKind>()
+            val telling = launch { device.sdk.undo.failed.collect { told += it } }
+            val editor = device.editor()
+            withContext(Dispatchers.Main) {
+                editor.onAction(NoteEditorAction.Delete(listOf(editor.state.value.blocks.last().id)))
+                editor.onAction(NoteEditorAction.Flush)
+            }
+            withTimeout(WAIT_MILLIS) { device.sdk.undo.recorded.first() }
+            editor.closeAndJoin()
+            device.server.went.clear()
+            device.server.hold(Regex("GET /api/items/$NOTE/page.md"))
+            withContext(Dispatchers.Main) { device.sdk.undo.undo() }
+            device.server.isHeld()
+            if (changes) device.changePerson()
+            device.server.release()
+            if (changes) {
+                delay(QUIET_MILLIS)
+                assertEquals(emptyList(), device.sentBy("bob"))
+                assertEquals("Garden", device.server.page.trim())
+            } else {
+                until({ "restored ${device.server.went}" }) { SUBPAGE in device.server.page }
+                assertTrue("POST /api/trash/restore" in device.sentBy("ann"))
+            }
+            assertEquals(emptyList(), told)
+            telling.cancel()
+        }
+    }
+
+    @Test fun `a person who stays signed in goes on writing in an open screen`() = runBlocking {
+        val device = Device()
+        device.signIn("ann")
+        val editor = device.editor()
+        suspend fun goesOn(after: String) {
+            withContext(Dispatchers.Main) {
+                editor.type(after)
+                editor.onAction(NoteEditorAction.Flush)
+            }
+            until({ "$after: ${device.server.page}, ${editor.state.value}" }) { device.server.page.trim() == after }
+        }
+        goesOn("Signed in")
+
+        val reset = with(device) { sdk.passwordReset.viewModel(server.url, "link").closedLater() }
+        withContext(Dispatchers.Main) { reset.onAction(PasswordResetAction.Submit("new secret 1", "new secret 1")) }
+        until({ "reset ${reset.state.value}" }) { reset.state.value.phase == PasswordResetPhase.DONE }
+        goesOn("A password was set with a link")
+
+        val offers = with(device) { sdk.sharing.invitationsViewModel().closedLater() }
+        until({ "offers ${offers.state.value}" }) { offers.state.value.invitations.isNotEmpty() }
+        withContext(Dispatchers.Main) { offers.onAction(ProjectInvitationsAction.Accept("invitation")) }
+        until({ "accepted ${device.server.went}" }) {
+            "POST /api/space-invitations/invitation/accept" in device.sentBy("ann") &&
+                offers.state.value.answeringId == null
+        }
+        goesOn("An invitation was accepted")
+
+        val servers = with(device) { sdk.serverEnvironment.viewModel().closedLater() }
+        withContext(Dispatchers.Main) { servers.onAction(ServerEnvironmentAction.Select(ServerEnvironment.PREVIEW)) }
+        goesOn("The same server was picked")
+        assertTrue(device.server.went.all { it.token == null || it.token == "ann" })
+
+        // Another server ends the session, so nobody goes on there.
+        val another = ServerEnvironmentAction.Select(ServerEnvironment.DEVELOPMENT)
+        withContext(Dispatchers.Main) { servers.onAction(another) }
+        until({ "left ${device.session.state.value}" }) {
+            device.session.state.value.phase == SessionPhase.SIGNED_OUT &&
+                servers.state.value.phase != ServerEnvironmentPhase.SWITCHING
+        }
     }
 }

@@ -111,8 +111,8 @@ class FakeSharedCopies : SharedCopiesRepository {
         heldBack()?.let { return it }
         beforeAnswer("own:$databaseKey")
         searches += search
-        ownFailure?.let { return RepositoryResult.Failure(it) }
-        return RepositoryResult.Content(ownAnswer[databaseKey].orEmpty().filter { it.title.contains(search, true) })
+        return ownFailure?.let { RepositoryResult.Failure(it) }
+            ?: RepositoryResult.Content(ownAnswer[databaseKey].orEmpty().filter { it.title.contains(search, true) })
     }
 
     override suspend fun preview(projectId: String, itemId: String): RepositoryResult<CopyPreview> {
@@ -144,10 +144,13 @@ class FakeSharedCopies : SharedCopiesRepository {
     override suspend fun createRecord(title: String): RepositoryResult<CollectionItem> {
         heldBack()?.let { return it }
         calls += "createRecord:$title"
-        createRefusal?.let { return RepositoryResult.Failure(it) }
+        return createRefusal?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(newRecord(title))
+    }
+
+    private fun newRecord(title: String): CollectionItem {
         records += 1
         val id = if (records == 1) "h-new" else "h-new$records"
-        return RepositoryResult.Content(item(id, HEALTH_DB, title, Tenant.Personal))
+        return item(id, HEALTH_DB, title, Tenant.Personal)
     }
 
     override suspend fun originalRecord(copyId: String): String? = original
