@@ -146,7 +146,8 @@ final class InboxTextTests: XCTestCase {
         for key in keys {
             let english = String(localized: String.LocalizationValue(key), bundle: .module)
             let translated = czech.localizedString(forKey: key, value: nil, table: nil)
-            XCTAssertTrue(english.lowercased().contains(namedOnly.contains(key) ? "@" : "project"), "\(key): \(english)")
+            let expected = namedOnly.contains(key) ? "@" : "project"
+            XCTAssertTrue(english.lowercased().contains(expected), "\(key): \(english)")
             XCTAssertTrue(translated.lowercased().contains("projekt"), "\(key): \(translated)")
         }
     }
