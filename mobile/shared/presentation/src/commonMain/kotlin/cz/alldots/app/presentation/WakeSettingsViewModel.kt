@@ -5,6 +5,7 @@ import cz.alldots.app.core.WakeSettings
 import cz.alldots.app.domain.EditWakeSettings
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.WakeCodes
+import cz.alldots.app.domain.WrittenForKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -83,8 +84,9 @@ sealed interface WakeSettingsAction {
  * after it, together. Closing the screen while the settings are being written or the alarms changed ends that run, and
  * the next sync of the sleep alarms picks it up.
  *
- * This device's copy is that of the person signed in, whom [signedIn] names. A screen left open after the one it
- * belongs to signed out changes nothing of it, neither for a change nor to take one back.
+ * This device's copy is that of the person signed in, whom [signedIn] names. The screen belongs to who is signed in as
+ * it opens, before it sends anything: left open after they signed out, it changes nothing of the copy, neither for a
+ * change nor to take one back.
  */
 class WakeSettingsViewModel internal constructor(
     private val wake: WakeMissions,
@@ -106,6 +108,7 @@ class WakeSettingsViewModel internal constructor(
     private var loadWaits = false
 
     init {
+        signedIn()?.let { viewModelScope.coroutineContext[WrittenForKey]?.admits(it) }
         wake.settings
             .onEach { settings -> update { stateOf(settings, it.failure, it.loaded, it.saving) } }
             .launchIn(viewModelScope)

@@ -6,6 +6,8 @@ import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.InMemoryWakeStorage
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ServerEnvironment
+import cz.alldots.app.core.SessionStorage
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.core.UnavailableDeviceAlarms
 import cz.alldots.app.presentation.CalendarChangeScope
 import cz.alldots.app.presentation.ItemAction
@@ -56,6 +58,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -66,6 +69,14 @@ private const val WAIT_MILLIS = 5_000L
 
 /** How long the device gets to send what it should not; what it sends here takes a few milliseconds. */
 private const val QUIET_MILLIS = 300L
+
+/** A storage that counts how often it was asked who is signed in. */
+private class AskedStorage(private val stored: InMemorySessionStorage = InMemorySessionStorage()) :
+    SessionStorage by stored {
+    val asked = AtomicInteger()
+
+    override fun load(): StoredSession? = stored.load().also { asked.incrementAndGet() }
+}
 
 /** The work of the screens of one person on a device that the next one signs in on while they are still there. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -90,10 +101,11 @@ class ChangedPersonScreensTest {
     /** One device and its server; it keeps nothing, so each request of a screen is one the server sees. */
     private inner class Device {
         val server = TwoPeopleServer().also { server -> closers += { server.stop() } }
+        val storage = AskedStorage()
         val pushes = InMemoryPushSubscriptionStorage()
         val wake = WakeMissions(InMemoryWakeStorage(), UnavailableDeviceAlarms())
         val sdk = HomeSDK(
-            sessionStorage = InMemorySessionStorage(),
+            sessionStorage = storage,
             pushSubscriptions = pushes,
             wake = wake,
             previewServerUrl = { server.url },
@@ -115,6 +127,17 @@ class ChangedPersonScreensTest {
         suspend fun signOut() {
             session.onAction(SessionAction.SignOut)
             until({ "signed out" }) { session.state.value.phase == SessionPhase.SIGNED_OUT }
+        }
+
+        /**
+         * Does [what] makes work go on, and answers once that work has asked who is signed in, as it does before each
+         * request and each step of undo, and has had the time to send.
+         */
+        suspend fun goesOn(what: suspend () -> Unit) {
+            val asked = storage.asked.get()
+            what()
+            until({ "nothing asked who is signed in" }) { storage.asked.get() > asked }
+            delay(QUIET_MILLIS)
         }
 
         /** What went out with the session of [person], in order, but for the sign-in and the sign-out. */
@@ -277,7 +300,7 @@ class ChangedPersonScreensTest {
         }
         if (work.closes) started.screen.close()
         device.meanwhile()
-        device.server.release()
+        device.goesOn { device.server.release() }
         return device
     }
 
@@ -305,7 +328,6 @@ class ChangedPersonScreensTest {
             signOut()
             signIn("bob")
         }
-        delay(QUIET_MILLIS)
         return leaves.sentBy("bob").takeIf { it.isNotEmpty() }?.toString()
     }
 
@@ -351,10 +373,15 @@ class ChangedPersonScreensTest {
     }
 
     @Test fun `the wake settings of the next person stay as their session left them`() = runBlocking {
-        for (underWay in listOf(false, true)) {
+        // The iPhone shows the copy of the device and reads nothing, so there the screen sent nothing before.
+        for ((underWay, reads) in listOf(false, true).flatMap { listOf(it to false, it to true) }) {
             val device = Device()
             device.signIn("ann")
-            val former = device.wakeSettings()
+            val former = if (reads) {
+                device.wakeSettings()
+            } else {
+                with(device) { sdk.sleep.wakeSettingsViewModel().closedLater() }
+            }
             suspend fun change() = withContext(Dispatchers.Main) {
                 former.onAction(WakeSettingsAction.SetRequiresCode(true))
                 former.onAction(WakeSettingsAction.AddCode("4006381333931"))
@@ -374,10 +401,10 @@ class ChangedPersonScreensTest {
             until({ "refused ${former.state.value}" }) { former.state.value.failure != null }
             delay(QUIET_MILLIS)
 
-            assertEquals(theirs, device.wake.settings.value, "the change was under way: $underWay")
+            assertEquals(theirs, device.wake.settings.value, "under way: $underWay, read before: $reads")
             // Their own screen may read again meanwhile.
             val written = device.sentBy("bob").filter { it.startsWith("PATCH") }
-            assertEquals(emptyList(), written, "the change was under way: $underWay")
+            assertEquals(emptyList(), written, "under way: $underWay, read before: $reads")
         }
     }
 
@@ -419,8 +446,7 @@ class ChangedPersonScreensTest {
         undo()
         device.server.isHeld()
         device.changePerson()
-        device.server.release()
-        delay(QUIET_MILLIS)
+        device.goesOn { device.server.release() }
         assertEquals(emptyList(), device.sentBy("bob"))
         assertEquals("Ann 1", device.server.name(FIRST_TASK))
 
@@ -428,8 +454,7 @@ class ChangedPersonScreensTest {
         undo()
         until({ "undone ${device.server.name(FIRST_TASK)}" }) { device.server.name(FIRST_TASK) == "Ann 1" }
         device.server.went.clear()
-        undo()
-        delay(QUIET_MILLIS)
+        device.goesOn { undo() }
         // Only the person's own list reads again after their undo.
         assertEquals(emptyList(), device.sentBy("bob").filter { it.startsWith("PATCH") })
         assertEquals("Ann 1", device.server.name(FIRST_TASK))
@@ -454,9 +479,8 @@ class ChangedPersonScreensTest {
             withContext(Dispatchers.Main) { device.sdk.undo.undo() }
             device.server.isHeld()
             if (changes) device.changePerson()
-            device.server.release()
+            device.goesOn { device.server.release() }
             if (changes) {
-                delay(QUIET_MILLIS)
                 assertEquals(emptyList(), device.sentBy("bob"))
                 assertEquals("Garden", device.server.page.trim())
             } else {

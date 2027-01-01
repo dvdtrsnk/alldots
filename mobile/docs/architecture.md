@@ -1240,12 +1240,13 @@ change (`ReadingAgain` in `OfflineLayer`)
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
 `docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 
-A waiting change, a capture, an undo and the work of a screen go out only with the session of the account they belong to.
-A request names that account with `WrittenFor` in its coroutine context, and `AuthenticatedApi` holds it back once
-another person, or nobody, is signed in: nothing is sent, queued or kept, and the call fails as `UNAUTHORIZED` without a
-status, which counts neither as offline nor as a refusal. `viewModelScope` of every `ScreenViewModel` carries one that
-its first request settles; the queue, the captures, the pages and the undo center name theirs. Every sign-in is an
-account of its own (`docs/adr/2027-01-01-mobile-a-write-goes-out-only-for-the-account-that-made-it.md`).
+A waiting change, a capture, an undo and the work of a screen go out only with the session of the account they belong
+to. A request names that account, with `WrittenFor` in its coroutine context or, for what the queue and the captures
+send, as an argument of `QueueSender`, and `AuthenticatedApi` holds it back once another person, or nobody, is signed
+in: nothing is sent, queued or kept, and the call fails as `UNAUTHORIZED` without a status, which counts neither as
+offline nor as a refusal. `viewModelScope` of every `ScreenViewModel` carries one that its first request settles, and
+the wake settings as they open; the pages and the undo center name theirs. Every sign-in is an account of its own
+(`docs/adr/2027-01-01-mobile-a-write-goes-out-only-for-the-account-that-made-it.md`).
 
 The page of an item screen is saved as a note is (`OfflinePages`), with the version and the Markdown its draft was
 opened with, whatever the screen shows by then: a page changed elsewhere meanwhile is merged with the draft, and a save

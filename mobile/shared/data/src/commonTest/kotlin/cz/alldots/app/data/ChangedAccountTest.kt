@@ -9,6 +9,7 @@ import cz.alldots.app.domain.InboxCapture
 import cz.alldots.app.domain.InboxCaptureFile
 import cz.alldots.app.domain.InboxCaptureSource
 import cz.alldots.app.domain.OfflineStatus
+import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SessionUser
 import cz.alldots.app.domain.WrittenFor
@@ -19,7 +20,7 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import io.ktor.http.headers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -70,7 +71,7 @@ private data class SentCall(val token: String?, val call: String) {
     override fun toString() = "$token: $call"
 }
 
-private class Served(val status: Int, val body: String)
+private class Served(val status: Int, val body: String, val etag: String? = null)
 
 /** A storage that runs [afterLoad] with the number of each load, once what it answers is read. */
 private class WatchedStorage(private val stored: InMemorySessionStorage = InMemorySessionStorage()) :
@@ -110,7 +111,10 @@ class ChangedAccountTest : QueueReplayFixture() {
             respond(
                 answered.body,
                 HttpStatusCode.fromValue(answered.status),
-                headersOf(HttpHeaders.ContentType, "application/json"),
+                headers {
+                    append(HttpHeaders.ContentType, "application/json")
+                    answered.etag?.let { append(HttpHeaders.ETag, it) }
+                },
             )
         }
         return AuthenticatedApi(ApiClient(MockEngine(config)), storage, offline = layer) { rejected() }
@@ -343,6 +347,22 @@ class ChangedAccountTest : QueueReplayFixture() {
             assertEquals(null, layer.store.queue.state(accountKey(A_SESSION)), name)
         }
         assertEquals(0, rejected)
+    }
+
+    @Test fun `a page the device keeps is answered only for the account it is kept for`() = runTest {
+        val layer = layer()
+        device(layer)
+        layer.signIn(B_SESSION, B_PERSON)
+        runCurrent()
+        layer.store.pages.keep(accountKey(B_SESSION), KeptPage(ITEM, base = "B's page", etag = "\"v1\"", local = null))
+        sent.clear()
+        answer = { Served(200, "B's page", etag = "\"v1\"") }
+        suspend fun read(account: StoredSession) =
+            withContext(WrittenFor(accountKey(account))) { layer.pages.read(ITEM, null) }
+
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAUTHORIZED), read(A_SESSION))
+        assertEquals(emptyList(), sent)
+        assertEquals("B's page", assertIs<RepositoryResult.Content<PageDocument>>(read(B_SESSION)).value.markdown)
     }
 }
 

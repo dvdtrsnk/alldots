@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.InMemorySessionStorage
+import cz.alldots.app.core.SessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.SessionUser
 import io.ktor.client.engine.mock.MockEngine
@@ -106,7 +107,11 @@ internal class RecordingOwedTest {
     @Test fun `a take is not sent for a person who signed in while the one before it was answered`() =
         runBlocking<Unit> {
             val tokens = CopyOnWriteArrayList<String?>()
-            val storage = InMemorySessionStorage().apply { save(StoredSession("https://a.example", "tok")) }
+            val asked = AtomicInteger()
+            val stored = InMemorySessionStorage().apply { save(StoredSession("https://a.example", "tok")) }
+            val storage = object : SessionStorage by stored {
+                override fun load() = stored.load().also { asked.incrementAndGet() }
+            }
             val engine = MockEngine { request ->
                 if (request.url.encodedPath == "/api/recordings") {
                     tokens += request.headers[HttpHeaders.Authorization]
@@ -137,7 +142,10 @@ internal class RecordingOwedTest {
                 outbox.attach(api)
                 outbox.sendSoon()
                 withTimeout(WAIT_MILLIS) { while (files() > before / 2) delay(20) }
+                // The round of the next person asks who is signed in, after the one under way ended.
+                val askedBefore = asked.get()
                 outbox.sendSoon()
+                withTimeout(WAIT_MILLIS) { while (asked.get() == askedBefore) delay(20) }
                 delay(OWED_QUIET_MILLIS)
 
                 assertEquals(listOf<String?>("Bearer tok"), tokens)
