@@ -172,8 +172,8 @@ final class UndoRegistrar {
 
         /// Moves what is registered to the undo manager of `receiver`, when that is in a window of this scene.
         func followShake(to receiver: UIResponder, clearing: Bool = false) {
-            let windows = sequence(first: receiver) { $0.next }.lazy.compactMap { $0 as? UIWindow }
-            guard let shaken = windows.first, owns(shaken), let manager = receiver.undoManager else { return }
+            let shaken = sequence(first: receiver, next: { $0.next }).first { $0 is UIWindow } as? UIWindow
+            guard let shaken, owns(shaken), let manager = receiver.undoManager else { return }
             follow(manager, clearing: clearing)
         }
 
