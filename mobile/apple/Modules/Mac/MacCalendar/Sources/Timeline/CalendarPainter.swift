@@ -31,7 +31,7 @@ enum CalendarPainter {
     /// The shape of a block: its fill, the bar of its calendar at the leading edge and what outlines it.
     static func block(_ item: CalendarItem, in frame: CGRect, look: Look) {
         let tint = CalendarPalette.tint(item.color)
-        let radius = min(5, frame.height / 3)
+        let radius = min(6, frame.height / 3)
         let shape = NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius)
         NSGraphicsContext.saveGraphicsState()
         // The page shows between a block and the ones it lies over.
@@ -56,10 +56,8 @@ enum CalendarPainter {
         if item.tentative, !isFull { stripes(tint, in: frame) }
         if !item.isTask, !item.isGhost, !isFull {
             tint.setFill()
-            // Set in from the edge of the fill, as in the system Calendar.
-            let inset: CGFloat = frame.height < 20 ? 2 : 3
-            let bar = CGRect(x: frame.minX + 2, y: frame.minY + inset, width: 3, height: frame.height - inset * 2)
-            NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
+            // Along the whole edge, rounded by the clip of the block.
+            CGRect(x: frame.minX, y: frame.minY, width: 4, height: frame.height).fill()
         }
         NSGraphicsContext.restoreGraphicsState()
         outline(item, tint: tint, frame: frame, radius: radius, look: look)
@@ -67,7 +65,7 @@ enum CalendarPainter {
 
     /// Puts the page where a block that is drawn faint will stand.
     static func clear(_ frame: CGRect) {
-        let radius = min(5, frame.height / 3)
+        let radius = min(6, frame.height / 3)
         CalendarPalette.page.setFill()
         NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius).fill()
     }
@@ -130,7 +128,6 @@ enum CalendarPainter {
         _ string: String,
         font: NSFont,
         color: NSColor,
-        struck: Bool = false,
         alignment: NSTextAlignment = .natural,
         wraps: Bool = false
     ) -> NSAttributedString {
@@ -138,10 +135,9 @@ enum CalendarPainter {
         style.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
         style.alignment = alignment
         style.maximumLineHeight = wraps ? lineHeight : 0
-        var attributes: [NSAttributedString.Key: Any] = [
+        let attributes: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: color, .paragraphStyle: style
         ]
-        if struck { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         return NSAttributedString(string: string, attributes: attributes)
     }
 

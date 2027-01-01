@@ -109,10 +109,11 @@ extension MacPaletteModel {
 
     private var commands: [MacPaletteRow] {
         let window = window
+        let newTask = MacShortcutStore.shared.shortcut(.newTask)?.display
         let creations = MacCreation.available(shell.content).map { creation in
             MacPaletteRow(
                 id: "create.\(creation.id)", icon: MacPageIcon(symbol: creation.symbol), title: creation.title,
-                hint: creation.id == "task" ? "⌘N" : nil, choice: .command { window.create(creation.what) }
+                hint: creation.id == "task" ? newTask : nil, choice: .command { window.create(creation.what) }
             )
         }
         // Two pages of one kind in front offer commands of the same ids.
@@ -130,9 +131,10 @@ extension MacPaletteModel {
                 choice: .page(place.destination)
             )
         }
+        let todayKeys = MacShortcutStore.shared.shortcut(.today)?.display
         let today = MacPaletteRow(
             id: "go.today", icon: MacDestination.journal().kindIcon,
-            title: String(localized: "search.today", bundle: .module), hint: "⌃⌘T", choice: .page(.journal())
+            title: String(localized: "search.today", bundle: .module), hint: todayKeys, choice: .page(.journal())
         )
         return creations + page + [today] + areas
     }

@@ -17,16 +17,20 @@ final class MacMainMenu: NSObject {
     /// The keys the commands of the page took.
     private(set) var taken: Set<MacShortcut> = []
     var keys: Any?
+    /// The keys of the app's commands, which the person can change.
+    let store: MacShortcutStore
     private var shortcuts: MacShortcutsWindow?
     private lazy var turn = MacMenuTurn(menu: menu) { [weak self] in self?.build() }
 
     // MARK: - Init
-    init(windows: MacWindows, composition: MacAppComposition) {
+    init(windows: MacWindows, composition: MacAppComposition, store: MacShortcutStore = .shared) {
         self.windows = windows
         self.composition = composition
+        self.store = store
         super.init()
         windows.changes
             .merge(with: composition.preferences.objectWillChange)
+            .merge(with: store.objectWillChange)
             .merge(with: composition.$shell.compactMap { $0 }.map(\.placeChanges).switchToLatest())
             .debounce(for: .milliseconds(30), scheduler: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.turn.request() } }
@@ -67,7 +71,7 @@ private extension MacMainMenu {
     func build() {
         let commands = commands
         taken = Set(commands.map(\.command).filter(\.isEnabled).compactMap(\.shortcut))
-        var menus = [application, file(commands), edit(commands), view(commands)]
+        var menus = [application, file(commands), edit(commands), view(commands), layoutMenu]
         let page = commands.filter { $0.command.menu == .page }
         if !page.isEmpty, let context = window?.pageContext {
             menus.append(submenu(context.destination.kindTitle, items(of: page)))
@@ -146,36 +150,56 @@ private extension MacMainMenu {
 
     func file(_ commands: [PageCommand]) -> NSMenu {
         let creations: [NSMenuItem] = [
-            (MacCreation.task, MacShortcut("n")), (.event, MacShortcut("e", [.command, .shift])),
-            (.project, MacShortcut("p", [.command, .shift])), (.capture, MacShortcut("i", [.command, .shift])),
-            (.mail, MacShortcut("m", [.command, .shift]))
-        ].map { creation, shortcut in
-            anywhere(creation.title, shortcut) { $0.create(creation.what) }
+            (MacCreation.task, MacAppAction.newTask), (.event, .newEvent), (.project, .newProject),
+            (.capture, .newCapture), (.mail, .newMessage)
+        ].map { creation, action in
+            anywhere(creation.title, store.shortcut(action)) { $0.create(creation.what) }
         }
         return submenu(String(localized: "menu.file"), creations + added(commands, to: .file) + [
             .separator(),
-            tab("menu.file.newTab", MacShortcut("t")) { $0.newTab() },
-            item("menu.file.newWindow", MacShortcut("n", [.command, .shift])) { $0.open() },
-            tab("menu.file.reopenTab", MacShortcut("t", [.command, .shift]), isOn: window?.canReopen ?? false) {
-                $0.reopenTab()
-            },
+            app("menu.file.newTab", .newTab),
+            app("menu.layout.newWorkspace", .newWorkspace),
+            item("menu.file.newWindow", store.shortcut(.newWindow)) { $0.open() },
+            app("menu.file.reopenTab", .reopenTab, isOn: window?.canReopen ?? false),
             .separator(),
             closeTab,
-            standard(
-                "menu.file.closeWindow", #selector(NSWindow.performClose(_:)), MacShortcut("w", [.command, .shift])
-            )
+            app("menu.layout.closeWorkspace", .closeWorkspace),
+            standard("menu.file.closeWindow", #selector(NSWindow.performClose(_:)), store.shortcut(.closeWindow))
         ])
     }
 
     /// ⌘W closes the tab, and a window without tabs, as the Settings, itself.
     var closeTab: NSMenuItem {
-        item("menu.file.closeTab", MacShortcut("w")) { windows in
+        item("menu.file.closeTab", store.shortcut(.closeTab)) { windows in
             if let model = windows.keyModel {
                 model.closeFront()
             } else {
                 NSApp.keyWindow?.performClose(nil)
             }
         }
+    }
+
+    /// The workspaces of the upper row of tabs and the panes side by side in the one in front.
+    var layoutMenu: NSMenu {
+        let isSplit = window?.isSplit ?? false
+        let hasSeveral = (window?.workspaceCount ?? 0) > 1
+        return submenu(String(localized: "menu.layout"), [
+            app("menu.layout.newWorkspace", .newWorkspace),
+            app("menu.layout.closeWorkspace", .closeWorkspace),
+            app("menu.layout.nextWorkspace", .nextWorkspace, isOn: hasSeveral),
+            app("menu.layout.previousWorkspace", .previousWorkspace, isOn: hasSeveral),
+            .separator(),
+            app("menu.layout.addSplit", .addSplit, isOn: window?.canSplit ?? false),
+            app("menu.layout.closeSplit", .closeSplit, isOn: isSplit),
+            app("menu.layout.nextSplit", .nextSplit, isOn: isSplit),
+            app("menu.layout.previousSplit", .previousSplit, isOn: isSplit),
+            app("menu.layout.moveTabRight", .moveTabRight),
+            app("menu.layout.moveTabLeft", .moveTabLeft, isOn: isSplit),
+            .separator(),
+            app("menu.layout.growSplit", .growSplit, isOn: isSplit),
+            app("menu.layout.shrinkSplit", .shrinkSplit, isOn: isSplit),
+            app("menu.layout.equalizeSplits", .equalizeSplits, isOn: isSplit)
+        ])
     }
 
     func edit(_ commands: [PageCommand]) -> NSMenu {
@@ -198,7 +222,11 @@ private extension MacMainMenu {
                 MacShortcut("v", [.command, .option, .shift])
             ),
             standard("menu.edit.delete", #selector(NSText.delete(_:))),
-            standard("menu.edit.selectAll", #selector(NSText.selectAll(_:)), MacShortcut("a"))
+            standard("menu.edit.selectAll", #selector(NSText.selectAll(_:)), MacShortcut("a")),
+            .separator(),
+            app("menu.edit.find", .find),
+            app("menu.edit.findNext", .findNext),
+            app("menu.edit.findPrevious", .findPrevious)
         ] + added(commands, to: .edit) + [.separator(), spelling])
     }
 
@@ -207,15 +235,17 @@ private extension MacMainMenu {
         let isHidden = preferences.isSidebarHidden
         let isSempOpen = window?.isSempOpen ?? false
         return submenu(String(localized: "menu.view"), [
-            tab(isHidden ? "menu.view.showSidebar" : "menu.view.hideSidebar", MacShortcut("\\")) { _ in
-                preferences.isSidebarHidden.toggle()
-            },
-            tab(isSempOpen ? "menu.view.hideSemp" : "menu.view.showSemp", MacShortcut("j")) { $0.toggleSemp() }
+            app(isHidden ? "menu.view.showSidebar" : "menu.view.hideSidebar", .toggleSidebar),
+            app(isSempOpen ? "menu.view.hideSemp" : "menu.view.showSemp", .toggleSemp)
         ] + added(commands, to: .view) + [
             .separator(),
-            item("menu.view.zoomIn", MacShortcut("+"), isOn: preferences.canZoomIn) { _ in preferences.zoomIn() },
-            item("menu.view.zoomOut", MacShortcut("-"), isOn: preferences.canZoomOut) { _ in preferences.zoomOut() },
-            item("menu.view.zoomReset", MacShortcut("0")) { _ in preferences.zoomReset() },
+            item("menu.view.zoomIn", store.shortcut(.zoomIn), isOn: preferences.canZoomIn) { _ in
+                preferences.zoomIn()
+            },
+            item("menu.view.zoomOut", store.shortcut(.zoomOut), isOn: preferences.canZoomOut) { _ in
+                preferences.zoomOut()
+            },
+            item("menu.view.zoomReset", store.shortcut(.zoomReset)) { _ in preferences.zoomReset() },
             .separator(),
             standard(
                 "menu.view.fullScreen", #selector(NSWindow.toggleFullScreen(_:)), MacShortcut("f", [.command, .control])
@@ -225,21 +255,17 @@ private extension MacMainMenu {
 
     var goMenu: NSMenu {
         let places = MacShellPlaces.areas(composition.shell).enumerated().map { index, place in
-            let shortcut = index < 9 ? MacShortcut("\(index + 1)", [.command, .control]) : nil
+            let shortcut = index < 9 ? store.shortcut(.area(index + 1)) : nil
             return anywhere(place.title, shortcut) { $0.open(place.destination) }
         }
         return submenu(String(localized: "menu.go"), [
-            tab("menu.go.back", MacShortcut("["), isOn: window?.canGoBack ?? false) { $0.goBack() },
-            tab("menu.go.forward", MacShortcut("]"), isOn: window?.canGoForward ?? false) { $0.goForward() },
-            tab("menu.go.previousInPeek", MacShortcut("\u{F700}", [.command, .control]), isOn: canStep(-1)) {
-                $0.stepPeek(-1)
-            },
-            tab("menu.go.nextInPeek", MacShortcut("\u{F701}", [.command, .control]), isOn: canStep(1)) {
-                $0.stepPeek(1)
-            },
+            app("menu.go.back", .back, isOn: window?.canGoBack ?? false),
+            app("menu.go.forward", .forward, isOn: window?.canGoForward ?? false),
+            app("menu.go.previousInPeek", .previousInPeek, isOn: canStep(-1)),
+            app("menu.go.nextInPeek", .nextInPeek, isOn: canStep(1)),
             .separator(),
-            tab("menu.go.search", MacShortcut("k")) { $0.toggleSearch() },
-            anywhere(String(localized: "menu.go.today"), MacShortcut("t", [.command, .control])) {
+            app("menu.go.search", .search),
+            anywhere(String(localized: "menu.go.today"), store.shortcut(.today)) {
                 $0.open(.journal())
             },
             .separator()
@@ -261,8 +287,9 @@ private extension MacMainMenu {
             standard("menu.window.minimize", #selector(NSWindow.performMiniaturize(_:)), MacShortcut("m")),
             standard("menu.window.zoom", #selector(NSWindow.performZoom(_:))),
             .separator(),
-            tab("menu.window.nextTab", MacShortcut("]", [.command, .shift])) { $0.selectTab(steps: 1) },
-            tab("menu.window.previousTab", MacShortcut("[", [.command, .shift])) { $0.selectTab(steps: -1) },
+            app("menu.window.nextTab", .nextTab),
+            app("menu.window.previousTab", .previousTab),
+            app("menu.window.pinTab", .pinTab),
             tabCommands,
             .separator(),
             standard("menu.window.front", #selector(NSApplication.arrangeInFront(_:)))
@@ -293,14 +320,11 @@ private extension MacMainMenu {
         return item
     }
 
-    /// An item that needs a window with someone signed in.
-    func tab(
-        _ title: String.LocalizationValue,
-        _ shortcut: MacShortcut? = nil,
-        isOn isAvailable: Bool = true,
-        action: @escaping @MainActor (MacWindowModel) -> Void
-    ) -> NSMenuItem {
-        item(title, shortcut, isOn: isAvailable && window != nil) { $0.active.map(action) }
+    /// An item of a command of the app that needs a window with someone signed in, with the keys the person gave it.
+    func app(_ title: String.LocalizationValue, _ action: MacAppAction, isOn isAvailable: Bool = true) -> NSMenuItem {
+        item(title, store.shortcut(action), isOn: isAvailable && window != nil) { [weak self] windows in
+            if let model = windows.active { self?.perform(action, on: model) }
+        }
     }
 
     /// An item that needs someone signed in; without a main window in front it brings one there.

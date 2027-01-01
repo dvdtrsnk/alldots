@@ -88,7 +88,7 @@ extension CalendarPainter {
     /// The title, then at the trailing edge the start or the note, when the title stays readable beside it.
     private static func words(_ item: CalendarItem, strong: NSColor, isFull: Bool, isBold: Bool, in room: CGRect) {
         let title = text(
-            item.shownTitle, font: isBold ? titleFont : lineFont, color: strong, struck: item.isClosed
+            item.shownTitle, font: isBold ? titleFont : lineFont, color: strong
         )
         let soft = isFull ? NSColor.white.withAlphaComponent(0.85) : .secondaryLabelColor
         let warns = item.noteWarns && !isFull

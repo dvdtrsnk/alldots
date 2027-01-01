@@ -102,7 +102,7 @@ private extension MacMoves {
         var isWaiting = false
         for window in shell.openWindows {
             let shown = window.nativeWindow()
-            let front = window.frontContexts
+            let front = window.visibleContexts
             window.change { page in
                 let change = change(of: page.destination)
                 guard change != .stays, window.keeps(page) else { return change }
@@ -159,7 +159,7 @@ private extension MacMoves {
                 ? .goes : .stays
         }
         let showing = windows.filter { window in
-            window.frontContexts.contains { lost($0.destination) == .goes }
+            window.visibleContexts.contains { lost($0.destination) == .goes }
         }
         shell.recents.change(lost)
         windows.forEach { window in window.change { lost($0.destination) } }
@@ -188,7 +188,7 @@ private extension MacMoves {
         guard let shell else { return }
         shell.recents.change { $0.spaceItems.contains(item) ? .goes : .stays }
         for window in shell.openWindows {
-            let front = window.frontContexts
+            let front = window.visibleContexts
             let behind = window.allEntries.filter { page in
                 page.destination.spaceItems.contains(item) && !front.contains { $0 === page.context }
             }

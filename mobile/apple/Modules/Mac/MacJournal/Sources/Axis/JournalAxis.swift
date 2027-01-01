@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import MacKit
 import SwiftUI
 
 /// The time axis in SwiftUI. It draws no background of its own: the page lays it on glass.
@@ -14,6 +15,7 @@ struct JournalAxis: NSViewRepresentable {
     let onMove: (String) -> Void
     let onPageScroll: (NSEvent) -> Void
     let menu: (JournalAxisCell) -> NSMenu?
+    let onVimMove: (MacVimDirection) -> Bool
 
     // MARK: - NSViewRepresentable
     func makeNSView(context: Context) -> JournalAxisNSView { JournalAxisNSView() }
@@ -24,6 +26,7 @@ struct JournalAxis: NSViewRepresentable {
         view.onMove = onMove
         view.onPageScroll = onPageScroll
         view.menuForCell = menu
+        view.onVimMove = onVimMove
         view.reducesMotion = context.environment.accessibilityReduceMotion
         view.update(rows: rows, selection: selection, today: today)
     }

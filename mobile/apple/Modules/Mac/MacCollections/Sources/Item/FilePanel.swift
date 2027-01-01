@@ -28,7 +28,7 @@ struct FilePanel: View {
                 Divider()
                 bar(file)
             }
-            .clipShape(.rect(cornerRadius: MacMetrics.Radius.medium))
+            .clipShape(.rect(cornerRadius: MacMetrics.Radius.card))
             .macCard()
             .quickLookPreview($enlarged)
             .fileExporter(

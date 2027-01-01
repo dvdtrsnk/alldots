@@ -50,7 +50,7 @@ struct InboxTiles: View {
             }
             .padding(.horizontal, 11)
             .frame(height: 46)
-            .macRow(isSelected: option.selected, radius: MacMetrics.Radius.medium)
+            .macRow(isSelected: option.selected, radius: MacMetrics.Radius.card)
             .macCard()
         }
         .buttonStyle(.plain)

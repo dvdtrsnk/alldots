@@ -1,7 +1,9 @@
+import DesignSystem
 import MacKit
 import SwiftUI
 
-/// A small month to look a day up in and go there: the present day on a red disc, the shown one on a grey one. Its own
+/// A small month to look a day up in and go there: the present day in bold gold, the shown one
+/// on a grey disc. Its own
 /// arrows turn it without moving the calendar.
 struct CalendarMiniMonth: View {
 
@@ -133,7 +135,8 @@ struct CalendarMonthGrid: View {
         let side = min(cell.width, cell.height) - 1.5
         let disc = CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
         let count = isOfMonth ? marks(day) : 0
-        if count > 0 {
+        // Today's gold number stands on the plain page, where it can be read.
+        if count > 0, day != today {
             let tile = CGRect(
                 x: center.x - cell.width / 2 + 1, y: center.y - cell.height / 2 + 1, width: cell.width - 2,
                 height: cell.height - 2
@@ -143,22 +146,20 @@ struct CalendarMonthGrid: View {
                 Path(roundedRect: tile, cornerRadius: 3), with: .color(Color(nsColor: .systemOrange).opacity(strength))
             )
         }
-        if day == today {
-            context.fill(Path(ellipseIn: disc), with: .color(Color(nsColor: CalendarPalette.today)))
-        } else if day == selected {
+        if day == selected {
             context.fill(Path(ellipseIn: disc), with: .color(.primary.opacity(0.14)))
         } else if day == hovered {
             context.fill(Path(ellipseIn: disc), with: .color(.primary.opacity(0.06)))
         }
         let style: AnyShapeStyle = if day == today {
-            AnyShapeStyle(.white)
+            AnyShapeStyle(Theme.Colors.today)
         } else if !isOfMonth {
             AnyShapeStyle(.quaternary)
         } else {
             AnyShapeStyle(day.isWeekend ? HierarchicalShapeStyle.secondary : .primary)
         }
         let number = Text(verbatim: "\(day.parts.day)")
-            .font(.system(size: numberSize, weight: day == today ? .semibold : .regular))
+            .font(.system(size: numberSize, weight: day == today ? .bold : .regular))
             .foregroundStyle(style)
         context.draw(number, at: center)
     }

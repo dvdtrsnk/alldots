@@ -83,7 +83,7 @@ private struct SleepScheduleCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 Color.primary.opacity(isLit ? MacMetrics.Fill.hover : 0),
-                in: .rect(cornerRadius: MacMetrics.Radius.medium)
+                in: .rect(cornerRadius: MacMetrics.Radius.card)
             )
             .macCard()
             .contentShape(.rect)

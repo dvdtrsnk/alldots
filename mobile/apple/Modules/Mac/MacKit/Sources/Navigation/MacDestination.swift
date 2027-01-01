@@ -140,6 +140,8 @@ public enum MacSettingsPage: Hashable, Codable, Sendable {
     case projectInvitations
     case notifications
     case appearance
+    /// The keyboard shortcuts of the app.
+    case shortcuts
     case modules
     case devices
     case aiUsage
