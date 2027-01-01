@@ -54,7 +54,7 @@ class RefusedSessionTest : QueueReplayFixture() {
     private var beforeClearing: suspend () -> Unit = {}
     private var onLogout: suspend () -> Unit = {}
 
-    /** The e-mail of a login is its token too; the token before the last dash is the person. */
+    /** The e-mail of a login is its token too; the part before the first dash is the person. */
     private fun user(token: String): String {
         val person = token.substringBefore('-')
         return """{"id":"$person","email":"$person@example.com","locale":"en","role":"member"}"""
