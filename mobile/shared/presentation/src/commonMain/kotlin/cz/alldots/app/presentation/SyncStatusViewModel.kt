@@ -50,8 +50,10 @@ data class RefusedChangeRow(
 
 /**
  * What a signed-in window tells of the changes it has not brought to the server: whether it is [offline], how many
- * changes are [waiting] to be sent, and the changes the server refused ([refused], [failed] of them) since they were
- * dismissed, oldest first. Until [known], what the device keeps of them has not been read and the rest says nothing.
+ * changes are [waiting] to be sent, the captures of the Inbox among them, and the changes the server refused
+ * ([refused], [failed] of them) since they were dismissed, oldest first. [lostOnSignOut] is how many changes a sign-out
+ * would delete, for the question before it: those in the queue and the pages with a text the server does not hold, not
+ * the captures. Until [known], what the device keeps of them has not been read and the rest says nothing.
  */
 data class SyncStatusState(
     val offline: Boolean = false,
@@ -59,6 +61,7 @@ data class SyncStatusState(
     val failed: Int = 0,
     val refused: List<RefusedChangeRow> = emptyList(),
     val known: Boolean = false,
+    val lostOnSignOut: Int = 0,
 )
 
 sealed interface SyncStatusAction {
@@ -95,7 +98,14 @@ class SyncStatusViewModel internal constructor(
             .distinctUntilChanged()
         combine(source.status, offline) { status, shownOffline ->
             val refused = status.refused.map { it.toRow() }
-            SyncStatusState(shownOffline, status.waiting, status.failed, refused, known = true)
+            SyncStatusState(
+                shownOffline,
+                status.waiting,
+                status.failed,
+                refused,
+                known = true,
+                lostOnSignOut = status.lostOnSignOut,
+            )
         }
             .onEach { state -> update { state } }
             .launchIn(viewModelScope)

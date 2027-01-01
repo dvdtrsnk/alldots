@@ -46,7 +46,7 @@ struct MacAccountRow: View {
         ) {
             Button(role: .destructive) { shell.signOut() } label: { Text("account.signOut", bundle: .module) }
         } message: {
-            if waiting > 0 { Text(verbatim: unsent) }
+            if let lost = Self.lost(in: shell.sync.state) { Text(verbatim: lost) }
         }
     }
 }
@@ -142,17 +142,23 @@ private extension MacAccountRow {
 
     var problems: Int { shell.content?.problemCount ?? 0 }
 
-    var waiting: Int { shell.sync.state.waiting }
-
     var label: String {
         guard problems > 0 else { return name }
         return name + ", " + String(
             format: String(localized: "account.problems", bundle: .module), locale: .current, problems
         )
     }
+}
 
-    var unsent: String {
-        String(format: String(localized: "account.signOut.unsent", bundle: .module), locale: .current, waiting)
+// MARK: - Sign-out question
+extension MacAccountRow {
+
+    /// What the question before a sign-out says of the changes it would delete, nil when there are none.
+    static func lost(in state: SyncStatusState) -> String? {
+        guard state.lostOnSignOut > 0 else { return nil }
+        return String(
+            format: String(localized: "account.signOut.unsent", bundle: .module), locale: .current, state.lostOnSignOut
+        )
     }
 }
 

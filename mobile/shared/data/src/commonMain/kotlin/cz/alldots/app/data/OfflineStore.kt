@@ -159,12 +159,17 @@ internal class OfflineStore(
                 queue.reset()
                 spaces.reset()
                 moves.clear()
+                pages.used(account)
             }
             if (keeping && !othersRemoved) {
                 listCacheDirectory(root).filter { it != account }.forEach { deleteCachePath("$root/$it") }
                 othersRemoved = true
             }
-            block()
+            try {
+                block()
+            } finally {
+                pages.tellUnsent()
+            }
         }
     }
 
@@ -327,6 +332,8 @@ internal class OfflineStore(
             queue.reset()
             spaces.reset()
             moves.clear()
+            pages.reset()
+            pages.tellUnsent()
             deleteCachePath(root)
         }
     }
