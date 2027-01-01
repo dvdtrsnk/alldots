@@ -1355,11 +1355,11 @@ in the page
 `docs/adr/2026-12-26-mobile-a-waiting-change-keeps-its-address-and-its-text-is-listed.md`).
 
 A note is stored as Markdown and read as words: `noteText` (`shared/domain`) joins the plain text of its blocks and
-keeps the number of a list item, so a date typed at the start of a line stays whole; only the `1.` the editor writes for
-each item is left out, unless another number with a dot follows it. The list of the refused changes shows through it the
-text of a page and a refused value of `description`, which the device keeps marked as a note (`RefusedValue.isNote`);
-every other value is shown as it is. The row of a task shows `TaskRow.notesText`, beside `TaskRow.notes`, the stored
-text its card edits.
+keeps the number of a list item, so a typed `24. 11. 2026` or `1. 12. 2026` stays whole. A `1.` before anything but
+another number with a dot is taken for the one the editor writes for each item and left out, also in a typed `1. ledna`.
+The list of the refused changes shows through it the text of a page and a refused value of `description`, which the
+device keeps marked as a note (`RefusedValue.isNote`); every other value is shown as it is. The row of a task shows
+`TaskRow.notesText`, beside `TaskRow.notes`, the stored text its card edits.
 
 An item can move between the person's tenant and a space while the device holds changes of it
 (`docs/adr/2026-12-26-mobile-a-waiting-change-keeps-its-address-and-its-text-is-listed.md`). A queued write is never
