@@ -10,7 +10,6 @@ import cz.alldots.app.domain.SessionStatus
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
-import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -133,9 +132,7 @@ class RefusedSessionTest : QueueReplayFixture() {
         "a kept read" to { api, _ -> api.readKept("/api/overview") },
         "a read from the server" to { api, _ -> api.readFromServer("/api/x") },
         "an exchange" to { api, _ -> api.exchange(ApiRequest(HttpMethod.Get, "/api/x")) },
-        "an upload" to { api, _ ->
-            api.upload("/api/blobs", RawBody(byteArrayOf(1), ContentType.Image.PNG), emptyList())
-        },
+        "an upload" to { api, _ -> api.upload("/api/blobs", RawBody("image/png", byteArrayOf(1)), emptyList()) },
         "a download" to { api, _ -> api.download("/api/blobs/b1") },
         "a change that waited" to { api, layer ->
             layer.observed(UNANSWERED)
